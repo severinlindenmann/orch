@@ -153,6 +153,18 @@ test('numbers in words use the right singular and plural', () => {
   assert.doesNotMatch(pdf, /1 pages/);
 });
 
+test('a PDF opened big: the viewer on a page of orch, its own tab from a closed frame', () => {
+  const big = () => { UI.resultOverlay([{type: 'pdf', name: 'o.pdf', src: 'o.pdf?x', href: 'o.pdf?x'}], 0); return body.lastChild.find('result-ov-body')[0]; };
+  assert.equal(big().all(n => n.tag === 'object').length, 1);
+  window.origin = 'null';  // what a sandboxed page has
+  try {
+    const box = big(), link = box.all(n => n.tag === 'a')[0];
+    assert.equal(box.all(n => n.tag === 'object').length, 0);  // a white box in every browser
+    assert.equal(link.textContent, 'Open in new tab');
+    assert.equal(link.href, 'o.pdf?x'); assert.equal(link.target, '_blank');
+  } finally { delete window.origin; }
+});
+
 test('too big shows only the first part with a plain sentence', () => {
   const rows = 'h\n' + Array.from({length: 20}, (_, i) => 'r' + i).join('\n');
   const w = UI.result({type: 'table', name: 't.csv', text: rows, state: 'large', shown: 3}, {size: 'lg'});

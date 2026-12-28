@@ -284,6 +284,8 @@ def _server(args) -> int:
                 f"{r} {info['versions'][r]} at https://{info['hosts'][r]}" for r in info["roles"]))  # fmt: skip
         return 0
     ff, again = _setup_input(args)
+    if serversetup.RealSystem().euid() != 0:  # before the state folder, which only root may make (ORCH-6542)
+        raise Refused("orch server setup changes the whole server: run it as root (sudo).")
     with runstate.lock():
         journal = runstate.Journal()
         steps = serversetup.Steps(journal, out=None if args.json else print)
