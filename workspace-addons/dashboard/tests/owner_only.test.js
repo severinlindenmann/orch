@@ -58,6 +58,11 @@ test('the Edit button of a repeat is grey like the other buttons of its row: onl
   assert.deepEqual([edit.disabled, edit.title], [true, MAY.why]);
 });
 
+test('Locked mode and All sites are grey like the other buttons of the Browser page (full test, 28 Dec)', () => {
+  const sel = OWNER_CONTROLS.map(c => c[0]).find(s => s.includes('[data-browse-act="add"]'));
+  for (const act of ['open', 'add', 'confirm', 'remove', 'lock', 'all']) assert.ok(sel.includes('[data-browse-act="' + act + '"]'), act);
+});
+
 test('ORCH-5653: signed in while the page scripts still load (settings.js is there, app.js with route() is not)', () => {
   const start = {disabled:false}, c = page({[OWNER_CONTROLS[0][0]]:[start]});
   delete c.route;

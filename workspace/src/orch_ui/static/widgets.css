@@ -1897,7 +1897,10 @@ body:has(.swipe-scrim) .ui-toasts{top:max(16px,env(safe-area-inset-top));bottom:
 @media(max-width:720px){.cal-week{display:none}.cal-days{display:grid;gap:var(--s4)}}
 /* a row's buttons as one group (.row-acts): on a phone they move under the words instead of squeezing them */
 .row-acts{display:flex;flex:none;align-items:center;gap:var(--s2)}
-@media(max-width:600px){.list-row:has(>.row-acts){flex-wrap:wrap}.list-row>.row-acts{width:100%;justify-content:flex-end}}
+/* with a chip that holds a name (Ticket: …) the chip wraps, so the row's own words and the buttons keep their room */
+.list-row>.row-acts:has(>.chip){flex:0 1 auto;min-width:0;max-width:60%}
+.list-row>.row-acts>.chip{min-width:0;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:600px){.list-row:has(>.row-acts){flex-wrap:wrap}.list-row>.row-acts,.list-row>.row-acts:has(>.chip){width:100%;max-width:none;justify-content:flex-end}}
 /* List row with visible actions (issue 863): a block list item whose buttons (Edit, Delete) show without opening the row */
 .acc-li>.row-acts{align-self:center;padding:var(--s2) var(--s3)}
 @media(max-width:600px){.acc-li>.row-acts{width:100%;justify-content:flex-end;padding-top:0}}

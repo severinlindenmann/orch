@@ -33,7 +33,7 @@ const OWNER_CONTROLS = [
   ['[data-key^="need-core:moved:"] button', 'addon.dismiss'],
   ['[data-chat-key="show"], [data-chat-key="copy"], [data-chat-key^="delete"], [data-chat-key="undo"]', 'chat.key.show'],
   ['[data-key^="role-setting-"] button, [data-key^="role-setting-"] select, [data-key^="role-setting-"] input', 'schedule'],
-  ['[data-browse-act="open"], [data-browse-act="add"], [data-browse-act="confirm"], [data-browse-act="remove"]', 'browse.take'],
+  ['[data-browse-act="open"], [data-browse-act="add"], [data-browse-act="confirm"], [data-browse-act="remove"], [data-browse-act="lock"], [data-browse-act="all"]', 'browse.take'],
   ['[data-native]:not([data-native$="-copy"], [data-native$="-open"], [data-native="link-text"])', 'link.share'],
 ];
 // What stays open in Settings: finding, opening and closing, copying, this person's own sign-in, reporting a problem.
