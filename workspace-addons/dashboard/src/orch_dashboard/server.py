@@ -721,6 +721,7 @@ BROWSE_PERSON = {
 BROWSE_OWN = {
     "/api/browse/sites": ({"scope", "ticket", "add", "remove", "check"}, 400 * 1024),
     "/api/browse/open": ({"address"}, 4096),
+    "/api/browse/locked": ({"on"}, 256),  # ORCH-4538
     "/api/browse/signins": ({"site", "all"}, 1024),  # forget a sign-in (ORCH-4537)
 }
 
@@ -2980,8 +2981,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         self._send(code, text.encode(), "application/json" if code == 200 else "text/plain; charset=utf-8")
 
     def _browse_own(self, path: str):
-        """POST /api/browse/sites {scope, ticket, add, remove, check} and /api/browse/open {address} (O-20, O-21):
-        the same checks as taking over a browser: the action fence, the person's own session, never an add-on
+        """POST /api/browse/sites {scope, ticket, add, remove, check}, /api/browse/open {address} (O-20, O-21) and
+        /api/browse/locked {on} (ORCH-4538): the same checks as taking over a browser: the action fence, the person's own session, never an add-on
         frame, JSON only, a size cap, exactly these fields. Only a person changes which sites may open."""
         why = self._fence()
         if why:
@@ -3013,6 +3014,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
 
         if path == "/api/browse/open":
             code, text = browseview.open_own(self.root, body["address"])
+        elif path == "/api/browse/locked":
+            code, text = browseview.locked_change(self.root, body, self.orch_bin)
         elif path == "/api/browse/signins":
             code, text = browseview.signins_forget(self.root, body, self.orch_bin)
         else:

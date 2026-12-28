@@ -211,9 +211,34 @@ never orch's own line (the page chose them, ORCH-3854/ORCH-3873).
   fields, 1 KB (take, give, send) / 32 KB (input). 200 + the broker's JSON, 409 + its refusal, 404 no browser. The list
   rows carry `control` (finishing, person, paused) and `asking`.
 
+## Locked mode (ORCH-4538)
+A person's switch for the workspace: every ticket gets the walled browser of the sections above (site list, read only, a
+fresh profile, one browser per ticket) and the real browser below does not run. Off by default. It changes nothing where
+the real browser does not exist (Windows): the walled one answers there anyway.
+
+- **The switch**: `<orch home>/browse/<workspace id>/locked.json` `{"locked": true}`, next to the logins and never in the
+  workspace, so a changed or copied workspace file does not unlock. No file = off; a file that cannot be read = on.
+- **Who**: only a person (`tickets.require_human`): `orch browse locked on|off`, or the switch on the Browser page (`POST
+  /api/browse/locked {on}`: the action fence, the owner's own session, no add-on page; it runs that command). Each change is one
+  line in the rules log. `orch browse locked [--json]` says `{"locked", "changes"}` (changes: this computer has the real browser).
+- **On** writes the switch, asks the real browser to close, ends every key and answers when its process has ended; when that
+  takes longer than 40 s it says so (exit 2) and stays on. `use.on` sends `orch browse` to the walled broker. `real start` and
+  `real attach` refuse; `real serve` ends at once with exit 0 (no restart by Services); a serving process that finds the switch on
+  ends within a second. The helpers' `orch-browser` server answers without a tool and says to use `orch browse`.
+- **Off**: the real browser starts at the next use, with every login. A ticket's walled browser still open ends by itself.
+- `GET /api/browse/sites` has `locked`: true, false, or null where there is no switch.
+- **With "All sites" on** (ORCH-6376) a locked browser opens any site, still only to read. The page shows that switch where the
+  list counts for helpers, and wherever it is on, so it can always be turned off.
+- **Kept logins** (ORCH-4537) stay listed. Forgetting one site needs the real browser, so that is refused; forgetting all deletes
+  the closed browser's folder and starts nothing. `GET /api/browse/signins` has `locked` too.
+- **Limits, said plainly**: it covers orch's own browser, not other web tools a helper may have. A helper that leaves orch's commands
+  for its own shell can change the file or read the profile, as it can the site list (R5.3). Moving the browser into a container
+  (concept ORCH-4531, option C) would close that.
+- **Tests**: `test_locked.py`; the walled browser's tests run with the switch on (`tests/conftest.py`).
+
 ## The real browser (ORCH-4534, concept ORCH-4531 option A; Linux and macOS)
 One headed Chromium per workspace that keeps its logins; helpers attach to it at the same time. Everything above
-(one walled browser per ticket) is now what `orch browse` uses on Windows only, and the later locked mode.
+(one walled browser per ticket) is what `orch browse` uses on Windows, and on Linux and macOS in locked mode.
 
 - **Commands** (plumbing for the parts that attach, not in the usage text): `orch browse real start | stop | status
   [--json]`; `attach [--ticket T] [--run NAME] [--json]` prints `{"endpoint", "ws", "ticket"}` with a new key (starts what

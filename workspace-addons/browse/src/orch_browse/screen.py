@@ -415,7 +415,12 @@ class Views:
             if proc.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
                     proc.kill()  # it only shows pictures: nothing to save
-            await proc.wait()
+            ended = asyncio.ensure_future(proc.wait())
+            while (
+                not ended.done()
+            ):  # a cancel that comes now (the browser stops too) must not leave it uncollected
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.wait({ended})
 
 
 def _call(

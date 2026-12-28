@@ -11,7 +11,7 @@ On Linux and macOS there is one real browser per workspace. It keeps the person'
 time, each in its own tabs. It has full access: every website opens, forms send, files go up and down. Only cloud
 metadata addresses stay blocked.
 
-On Windows you still get a private, read-only browser per ticket (at the end of this page).
+On Windows, and everywhere in locked mode, you get a private, read-only browser per ticket (at the end of this page).
 
 On a Mac the browser is a window on the person's screen that stays minimised. A tab you open stays behind; a page
 that opens a tab by itself (many links, `window.open`) brings the browser in front of what the person is doing. So
@@ -64,7 +64,10 @@ for an `orch ask`, and the person signs in in the browser's window.
 - The browser is downloaded when the add-on is turned on or updated. If orch says it is not downloaded, a person runs
   `orch browse setup` once in their own terminal.
 
-## Windows (for now)
+## Windows and locked mode
+A person can turn on locked mode for a workspace (`orch browse locked` says whether it is on). The shared browser is off
+then and your `orch-browser` tools are gone. Only a person turns it on or off: never look for a way around it.
+
 `orch browse` opens a private browser per ticket behind a network filter. It only reads: no sign-in, send, upload or
 download. Only sites on the workspace's list or the ticket's own open, or every site while a person has "All sites"
 on. This computer, the local network and cloud metadata addresses never open, also then. It closes by itself after
