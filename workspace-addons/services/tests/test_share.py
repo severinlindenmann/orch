@@ -385,6 +385,29 @@ def test_the_server_never_serves_files_outside_the_folder(base, folder, tmp_path
         srv.server_close()
 
 
+def test_many_connections_at_once_all_get_an_answer(base, folder):
+    """#7000: two browsers that load a page with many files at once open more connections than the server has
+    taken yet. Here they all come in before it takes the first one, so the test does not depend on speed."""
+    from orch_services import share_server
+
+    srv = share_server.make(folder, base, "m")
+    socks = []
+    try:
+        for _ in range(50):
+            socks.append(socket.create_connection(("127.0.0.1", base), timeout=3))
+        for s in socks:
+            s.sendall(f"GET /index.html HTTP/1.0\r\nHost: 127.0.0.1:{base}\r\n\r\n".encode())
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        for s in socks:
+            s.settimeout(10)
+            assert s.recv(12) == b"HTTP/1.0 200"
+        srv.shutdown()
+    finally:
+        for s in socks:
+            s.close()
+        srv.server_close()
+
+
 def test_the_server_is_read_only(base, folder):
     import urllib.error
     import urllib.request
