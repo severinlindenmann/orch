@@ -842,15 +842,19 @@ def delete_detail(root: Path, args) -> dict:
     accepted); then the proof (needs_person); the detail folder itself not being safe refuses with nothing
     deleted; the audit line (`deleted`: the runs that are going to lose detail) is written BEFORE anything is
     deleted (it cannot be written: not_available, nothing deleted)."""
-    from orch import tickets
+    from orch import config, tickets
 
+    who = tickets.acting_by(args)
+    try:
+        config.person_only(who, "deletes the stored detail of a ticket")
+    except Refused as e:
+        raise RecordError(str(e), "needs_person") from None
     try:
         tid = tickets.resolve(root, args.ticket)
     except Refused:
         tid = None
     if not isinstance(tid, str) or not _TICKET.fullmatch(tid) or not tickets.ticket_path(root, tid).is_file():
         raise RecordError("That ticket does not exist.", "not_found")
-    who = tickets.acting_by(args)
     mine: dict[tuple[str, str], None] = {}
     pointed: dict[tuple[str, str], None] = {}
     unreadable: dict[str, None] = {}
