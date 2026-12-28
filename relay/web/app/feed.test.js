@@ -44,6 +44,22 @@ test('a Stop knows the last run its ticket named, also after that run ended (ORC
   up('m_r4', 8, { ...full });
   assert.strictEqual(p.lastStop(WS, 't_aaaaaa').ran, 'r_next01');
 });
+test('an answer the workspace does not take says why, once (ORCH-6617)', async () => {
+  const said = [], names = ['R', 'DEV', 'D', 'toast', 'api', 'signedBody', 'render', 'walked', 'DKEY', 'relayNow', 'crypto', 'requestAnimationFrame'];
+  const p = new Function(...names, SRC + "\nF.conn = 'live'; return { F, feedTake, v2Settle };")(R, { id: 'ph_me00000001' }, { ws: [], tickets: [] }, (t) => said.push(t), async () => ({}), async (m) => m, () => {}, () => {}, 1, () => Date.now(), globalThis.crypto, () => {});
+  const state = (id, of, value, more) => p.feedTake({ message: { schema: 'orch.msg/2', id, from: WS, to: 'person', kind: 'state', subtype: 'item', state: { of, value, rev: 1, where: 'orch', at: '2026-12-28T21:54:56Z', ...more.state }, ...(more.relay ? { relay: {} } : {}) } });
+  const card = (id) => ({ id, from: WS, kind: 'request', subtype: 'question' }), why = 'The workspace did not accept it: this browser is not tied to a person yet; the owner ties it in Settings, People.';
+  await p.v2Settle(card(ITEM), 'red', () => ({ id: 'm_a1' }));
+  state('m_s1', ITEM, 'answered', { relay: true, state: { where: 'browser' } });
+  assert.deepStrictEqual(said, [], 'the relay only passes it on');
+  state('m_s2', ITEM, 'expired', { state: { rev: 2, reason: why } });
+  state('m_s3', ITEM, 'expired', { state: { rev: 3, reason: why } });
+  assert.deepStrictEqual(said, [why]);
+  state('m_s4', 'm_00000000000000q2', 'expired', { state: { reason: why } });
+  await p.v2Settle(card('m_00000000000000q3'), 'red', () => ({ id: 'm_a2' }));
+  state('m_s5', 'm_00000000000000q3', 'answered', { state: { reason: 'The answer that counts: Blue' } });
+  assert.strictEqual(said.length, 1, 'not pressed here, or taken: nothing to say');
+});
 test('a light ticket update changes its own fields only, in any order of arrival', () => {
   const want = { ...full, title: 'Offer for Meier', status: 'review', running: true };
   assert.deepStrictEqual(page([5, full], [6, light]), want);

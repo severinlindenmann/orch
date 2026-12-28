@@ -905,6 +905,29 @@ def test_group_copy_from_an_author_not_accepted_is_held(ws, person):
     assert [x["result"] for x in r["released"]] == ["released"]
 
 
+def _own_stub(**more) -> dict:
+    """The host's own_seq stub (chat-groups.md §2): it tells us which seq our own group message took."""
+    m = _host_copy(None, "Our words", author=WS)
+    m["body"].update({"own_seq": True, "update": {"kind": "note"}, **more})
+    return signed_msg(SEED_PEER, body=m["body"], ticket="t_abc123")
+
+
+def test_the_hosts_stub_for_our_own_group_message_is_let_in(ws, person):
+    """ORCH-6617: it carries no author signature (the words are ours and are never shown again). Refused, our
+    order kept a gap and every later line of the group waited ten minutes."""
+    accept(ws, PEER)
+    msgtrust.set_refuse_unsigned(ws, True, "human:tester")
+    assert msgtrust.check_incoming(ws, _own_stub()).kind == "ok"
+    # only the exact stub: without the mark, for another member, or without a seq it stays refused
+    assert msgtrust.check_incoming(ws, _own_stub(own_seq="yes")).code == "missing_signature"
+    other = _host_copy(None, "Their words")
+    other["body"]["own_seq"] = True
+    v = msgtrust.check_incoming(ws, signed_msg(SEED_PEER, body=other["body"], ticket="t_abc123"))
+    assert v.code == "missing_signature"
+    group = {k: x for k, x in _own_stub()["body"]["group"].items() if k != "seq"}
+    assert msgtrust.check_incoming(ws, _own_stub(group=group)).code == "missing_signature"
+
+
 def test_host_passes_the_members_signature_on_and_every_member_checks_it(
     proj, run, rel, homes, person, tmp_path
 ):
