@@ -170,6 +170,7 @@ def ask(root, order, n, ws, items, by, pictures=True):
         raise Refused("Only a person's click asks another workspace. Helpers never do.", "refused")
     from . import flow
 
+    person = orchcli.person_here(root, by)  # only a person adds a workspace to a chat (deliver)
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
@@ -224,7 +225,7 @@ def ask(root, order, n, ws, items, by, pictures=True):
             _note(root, sid, f"{NOT_DELIVERED} · {clean(str(error), 200)}")
             _drop(root, sid)
             raise
-        state, said = deliver(root, sid, ws, who["name"], by)
+        state, said = deliver(root, sid, ws, who["name"], by, person)
         if state == "failed":
             raise Refused(said, "refused")
         store.journal_append({"type": "asked", "order": order, "why": f"ask s{n} {ws} {sid}"})
@@ -255,7 +256,7 @@ def _history_texts(ticket):
     ]
 
 
-def deliver(root, sid, ws, name, by=None):
+def deliver(root, sid, ws, name, by=None, person=False):
     """The steps that need the relay, each recorded on the ask ticket when done, so a retry (the watcher's next pass,
     `orch factory reconcile`) goes on where it stopped: the card, each saved picture, the question. Returns
     (state, text): delivered | queued (the relay was not reachable, it goes on later) | partial (some went out and
@@ -277,7 +278,7 @@ def deliver(root, sid, ws, name, by=None):
 
     try:
         if CARD not in lines:
-            orchcli.call(root, "relay", "group", "add", sid, ws, write=True, by=by)
+            orchcli.call(root, "relay", "group", "add", sid, ws, write=True, by=by, person=person)
             _note(root, sid, CARD)
             lines.append(CARD)
         for path in saved:

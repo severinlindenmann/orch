@@ -735,12 +735,12 @@ def standing_answer(root: Path, ticket: dict, asked: dict) -> dict | None:
     if _permission_question(asked["options"]):
         return None
     # who answered, as proven: a synced or forged name is no person
-    ticket = history.shown_ticket(root, ticket)
+    raw, ticket = ticket, history.shown_ticket(root, ticket)
     rows = [q for q in ticket.get("questions") or [] if _same_words(q.get("text"), asked["text"])]
     q = next((q for q in reversed(rows) if q.get("answer") is not None and not q.get("taken_back")), None)
     if q is None or not _plain_question(q) or q.get("said") or seen(q) != seen(asked):
         return None
-    if q.get("previewed"):
+    if q.get("previewed") or not history.answer_stands_here(root, raw, q):
         return None
     if not (str(q.get("answered_by") or "").startswith("human:") or q.get("answered_by") == tickets.REVIEWER):
         return None

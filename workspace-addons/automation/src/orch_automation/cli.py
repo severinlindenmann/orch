@@ -283,6 +283,14 @@ def allow(root: Path, tid: str, key: str) -> dict:
     return {"ticket": t["id"], "key": t.get("key"), "allowed": True}
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="orch automation",
@@ -419,6 +427,7 @@ def main(argv: list[str] | None = None) -> int:
             raise Refused("No orch workspace here (no .orch/ folder). Run `orch init` first.")
         return _run(args, root)
     except Refused as e:
+        _hand(e, ap, argv)
         print(
             json.dumps({"error": str(e)}) if args.json else f"Refused: {e}",
             file=None if args.json else sys.stderr,

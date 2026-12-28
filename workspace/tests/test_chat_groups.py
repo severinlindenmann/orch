@@ -701,6 +701,39 @@ def test_a_question_a_helper_handed_on_stays_open_for_the_person(proj, run, rel,
     assert q["answer"] == "No" and q["answered_by"] == "human:me"
 
 
+@pytest.mark.parametrize("sub", ["add", "remove"])
+def test_a_name_alone_changes_nobody_in_a_chat(proj, run, rel, host, monkeypatch, person_grant, sub):
+    """Issue 6850: a person is one at a terminal outside a helper run, or on the signed-in page."""
+    if sub == "remove":
+        assert run("relay", "group", "add", host, HOME)[0] == 0  # at a terminal
+    was = cg._is_member(proj, host, HOME)
+    change = ("relay", "group", sub, host, HOME, "--by", "human:me")
+    monkeypatch.setattr(tickets, "attended", lambda: False)
+    code, _, err = run(*change)
+    assert code == 2 and f"A helper cannot {sub} a workspace" in err
+    monkeypatch.setattr(tickets, "attended", lambda: True)
+    monkeypatch.setenv("ORCH_TICKET", host)  # a terminal inside a helper run is no proof
+    assert run(*change)[0] == 2
+    monkeypatch.delenv("ORCH_TICKET")
+    monkeypatch.setattr(tickets, "attended", lambda: False)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    person_grant(proj)
+    assert run(*change)[0] == 2, "a helper stays a helper"
+    monkeypatch.delenv("CLAUDECODE")
+    assert cg._is_member(proj, host, HOME) == was
+    person_grant(proj)  # the click on the page
+    code, _, err = run(*change)
+    assert code == 0, err
+    assert cg._is_member(proj, host, HOME) != was
+    assert run(*change)[0] == 2, "the grant was used up"
+
+
+def test_a_person_at_their_own_terminal_adds_and_removes(proj, run, rel, host):
+    for sub, there in (("add", True), ("remove", False)):
+        assert run("relay", "group", sub, host, HOME)[0] == 0
+        assert cg._is_member(proj, host, HOME) is there
+
+
 def test_a_helper_never_removes_a_group_member(proj, run, rel, host, monkeypatch):
     """ORCH-5171: like add, remove is the person's step (the other workspace loses the chat)."""
     assert run("relay", "group", "add", host, HOME)[0] == 0

@@ -171,6 +171,21 @@ def bound_evidence(ev, step) -> dict:
     return {"ev": ev, "step": {k: st.get(k) for k in ("id", "text", "covers")}}
 
 
+# what a standing answer rests on besides _ANSWER_MARK (tickets.standing_answer): in a second digest of its
+# own, so an answer recorded before it existed stays proven and only is asked anew
+_STANDS_MARK = ("because", "if_wait", "facts", "check", "checks", "said", "answered_at", "taken_back")
+
+
+def _stands_digest(q) -> str | None:
+    d = _digest("answers", q)
+    return d and _digest("answers:stands", {"answer": d, **{k: q.get(k) for k in _STANDS_MARK}})
+
+
+def _answer_digests(q) -> list[str]:
+    """What the store keeps of an answer given here: what was answered, and what lets it stand again."""
+    return [d for d in (_digest("answers", q), _stands_digest(q)) if d]
+
+
 def _asked_digests(q) -> list[str]:
     """What the store keeps of a question asked here: its words (`asked_here`) and, for an answer orch gives
     by itself, everything the person is shown with the recommended option (`shown_here`, ORCH-5310)."""
@@ -553,6 +568,7 @@ def remember(root: Path, tid, found: dict[str, list], held_now: dict[str, set] |
         return False
     new = {k: [d for d in (_digest(k, o) for o in found.get(k) or []) if d] for k in KINDS}
     new["asked"] = [d for q in found.get("asked") or [] for d in _asked_digests(q)]
+    new["answers"] = [d for q in found.get("answers") or [] for d in _answer_digests(q)]
     root = Path(root)
     there = os.path.lexists(_own_path(root, tid))
     if not any(new.values()) and (held_now is None or not there):
@@ -943,6 +959,23 @@ def answer_proven(root: Path, ticket, question) -> bool:
             and line_digest(h) in own.get("lines", ())
             for h in hist
         )
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+
+
+def answer_stands_here(root: Path, ticket, question) -> bool:
+    """May this answer count for the same question asked again (tickets.standing_answer)? Sync never enabled:
+    yes, as before. Otherwise only when it was given on this computer and everything it rests on (the reasons,
+    facts and steps the person saw, and when they answered) is as it was then. Never raises (an error is no
+    proof)."""
+    root = _need_root(root)
+    try:
+        if not sync_enabled(root):
+            return True
+        if not isinstance(ticket, dict) or not isinstance(question, dict):
+            return False
+        d = _stands_digest(question)
+        return d is not None and d in (_own(root, ticket.get("id")) or {}).get("answers", ())
     except Exception:  # noqa: BLE001 - fail closed
         return False
 
