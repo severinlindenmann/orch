@@ -3754,7 +3754,8 @@ function startInline(control, typed = null) {
     if (save && field === 'title' && !value && before) window.orch.toast('A ticket needs a title. The old one is kept.', 'error');  // ORCH-185: never restore it silently
     else if (save && value !== before) {
       const refused = await saveField(t, field, value);
-      if (refused?.failed && (kept = keepTyped(host, key))) { done = false; return; }
+      // the owner is a short name, mostly picked: its row goes back to the saved one (O-08)
+      if (refused?.failed && field !== 'owner' && (kept = keepTyped(host, key))) { done = false; return; }
       if (refused?.keepKey) { keepInline(t, field, host, key, value, refused); return; }  // ORCH-4312: the lock stays with the offer
     }
     locks.delete(key);

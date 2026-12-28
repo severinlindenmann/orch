@@ -15,21 +15,22 @@ class Node {
   addEventListener(k, fn) { this.listeners[k] = fn; }
   setAttribute() {}
   setSelectionRange() {}
+  after() {}
   focus() {}
 }
 const tick = () => new Promise(r => setTimeout(r, 5));
 
 function setup(field, answers) {
   const sent = [], toasts = [], locks = new Set(), host = new Node('span'), page = {};
-  const t = {id:'t_one', title:'Old title', note:'Old note', revision:3, ext:{crm:{customer:'Old customer'}}};
+  const t = {id:'t_one', owner:'Anna', title:'Old title', note:'Old note', revision:3, ext:{crm:{customer:'Old customer'}}};
   host.dataset.key = 'inline-' + field + '-t_one';
   const answer = async a => { sent.push(a); return answers.shift(); };
   const c = vm.createContext({
-    MULTILINE:['note'], FIELD_NAME:{title:'Title'}, FIELD_LABEL:{title:'title'}, propsAdding:new Map(), locks, capitalise:x => x, name:x => x, clean:x => x,
+    MULTILINE:['note'], FIELD_NAME:{title:'Title'}, FIELD_LABEL:{title:'title'}, propsAdding:new Map(), locks, state:{}, tickets:() => [], h:tag => new Node(tag), capitalise:x => x, name:x => x, clean:x => x,
     array:x => Array.isArray(x) ? x : [], addons:() => [{name:'crm', ticket_fields:{fields:[{key:'customer', title:'Customer', type:'text'}]}}],
     render() { c.drawn = (c.drawn || 0) + 1; }, ticketOf:() => t, el:tag => new Node(tag), button:() => new Node('button'),
     changeError:r => r.text, ownerChoices() {}, actRetry:(op, args) => answer(args()), act:(op, a) => answer(a),
-    window:{orch:{toast:(...x) => toasts.push(x)}, innerHeight:800, DashHelpers:{scrubText:x => x},
+    window:{orch:{toast:(...x) => toasts.push(x)}, innerHeight:800, DashHelpers:{scrubText:x => x, ownerName:x => x},
       addEventListener:(k, fn) => { page[k] = fn; }, removeEventListener:(k, fn) => { if (page[k] === fn) delete page[k]; }},
   });
   vm.runInContext(cut('async function saveAddonField', 'function liveLinkFor') + cut('async function saveField', '// A small calendar'), c);
@@ -87,4 +88,12 @@ test('a save that fails after the page was left does not hold the field', async 
   s.host.isConnected = false;
   await s.leave();
   assert.equal(s.locks.size, 0);
+});
+test('the owner goes back to the saved name, as before (O-08)', async () => {
+  const s = setup('owner', [AWAY]);
+  s.box().value = 'Bert';
+  await s.press('Enter');
+  assert.deepEqual(s.toasts, [[AWAY.text, 'error']]);
+  assert.equal(s.locks.size, 0);
+  assert.equal(s.drawn(), 1);
 });
