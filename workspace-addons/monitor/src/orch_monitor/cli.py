@@ -198,8 +198,10 @@ def computer_line(o: dict) -> str:
 
 
 def cmd_computers(args, root: Path) -> int:
-    doc = api.status(root)
-    others = doc["computers"][1:]
+    seen = {o["name"]: o for o in api.status(root)["computers"][1:]}  # as the loop saw them, at its last look
+    looks, now = remote.saved(root), time.time()
+    # one added since then has its first look saved by `computer add`; one removed since then is left out
+    others = [seen.get(c["name"]) or remote.doc_entry(c, looks.get(c["name"]), [], now) for c in remote.load(root)[0]]
     if not others:
         return emit(
             args,
