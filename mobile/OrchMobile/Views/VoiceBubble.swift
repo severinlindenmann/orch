@@ -383,7 +383,8 @@ struct AgentMemoBubble: View, Equatable {
     private var current: Bool { model.speech.current?.messageId == item.id }
     private var playing: Bool { model.speech.state == .playing(item.id) }
     private var listened: Bool { model.speech.isListened(item.id) }
-    private var playState: VoicePlayState { .agent(model.speech.state, id: item.id, listened: listened) }
+    private var failed: Bool { model.speech.failedId == item.id }
+    private var playState: VoicePlayState { failed ? .failed : .agent(model.speech.state, id: item.id, listened: listened) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -441,6 +442,9 @@ struct AgentMemoBubble: View, Equatable {
                 }
             }.padding(.vertical, 11).padding(.horizontal, 13)
                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous))
+            if failed {
+                Text("Audio not available, try again").themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("voice-failed")
+            }
             if current, let notice = model.speech.notice {
                 Text(notice).themeFont(13).foregroundStyle(Theme.muted)
             }
