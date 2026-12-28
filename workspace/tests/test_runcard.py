@@ -596,6 +596,17 @@ def test_a_key_after_a_carriage_return_is_hidden(tk):
     assert "AKIA" not in out and "next line" in out
 
 
+def test_a_password_of_the_command_is_hidden_when_it_is_printed_without_its_name(tk):
+    """#5779: a ticket with a run card goes to the person's other computers, with what the command printed."""
+    root, _ = tk
+    word = "hunter2" + "Kx9"
+    spec = {"command": f"./tool.sh -v --password {word}", "argv": ["./tool.sh", "-v", "--password", word]}
+    said = runcard.masked_output(root, spec, f"No entry for {word}\nuse ./tool.sh -v\nAll done.")
+    assert said == "(hidden: repeats a word of the command)\nuse ./tool.sh -v\nAll done."
+    plain = {"command": "npm run build", "argv": ["npm", "run", "build"]}
+    assert runcard.masked_output(root, plain, "build started") == "build started"
+
+
 def test_output_not_compared_with_the_saved_keys_is_hidden_whole(tk, monkeypatch):
     """Fail closed (ORCH-3279): when the saved keys cannot be read, no line shows, not only line 1."""
     from orch import phone_results

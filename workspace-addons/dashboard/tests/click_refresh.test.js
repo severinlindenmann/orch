@@ -34,7 +34,7 @@ function harness() {
     var CustomEvent = function () {};
     ${slice('let served = null;', 'function route() {')}
     ${slice('async function act(', 'const LOST_NOT_DONE')}
-    let serverBoot = null; const noteBoot = () => false; const actLost = async () => ({ok:false, status:0, text:''});
+    let serverBoot = null, stateOldAt = 0, oldChanged = false; const noteBoot = () => false; const actLost = async () => ({ok:false, status:0, text:''});
     ${slice('async function actAnswer(', '// ORCH-3569: no sign-in')}
     ${slice('async function refresh()', 'function dialog(')}
     this.act = act; this.accept = accept; this.refresh = refresh;

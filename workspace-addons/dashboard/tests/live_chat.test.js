@@ -712,3 +712,24 @@ test('ORCH-5303: after Run here a chat goes to its end only down to the line abo
   box.on.wheel({target: box.wrap});
   assert.equal(end(box), 1000, 'the person scrolled');
 });
+
+test('ORCH-6475: a served page is a link only on the workspace\'s own computer (#5798)', () => {
+  const box = {OrchPlaces:require(path.join(web, 'places.js')), location:{origin:''}};
+  const kids = [], el = () => ({append:(...x) => kids.push(...x)});
+  box.window = {UI:{result:() => el(), resultRow:x => x}};
+  box.h = (tag, props, ...c) => ({tag, props, c, append:(...x) => kids.push(...x, ...c)});
+  box.liveTalkProved = () => new Set();
+  const src = source.slice(source.indexOf('function liveTalkOut('), source.indexOf('// ---- ORCH-3275'));
+  const served = source.slice(source.indexOf('function liveServedRow('), source.indexOf('// --- the page ---'));
+  vm.createContext(box);
+  vm.runInContext(served + src + '\nthis.out = liveTalkOut;', box);
+  const rowsFor = origin => {
+    box.location.origin = origin;
+    const made = [];
+    box.h = (tag, props, ...c) => { const n = {tag, props, c:c.flat(), append:() => {}}; made.push(n); return n; };
+    box.out('t_abcdef', [{kind:'preview', url:'http://127.0.0.1:8790/thank-you'}]);
+    return plain(made.find(n => n.props.className === 'result-rows').c);
+  };
+  assert.deepEqual(rowsFor('http://localhost:8787'), [{kind:'preview', href:'http://127.0.0.1:8790/thank-you'}]);
+  assert.deepEqual(rowsFor('https://orch.example.org'), [{kind:'preview', href:'', name:'127.0.0.1:8790/thank-you', meta:'Runs on the workspace\'s computer'}]);
+});

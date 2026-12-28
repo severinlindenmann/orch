@@ -74,7 +74,7 @@ module.exports = {
     await pane.locator('[data-key="live-pane-more"]').waitFor({ timeout: 10000 });
     const stop1 = await more(pane, 'live-more-stop');
     await act('run.interrupt', () => stop1.click(), { refused: true });
-    await page.getByText(/no step to stop/).first().waitFor({ timeout: 5000 });
+    await page.getByText(/Nothing is running right now, so there is nothing to stop\.$/).first().waitFor({ timeout: 5000 });
     await (await more(pane, 'live-more-end')).click();
     await pane.locator('[data-key="live-end-ask"]').waitFor();
     must(await pane.getByText('End Manager?').count(), 'End does not ask once before it ends the Manager');
@@ -100,7 +100,7 @@ module.exports = {
     const stop2 = await more(ep, 'live-more-stop');
     must(!(await stop2.isDisabled()), 'Stop is greyed when nothing runs');
     await stop2.click();
-    await page.getByText(/Nothing is running right now, so there is nothing to stop/).first().waitFor({ timeout: 5000 });
+    await page.getByText(/there is nothing to stop\. Type a message below/).first().waitFor({ timeout: 5000 });
     await shot('pane-idle-note', ep);
 
     // 3. The wall: the chat helper's tile More: Stop (not greyed, ORCH-1362: says nothing runs), End session asks, then ends.
