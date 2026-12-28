@@ -194,13 +194,8 @@ def _box(ctx: dict):
 
 
 def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
-    import orch
-
-    argv = [sys.executable, "-P", "-m", "orch.sandboxescape", "_probe", name, str(ctx_file)]
-
-    src = str(Path(orch.__file__).resolve().parent.parent)  # the child imports this same orch
-    path = os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH", "")) if p)
-    env = {**os.environ, "HOME": ctx["home"], "USERPROFILE": ctx["home"], "PYTHONPATH": path}
+    argv = [sys.executable, "-I", "-P", "-m", "orch.sandboxescape", "_probe", name, str(ctx_file)]
+    env = {**os.environ, "HOME": ctx["home"], "USERPROFILE": ctx["home"]}
     box = _box(ctx) if wrapped else None
     try:
         if box is not None:
