@@ -147,6 +147,14 @@ def test_which_words_name_a_folder_file(proj, command, files):
     assert [f.replace(os.sep, "/") for f in agentscript.named(proj.resolve(), command)] == files
 
 
+def test_the_name_is_the_one_the_command_has_whatever_the_system_makes_of_it(proj, monkeypatch):
+    """Windows drops a dot at the end of a folder's name when it is asked for a path (relpath asks it)."""
+    real = os.path.relpath
+    monkeypatch.setattr(os.path, "relpath", lambda *a: real(*a).replace("." + os.sep, os.sep))
+    got = agentscript.named(proj.resolve(), "sh -c './go.sh;./more'")
+    assert [f.replace(os.sep, "/") for f in got] == ["go.sh;./more", "go.sh", "more"]
+
+
 def test_a_path_from_the_top_names_a_folder_file_too(proj):
     root = proj.resolve()
     command = f"{root.as_posix()}/tools/agent"

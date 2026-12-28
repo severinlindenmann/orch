@@ -100,7 +100,8 @@ def named(root: Path, command: str, relative: bool = False) -> list[str]:
         full = os.path.normpath(os.path.join(top, word))
         real = os.path.join(os.path.realpath(os.path.dirname(full)), os.path.basename(full))
         here = next((p for p in (full, real) if _inside(p, top)), None)  # real: /tmp is a link on a Mac
-        if here and (rel := os.path.relpath(here, top)) not in out:
+        # cut, not relpath: that asks Windows, which drops a dot at the end of a name
+        if here and (rel := here[len(top) :].lstrip(os.sep)) not in out:
             out.append(rel)
     return out
 
