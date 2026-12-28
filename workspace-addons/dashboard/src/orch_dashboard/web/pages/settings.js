@@ -386,7 +386,11 @@ async function peopleAction(action, control) {
     const name = value('settings-people-name');
     if (!name) { document.querySelector('[data-key="settings-people-name"]')?.focus(); return; }
     const r = await settingsSend('people.add', {name, rights:['write'], revision}, 'people');
-    if (r.ok) { window.orch.toast('Added ' + name + '.', 'ok'); document.querySelector('[data-key="settings-people-name"]')?.focus(); }
+    if (r.ok) {
+      window.orch.toast('Added ' + name + '.', 'ok');
+      const field = document.querySelector('[data-key="settings-people-name"]');
+      if (field) { field.value = ''; field.focus(); }
+    }
   } else if (action === 'people-rename' && person) { peopleRenaming = person.id; peopleRemoving = null; render(); document.querySelector('[data-key="settings-people-rename-name"]')?.select();
   } else if (action === 'people-rename-cancel') { peopleRenaming = null; render();
   } else if (action === 'people-rename-save' && person) {
@@ -1647,7 +1651,7 @@ function openAgentForm(control) {
   locks.add('settings-add-slot');
   const input = (tag, attrs = {}) => Object.assign(el(tag, 'input'), attrs);
   const nameIn = input('input', {type:'text', placeholder:'Name, e.g. report-tool', maxLength:32});
-  const cmdIn = input('input', {type:'text', placeholder:'report-tool --task {task}'});
+  const cmdIn = input('input', {type:'text', placeholder:'report-tool --task {prompt}'});
   const via = input('select');
   via.append(new Option('The task goes in as an argument', 'arg'), new Option('The task goes in on stdin', 'stdin'));
   const err = el('p', 'bad'); err.setAttribute('role', 'alert');
