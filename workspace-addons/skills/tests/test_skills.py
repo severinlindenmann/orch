@@ -610,3 +610,10 @@ def test_a_full_disk_says_so_and_not_close_a_program(monkeypatch, capsys):
     err = capsys.readouterr().err
     assert err.startswith("Refused: The disk is full, so orch could not save this."), err
     assert "Close any program" not in err
+
+
+def test_orch_6527_help_shows_no_inner_word_of_a_hidden_command(capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--help"])
+    assert e.value.code == 0
+    assert "SUPPRESS" not in capsys.readouterr().out
