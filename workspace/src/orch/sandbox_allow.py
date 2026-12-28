@@ -300,7 +300,7 @@ def changed(root: Path, tid: str, old: str, q: dict, by: str) -> None:
     after_answer(root, tid, q, by)
 
 
-def take_back(root: Path, tid: str, qid: str, by: str) -> dict:
+def close_again(root: Path, tid: str, qid: str, by: str) -> dict:
     """End what the answer to this question allowed. Narrower, so anyone may."""
     from orch import tickets
 

@@ -159,10 +159,10 @@ def test_take_back_and_the_end_of_the_ticket(proj, tid):
     q = ask(proj, tid, host="photos.example.com")
     say(proj, tid, q)
     assert sandbox_allow.addresses(proj, tid) == {("photos.example.com", 80), ("photos.example.com", 443)}
-    sandbox_allow.take_back(proj, tid, q["id"], ME)
+    sandbox_allow.close_again(proj, tid, q["id"], ME)
     assert not sandbox_allow.addresses(proj, tid)
     with pytest.raises(Refused, match="allows nothing"):
-        sandbox_allow.take_back(proj, tid, q["id"], ME)
+        sandbox_allow.close_again(proj, tid, q["id"], ME)
     say(proj, tid, ask(proj, tid, host="b.example.com"))
     tickets.set_status(proj, tid, "dropped", ME)
     tickets.set_status(proj, tid, "open", ME)
@@ -212,7 +212,7 @@ def test_an_allowed_address_opens_and_closes_while_the_helper_works(proj, tid, m
         assert b" 200 " in said
         c.sendall(b"hello")
         assert c.recv(99) == b"hello"
-        sandbox_allow.take_back(proj, tid, q["id"], ME)
+        sandbox_allow.close_again(proj, tid, q["id"], ME)
         time.sleep(0.1)
         c.sendall(b"more")
         assert c.recv(99) == b""  # the open connection ends too
@@ -260,7 +260,7 @@ def test_the_review_card_answers_and_changes_it_too(proj, tid):
         ask(proj, tid, host="photos.example.com")
     again = review.change(proj, tid, no["id"], "ok", sandbox_allow.YES, by=ME, via="dashboard", person=True)
     assert hosts() == ["photos.example.com"]
-    sandbox_allow.take_back(proj, tid, again["id"], ME)
+    sandbox_allow.close_again(proj, tid, again["id"], ME)
     assert hosts() == []
 
 

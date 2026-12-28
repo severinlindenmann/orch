@@ -1,10 +1,10 @@
 // ORCH-4383 (owner picked look A): the sandbox stopped the helper at a folder and an address. Both stand on one card at
 // the top of the ticket. A folder that is not there offers Check again; Allow for this ticket on the address moves it to
-// "Allowed for this ticket", also after a reload; Take back ends it. The helper itself cannot allow anything.
+// "Allowed for this ticket", also after a reload; Take back ends it. Review answers the same question. The helper itself cannot allow anything.
 module.exports = {
   name: 'Ticket: Allow for this ticket, Take back',
-  covers: ['answer', 'answer.take_back'],
-  async run({ page, open, reload, act, must, orch, orchAsPerson }) {
+  covers: ['answer', 'answer.take_back', 'review.answer'],
+  async run({ page, open, reload, act, until, must, orch, orchAsPerson }) {
     const id = JSON.parse(orchAsPerson('ticket', 'new', 'Add photos of the new shop', '--json')).id;
     orchAsPerson('config', 'set', 'sandbox.network', 'list');
     orchAsPerson('config', 'set', 'sandbox.mode', 'on');
@@ -38,6 +38,21 @@ module.exports = {
       await reload();
       await page.locator(`[data-key="ticket-page-${id}"]`).waitFor({ timeout: 20000 });
       must(await held.count() === 0, 'taken back stays taken back');
+
+      orch('ask', id, 'The voucher pictures are there.', '--address', 'cards.example.com');
+      const review = 'core:q:' + id + ':q3';
+      await until(s => (s.review?.cards || []).some(c => c.id === review), 'the question is on Review', 120);
+      await open('#review?card=' + encodeURIComponent(review));
+      const swipe = page.locator('.swipe-card:not([aria-hidden])').first();
+      await swipe.getByText('cards.example.com').first().waitFor({ timeout: 20000 });
+      await act('review.answer', async () => {
+        await page.getByRole('button', { name: /Allow for this ticket/ }).first().click();
+        const send = page.locator('.swipe-bar').getByRole('button', { name: /^(Send|Use|Answer|OK)/ }).first();
+        if (await send.isVisible().catch(() => false) && await send.isEnabled()) await send.click({ timeout: 3000 }).catch(() => {});
+      });
+      await open('#ticket/' + id);
+      await held.waitFor({ timeout: 20000 });
+      must(/cards\.example\.com/.test(await held.innerText()), 'allowed on Review, it stands on the ticket');
     } finally {
       orchAsPerson('config', 'set', 'sandbox.mode', 'off');
       orchAsPerson('config', 'set', 'sandbox.network', 'open');

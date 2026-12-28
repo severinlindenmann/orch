@@ -2606,7 +2606,7 @@ def run(args: argparse.Namespace) -> None:
 
         if args.answer is not None or args.discard:
             raise Refused("--take-back goes alone: orch answer <ticket> q3 --take-back")
-        row = sandbox_allow.take_back(root, args.id, args.question, tickets.acting_by(args))
+        row = sandbox_allow.close_again(root, args.id, args.question, tickets.acting_by(args))
         _out(args, row, f"Took back: {row['what']}. The ticket's helper cannot use it any more.")
     elif cmd == "answer" and args.discard:
         _run_answer_discard(args, root)
