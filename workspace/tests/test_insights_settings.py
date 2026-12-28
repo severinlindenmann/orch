@@ -294,10 +294,12 @@ def _untouched(ws):
     assert _changes(ws) == []
 
 
-@pytest.mark.parametrize("mark", ["--by", "ORCH_RUN", "CLAUDECODE"])
+@pytest.mark.parametrize("mark", ["--by", "ORCH_RUN", "CLAUDECODE", "no terminal"])
 def test_a_helper_never_deletes_the_detail(ws, rec, run, monkeypatch, mark):
     """Issue 6082: only the description said so. A name in --by does not make a helper the person."""
-    if mark != "--by":
+    if mark == "no terminal":
+        monkeypatch.setattr(tickets, "attended", lambda: False)
+    elif mark != "--by":
         monkeypatch.setenv(mark, "r_helper1" if mark == "ORCH_RUN" else "1")
     by = "agent:claude" if mark == "--by" else "human:pat"
     for ticket in (rec[0], "t_nothere1"):  # refused before anything else
@@ -307,9 +309,11 @@ def test_a_helper_never_deletes_the_detail(ws, rec, run, monkeypatch, mark):
 
 
 @pytest.mark.parametrize("at_terminal", [True, False])
-def test_a_person_and_the_page_still_delete_the_detail(ws, rec, run, monkeypatch, at_terminal):
-    """The page runs the command with the person's name and no terminal."""
+def test_a_person_and_the_page_still_delete_the_detail(ws, rec, run, monkeypatch, person_grant, at_terminal):
+    """The page has no terminal: its signed-in session hands a one-time grant."""
     monkeypatch.setattr(tickets, "attended", lambda: at_terminal)
+    if not at_terminal:
+        person_grant(ws)
     by = () if at_terminal else ("--by", "human:pat")
     code, out, err = run("record", "delete-detail", rec[0], "--json", *by)
     assert code == 0 and json.loads(out)["deleted"] == 2, out + err

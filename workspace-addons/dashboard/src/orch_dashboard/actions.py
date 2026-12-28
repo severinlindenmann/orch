@@ -4562,6 +4562,7 @@ DRAFT_GRANT_OPS = frozenset(
     {
         *("answer", "review.answer", "ticket.patch", "message.send", *MOBILE_REPLY_OPS),
         *("group.say", "group.share", "group.add", "group.remove"),
+        "record.delete",  # what it deletes does not come back
     }
 )
 # ORCH-6481: an add-on's button whose command adds a workspace to a chat for the person

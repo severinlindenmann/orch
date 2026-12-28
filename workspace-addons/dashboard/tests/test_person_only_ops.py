@@ -1,6 +1,6 @@
 """ORCH-6481: what only a person may do goes on working from the signed-in page, also for a page server that a
-helper started: who is in a chat (issue 6850) with a one-time grant, the rest with the person's clean environment
-(issue 6082)."""
+helper started: who is in a chat (issue 6850) and what is deleted for good (issue 6082) with a one-time grant, the
+rest with the person's clean environment."""
 
 import pytest
 
@@ -40,10 +40,11 @@ def _has_grant(seen):
     [
         ("group.add", {"ticket": TID, "workspace": "ws_hom0000001"}),
         ("group.remove", {"ticket": TID, "workspace": "ws_hom0000001"}),
+        ("record.delete", {"ticket": TID}),
         ("addon.act", {"addon": "factory", "verb": "ask", "target": f"{TID}:s1:ws_hom0000001:0"}),
     ],
 )
-def test_who_is_in_a_chat_goes_with_the_persons_grant(ws, monkeypatch, op, args):  # noqa: F811
+def test_the_click_goes_with_the_persons_grant(ws, monkeypatch, op, args):  # noqa: F811
     assert _has_grant(_click(ws, monkeypatch, op, args))
 
 
@@ -52,13 +53,12 @@ def test_another_add_on_button_gets_no_grant(ws, monkeypatch):  # noqa: F811
     assert not _has_grant(_click(ws, monkeypatch, "addon.act", args))
 
 
-@pytest.mark.parametrize("op, args", [("private.move", {}), ("record.delete", {"ticket": TID})])
-def test_the_page_of_a_helpers_server_still_acts_as_the_person(ws, monkeypatch, op, args):  # noqa: F811
+def test_the_page_of_a_helpers_server_still_acts_as_the_person(ws, monkeypatch):  # noqa: F811
     from orch import config, tickets
 
     monkeypatch.setenv("CLAUDECODE", "1")
     monkeypatch.setenv("ORCH_RUN", "r_helper1")
-    seen = _click(ws, monkeypatch, op, args)
+    seen = _click(ws, monkeypatch, "private.move", {})
     by = seen["argv"][seen["argv"].index("--by") + 1]
     for k in ("CLAUDECODE", "ORCH_RUN"):
         assert k not in seen["env"]
