@@ -54,6 +54,7 @@ HOST_SLOW_RC = 78  # run.sh: the tests were still moving at the time limit (coun
 HOST_FULL = "host full"
 HOST_STOPPED = "host stopped"
 HOST_SLOW = "host slow"
+SHORT = "SHORT SET only"  # in the text of a result from a small clone
 SLOT_BUSY = "slot busy"
 TRY_LATER = (SLOT_BUSY, HOST_FULL, HOST_STOPPED, HOST_SLOW)
 COUNTED = (HOST_STOPPED, HOST_SLOW)
@@ -217,7 +218,7 @@ def outcome_of(rc: int, why: str, mins: int, short: bool = False) -> tuple[str, 
     if short:  # a small clone (run.sh): never read as the full check
         word = "passed" if rc == 0 else f"failed (exit {rc})"
         return ("success" if rc == 0 else "failure",
-                f"{why}: SHORT SET only {word} (start, add-ons, processes, paths), small VM, {mins} min")
+                f"{why}: {SHORT} {word} (start, add-ons, processes, paths), small VM, {mins} min")
     if rc == 0:
         return "success", f"{why}: passed in {mins} min on a fresh Windows VM"
     return "failure", f"{why}: failed (exit {rc}) in {mins} min on a fresh Windows VM"
@@ -307,10 +308,13 @@ def main() -> int:
             outcome, text = attempt(sha, why, repo_dir, out_root)
             if outcome == "failure":  # a test that failed by chance does not count: one re-run before it says failure
                 post(sha, "pending", f"{why}: failed once, running again")
+                first = text
                 outcome, text = attempt(sha, why, repo_dir, out_root)
                 if outcome in TRY_LATER:  # the first, real failure stands: a full host on the re-run never hides it
                     found = "Windows VM busy" if outcome == SLOT_BUSY else "host full"
                     outcome, text = "failure", f"{why}: failed, and the re-run found the {found}"
+                elif outcome == "success" and SHORT in text and SHORT not in first:  # it never ran what failed
+                    outcome, text = "failure", f"{why}: failed, and the re-run could only do the short set"
                 else:
                     text += " (after one re-run)"
             stops = st.setdefault("host_stopped", {})  # per commit, kept until that commit has a final result

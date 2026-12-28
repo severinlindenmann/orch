@@ -611,6 +611,29 @@ def test_a_busy_vm_slot_is_try_later_and_never_hides_a_real_failure(monkeypatch,
         assert state == "failure" and "the re-run found the Windows VM busy" in text
 
 
+@pytest.mark.parametrize("first_short,state", [(False, "failure"), (True, "success")])
+def test_a_short_re_run_never_hides_a_full_runs_failure(monkeypatch, tmp_path, first_short, state):
+    d = _dispatch()
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setenv("WINVM_SELF_UPDATE", "0")
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
+    monkeypatch.setattr(d, "release_heads", lambda: [])
+    monkeypatch.setattr(d, "develop_head", lambda: "abc123")
+    monkeypatch.setattr(d, "status_of", lambda sha: "")
+    monkeypatch.setattr(d, "others_waiting", lambda: False)
+    posts, runs = [], [(1, first_short), (0, True)]
+    monkeypatch.setattr(d, "post", lambda sha, st, text: posts.append((st, text)))
+
+    def attempt(sha, why, *a):
+        rc, short = runs.pop(0)
+        return d.outcome_of(rc, why, 0, short)
+
+    monkeypatch.setattr(d, "attempt", attempt)
+    assert d.main() == 0
+    assert posts[-1][0] == state
+
+
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
 def test_a_setup_that_exits_with_a_try_later_code_is_still_a_failure(tmp_path):
     # ORCH-6493: setup runs the tested source in the VM; its exit code never reaches the dispatcher as 75-78.
