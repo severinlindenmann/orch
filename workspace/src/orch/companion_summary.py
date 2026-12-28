@@ -24,7 +24,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from orch import brake, inbox_suggest, tickets
+from orch import brake, inbox_suggest, startask, tickets
 from orch import companion_ws as cw
 from orch.errors import Refused
 
@@ -202,7 +202,7 @@ def summarize(wid: str, key: str, rec: str) -> dict:
     prompt = f"{BRIEF}\n\n<transcript>\n{cut}{note}\n</transcript>"
     try:
         answer, cost = _ask(root, prompt)
-    except (subprocess.TimeoutExpired, inbox_suggest.CallFailed):
+    except (subprocess.TimeoutExpired, inbox_suggest.CallFailed, startask.NoSignIn):
         return _err("no_summary", id=wid)
     except Refused:  # the agent has no answer without tools (adapter `answer`)
         return _err("no_model", id=wid)

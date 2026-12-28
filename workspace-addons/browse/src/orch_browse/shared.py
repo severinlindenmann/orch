@@ -39,6 +39,8 @@ from .proxy import OpenFilter
 IDLE_SECONDS = 30 * 60
 KEY_SECONDS = 24 * 3600  # a run that was killed never gives its key back: a key nobody used for a day ends
 LOG_MAX = 5_000_000
+NAT64_SECONDS = 60  # how often the network's own IPv6 prefixes are read again while the browser runs
+NAT64_WAIT = 5  # a start waits this long for them; a slower answer counts when it comes
 SERVICE = "browser"
 RUN_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
 
@@ -365,6 +367,8 @@ class Server:
         self.keys_mark: tuple | None = None
         self.touched: set[str] = set()
         self.starting = asyncio.Lock()
+        self.nat64_read: asyncio.Task | None = None
+        self.nat64_at = 0.0
         self.gone: asyncio.Task | None = None
         self.stopping = asyncio.Event()
         self.why = ""
@@ -441,6 +445,21 @@ class Server:
             with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write(json.dumps({"t": round(time.time(), 3), "ticket": ticket, "host": host}) + "\n")
 
+    async def read_nat64(self) -> None:
+        """The network's own IPv6 spelling of IPv4 addresses, so a metadata address cannot hide in it. Read again
+        before each browser start and while it runs: the network changes under a process that lives for days
+        (ORCH-6478, #6116). A lookup that failed keeps the prefixes known so far."""
+        self.nat64_at = time.monotonic()
+        got = await asyncio.to_thread(netcheck.read_nat64)
+        if got is not None:
+            self.filter.nat64 = got
+
+    def nat64_again(self) -> asyncio.Task:
+        """One lookup at a time, beside the rounds: a slow name server never holds them up."""
+        if self.nat64_read is None or self.nat64_read.done():
+            self.nat64_read = asyncio.create_task(self.read_nat64())
+        return self.nat64_read
+
     async def ensure_browser(self) -> str:
         """The browser's private address; starts it when it does not run."""
         async with self.starting:
@@ -451,6 +470,7 @@ class Server:
             if self.browser.running() and self.gone and not self.gone.done():
                 return self.browser.ws_url
             await self._after_end()
+            await asyncio.wait({self.nat64_again()}, timeout=NAT64_WAIT)
             try:
                 await asyncio.to_thread(self.browser.start, self.filter.port, self.folder / "browser.log")
                 self.gone = await self.door.follow(self.browser.ws_url)
@@ -630,6 +650,8 @@ class Server:
             self.used()
         if self.said != self._said():
             self.state()
+        if self.browser.proc is not None and time.monotonic() - self.nat64_at > NAT64_SECONDS:
+            self.nat64_again()
         quiet = time.monotonic() - self.used_at
         if self.browser.proc is not None and not self.browser.running():
             async with self.starting:
@@ -658,8 +680,7 @@ class Server:
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, self.stopping.set)
         await asyncio.to_thread(self.browser.clear_leftovers)
-        # the network's own IPv6 spelling of IPv4 addresses, so a metadata address cannot hide in it
-        self.filter.nat64 = await asyncio.to_thread(netcheck.nat64_prefixes)
+        await self.read_nat64()
         self.filter.start()
         old = paths.read_state(self.folder).get("port")
         await self.door.listen(old if isinstance(old, int) and 1024 <= old < 65536 else 0)
