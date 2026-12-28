@@ -264,7 +264,9 @@ def test_a_site_name_with_an_umlaut_is_a_site():
     assert "not on the site list" in nc.check_target("zürich.ch", 443, ["zurich.ch"])
 
 
-@pytest.mark.parametrize("name", ["ｌocalhost", "１２７.0.0.1", "127。0。0。1", "straße.de", "ü" * 64 + ".ch", "a..ü"])
+@pytest.mark.parametrize(
+    "name", ["ｌocalhost", "１２７.0.0.1", "127。0。0。1", "straße.de", "ü" * 64 + ".ch", "a..ü"]
+)
 def test_odd_letters_never_open_a_local_name_or_another_site(name):
     with pytest.raises(ValueError):
         nc.norm_site(name)

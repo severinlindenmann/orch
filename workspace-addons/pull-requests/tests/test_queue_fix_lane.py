@@ -22,7 +22,12 @@ def test_admit_reads_the_fix_label(ws):
             return v
 
     gh = Labelled({1: {}, 2: {}})
-    assert runner.admit(ws, gh, url(2)) == {"base": "develop", "login": "bot", "title": "Change 2", "fix_release": 33}
+    assert runner.admit(ws, gh, url(2)) == {
+        "base": "develop",
+        "login": "bot",
+        "title": "Change 2",
+        "fix_release": 33,
+    }
     assert "fix_release" not in runner.admit(ws, gh, url(1))
 
 

@@ -768,7 +768,11 @@ def _script(args, root: Path, out) -> int:
 
 def _target(root: Path, ref: str) -> str:
     """The ticket id `act` works on: the pages send the id, a person or a helper may type the ticket's number."""
-    return ref if ref == actions.WORKSPACE_TARGET or actions.TID.fullmatch(ref) else _role_ticket(root, ref)["id"]
+    return (
+        ref
+        if ref == actions.WORKSPACE_TARGET or actions.TID.fullmatch(ref)
+        else _role_ticket(root, ref)["id"]
+    )
 
 
 def _role_ticket(root: Path, ref: str) -> dict:
