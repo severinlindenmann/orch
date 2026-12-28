@@ -75,6 +75,7 @@ class _Run:
         self.done = threading.Event()
         self.left = False  # a build went on without it
         self.beside = False
+        self.place = True  # it takes one of the SIDE places
 
 
 class _Part:
@@ -126,14 +127,15 @@ class Parts:
                     part.began = time.monotonic()
                     part.run = part.unread = None
 
-    def _start(self, name: str, part: _Part, fn, args, keep: bool, beside: bool = False) -> _Run:
+    def _start(self, name: str, part: _Part, fn, args, keep: bool, beside=False, place=True) -> _Run:
         """(with the lock held)"""
         run = part.run = _Run()
         run.beside = beside
+        run.place = place and not beside  # one that waits for another computer takes none from the others
         ctx = contextvars.copy_context()  # the build's one look at the ticket files (data.ThreadPoolExecutor)
 
         def work():
-            if not beside:  # one that waits for another computer takes no place from the others
+            if run.place:
                 self.places.acquire()
             run.wall, run.began = time.time(), time.monotonic()
             run.placed.set()
@@ -150,7 +152,7 @@ class Parts:
     def _ended(self, name: str, part: _Part, run: _Run, keep: bool) -> None:
         with self.lock:
             left = run.left
-            if not left and not run.beside:
+            if not left and run.place:
                 self.places.release()  # one left alone gave its place back already (leave)
             mine = part.run is run
             if mine:
@@ -173,7 +175,8 @@ class Parts:
             if run.done.is_set() or run.left:
                 return
             run.left = True
-            self.places.release()
+            if run.place:
+                self.places.release()
         look = threading.Timer(max(0.0, run.began + SLOW - time.monotonic()), self._hangs, (name, run))
         look.daemon = True
         look.start()
@@ -256,7 +259,7 @@ class Build:
             return value
         return self.held[name] if self.held is not None and name in self.held else default
 
-    def start(self, name: str, fn, *args, default=None, beside: bool = False) -> _Taken:
+    def start(self, name: str, fn, *args, default=None, beside: bool = False, place: bool = True) -> _Taken:
         """Read this part now, side by side with the others. `beside`: it asks other computers, so its last value
         is taken at once and a new one is shown when it is there."""
         p, now = self.parts, time.monotonic()
@@ -293,7 +296,9 @@ class Build:
             limit = LIMIT if known else FIRST_LIMIT
             if name == "tickets" and self.held is None:
                 limit = TICKETS_FIRST_LIMIT
-            return _Taken(self, name, p._start(name, part, fn, args, name != "tickets"), limit, default)
+            return _Taken(
+                self, name, p._start(name, part, fn, args, name != "tickets", place=place), limit, default
+            )
 
     def _beside(self, run: _Run, before) -> None:
         """A new reading beside the build ended: build again when it says something else than the page shows."""
@@ -301,9 +306,10 @@ class Build:
         if run.error is None and run.value != before and not self.parts.closed:
             self.parts.again()
 
-    def now(self, name: str, fn, *args, default=None):
-        """Read this part and wait for it, at most its limit."""
-        return self.start(name, fn, *args, default=default).result()
+    def now(self, name: str, fn, *args, default=None, place: bool = True):
+        """Read this part and wait for it, at most its limit. place=False: a page answer waits for it, so it does not
+        queue behind the parts of a build that runs meanwhile (10 to 20 s on a busy computer)."""
+        return self.start(name, fn, *args, default=default, place=place).result()
 
     def late(self) -> list[dict]:
         """The parts this build went on without, for the page: [{part, words, since}] (since: when the shown value
