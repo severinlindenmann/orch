@@ -29,6 +29,7 @@ RUN = "r_8k2m01"
 DETAIL = {"input": "hello", "output": "world"}
 LINK = "reparse" if os.name == "nt" else "link"  # Windows sees a symlink as a reparse point first
 CORE = {
+    "_tree_size",  # ORCH-6427: sizes by listing and lstat through _walk, nothing opened
     "_identity",  # ORCH-634: fstat of an fd the core opened (the long-running reader's memory)
     "_quick",  # ORCH-634: lstat through _path_info of a run file and its pending folder
     "_quick_dirs",  # ORCH-634: lstat through _path_info of the folders a run file is reached through
