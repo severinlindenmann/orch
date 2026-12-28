@@ -1,7 +1,7 @@
 # Shared MCP servers: calls through the relay (ORCH-5189)
 
 **The relay's side is built**: the admin's sign-in and its renewal (ORCH-5190), the calls, the ticked tools and the log
-(ORCH-5191; admin routes in `relay-api.md`). The workspace's side is not built yet. This is the contract for ORCH-5190 to 5194, the plan the owner picked on ORCH-4623: the relay admin
+(ORCH-5191; admin routes in `relay-api.md`). So is the workspace's (ORCH-5192, `workspace/src/orch/mcpshared.py`). This is the contract for ORCH-5190 to 5194, the plan the owner picked on ORCH-4623: the relay admin
 signs in to an MCP server once with a team account, ticks tools and workspaces, and helpers in those workspaces use the
 server through the relay. No workspace ever holds that sign-in.
 
@@ -317,6 +317,7 @@ ms, sent, received, args, count}`.
 
 **Workspace** (`.orch/run/mcp-calls/<run>.jsonl`, `inventory.md`): the line it writes today plus `call` (the id from
 `X-Orch-Call`, `null` when none arrived) and `code`; `result` may also be `unknown`. Run and ticket stand only here.
+Its `result` follows the code (5.2), so a `signin_needed` after a `401` is `refused` here and `unknown` on the relay.
 
 The call id joins the two. The two `args` use different keys and cannot be compared.
 

@@ -3,6 +3,10 @@
 Two sources only: the servers the relay admin shared (`.orch/secrets/mcp.json`, written by `orch relay
 refresh`, and the key-store record inventory.py reads) and the workspace's own `.orch/mcp.json` (orch.mcp/1).
 - An admin name is never shadowed: a workspace entry of the same name is left out.
+- A server the relay admin signed in to once for the team (contracts/mcp-shared.md, ORCH-5192) comes as a name
+  and a label only, kept in the key-store record; its name wins over every other. Helpers reach it through the
+  relay (mcpshared.py). There is no address, no sign-in and no OK of it here.
+- This workspace can keep more tools of the admin's servers from its helpers (`block`), never allow more.
 - An admin's program runs on this computer, so a person here gives it their OK once (ORCH-5831); it is for the
   program with its arguments, and only another program asks again. An admin's address needs none.
 - Names: lower-case letters, digits, dash and underscore (`NAME_RE`); any other name is left out.
@@ -47,7 +51,8 @@ SHORT = 16  # hex characters of the version a person sees and confirms (64 bits)
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MAX_TABLE = 32 * 1024  # a config override longer than this would not fit a command line everywhere
 # the key-store record that holds the person's OKs and the servers turned off here (ORCH-5364):
-# {"ok": {name: version}, "off": [name], "admin_ok": {name: program_version}}
+# {"ok": {name: version}, "off": [name], "admin_ok": {name: program_version},
+#  "shared": {name: label} of the servers with a team sign-in, "blocked": {name: [tool]} blocked here (block)}
 RECORD = "mcp"
 ADMIN_WAITS = "the relay admin shared this program: a person's OK is needed before it runs here"
 OFF_WHY = "turned off here: no helper tool gets it"
@@ -56,6 +61,8 @@ OFF_WHY = "turned off here: no helper tool gets it"
 SHAPE_KEYS = {"command", "args", "url", "type", "label", "signin", "blocked_tools"}
 TOOL_RE = re.compile(r"^[A-Za-z0-9_./-]{1,128}\Z")  # one tool of a server, by its exact name; no patterns
 MAX_BLOCKED = 200
+SHARED_LABEL = re.compile(r"[^\x00-\x1f\x7f-\x9f\u2028\u2029]{1,64}")
+SHARED_NAME = "the relay shares a server of this name with a team sign-in; that one is used"
 KEY_KEYS = {"env", "headers", "profile", "http_headers", "env_http_headers", "bearer_token_env_var"}
 SETTING = "tool_mcp"  # workspace.tool_mcp = "on": the tools' own servers stay in helper runs too (orch home)
 TOOL_MCP = ("off", "on")
@@ -144,13 +151,93 @@ def admin_servers(root: Path) -> dict[str, dict]:
     return out
 
 
-def record_admin(root: Path, table: dict) -> None:
+def record_admin(root: Path, table: dict, shared=None) -> None:
     """Called by `orch relay refresh` when it writes .orch/secrets/mcp.json: the hash of the admin's server
-    table, kept in the key store (outside the folder). Only a file that matches it counts."""
+    table, kept in the key store (outside the folder). Only a file that matches it counts. shared: the refresh
+    field `mcp_shared`, the servers with a team sign-in (none from an older relay)."""
     with _record_lock(root):  # read and write as one step: an OK given at the same moment stays
         rec = _record(root)
         rec["admin"] = version(table if isinstance(table, dict) else {})
+        rec["shared"] = readable_shared(shared)
         _write_record(root, rec)
+
+
+def readable_shared(field) -> dict[str, str]:
+    """{name: label} of `mcp_shared`; an entry that breaks the contract is left out by itself."""
+    out = {}
+    for name, e in field.items() if isinstance(field, dict) else ():
+        label = e.get("label") if isinstance(e, dict) else None
+        if NAME_RE.match(name) and isinstance(label, str) and SHARED_LABEL.fullmatch(label):
+            out[name] = label
+    return out
+
+
+def shared_servers(root: Path) -> dict[str, str]:
+    """{name: label} of the servers the relay shares with one team sign-in, as the last refresh said. None
+    while this workspace is not connected to a relay."""
+    from orch import net
+
+    if not (net.secrets_dir(root) / "relay.json").is_file():
+        return {}
+    return {n: v for n, v in _kept(root, "shared").items() if NAME_RE.match(n)}
+
+
+def admin_names(root: Path) -> set[str]:
+    """Every name the relay admin gave out: no server of this workspace can use one."""
+    return {*admin_servers(root), *shared_servers(root)}
+
+
+def blocked_here(root: Path, name: str) -> list[str]:
+    """The tools of one of the admin's servers this workspace keeps from its helpers (block)."""
+    table = _record(root).get("blocked")
+    names = table.get(name) if isinstance(table, dict) else None
+    return [t for t in names if isinstance(t, str) and TOOL_RE.match(t)] if isinstance(names, list) else []
+
+
+def _from_admin(root: Path, name: str) -> str:
+    name = check_name(name)
+    if name in admin_names(root):
+        return name
+    if name in workspace_servers(root):
+        raise Refused(
+            f"{name} is this workspace's own server. Block its tools where it is added: "
+            f"orch mcp add {name} ... --block <tool>"
+        )
+    raise Refused(f"The relay admin shares no server named {name} here. See the list: orch mcp list")
+
+
+def block(root: Path, name: str, tools: list[str]) -> list[str]:
+    """Keep more tools of one of the admin's servers from the helpers here; all that are blocked here now."""
+    name = _from_admin(root, name)
+    if not all(TOOL_RE.match(t) for t in tools):
+        raise Refused("Give each tool by its exact name, as the server lists it.")
+    with _record_lock(root):
+        rec, now = _record(root), list(dict.fromkeys([*blocked_here(root, name), *tools]))
+        if len(now) > MAX_BLOCKED:
+            raise Refused(f"At most {MAX_BLOCKED} tools of one server can be blocked.")
+        table = rec.get("blocked") if isinstance(rec.get("blocked"), dict) else {}
+        rec["blocked"] = {**table, name: now}
+        _write_record(root, rec)
+    return now
+
+
+def unblock(root: Path, name: str, by: str | None = None) -> bool:
+    """Take back every block() of one server. A person only: helpers get more tools by it. What the relay
+    admin did not allow stays out."""
+    name = _from_admin(root, name)
+    try:
+        require_person(root, by)
+    except Refused:
+        raise Refused(
+            f"Only a person gives helpers blocked tools again, at a terminal: orch mcp block {name} --none"
+        ) from None
+    if not blocked_here(root, name):
+        return False
+    with _record_lock(root):
+        rec = _record(root)
+        rec["blocked"] = {k: v for k, v in rec["blocked"].items() if k != name}
+        _write_record(root, rec)
+    return True
 
 
 def _record(root: Path) -> dict:
@@ -354,8 +441,9 @@ def addon_servers(root: Path) -> dict[str, dict]:
 
 
 def entries(root: Path) -> list[dict]:
-    """Every server of both sources with its state, admin first, then by name:
-    {name, source: admin|workspace, state, why, server (the shape, None when it cannot be handed), version}.
+    """Every server of all sources with its state, the relay's first, then the admin's, then by name:
+    {name, source: relay|admin|workspace|addon, state, why, server (the shape, None when it cannot be handed),
+    version}. relay: signed in to once for the team, called through the relay ({"relay": True} is its shape).
     state: on (handed over), off (turned off here, set_off), needs-ok (a workspace entry without a person's OK
     for this version, or an admin's program without one), shadowed (an admin server has the name), bad-name,
     waits (needs a key or has an odd shape)."""
@@ -363,7 +451,16 @@ def entries(root: Path) -> list[dict]:
     admin = admin_servers(root)
     approved, programs = oks(root), admin_oks(root)
     off = off_here(root)
+    shared = shared_servers(root)
     out: list[dict] = []
+    for name in sorted(shared):
+        e = {"name": name, "source": "relay", "state": "on", "why": None, "server": {"relay": True}}
+        e.update(version=None, label=shared[name])
+        if kept := blocked_here(root, name):
+            e["blocked_tools"] = e["server"]["blocked_tools"] = kept
+        if name in off or denied_here(root, name):
+            e.update(state="off", why=OFF_WHY)
+        out.append(e)
     for source, table in (("admin", admin), ("workspace", workspace_servers(root))):
         for name in sorted(table):
             raw = table[name]
@@ -377,12 +474,16 @@ def entries(root: Path) -> list[dict]:
                 else:
                     if isinstance(raw.get("label"), str):
                         e["label"] = raw["label"][:64]
-                    if blocked(raw):
-                        e["blocked_tools"] = blocked(raw)
+                    if source == "admin" and got is not None and (more := blocked_here(root, name)):
+                        got["blocked_tools"] = list(dict.fromkeys([*got.get("blocked_tools", []), *more]))
+                    if (got or {}).get("blocked_tools") or blocked(raw):
+                        e["blocked_tools"] = (got or {}).get("blocked_tools") or blocked(raw)
                     if raw.get("signin") == "computer" and raw.get("command"):
                         e["own_signin"] = True
             if not NAME_RE.match(name):
                 e.update(state="bad-name", why="a name uses lower-case letters, digits, dash and underscore")
+            elif name in shared:
+                e.update(state="shadowed", why=SHARED_NAME)
             elif source == "workspace" and name in admin:
                 e.update(
                     state="shadowed", why="the relay admin shares a server of this name; the admin's is used"
@@ -487,7 +588,7 @@ def add(
     person's OK (approve) before helpers get it. block: the tools helpers do not get; None keeps the list a
     server of this name already has (a change of its address never unblocks a tool), [] clears it."""
     name = check_name(name)
-    if name in admin_servers(root):
+    if name in admin_names(root):
         raise Refused(f"The relay admin shares a server named {name}; choose another name.")
     if bool(command) == bool(url):
         raise Refused("Give either the program to start (after --) or an https address (--url).")
@@ -534,7 +635,7 @@ def remove(root: Path, name: str) -> bool:
     name = (name or "").strip()
     doc = _ws_doc(root)
     if name not in doc["servers"]:
-        if name in admin_servers(root):
+        if name in admin_names(root):
             raise Refused(f"{name} is shared by the relay admin; only the admin removes it.")
         return False
     if NAME_RE.match(name):  # a name written by hand that orch never uses has no sign-in
@@ -545,7 +646,7 @@ def remove(root: Path, name: str) -> bool:
         doc["allow"].pop(name, None)
     _ws_write(root, doc)
     _set_ok(root, name, None)
-    if name not in admin_servers(root):  # a shadowed entry of an admin's name: the admin's stays off
+    if name not in admin_names(root):  # a shadowed entry of an admin's name: the admin's stays off
         set_off(root, name, False)
     return True
 
@@ -581,6 +682,8 @@ def approve(
     name = check_name(name)
     admin = admin_servers(root).get(name)
     raw = workspace_servers(root).get(name) if admin is None else admin
+    if name in shared_servers(root):
+        raise Refused(f"{name} is shared by the relay admin and needs no OK here. See it with: orch mcp list")
     if raw is None:
         raise Refused(f"There is no workspace server named {name}.")
     program = shape(admin)[0] if admin is not None else None

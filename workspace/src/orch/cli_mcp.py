@@ -1,4 +1,4 @@
-"""`orch mcp list | add | import | remove | ok | signin | signout | log`: the workspace's one MCP server
+"""`orch mcp list | add | import | block | remove | ok | signin | signout | log`: the workspace's one MCP server
 list, for every helper tool (mcplist.py, ORCH-4405), servers moved in from a tool (mcpimport.py, ORCH-4622),
 and one sign-in per server kept by orch (mcpsignin.py, mcpoauth.py, ORCH-4406). Servers the relay admin shared
 are listed too; only the admin changes those."""
@@ -61,6 +61,14 @@ def add_parsers(sub, common) -> None:
         action="store_true",
         help="mark a program that opens its own browser to sign in: signs in on this computer",
     )
+    k = s.add_parser(
+        "block",
+        parents=[common],
+        help="keep tools of a server the relay admin shares from helpers here; without a tool: list its tools",
+    )
+    k.add_argument("name")
+    k.add_argument("tool", nargs="*", help="a tool by its exact name")
+    k.add_argument("--none", action="store_true", help="helpers get every tool the admin allows again")
     r = s.add_parser("remove", parents=[common], help="remove a workspace server")
     r.add_argument("name")
     o = s.add_parser(
@@ -144,11 +152,16 @@ def _signin(root: Path, e: dict) -> str | None:
         return None
 
 
+TEAM_SIGNIN = "signed in by your relay admin"
+
+
 def _line(e: dict, raw: dict | None) -> str:
-    source = {"admin": "admin", "addon": "add-on"}.get(e["source"], "workspace")
+    source = {"admin": "admin", "relay": "admin", "addon": "add-on"}.get(e["source"], "workspace")
     head = f"{mcplist.plain(e['name'])}  ({source}): {STATE_WORDS[e['state']]}"
     if e.get("signin"):
         head += f", {SIGNIN_WORDS[e['signin']]}"
+    elif e["source"] == "relay":
+        head += f", {TEAM_SIGNIN}"
     elif e.get("own_signin"):
         head += f", {OWN_SIGNIN}"
     tail = f" - {mcplist.plain(e['why'])}" if e["why"] else ""
@@ -219,6 +232,9 @@ def dispatch(args, root: Path) -> bool:
     if args.sub == "import":
         _import_cmd(args, root)
         return True
+    if args.sub == "block":
+        _block(args, root)
+        return True
     if args.sub == "remove":
         gone = mcplist.remove(root, args.name)
         if not gone:
@@ -253,7 +269,42 @@ def dispatch(args, root: Path) -> bool:
     return False
 
 
-RESULT_WORDS = {"ok": "ok", "error": "error", "refused": "refused (blocked)", "no-answer": "no answer"}
+RESULT_WORDS = {
+    "ok": "ok",
+    "error": "error",
+    "refused": "refused",
+    "no-answer": "no answer",
+    "unknown": "cut, it may have happened",
+}
+
+
+def _result(r: dict) -> str:
+    """The outcome of one logged call; through the relay also why (its code, as words)."""
+    word, code = RESULT_WORDS.get(r.get("result"), "unknown"), r.get("code")
+    if r.get("result") == "refused" and "code" not in r:  # a server of this workspace: only for one reason
+        code = "blocked"
+    return f"{word} ({str(code).replace('_', ' ')})" if code else word
+
+
+def _block(args, root: Path) -> None:
+    from orch import mcpdoor
+
+    name = mcplist._from_admin(root, args.name)
+    tools = [t.strip() for x in args.tool for t in x.split(",") if t.strip()]
+    if args.none:
+        if tools:
+            raise Refused("Name the tools to block, or use --none to block none.")
+        changed = mcplist.unblock(root, name, _actor(args))
+        text = f"Helpers here get every tool of {name} the relay admin allows, from their next start."
+        return _out(args, {"name": name, "blocked_tools": [], "changed": changed}, text)
+    if tools:
+        now = mcplist.block(root, name, tools)
+        text = f"{_blocked_text(now)}\nHelpers here do not get them from their next start."
+        return _out(args, {"name": name, "blocked_tools": now}, text)
+    found, now = mcpdoor.tool_names(root, name), mcplist.blocked_here(root, name)
+    lines = [f"{mcplist.plain(t)}{'  (blocked here)' if t in now else ''}" for t in found]
+    text = "\n".join(lines) or f"{name} offers no tools to this workspace."
+    _out(args, {"name": name, "tools": found, "blocked_tools": now}, text)
 
 
 def _log(args, root: Path) -> None:
@@ -265,7 +316,7 @@ def _log(args, root: Path) -> None:
     names = {t: _name(root, t) for t in {str(r.get("ticket")) for r in rows}}  # PIL-5, as everywhere else
     lines = [
         f"{net.when(r.get('at'))}  {names[str(r.get('ticket'))]}  {r.get('server')} {r.get('tool')}: "
-        f"{RESULT_WORDS.get(r.get('result'), 'unknown')}, {r.get('ms')} ms"
+        f"{_result(r)}, {r.get('ms')} ms"
         for r in rows
     ]
     _out(
