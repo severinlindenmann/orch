@@ -127,3 +127,15 @@ def test_a_helper_is_told_the_proof_file_rule_before_it_is_refused(proj, new_tic
 
     text = runs.fresh_prompt(tickets.load(proj, new_ticket("t")), [], proj)
     assert "temp or scratch folder" in text and "--file` refuses" in text
+
+
+def test_a_refused_proof_file_in_a_hidden_folder_is_told_where_to_go(proj, run, tid, tmp_path):
+    """ORCH-6532: a helper's temp test folder is hidden, and there the refusal gave no next step."""
+    hidden = tmp_path.parent / f"{tmp_path.name}_out" / ".orch-test"
+    hidden.mkdir(parents=True)
+    (hidden / "run.txt").write_text("3 passed\n", encoding="utf-8")
+    assert run("check", "add", tid, "Test it")[0] == 0
+    code, _, err = run("check", "done", tid, "c1", "--file", str(hidden / "run.txt"))
+    assert code == 2 and "must be inside this workspace" in err
+    assert f"orch ticket artifacts-dir {tid}" in err  # the way on, with the real id
+    assert "orch ticket attach" not in err  # no ready-made command reads out of a hidden folder
