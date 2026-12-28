@@ -3356,7 +3356,12 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
     cmd = command(m, *argv)
     if any(line[0] in ("start", "restart") for line in lines):
-        return _start_detached(root, name, cmd, env)
+        code = _start_detached(root, name, cmd, env)
+        if code == 0 and m.get("background"):
+            from orch import services
+
+            services.note_started(root, name)  # in the list of what runs, as after `orch start` (#6761)
+        return code
     # the verb too is read behind options (`act --json on`)
     verbs = [v[0] for line in lines if line[0] == "act" for v in service_guard.addon_lines(line[1:])]
     for verb in verbs:

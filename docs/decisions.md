@@ -3,6 +3,10 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-27 (ORCH-6405, owner picked words A on q1): **a Merge click approves a change only when its card said so.**
+  Where GitHub may want the person's review, the card says "Your click also approves this exact version on GitHub."
+  (a CI workflow card keeps its own sentence). A card without these words adds no review; GitHub then refuses and
+  the reason goes back to the helper.
 - 2026-12-27 (ORCH-6376; owner on ORCH-4531, 18 Dec: "right now full access"): **a person can let the browser open every
   site** with one switch, All sites; the list is kept and counts again when it is off. Only a person turns it on, a helper asks
   with one card. This is for the walled browser (macOS and Windows), which still only reads and keeps this computer, the
@@ -727,6 +731,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-26 (ORCH-6227, owner picked draft D4): **a ticket can be pinned** when it is made or opened, to follow it. Home
   shows only what is new on pinned tickets; the tab Pinned of Tickets keeps all of them, also closed ones with what came
   out, until they are unpinned. A pin never changes how a ticket runs or "I review the result".
+- 2026-12-18 (ORCH-4531 q2, owner; built as ORCH-4538): **the browser has full access by default, and locked mode is a
+  switch per workspace.** On gives each ticket a fresh browser that only reads listed sites and turns the shared one off,
+  with its logins kept. Only a person switches it.
 - 2026-12-27 (ORCH-6352, owner): **what the person marked as read leaves Needs you, unanswered.** Read all on a workspace
   and Mark as read on a ticket take its entries off the list and out of the red number, on this phone or in this browser
   only. The question stays open everywhere; a new or changed one comes back. Only opening a ticket takes nothing away.

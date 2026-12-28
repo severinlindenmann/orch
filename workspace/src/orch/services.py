@@ -530,6 +530,54 @@ def _stop_low(root: Path, only: set[str] | None) -> None:
                 _call(root, e["addon"], mods[e["addon"]], "stop", restart=True)
 
 
+def _entry(
+    root: Path, row: dict, old: dict | None, files: str | None, launch: dict[str, str] | None = None
+) -> dict:
+    """The record of a running service. `old`: its record when it is still the same process. `launch`: the
+    recorded launch environment it was started with (a restart)."""
+    if old and old.get("env") and launch is None:
+        env = launchenv.clean(old["env"])  # already running: its record stays (size-limited)
+    else:
+        used = launchenv.apply(dict(os.environ), launch or {})
+        env = launchenv.capture(launchenv.service_env(used, launchenv.own_dirs(addons.orch_bin())))
+    # still the same process: its record stays (unknown for a service an older orch started)
+    inst = old.get("install") if old else install_id()
+    return {
+        "workspace": str(root),
+        "name": root.name,
+        "addon": row["addon"],
+        "pid": row["pid"],
+        **({"url": row["url"]} if row.get("url") else {}),
+        "started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "env": env,
+        **({"install": inst} if isinstance(inst, str) else {}),
+        **({"files": files} if isinstance(files, str) else {}),
+    }
+
+
+def note_started(root: Path, name: str) -> None:
+    """`orch <add-on> start` or `restart` went well: its process joins the list of running services, as after
+    `orch start` (#6761: status and the health check called it "not running" while it ran, and an update never
+    restarted it). The add-on's own `status` says what runs; nothing is started here. Best effort: the add-on
+    runs either way, so a busy or unreadable list never fails its start."""
+    root = root.resolve()
+    m = _services(root).get(name)
+    if m is None:
+        return
+    with contextlib.suppress(Refused, OSError), locked(timeout=10):
+        res = _call(root, name, m, "status")
+        if res.get("running") is not True or not pid_alive(res.get("pid")):
+            return
+        row = {"addon": name, "pid": res["pid"], "url": local_url(res.get("url"))}
+        listed = running(strict=True)
+        others = [e for e in listed if e["workspace"] != str(root) or e["addon"] != name]
+        if any(e not in others and e["pid"] == row["pid"] for e in listed):
+            return  # it ran already and is listed
+        _save([*others, _entry(root, row, None, _files_digest(m))])
+        if port := _url_port(row["url"]):
+            _remember_ports({name: port}, root)
+
+
 def _start(
     root: Path, only: set[str] | None, envs: dict[str, dict[str, str]], retire: bool = True
 ) -> list[dict]:
@@ -571,29 +619,7 @@ def _start(
             if same and _older_files(m, row["pid"], files):
                 late = f"{name} runs older files than are installed; {addons.RESTART_BY_HAND} {root}"
                 row["warning"] = f"{row['warning']} {late}" if row.get("warning") else late
-            if old and old.get("pid") == row["pid"] and old.get("env") and name not in envs:
-                launch = launchenv.clean(old["env"])  # already running: its record stays (size-limited)
-            else:
-                used = launchenv.apply(dict(os.environ), envs.get(name, {}))
-                launch = launchenv.capture(launchenv.service_env(used, launchenv.own_dirs(addons.orch_bin())))
-            entries.append(
-                {
-                    "workspace": str(root),
-                    "name": root.name,
-                    "addon": name,
-                    "pid": row["pid"],
-                    **({"url": row["url"]} if row.get("url") else {}),
-                    "started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "env": launch,
-                    # still the same process: its record stays (unknown for a service an older orch started)
-                    **(
-                        {"install": inst}
-                        if isinstance(inst := (old.get("install") if same and old else install_id()), str)
-                        else {}
-                    ),
-                    **({"files": files} if isinstance(files, str) else {}),
-                }
-            )
+            entries.append(_entry(root, row, old if same else None, files, envs.get(name)))
     _save(entries)
     _remember_ports(
         {r["addon"]: p for r in rows if r.get("running") and (p := _url_port(r.get("url")))}, root

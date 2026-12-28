@@ -231,7 +231,9 @@ snapped down to the list with a floor of 30 / 512, so a file edit alone never ma
 `insights.settings` proof bound to the new value (target `insights.keep_days=365`); lowering does not, and deletes nothing at once (the next pruning applies it).
 **Built so far (ORCH-5937):** once a day (`orch doctor data --clean`, datalimits.py) only the detail folders go, by age and
 by size (`apply_retention(details_only=True)`). No writer records `done` yet, so a run also counts as over when its last line is a day
-old and no ticket claims it. The fold into `counts/<day>.json` is not built, so run files stay and the counts are whole.
+old and no ticket claims it. The newest run of a ticket that is Working or Waiting keeps its details. The runs are counted
+one by one only when all of `detail/` is over `max_mb`; the background pass rests as long as it works, and one that was
+stopped goes on at the next start. `orch doctor data --clean --dry-run` says what would go (#6752). The fold into `counts/<day>.json` is not built, so run files stay and the counts are whole.
 The full rule, once the fold exists: pruning runs when a run ends and once a day:
 1. Before anything is deleted, the run is folded into `counts/<day>.json` (counts never depend on detail).
    Fold must be idempotent per run: retention may fold again after a run was skipped.

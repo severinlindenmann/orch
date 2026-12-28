@@ -76,6 +76,17 @@ test('before the first sign-in the page says what to expect, once', () => {
   global.browseList.doc = {screen: null};
 });
 
+test('in locked mode the kept logins stay listed and only all of them can be forgotten', () => {
+  fresh({on: true, shared: true, locked: true, sites: ['a.example']});
+  const card = s.browseSigninsCard();
+  assert.match(words(card), /a\.example/);
+  assert.doesNotMatch(words(card), /Every ticket can use these/);
+  assert.equal(button(card, 'forget'), undefined);
+  assert.ok(button(card, 'ask-all'));
+  fresh({on: true, shared: true, locked: true, sites: []});  // no first sign-in to prepare for
+  assert.equal(s.browseFirstNote(), null);
+});
+
 test('a list that does not load keeps the last one', async () => {
   fresh({on: true, shared: true, sites: ['a.example']});
   answers([true, {on: true, shared: true}]);

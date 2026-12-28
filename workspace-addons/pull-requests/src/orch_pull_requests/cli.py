@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import getpass
 import json
 import os
@@ -550,6 +551,14 @@ def _switch_cmd(args, root: Path) -> int:
     return 0 if pid else 1
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="orch pull-requests")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -796,12 +805,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         return _wait(root, url, args.max_wait * 60, args.json)
     except Refused as e:
+        _hand(e, p, argv)
         print(str(e), file=sys.stderr)
         if getattr(args, "json", False):  # the add-on CLI contract: with --json the refusal is on stdout too
             print(json.dumps({"error": str(e)}))
         return 2
     except Exception as e:  # the core's Refused (ticket not found ...) is plain words too
         if e.__class__.__name__ == "Refused":
+            _hand(e, p, argv)
             print(str(e), file=sys.stderr)
             if getattr(args, "json", False):  # the same contract as above: the refusal is on stdout too
                 print(json.dumps({"error": str(e)}))

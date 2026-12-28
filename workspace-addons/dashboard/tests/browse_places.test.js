@@ -459,3 +459,37 @@ test('ORCH-2458: your own browser gets the master\'s own words (own: true)', () 
   assert.equal(made[0].own, true); assert.equal(made[0].onHide, null);
   assert.equal(made[1].own, false); assert.equal(typeof made[1].onHide, 'function');
 });
+
+test('ORCH-4538: locked mode is one switch where there is a shared browser, and says what the list counts for', async () => {
+  const sw = () => find(lb.browseSitesCard(), n => n.props?.['data-key'] === 'browse-lock-switch');
+  reset(sitesDoc(['sbb.ch'])); assert.equal(sw(), null, 'no switch without a shared browser (locked: null)');
+  reset({...sitesDoc([]), locked: false});
+  assert.equal(sw().props['aria-checked'], 'false'); assert.equal(sw().props['data-on'], 'yes');
+  const off = words(lb.browseSitesCard());
+  assert.match(off, /helpers use the shared browser and open any site/); assert.match(off, /The list is empty, so in locked mode no page opens until you add one/); assert.match(off, /counts for your own browser, and for helpers in locked mode/);
+  assert.doesNotMatch(off, /Which sites may helpers open|Nothing else opens/, 'every site opens for helpers: the page does not say otherwise');
+  reset({...sitesDoc([]), locked: true});
+  assert.equal(sw().props['aria-checked'], 'true'); assert.match(words(lb.browseSitesCard()), /^Which sites may helpers open\?.*Nothing else opens/);
+  const posts = []; let answer = {ok: false, status: 409, text: async () => 'Locked mode is on, but the shared browser has not ended yet.'};
+  global.fetch = async (url, o) => o?.method === 'POST' ? (posts.push([url, JSON.parse(o.body)]), answer) : {ok: true, json: async () => ({...sitesDoc([]), locked: true, on: true, browsers: []})};
+  reset({...sitesDoc([]), locked: false});
+  const going = lb.browseLockSet(true);
+  assert.equal(sw().props.disabled, true); assert.match(words(lb.browseSitesCard()), /Closing the shared browser…/);
+  await going;
+  assert.deepEqual(posts, [['/api/browse/locked', {on: true}]]);
+  assert.equal(sw().props['aria-checked'], 'true', 'the page shows what the server says now');
+  assert.match(words(find(lb.browseSitesCard(), n => n.props?.role === 'alert')), /has not ended yet/);
+});
+
+test('ORCH-4538: All sites shows where the list counts, and locked mode never says "only this list" while it is on', () => {
+  const all = () => find(lb.browseSitesCard(), n => n.props?.['data-key'] === 'browse-all-switch');
+  const hint = () => words(find(lb.browseSitesCard(), n => n.props?.['data-key'] === 'browse-lock-hint'));
+  reset({...sitesDoc(['sbb.ch']), locked: false});
+  assert.equal(all(), null, 'the shared browser opens every site anyway');
+  reset({...sitesDoc(['sbb.ch']), locked: true});
+  assert.equal(all().props['aria-checked'], 'false'); assert.match(hint(), /only reads the sites on this list\./);
+  for (const locked of [true, false]) {                  // on: it can always be turned off again
+    reset({...sitesDoc([]), locked, all: true});
+    assert.equal(all().props['aria-checked'], 'true'); assert.doesNotMatch(hint(), /on this list|list is empty/);
+  }
+});
