@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
-import shlex
 import sys
 import time
 from pathlib import Path
@@ -113,16 +112,7 @@ def _out(args, data, text: str) -> None:
         print(text)
 
 
-def _where(server: dict | None) -> str:
-    s = server or {}
-    if s.get("url"):
-        return mcplist.plain_url(str(s["url"]))
-    cmd = s.get("command")
-    args = s.get("args")  # an entry written by hand may hold anything: the list still shows it
-    parts = cmd if isinstance(cmd, list) else [cmd or "", *(args if isinstance(args, list) else [])]
-    # quoted as a shell would read it, hidden and look-alike letters and half a character shown escaped: the
-    # person sees what runs
-    return mcplist.plain(shlex.join(str(p) for p in parts if p))
+_where = mcplist.where
 
 
 SIGNIN_WORDS = {

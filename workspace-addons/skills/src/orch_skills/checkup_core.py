@@ -660,6 +660,11 @@ def tests_view(tests: dict, detail: bool = False) -> dict:
         "cases_passed": sum(1 for c in cases if c["result"] in ("better", "same")),
         "cases": len(cases),
     }
+    if tests["state"] in ("failed", "error"):  # ORCH-6599: why it did not pass, in the row
+        bad = next((c for c in cases if c["result"] in ("worse", "error")), None)
+        why = (bad or {}).get("plain") or tests.get("plain")
+        if why:
+            out["why"] = why
     if detail:
         out["detail"] = cases
         if tests.get("plain"):

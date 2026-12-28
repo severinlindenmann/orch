@@ -692,3 +692,14 @@ def test_ORCH_5050_not_known_is_not_called_stopped(ws, fake, monkeypatch):
         assert cc._answered(st, st["last"], status) is None
     old = {k: v for k, v in st["last"].items() if k != "run"}
     assert cc._answered(st, old, {"running": False}) is None
+
+
+def test_a_test_that_did_not_pass_keeps_its_reason_for_the_card():
+    """ORCH-6599"""
+    cases = [
+        {"ticket": "t_a", "result": "same", "plain": "Fine."},
+        {"ticket": "t_b", "result": "worse", "plain": "Less."},
+    ]
+    assert cc.tests_view({"state": "failed", "cases": cases})["why"] == "Less."
+    assert cc.tests_view({"state": "error", "cases": [], "plain": "No past ticket."})["why"] == "No past ticket."
+    assert "why" not in cc.tests_view({"state": "passed", "cases": cases[:1]})
