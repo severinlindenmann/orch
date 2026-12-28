@@ -280,6 +280,18 @@ DEFAULT_CSP = (
     "object-src 'self'; base-uri 'none'; form-action 'self'"
 )
 PROXY_CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; frame-ancestors 'self'; base-uri 'none'"
+PLAIN_HOST = re.compile(r"(?:[a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])(?::\d{1,5})?")
+
+
+def proxy_csp(host: str) -> str:
+    """PROXY_CSP with the address the browser asked for named as the one place to fetch from. Safari does not match
+    'self' for a fetch from a sandboxed page (ORCH-6527); the others do, so this opens nothing new there."""
+    host = host.lower()
+    if not PLAIN_HOST.fullmatch(host):
+        return PROXY_CSP
+    return f"{PROXY_CSP}; connect-src 'self' http://{host} https://{host}"
+
+
 # The page of an add-on orch ships runs sandboxed too (ORCH-186): its own origin is opaque, so it can never read the
 # dashboard's page secret or reach into the dashboard page; it acts with a frame pass (framepass.py). The same flags
 # are on the dashboard's iframe (settings.js SHIPPED_SANDBOX); the header keeps the page sandboxed when opened alone.
@@ -1590,7 +1602,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         # Every add-on page gets an opaque origin. One orch did not ship: no pass, so it cannot call this server's
         # /api/act or hand-off confirm (the fence refuses an origin of "null"; SameSite withholds the cookie). One
         # orch ships: sandboxed as well, it acts only with the frame pass for that add-on (ORCH-186).
-        csp = PROXY_CSP + ("; " + SHIPPED_SANDBOX if self._shipped(name) else "; sandbox allow-scripts")
+        csp = proxy_csp((self.headers.get("Host") or "").strip())
+        csp += "; " + SHIPPED_SANDBOX if self._shipped(name) else "; sandbox allow-scripts"
         if self._shipped(name) and rest.lower().startswith(("/api/", "/page/")):
             # a file, picture or answer of a shipped add-on is never a page that runs: whatever its content (an
             # agent's SVG or HTML), no script runs in it, so nothing in it can use a pass (ORCH-186 review H1)

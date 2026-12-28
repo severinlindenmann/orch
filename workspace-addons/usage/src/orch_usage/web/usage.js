@@ -345,11 +345,15 @@
     note: h('p', {className: 'usage-bar-note', role: 'alert', hidden: true}),
     actions: h('div', {className: 'bulk-actions'}),
   };
-  bar.node = h('div', {className: 'bulk-bar usage-bar', role: 'region', 'aria-label': 'Changes not saved yet', 'data-save-bar': '', hidden: true},
+  bar.node = h('div', {className: 'bulk-bar usage-bar', role: 'region', 'aria-label': 'Changes not saved yet', 'data-save-bar': '', 'data-toast-clear': '', hidden: true},
     h('div', {className: 'usage-bar-t'}, bar.count, bar.list, bar.then, bar.note), bar.actions);
   $('content').append(bar.node);
   let tryTimer = null, trying = 0, tried = '';
   function updateBar() {
+    drawBar();
+    window.UI?.toastPlace?.();  // a message that is still there moves above the bar, never over its Save (ORCH-6527)
+  }
+  function drawBar() {
     if (!model) return;
     const {list, problems} = computeChanges();
     const n = list.length;
@@ -634,7 +638,8 @@
   function openForm(host, nodes) {
     host.className = 'card pad stack';
     host.replaceChildren(...nodes);
-    host.querySelector('input:not([disabled])')?.focus();
+    host.querySelector('input:not([disabled])')?.focus({preventScroll: true});
+    host.scrollIntoView({block: 'nearest'});  // the whole form, not only its first field (ORCH-6527)
   }
   function group(title, words, list, extra) {
     return h('section', {className: 'usage-grp', 'aria-label': title},
