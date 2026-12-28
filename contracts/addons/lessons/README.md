@@ -46,12 +46,12 @@ Run the web tests with npm run test:web; plain npm test skips them.
 | `orch lessons list` | `list.schema.json`: `{"lessons": [...], "bytes", "cap", "shown", "unreadable"}`, newest first. Text output: id, date added, text, and `[outdated: …]` on outdated ones |
 | `orch lessons edit <id> "<text>" [--by <actor>]` | Replaces the text, sets `changed_by`/`changed_at`; refused when another lesson already has that text. `{"lesson": …}` |
 | `orch lessons review <id> [--by <actor>]` | Marks the lesson as still true (`reviewed_by`/`reviewed_at`); text unchanged. `{"lesson": …}` |
-| `orch lessons rm <id>` | Deletes that one file. `{"removed": "<id>"}` |
+| `orch lessons rm <id>` | Off the list, to the archive (`archived_why: deleted`). `{"removed": "<id>", "undo": {"verb": "restore", "target": "<id>"}}`; a file that cannot be read is deleted, without `undo` |
 | `orch lessons for <ticket>` | The lessons that fit a ticket (at most 5). `{"lessons": […]}` |
 | `orch lessons fixed <id>` | The place it belongs to was changed: to the archive. `{"fixed": {"id", "text", "why"}}` |
 | `orch lessons restore <id>` | Back from the archive. `{"lesson": …}` |
 | `orch lessons ticket-text <ticket> [--again]` | The core's call before a run (addon-manifest.md, Text for a ticket's run) |
-| `orch lessons act edit\|rm\|use --by <actor> [--value "<text>"] --json -- <id>` | The dashboard's buttons (`addon.act`); same as `edit` / `rm`, recorded as `--by`; `use` = Use it, a person only: `{"used", "file"}` |
+| `orch lessons act edit\|rm\|restore\|use --by <actor> [--value "<text>"] --json -- <id>` | The dashboard's buttons (`addon.act`); same as `edit` / `rm` / `restore`, recorded as `--by`; `use` = Use it, a person only: `{"used", "file"}` |
 | `orch lessons view [--page <k>]` | Dashboard page blocks (`addon-view.schema.json`), read only: one page of 50 lessons, newest first (page 1 when not given; a page past the end is the last one) |
 
 Text output of every write ends with the next step (R2.7), e.g. `Saved. Helpers read it from their next start.`
@@ -103,7 +103,7 @@ is the way back). One `list` block, title "Saved lessons" (not the page heading 
 ticket key, else the id), `link` = the ticket id when present, `tickets` = that ticket (`id`, `key`, `title` without `<`
 or `>`) when its file reads, so the opened row links to it,
 `actions`: **Edit** = `{"op": "addon.prompt", "args": {"verb": "edit", "target": "<id>", "value": "<text>", "label": "Edit lesson"}}`,
-**Delete** (`tone` `bad`, no confirm: a routine step) = `{"op": "addon.act", "args": {"verb": "rm", "target": "<id>"}}`.
+**Delete** (`tone` `bad`, no confirm: a routine step; the message after it has Undo, ORCH-6585) = `{"op": "addon.act", "args": {"verb": "rm", "target": "<id>"}}`.
 `empty`: title "No lessons yet", text "Your helper adds a lesson when it learns something the next helper should know.",
 `link` "Open tickets" to `app:tickets` (the one next step, R7.2).
 Pages (ORCH-3614): a view holds one page of at most 50 rows, never all lessons (1,005 lessons were 817 KB, over the

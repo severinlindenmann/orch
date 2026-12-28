@@ -3868,7 +3868,7 @@ function requestCard(q) {
   const info = requestInfo(q);
   if (!info) return {};
   const notes = info.notes || {}, answer = q.kind === 'relay:answer';
-  return {tiles:true, oneTap:false,
+  return {tiles:true,
     ...(answer ? {change:{prefix:'Send this:\n', text:requestWords(q)}} : {}),
     options:array(q.options).filter(o => o !== 'Always start theirs').map(o => ({text:o, note:clean(notes[o] || ''), primary:answer && o === 'Send'}))};
 }
