@@ -85,6 +85,9 @@ again, and when it cannot be, one follow-up ticket is made (fixer).
 Every member is looked at again before its group is built, just before the group pull request is opened and
 right before the merge (the waiter asks before_merge): one that was closed, made a draft, moved to another base
 branch, got a new commit, got changes requested or a Merge card is taken out and never merged with the group.
+One exception once the group is built (goes_on): a new commit that only takes in the base branch, or comes from
+the helpers' account (settings.login), leaves the group going with the checked commit; the newer one gets its
+turn later, and a helper's push to such a branch is refused while the group runs (store.held_branches).
 Only the allowed base branches are merged into (settings.bases; never main).
 
 A group that can no longer merge ends at once: its members are looked at while its checks run too (stop_for), and
@@ -287,6 +290,7 @@ class Runner:
         self._comparing = threading.Lock()  # carried(): one fetch at a time
         self._opens: dict[tuple[str, str], tuple[float, dict[int, dict]]] = {}
         self._commits: dict[tuple[str, int, str], frozenset[str]] = {}
+        self._newer: dict[tuple, tuple[str, list]] = {}  # (url, checked, newest): GitHub.newer
         self._start_tried: dict[tuple[str, str], float] = {}
         self.me: str | None = None
         self.red_checks: frozenset[str] = frozenset()  # failed check names of the last red group
@@ -1014,7 +1018,12 @@ class Runner:
         if review:
             return v, LEAVE, f"{u}: {review}; it left the merge queue. Add it again when that is done.", ""
         if e.get("head") and v.get("headRefOid") != e["head"]:
-            return v, AGAIN, f"{u} got a new commit", ""
+            if not self.goes_on(e, v):
+                return v, AGAIN, f"{u} got a new commit", ""
+            # everything below is about the commit that would be merged: the checked one
+            files = self._newer[(u, e["head"], v.get("headRefOid"))][1]
+            v = {**v, "headRefOid": e["head"], "files": files}
+        e["branch"] = v.get("headRefName")
         held = security_hold(self.root, e, v)
         if held and self.start_review(e, v):
             held = security_hold(self.root, e, v)
@@ -1022,6 +1031,28 @@ class Runner:
         if held:  # never into a group (nor merged) without an OK for the very head it would merge
             return v, HOLD, held, str(v.get("headRefOid") or "")  # for HOLD, the last item is the head
         return v, OK, "", ""
+
+    def goes_on(self, e: dict, v: dict) -> bool | None:
+        """True when the group being checked keeps the commit it has of this pull request although it got a newer
+        one (GitHub.newer says why): the newer one gets its turn later. Only ever the checked commit is merged. None:
+        GitHub did not say what is new."""
+        url, old, new = e["url"], e.get("head"), v.get("headRefOid")
+        if not e.get("built") or e.get("proof") or not old or not new or new == old:
+            return False
+        key = (url, old, new)
+        if key not in self._newer:
+            look = getattr(self.gh, "newer", None)
+            if look is None:
+                return False
+            got = look(e["repo"], e["base"], old, new, settings.login(self.root))
+            if got is None:
+                return None  # asked again at the next look
+            self._newer[key] = got
+            if got[0]:
+                self.log(f"#{e['number']} got a new commit that {got[0]}; its group goes on without it.")
+        if self._newer[key][0]:
+            e["newer"] = True
+        return bool(self._newer[key][0])
 
     def start_review(self, e: dict, v: dict) -> bool:
         """Start the security review it waits for now (secreview.queue_start), not at the release keeper's next pass.
@@ -1216,7 +1247,7 @@ class Runner:
             for changed, what in (
                 (v.get("state") != "OPEN", "is not open any more"),
                 (v.get("isDraft"), "was made a draft"),
-                (v.get("headRefOid") != e["head"], "got a new commit"),
+                (v.get("headRefOid") != e["head"] and self.goes_on(e, v) is False, "got a new commit"),
                 (v.get("baseRefName") != base, "was moved to another base branch"),
             ):
                 if changed:
@@ -1681,6 +1712,9 @@ class Runner:
         group, which are returned (still running) so the caller checks them in smaller groups. alone: a group
         of one (alone()): built on top of the base branch even for one pull request."""
         for e in batch:  # a new round decides anew: an older green one proves nothing now (ORCH-6107)
+            if e.pop("built", None):  # not in a running group yet: a new commit is looked at first
+                store.set_state(self.root, e["url"], RUNNING, "looked at again", held=None)
+            e.pop("newer", None)
             if e.pop("proved", None):
                 store.set_state(self.root, e["url"], RUNNING, "in the group being checked", proved=None)
         ahead = self._ahead
@@ -1823,6 +1857,10 @@ class Runner:
         except Refused as e:
             self.retry(inside, f"the group branch was not pushed: {e}")
             return []
+        for e in inside:  # from here a helper's push to it waits (store.held_branches)
+            e["built"] = True
+            why = "in the group being checked"
+            store.set_state(self.root, e["url"], RUNNING, why, held=e.get("branch"))
         built = self.clock()
         mode = self.group_check(inside)
         label = self.owner_label(repo, inside)  # "" or the owner-approved label a member carries (ORCH-1363)
@@ -1948,6 +1986,10 @@ class Runner:
         self.red_checks = frozenset(look(url)) if look else frozenset()
         if self.base_to_blame(repo, base, url, inside, self.red_checks if look else None):
             return []  # red in what the base branch is red in: not split, nobody blamed
+        if len(inside) == 1 and inside[0].get("newer"):  # red without its newest commit: that one is checked
+            why = "its group was red on the commit before its newest one; waits again"
+            store.back_to_front(self.root, [inside[0]["url"]], why)
+            return []
         tests = getattr(self.gh, "failed_tests", None)  # the failed test files pick the suspect first
         try:
             self.red_tests = list(tests(url)) if tests and len(inside) > 1 else []
@@ -1979,7 +2021,7 @@ class Runner:
         views = []
         for e in inside:
             v = self.gh.pr(e["url"])
-            if v is None or v.get("headRefOid") != e.get("head"):
+            if v is None or (v.get("headRefOid") != e.get("head") and not self.goes_on(e, v)):
                 return ""
             views.append((e, LABEL in _label_names(v.get("labels"))))
         if not any(has for _, has in views):
