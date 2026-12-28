@@ -29,7 +29,7 @@ struct ChatMuteButton: View {
         Button {
             if muted { select(.off) } else { choosing = true }
         } label: {
-            Image(systemName: muted ? "bell.slash" : "bell").themeFont(20).foregroundStyle(Theme.text)
+            Image(systemName: muted ? "bell.slash" : "bell").themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.text)
                 .frame(width: 44, height: 44).background(groupStyle ? Theme.surface2 : Theme.surface3, in: Circle())
         }.buttonStyle(PressStyle()).accessibilityLabel(muted ? "Unmute" : "Mute").accessibilityIdentifier("chat-mute")
             .confirmationDialog("Mute \(name)", isPresented: $choosing, titleVisibility: .visible) {
@@ -52,7 +52,7 @@ struct MuteAllSettings: View {
         TimelineView(.everyMinute) { context in
             let muted = model.isMutedAll(now: context.date)
             HStack(spacing: 14) {
-                Image(systemName: muted ? "bell.slash" : "bell").themeFont(20).foregroundStyle(Theme.muted).frame(width: 28).accessibilityHidden(true)
+                Image(systemName: muted ? "bell.slash" : "bell").themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.muted).frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("Mute all", isOn: Binding(get: { muted }, set: { on in
                         if on { choosing = true } else { Task { await model.muteAll(.off) } }
@@ -114,13 +114,14 @@ struct NotificationBanner: View {
 
 struct MuteAllBanner: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         TimelineView(.everyMinute) { context in
             if model.isMutedAll(now: context.date) {
                 HStack(spacing: 8) {
                     Image(systemName: "bell.slash").foregroundStyle(Theme.muted).accessibilityHidden(true)
                     Text(MuteRules.mutedText(model.settings.muteAllUntil, now: context.date))
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .lineLimit(ChatsRowRules.detailLines(typeSize.isAccessibilitySize)).minimumScaleFactor(0.7)
                     Spacer(minLength: 0)
                     Button("Unmute") { Task { await model.muteAll(.off) } }
                         .foregroundStyle(Theme.brand).frame(minHeight: 44).buttonStyle(PressStyle())

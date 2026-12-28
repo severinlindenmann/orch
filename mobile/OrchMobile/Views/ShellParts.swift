@@ -33,7 +33,7 @@ struct ShellAvatar: View {
     }
     var body: some View {
         Text(String(name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
-            .themeFont(size * 0.44, .semibold).foregroundStyle(tint)
+            .font(.system(size: size * 0.44, weight: .semibold)).foregroundStyle(tint)
             .frame(width: size, height: size).background(tint.opacity(0.18), in: RoundedRectangle(cornerRadius: Theme.Radius.avatar(size), style: .continuous))
             .overlay(alignment: .bottomTrailing) {
                 if let lastSeen {
@@ -90,6 +90,7 @@ enum ShellTime {
     }
     /// "09:35" of a line under a day's heading; "" when the time is not known.
     static func clock(_ iso: String?) -> String { date(iso).map { clock($0) } ?? "" }
+    static func heading(_ iso: String?) -> String { date(iso).map { heading($0) } ?? "" }
     /// The heading over the lines of one day: "Today", "Yesterday", "Mon 21 Dec".
     static func heading(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         if calendar.isDate(date, inSameDayAs: now) { return "Today" }

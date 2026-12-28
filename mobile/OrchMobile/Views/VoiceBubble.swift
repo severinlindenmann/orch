@@ -275,7 +275,7 @@ struct OwnVoiceBubble: View, Equatable {
                     else if player.isPlaying { player.pause() } else { player.play(model: model) }
                 } label: {
                     Image(systemName: playState.symbol)
-                        .themeFont(16).frame(width: 44, height: 44)
+                        .themeFont(16).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
                         .foregroundStyle(Theme.onBrand).background(Theme.brand, in: Circle())
                         .opacity(playState == .loading ? 0.45 : 1)   // still loading: looks waiting, not tappable
                 }.disabled(playState == .loading)
@@ -391,7 +391,7 @@ struct AgentMemoBubble: View, Equatable {
                         Group {
                             if model.speech.state == .loading(item.id) { ProgressView().tint(Theme.onBrand) }
                             else { Image(systemName: playState.symbol) }
-                        }.themeFont(16).frame(width: 44, height: 44)
+                        }.themeFont(16).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
                             .foregroundStyle(listened ? Theme.brand : Theme.onBrand)
                             .background(listened ? Theme.surface3 : Theme.brand, in: Circle())
                     }.disabled(!item.canPlay || playState == .loading)
