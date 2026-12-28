@@ -539,3 +539,23 @@ test('a picture that failed on a bad line comes once the line is back; one that 
   app.blobsDrop(); await tick(5); const n = asked('b_later'); await tick(80);
   assert.strictEqual(asked('b_later'), n, 'after the sign-out nothing is asked for any more');
 });
+
+test('a group shows the files: one I sent without words, before and after the host has it, and one the host shared', async () => {
+  const host = 'ws_aaaaaaaaaa', ticket = 't_grp001', at = '2026-12-28T10:00:00Z';
+  const members = [{ ws: host, name: 'Depot four' }, { ws: 'ws_bbbbbbbbbb', name: 'Depot five' }];
+  const g = (seq, id, body) => ({ message: { id, from: host, to: 'phones', type: 'text', ticket, created_at: at, body: { group: { id: 'grp_' + ticket, host, title: 'Launch', members, seq }, ...body } } });
+  const mine = (id, body) => ({ message: { id, from: 'ph_web1', to: host, type: 'text', ticket, created_at: at, body } });
+  const { app } = await signedIn({ net: relay((p) => (p.startsWith('/v1/phone/blobs/') ? file() : null)) });
+  const names = { [host]: 'Depot four', ws_bbbbbbbbbb: 'Depot five' };
+  const flyer = [{ blob_id: 'b_0000000000000001', name: 'flyer.pdf', size: 2048, mime: 'application/pdf' }];
+  const list = { blob_id: 'b_0000000000000002', name: 'prices.csv', size: 900, kind: 'file', title: 'Prices' };
+  const draw = (items) => { app.D.messages = items; return app.groupPane(app.groupsOf(items, names, ['ph_web1'])[0]); };
+  const first = g(1, 'm_1', { text: 'We can print it.', by: 'ws_bbbbbbbbbb' });
+  assert.match(draw([first, mine('m_f', { text: '', attachments: flyer })]), /flyer\.pdf/, 'a file without words is not an empty bubble');
+  const echoed = draw([first, mine('m_g', { text: 'The flyer', attachments: flyer }), g(2, 'm_2', { text: 'The flyer', by: 'you', via: 'phone', phone: 'ph_web1', echo_of: 'm_g', origin: { id: 'm_g', from: 'ph_web1', at }, update: { kind: 'note' } })]);
+  assert.strictEqual(echoed.split('The flyer').length - 1, 1, 'my text stands once');
+  assert.match(echoed, /flyer\.pdf/, 'and keeps its file once the host has it');
+  const shared = draw([first, g(2, 'm_3', { text: 'Prices', by: 'ws_bbbbbbbbbb', update: { kind: 'note' }, ticket_view: { title: 'Launch', attachments: [list, { ...list, blob_id: 'b_0000000000000003', name: 'other.csv' }] }, shared_files: [list.blob_id] })]);
+  assert.match(shared, /prices\.csv/, 'a file shared with the group stands in it');
+  assert.doesNotMatch(shared, /other\.csv/, 'only the shared one');
+});
