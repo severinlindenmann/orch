@@ -58,13 +58,18 @@ tests of the iOS app run in CI only (only in a workspace that holds an iPhone ap
 `.xcworkspace` folder, or a CI workflow that runs `xcodebuild`, up to three folders deep), and orch refuses a helper's command that starts an iOS Simulator or an Xcode
 build (`xcodebuild`, `xcrun simctl boot`, the Simulator app) with the name of the CI workflow to use instead. Only
 a person changes the setting. It reads the command as text: a script that runs `xcodebuild` is not seen.
-The helper sandbox (off by default; being built, ORCH-4110) limits which files and addresses a helper reaches:
+The helper sandbox (off by default, ORCH-4110) limits which files and addresses a helper reaches:
 `orch config set sandbox.mode on` (`required` refuses a start this computer cannot limit), `sandbox.network
 off|list|open`, and `sandbox.hosts a.example,b.example` for `list`. It is kept in the orch home, not in the workspace.
 A ticket can only narrow it: `orch config set sandbox.network off --ticket <id>` (`workspace` follows the workspace
 again). A helper may make it stricter; only a person loosens it, in a terminal of their own. While it is on, every start
-says what it limits, and "Not limited yet" until the part for that system is built; `python -m orch.sandboxescape` shows
-which ways out are open on this computer.
+says what it limits. macOS and Linux limit it (Linux needs `bwrap`, bubblewrap); Windows says "Not limited yet".
+`python -m orch.sandboxescape` shows which ways out are open on this computer.
+While it is on, `orch copy make` and `orch copy update` work inside, but orch does not run the setup command of a new
+copy: it says which one to run there first. The settings of agent tools and editors (`.claude`, `.vscode`, `.envrc`)
+stay closed in the workspace and in the copy: a merge that changes them there needs a person. A copy made in this run
+gets that from the helper's next start on, so look at its changes before you open it in an editor. `orch lock` works across helpers. A lock another Linux process space holds
+is freed only by its age (5 minutes), as nobody can see from outside whether its holder still runs.
 While it is on, a helper's orch commands work for its own ticket only: it reads other tickets, but changes no other
 ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
 answer its own question. It may make the sandbox of its own ticket stricter.

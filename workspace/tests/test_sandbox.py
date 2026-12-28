@@ -398,7 +398,9 @@ def test_other_settings_never_depend_on_the_sandbox_file(proj, run, monkeypatch)
     assert code == 0 and json.loads(out)["sandbox.mode"] == "cannot be read"
 
 
-def test_an_orch_home_orch_does_not_use_leaves_the_accounts_own_setting(proj, new_ticket, monkeypatch):
+def test_an_orch_home_orch_does_not_use_leaves_the_accounts_own_setting(
+    proj, new_ticket, monkeypatch, no_engine
+):
     """Off stays off (nothing is refused), and what the person set there still holds."""
     from orch import home
 

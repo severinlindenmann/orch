@@ -1524,7 +1524,7 @@ def _wrap(
     }
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
     door, env = _open_door(root, run, tid, work, env)
-    log = root / (rec.get("log") or f".orch/run/logs/{tid}-{run}.log")
+    log = runs.log_file(root, rec) or runs.run_dir(root) / "logs" / f"{tid}-{run}.log"
     mode = rec.get("mode") or "oneshot"
     current: dict = {}
     runs._on_term(root, tid, run, current)

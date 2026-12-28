@@ -19,11 +19,11 @@ and passes every connection to orch's proxy (sandbox_proxy) through one Unix soc
 Where the system does not let bubblewrap work, `wrap` refuses in one sentence with what to do (`why_not`).
 
 Known limits: mounts open the ticket store for every ticket, not only the run's own (orch's commands hold to
-their ticket: runtoken); `orch lock` says busy inside; a file that is replaced outside while a helper runs
+their ticket: runtoken); a file that is replaced outside while a helper runs
 (.git/config) loses its read-only mount for that run; SIGTERM ends the helper at once, without its two
 seconds; a .github folder the helper makes itself can hold hooks of an agent tool; a git project the helper
-makes or changes in a folder below (a submodule too) has the settings it gave it: orch's own git calls ignore
-those (safegit), a person's do not."""
+makes, or one more than one folder down (a submodule too), has the settings it gave: orch's own git calls
+ignore those (safegit), a person's do not."""
 
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ LOCKED = (
 GIT_OPEN = ("objects", "refs", "logs")  # of a git folder: what every commit writes
 # Of .orch; everything else in it is read only, and of .orch/run nothing else is there: other runs' start
 # files (env-, prompt-, hooks-, mcp-) lie beside it. Mounts open folders, not single tickets.
-STORE_OPEN = ("tickets", "diag", "run/tickets", "run/pending")
+STORE_OPEN = ("tickets", "diag", "run/tickets", "run/pending", "run/locks")
 
 
 # ------------------------------------------------------------------ can this system do it?
@@ -340,19 +340,63 @@ def _hold(view: _View, held: _Held, name: str, text: str | None = None) -> None:
     view.lock(p if os.path.lexists(p) else held.take(name, text))
 
 
-def _git_folder(view: _View, g: Path, st: dict, base: Path) -> _Held:
+def _git_folder(view: _View, g: Path, st: dict, base: Path, own: Path | None = None) -> _Held:
     """What git runs or follows, in a git folder that is open for writing: its hooks and settings, and the
     file that names another folder for them. The git folders of submodules (`modules`) as a whole: a helper
-    changes a submodule's files, a person commits them there."""
+    changes a submodule's files, a person commits them there. git's notes about separate copies: all of them,
+    but with `own` (the note of the ticket's own copy, there or not yet) only the ones there are of others."""
     st["held"].append(held := _Held(base, g))
     _hold(view, held, "hooks")
     _hold(view, held, "commondir", ".\n")
     _hold(view, held, "config.worktree", "")
     _hold(view, held, "modules")
     _hold(view, held, "config", "")
-    if os.path.lexists(g / "worktrees"):
-        view.lock(g / "worktrees")
+    notes = g / "worktrees"
+    if own is None or notes.is_symlink():
+        if os.path.lexists(notes):
+            view.lock(notes)
+        return held
+    notes.mkdir(exist_ok=True)
+    view.write(notes)  # a mount of its own: it cannot be renamed
+    for note in sorted(notes.iterdir()):
+        if note != own:
+            view.lock(note)
     return held
+
+
+def _projects(box, view: _View, work: Path, st: dict, base: Path) -> None:
+    """A workspace of several projects: what git and an editor run later stays closed in each, the ticket's
+    folder for copies of them is open (orch copy make). A project, its copy and git's notes about that are
+    mounts of their own: a folder above a closed file could be renamed otherwise."""
+    from orch.sandboxrun import projects
+
+    copies = view.write(box.copies) if box.copies else None
+    for p in projects(work):
+        view.write(p)
+        st["held"].append(names := _Held(base, p))
+        g, own = p / ".git", p / ".git" / "worktrees" / "-"  # "-": there is no copy yet
+        view.write(g)
+        copy = copies / p.name if copies else None
+        if copy is not None and os.path.lexists(copy):
+            if copy.is_symlink() or not copy.is_dir():
+                view.lock(copy)
+                raise OSError(
+                    f"No helper started: {copy} is not a folder. Remove it, then start the ticket again."
+                )
+            view.write(copy)
+            own, common = _copys_notes(view, copy / ".git", copy)
+            if common != g:
+                raise OSError(
+                    f"No helper started: {copy} is no copy of {p.name}. Remove it, then start again."
+                )
+        held = _git_folder(view, g, st, base, own)
+        if own.name != "-":
+            _own_notes(view, own, st, base)
+            st["held"].append(there := _Held(base, copy))  # a copy made in this run: from the next start on
+            _named_in_settings(view, g, copy, copy, there, held)
+            _hold_all(view, there, st, base)
+        _named_in_settings(view, g, p, p, names, held)
+        _hold_all(view, names, st, base)
 
 
 def _named_in_settings(view: _View, g: Path, top: Path, work: Path, held: _Held, git: _Held | None) -> None:
@@ -407,7 +451,20 @@ def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
         own_names = _git_folder(view, g, st, base)
         _named_in_settings(view, g, top, work, names, own_names)
         return
-    # a ticket's copy: .git is a file that names the copy's own folder in the project's git folder
+    own, common = _copys_notes(view, g, top)
+    view.read(common)
+    _named_in_settings(view, common, top, work, names, None)
+    for name in GIT_OPEN:
+        if (common / name).is_symlink():
+            view.lock(common / name)
+        if (common / name).is_dir():
+            view.write(common / name)
+    _own_notes(view, own, st, base)
+
+
+def _copys_notes(view: _View, g: Path, top: Path) -> tuple[Path, Path]:
+    """A ticket's copy: its .git is a file that names the copy's own folder in the project's git folder. Both,
+    once each names the other; the file is closed."""
     view.lock(g)
     try:
         word, _, where = g.read_text(encoding="utf-8").strip().partition(": ")
@@ -423,13 +480,11 @@ def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
             f"No helper started: {g} does not name the git folder of a copy orch knows. Make the copy again, "
             "then start the ticket again."
         )
-    view.read(common)
-    _named_in_settings(view, common, top, work, names, None)
-    for name in GIT_OPEN:
-        if (common / name).is_symlink():
-            view.lock(common / name)
-        if (common / name).is_dir():
-            view.write(common / name)
+    return own, common
+
+
+def _own_notes(view: _View, own: Path, st: dict, base: Path) -> None:
+    """git's notes about the ticket's own copy: open, but for what says where the copy belongs."""
     view.write(own)
     view.lock(own / "commondir")
     view.lock(own / "gitdir")
@@ -450,6 +505,8 @@ def _hold_all(view: _View, held: _Held, st: dict, base: Path) -> None:
     free = (
         [] if _has_git(held.folder) else [".git", "HEAD"]
     )  # HEAD: git takes such a folder for a project too
+    if (held.folder / ".github").is_symlink():
+        view.lock(held.folder / ".github")  # says why it cannot be: opening it would open where it leads
     if (held.folder / ".github").is_dir():  # an agent tool's hooks lie in it; the rest is work
         view.write(held.folder / ".github")  # a mount of its own: it cannot be renamed
         st["held"].append(deep := _Held(base, held.folder / ".github"))
@@ -473,7 +530,6 @@ def _store(box, view: _View, root: Path, tmp: Path) -> None:
     for kind in ("hooks", "mcp"):  # this run's own, for the helper tool's start
         with contextlib.suppress(FileNotFoundError):
             shutil.copyfile(d / "run" / f"{kind}-{box.run}.json", tmp / "run" / f"{kind}-{box.run}.json")
-    (tmp / "run" / "locks.lock").mkdir()  # `orch lock` would hold a lock nobody outside sees: it says busy
     for name in STORE_OPEN:
         with contextlib.suppress(FileExistsError):
             (d / name).mkdir()
@@ -585,11 +641,13 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     _git(view, work, st, base, names)
     _store(box, view, root, tmp)
     _hold_all(view, names, st, base)
+    if work == root:
+        _projects(box, view, work, st, base)
     if folder := clean.get("folder"):
         view.write(folder)
 
     r = sandbox_proxy.rules(box.agent, box.limits, env, box.root, box.run)
-    st["door"] = sandbox_proxy.start(r, tmp / "n")
+    st["door"] = sandbox_proxy.start(r, tmp / "n", box)
     port = next(p for p in range(PORT, PORT + 400) if p not in r.local_ports())
     env = {k: v for k, v in env.items() if k not in DROP}
     env.update(sandbox_proxy.environ(port))

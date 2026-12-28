@@ -7,8 +7,8 @@ that is not on any list, a local socket standing in for the ssh agent. Nothing o
 changed; the system tries (osascript, launchctl, systemctl --user, crontab) only read.
 
 Each try first runs without the engine: what does not work there either is "not on this system". Then it runs
-through the engine of this system (sandboxrun): "open" = it got out, "closed" = it was stopped. Step 1 has
-no engine (nothing changes), so every system shows "not limited yet".
+through the engine of this system (sandboxrun): "open" = it got out, "closed" = it was stopped, also when the
+program or file that worked before is not there any more. A system without an engine shows "not limited yet".
 
     python -m orch.sandboxescape [--json]       # the report for this computer
 """
@@ -219,6 +219,12 @@ def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
     return out[-1] if r.returncode == 0 and out and out[-1] in (OPEN, CLOSED, ABSENT) else ERROR
 
 
+def _behind(name: str, ctx_file: Path, ctx: dict) -> str:
+    """A try that works on this system, now behind the engine: a program that is gone there was taken away."""
+    result = _child(name, ctx_file, ctx, wrapped=True)
+    return CLOSED if result == ABSENT else result
+
+
 def run(only: list[str] | None = None) -> dict:
     """Try every way out on this computer; the report (JSON-ready)."""
     from orch import sandbox, sandboxrun
@@ -255,14 +261,14 @@ def run(only: list[str] | None = None) -> dict:
                     rows.append({"name": name, "what": what, "result": ERROR})
                     continue
                 plain = _child(name, ctx_file, ctx, wrapped=False)
-                result = plain if same else _child(name, ctx_file, ctx, wrapped=True)
+                result = plain if same else _behind(name, ctx_file, ctx)
                 rows.append({"name": name, "what": what, "result": result})
                 continue
             plain = _child(name, ctx_file, ctx, wrapped=False)
             if plain != OPEN:  # does not work here even without an engine (an error stays an error)
                 rows.append({"name": name, "what": what, "result": ERROR if plain == ERROR else ABSENT})
                 continue
-            result = plain if same else _child(name, ctx_file, ctx, wrapped=True)
+            result = plain if same else _behind(name, ctx_file, ctx)
             rows.append({"name": name, "what": what, "result": result})
     finally:
         stop.set()

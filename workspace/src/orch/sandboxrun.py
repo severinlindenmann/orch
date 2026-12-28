@@ -17,6 +17,8 @@ from __future__ import annotations
 import contextlib
 import importlib
 import importlib.util
+import os
+import stat
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,6 +52,7 @@ class Box:
     clean: object | None = None
     token: Path | None = None  # the token's file
     record: dict = field(default_factory=dict)  # runtoken's record
+    copies: Path | None = None  # the ticket's folder for copies of single projects (worktrees.group_for)
     state: dict = field(default_factory=dict)  # what a module keeps between wrap and end, under its own name
 
     def wrap(self, argv: list[str], env: dict) -> tuple[list[str], dict]:
@@ -71,10 +74,38 @@ class Box:
             if m is not None:
                 with contextlib.suppress(Exception):
                     m.end(self)
+        if self.copies is not None:
+            from orch import sandbox_copies
+
+            with contextlib.suppress(Exception):
+                sandbox_copies.mend_notes(self.root)
         if self.record:
             runtoken.end(self.record)
         if self in _OPEN:
             _OPEN.remove(self)
+
+
+def projects(root: Path) -> list[Path]:
+    """The git projects one folder down in a workspace that is none itself: a helper works in them too. One
+    that cannot be looked into starts nothing: a helper could have closed it to keep it off this list."""
+    own = root / ".git"  # an empty folder only holds the name while a helper works here (sandbox_linux)
+    if os.path.lexists(own) and not (own.is_dir() and not any(own.iterdir())):
+        return []
+    out = []
+    for p in sorted(root.iterdir()):
+        if p.name.startswith(".") or p.is_symlink():
+            continue
+        try:
+            if stat.S_ISDIR((p / ".git").lstat().st_mode):
+                out.append(p)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as e:
+            raise OSError(
+                f"No helper started: orch cannot look into {p} ({e.strerror}). Open it for your account "
+                f"(chmod u+rwx), then start the ticket again."
+            ) from None
+    return out
 
 
 def own_reads() -> tuple[Path, ...]:
@@ -93,13 +124,14 @@ def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | Non
         return None
     sandbox.check_start(root, tid)
     limits = {k: limits[k] for k in ("mode", "network", "hosts")}
-    from orch import addons
+    from orch import addons, worktrees
 
     on = sandbox.engine()["limits"]
     d = addons.home()
     mine = (d / "sandbox.json", d / "sandbox-runs" / f"{run}.json", runtoken.token_path(run))
     box = Box(
         root=Path(root), work=Path(work), run=run, tid=tid, agent=agent, limits=limits, home=Path.home(),
+        copies=worktrees.group_for(Path(root), tid) if on else None,
         engine=engine_module() if on else None, clean=_module("sandbox_env"),
         reads=(*own_reads(), *mine),
         token=runtoken.token_path(run), record=runtoken.mint(root, run, tid, agent, limits),

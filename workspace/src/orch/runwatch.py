@@ -748,21 +748,11 @@ def log_tail(root: Path, rec: dict, lines: int = SCREEN_LINES) -> list[str]:
     [] when there is no log yet. Read-only (ORCH-1797: Focus shows it where no live screen can be had)."""
     from orch.phone_view import redact
 
-    rel = rec.get("log") if isinstance(rec, dict) else None
-    if not isinstance(rel, str) or not rel:
-        return []
-    path = root / rel
-    with contextlib.suppress(OSError, ValueError):
-        if not path.resolve().is_relative_to((root / ".orch" / "run" / "logs").resolve()):
-            return []
     try:
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            start = max(0, f.tell() - LOG_TAIL_BYTES)
-            f.seek(start)
-            data = f.read()
+        data = runs.log_bytes(runs.log_file(root, rec if isinstance(rec, dict) else None), LOG_TAIL_BYTES + 1)
     except OSError:
         return []
+    start = len(data) > LOG_TAIL_BYTES  # one byte more was asked for: there is more before it
     raw = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if start:
         raw = raw[1:]  # the first line was cut by the read

@@ -356,11 +356,12 @@ def test_a_killed_start_leaves_no_usable_token(limited):
     assert runtoken.verify(token) is None and runtoken.limits_of(limited.rec["run"]) is None
 
 
-def test_a_stopped_wrapper_ends_the_token(proj, new_ticket):
+def test_a_stopped_wrapper_ends_the_token(proj, new_ticket, monkeypatch):
     a = new_ticket()
     sandbox.set_value(proj, "sandbox.mode", "on", True)
     box = sandboxrun.box_for(proj, "r_x", a, "claude", proj)
     assert box.token.exists()
+    monkeypatch.setattr(runs, "_terminating", False)  # term_release sets it for good
     runs.term_release(proj, a, "r_x", {})
     assert not box.token.exists() and runtoken.limits_of("r_x") is None
 
@@ -394,7 +395,7 @@ def orch(*a, env=None):
 bare = {k: v for k, v in os.environ.items()
         if k not in ("ORCH_RUN", "ORCH_TICKET", "ORCH_AGENT", "ORCH_RUN_TOKEN_FILE")}
 json.dump({
-    "env": sorted(k for k in os.environ if "TOKEN" in k or "SANDBOX" in k),
+    "env": sorted(k for k in os.environ if "TOKEN" in k),
     "own": orch("log", own, "from the helper"),
     "other": orch("log", other, "from the helper"),
     "bare_other": orch("log", other, "from the helper", "--by", "human:owner", env=bare),

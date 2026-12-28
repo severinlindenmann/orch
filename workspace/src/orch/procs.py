@@ -322,7 +322,9 @@ def file_lock(path: Path, wait: float = _BG_LOCK_WAIT):
         yield False
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+b") as f:
+    # never through a link: a helper in the sandbox may write in the folder of `orch lock`
+    follow = getattr(os, "O_NOFOLLOW", 0)
+    with open(path, "a+b", opener=lambda p, flags: os.open(p, flags | follow, 0o666)) as f:
         end = time.monotonic() + wait
         got = False
         while True:
@@ -900,14 +902,36 @@ def _wait_free(op) -> None:
 
 
 _tokens: dict[int, str] = {}
+_SPACE = "/proc/self/ns/pid"  # Linux: the process space this process counts its pids in
+_FIRST_SPACE = "pid:[4026531836]"  # the system's own one: the same number on every Linux (PROC_PID_INIT_INO)
+BOX = "/run/orch/net.sock"  # there only inside orch's Linux sandbox (sandbox_linux.DOOR)
+OTHER_SPACE_STALE = 300.0  # the oldest a lock of another process space gets: longer than any lock is held
+
+
+def own_space() -> str | None:
+    """Linux: the name of this process's space when it is not the system's own (a helper in orch's sandbox,
+    a container); None for everybody else, also on macOS and Windows, which have one space."""
+    try:
+        name = os.readlink(_SPACE)
+    except OSError:
+        return None
+    return None if name == _FIRST_SPACE else name
+
+
+def boxed() -> bool:
+    """Is this process inside orch's Linux sandbox? There the pids of everybody outside mean nothing: one that
+    is not found, or is another program, says nothing about the process that was written down."""
+    return os.path.exists(BOX)
 
 
 def own_token() -> str:
-    """What a lock file holds: our pid and start time, so a reused pid is not mistaken for the holder.
+    """What a lock file holds: our pid and start time, so a reused pid is not mistaken for the holder, and our
+    process space when it is not the system's own (ORCH-4382).
     Cached per pid, so a forked child does not claim its parent's token."""
     pid = os.getpid()
     if pid not in _tokens:
-        _tokens[pid] = f"{pid} {pid_started(pid) or '-'}"
+        space = own_space()
+        _tokens[pid] = f"{pid} {pid_started(pid) or '-'}" + (f" {space}" if space else "")
     return _tokens[pid]
 
 
@@ -920,9 +944,13 @@ def lock_token() -> bytes:
     return f"{own_token()} {secrets.token_hex(4)}".encode()
 
 
-def owner_dead(text: str) -> bool:
+def owner_dead(text: str, age: float | None = None) -> bool:
     """True only when the lock's holder is verifiably gone (pid dead, or the pid now has another start time).
-    Anything we cannot read or verify counts as alive: never two holders."""
+    Anything we cannot read or verify counts as alive: never two holders.
+    `age`: seconds since the lock was written. A holder in another process space cannot be looked up (its pid
+    is not there, or is another program): only OTHER_SPACE_STALE ends such a lock. Without `age` (a mark that
+    is held for hours: a service, a watcher) it stays held for a helper in the sandbox; for everybody else the
+    pid decides as before, so a container that was started again finds the marks of its last life free."""
     from orch import services
 
     parts = text.split()
@@ -930,6 +958,12 @@ def owner_dead(text: str) -> bool:
         pid = int(parts[0])
     except (IndexError, ValueError):
         return False
+    space = next((p for p in parts[2:] if p.startswith("pid:[")), None)
+    if space != own_space():
+        if age is not None:
+            return age > OTHER_SPACE_STALE
+        if boxed():
+            return False
     if not services.pid_alive(pid):
         return True
     started = parts[1] if len(parts) > 1 and parts[1] != "-" else None

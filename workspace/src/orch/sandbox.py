@@ -1,5 +1,5 @@
-"""Helper sandbox, step 1 (ORCH-4379, plan ORCH-4110): the setting, the start line, the refusal under
-`required`. Nothing is enforced yet: every engine says "not limited yet" until its own step builds it.
+"""Helper sandbox (ORCH-4379, plan ORCH-4110): the setting, the start line, the refusal under `required`. The
+engines limit (sandboxrun): macOS and Linux do, a system without one says "not limited yet".
 
 The setting is kept per machine in the orch home, keyed by the workspace's real path, never in the
 workspace (like the permission mode): a committed .orch/config.toml or a helper editing workspace files cannot
@@ -42,8 +42,8 @@ _TID = re.compile(r"^t_[a-z0-9]{1,32}\Z")
 # One engine per system, in the module named here (sandboxrun says what it must offer): the step that builds
 # it sets `limits` once every escape test passes there.
 ENGINES = {
-    "darwin": {"system": "macOS", "engine": "Seatbelt", "limits": False, "module": "sandbox_macos"},
-    "linux": {"system": "Linux", "engine": "bubblewrap", "limits": False, "module": "sandbox_linux"},
+    "darwin": {"system": "macOS", "engine": "Seatbelt", "limits": True, "module": "sandbox_macos"},
+    "linux": {"system": "Linux", "engine": "bubblewrap", "limits": True, "module": "sandbox_linux"},
     "win32": {"system": "Windows", "engine": "AppContainer", "limits": False, "module": "sandbox_windows"},
 }
 
@@ -169,6 +169,16 @@ def _effective(mine: dict, tid: str | None) -> dict:
 def effective(root: Path | None, tid: str | None = None) -> dict:
     """What is in force for a run of this ticket: the stricter of the workspace and the ticket."""
     return _effective(_mine(root) if root is not None else {}, tid)
+
+
+def limiting(root: Path | None, tid: str | None = None) -> bool:
+    """Is a helper of this ticket limited here: the sandbox is not off and this system has an engine?"""
+    if not engine()["limits"]:
+        return False
+    try:
+        return effective(root, tid)["mode"] != "off"
+    except Refused:  # settings nobody can read: never taken for off
+        return True
 
 
 def looser(s: dict, than: dict) -> bool:

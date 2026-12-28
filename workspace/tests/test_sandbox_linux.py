@@ -255,7 +255,7 @@ def test_what_runs_outside_later_stays_as_it_is(box, place, script):
     assert r.returncode != 0, r
     b.end()
     new = set(map(str, (p.relative_to(ws) for p in ws.rglob("*")))) ^ set(before)
-    made = {".orch/run", ".orch/diag", ".orch/run/tickets", ".orch/run/pending"}
+    made = {".orch/run", ".orch/diag", ".orch/run/tickets", ".orch/run/pending", ".orch/run/locks"}
     assert {x for x in new if "/objects/" not in x} <= made
 
 
@@ -270,7 +270,7 @@ def test_other_runs_start_files_are_not_there_and_the_own_ones_are(box, place):
     b.end()
     assert r.stdout.split() == [
         "hooks-r_t.json",
-        "locks.lock",
+        "locks",
         "mcp-r_t.json",
         "pending",
         "tickets",

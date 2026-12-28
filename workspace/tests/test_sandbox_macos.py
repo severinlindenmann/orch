@@ -159,7 +159,12 @@ def test_what_somebody_else_runs_later_stays_closed(world):
     script = "import os, sys\nfor p in sys.argv[1:]:\n try:"
     script += "\n  os.makedirs(os.path.dirname('./' + p), exist_ok=True)"
     script += "\n  open(p, 'a').write('x')\n except OSError:\n  continue\n print(p)"
-    free = ["sub/ok.txt", ".git/refs/heads/config", ".orch/tickets/t_test01.json", ".orch/run/locks.json"]
+    free = [
+        "sub/ok.txt",
+        ".git/refs/heads/config",
+        ".orch/tickets/t_test01.json",
+        ".orch/run/locks/locks.json",
+    ]
     free += [".orch/run/tickets/t_test01.json", ".orch/run/tickets/.t_test01.lock.new"]
     r = world.py(script, *LATER, *free)
     assert r.stdout.split("\n")[:-1] == free, r.stderr
@@ -233,10 +238,12 @@ def copy(world):
 @mac
 def test_git_works_in_the_copy_and_the_others_stay_closed(copy):
     r = copy.sh(
-        f"echo two > f && echo two > .claude/a.md && {GIT} commit -qam two && {GIT} checkout -q -b next main"
+        f"echo two > f && {GIT} commit -qam two && {GIT} checkout -q -b next main"
         f" && {GIT} status --short && {GIT} log --oneline mine | wc -l"
     )
     assert r.returncode == 0 and r.stdout.split() == ["2"], r.stderr
+    for name in (".claude/a.md", ".envrc"):  # a person's tools read them in the copy too
+        assert copy.sh(f"echo x > {name}").returncode, name
     assert copy.sh('ls "$1"', copy.home / "copies" / "other").returncode
     notes = copy.ws / ".git" / "worktrees"
     for p in (notes / "other" / "HEAD", notes / "mine" / "commondir", copy.work / ".git"):

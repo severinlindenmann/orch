@@ -16,9 +16,9 @@ process id), and everything the helper starts stays inside. The profile starts f
   programs. With the network `open` also the check of TLS names by macOS, which some programs need; it can
   fetch addresses itself, so it stays closed for `list` and `off`.
 
-Inside the workspace what somebody else runs later stays closed for writing: git's hooks and settings, the
-settings of agent tools and editors, .envrc, orch's own folder but for the tickets (_LATER, _orch_rules). The
-workspace's secrets and the start files of other runs are closed for reading too.
+In the workspace and the ticket's copy what somebody else runs later stays closed for writing: git's hooks and
+settings, the settings of agent tools and editors, .envrc, orch's own folder but for the tickets (_LATER,
+_orch_rules). The workspace's secrets and the start files of other runs are closed for reading too.
 
 macOS starts no program with the setuid mark inside a sandbox, and `ps` is one. orch and many tools need it,
 so a stand-in that reads the same table (sandbox_ps) comes first in PATH; it shows no other process's
@@ -70,9 +70,8 @@ _TRUST = ("com.apple.trustd", "com.apple.trustd.agent")
 _NO_START = ("/bin/launchctl", "/usr/bin/osascript", "/usr/bin/open", "/usr/bin/shortcuts")
 _LATER = (".cursor", ".vscode", ".envrc", ".mcp.json")  # anywhere in the workspace, and _agents "settings"
 # orch's own folder is closed for writing but for what a helper's orch commands write: folders, then files of
-# .orch/run (their short-lived neighbours included). The rest is read by orch outside the sandbox: its
+# .orch/run. The rest is read by orch outside the sandbox: its
 # settings, add-ons, the start files of runs, what goes out to other workspaces.
-_RUN_OPEN = ("locks.json", "locks.lock", ".tmp-")
 _RUN_OWN = ("tickets", "pending")  # .orch/run/<one of these>/<the run's own ticket>...
 _RUN_CLOSED = ("env", "prompt", "hooks", "mcp")  # .orch/run/<one of these>-<run>: another run's are not read
 _GIT_LATER = ("hooks", "config", "config.worktree", "commondir")  # in a project's git folder
@@ -223,11 +222,33 @@ def _only_mine(box, key: str) -> bool:
     return True
 
 
+def _copies_there(box, shops: list[str], home: str) -> list[str]:
+    """The ticket's copies of these projects, those there are. An earlier helper could have put a link or
+    another project in their place: nothing is opened then."""
+    if box.copies is None:
+        return []
+    if os.path.islink(box.copies):
+        raise OSError(f"No helper started: {box.copies} is a link. Remove it, then start the ticket again.")
+    out = []
+    for shop in shops:
+        p = os.path.join(_real(box.copies), os.path.basename(shop))
+        if not os.path.lexists(p):
+            continue
+        dot = os.path.join(p, ".git")
+        plain = os.path.isdir(p) and not os.path.islink(p) and os.path.isfile(dot) and not os.path.islink(dot)
+        if not plain or _git(p, home)[1] != os.path.join(shop, ".git"):
+            raise OSError(
+                f"No helper started: {p} is no copy of {os.path.basename(shop)}. Remove it, then start again."
+            )
+        out.append(p)
+    return out
+
+
 def _own_copies(box, home: str) -> list[str]:
     """Expressions for the ticket's own folders outside the workspace, whether they exist yet or not."""
     from orch import tickets
 
-    out = []
+    out = [f"^{_rx(_real(box.copies))}(/|$)"] if box.copies else []
     try:
         key = str(tickets.load(box.root, box.tid).get("key") or "")
     except Exception:  # noqa: BLE001  no such ticket (the escape tests): no folders of its own
@@ -238,19 +259,28 @@ def _own_copies(box, home: str) -> list[str]:
     return out
 
 
+def _links(p: str) -> list[str]:
+    """Every link on the way to p, folders included (uv links to its Python): macOS reads each."""
+    todo, at, out = os.path.abspath(p).split("/")[:0:-1], "/", []
+    while todo and len(out) < 32:  # as many links as macOS itself follows
+        step = os.path.normpath(os.path.join(at, todo.pop()))
+        if not os.path.islink(step):
+            at = step
+            continue
+        out.append(os.path.join(_real(at), os.path.basename(step)))
+        to = os.readlink(step)
+        at = "/" if to.startswith("/") else at
+        todo += [x for x in reversed(to.split("/")) if x]
+    return out
+
+
 def _program(argv0: str, env: dict, home: str) -> list[str]:
     """The helper's own program: every link that leads to it, the file, and what it comes in when that is an
     app or a node package."""
     found = shutil.which(argv0, path=env.get("PATH"))
     if not found:
         raise OSError(f"orch cannot find the program {argv0}. Next: orch doctor")
-    out, at = [], os.path.abspath(found)
-    for _ in range(32):  # as many links as macOS itself follows
-        at = os.path.join(_real(os.path.dirname(at)), os.path.basename(at))
-        out.append(at)
-        if not os.path.islink(at):
-            break
-        at = os.path.join(os.path.dirname(at), os.readlink(at))
+    out = _links(found)
     real = _real(found)
     out.append(real)
     app, inside, _ = real.partition(".app/Contents/")
@@ -279,7 +309,7 @@ def _orch_rules(root: str, run: str, tids: list[str]) -> list[str]:
     mine = [
         f"^{_rx(orch)}/tickets/{own}$",
         f"^{_rx(orch)}/diag/",
-        f"^{base}/({'|'.join(_rx(n) for n in _RUN_OPEN)})[^/]*$",
+        f"^{base}/locks/[^/]+$",  # what `orch lock` writes; the folder itself is made by wrap
         f"^{base}/({'|'.join(_RUN_OWN)})(/{own})?$",
     ]
     named = f"/{_any_case('.orch')}/"
@@ -307,12 +337,20 @@ def profile(
             "orch cannot limit a helper in a workspace that is the whole home folder. Move the workspace "
             "into a folder of its own, or: orch config set sandbox.mode off"
         )
-    gits = [_git(p, home) for p in dict.fromkeys((root, work))]
+    from orch.sandboxrun import projects
+
+    shops = [_real(p) for p in projects(Path(root))]
+    mine = _copies_there(box, shops, home)
+    gits = [_git(p, home) for p in dict.fromkeys((root, work, *shops, *mine))]
     commons = [c for _, c in gits if c]
     write = list(dict.fromkeys([root, work, *commons, private]))
     ours = [p for p in write if p != private]
     copies = " ".join(f'(regex #"{r}")' for r in _own_copies(box, home))
-    reads = [*program, *(_real(p) for p in (*box.reads, tools))]  # program: a link and what it leads to
+    reads = [
+        *program,
+        *_links(sys.executable),
+        *(_real(p) for p in (*box.reads, tools)),
+    ]  # a link and its end
     reads += [
         _real(os.path.join(home, t))
         for t in (*_TOOLS, *_agents("program"))
@@ -322,7 +360,14 @@ def profile(
     reads = [p for p in dict.fromkeys(reads) if not _under(home, p)]
     up = " ".join(
         f"(path-ancestors {_q(p)})"
-        for p in dict.fromkeys([*write, *reads, *(f"{home}/{d}/x" for d in _COPIES)])
+        for p in dict.fromkeys(
+            [
+                *write,
+                *reads,
+                *(f"{home}/{d}/x" for d in _COPIES),
+                *([_real(box.copies)] if box.copies else []),
+            ]
+        )
     )
     dots = [dot for dot, _ in gits if dot]
     notes = [_closed_notes(c, dots) for c in dict.fromkeys(commons)]
@@ -378,8 +423,12 @@ def profile(
             if copies
             else []
         ),
-        f"(deny file-write* file-link (require-all (subpath {_q(root)}) {_named(agent_later)}))",
-        f"(deny file-write* file-link {_lit(dict.fromkeys(ours))} {by_path})",
+        # a copy made in this run is closed from the next start on: git must still write its files now
+        f"(deny file-write* file-link (require-all (require-any {_sub(dict.fromkeys((root, work, *mine)))})"
+        f" {_named(agent_later)}))",
+        f"(deny file-write* file-link {_lit(dict.fromkeys((*ours, *shops, *mine)))} {by_path})",
+        # the folder of the copies itself stays: a link there would open where it leads at the next start
+        *([f"(deny file-write* file-link (literal {_q(_real(box.copies))}))"] if box.copies else []),
         *_orch_rules(root, box.run, _own_tickets(box)),
         # the network: the proxy, and servers of the helper's own
         f"(allow network-outbound {net})",
@@ -438,6 +487,13 @@ def wrap(box, argv: list[str], env: dict) -> tuple[list[str], dict]:
         raise OSError("orch cannot limit helpers here: this macOS has no sandbox-exec. Next: orch doctor")
     end(box)  # a box is wrapped once; a second time starts over
     mine = box.state[NAME] = {}
+    if (Path(box.root) / ".orch").is_dir():  # `orch lock` writes in it; inside, the folder itself is closed
+        (Path(box.root) / ".orch" / "run" / "locks").mkdir(parents=True, exist_ok=True)
+    if box.copies:  # git notes a copy there; inside, the folder itself is closed
+        from orch.sandboxrun import projects
+
+        for p in projects(Path(box.root)):
+            (p / ".git" / "worktrees").mkdir(exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="orch-limits-"))  # outside the helper's reach but for `tools`
     mine["folder"] = str(folder)
     try:
@@ -453,7 +509,7 @@ def wrap(box, argv: list[str], env: dict) -> tuple[list[str], dict]:
         program = _program(argv[0], env, _real(box.home))
         program += [_real(p) for p in (box.state.get("env") or {}).get("reads", ())]
         rules = sandbox_proxy.rules(box.agent, box.limits, env, box.root, run=box.run)
-        door = mine["door"] = sandbox_proxy.start(rules)
+        door = mine["door"] = sandbox_proxy.start(rules, box=box)
         env = _git_choices({**env, **sandbox_proxy.environ(door.port)}, private, tools)
         env["PATH"] = os.pathsep.join(p for p in (str(tools), env.get("PATH")) if p)
         temp = env.get("TMPDIR") or private  # /tmp is closed; these go there whatever TMPDIR says

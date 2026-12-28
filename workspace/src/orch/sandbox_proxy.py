@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import ipaddress
+import json
 import os
 import re
 import socket
@@ -37,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from orch import sandbox_door
 from orch.errors import Refused
 
 # What each AI service needs while a helper works (not to sign in: a person does that outside).
@@ -147,7 +149,7 @@ def rules(
 def environ(port: int) -> dict[str, str]:
     """What tells a program to use the proxy, in the spellings programs look for."""
     url, own = f"http://127.0.0.1:{port}", "localhost,127.0.0.1,::1"
-    out = {"NODE_USE_ENV_PROXY": "1"}
+    out = {"NODE_USE_ENV_PROXY": "1", sandbox_door.ENV: f"127.0.0.1:{port}"}
     for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
         out[k] = out[k.lower()] = url
     out["NO_PROXY"] = out["no_proxy"] = own  # a server the helper starts for itself
@@ -247,8 +249,8 @@ def _split(target: str, port: int | None) -> tuple[str, int]:
 
 
 class Proxy:
-    def __init__(self, r: Rules, sock: Path | None = None):
-        self.rules, self.sock, self.port = r, sock, 0
+    def __init__(self, r: Rules, sock: Path | None = None, box=None):
+        self.rules, self.sock, self.port, self.box = r, sock, 0, box
         self.refused: dict[str, int] = {}  # "host:port" -> how often, for whoever wants to say it
         self._live: set[socket.socket] = set()
         self._lock, self._closed = threading.Lock(), False
@@ -408,9 +410,33 @@ class Proxy:
             raise _No(400, "That is not a request for a proxy.")
         cut = min((i for i in (tail.find(x) for x in "/?#") if i >= 0), default=len(tail))
         host, port = _split(tail[:cut], 80)
+        if host == sandbox_door.HOST and self.box is not None:
+            self._door(c, method, tail[cut:], head, rest)
+            return None
         self._check(host, port)
         first = self._plain(head, rest, host, port, tail[cut:].partition("#")[0])
         return self._connect(host, port), first, None
+
+    def _door(self, c: socket.socket, method: str, path: str, head: bytes, rest: bytes) -> None:
+        """A question to orch itself, not to the network (sandbox_door)."""
+        found = re.search(rb"(?im)^content-length:[ ]*([0-9]{1,6})\r?$", head)
+        size = int(found[1]) if found else 0
+        if method != "POST" or size > sandbox_door.MAX:
+            raise _No(400, "That is not a question orch answers.")
+        while len(rest) < size:
+            if not (more := c.recv(_CHUNK)):
+                return
+            rest += more
+        try:
+            asked = json.loads(rest[:size])
+        except ValueError:
+            raise _No(400, "That is not a question orch answers.") from None
+        said = json.dumps(sandbox_door.answer(self.box, path.strip("/"), asked)).encode()
+        c.sendall(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+            + f"Content-Length: {len(said)}\r\n\r\n".encode()
+            + said
+        )
 
     @staticmethod
     def _plain(head: bytes, rest: bytes, host: str, port: int, path: str | None = None) -> bytes:
@@ -512,10 +538,11 @@ def _is_ip(host: str) -> bool:
     return True
 
 
-def start(r: Rules, sock: Path | None = None) -> Proxy:
-    """The proxy, ready to be used: on 127.0.0.1 (`.port`), or on a new Unix socket at `sock`."""
+def start(r: Rules, sock: Path | None = None, box=None) -> Proxy:
+    """The proxy, ready to be used: on 127.0.0.1 (`.port`), or on a new Unix socket at `sock`. `box`: whose
+    questions to orch it takes (sandbox_door)."""
     try:
-        return Proxy(r, sock)
+        return Proxy(r, sock, box)
     except OSError as e:
         raise OSError(
             f"orch could not open the sandbox's network door ({e.strerror or e}). Start the ticket again."
