@@ -272,6 +272,29 @@ def test_a_password_known_only_by_its_name_never_leaves(door, relay, args):
     assert relay.seen == []
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"headers": [{"name": "password", "value": "Tr0ub4dor&3xQz9"}]},
+        {"form": {"key": "client_secret", "value": "q8Zr2Lm5Vx7Kp1Wd"}},
+        {"password": 4815162342.5},
+    ],
+)
+def test_a_password_named_beside_its_value_never_leaves(door, relay, args):
+    _, (got,) = ask(door, "crm", tool("find_customer", **args))
+    assert relay.seen == [] and "hold a secret (password or secret value)" in text_of(got)
+
+
+def test_an_ordinary_name_and_value_pair_is_no_secret(door, relay):
+    args = {
+        "filter": [{"name": "region", "value": "north"}, {"key": "page_token", "value": "CAUQAA12xZ"}],
+        "field": {"name": "password", "type": "text", "required": True},
+        "price": 12.5,
+    }
+    ask(door, "crm", tool("find_customer", **args))
+    assert relay.seen[0]["message"]["params"]["arguments"] == args
+
+
 def test_ordinary_arguments_are_no_secret(door, relay):
     args = {
         "query": "password reset for Müller",
