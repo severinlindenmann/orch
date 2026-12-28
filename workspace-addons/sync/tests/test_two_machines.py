@@ -1097,7 +1097,7 @@ def test_a_ticket_file_with_a_bom_stays_here_and_the_rest_still_syncs(machines):
 def test_step_lock_blocks_a_second_holder_and_frees_itself(root):
     configure(root)
     with step.step_lock(root):
-        with pytest.raises(repo.Refused, match="already running"), step.step_lock(root):
+        with pytest.raises(repo.Refused, match=re.escape(step.BUSY)), step.step_lock(root):
             pass
         assert run(root)["last_error"]  # a step meanwhile ends with a message, never a crash
     with step.step_lock(root):
@@ -1129,7 +1129,7 @@ def test_step_lock_left_empty_by_a_killed_holder_is_taken_over_after_a_while(roo
     p = repo.safe(root, "run/sync/step.lock")
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text("")  # killed between creating the file and writing its token
-    with pytest.raises(repo.Refused, match="already running"), step.step_lock(root):
+    with pytest.raises(repo.Refused, match=re.escape(step.BUSY)), step.step_lock(root):
         pass  # a fresh empty file may be a holder that is writing its token right now
     old = time.time() - step.LOCK_EMPTY_AFTER - 5
     os.utime(p, (old, old))
