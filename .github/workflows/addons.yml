@@ -37,9 +37,10 @@ jobs:
   dashboard:
     if: inputs.suites
     runs-on: ${{ fromJSON(inputs.checks) }}
-    # 10, not 5: on orch edge its pytest takes about 4 of them, and the job was cancelled with every step green
-    # (ORCH-1932, run 45906897076).
-    timeout-minutes: 10
+    # 20, here and in the other short add-on jobs: the suites take under 7 minutes, but actions/checkout sometimes
+    # sits 8 to 9 minutes on its download, and a 10 minute limit then cancels a job whose tests are fine
+    # (ORCH-6591: addons / browse and addons / sync on 28 Dec; brand/tests/test_ci_addon_limits.py).
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: workspace-addons/dashboard
@@ -60,7 +61,7 @@ jobs:
     # (scripts/ci_light.py reads them); each runs even after an earlier one failed, so every red suite shows.
     # The Usage suite includes the check that the bundled counts schema equals the contract (#590).
     runs-on: ${{ fromJSON(inputs.checks) }}
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/edge-job-home
@@ -186,7 +187,7 @@ jobs:
   factory:
     if: inputs.suites
     runs-on: ${{ fromJSON(inputs.checks) }}
-    timeout-minutes: 8
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: workspace-addons/factory
@@ -217,7 +218,7 @@ jobs:
   sync:
     if: inputs.suites
     runs-on: ${{ fromJSON(inputs.checks) }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: workspace-addons/sync
@@ -312,7 +313,7 @@ jobs:
     if: inputs.suites
     # Pinned like services: Playwright's own Chromium and its --with-deps list need a known Ubuntu
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: workspace-addons/browse
@@ -339,7 +340,7 @@ jobs:
     if: inputs.suites
     # The installer's tool Python is 3.11: argparse there is stricter (fb14, `-- <text>` after an optional positional).
     runs-on: ${{ fromJSON(inputs.mac_jobs_runs_on) }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mac-job-home
