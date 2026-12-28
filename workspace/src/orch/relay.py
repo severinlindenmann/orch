@@ -862,36 +862,71 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
     return mid
 
 
-def _tell_when_out(root: Path, tk: dict, mid: str, line: str) -> None:
-    """Write `line` ("Result sent to ...") on the ticket, but not while its message still waits in the outbox
-    (the relay is away or refused our access key): then it is kept and _say_what_went_out writes it later."""
-    if mid in {m["id"] for m in outbox_list(root)}:
-        tk["ext"]["relay"].setdefault("told_later", []).append({"message": mid, "line": line})
-    else:
-        tickets.add_history(tk, RECEIPT_BY, line, "relay")
+TOLD = {  # what this workspace told another one by itself, as its own ticket says it
+    "result": "Result sent to {who}",
+    "failure": "Told {who}: the helper could not start",
+    "dropped": "Told {who}: the task was closed without a result",
+}
+NOT_TOLD = {  # the same when the relay refused the message in the end
+    "result": "The result was not sent to {who}: {why}",
+    "failure": "{who} was not told that the helper could not start: {why}",
+    "dropped": "{who} was not told that the task was closed: {why}",
+}
+
+
+def _told_later(rr: dict) -> list[dict]:
+    """The rows of ext.relay.told_later that are what _tell_when_out wrote. A ticket file can come from
+    somewhere else (sync): anything else in it is left out, and its words are never taken from there."""
+    rows = rr.get("told_later")
+    return [
+        {k: x[k] for k in ("message", "kind", "to")}
+        for x in (rows if isinstance(rows, list) else [])
+        if isinstance(x, dict)
+        and all(isinstance(x.get(k), str) for k in ("message", "kind", "to"))
+        and x["kind"] in TOLD
+        and x["to"].startswith("ws_")
+    ]
+
+
+def _tell_when_out(root: Path, tk: dict, mid: str, kind: str, to: str, line: str | None = None) -> None:
+    """Write "Result sent to ..." (TOLD) on the ticket, but not while its message still waits in the outbox
+    (the relay is away or refused our access key): then _say_what_went_out writes it later. `line`: other
+    words, for a message that did not go."""
+    if line is None and mid in {m["id"] for m in outbox_list(root)}:
+        rr = tk["ext"]["relay"]
+        rr["told_later"] = [*_told_later(rr), {"message": mid, "kind": kind, "to": to}]
+        return
+    who = _shown_name(root, to, "the other workspace")
+    tickets.add_history(tk, RECEIPT_BY, line or TOLD[kind].format(who=who), "relay")
 
 
 def _say_what_went_out(root: Path, t: dict) -> None:
-    """The kept lines of _tell_when_out whose message has left this computer now go on the ticket. One the
-    relay refused in the end goes without a line: the waiting message was dropped with its own words."""
-    rows = t["ext"]["relay"].get("told_later")
-    if not isinstance(rows, list) or not rows:
+    """The kept words of _tell_when_out whose message has left this computer now go on the ticket; for
+    one the relay refused in the end the ticket says so with the reason (before, it said "Result sent")."""
+    if "told_later" not in t["ext"]["relay"]:
         return
+    rows = _told_later(t["ext"]["relay"])
     waiting = {m["id"] for m in outbox_list(root)}  # before posted_ids: a message is noted there first
-    if all(isinstance(x, dict) and x.get("message") in waiting for x in rows):
+    if rows and all(x["message"] in waiting for x in rows):
         return
-    posted = set(posted_ids(root))
+    posted, refused = set(posted_ids(root)), not_sent(root)
 
     def op(tk):
         rr = tk["ext"]["relay"]
-        left = []
-        for x in rr.pop("told_later", None) or []:
-            if isinstance(x, dict) and x.get("message") in waiting:
-                left.append(x)
-            elif isinstance(x, dict) and x.get("message") in posted and isinstance(x.get("line"), str):
-                tickets.add_history(tk, RECEIPT_BY, x["line"], "relay")
-        if left:
+        rows = _told_later(rr)
+        rr.pop("told_later", None)
+        if left := [x for x in rows if x["message"] in waiting]:
             rr["told_later"] = left
+        for x in rows:
+            mid, words = x["message"], None
+            if mid in posted:
+                words = TOLD[x["kind"]]
+            elif mid in refused:
+                words = NOT_TOLD[x["kind"]]
+            if words and mid not in waiting:
+                who = _shown_name(root, x["to"], "the other workspace")
+                line = words.format(who=who, why=clean_untrusted(refused.get(mid, ""), 200))
+                tickets.add_history(tk, RECEIPT_BY, line, "relay")
 
     with contextlib.suppress(Refused, OSError):
         tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
@@ -993,7 +1028,7 @@ def _answer_asks(root: Path, t: dict) -> bool:
         failed = finished and a.get("result_sent") == NOT_SENT and a.get("told") != _told_mark(t)
         if finished == bool(a.get("result_sent")) and not failed:
             continue  # told already, or at work: nothing to do (the usual case: no file is read for it)
-        mid, change, line = a["message"], {}, ""
+        mid, change, line, frm = a["message"], {}, "", a["from"]  # line None: it went, in the words of TOLD
         if not finished:  # opened again: its next finish is told again
             change = {"result_sent": None}
         else:
@@ -1008,30 +1043,30 @@ def _answer_asks(root: Path, t: dict) -> bool:
             else:
                 who = _shown_name(root, a["from"], "the other workspace")
                 try:
-                    sent, line = _send_peer_result(root, t, a, n, asked=True), f"Result sent to {who}"
+                    sent, line = _send_peer_result(root, t, a, n, asked=True), None
                 except Refused as e:
                     if _unreachable(e):
                         continue  # the relay is away: the next pass tries again
                     sent = NOT_SENT  # tried again when the words or files are different
-                    line = f"The result was not sent to {who}: {clean_untrusted(str(e), 200)}"
+                    line = NOT_TOLD["result"].format(who=who, why=clean_untrusted(str(e), 200))
                 change = {"result_sent": sent, "results": n + 1, "told": mark}
 
-        def op(tk, mid=mid, change=change, line=line):
+        def op(tk, mid=mid, change=change, line=line, frm=frm):
             rows = ((tk.get("ext") or {}).get("relay") or {}).get("asks") or []
             row = next((x for x in rows if isinstance(x, dict) and x.get("message") == mid), None)
             if row is None:
                 return tickets.NO_WRITE
-            if line and row.get("results") == change["results"]:
+            if line != "" and row.get("results") == change["results"]:
                 return tickets.NO_WRITE  # another process told it at the same moment (the relay dropped one)
             row.update(change)
             if row["result_sent"] is None:
                 del row["result_sent"]
-            if line:
-                _tell_when_out(root, tk, row.get("result_sent") or "", line)
+            if line != "":
+                _tell_when_out(root, tk, change["result_sent"], "result", frm, line)
 
         with contextlib.suppress(Refused, OSError):
             tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
-            told = told or bool(line)
+            told = told or line != ""
     return told
 
 
@@ -1042,7 +1077,7 @@ def _tell_dropped(root: Path, t: dict, r: dict, n: int, who: str) -> bool:
     title = _hand_over_title(root, t, r["message"])
     text = f"Not done: {title}\nThe task was closed there without a result."
     mid = _result_id(t["id"], r["message"], n, "dropped")
-    line = f"Told {who}: the task was closed without a result"
+    line = None
     try:
         send_text(root, r["from"], text, t["id"], "failure", reply_to=r["message"], view=False, mid=mid)
     except Refused as e:
@@ -1050,7 +1085,7 @@ def _tell_dropped(root: Path, t: dict, r: dict, n: int, who: str) -> bool:
             return False
         if getattr(e, "status", None) != 409:
             why = clean_untrusted(str(e), 200)
-            mid, line = NOT_SENT, f"{who} was not told that the task was closed: {why}"
+            mid, line = NOT_SENT, NOT_TOLD["dropped"].format(who=who, why=why)
 
     def op(tk):
         rr = tk["ext"]["relay"]
@@ -1058,7 +1093,7 @@ def _tell_dropped(root: Path, t: dict, r: dict, n: int, who: str) -> bool:
             return tickets.NO_WRITE
         rr["dropped_sent"], rr["results"] = mid, n + 1  # the next round gets its own message ids
         rr.pop("failure_sent", None)
-        _tell_when_out(root, tk, mid, line)
+        _tell_when_out(root, tk, mid, "dropped", r["from"], line)
 
     with contextlib.suppress(Refused, OSError):
         tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
@@ -1143,13 +1178,13 @@ def sync_peer_results(root: Path) -> list[str]:
                     if getattr(e, "status", None) != 409:
                         fid = "not sent"
 
-                def failed(tk, fid=fid, who=who):
+                def failed(tk, fid=fid, frm=r["from"]):
                     rr = tk["ext"]["relay"]
                     if rr.get("failure_sent"):
                         return tickets.NO_WRITE
                     rr["failure_sent"] = fid
                     if fid != "not sent":
-                        _tell_when_out(root, tk, fid, f"Told {who}: the helper could not start")
+                        _tell_when_out(root, tk, fid, "failure", frm)
 
                 with contextlib.suppress(Refused, OSError):
                     tickets.apply_op(root, t["id"], failed, by=tickets.SYSTEM)
@@ -1158,20 +1193,21 @@ def sync_peer_results(root: Path) -> list[str]:
         if r.get("result_sent"):
             continue
         try:
-            mid, line = _send_peer_result(root, t, r, n), f"Result sent to {who}"
+            mid, line = _send_peer_result(root, t, r, n), None
         except Refused as e:
             if _unreachable(e):
                 continue  # the relay is away: the next pass tries again
             # said once, never tried in a loop: the person sees why and can send it by hand
-            mid, line = "not sent", f"The result was not sent to {who}: {clean_untrusted(str(e), 200)}"
+            why = clean_untrusted(str(e), 200)
+            mid, line = "not sent", NOT_TOLD["result"].format(who=who, why=why)
 
-        def mark(tk, mid=mid, line=line, n=n):
+        def mark(tk, mid=mid, line=line, n=n, frm=r["from"]):
             rr = tk["ext"]["relay"]
             if rr.get("result_sent"):
                 return tickets.NO_WRITE
             rr["result_sent"], rr["results"] = mid, n + 1
             rr.pop("failure_sent", None)  # a later round that cannot start is told again
-            _tell_when_out(root, tk, mid, line)
+            _tell_when_out(root, tk, mid, "result", frm, line)
 
         with contextlib.suppress(Refused, OSError):
             tickets.apply_op(root, t["id"], mark, by=tickets.SYSTEM)

@@ -934,9 +934,8 @@ def sent_lines(root: Path, tid: str) -> list[str]:
             label += f", {where[0].lower()}{where[1:]}"
         if label == NOT_SENT and (why := (it.get("task") or {}).get("note")):
             label += f": {why}"  # a task that never went out says why here too
-        out.append(
-            f"{plain(relay._shown_name(root, e['to'], str(e.get('to_name') or e['to'])), 60)}: {label} - {plain(e.get('preview') or '-', 80)}"
-        )
+        who = relay._shown_name(root, e["to"], str(e.get("to_name") or e["to"]))
+        out.append(f"{plain(who, 60)}: {label} - {plain(e.get('preview') or '-', 80)}")
     return out
 
 
