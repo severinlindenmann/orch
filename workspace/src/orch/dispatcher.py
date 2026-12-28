@@ -69,6 +69,7 @@ from orch.errors import Refused
 BY = "agent:dispatcher"
 WEEK_HOURS = 168.0
 BUDGET_FRESH_SECONDS = 15 * 60
+BUDGET_AHEAD_SECONDS = 60  # written after the caller took its `now` (it may wait for a lock): still counts
 BUDGET_MAX_BYTES = 64 * 1024
 MAX_STARTS = 2  # at most this many new helpers per pass: the load of a new helper shows a little later
 HARD_MAX = config.HELPERS_MOST
@@ -115,7 +116,7 @@ def budget_accounts(root: Path, now: float | None = None, part: str = "accounts"
         if not isinstance(data, dict) or data.get("schema") != "orch.budget/1":
             continue
         at = _ts(data.get("at"))
-        if at is None or not 0 <= now - at <= BUDGET_FRESH_SECONDS:
+        if at is None or not -BUDGET_AHEAD_SECONDS <= now - at <= BUDGET_FRESH_SECONDS:
             continue
         rows = data.get(part)
         number = {"accounts": "week_used", "tools": "used"}.get(part)
