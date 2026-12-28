@@ -93,7 +93,7 @@ while ! started="$(winvm start "$NAME" 2>&1)"; do
   guard_said "$started" || exit 1
   # No room for this size: go on with a small clone rather than test nothing (ORCH-6529, 4 GB free for days).
   if [ "${MEM%G}" -gt "${SMALL_MEM%G}" ]; then
-    CPUS="$SMALL_CPUS"; MEM="$SMALL_MEM"
+    [ "$CPUS" -le "$SMALL_CPUS" ] || CPUS="$SMALL_CPUS"; MEM="$SMALL_MEM"
     echo "no room for the full size: a smaller clone ($CPUS CPU, $MEM)"
     winvm rm "$NAME"
     made="$(winvm create "$NAME" "$CPUS" "$MEM" 2>&1)" || { echo "$made"; guard_said "$made" || exit 1
