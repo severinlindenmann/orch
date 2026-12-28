@@ -3061,6 +3061,28 @@ def test_inbox_drop_sends_each_file_through_orch_on_stdin(tmp_path, monkeypatch)
         actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "by": "agent:x"}, session=True)
 
 
+def test_inbox_drop_keeps_the_good_files_when_one_is_refused(tmp_path, monkeypatch):
+    """ORCH-6543: an invoice dropped together with a program was lost, and the page named only the program."""
+
+    class R:
+        returncode = 0
+        stderr = b""
+        stdout = json.dumps({"batch": "b_x", "items": [{"id": "m_" + "0" * 16, "new": True}]}).encode()
+
+    calls = []
+    monkeypatch.setattr(actions, "_run", lambda argv, **kw: calls.append(argv) or R())
+    monkeypatch.setattr(actions, "human_env", lambda root, orch_bin: {})
+    good, bad = {"name": "Rechnung.txt", "data": "YQ=="}, {"name": "bad.exe", "data": "YQ=="}
+    code, _, out = actions.run_op(
+        tmp_path, "/bin/orch", "inbox.drop", {"files": [bad, good]}, session=True
+    )
+    assert code == 200 and len(calls) == 1 and "--stdin=Rechnung.txt" in calls[0]
+    assert len(out["items"]) == 1 and len(out["failed"]) == 1 and out["failed"][0].startswith("bad.exe: ")
+    with pytest.raises(actions.BadRequest, match="bad.exe"):  # nothing good in it: refused as before
+        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"files": [bad]}, session=True)
+    assert len(calls) == 1
+
+
 def test_inbox_drop_on_a_ticket_puts_the_whole_group_as_one_note(tmp_path, monkeypatch):
     """ORCH-4281: the drop place on a ticket page: words and files are dropped as one group, then that group is put
     on the ticket once (one note with all its files); a failed put keeps the drop in the Inbox and says so."""
