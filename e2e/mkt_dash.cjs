@@ -10,6 +10,7 @@ const fs = require('fs');
 const { chromium } = require(path.join(process.env.PW_DIR, 'playwright'));
 const headless = require('./headless.cjs');  // the keychain options (ORCH-615)
 const { signIn } = require('./signin.cjs');
+const { addReport } = require('./add_report.cjs');
 const WAIT = 60000, RUN = 420000;  // an add is one install and one restart of orch: minutes on a busy computer
 const SIZES = [[1280, 800], [390, 844]];
 
@@ -41,6 +42,8 @@ async function dash(base, launch, dir, plan) {
   const page = await (await b.newContext()).newPage();
   await page.setViewportSize({ width: 1280, height: 800 });
   page.on('pageerror', e => out.errors.push(e.message));
+  let loads = 0;  // full page loads: a reload closes the add window
+  page.on('load', () => loads++);
   const key = k => page.locator(`[data-key="${k}"]`);
   await signIn(page, launch, WAIT);
   // back to Settings > Add-ons: an add-on page (a frame of its own server) can keep the old page's load open, so
@@ -87,15 +90,18 @@ async function dash(base, launch, dir, plan) {
       await page.locator('dialog[open]').getByRole('button', { name: 'Turn on', exact: true }).click();
       for (const end = Date.now() + RUN; (await off.getAttribute('aria-checked').catch(() => '')) !== 'true' && Date.now() < end;) await page.waitForTimeout(1000);
     } else {
+      const before = loads;
       await add.click();
       const dlg = page.locator('dialog[open]');
       await dlg.getByRole('button', { name: /^Add \d+ add-ons?$/ }).click();
       await dlg.getByRole('button', { name: 'Yes, add it' }).click();
       await dlg.locator('h2', { hasText: /add-ons? (is|are) on/ }).waitFor({ timeout: RUN })
         .catch(async () => {
-          // the window can be gone (the page loaded again, ORCH-6457): say so, with what the page shows instead
-          const said = await dlg.innerText({ timeout: 2000 }).catch(async () => 'its window is gone; the page shows: ' + await page.locator('main').innerText({ timeout: 2000 }).catch(() => 'nothing'));
-          throw new Error(`${a.name}: the add did not finish:\n` + said.slice(0, 400));
+          // the window can be gone (the page loaded again, ORCH-6457): addReport waits for no element
+          const r = await addReport(page, a.name, loads - before);
+          await shoot(page, dir, `${a.name}-add-failed`).catch(() => {});
+          console.error(r.full + (out.errors.length ? `\npage errors: ${out.errors.join(' | ').slice(0, 400)}` : ''));
+          throw Object.assign(new Error(r.line), { addFailed: true });
         });
       await dlg.getByRole('button', { name: 'Close' }).click();
     }
@@ -143,4 +149,4 @@ async function dash(base, launch, dir, plan) {
 
 const [mode, ...rest] = process.argv.slice(2);
 (mode === 'text' ? text(rest[0], rest[1], rest[2]) : dash(rest[0], rest[1], rest[2], JSON.parse(rest[3])))
-  .catch(e => { console.error(e.stack || String(e)); process.exit(1); });
+  .catch(e => { console.error(e.addFailed ? 'ADD-FAILED ' + e.message : e.stack || String(e)); process.exit(1); });
