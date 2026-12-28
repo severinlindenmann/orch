@@ -285,7 +285,7 @@ def group_key(root, files, read=None):
     bytes the answer is about to approve, so what is compared is what is approved."""
     read = read or {path: left_bytes(root, path) for path in files}
     lines = "\n".join(f"{path}:{hashlib.sha256(read[path]).hexdigest()}" for path in files)
-    return "waiting:" + hashlib.sha256(lines.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    return "waiting:" + hashlib.sha256(lines.encode("utf-8", "surrogateescape")).hexdigest()[:32]
 
 
 def waiting_files(root, target):
