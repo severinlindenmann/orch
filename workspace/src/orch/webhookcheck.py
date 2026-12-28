@@ -270,18 +270,7 @@ def _answer(root: Path, prompt: str) -> tuple[str, float | None]:
     """(answer text, dollars) from the workspace's tool on its small model: no tools, empty folder."""
     from orch import inbox_suggest
 
-    got = adapters.answer_argv(adapters.chosen(root), prompt, root)
-    if got is None:
-        raise Refused("this helper tool gives no short answer without tools")
-    argv, fmt = got
-    out = inbox_suggest._run(argv)
-    if fmt == "text":
-        return out, None
-    d = json.loads(out)
-    if not isinstance(d, dict) or d.get("is_error") is True:
-        raise ValueError("the answer was an error")
-    cost = d.get("total_cost_usd")
-    return str(d.get("result") or ""), float(cost) if isinstance(cost, (int, float)) else None
+    return inbox_suggest.ask(root, prompt)
 
 
 def model_reasons(root: Path, shown: str) -> list[str]:
