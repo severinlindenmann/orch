@@ -344,13 +344,36 @@ pub fn new_after_loss(c: &mut Connection, master: &Key) -> Result<(), ApiError> 
 /// `MAX_NAME_CHARS`).
 pub fn relay_name(c: &Connection, origin: &str) -> String {
     meta_shown(c, "relay_name")
-        .filter(|n| {
-            n.trim() == n && !n.is_empty() && n.chars().count() <= MAX_NAME_CHARS && plain_name(n)
-        })
+        .filter(|n| name_ok(n))
         .unwrap_or_else(|| {
             let host = origin.split_once("://").map(|x| x.1).unwrap_or(origin);
             host.chars().take(MAX_NAME_CHARS).collect()
         })
+}
+
+/// May this be a relay's name on its card (contract relay-partners.md 3).
+fn name_ok(n: &str) -> bool {
+    n.trim() == n && !n.is_empty() && n.chars().count() <= MAX_NAME_CHARS && plain_name(n)
+}
+
+/// The admin's name for this relay (#6101), or None for the host of its address again. The card's `seq` moves on
+/// when the name changed, in the same transaction.
+pub fn set_name(c: &mut Connection, origin: &str, name: Option<&str>) -> Result<(), ApiError> {
+    if name.is_some_and(|n| !name_ok(n)) {
+        return Err(invalid(format!(
+            "A relay's name is 1 to {MAX_NAME_CHARS} plain characters, with no hidden ones."
+        )));
+    }
+    let tx = c.transaction()?;
+    match name {
+        Some(n) => set_meta(&tx, "relay_name", n)?,
+        None => {
+            tx.execute("DELETE FROM meta WHERE k='relay_name'", [])?;
+        }
+    }
+    bump_seq_if_changed(&tx, origin)?;
+    tx.commit()?;
+    Ok(())
 }
 
 /// A relay's name shows as what it is (contract relay-partners.md 3, ORCH-3668): written in NFC, no control, format
@@ -674,6 +697,34 @@ pub async fn admin_show(State(app): State<AppState>, h: HeaderMap) -> Res<Json<V
     crate::auth::admin(&app, &h)?;
     let served = app.relay_card.lock().unwrap().is_some();
     let c = app.db.lock().unwrap();
+    let mut v = info(&c, &app.key, &app.cfg.public_url);
+    v["card_served"] = served.into();
+    Ok(Json(v))
+}
+
+/// `PUT /admin/api/relay-card` `{"name": "Acme AG"}`, or `{"name": null}` for the host of the address: the name
+/// partners see. The new card is served at once.
+pub async fn admin_set_name(
+    State(app): State<AppState>,
+    h: HeaderMap,
+    body: axum::body::Bytes,
+) -> Res<Json<Value>> {
+    crate::auth::admin(&app, &h)?;
+    let v = crate::api::parse_body(&body)?;
+    let name = match v.get("name") {
+        Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.trim()),
+        _ => {
+            return Err(invalid(
+                "Send {\"name\": \"<the relay's name>\"}, or null for its address.",
+            ))
+        }
+    };
+    let mut c = app.db.lock().unwrap();
+    set_name(&mut c, &app.cfg.public_url, name)?;
+    let card = build_card(&c, &app.key, &app.cfg.public_url);
+    let served = card.is_some();
+    *app.relay_card.lock().unwrap() = card;
     let mut v = info(&c, &app.key, &app.cfg.public_url);
     v["card_served"] = served.into();
     Ok(Json(v))
