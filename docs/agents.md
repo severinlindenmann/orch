@@ -75,7 +75,8 @@ is freed only by its age (5 minutes), as nobody can see from outside whether its
 Of the workspace's `.orch` folder a helper reads only named parts (tickets, inbox, settings); secrets, recorded
 conversations, messages, people and the add-ons' data stay closed. The folder above another orch workspace inside this one cannot
 be moved while a helper works. On a Mac a helper copies folders file by file, never as one clone.
-A folder with more than 50,000 folders in it starts no limited helper: orch could not check them all.
+A workspace with more than 200,000 folders in it starts no limited helper: orch could not check them all. A folder orch
+itself cannot open is closed for the helper too.
 While it is on, a helper's orch commands work for its own ticket only: it reads other tickets, but changes no other
 ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
 answer its own question. It may make the sandbox of its own ticket stricter.

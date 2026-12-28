@@ -436,7 +436,7 @@ def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
     if g.is_symlink():
         view.lock(g)  # says why it cannot be
     view.read(top)  # a workspace below the project's top folder: the rest of the project is only to read
-    if top != work and (top / ".orch").is_dir():  # of a workspace up there
+    if top != work and os.path.lexists(top / ".orch"):  # of a workspace up there
         view.lock(top / ".orch")  # says why a link cannot be
         _named_only(view, top / ".orch", st["tmp"])
     if g.is_dir():
@@ -557,16 +557,22 @@ def _named_only(view: _View, store: Path, tmp: Path) -> Path:
     return shown
 
 
-def _others_stores(view: _View, root: Path, writable, looks, tmp: Path) -> None:
+def _others_stores(view: _View, root: Path, writable, only_read, tmp: Path) -> None:
     """Workspaces inside these folders: read only, and of each only what is named. The folders above one are
-    mounts of their own: moved away, the next start would not find it by its name."""
+    mounts of their own: moved away, the next start would not find it by its name. A folder orch cannot look
+    into is empty inside: a helper could have closed it to hide one."""
     from orch.sandboxrun import plain_store, stores
 
-    for top in dict.fromkeys((root, *writable, *looks)):
-        for d in stores([top]):
+    own = [p / ".orch" for p in (root, *writable)]
+    for top in dict.fromkeys((root, *writable, *only_read)):
+        found, dark = stores(top)
+        for d in (*(p for p in found if p not in own), *dark):
             above = [p for p in reversed(d.parents) if p != top and p.is_relative_to(top)]
             shut = any(view.at.get(str(p), ("",))[0] == "--ro-bind" for p in above)  # closed as a whole
-            _named_only(view, d, tmp)
+            if d in dark:
+                view.at[str(d)] = ("--ro-bind", str(tmp / "empty"))
+            else:
+                _named_only(view, d, tmp)
             for p in above if top in writable and not shut else ():
                 if str(p) not in view.at:
                     view.write(p)
@@ -691,7 +697,8 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     looks = [view.real(p) for p in box.looks]
     copies = view.real(box.copies) if box.copies else None
     made = [p for p in copies.iterdir() if p.is_dir() and not p.is_symlink()] if copies else []
-    _others_stores(view, root, (work, *made), looks, tmp)
+    top = _git_top(work, view.home)  # all of that project is there to read, so workspaces beside this one too
+    _others_stores(view, root, (work, *made), (*([top] if top else []), *looks), tmp)
     if folder := clean.get("folder"):
         view.write(folder)
 

@@ -32,7 +32,7 @@ from pathlib import Path
 
 from orch import runtoken, sandbox
 
-SEEN_MAX = 50_000  # folders one start looks into for projects and workspaces further down
+SEEN_MAX = 200_000  # folders one start looks into for projects and workspaces further down
 # What a helper may read of a workspace's .orch, by name: tickets, settings and what its orch commands need.
 # The rest is not (secrets, recorded conversations, people, messages, add-ons' own data), and neither is what
 # orch or an add-on puts there one day. Of .orch/run each engine names the run's own part.
@@ -129,7 +129,7 @@ def projects(root: Path) -> list[Path]:
     return out
 
 
-def _look(root: Path, skip=(), depth: int | None = None):
+def _look(root: Path, skip=(".orch",), depth: int | None = None):
     """(folder, the names of the folders in it or None when nobody can look into it), the nearest first. Never
     a part of the answer: a helper could make many folders to keep one off the list."""
     todo, seen = deque([(root, 0)]), 0
@@ -150,14 +150,14 @@ def _look(root: Path, skip=(), depth: int | None = None):
             continue
         yield d, inside
         if depth is None or deep < depth:
-            todo += [(d / n, deep + 1) for n in inside if n not in skip and n not in _NO_PROJECTS]
+            todo += [(d / n, deep + 1) for n in inside if n not in skip]
 
 
 def deeper(root: Path, skip) -> tuple[list[Path], list[Path]]:
     """(the git projects in hidden folders and further down, which projects() leaves out; the folders on the
     way that cannot be looked into). Not in folders named in `skip`, and four folders down at most."""
     known, found, shut = set(projects(root)), [], []
-    for d, inside in _look(root, skip, 4):
+    for d, inside in _look(root, (*skip, *_NO_PROJECTS), 4):
         if inside is None:
             shut.append(d)
         elif ".git" in inside and d != root and d not in known:
@@ -165,16 +165,17 @@ def deeper(root: Path, skip) -> tuple[list[Path], list[Path]]:
     return found, shut
 
 
-def stores(tops) -> list[Path]:
-    """The .orch folders of other workspaces in these folders, however far down."""
-    out = []
-    for top in dict.fromkeys(tops):
-        for d, inside in _look(top):
-            if d != top:
-                p = d / ".orch"
-                plain_store(p)
-                out += [p] if ".orch" in (inside or ()) else []
-    return list(dict.fromkeys(out))
+def stores(top: Path) -> tuple[list[Path], list[Path]]:
+    """(the .orch folders of other workspaces in this folder, however far down and whatever they lie in; the
+    folders that cannot be looked into: a helper could have closed one to hide a workspace there)."""
+    out, shut = [], []
+    for d, inside in _look(top):
+        if inside is None:
+            shut.append(d)
+        elif d != top:
+            plain_store(d / ".orch")
+            out += [d / ".orch"] if ".orch" in inside else []
+    return out, shut
 
 
 def plain_store(store: Path) -> None:

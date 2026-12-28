@@ -466,9 +466,11 @@ def profile(
             fixed.append(p)
             p = os.path.dirname(p)
     places = list(dict.fromkeys([root, work, *mine, *(_real(p) for p in box.looks)]))
-    others = [str(p) for p in stores(map(Path, places)) if str(p) != os.path.join(root, ".orch")]
-    for p in others:  # nor a folder above another workspace: moved away, its closed places have other names
-        while (p := os.path.dirname(p)) not in places:
+    seen = [stores(Path(p)) for p in places]
+    others = [str(p) for found, _ in seen for p in found if str(p) != os.path.join(root, ".orch")]
+    dark = list(dict.fromkeys(str(p) for _, hidden in seen for p in hidden))
+    for p in (*others, *dark):  # nor a folder above: moved away, the closed places in it have other names
+        while p not in places and (p := os.path.dirname(p)) not in places:
             fixed.append(p)
     for p in tops:
         if any(_under(p, w) for w in write):
@@ -576,6 +578,8 @@ def profile(
             out.append(f"(deny file-write* file-link {_sub(folders)} {_lit(files)})")
     if dots:
         out.append(f"(deny file-write* file-link {_lit(dots)})")
+    if dark:  # orch could not look into these, so nobody inside does
+        out.append(f"(deny file-read* file-read-data file-write* file-link {_sub(dark)})")
     out.append("(deny file-clone (vnode-type DIRECTORY))")  # the last word: whatever it holds came along
     return "\n".join(out) + "\n"
 

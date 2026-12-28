@@ -562,9 +562,9 @@ def test_a_search_that_does_not_finish_starts_no_helper(tmp_path, monkeypatch):
     for n in range(30):
         (tmp_path / f"d{n}" / "x").mkdir(parents=True)
     (tmp_path / "zz" / "1" / "2" / "3" / "4" / "5" / ".orch").mkdir(parents=True)
-    assert sandboxrun.stores([tmp_path]) == [tmp_path / "zz/1/2/3/4/5/.orch"]
+    assert sandboxrun.stores(tmp_path) == ([tmp_path / "zz/1/2/3/4/5/.orch"], [])
     monkeypatch.setattr(sandboxrun, "SEEN_MAX", 20)
-    for look in (lambda: sandboxrun.stores([tmp_path]), lambda: sandboxrun.deeper(tmp_path, [])):
+    for look in (lambda: sandboxrun.stores(tmp_path), lambda: sandboxrun.deeper(tmp_path, [])):
         with pytest.raises(OSError, match="No helper started: .* more than 20 folders"):
             look()
 
