@@ -692,7 +692,7 @@ function relayCode(rc){
   el('div',{class:'copy-wrap'},el('pre',{class:'copy-box'},cmd),button('Copy',()=>copy(cmd)))));
 }
 function relayNameSheet(rc,host){let d;
- const f=form(async f=>{const n=f.elements.relayName.value.trim();await api('/relay-card','PUT',{name:n||null});await orch.close(d);toast('Partners now see '+(n||host)+'.');await route();focusMain()},
+ const f=form(async f=>{const n=f.elements.relayName.value.trim();await api('/relay-card','PUT',{name:n||null});await orch.close(d);toast('Name saved.');await route();focusMain()},
   field('Name partners see',input('relayName',rc.name===host?'':rc.name,{maxLength:80,placeholder:'e.g. Acme AG',autocomplete:'off'}),'Leave it empty to show the address, '+host+'. Partners you are connected with see a new name within a day.'),el('div',{class:'actions'},submit('Save')));
  d=sheet('Name of this relay',f);f.elements.relayName.focus()}
 async function signaturesPage(v){
