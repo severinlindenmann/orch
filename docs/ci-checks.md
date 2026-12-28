@@ -444,6 +444,9 @@ ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
   release keeper's test runs (`release-test/...` branches) always run on GitHub's machines, whatever the setting.
   Beside them the keeper starts `release-programs.yml`: it only builds the relay and publish programs, with no
   cache and no tests, and is the only hand-started run whose program a release may deploy (ORCH-5297).
+  Each of these starts carries a one-time id (input `keeper_id`, shown in the run's name): when GitHub gave no
+  answer or named no run, the keeper takes only a run with that id, never one matched on branch and commit
+  (ORCH-6497). A workflow without the input is started again instead.
 - **Offline = GitHub by itself**: the route reads the runner list with the repository secret
   `MAC_RUNNER_STATUS_TOKEN` (a fine-grained token for this repository only, "Administration: read"; it lives in
   GitHub, never on the Mac). No secret, no answer or no online runner with the label `orch-mac`: GitHub's machines.
