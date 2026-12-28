@@ -788,6 +788,14 @@ class _Parser(argparse.ArgumentParser):
         if m:
             usage = self.format_usage().replace("usage: ", "").strip()
             self.exit(2, f"Missing {m.group(1)}. Usage: {usage}\nMore help: {self.prog} --help\n")
+        number = re.match(r"argument ([^:]+): invalid int value: (.+)$", message, re.S)
+        if number:  # a word where a number belongs (ORCH-6531)
+            import ast
+
+            flag = number.group(1)
+            where = f" for {flag}" if flag.startswith("-") else ""
+            wrong = ast.literal_eval(number.group(2))
+            self.exit(2, f'"{wrong}" is not a whole number{where}. Run {self.prog} --help.\n')
         self.exit(2, f"{message}. Run {self.prog} --help.\n")
 
 
@@ -1782,8 +1790,9 @@ def _child_warning(root: Path, t: dict) -> list[str]:
     if not kids:
         return []
     names = ", ".join(k["title"] for k in kids)
-    print(f"Warning: {len(kids)} sub-tickets are still open ({names}). Closed anyway.", file=sys.stderr)
-    return [f"{len(kids)} sub-tickets are still open: " + ", ".join(k["id"] for k in kids)]
+    open_now = "1 sub-ticket is still open" if len(kids) == 1 else f"{len(kids)} sub-tickets are still open"
+    print(f"Warning: {open_now} ({names}). Closed anyway.", file=sys.stderr)
+    return [f"{open_now}: " + ", ".join(k["id"] for k in kids)]
 
 
 def _init_guard(cwd: Path) -> None:
