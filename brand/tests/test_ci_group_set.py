@@ -236,11 +236,11 @@ def _ws(files):
     return [s for s in steps if s["name"].startswith("workspace:") and "ruff" not in s["name"]]
 
 
-def test_with_texts_the_full_suite_is_replaced_by_rule_tests_and_picked_files():
-    steps = _ws(["workspace/src/orch/worktrees.py"])
+def test_with_texts_the_full_suite_is_replaced_by_rule_tests_and_the_changed_test_files():
+    steps = _ws(["workspace/tests/test_worktrees.py"])
     assert [s["name"] for s in steps] == [
         "workspace: rule tests over the whole tree",
-        "workspace: 1 test file(s) that read the changed code",
+        "workspace: 1 test file(s) this group changed or that use one",
     ]
     assert steps[1]["cmd"] == 'uv run pytest -q -n 8 -m "not slow" tests/test_worktrees.py'
     assert "workspace: tests (not slow)" not in names(light.group_plan(["workspace/x"], ADDONS, "b", texts=TEXTS))
@@ -253,16 +253,20 @@ def test_the_rule_tests_always_run_and_name_the_core_text_rule_of_test_addons():
     assert "tests/test_addons.py::test_core_text_names_no_addon" in steps[0]["cmd"]
 
 
-def test_a_broad_change_or_a_contracts_change_runs_the_quarter_sample():
-    for f in ("workspace/tests/conftest.py", "contracts/x.json", "workspace/src/orch/nobody_imports.py"):
-        steps = _ws([f])
-        assert steps[-1]["cmd"].startswith('uv run pytest -q -n 8 -m "not slow" --part 1/4 --ignore='), f
-        assert not any("this group changed" in s["name"] for s in steps), f
-    # the group's own changed test files run by name next to the sample, as in the light check (ORCH-4872)
-    steps = _ws(["workspace/tests/conftest.py", "workspace/tests/test_worktrees.py"])
-    assert steps[-2]["name"] == "workspace: the 1 test file(s) this group changed"
-    assert steps[-2]["cmd"].endswith(" tests/test_worktrees.py")
-    assert "--ignore=tests/test_worktrees.py" in steps[-1]["cmd"]
+def test_a_changed_test_file_runs_the_test_files_that_use_it_too():
+    texts = {
+        "test_base.py": "def test_a(): pass",
+        "test_user.py": "from test_base import thing",
+        "test_far.py": "def test_b():\n    import test_user",
+        "test_base_two.py": "from test_base_2 import x",
+    }
+    want = ["test_base.py", "test_far.py", "test_user.py"]
+    assert light.with_users(["workspace/tests/test_base.py"], texts) == want
+    assert light.with_users(["workspace/tests/test_base.py"], {k: texts[k] for k in texts if k != "test_base.py"}) == [
+        "test_far.py",
+        "test_user.py",
+    ]  # deleted: its users still run
+    assert light.with_users(["docs/test_base.py"], texts) == []
 
 
 def test_a_changed_rule_test_file_does_not_run_twice():
@@ -278,7 +282,7 @@ def test_every_rule_node_names_a_real_test():
 
 
 def test_all_tests_flag_keeps_the_full_not_slow_suite(capsys, monkeypatch):
-    monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/worktrees.py"])
+    monkeypatch.setattr(light, "changed", lambda base: ["workspace/tests/test_worktrees.py"])
     assert light.main(["--group", "--plan", "--all-tests"]) == 0
     assert "workspace: tests (not slow)" in capsys.readouterr().out
     assert light.main(["--group", "--plan"]) == 0
@@ -492,7 +496,9 @@ def test_a_group_that_changes_what_only_github_checks_is_sent_there(capsys, monk
     monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/store.py", "relay/src/main.rs"])
     monkeypatch.setattr(light, "run_group", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ran")))
     assert light.main(["--group"]) == 2  # the local check's code for broken: GitHub checks the group
-    assert capsys.readouterr().out.strip().endswith("local check: GitHub only: the group changes relay/src/main.rs")
+    assert capsys.readouterr().out.strip().endswith(
+        "local check: GitHub only: the group changes workspace/src/orch/store.py, relay/src/main.rs"
+    )
     assert light.main(["--group", "--plan"]) == 0  # the plan still shows what would run here
 
 
@@ -525,7 +531,7 @@ def test_a_group_whose_github_run_has_the_windows_parts_is_sent_there(capsys, mo
     monkeypatch.setattr(touches_os_code, "windows_known_red", lambda: True)
     assert light.windows_parts("b") == []  # known red: GitHub's group run has no Windows part either
 
-    monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/runs.py"])
+    monkeypatch.setattr(light, "changed", lambda base: ["install.py"])
     monkeypatch.setattr(light, "run_group", lambda *a, **k: (_ for _ in ()).throw(AssertionError("ran")))
     monkeypatch.setattr(light, "windows_parts", lambda base: ["workspace/src/orch/runs.py: x = os.replace(a, b)"])
     assert light.main(["--group"]) == 2
@@ -533,6 +539,47 @@ def test_a_group_whose_github_run_has_the_windows_parts_is_sent_there(capsys, mo
         "local check: GitHub only: the group runs the Windows parts (workspace/src/orch/runs.py: x = os.replace(a, b))"
     )
     assert light.main(["--group", "--plan"]) == 0  # the plan still shows what would run here
+
+
+def test_a_group_whose_broken_tests_cannot_be_picked_is_sent_to_github(tmp_path, capsys, monkeypatch):
+    """ORCH-6563, pull request 7139 of 28 Dec: tickets_files.py broke test_refusals.py, which drives the command line
+    and imports none of it; the group passed here on a quarter sample and turned develop red."""
+    import json
+
+    out = tmp_path / "told.json"
+    monkeypatch.setenv("ORCH_CHECK_GITHUB_ONLY", str(out))
+    monkeypatch.setattr(light, "run_group", lambda *a, **k: 0)
+    monkeypatch.setattr(light, "windows_parts", lambda base: [])
+    monkeypatch.setattr(light, "host_slot", lambda first=False: None)
+    broke = ["workspace/src/orch/tickets_files.py", "workspace/tests/test_artifacts_from_ticket_copy.py"]
+    for files in (
+        broke,
+        ["workspace/src/orch/cli.py"],
+        ["workspace/src/orch_ui/page.py"],
+        ["workspace/tests/conftest.py"],
+        ["workspace/tests/fakes/x.py"],
+        ["workspace/tests/sub/test_x.py"],
+        ["workspace/skills/orch/AGENTS-block.md"],
+        ["workspace/pyproject.toml"],
+        ["contracts/ticket.schema.json"],
+    ):
+        monkeypatch.setattr(light, "changed", lambda base, files=files: files)
+        assert light.main(["--group"]) == light.GITHUB_ONLY_EXIT, files
+        told = json.loads(out.read_text())
+        assert told["files"] == [files[0]], files
+        assert re.match(told["pattern"], files[0]), files  # the queue keeps such pull requests apart
+        assert f"local check: GitHub only: the group changes {files[0]}" in capsys.readouterr().out
+    for files in (
+        ["workspace/tests/test_refusals.py"],
+        ["workspace-addons/sync/x.py"],
+        ["docs/x.md", "e2e/run.sh", "scripts/x.py"],
+    ):
+        monkeypatch.setattr(light, "changed", lambda base, files=files: files)
+        assert light.main(["--group"]) == 0, files
+        assert not any(re.match(json.loads(out.read_text())["pattern"], f) for f in files), files
+    # by hand with every workspace test nothing is left unpicked
+    monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/cli.py"])
+    assert light.main(["--group", "--all-tests"]) == 0
 
 
 def test_the_queue_is_told_what_only_github_checks(tmp_path, monkeypatch):
@@ -545,7 +592,7 @@ def test_the_queue_is_told_what_only_github_checks(tmp_path, monkeypatch):
     monkeypatch.setattr(light, "changed", lambda base: ["docs/x.md", "relay/src/main.rs"])
     monkeypatch.setattr(light, "windows_parts", lambda base: [])
     assert light.main(["--group"]) == 2
-    assert json.loads(out.read_text()) == {"pattern": light.GITHUB_ONLY.pattern, "files": ["relay/src/main.rs"]}
+    assert json.loads(out.read_text()) == {"pattern": light.handed_pattern(), "files": ["relay/src/main.rs"]}
     monkeypatch.setattr(light, "changed", lambda base: ["docs/x.md"])
     assert light.main(["--group"]) == 0
     assert json.loads(out.read_text())["files"] == []
