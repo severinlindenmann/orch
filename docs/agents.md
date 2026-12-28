@@ -69,7 +69,9 @@ While it is on, `orch copy make` and `orch copy update` work inside, but orch do
 copy: it says which one to run there first. The settings of agent tools and editors (`.claude`, `.vscode`, `.envrc`)
 stay closed in the workspace and in the copy: a merge that changes them there needs a person. So do git's
 hooks and settings, a hooks folder or further settings file those name (also in submodules and further working copies),
-every link on the way there, `.github/hooks` and the git folders of submodules.
+every link on the way there, the script a linked hook leads to, `.github/hooks` and the git folders of submodules.
+Not closed: what a hook calls (`npm test`, a script of the project) and programs git's settings name (a file watcher
+or filter in the project). Look at a helper's changes to those before you commit.
 A helper that works in a copy of the workspace only looks into the workspace itself. A copy made in this run
 gets that from the helper's next start on, so look at its changes before you open it in an editor. `orch lock` works across helpers. A lock another Linux process space holds
 is freed only by its age (5 minutes), as nobody can see from outside whether its holder still runs.

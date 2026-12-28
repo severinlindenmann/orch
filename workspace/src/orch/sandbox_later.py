@@ -44,6 +44,42 @@ def named_in_settings(
     return list(found)
 
 
+def led_to(folder: Path, hooks: bool = True) -> list[Path]:
+    """Where the links in a closed folder lead, with every further link on the way: git runs the script behind
+    a linked hook. Without `hooks`: a folder of an agent tool or editor, whose texts (.md) and linked folders
+    run nothing."""
+    folder, out = _real(folder), []
+    try:
+        links = sorted(e.name for e in os.scandir(folder) if e.is_symlink())
+    except OSError:
+        return []
+    for name in links:
+        p = folder / name
+        if hooks or not (name.lower().endswith(".md") or p.is_dir()):
+            out += [*_links(p)[1:], _real(p)]  # the link itself is closed with its folder
+    return list(dict.fromkeys(out))
+
+
+def hook_folders(g: Path, top: Path, work: Path, own: Path | None = None) -> list[Path]:
+    """git's own hooks folder and those its settings name; for husky's `_` also the folder it takes its
+    scripts from."""
+    out = [g / "hooks"]
+    for key, value, _ in _settings(g, own or g, work):
+        if key == "core.hookspath":
+            p = _real(top / value)
+            out += [p, *([p.parent] if p.name == "_" else [])]
+    return list(dict.fromkeys(out))
+
+
+def refuse_above(p: Path, known) -> None:
+    """A closed link leads to p: refused when that is a folder the helper works in, or lies above one."""
+    if any(_below(Path(f), p) is not None for f in known):
+        raise OSError(
+            f"No helper started: a linked git hook or tool setting leads to {p}, a folder the helper must be "
+            "able to change. Put the real file there, then start the ticket again."
+        )
+
+
 def _settings(g: Path, own: Path, work: Path) -> list[tuple[str, str, Path]]:
     """(name, place, the file it stands in) from every settings file git may read there: the computer's, the
     person's, the project's, and all they include, whatever the condition (it can be another branch

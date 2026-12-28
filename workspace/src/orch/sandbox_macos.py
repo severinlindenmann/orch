@@ -216,10 +216,13 @@ def _spelled(p: str) -> str:
     return f"^{_rx(top)}/{''.join(out)}(/|$)"
 
 
-def _closed(tops: list[str], bases: list[str], home: str, also: list[str] = ()) -> list[str]:
+def _closed(
+    tops: list[str], bases: list[str], home: str, also: list[str] = (), led: list[Path] | None = None
+) -> list[str]:
     """Places in these project folders, by name, that stay closed besides the names _LATER: what git's
     settings name, and where a link leads that stands at a closed name. Each by its first folder below the
-    folder a helper may write (`bases`): a deeper one could be given away with the folder above it."""
+    folder a helper may write (`bases`): a deeper one could be given away with the folder above it. `led` is
+    filled with the places links in the closed folders lead to."""
     from orch import sandbox_later
 
     out: list[str] = []
@@ -235,7 +238,16 @@ def _closed(tops: list[str], bases: list[str], home: str, also: list[str] = ()) 
             common = common or str(git[0])  # a submodule, or a git folder with a name of its own
             out += [os.path.join(g, n) for g in git for n in _GIT_LATER]
         names = [os.path.join(top, n) for n in (*_LATER, *_agents("settings"), ".github", ".github/hooks")]
+        led = [] if led is None else led
+        for name in (*_LATER, *_agents("settings"), ".github"):
+            for folder in (Path(top, name), Path(top, name, "hooks")):
+                led += sandbox_later.led_to(folder, hooks=False)
         if common:
+            place = Path(os.path.dirname(dot))
+            for folder in sandbox_later.hook_folders(
+                Path(common), place, Path(top), git[-1] if git else None
+            ):
+                led += sandbox_later.led_to(folder)
             out += [
                 os.path.join(base, name)
                 for base, name in sandbox_later.named_in_settings(
@@ -479,7 +491,8 @@ def profile(
         *links,
         *homes,
     ]
-    closed = _closed(tops, [*ours, *mine, *shops, *deep, *links], home, also)
+    led: list[Path] = []
+    closed = _closed(tops, [*ours, *mine, *shops, *deep, *links], home, also, led)
     closed += [os.path.join(p, ".git") for p in links]
     closed += [os.path.join(g, n) for g in homes for n in (*_GIT_LATER, "worktrees", ".git")]
     closed += turned  # their .git is a link
@@ -488,12 +501,19 @@ def profile(
         closed += [
             str(d / n) for d, n in sandbox_later.named_in_settings(g, g, g, tuple(map(Path, also)), never)
         ]
+    for g in map(Path, homes):
+        led += [p for d in sandbox_later.hook_folders(g, g, g) for p in sandbox_later.led_to(d)]
+    # only the file itself, the rest of its folder is work
+    scripts = [str(p) for p in dict.fromkeys(led) if any(_under(str(p), w) for w in write)]
+    for p in scripts:
+        sandbox_later.refuse_above(Path(p), also)
+    closed += scripts
     fixed = [*ours, *shops, *mine, *(os.path.join(p, ".github") for p in tops)]
     for p in deep:  # nor a folder above one: its name could be given to another
         while p != root:
             fixed.append(p)
             p = os.path.dirname(p)
-    for p in (*links, *homes, *named, *turned):  # nor their git folders, and the folders above
+    for p in (*links, *homes, *named, *turned, *scripts):  # nor their git folders, and the folders above
         while any(p != t and _under(p, t) for t in (*open_tops, *write)):
             fixed.append(p)
             p = os.path.dirname(p)

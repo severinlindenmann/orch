@@ -225,7 +225,14 @@ def test_only_the_cli_calls_take_back():
     # only for questions it asked itself
     # ORCH-4379: the run token lists the option of `orch ask` a limited helper may use; it calls nothing
     assert "take_back(" not in texts["runtoken.py"]
-    assert hits <= {"tickets.py", "tickets_questions.py", "cli.py", "unblock.py", "runtoken.py"}, hits
+    assert hits <= {
+        "tickets.py",
+        "tickets_questions.py",
+        "cli.py",
+        "cli_takeback.py",
+        "unblock.py",
+        "runtoken.py",
+    }, hits
     if "unblock.py" in hits:
         assert re.findall(r"take_back\(.*", texts["unblock.py"]) == ["take_back(root, tid, qid, why, BY)"]
         assert 'if q.get("asked_by") != BY or q.get("answer") is not None:' in texts["unblock.py"]

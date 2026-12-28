@@ -473,6 +473,26 @@ def _linked(view: _View, top: Path, st: dict, base: Path) -> None:
         _hold_all(view, names, st, base)
 
 
+def _led_to(view: _View, st: dict, base: Path, p: Path) -> None:
+    """The place a closed link leads to: only that file is closed, the folders above it cannot be moved. One
+    that is not there yet is held by its first missing name."""
+    from orch import sandbox_later
+
+    if not view.is_open(p):
+        return
+    sandbox_later.refuse_above(p, st["also"])
+    top = next(d for d in p.parents if str(d) in view.at)
+    there = p
+    while not os.path.lexists(there.parent):
+        there = there.parent
+    view.pin(there.parent, top)
+    if not os.path.lexists(there):
+        st["held"].append(held := _Held(base, there.parent))
+        held.take(there.name, "" if there == p else None)
+    view.lock(there)
+    view.shut.add(str(there))
+
+
 def _orchs(p: Path, top: Path) -> bool:
     """Is p in an orch folder below top?"""
     return ".orch" in p.parts[len(top.parts) :]
@@ -512,6 +532,8 @@ def _named_in_settings(
     git folder, None when that is only to read."""
     from orch import sandbox_later
 
+    for folder in sandbox_later.hook_folders(g, top, work, own):
+        st["led"] += sandbox_later.led_to(folder)
     for base, name in sandbox_later.named_in_settings(g, top, work, st["also"], st["never"], own):
         if base == g and git is None:
             continue
@@ -594,6 +616,8 @@ def _locked() -> list[str]:
 
 def _hold_all(view: _View, held: _Held, st: dict, base: Path) -> None:
     """Every locked name in the folder that is open for writing."""
+    from orch import sandbox_later
+
     free = (
         [] if _has_git(held.folder) else [".git", "HEAD"]
     )  # HEAD: git takes such a folder for a project too
@@ -609,6 +633,9 @@ def _hold_all(view: _View, held: _Held, st: dict, base: Path) -> None:
         view.lock(p)
     for name in (*_locked(), *free):
         _hold(view, held, name)
+    for name in (*_locked(), ".github"):
+        for folder in (held.folder / name, held.folder / name / "hooks"):
+            st["led"] += sandbox_later.led_to(folder, hooks=False)
 
 
 def _store(box, view: _View, root: Path, tmp: Path) -> None:
@@ -790,7 +817,7 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     from orch import sandbox_later
     from orch.sandboxrun import git_places, projects
 
-    st["gits"], st["named"] = set(), []
+    st["gits"], st["named"], st["led"] = set(), [], []
     shops = projects(work) if work == root else []
     group = view.real(box.copies) if box.copies else None
     there = [d for p in shops if group and (d := group / p.name).is_dir() and not d.is_symlink()]
@@ -819,6 +846,8 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     for held, name in st["named"]:
         if view.is_open(held.folder / name):
             _hold(view, held, name)
+    for p in dict.fromkeys(st["led"]):
+        _led_to(view, st, base, p)
     looks = [view.real(p) for p in box.looks]
     copies = view.real(box.copies) if box.copies else None
     made = [p for p in copies.iterdir() if p.is_dir() and not p.is_symlink()] if copies else []

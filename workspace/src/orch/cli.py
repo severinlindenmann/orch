@@ -32,6 +32,7 @@ onesend = lazy("orch.onesend")
 ownerpick = lazy("orch.ownerpick")
 people = lazy("orch.people")
 refs = lazy("orch.refs")
+cli_takeback = lazy("orch.cli_takeback")
 refusals = lazy("orch.refusals")
 relay = lazy("orch.relay")
 review = lazy("orch.review")
@@ -2135,34 +2136,6 @@ def _run_ask_in_conversation(args: argparse.Namespace, root: Path, by) -> None:
     _out(args, q, f"Closed {q['id']}: answered in the conversation.")
 
 
-def _run_ask_take_back(args: argparse.Namespace, root: Path, by) -> None:
-    """orch ask --take-back"""
-    if (
-        args.phone
-        or args.option
-        or args.recommend
-        or args.because is not None
-        or args.if_wait is not None
-        or args.fact
-        or args.idea
-        or args.said is not None
-        or args.due is not None
-        or args.kind
-        or args.action
-        or args.check
-        or (cli_review.has_card_flags(args))
-    ):
-        raise Refused("--take-back goes with the reason only: orch ask <ticket> --take-back q3 'why'.")
-    t, q, changed = tickets.take_back(root, args.id, args.take_back, args.text, by())
-    if changed:
-        relay.send_taken_back(root, t["id"], q)  # the phones drop the card (only when it was sent there)
-    _out(
-        args,
-        q,
-        f"Taken back {q['id']}." if changed else f"{q['id']} was already taken back.",
-    )
-
-
 def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
     """orch ask"""
     if args.phone and "relay" not in addons.active(root):
@@ -2311,26 +2284,6 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
             if not card and not args.kind and not (args.option and args.recommend)
             else ""
         ),
-    )
-
-
-def _run_answer_discard(args: argparse.Namespace, root: Path) -> None:
-    """orch answer --discard"""
-    if args.answer is not None:
-        raise Refused("--discard goes without an answer: orch answer <ticket> q3 --discard.")
-    # ORCH-5522: a page's Discard names the question as it showed it: one changed since stays open
-    given = getattr(args, "question_digest", None)
-    if given is not None and not re.fullmatch(r"[0-9a-f]{64}", given):
-        raise Refused("This question changed or can't be checked. Ask again.")
-    who = tickets.acting_by(args)
-    # the one Discard path (the phone's too): the phones drop the card, the helper is told
-    t, q, changed = relay.discard_question(root, args.id, args.question, who, expected_question_digest=given)
-    _out(
-        args,
-        history.shown_item(root, t, "questions", q),
-        f"Discarded {q['id']}. The helper is told; the ticket can move on."
-        if changed
-        else f"{q['id']} was already discarded.",
     )
 
 
@@ -2642,18 +2595,13 @@ def run(args: argparse.Namespace) -> None:
     elif cmd == "ask" and args.in_conversation:
         _run_ask_in_conversation(args, root, by)
     elif cmd == "ask" and args.take_back:
-        _run_ask_take_back(args, root, by)
+        cli_takeback.ask_take_back(args, root, by, _out)
     elif cmd == "ask":
         _run_ask(args, root, by)
     elif cmd == "answer" and args.take_back:
-        from orch import sandbox_allow
-
-        if args.answer is not None or args.discard:
-            raise Refused("--take-back goes alone: orch answer <ticket> q3 --take-back")
-        row = sandbox_allow.close_again(root, args.id, args.question, tickets.acting_by(args))
-        _out(args, row, f"Took back: {row['what']}. The ticket's helper cannot use it any more.")
+        cli_takeback.close_allowed(args, root, _out)
     elif cmd == "answer" and args.discard:
-        _run_answer_discard(args, root)
+        cli_takeback.discard(args, root, _out)
     elif cmd == "answer":
         _run_answer(args, root)
     elif cmd == "ref":

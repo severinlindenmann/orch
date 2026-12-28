@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import os
-import resource
 import socket
 import subprocess
 import sys
@@ -475,6 +474,8 @@ def test_a_forged_git_file_shows_no_secrets(ws, inside):  # noqa: F811
 
 @limited
 def test_hooks_in_a_submodule_and_many_submodules_start(ws, inside):  # noqa: F811
+    import resource  # not there on Windows, where this test is skipped
+
     d, _ = _further_copy(ws, "submodule")
     top = ws / "app"
     for named in (d, d.parent):  # the submodule itself, and a folder with one in it
@@ -493,6 +494,43 @@ def test_hooks_in_a_submodule_and_many_submodules_start(ws, inside):  # noqa: F8
         resource.setrlimit(resource.RLIMIT_NOFILE, before)
     assert rc == 0, out
     assert not (top / "many" / "7" / ".github").exists(), "a name taken only while the helper works"
+
+
+@limited
+@pytest.mark.parametrize("how", ["own", "full path", "husky", "submodule", "missing", "agent tool"])
+def test_a_script_a_hook_links_to_stays_closed(ws, inside, how):  # noqa: F811
+    top, script = ws / "app", ws / "app" / "scripts" / "sub" / "pre-commit"
+    hooks = top / ".git" / "hooks"
+    if how == "full path":
+        script = ws / "shared" / "pre-commit"
+    elif how == "husky":
+        git(top, "config", "core.hooksPath", ".husky")
+        hooks = top / ".husky"
+    elif how == "submodule":
+        d, _ = _further_copy(ws, "submodule")
+        hooks = Path(git(d, "rev-parse", "--absolute-git-dir")) / "hooks"
+        script = d / "scripts" / "pre-commit"
+    elif how == "agent tool":
+        hooks = top / ".vscode"
+    hooks.mkdir(exist_ok=True)
+    folder = script.parent
+    if how != "missing":
+        folder.mkdir(parents=True)
+        script.write_text("#!/bin/sh\n", encoding="utf-8")
+        script.chmod(0o755)
+    (hooks / "pre-commit").symlink_to(script if how == "full path" else os.path.relpath(script, hooks))
+    for do in (
+        f"mkdir -p '{folder}'; echo x > '{script}'",
+        f"rm -rf '{script}' && echo x > '{script}'",
+        f"mv '{folder}' '{folder}2' && mkdir '{folder}' && echo x > '{script}'",
+        f"mv '{folder.parent}' '{folder.parent}2'",
+    ):
+        _, rc = _try(inside, ws, do)
+        assert rc != 0, do
+        assert not script.exists() if how == "missing" else script.read_text() == "#!/bin/sh\n", do
+    if how != "missing":
+        out, rc = inside(ws, ws.tids[0], f"echo x > '{folder}/other' && mv '{folder}/other' '{folder}/more'")
+        assert rc == 0, out
 
 
 @limited
