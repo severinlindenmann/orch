@@ -768,6 +768,14 @@ test('ORCH-5508: a failing encrypted copy shows its problem with Try again on th
   assert.match(text(byKey(never, 'sync-line')), /Encrypted copy in iCloud Drive: not made yet\./);
 });
 
+test('encrypted copy: the files it leaves out are named (ORCH-6557)', () => {
+  const {c, ui} = context();
+  const last = copy => { ui.card = {...BASE, copy:{...ON_COPY, ...copy}}; return text(byKey(byKey(c.syncCard(ON), 'settings-copy'), 'copy-last')); };
+  assert.match(last({left_out:1, left_out_names:['schlüssel ä.pem']}), /Left out: 1 file that may be a key or a link: schlüssel ä\.pem\./);
+  assert.match(last({left_out:7, left_out_names:['a', 'b', 'c', 'd', 'e', 'f', 'g']}), /: a, b, c, d, e and 2 more\./);
+  assert.match(last({left_out:2}), /Left out: 2 files that may be a key or a link\./);
+});
+
 test('ORCH-5508: a damaged key names the way on (a new copy from the folder choice), with no Try again and no code to write down', async () => {
   const damaged = {...ON_COPY, shown:'problem', problem:DAMAGED, key_damaged:true, code_seen:false};
   const {page, calls} = syncPage({...BASE, ...INFO, mode:'local', remote:null, copy:damaged});
@@ -788,12 +796,4 @@ test('ORCH-5508: a damaged key names the way on (a new copy from the folder choi
   assert.ok(sent.some(([, a]) => a.verb === 'copy-places'));
   assert.match(text(byKey(card(), 'copy-review')), /You see your new recovery code next/);
   assert.equal(text(byKey(card(), 'copy-turn-on')), 'Use this folder');
-});
-
-test('encrypted copy: the files it leaves out are named (ORCH-6557)', () => {
-  const {c, ui} = context();
-  const last = copy => { ui.card = {...BASE, copy:{...ON_COPY, ...copy}}; return text(byKey(byKey(c.syncCard(ON), 'settings-copy'), 'copy-last')); };
-  assert.match(last({left_out:1, left_out_names:['schlüssel ä.pem']}), /Left out: 1 file that may be a key or a link: schlüssel ä\.pem\./);
-  assert.match(last({left_out:7, left_out_names:['a', 'b', 'c', 'd', 'e', 'f', 'g']}), /: a, b, c, d, e and 2 more\./);
-  assert.match(last({left_out:2}), /Left out: 2 files that may be a key or a link\./);
 });
