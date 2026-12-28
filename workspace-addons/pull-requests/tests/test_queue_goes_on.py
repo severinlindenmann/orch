@@ -7,6 +7,7 @@ import test_queue_lost_group as lg
 from test_queue_lost_group import add, make, members, once, push, states, url
 from test_queue_safety import nothing_left_behind
 
+from orch import ghmerge, secreview
 from orch_pull_requests import github, runner, store
 
 lost, world = lg.lost, lg.world  # the runner's own waiter; only GitHub is a stand-in
@@ -135,7 +136,19 @@ def test_a_helpers_commits_wait_their_turn_and_a_persons_do_not():
 
 def test_the_files_of_the_checked_commit_come_back():
     got = compare([commit("h", "bot")], before=[changed("sec.py")], after=[])
-    assert got.newer("acme/app", "develop", "old", "new", "bot")[1] == [{"path": "sec.py"}]
+    assert got.newer("acme/app", "develop", "old", "new", "bot")[1] == [{"path": "sec.py", "changeType": "MODIFIED"}]
+
+
+def test_a_moved_file_keeps_its_old_name_for_the_security_rule():
+    """A guarded file moved elsewhere (ORCH-6622): the rule must still see where it came from, or see that GitHub
+    did not say it."""
+    moved = {**changed("else/where.py"), "status": "renamed", "previous_filename": "guarded/keys.py"}
+    files = compare([commit("h", "bot")], before=[moved]).newer("acme/app", "develop", "old", "new", "bot")[1]
+    assert secreview.open_hits({"files": files}, ("guarded/*",)) == ["guarded/keys.py"]
+    assert ghmerge.changed_paths(files) == ["else/where.py", "guarded/keys.py"]
+    del moved["previous_filename"]
+    files = compare([commit("h", "bot")], before=[moved]).newer("acme/app", "develop", "old", "new", "bot")[1]
+    assert secreview.open_hits({"files": files}, ("guarded/*",)) and ghmerge.changed_paths(files) is None
 
 
 def test_a_rewritten_branch_ends_the_group_and_no_answer_is_no_answer():
