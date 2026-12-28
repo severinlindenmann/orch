@@ -14,7 +14,7 @@ def spaced(work):
     """The workspace of `work` with a real ticket in a real space, and a to-do with a file."""
     from orch import spaces, tickets
 
-    root, _, folder = work
+    root = work[0]
     (root / ".orch/tickets/t_abc123.json").unlink()
     sp = spaces.create(root, "Opening day", "human:tester", goal="Open on time")
     t = tickets.create(root, "Order the new menus", "human:tester", space=sp["id"])

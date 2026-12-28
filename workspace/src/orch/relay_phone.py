@@ -459,8 +459,8 @@ def _continue(
 
 
 def _to_group(root: Path, tid: str, msg: dict, final: bool) -> bool:
-    """G8: only a reply to a group copy joins the group, its files too. Transient: the relay did not take a file
-    just now, so this message comes again. Any other trouble never holds the text back."""
+    """G8: only a reply to a group copy joins the group, its files too. Transient: the relay did not take a
+    file just now, so this message comes again. Any other trouble never holds the text back."""
     from orch import chat_groups
 
     try:

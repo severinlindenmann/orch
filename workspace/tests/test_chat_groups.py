@@ -701,7 +701,9 @@ def test_a_member_the_relay_refuses_is_named(proj, run, rel, grp, monkeypatch):
     monkeypatch.setattr(relay, "_message", message)
     inbox(run, rel, with_file(rel, phone_text("Look", copy, host), "bill.pdf", pdf_bytes()))
     assert len(sent(rel, to=HOME, type="file")) == 1
-    assert sent(rel, to=HOME)[-1]["body"]["text"] == "Bank did not get bill.pdf: Bank takes no files from you."
+    assert (
+        sent(rel, to=HOME)[-1]["body"]["text"] == "Bank did not get bill.pdf: Bank takes no files from you."
+    )
 
 
 def test_a_file_the_relay_did_not_take_comes_again(proj, run, rel, grp, monkeypatch):

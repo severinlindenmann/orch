@@ -2803,8 +2803,15 @@ def _tell(root: Path, g: dict, oid: str, text: str) -> None:
         return
     with contextlib.suppress(Refused):
         _publish(
-            root, g, text=text, origin_id=nid, origin_from=g["host"], at=tickets.now(), to_person=True, errors=[]
-        )  # fmt: skip
+            root,
+            g,
+            text=text,
+            origin_id=nid,
+            origin_from=g["host"],
+            at=tickets.now(),
+            to_person=True,
+            errors=[],
+        )
 
 
 def _file_oid(mid: str, part: str) -> str:
@@ -3244,7 +3251,7 @@ def on_allow(root: Path, m: dict) -> None:
 def phone_text(root: Path, tid: str, msg: dict, final: bool = True) -> bool:
     """G8: a phone text on a host ticket joins the group only when reply_to names a group copy sent to phones.
     Returns True when it was fanned out, its files too. Anything else stays a host-only note. Transient when
-    the relay did not take a file just now and it is not the `final` try: what already went is not sent again."""
+    the relay did not take a file just now and it is not the `final` try: what went is not sent again."""
     if not (isinstance(msg.get("reply_to"), str) and str(msg.get("from", "")).startswith("ph_")):
         return False
     if not paired_phone(root, msg["from"]):
@@ -3252,7 +3259,11 @@ def phone_text(root: Path, tid: str, msg: dict, final: bool = True) -> bool:
     body = msg.get("body") or {}
     atts = body.get("attachments")
     # a voice recording goes as its words, like before
-    atts = [a for a in atts if isinstance(a, dict) and a.get("kind") != "voice"] if isinstance(atts, list) else []
+    atts = (
+        [a for a in atts if isinstance(a, dict) and a.get("kind") != "voice"]
+        if isinstance(atts, list)
+        else []
+    )
     with _state(root) as st:
         g = st["hosted"].get("grp_" + tid)
         if g is None or g["closed"]:

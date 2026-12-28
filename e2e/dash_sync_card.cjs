@@ -192,7 +192,7 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
         const card = page.locator('#sync-card');
         const warn = page.locator('[data-key="sync-public"]');
         await warn.waitFor();
-        assert.equal((await warn.locator('p').textContent()).trim(), 'This sync address is public. Anyone can read your tickets.');
+        assert.equal((await warn.locator('p').textContent()).trim(), 'This backup address is public. Anyone can read your tickets.');
         const now = page.locator('[data-key="sync-now"]');
         assert.match(await now.getAttribute('class'), /ghost/);
         await now.click();

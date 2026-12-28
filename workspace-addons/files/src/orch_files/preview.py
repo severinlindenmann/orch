@@ -118,7 +118,8 @@ def build(root: Path, path: str) -> dict | None:
         return {**item, "state": "error"}
     if extract.looks_text(data):
         text = extract.decode(data[:TEXT_SHOWN])
-    elif kind == "table" and b"\x00" not in data:  # Excel on Windows saves a table in Windows letters (ORCH-6583)
+    elif kind == "table" and b"\x00" not in data:
+        # Excel on Windows saves a table in Windows letters (ORCH-6583)
         text = data[:TEXT_SHOWN].decode("cp1252", "replace")
     else:
         return {**item, "type": "file"}
