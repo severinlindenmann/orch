@@ -235,7 +235,10 @@ def same_thing(root: Path, note: str, expected: str) -> dict | None:
         if (
             status == "dropped"
             or (t.get("title") or "").startswith("Feature wish")
-            or "(shared)" in (t.get("title") or "")  # from another computer: never absorbs a report
+            # words from outside never absorb a report: the mark stays when the ticket is retitled; a
+            # shared report ticket from before the mark has only its title to say so
+            or ((t.get("ext") or {}).get("relay") or {}).get("outside")
+            or "(shared)" in (t.get("title") or "")
         ):
             continue
         share = len(mine & _words_of(_ticket_text(t))) / len(mine)
