@@ -1384,6 +1384,11 @@ async fn pass_on(job: Arc<Job>, latch: Arc<Latch>, line: Line2) -> Done {
     // what may not come back: known now, because a sign-in that ends meanwhile is forgotten here but still works there
     let mut hide = shared::hidden(app, server);
     hide.push(access.bare().into());
+    let up = headers.iter().find(|h| h.0 == "mcp-session-id");
+    hide.extend(
+        up.map(|h| h.1.clone())
+            .filter(|s| s.len() >= shared::KEY_MIN),
+    );
     let msg = wire::ask_msg("tools/call", params);
     let id = msg["id"].clone();
     *line.lock().unwrap() = Some((peer.clone(), headers.clone(), id.clone()));
