@@ -187,6 +187,9 @@ class Computer:
             else:
                 d[name] = value
             self._write("logins.json", d)
+        # a ticket's work folder may hold the old one, and nothing would hide it any more
+        for tid in self._read("state.json").get("tickets", {}):
+            self._remove(tid)
 
     def set_programs(self, names: list[str]) -> list[str]:
         from . import programs
@@ -246,11 +249,10 @@ class Computer:
         o=None,
         back: int = 0,
         detail: str = "",
-        had: dict | None = None,  # the logins the command got; without it: the ones stored now
+        had: dict | None = None,  # the logins stored when the command started; without it: now
     ) -> None:
         out = [rid]
-        args = body["args"] if body else {}
-        named = [v for n, v in (had or self.logins()).items() if n in args.get("logins", [])]
+        named = list((had or self.logins()).values())
         if body:
             out.append(f'ticket {body["ticket"]["id"]} "{body["ticket"]["title"]}"')
             if "allow" in body:
@@ -360,18 +362,26 @@ class Computer:
             return "no_login"
         return None
 
-    def _stop(self, body: dict) -> str | None:
-        """Asked again and again while a command runs."""
+    def _stop(self, body: dict, had: dict[str, str]) -> str | None:
+        """Asked again and again while a command runs. What the person takes back counts at once: the switch, an
+        address of this command, any login that was stored when it started."""
         try:
-            if self.settings()["on"] is not True:
+            s, now = self.settings(), self.logins()
+            if (
+                s["on"] is not True
+                or not set(body["args"]["addresses"]) <= set(s["addresses"])
+                or not set(body["args"].get("logins", [])) <= set(now)
+                or any(now.get(n) != v for n, v in had.items())
+            ):
                 return "off"
             return "ended" if self._over(body) else None
         except Refused:  # settings nobody can read: never taken for on
             return "off"
 
     def _run(self, m: dict, body: dict) -> str:
-        rid, tid, args = m["id"], body["ticket"]["id"], body["args"]
+        rid, tid, had = m["id"], body["ticket"]["id"], {}
         try:
+            had = self.logins()
             why = self._refusal(body)
         except Refused:  # settings nobody can read: never taken for on
             why = "off"
@@ -387,15 +397,15 @@ class Computer:
             with self._state() as st:  # what a crash leaves behind tells the next start what ran
                 st["seen"][rid].update({"running": m, "body": body})
                 st["tickets"][tid] = {"ends_ms": body["allow"]["ends_ms"], "until": body["ok"]["until"]}
-            return self._run_now(m, body, args)
+            return self._run_now(m, body, had)
         finally:
             with self._lock:
                 self._running.pop(tid, None)
-            if self._stop(body):
+            if self._stop(body, had):
                 self._remove(tid)
 
-    def _run_now(self, m: dict, body: dict, args: dict) -> str:
-        rid, tid = m["id"], body["ticket"]["id"]
+    def _run_now(self, m: dict, body: dict, had: dict[str, str]) -> str:
+        rid, tid, args = m["id"], body["ticket"]["id"], body["args"]
         try:  # no command without its line in the log
             os.close(
                 os.open(
@@ -404,7 +414,7 @@ class Computer:
             )
         except OSError:
             return self._answer(m, "failed", "no_sandbox")
-        logins = {n: v for n, v in self.logins().items() if n in args.get("logins", [])}
+        logins = {n: v for n, v in had.items() if n in args.get("logins", [])}
         work = self.folder / "tickets" / f"{tid}.tar"
         work.parent.mkdir(exist_ok=True, mode=0o700)
         o = self.engine().run(
@@ -417,12 +427,13 @@ class Computer:
             files=args.get("files", []),
             files_most=mc.FILE_MAX,
             work=work,
-            stop=lambda: self._stop(body),
+            stop=lambda: self._stop(body, had),
         )
         if o.why in ("ended", "off"):
-            self._entry(rid, body, f"stopped: {o.why}", o, had=logins)
+            self._entry(rid, body, f"stopped: {o.why}", o, had=had)
             return self._answer(m, "cancelled", o.why)
-        values = sorted((v.encode() for v in logins.values()), key=len, reverse=True)
+        # every stored login, not only the named ones: an earlier command may have left one in the work folder
+        values = sorted((v.encode() for v in had.values()), key=len, reverse=True)
         out, err = (_hide(x, values, o.cut or o.why is not None) for x in (o.out, o.err))
         cut = o.cut or max(len(out), len(err)) > wire.OUT_MOST
         out, err = out[: wire.OUT_MOST], err[: wire.OUT_MOST]
@@ -444,7 +455,7 @@ class Computer:
             else ""
         )
         end = f"failed: {why}" if why else f"done, exit {o.exit}"
-        self._entry(rid, body, end, o, len(data) if shown else 0, o.detail or rest, logins)
+        self._entry(rid, body, end, o, len(data) if shown else 0, o.detail or rest, had)
         return self._answer(m, "failed" if why else "done", why, shown)
 
     # -------------------------------------------------------------- the answer

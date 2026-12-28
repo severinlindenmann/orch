@@ -260,6 +260,41 @@ def test_a_login_never_leaves_this_computer(tmp_path):
     assert "hunter2" not in computer.settings_text(c)
 
 
+def test_a_login_an_earlier_command_left_behind_is_hidden_too(tmp_path):
+    c, ws, pub = ready(tmp_path / "r", Box(out=b"hunter2-long"))
+    c.set_login("PGPASSWORD", "hunter2-long")
+    _, (_, out, _, _) = ask(c, ws, pub, ws.request(pub["seal"], ws.body("cat notes")))
+    assert out == b"[hidden]"
+    c.set_login("PGPASSWORD", "another-one")  # the old value is hidden no more, so what may hold it goes
+    assert not list((c.folder / "tickets").iterdir())
+
+
+@pytest.mark.parametrize(
+    "take_back",
+    [
+        lambda c: c.set_addresses(["other.intern:1"]),
+        lambda c: c.set_login("PGPASSWORD", None),
+        lambda c: c.set_login("PGPASSWORD", "another-one"),
+    ],
+)
+def test_what_the_person_takes_back_stops_a_running_command(tmp_path, take_back):
+    box = Box()
+    c, ws, pub = ready(tmp_path / "r", box)
+    c.set_login("PGPASSWORD", "hunter2-long")
+    box.hold = True
+    env = ws.request(pub["seal"], ws.body("x", logins=["PGPASSWORD"]))
+    t = threading.Thread(target=c.take, args=(env,))
+    t.start()
+    until = time.monotonic() + 10
+    while not box.calls and time.monotonic() < until:
+        time.sleep(0.01)
+    take_back(computer.Computer(c.folder, engine=box))  # as a second program does it: orch-reach
+    t.join(10)
+    (answer,) = c.answers().values()
+    r = ws.read(pub["key"], answer)[0]
+    assert (r["status"], r["reason"]) == ("cancelled", "off") and not list((c.folder / "tickets").iterdir())
+
+
 @pytest.mark.parametrize("how", [{"cut": True}, {"why": "timeout", "exit": None}])
 def test_output_that_stops_inside_a_login_loses_its_first_part_too(tmp_path, how):
     c, ws, pub = ready(tmp_path / "r", Box(out=b"hunter2-long then hunter2-lo", err=b"fine", **how))
