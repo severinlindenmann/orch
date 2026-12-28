@@ -473,3 +473,28 @@ def test_a_project_closed_to_orch_starts_no_helper(ws):  # noqa: F811
             sandboxrun.projects(ws)
     finally:
         (ws / "app").chmod(0o755)
+
+
+def test_a_saved_key_a_limited_helper_wrote_is_said_once_when_it_ends(proj, new_ticket, plant_raw):
+    """Inside, the key store looks empty and nothing compares; orch outside does at the end (ORCH-6536)."""
+    from orch import keystore
+
+    keystore.add(proj, "shop-token", "token", "tok-planted-12345678")
+    clean, tid = new_ticket(), new_ticket("Found it")
+    plant_raw(tid, note="the shop answers to tok-planted-12345678")
+    for t in (clean, tid, tid):
+        sandboxrun.Box(proj, proj, "r_t", t, "none", {}, proj.parent).end()
+
+    def said(t):
+        return json.dumps(tickets.load(proj, t)).count("This ticket shows a saved key: shop-token.")
+
+    assert (said(clean), said(tid)) == (0, 1)
+
+
+def test_projects_in_hidden_folders_and_further_down_are_found(tmp_path):
+    for d in ("shop", "clients/acme", ".dots", "shop/vendor/lib", "node_modules/x", ".claude/p", "a/b/c/d/e"):
+        (tmp_path / d / ".git").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "clients")
+    found, shut = sandboxrun.deeper(tmp_path, [".claude"])
+    assert [p.relative_to(tmp_path).as_posix() for p in found] == [".dots", "clients/acme", "shop/vendor/lib"]
+    assert shut == []

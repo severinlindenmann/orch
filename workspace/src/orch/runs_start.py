@@ -832,6 +832,7 @@ def start(
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, one_step, "orch")
         keep_subscription(root, tid, rec["run"], subscription, by)
+        runs.first_brief(root, tid, by, text)
         p = runs.plan(
             root,
             tid,

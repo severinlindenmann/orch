@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import stat
 import time
 from pathlib import Path
 from typing import Any
@@ -54,9 +55,9 @@ def read_json(
     max_bytes: int = MAX_BYTES,
 ) -> Any:
     """The JSON value in `path` (utf-8, a leading byte order mark is skipped). Missing: `default` ({} unless
-    given). A link, a file over `max_bytes`, bytes that are not JSON or a value that is not of `kind` (dict
-    unless given; None = any): `default`, and one line in `notes` (when given) that names the file and says
-    what to do."""
+    given). A link, anything that is no file (a pipe would wait for ever), a file over `max_bytes`, bytes
+    that are not JSON or a value that is not of `kind` (dict unless given; None = any): `default`, and one
+    line in `notes` (when given) that names the file and says what to do."""
     if default is _DICT:
         default = {}
     p = Path(path)
@@ -71,13 +72,16 @@ def read_json(
             return bad("it is a link")
         # Windows: a writer renaming a new file over this one makes open refuse for a moment; wait that out
         # (procs.FILE_BUSY_SECONDS) so a busy file is never reported as a broken one (ORCH-4343)
-        fd = procs._wait_free(lambda: os.open(p, os.O_RDONLY | _NOFOLLOW | getattr(os, "O_BINARY", 0)))
+        flags = os.O_RDONLY | _NOFOLLOW | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = procs._wait_free(lambda: os.open(p, flags))
     except FileNotFoundError:
         return default
     except OSError as e:
         return bad(e.strerror or type(e).__name__)
     try:
         with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return bad("it is not a file")
             raw = f.read(max_bytes + 1)
     except OSError as e:
         return bad(e.strerror or type(e).__name__)

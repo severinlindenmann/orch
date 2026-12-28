@@ -966,6 +966,13 @@ def _same_event_waits(root: Path, tid: str, by: str, text: str) -> bool:
     )
 
 
+def first_brief(root: Path, tid: str, by: str, text: str | None) -> None:
+    """The words given with a start that begins right away (`orch run start --text`) wait as input just before
+    the prompt is built, so they are in it (ORCH-6536: only a busy ticket and the waiting line kept them)."""
+    if (text or "").strip() and not _same_event_waits(root, tid, by, text):
+        pending_add(root, tid, by, "event", text)
+
+
 def claim(
     root: Path,
     tid: str,
