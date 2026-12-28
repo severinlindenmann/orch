@@ -959,12 +959,20 @@ async fn admin_put(
                     [&name],
                     |r| r.get(0),
                 )?;
-                if taken {
+                let instead = v["replace"] == true;
+                if taken && !instead {
                     return Err(conflict("Another shared server has this name. Remove it first or take another name."));
                 }
                 let n: i64 = tx.query_row("SELECT COUNT(*) FROM mcp_shared", [], |r| r.get(0))?;
                 if n >= SERVERS_MAX {
                     return Err(conflict("There are 100 servers already. Remove one first."));
+                }
+                if taken {
+                    // one step: the setup every workspace signed in to itself goes, and nobody has the new one yet
+                    let lost = crate::shared::assigned_ws(&tx, "mcp", &name);
+                    tx.execute("DELETE FROM mcp WHERE name=?1", [&name])?;
+                    tx.execute("DELETE FROM assign WHERE kind='mcp' AND name=?1", [&name])?;
+                    store::bump_and_hint(&tx, &app.key, &lost)?;
                 }
                 tx.execute(
                     "INSERT INTO mcp_shared(name,label,url,updated_at) VALUES(?1,?2,?3,?4)",
