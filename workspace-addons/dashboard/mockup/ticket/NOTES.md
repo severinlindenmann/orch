@@ -437,3 +437,7 @@ ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` 
   accept the result without you."
 - 26 Dec 2026 (ORCH-6262): `ticket-request.html`: no Always button; the sender's first line with `Their whole message`
   under it (plain text), and the quiet line to Settings after Do it and on a ticket the rule started.
+
+## Links: the site a link goes to (ORCH-6451, #6853)
+- ticket-prepared.html: a link that does not go to the own site of a known tool names its site after the title ("Price list  shop.example").
+  The title gives way first. A title that starts with the site does not say it twice. Hover and the screen reader get the whole host.
