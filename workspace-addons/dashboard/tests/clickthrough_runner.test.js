@@ -594,3 +594,27 @@ test('turning an add-on on does not stop the clock of the other lane', { skip: p
     await assert.rejects(t.addonOn('broken'), 'an add-on that does not turn on still fails the click-through');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Issue 6242: m-setup-link-door began a wait of 15 s before the reload; a reload slower than that failed it (and once
+// ended the whole run), although the answer came
+test('reloadFor waits for the answer from the end of the reload, however slow the reload is', async () => {
+  const { tools } = require('../clickthrough/run.cjs');
+  const later = ms => new Promise(done => setTimeout(done, ms));
+  const page = ({ reload, answers }) => {
+    const seen = new Set();
+    return { seen, on: (_, f) => seen.add(f), off: (_, f) => seen.delete(f), waitForTimeout: later, waitForFunction: async () => {}, evaluate: async () => null,
+      locator: () => ({ count: async () => 0, first() { return this; } }),
+      reload: async () => {
+        await later(reload);
+        for (const [at, ms] of answers) setTimeout(() => { for (const f of seen) f({ url: () => `http://127.0.0.1:1${at}`, ok: () => true }); }, ms);
+      } };
+  };
+  const t = p => tools(p, { dir: '/tmp/x', base: 'http://127.0.0.1:1', ids: {} }, { pages: new Set() });
+  const slow = page({ reload: 400, answers: [['/api/state', 0], ['/session/me?x=1', 300]] });
+  const got = await t(slow).reloadFor('/session/me', 0.35);
+  assert.equal(got.url(), 'http://127.0.0.1:1/session/me?x=1');
+  assert.equal(slow.seen.size, 0, 'it stops listening');
+  const never = page({ reload: 0, answers: [['/api/state', 0]] });
+  await assert.rejects(t(never).reloadFor('/session/me', 0.1), /did not ask \/session\/me/);
+  assert.equal(never.seen.size, 0);
+});

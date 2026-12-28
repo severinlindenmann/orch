@@ -361,6 +361,20 @@ function tools(page, srv, rec, shots = null) {
     async open(hash = '#home') { await page.goto(`${srv.base}/${hash}`); await settle(); await openMore(); },
     /** reload the page and wait until it is drawn again: what is shown now came from the files, not the page's memory */
     async reload() { await page.reload(); await settle(); await openMore(); },
+    /** reload, and the answer the page got from the address `at` ('/session/me') on the way. The `secs` for it begin
+     *  when the reload has ended: a waitForResponse started before the reload ran out in a slow one, with nobody
+     *  waiting for it yet (issue 6242) */
+    async reloadFor(at, secs = 15) {
+      let got = null;
+      const see = r => { if (new URL(r.url()).pathname === at) got = r; };
+      page.on('response', see);
+      try {
+        await t.reload();
+        for (const end = Date.now() + secs * 1000; !got && Date.now() < end;) await page.waitForTimeout(50);
+      } finally { page.off('response', see); }
+      if (!got) throw new Error(`the page did not ask ${at} in a reload`);
+      return got;
+    },
     /** wait until the page has drawn the current address (after a click that changed it) */
     settle,
     /** on a ticket's page: wait until the page holds the ticket as its server has it now, before a change that follows

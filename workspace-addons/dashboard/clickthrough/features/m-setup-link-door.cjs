@@ -15,7 +15,7 @@ const within = (promise, ms) => Promise.race([promise, wait(ms)]);
 module.exports = {
   name: 'A setup link opens the setup steps, not the sign-in card',
   covers: ['session:me'],
-  async run({ page, base, open, reload, python, workspace, must }) {
+  async run({ page, base, open, reloadFor, python, workspace, must }) {
     // what `orch login --setup` runs: a one-use link for the first person (nobody is set up in the demo); it stays
     // good until someone finishes the setup, which this click-through never does
     const link = python('import sys\nfrom pathlib import Path\nfrom orch import signin\nprint(signin.setup_link(Path(sys.argv[1])))',
@@ -73,9 +73,8 @@ module.exports = {
     }
     // making a setup link logs no one out: the shared browser, logged in already, reloads with no door
     await open('#home');
-    const me = page.waitForResponse(r => new URL(r.url()).pathname === '/session/me', { timeout: 15000 });
-    await reload();
-    must((await me).ok(), 'a browser already signed in is not signed in any more after a setup link was made');
+    const me = await reloadFor('/session/me');
+    must(me.ok(), 'a browser already signed in is not signed in any more after a setup link was made');
     await page.waitForTimeout(500);
     must(!(await page.locator('[data-testid="login-door"], [data-testid="setup-door"], [data-testid="password-door"]').count()),
       'a browser already signed in shows a door after a setup link was made');
