@@ -193,7 +193,9 @@ def _none_has_room(m: dict, subs: list[dict], starts: dict, at: datetime) -> dic
         ),
         None,
     )
-    fulls = [a for a in m["accounts"] if a["on"] and not a["missing"]]
+    here = [a for a in m["accounts"] if a["on"] and not a["missing"]]
+    # a credit or helper tool with money left is not full: helpers just do not start on it
+    fulls = [a for a in here if a["type"] == "subscription" or full(a, at)] or here
     return _full_box(m, fulls, first or "one", until)
 
 

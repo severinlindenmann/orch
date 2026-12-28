@@ -192,6 +192,16 @@ def test_with_one_account_per_helper_the_starts_judgement_counts():
     assert onebox.pick(m, AT, moves=True, starts=unread) is None
 
 
+def test_a_credit_with_its_whole_amount_left_is_not_counted_as_full():
+    """ORCH-6527: "All 3 accounts are full" counted a helper tool added a minute ago with nothing spent."""
+    none = {"account": None, "rooms": 0, "until": SOON}
+    subs = [acc("anna", 100, active=True), acc("ben", 100, back=LATER)]
+    box = onebox.pick(model(*subs, credit("Tool", 0.0)), AT, moves=True, starts=none)
+    assert box["title"] == "Both accounts are full"
+    box = onebox.pick(model(*subs, credit("Tool", 50.0)), AT, moves=True, starts=none)
+    assert box["title"] == "All 3 accounts are full"
+
+
 def test_all_full_is_not_hidden_by_a_smaller_notice():
     m = model(acc("anna", 100, active=True), warnings=["1 account(s) in the Usage folder could not be read."])
     assert onebox.pick(m, AT, moves=True)["kind"] == "all-full"
