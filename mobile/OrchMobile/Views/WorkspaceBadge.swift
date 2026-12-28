@@ -39,7 +39,7 @@ struct WorkspaceBadge: View {
                 Image("look-\(icon)").resizable().renderingMode(.template).scaledToFit()
                     .frame(width: size * (size <= 20 ? 0.75 : 0.52), height: size * (size <= 20 ? 0.75 : 0.52))
             } else {
-                Text(s.letter).themeFont(size * 0.44, .semibold)
+                Text(s.letter).font(.system(size: size * 0.44, weight: .semibold))   // the badge has one size, so its letter has too
             }
         }
         .foregroundStyle(tone)
