@@ -1,0 +1,810 @@
+"""Linux: the sandbox of a helper process, with bubblewrap (ORCH-4382, plan ORCH-4110, contract sandboxrun).
+
+`wrap` turns the helper's command into `bwrap ... <this file> ... <command>`. Inside, the helper has process,
+network, IPC and host-name spaces of its own and sees only:
+
+    read        the system's program folders, orch and its Python, the person's tool chains, the project a
+                ticket's copy came from
+    read+write  the folder it works in, the ticket store, a private temporary folder and a private home
+    closed      everything else, by not being there: the rest of the home folder, other runs, /run with every
+                socket (session bus, ssh agent, systemd), cron's folder
+
+What orch, git, an editor or the shell runs or trusts outside later stays read only inside the writable
+folders (LOCKED, STORE_OPEN, _git). A name that does not exist yet is held by an empty folder while helpers
+run there (_Held) and goes with the last of them.
+
+The network: no device but its own loopback. This file, started inside as a program (_inside), listens there
+and passes every connection to orch's proxy (sandbox_proxy) through one Unix socket.
+
+Where the system does not let bubblewrap work, `wrap` refuses in one sentence with what to do (`why_not`).
+
+Known limits: mounts open the ticket store for every ticket, not only the run's own (orch's commands hold to
+their ticket: runtoken); a file that is replaced outside while a helper runs
+(.git/config) loses its read-only mount for that run; SIGTERM ends the helper at once, without its two
+seconds; a .github folder the helper makes itself can hold hooks of an agent tool; a git project the helper
+makes, or one more than one folder down (a submodule too), has the settings it gave: orch's own git calls
+ignore those (safegit), a person's do not."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+NAME = "linux"  # box.state[NAME]
+SYSTEM_BINS = "/usr/bin:/bin:/usr/local/bin:/run/current-system/sw/bin"
+SYSTEM = (
+    "/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32", "/etc", "/opt", "/nix/store",
+)  # fmt: skip
+SPACES = ("--unshare-user", "--unshare-pid", "--unshare-net", "--unshare-ipc", "--unshare-uts")
+DOOR = "/run/orch/net.sock"
+PORT = 3128  # of the way out, on the sandbox's own loopback
+# Tool chains below the home folder: programs only, no sign-ins.
+TOOLS = (
+    ".local/share/uv/python", ".local/share/uv/tools", ".nvm/versions",
+    ".volta/bin", ".volta/tools", ".rustup", ".cargo/bin", ".pyenv", ".bun/bin", ".deno/bin", "go/bin",
+    ".local/share/fnm", ".local/share/pnpm", ".local/share/mise/installs", ".asdf/installs",
+    ".sdkman/candidates", ".npm-global",
+)  # fmt: skip
+# Names that point out of the sandbox: nothing is there, so nothing should look.
+DROP = (
+    "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR",
+    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+)  # fmt: skip
+LOCKED = (
+    ".cursor",
+    ".envrc",
+    ".mcp.json",
+    ".vscode",
+)  # in the folder the helper works in, with the agent tools' own (_locked)
+GIT_OPEN = ("objects", "refs", "logs")  # of a git folder: what every commit writes
+# Of .orch; everything else in it is read only, and of .orch/run nothing else is there: other runs' start
+# files (env-, prompt-, hooks-, mcp-) lie beside it. Mounts open folders, not single tickets.
+STORE_OPEN = ("tickets", "diag", "run/tickets", "run/pending", "run/locks")
+
+
+# ------------------------------------------------------------------ can this system do it?
+
+_ok: set[str] = set()  # programs that worked once in this process
+
+_PROFILE = "/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"
+
+
+def _sysctl(name: str) -> str:
+    with contextlib.suppress(OSError):
+        return Path("/proc/sys", name).read_text(encoding="ascii").strip()
+    return ""
+
+
+def why_not(said: str = "") -> str:
+    """One sentence for the person: why bubblewrap cannot work here, and the exact next step."""
+    first = "No helper started: the sandbox is on, but this Linux does not let orch limit it. "
+    again = " Then start the ticket again."
+    if _sysctl("kernel/unprivileged_userns_clone") == "0":
+        return (
+            f"{first}Someone with admin rights allows it once: "
+            "echo kernel.unprivileged_userns_clone=1 | sudo tee /etc/sysctl.d/60-orch-sandbox.conf "
+            f"&& sudo sysctl --system.{again}"
+        )
+    if _sysctl("user/max_user_namespaces") == "0":
+        return (
+            f"{first}Someone with admin rights allows it once: "
+            "echo user.max_user_namespaces=15000 | sudo tee /etc/sysctl.d/60-orch-sandbox.conf "
+            f"&& sudo sysctl --system.{again}"
+        )
+    if _sysctl("kernel/apparmor_restrict_unprivileged_userns") == "1":
+        # Ubuntu 23.10 and later: only programs with a profile may; the profile for bwrap ships with Ubuntu
+        get = "" if os.path.exists(_PROFILE) else "sudo apt install apparmor-profiles && "
+        return (
+            f"{first}Ubuntu allows it only for programs it knows. Someone with admin rights adds its own "
+            f"profile for bubblewrap once: {get}sudo cp {_PROFILE} /etc/apparmor.d/ && "
+            f"sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict.{again}"
+        )
+    why = f" ({said[:160]})" if said else ""
+    return (
+        f"{first}bubblewrap could not make its closed space{why}. Inside a container this is often switched "
+        "off: run orch outside of it, or a person turns the sandbox off: orch config set sandbox.mode off"
+    )
+
+
+def program() -> str:
+    """bubblewrap's path once it really worked on this system; OSError with the next step when not."""
+    exe = shutil.which("bwrap", path=SYSTEM_BINS)  # never from the helper's PATH
+    if exe is None:
+        raise OSError(
+            "No helper started: the sandbox is on, but the program that limits helpers on Linux is missing. "
+            "Someone with admin rights installs it (Ubuntu, Debian: sudo apt install bubblewrap; Fedora: "
+            "sudo dnf install bubblewrap). Then start the ticket again."
+        )
+    if exe in _ok:
+        return exe
+    argv = [exe, *SPACES, "--die-with-parent", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev"]
+    argv += ["--tmpfs", "/tmp", "--perms", "0000", "--dir", "/tmp/x", "--remount-ro", "/tmp"]
+    argv += ["--", "/bin/sh", "-c", ":"]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise OSError(why_not(type(e).__name__)) from None
+    if r.returncode:
+        said = " ".join((r.stderr or "").split())
+        if "nknown option" in said:
+            raise OSError(
+                "No helper started: the sandbox is on, but this computer's bubblewrap is too old (orch needs "
+                "0.5 or newer). Update the system's bubblewrap package, then start the ticket again."
+            )
+        raise OSError(why_not(said))
+    _ok.add(exe)
+    return exe
+
+
+# ------------------------------------------------------------------ private folders
+
+
+def _base() -> Path:
+    """This user's own folder for sandboxes; short, because a Unix socket lies in it."""
+    for top in (tempfile.gettempdir(), "/tmp"):
+        d = Path(top, f"orch-bwrap-{os.getuid()}")  # orch-box-* is sandbox_env's, which clears those
+        if len(str(d)) <= 60:
+            break
+    with contextlib.suppress(FileExistsError):
+        d.mkdir(mode=0o700)
+    st = os.lstat(d)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise OSError(f"{d} is not a folder only you can open. Delete it, then start the ticket again.")
+    return d
+
+
+def _remove(d: Path) -> None:
+    """A private folder of a sandbox that ended; tools leave folders in it that nobody may write."""
+
+    def again(_fn, p, _e):
+        with contextlib.suppress(OSError):
+            os.chmod(os.path.dirname(p), 0o700)
+            if not os.path.islink(p) and os.path.isdir(p):
+                os.chmod(p, 0o700)
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                os.unlink(p)
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(d, onexc=again)
+    else:
+        shutil.rmtree(d, onerror=again)
+
+
+def _sweep(base: Path) -> None:
+    """Folders whose wrapper was killed: its helper ended with it (--die-with-parent)."""
+    from orch.services import pid_alive
+
+    for d in base.glob("b[0-9]*-*"):
+        pid = d.name[1:].partition("-")[0]
+        if pid.isdigit() and not pid_alive(int(pid)):
+            _remove(d)
+
+
+class _Held:
+    """Names in one folder that must stay free while helpers work there: each is taken by an empty folder (git
+    does not see one) or the file given. Everyone who uses them shares a lock; the last one takes them away,
+    or the next one after a kill. They must not go earlier: that would open the name for the others."""
+
+    def __init__(self, base: Path, folder: Path):
+        import fcntl
+        import hashlib
+
+        self.folder, self._fcntl = folder, fcntl
+        name = hashlib.sha256(str(folder).encode()).hexdigest()[:24]
+        self.f = open(base / f"held-{name}", "a+", encoding="utf-8")  # noqa: SIM115  held until end()
+        self._clean_up()
+        fcntl.flock(self.f, fcntl.LOCK_SH)
+
+    def _list(self) -> list[str]:
+        self.f.seek(0)
+        return [json.loads(x) for x in self.f.read().splitlines() if x]
+
+    def _clean_up(self) -> None:
+        with contextlib.suppress(BlockingIOError):
+            self._fcntl.flock(self.f, self._fcntl.LOCK_EX | self._fcntl.LOCK_NB)
+            for name in self._list():
+                p = self.folder / name
+                with contextlib.suppress(OSError):
+                    if p.is_dir() and not p.is_symlink():
+                        p.rmdir()  # only an empty one
+                    elif p.is_file() and p.read_text(encoding="utf-8") in ("", ".\n"):
+                        p.unlink()
+            self.f.truncate(0)
+
+    def take(self, name: str, text: str | None = None) -> Path:
+        p = self.folder / name
+        self.f.seek(0, os.SEEK_END)
+        self.f.write(json.dumps(name) + "\n")  # noted first: a kill in between leaves nothing unknown
+        self.f.flush()
+        with contextlib.suppress(FileExistsError):
+            if text is None:
+                p.mkdir()
+            else:
+                with open(p, "x", encoding="utf-8") as f:
+                    f.write(text)
+        return p
+
+    def end(self) -> None:
+        if not self.f.closed:
+            self._clean_up()
+            self.f.close()
+
+
+# ------------------------------------------------------------------ what the helper sees
+
+
+class _View:
+    """The folders of the sandbox: deeper ones lie over the ones above, the last word on one path wins."""
+
+    def __init__(self, home: Path):
+        self.home = Path(os.path.realpath(home))
+        self.at: dict[str, tuple[str, str]] = {}  # place -> (kind, source)
+        self.links: dict[str, str] = {}
+
+    def real(self, p: Path | str) -> Path:
+        """Where p really is; the links on the way are made inside too."""
+        todo, at = list(reversed(Path(os.path.abspath(p)).parts[1:])), Path("/")
+        for _ in range(400):
+            if not todo:
+                return at
+            part = todo.pop()
+            if part == "..":
+                at = at.parent
+                continue
+            step = at / part
+            try:
+                to = os.readlink(step)
+            except OSError:
+                at = step
+                continue
+            self.links[str(step)] = to
+            if to.startswith("/"):
+                at = Path("/")
+            todo += [x for x in reversed(Path(to).parts) if x != "/"]
+        raise OSError(f"{p} is a link that leads nowhere. Put that right, then start the ticket again.")
+
+    def _put(self, kind: str, p: Path, source: Path | None) -> None:
+        if self.home.is_relative_to(p):
+            raise OSError(
+                f"No helper started: the sandbox would have to open {p}, and your home folder lies in it. "
+                "Move the workspace into a folder of its own, then start the ticket again."
+            )
+        self.at[str(p)] = (kind, str(source or p))
+
+    def read(self, p: Path | str) -> None:
+        r = self.real(p)
+        if r.exists() and str(r) not in self.at:
+            self._put("--ro-bind", r, None)
+
+    def write(self, p: Path | str, source: Path | None = None) -> Path:
+        r = self.real(p)
+        self._put("--bind", r, source)
+        return r
+
+    def lock(self, p: Path) -> None:
+        """Read only, whatever is around it. A link cannot be held: its name could be given to another."""
+        if p.is_symlink():
+            raise OSError(
+                f"No helper started: {p} is a link, and the sandbox cannot keep a link closed. Put the real "
+                "file or folder there, then start the ticket again."
+            )
+        self._put("--ro-bind", p, None)
+
+    def args(self) -> list[str]:
+        out: list[str] = []
+        for p, (kind, source) in sorted(self.at.items(), key=lambda x: (x[0].count("/"), x[0])):
+            out += [kind, source, p]
+        return out
+
+    def at_home(self) -> list[str]:
+        """Places that show what really lies there (not the private home or orch home)."""
+        return [p for p, (_, source) in self.at.items() if p == source]
+
+    def link_args(self) -> list[str]:
+        """The links nothing that is opened brings along."""
+        out: list[str] = []
+        known = (*self.at_home(), *SYSTEM)
+        for p, to in sorted(self.links.items(), key=lambda x: (x[0].count("/"), x[0])):
+            if not any(Path(p).is_relative_to(d) for d in known):
+                out += ["--symlink", to, p]
+        return out
+
+
+def _has_git(d: Path) -> bool:
+    """A project's folder; not one where another helper's sandbox only holds the name (_hold_all)."""
+    g = d / ".git"
+    return os.path.lexists(g) and not (g.is_dir() and not g.is_symlink() and not any(g.iterdir()))
+
+
+def _git_top(work: Path, home: Path) -> Path | None:
+    """The folder with the .git the helper's git uses; never the home folder or one above it."""
+    for d in (work, *work.parents):
+        if home.is_relative_to(d):
+            return None
+        if _has_git(d):
+            return d
+    return None
+
+
+def _hold(view: _View, held: _Held, name: str, text: str | None = None) -> None:
+    """The name stays as it is: read only when it is there, else taken."""
+    p = held.folder / name
+    view.lock(p if os.path.lexists(p) else held.take(name, text))
+
+
+def _git_folder(view: _View, g: Path, st: dict, base: Path, own: Path | None = None) -> _Held:
+    """What git runs or follows, in a git folder that is open for writing: its hooks and settings, and the
+    file that names another folder for them. The git folders of submodules (`modules`) as a whole: a helper
+    changes a submodule's files, a person commits them there. git's notes about separate copies: all of them,
+    but with `own` (the note of the ticket's own copy, there or not yet) only the ones there are of others."""
+    st["held"].append(held := _Held(base, g))
+    _hold(view, held, "hooks")
+    _hold(view, held, "commondir", ".\n")
+    _hold(view, held, "config.worktree", "")
+    _hold(view, held, "modules")
+    _hold(view, held, "config", "")
+    notes = g / "worktrees"
+    if own is None or notes.is_symlink():
+        if os.path.lexists(notes):
+            view.lock(notes)
+        return held
+    notes.mkdir(exist_ok=True)
+    view.write(notes)  # a mount of its own: it cannot be renamed
+    for note in sorted(notes.iterdir()):
+        if note != own:
+            view.lock(note)
+    return held
+
+
+def _projects(box, view: _View, work: Path, st: dict, base: Path) -> None:
+    """A workspace of several projects: what git and an editor run later stays closed in each, the ticket's
+    folder for copies of them is open (orch copy make). A project, its copy and git's notes about that are
+    mounts of their own: a folder above a closed file could be renamed otherwise."""
+    from orch.sandboxrun import projects
+
+    copies = view.write(box.copies) if box.copies else None
+    for p in projects(work):
+        view.write(p)
+        st["held"].append(names := _Held(base, p))
+        g, own = p / ".git", p / ".git" / "worktrees" / "-"  # "-": there is no copy yet
+        view.write(g)
+        copy = copies / p.name if copies else None
+        if copy is not None and os.path.lexists(copy):
+            if copy.is_symlink() or not copy.is_dir():
+                view.lock(copy)
+                raise OSError(
+                    f"No helper started: {copy} is not a folder. Remove it, then start the ticket again."
+                )
+            view.write(copy)
+            own, common = _copys_notes(view, copy / ".git", copy)
+            if common != g:
+                raise OSError(
+                    f"No helper started: {copy} is no copy of {p.name}. Remove it, then start again."
+                )
+        held = _git_folder(view, g, st, base, own)
+        if own.name != "-":
+            _own_notes(view, own, st, base)
+            st["held"].append(there := _Held(base, copy))  # a copy made in this run: from the next start on
+            _named_in_settings(view, g, copy, copy, there, held)
+            _hold_all(view, there, st, base)
+        _named_in_settings(view, g, p, p, names, held)
+        _hold_all(view, names, st, base)
+
+
+def _named_in_settings(view: _View, g: Path, top: Path, work: Path, held: _Held, git: _Held | None) -> None:
+    """The project's own hooks folder (core.hooksPath) and further settings files (include.path), when git's
+    settings name one in an open folder: its first folder, since a deeper one could be given away. `git`:
+    the names held in the git folder, None when that is only to read."""
+    from orch import safegit
+
+    if not (g / "HEAD").is_file() or not safegit.git_on_path():
+        return  # no project to git, or no git: nobody follows them here
+    ask = r"^(core\.hookspath|include\.path|includeif\..*\.path)$"  # in every settings file git would read
+    argv = ["config", "--null", "--get-regexp", ask]
+    rc, out, err = safegit.run(argv, top, 15, read_only=True, strip=False, root=work)
+    if rc not in (0, 1):  # 1: none
+        raise OSError(
+            f"No helper started: git cannot read the settings of {top} ({err.strip()[:160]}). "
+            "Put that right, then start the ticket again."
+        )
+    for entry in out.split("\0"):
+        key, _, value = entry.partition("\n")
+        if not value:
+            continue
+        named = os.path.normpath((top if key == "core.hookspath" else g) / os.path.expanduser(value))
+        for p in {Path(named), Path(os.path.realpath(named))}:  # also where links lead to
+            inside = p.relative_to(g).parts if p.is_relative_to(g) else None
+            if inside is None and p != work and p.is_relative_to(work):
+                _hold(view, held, p.relative_to(work).parts[0])
+            elif inside and inside[0] not in GIT_OPEN:
+                if git is not None:
+                    _hold(view, git, inside[0])
+            elif inside is not None or p == work:
+                raise OSError(
+                    f"No helper started: git's setting {key} names {p}, a folder the helper must be able to "
+                    "change. Point it at a folder of its own, then start the ticket again."
+                )
+
+
+def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
+    """The project the folder belongs to: a workspace's own git folder, or the one a ticket's copy uses."""
+    top = _git_top(work, view.home)
+    if top is None:
+        return
+    g = top / ".git"
+    if g.is_symlink():
+        view.lock(g)  # says why it cannot be
+    view.read(top)  # a workspace below the project's top folder: the rest of the project is only to read
+    for name in ("secrets", "run"):  # of a workspace up there
+        if top != work and os.path.lexists(top / ".orch" / name):
+            view.at[str(view.real(top / ".orch" / name))] = ("--ro-bind", str(st["tmp"] / "empty"))
+    if g.is_dir():
+        view.write(g)
+        own_names = _git_folder(view, g, st, base)
+        _named_in_settings(view, g, top, work, names, own_names)
+        return
+    own, common = _copys_notes(view, g, top)
+    view.read(common)
+    _named_in_settings(view, common, top, work, names, None)
+    for name in GIT_OPEN:
+        if (common / name).is_symlink():
+            view.lock(common / name)
+        if (common / name).is_dir():
+            view.write(common / name)
+    _own_notes(view, own, st, base)
+
+
+def _copys_notes(view: _View, g: Path, top: Path) -> tuple[Path, Path]:
+    """A ticket's copy: its .git is a file that names the copy's own folder in the project's git folder. Both,
+    once each names the other; the file is closed."""
+    view.lock(g)
+    try:
+        word, _, where = g.read_text(encoding="utf-8").strip().partition(": ")
+        own = view.real(top / where)
+        common = view.real(own / (own / "commondir").read_text(encoding="utf-8").strip())
+        back = Path((own / "gitdir").read_text(encoding="utf-8").strip())  # git writes both ways
+        good = word == "gitdir" and own.parent == common / "worktrees" and (common / "HEAD").is_file()
+        good = good and os.path.realpath(own / back) == str(g)
+    except (OSError, UnicodeDecodeError):
+        good = False
+    if not good:
+        raise OSError(
+            f"No helper started: {g} does not name the git folder of a copy orch knows. Make the copy again, "
+            "then start the ticket again."
+        )
+    return own, common
+
+
+def _own_notes(view: _View, own: Path, st: dict, base: Path) -> None:
+    """git's notes about the ticket's own copy: open, but for what says where the copy belongs."""
+    view.write(own)
+    view.lock(own / "commondir")
+    view.lock(own / "gitdir")
+    st["held"].append(held := _Held(base, own))
+    _hold(view, held, "config.worktree", "")
+    _hold(view, held, "modules")
+
+
+def _locked() -> list[str]:
+    """LOCKED and the folders agent tools keep their settings and hooks in."""
+    from orch import adapters
+
+    return sorted({*LOCKED, *(n for n in adapters.AGENT_CONTROL_NAMES if n.startswith("."))})
+
+
+def _hold_all(view: _View, held: _Held, st: dict, base: Path) -> None:
+    """Every locked name in the folder that is open for writing."""
+    free = (
+        [] if _has_git(held.folder) else [".git", "HEAD"]
+    )  # HEAD: git takes such a folder for a project too
+    if (held.folder / ".github").is_symlink():
+        view.lock(held.folder / ".github")  # says why it cannot be: opening it would open where it leads
+    if (held.folder / ".github").is_dir():  # an agent tool's hooks lie in it; the rest is work
+        view.write(held.folder / ".github")  # a mount of its own: it cannot be renamed
+        st["held"].append(deep := _Held(base, held.folder / ".github"))
+        _hold(view, deep, "hooks")
+    for name in (*_locked(), *free):
+        _hold(view, held, name)
+
+
+def _store(box, view: _View, root: Path, tmp: Path) -> None:
+    """The ticket store: read only but for what orch's commands write for a ticket; the secrets hidden."""
+    d = root / ".orch"
+    if not os.path.lexists(d):
+        return
+    view.lock(d)
+    for name, mode in (("run", 0o755), ("secrets", 0o700)):
+        if not os.path.lexists(d / name):
+            (d / name).mkdir(mode=mode)
+        view.lock(d / name)  # refuses a link
+    view.at[str(d / "secrets")] = ("--ro-bind", str(tmp / "empty"))
+    view.at[str(d / "run")] = ("--bind", str(tmp / "run"))
+    for kind in ("hooks", "mcp"):  # this run's own, for the helper tool's start
+        with contextlib.suppress(FileNotFoundError):
+            shutil.copyfile(d / "run" / f"{kind}-{box.run}.json", tmp / "run" / f"{kind}-{box.run}.json")
+    for name in STORE_OPEN:
+        with contextlib.suppress(FileExistsError):
+            (d / name).mkdir()
+        if (d / name).is_symlink():
+            view.lock(d / name)
+        view.write(d / name)
+
+
+def _tools(view: _View, argv: list[str], env: dict, open_: tuple[Path, ...]) -> None:
+    """The person's tool chains, the program folders on PATH, and the helper tool itself. Not those in the
+    workspace: they come with it, and a name there may be a helper's own link to somewhere else."""
+
+    def ours(p: Path | str) -> bool:
+        return any(
+            Path(x).is_relative_to(o) for x in (os.path.abspath(p), os.path.realpath(p)) for o in open_
+        )
+
+    for t in TOOLS:
+        view.read(view.home / t)
+    for d in dict.fromkeys(env.get("PATH", "").split(os.pathsep)):
+        if not os.path.isabs(d) or not os.path.isdir(d):
+            continue
+        r = Path(os.path.realpath(d))
+        if r.is_relative_to(view.home) and r != view.home and not ours(d):
+            view.read(d)
+    exe = shutil.which(argv[0], path=env.get("PATH")) if argv else None
+    if exe is None or ours(exe):
+        return  # not there: said by the start inside, as without the sandbox
+    r = view.real(exe)
+    if "node_modules" in r.parts:  # a script with its packages beside it
+        r = Path(*r.parts[: r.parts.index("node_modules") + 1])
+    if not any(r.is_relative_to(d) for d in (*view.at_home(), *SYSTEM)):
+        view.read(r)
+
+
+def _orch_home(box, view: _View, tmp: Path) -> None:
+    """A private orch home with copies of the three files of this run. Copies, because orch replaces the real
+    ones during the run, and because the helper's process has another number inside."""
+    home = box.token.parent.parent if box.token is not None else box.home / ".orch-tool"
+    mine = tmp / "orch"
+    (mine / "sandbox-runs").mkdir(parents=True)
+    with contextlib.suppress(FileNotFoundError):
+        text = (home / "sandbox.json").read_text(encoding="utf-8")
+        with contextlib.suppress(ValueError, AttributeError):
+            from orch import config
+
+            k = config._perm_key(box.root)
+            only = {x: v for x, v in json.loads(text).items() if x == k}  # not the other workspaces'
+            text = json.dumps(only)
+        (mine / "sandbox.json").write_text(text, encoding="utf-8")
+    if box.token is not None:
+        rec = {k: v for k, v in box.record.items() if not k.startswith(("pid", "agent_pid"))}
+        rec["agent_pid"] = 2  # bubblewrap's first process is 1, the helper 2
+        runs = mine / "sandbox-runs"
+        (runs / f"{box.run}.json").write_text(json.dumps(rec), encoding="utf-8")
+        shutil.copyfile(box.token, runs / box.token.name)
+        os.chmod(runs / box.token.name, 0o600)
+    at = view.write(home, mine)
+    for name in ("sandbox.json", "sandbox-runs"):
+        if (mine / name).exists():
+            view.at[str(at / name)] = ("--ro-bind", str(mine / name))
+
+
+# ------------------------------------------------------------------ the engine (contract: sandboxrun)
+
+
+def wrap(box, argv: list[str], env: dict) -> tuple[list[str], dict]:
+    exe = program()
+    end(box)  # a box is wrapped once; nothing of an earlier try stays
+    box.state[NAME] = {"held": []}
+    try:
+        return _wrap(box, exe, argv, env)
+    except BaseException:
+        end(box)
+        raise
+
+
+def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
+    from orch import sandbox_proxy
+
+    st = box.state[NAME]
+    clean = box.state.get("env") or {}  # what the clean start (sandbox_env) prepared
+    base = _base()
+    _sweep(base)
+    tmp = st["tmp"] = Path(tempfile.mkdtemp(prefix=f"b{os.getpid()}-", dir=base))
+    for name in ("home", "tmp", "run", "empty"):
+        (tmp / name).mkdir(mode=0o700)
+
+    view = _View(box.home)
+    root, work = view.real(box.root), view.real(box.work)
+    view.at[str(view.home)] = ("--bind", str(tmp / "home"))
+    view.real(box.home)
+    _tools(view, argv, env, (work, root))
+    _orch_home(box, view, tmp)
+    own = box.token.parent.parent if box.token is not None else None
+    for p in box.reads:
+        if own is None or not Path(p).is_relative_to(own):  # those of the orch home are in the private one
+            view.read(p)
+    for p in clean.get("reads") or ():
+        view.read(p)
+    view.read(os.path.realpath(sys.executable))
+    view.real(sys.executable)
+    if work == root:
+        view.write(box.root)
+    else:
+        view.read(box.root)
+        view.write(box.work)
+    st["held"].append(names := _Held(base, work))
+    _git(view, work, st, base, names)
+    _store(box, view, root, tmp)
+    _hold_all(view, names, st, base)
+    if work == root:
+        _projects(box, view, work, st, base)
+    if folder := clean.get("folder"):
+        view.write(folder)
+
+    r = sandbox_proxy.rules(box.agent, box.limits, env, box.root, box.run)
+    st["door"] = sandbox_proxy.start(r, tmp / "n", box)
+    port = next(p for p in range(PORT, PORT + 400) if p not in r.local_ports())
+    env = {k: v for k, v in env.items() if k not in DROP}
+    env.update(sandbox_proxy.environ(port))
+    if not folder or not str(env.get("TMPDIR", "")).startswith(str(folder)):
+        env["TMPDIR"] = "/tmp"
+    if (view.home / ".rustup").is_dir():
+        env.setdefault("RUSTUP_HOME", str(view.home / ".rustup"))
+
+    out = [exe, *SPACES, "--unshare-cgroup-try", "--die-with-parent", "--cap-drop", "ALL"]
+    for p in SYSTEM:
+        if os.path.islink(p):
+            out += ["--symlink", os.readlink(p), p]
+        elif os.path.isdir(p):
+            out += ["--ro-bind", p, p]
+    out += ["--proc", "/proc", "--dev", "/dev"]
+    out += ["--bind", str(tmp / "tmp"), "/tmp", "--symlink", "/tmp", "/var/tmp"]
+    out += ["--perms", "0000", "--dir", "/var/spool/cron"]
+    out += ["--ro-bind", str(tmp / "n"), DOOR]
+    out += [*view.args(), *view.link_args()]
+    out += ["--remount-ro", "/", "--chdir", str(work), "--"]
+    ways = json.dumps({"port": port, "local": list(r.local_ports())})
+    out += [os.path.realpath(sys.executable), "-I", "-S", str(Path(__file__).resolve()), ways, *argv]
+    return out, env
+
+
+def end(box) -> None:
+    st = box.state.pop(NAME, None) or {}
+    if "door" in st:
+        st["door"].close()
+    for h in st.get("held", ()):
+        with contextlib.suppress(OSError, ValueError):
+            h.end()
+    if "tmp" in st:
+        _remove(st["tmp"])
+
+
+# ------------------------------------------------------------------ inside (this file as a program, no orch)
+
+
+def _no_typing_into_the_terminal() -> None:
+    """The helper shares the person's terminal in a live session: refuse the two requests (TIOCSTI, TIOCLINUX)
+    that put keys into it as if the person had typed them. By their number, on every processor."""
+    import ctypes
+    import struct
+
+    low = 28 if sys.byteorder == "big" else 24
+    ins = [
+        (0x20, 0, 0, low),  # the second argument
+        (0x15, 1, 0, 0x5412),
+        (0x15, 0, 7, 0x541C),
+        (0x20, 0, 0, 0),  # the system call, without the x32 mark
+        (0x54, 0, 0, 0xBFFFFFFF),
+        (0x15, 3, 0, 514),
+        (0x15, 2, 0, 16),
+        (0x15, 1, 0, 29),
+        (0x15, 0, 1, 54),
+        (0x06, 0, 0, 0x00050001),  # refused: not allowed
+        (0x06, 0, 0, 0x7FFF0000),
+    ]
+    code = ctypes.create_string_buffer(b"".join(struct.pack("=HBBI", *i) for i in ins))
+
+    class Prog(ctypes.Structure):
+        _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
+
+    prog = Prog(len(ins), ctypes.addressof(code))
+    libc = ctypes.CDLL(None, use_errno=True)
+    a = ctypes.c_ulong
+    if libc.prctl(38, a(1), a(0), a(0), a(0)) or libc.prctl(22, a(2), ctypes.byref(prog), a(0), a(0)):
+        raise OSError(ctypes.get_errno(), "the terminal could not be protected")
+
+
+def _pump(a, b) -> None:
+    import socket
+
+    try:
+        while data := a.recv(65536):
+            b.sendall(data)
+        b.shutdown(socket.SHUT_WR)
+    except OSError:
+        for s in (a, b):
+            with contextlib.suppress(OSError):
+                s.shutdown(socket.SHUT_RDWR)
+
+
+def _pass_on(c, ask: bytes) -> None:
+    """One connection of the helper, to orch's proxy outside; ask: a port of this computer that is allowed."""
+    import socket
+    import threading
+
+    with c, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as up:
+        try:
+            up.connect(DOOR)
+            if ask:
+                up.sendall(ask)
+                head = b""
+                while not head.endswith(b"\r\n\r\n"):  # byte by byte: what follows is the server's
+                    if not (more := up.recv(1)) or len(head) > 4096:
+                        return
+                    head += more
+                if b" 200 " not in head.split(b"\r\n")[0]:
+                    return
+        except OSError:
+            return
+        back = threading.Thread(target=_pump, args=(up, c), daemon=True)
+        back.start()
+        _pump(c, up)
+        back.join()
+
+
+def _way_out(servers: list) -> None:
+    """The process that passes connections on, for as long as the sandbox lives."""
+    import selectors
+    import threading
+
+    keep = [s.fileno() for s, _ in servers]
+    null = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2):
+        os.dup2(null, fd)
+    top = 2
+    for fd in sorted(keep):
+        os.closerange(top + 1, fd)
+        top = fd
+    os.closerange(top + 1, 65536)
+    sel = selectors.DefaultSelector()
+    for s, ask in servers:
+        sel.register(s, selectors.EVENT_READ, ask)
+    while True:
+        for key, _ in sel.select():
+            with contextlib.suppress(OSError, RuntimeError):
+                c, _ = key.fileobj.accept()
+                threading.Thread(target=_pass_on, args=(c, key.data), daemon=True).start()
+
+
+def _inside(ways: dict, argv: list[str]) -> int:
+    import socket
+
+    try:
+        servers = [(socket.create_server(("127.0.0.1", ways["port"]), backlog=64), b"")]
+        for p in ways["local"]:
+            ask = f"CONNECT 127.0.0.1:{p} HTTP/1.1\r\n\r\n".encode()
+            servers.append((socket.create_server(("127.0.0.1", p), backlog=64), ask))
+        _no_typing_into_the_terminal()
+        if os.fork() == 0:
+            try:
+                os.setsid()
+                _way_out(servers)
+            finally:
+                os._exit(1)
+    except Exception as e:  # noqa: BLE001  never go on without a limit
+        print(f"No helper started: the sandbox could not be set up ({e}).", file=sys.stderr)
+        return 126
+    try:
+        os.execvp(argv[0], argv)
+    except OSError as e:
+        print(f"The helper could not be started: {argv[0]}: {e.strerror}", file=sys.stderr)
+        return 127
+
+
+if __name__ == "__main__":
+    raise SystemExit(_inside(json.loads(sys.argv[1]), sys.argv[2:]))

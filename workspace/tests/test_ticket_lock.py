@@ -20,7 +20,7 @@ def _three_writers_on_a_dead_lock(proj, tid, monkeypatch):
     state = {"inside": 0, "most": 0}
     mutex = threading.Lock()
 
-    def owner_dead(text):
+    def owner_dead(text, age=None):
         if threading.current_thread().name != "B":
             return real(text)
         b_looks.append(text)

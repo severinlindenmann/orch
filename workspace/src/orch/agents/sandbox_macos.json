@@ -1,0 +1,7 @@
+{
+  "note": "What the macOS sandbox (sandbox_macos.py, ORCH-4381) must know of each agent program: where its own files lie in the person's home (read only, no sign-in there), its settings folder in a workspace (closed for writing), and the setting that names its temporary folder.",
+  "adapters": {
+    "claude": { "program": [".local/share/claude/versions"], "settings": [".claude"], "temp_env": "CLAUDE_CODE_TMPDIR" },
+    "codex": { "settings": [".codex"] }
+  }
+}
