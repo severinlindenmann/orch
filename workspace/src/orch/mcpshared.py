@@ -176,17 +176,18 @@ def headers(helper: dict, msg: dict) -> dict:
 
 
 def _named(v, name: str = ""):
-    """`name: value` for every text under a name that only ever holds a secret (password, client_secret):
-    such a value is often known by its name alone. The token that asks for the next page of a list is none."""
+    """`name: value` for every text or number under a name that only ever holds a secret (password,
+    client_secret), however deep: such a value is often known by its name alone. The token that asks for
+    the next page of a list is none."""
     from orch import secretscan
 
     if isinstance(v, dict):
         for k, x in v.items():
-            yield from _named(x, str(k))
+            yield from _named(x, name if secretscan._strong_name(name) else str(k))
     elif isinstance(v, list):
         for x in v:
             yield from _named(x, name)
-    elif isinstance(v, str) and secretscan._strong_name(name) and not PAGING.search(name):
+    elif type(v) in (str, int) and secretscan._strong_name(name) and not PAGING.search(name):
         yield f"{name}: {v}"
 
 
@@ -349,7 +350,7 @@ class Shared(mcpdoor_up.Remote):
                     for r in opened:
                         mcpdoor_up._hang_up(r)
                     raise
-        if isinstance(got, Refused):
+        if isinstance(got, Refused) and not opened:  # call() said no itself
             raise got
         if isinstance(got, Exception):  # it was on its way, and no answer can be read
             raise Stopped("maybe_done", self.name) from got

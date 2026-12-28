@@ -263,6 +263,8 @@ def test_a_secret_never_leaves(door, relay, where):
         {"password": "Tr0ub4dor&3xQz9"},
         {"auth": {"client_secret": "q8Zr2Lm5Vx7Kp1Wd"}},
         {"api_key": ["q8Zr2Lm5Vx7Kp1Wd"]},
+        {"password": 48151623421},
+        {"password": {"value": "Tr0ub4dor&3xQz9"}},
     ],
 )
 def test_a_password_known_only_by_its_name_never_leaves(door, relay, args):
@@ -442,6 +444,17 @@ def test_a_stream_that_breaks_off_may_have_happened_and_is_in_both_logs(door, re
     line = mcpdoor.read_calls(door.root)[-1]
     assert (line["result"], line["code"], line["call"]) == ("unknown", "maybe_done", CALL)
     assert len(relay.seen) == 1
+
+
+def test_a_refusal_after_the_call_left_is_never_logged_as_not_done(door, relay, monkeypatch):
+    def late(self, r, msg):
+        raise Refused("too much")
+
+    monkeypatch.setattr(mcpshared.Shared, "_read", late)
+    _, (got,) = ask(door, "crm", tool("find_customer"))
+    assert text_of(got) == words("maybe_done") and len(relay.seen) == 1
+    line = mcpdoor.read_calls(door.root)[-1]
+    assert (line["result"], line["code"]) == ("unknown", "maybe_done")
 
 
 def test_a_helper_that_hangs_up_cuts_its_call(door, relay, monkeypatch):

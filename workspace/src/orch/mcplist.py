@@ -235,7 +235,7 @@ def unblock(root: Path, name: str, by: str | None = None) -> bool:
         return False
     with _record_lock(root):
         rec = _record(root)
-        rec["blocked"] = {k: v for k, v in rec["blocked"].items() if k != name}
+        rec["blocked"] = {k: v for k, v in (rec.get("blocked") or {}).items() if k != name}
         _write_record(root, rec)
     return True
 
