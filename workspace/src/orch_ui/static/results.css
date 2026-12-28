@@ -71,11 +71,11 @@
 .result-state.warn{color:var(--warning)}
 /* media */
 .result-pic{position:relative;display:grid;place-items:center;height:100%;min-height:64px;border-radius:var(--r1);background:var(--surface-2);overflow:hidden}
-.result-pic img{width:100%;height:100%;object-fit:cover}
+.result-pic img{width:100%;height:100%;object-fit:cover;background:var(--paper)}
 .result[data-size=lg] .result-pic{height:280px}
-.result[data-size=lg] .result-pic img{object-fit:contain}
+.result[data-size=lg] .result-pic img{width:auto;height:auto;max-width:100%;max-height:280px}
 .result-pic.fit{height:auto;max-height:70vh;background:var(--bg)}
-.result-pic.fit img{max-height:70vh;object-fit:contain}
+.result-pic.fit img{width:auto;height:auto;max-width:100%;max-height:70vh}
 .result-pic.fit.full{max-height:none;overflow:auto;place-items:start}
 .result-pic.fit.full img{width:auto;max-width:none;max-height:none;height:auto}
 .result-glyph{width:100%;height:100%}
@@ -167,7 +167,7 @@ dialog.result-overlay>.ui-overlay-close{position:absolute;top:var(--s2);right:va
 .result-thumb{display:grid;grid-template-rows:auto auto;flex:none;width:184px;padding:0;overflow:hidden;border:1px solid var(--border);border-radius:var(--r1);background:var(--surface);color:var(--text);text-align:left;cursor:zoom-in;scroll-snap-align:start}
 .result-thumb:hover{border-color:var(--border-strong)}
 .result-thumb:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
-.result-thumb img{display:block;width:100%;height:116px;object-fit:cover;object-position:top;background:var(--sidebar)}
+.result-thumb img{display:block;width:100%;height:116px;object-fit:cover;object-position:top;background:var(--paper)}
 .result-thumb-name{padding:var(--s1) var(--s2);font-size:var(--fs-meta);line-height:16px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .activity{min-width:0;border:1px solid var(--border);border-radius:var(--r1);background:var(--surface)}
 .activity-line{display:flex;gap:var(--s2);align-items:center;min-height:var(--touch);padding:0 var(--s3);color:var(--text-muted);font-size:var(--fs-meta);cursor:pointer;list-style:none}
