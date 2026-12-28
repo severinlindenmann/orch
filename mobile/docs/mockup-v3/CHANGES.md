@@ -326,3 +326,6 @@ Nothing new on a page; what was wrong now follows what the mockup already says.
 - **Older messages:** "Finished groups" stands on the same ground as the days.
 - **Largest letters:** the letter stays inside its badge, slim rows of Workspaces and "Muted until …" are there in full, the
   caption of an Inbox tile stops growing before a word breaks.
+  The icons in round buttons and at the start of a row stop growing with their button. Settings, Voice: a menu keeps its
+  words on one line, under its name when both do not fit. New ticket by voice scrolls, so Edit shows the words.
+- **Result viewer:** Cancel takes the pins off a PDF too. "Details" is as large as a finger.
