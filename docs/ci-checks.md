@@ -263,7 +263,9 @@ build, browser page click-through).
 **The clock parts (ORCH-6348).** Each hour of `clock.yml` runs in six parts of about the same length: `workspace-1` and
 `workspace-2` (half of the workspace tests that name a day each, plus a few small add-ons), `dashboard`, `factory`,
 `sync` and `rest` (every other add-on, a new one too, and the page tests). Every suite runs in exactly one part
-(`brand/tests/test_ci_clock_parts.py`). Target: every part under 7 minutes at the middle in 10 green queue groups.
+(`brand/tests/test_ci_clock_parts.py`). An add-on's page tests (`tests/*.test.js`) run inside its Python tests
+(`test_page_scripts.py`), so wherever its suite runs; `brand/tests/test_addon_page_tests_run.py` is red for one that
+nothing runs (ORCH-6577). Target: every part under 7 minutes at the middle in 10 green queue groups.
 
 ## Scheduled runs that GitHub drops or delays (#2657)
 
