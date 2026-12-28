@@ -830,8 +830,8 @@ def build(root: Path, now: datetime | None = None) -> dict:
             "days": days,
         }
         # the week strip sits above the stable table, and only with two or more schedules (one needs no calendar)
-        # ORCH-5387: none while paused, its times would promise starts that do not happen
-        blocks += [week, *tables] if len(sched_rows) >= 2 and not held else tables
+        # ORCH-5387, #6600: none while paused or stopped, its times would promise starts that do not happen
+        blocks += [week, *tables] if len(sched_rows) >= 2 and pid and not held else tables
         found = roles_table(root, tickets)
         if found:
             blocks.append(found)
