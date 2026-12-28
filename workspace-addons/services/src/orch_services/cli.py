@@ -1260,7 +1260,7 @@ def main(argv=None) -> int:
     for verb in ("restart", "remove"):
         p(verb).add_argument("id")
     p("status")
-    sub.add_parser("watch", help=argparse.SUPPRESS)
+    sub.add_parser("watch")  # no help text: argparse then leaves it out of the list
     for name in ("auto", "important"):
         s = p(name)
         s.add_argument("id")
