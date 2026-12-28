@@ -1,6 +1,6 @@
 'use strict';
 // The sites the workspace's one browser is signed in to (ORCH-4537), on the Browser page: GET /api/browse/signins
-// {on, shared, locked, sites} and POST /api/browse/signins {site, all} (one site, or every one). Linux only (`shared`); only the
+// {on, shared, locked, sites} and POST /api/browse/signins {site, all} (one site, or every one). Linux and macOS (`shared`); only the
 // owner gets it. In locked mode (ORCH-4538) that browser is off: the kept logins stay listed, no ticket uses them, and
 // only all of them can be forgotten. Forgetting one site is one click; forgetting all asks once more in place (it cannot be undone).
 const BROWSE_SIGNINS_EVERY = 10000;
@@ -46,7 +46,7 @@ async function browseSigninsForget(site, all) {
 const browseFirstSignin = () => browseSignins.doc ? browseSignins.doc.shared === true && !browseSignins.doc.locked && !browseSignins.doc.sites.length : !!browseList.doc?.screen?.first;
 const browseFirstNote = () => browseFirstSignin() ? h('p', {className:'meta', 'data-key':'browse-first-signin'}, BROWSE_FIRST_SIGNIN) : null;
 
-// The card, or null where there is no shared browser (a Mac, Windows) or it has not answered yet.
+// The card, or null where there is no shared browser (Windows) or it has not answered yet.
 function browseSigninsCard() {
   const st = browseSignins, doc = st.doc;
   browseSigninsFresh();

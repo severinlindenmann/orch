@@ -50,6 +50,7 @@ secrets or what leaves this computer get a security review helper by themselves,
 nothing until each of them in the release has an OK.
 A run or release check that is red only because jobs hit their time limit with no failed test in their log is
 run once more (per run and release) before the release is blocked or closed (ORCH-1050).
+A run that was only called off is not red (cicancel.py, ORCH-6436).
 A run with a job still in progress past its timeout-minutes + 15 minutes (a lost runner) is cancelled and
 its failed jobs run once more, once per run, with a line on the role ticket (cihang.py, ORCH-3395).
 A release pull request the keeper did not cut is only watched. `orch github release-hold "<why>"` stops
@@ -84,6 +85,7 @@ from types import SimpleNamespace
 
 from orch import (
     brake,
+    cicancel,
     cihang,
     config,
     ghmerge,
@@ -2678,13 +2680,14 @@ def run_state(
     strict: bool = False,
     own=None,
 ) -> tuple[str, dict | None, list[str]]:
-    """(green / red / pending / none, the run, known-red jobs that failed) for the newest run on `sha` of the
-    given events (created after `since`). Judged job by job: a known-red job and the roll-up job do not count,
-    so the run's own conclusion (red through them) is not the signal. `strict`: a failed read of the jobs is
-    Refused, never judged (see World.jobs). `own` (the ids of the runs the keeper started for this release):
-    only those runs are looked at, so a run somebody else started on the same branch decides nothing
+    """(green / red / cancelled / pending / none, the run, known-red jobs that failed) for the newest run on
+    `sha` of the given events (created after `since`). Judged job by job: a known-red job and the roll-up job
+    do not count, so the run's own conclusion (red through them) is not the signal. `strict`: a failed read of
+    the jobs is Refused, never judged (see World.jobs). `own` (the ids of the runs the keeper started for this
+    release): only those runs are looked at, so a run somebody else started on the same branch decides nothing
     (ORCH-5297). A develop push whose waiting phone suite another push replaced, with nothing else red, is
-    "none": not red, and not green either, because the phone suite never ran on it (ORCH-6346)."""
+    "none": not red, and not green either, because the phone suite never ran on it (ORCH-6346). "cancelled":
+    nothing failed, the run was only called off (cicancel.py, ORCH-6436)."""
     mine = [
         r
         for e in events
@@ -2702,7 +2705,7 @@ def run_state(
         if r.get("status") != "completed":
             return "pending", r, []
         return ("green" if r.get("conclusion") == "success" else "red"), r, []
-    noted, state = [], "green"
+    noted, state, bad = [], "green", []
     pushed = branch == "develop" and r.get("event") == "push"  # only a develop push shares the phone turn
     replaced = replaced_jobs(jobs) if pushed else set()
     for j in jobs:
@@ -2718,6 +2721,13 @@ def run_state(
             state = "pending" if state == "green" else state
         elif j.get("conclusion") not in ("success", "skipped", "neutral"):
             state = "red"
+            bad.append(j)
+    if state == "red":
+        off = cicancel.only_called_off(w, bad)
+        if off is None or (off and not all(job_done(j) for j in jobs)):
+            return "pending", r, noted  # not known yet, or the cancel is still ending the other jobs
+        if off:
+            state = "cancelled"
     if replaced and state == "green":
         state = "none"
     return state, r, noted
@@ -3225,11 +3235,13 @@ def develop_red(w: World, st: dict, role: str) -> list[str]:
                 continue
             seen.add(sha)
             state, run_, _ = run_state(w, wf, sha, None, ("push", "schedule"), known)
-            if state in ("pending", "none"):
-                continue
-            if state == "red" and run_ and cihang.holds(st, run_.get("databaseId")):
+            if state == "cancelled" and run_ and cihang.gave_up(st, run_.get("databaseId")):
+                state = "red"  # the keeper's own cancel of a run that hung twice
+            if state in ("red", "cancelled") and run_ and cihang.holds(st, run_.get("databaseId")):
                 out.append(f"{_wf_name(wf)} on develop {sha[:8]}: cancelled for a hang; waits for its re-run")
                 break
+            if state in ("pending", "none", "cancelled"):
+                continue
             if state == "green":
                 mem.pop(wf, None)
             else:
@@ -3651,7 +3663,9 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     f"release {rel['n']}: could not read the {_wf_name(wf)} test run on {rel['sha'][:8]}: "
                     f"{why}; again next pass"
                 ]
-            if s_ == "red" and r_ and cihang.holds(st, r_.get("databaseId")):
+            if s_ == "cancelled" and r_ and cihang.gave_up(st, r_.get("databaseId")):
+                s_ = "red"
+            if s_ in ("red", "cancelled") and r_ and cihang.holds(st, r_.get("databaseId")):
                 s_ = "pending"  # cancelled for a hang, about to run again (ORCH-3395)
             states.append((_wf_name(wf), s_, r_))
             noted += n_
@@ -3666,6 +3680,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
             if s_ == "red":
                 st["release"] = None
                 st["skip_sha"] = rel["sha"]
+                st.pop("cancelled_sha", None)
                 w.drop_test_branch(rel.get("test_branch"))
                 return out + red(
                     w,
@@ -3680,6 +3695,8 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     f"The next {name} run on develop is green",
                     run_=r_,
                 )
+        if off := [n_ for n_, s_, _ in states if s_ == "cancelled"]:
+            return out + cicancel.drop_release(w, st, role, rel, off)
         if all(s_ == "green" for _, s_, _ in states):
             rel["phase"] = "cut"
             w.drop_test_branch(rel.pop("test_branch", None))
@@ -3723,7 +3740,8 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         ]
     sha = h["green"]  # never develop's head: only a commit whose own push run finished green (ORCH-314)
     if st.get("skip_sha") == sha:
-        return out + [f"develop {sha[:8]} was red; waiting for develop to move"]
+        why = "was cancelled twice" if st.get("cancelled_sha") == sha else "was red"
+        return out + [f"develop {sha[:8]} {why}; waiting for develop to move"]
     n = w.last_release() + 1
     rel = {"n": n, "sha": sha, "unreleased": un, "phase": "testing", "dispatched_at": now().isoformat()}
     if urgent:

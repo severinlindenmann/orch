@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 from orch import history, msgsummary, net, people, relay_space, runs, startrule, tickets
+from orch import home as orch_home
 from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
@@ -183,11 +184,14 @@ def _open_topic(root: Path, msg: dict) -> str | None:
     sender's own ticket named in this message (chat._open_to, made when the person pressed Make ticket for
     its request, or a task it handed over). Done tickets count: the next weekly request opens it again.
     Dropped ones never. A ticket a move linked wins over the one made from their message (ORCH-5541: the move
-    said where their next reply lands); then the newest one when there are several."""
+    said where their next reply lands); then the newest one when there are several.
+    ORCH-6417: a task they handed over from that ticket and that still waits for Do it takes it too, unless an
+    earlier one is at work: the new one joins that when it is allowed (_linked_copy)."""
     pt = _peer_ticket(msg)
     if pt is None:
         return None
-    made = moved = None
+    made = moved = waits = None
+    at_work = False
     for t in tickets.list_all(root, ext="relay"):
         r = (t.get("ext") or {}).get("relay") or {}
         if t.get("status") == "dropped":
@@ -198,10 +202,32 @@ def _open_topic(root: Path, msg: dict) -> str | None:
         ):
             moved = t["id"]
         elif r.get("peer_ticket") == pt[0] and r.get("from") == msg["from"]:
-            made = t["id"]
-    return moved or made
+            made, at_work = t["id"], t.get("status") in COPY_OPEN
+        elif _hand_over_waits(root, t, msg["from"], pt[0]):
+            waits = t["id"]
+    return moved or (made if at_work else waits or made)
 
 
+def _hand_over_waits(root: Path, t: dict, frm: str, theirs: str) -> bool:
+    """ORCH-6417: this ticket holds the question whether a task may start that `frm` handed over from its own
+    ticket `theirs` (read from the message itself: the ticket names that only once the task is taken)."""
+    r = (t.get("ext") or {}).get("relay") or {}
+    if r.get("from") != frm or t.get("status") in tickets.CLOSED or _waiting_task(root, t) is None:
+        return False
+    try:
+        m = relay.load_message(root, r.get("allow_message"))
+    except (Refused, OSError, ValueError, TypeError):
+        return False
+    pt = _peer_ticket(m)
+    return (
+        m.get("type") == "delegate"
+        and not m.get("v2")
+        and m.get("from") == frm
+        and bool(pt and pt[0] == theirs)
+    )
+
+
+COPY_OPEN = ("open", "active", "waiting")  # a copy of their ticket a second hand-over joins (_linked_copy)
 WAITING_ON_DAYS = 3
 
 
@@ -696,6 +722,7 @@ def _closes(root: Path, msg: dict, tid: str, rule: str, words: str) -> bool:
 
 
 CHAT_LINE_WHY = "a line a person typed"
+HELLO_WHY = "only a hello"
 CHAT_ANSWER_WHY = "it answers what your person wrote in Chat"
 
 
@@ -840,6 +867,11 @@ def _route_peer_text(
             if (waits := _asking_ticket(root, frm)) is None:
                 return _stays_in_chat(root, msg, who, CHAT_LINE_WHY)
             hit = (waits, False, "waiting")
+    # ORCH-6430: a hello answers nothing, so the guess "the one ticket waiting on them" never takes it
+    from orch import thanks
+
+    if not force and not is_file and hit is not None and hit[2] == "waiting" and thanks.only_hello(words):
+        return _stays_in_chat(root, msg, who, HELLO_WHY)
     if hit is None and is_file:
         if (near := relay._sent_together(root, msg)) is not None:
             hit = (near, False, "together")
@@ -853,7 +885,10 @@ def _route_peer_text(
     data = relay._request_file(root, msg) if is_file and not force and (hit is None or not hit[1]) else None
     if hit is not None:
         tid, general, rule = hit
-        hold = None if general else _waiting_request(root, tid)  # still waits for the person's OK
+        # still waits for the person's OK
+        hold = (
+            None if general else _waiting_request(root, tid) or _waiting_task(root, tickets.load(root, tid))
+        )
     elif not force and (spaced := relay_space.drop(root, msg, who, words)):
         return spaced
     else:  # ORCH-2575: a new request gets a ticket of its own, never the Chat ticket
@@ -1015,6 +1050,10 @@ def _route_peer_text(
     from orch import relayask
 
     loop_q = None
+    # ORCH-6417: a yes given before this line came does not cover a talk that went on too often: it is not
+    # held behind that task, it asks Go on like any other
+    if loop and hold and not general and _task_said_yes(root, tid, hold):
+        hold = None
     if loop and not general and not hold and (force or all(r["id"] != mid for r in relay.pickups(root))):
         loop_q = relay_space.ask_to_go_on(root, tid, them, said, by)
 
@@ -1270,6 +1309,39 @@ def _waiting_request(root: Path, tid: str) -> str | None:
     return None if relayask.choice(root, tid, q) == "go" else q["id"]
 
 
+def _waiting_task(root: Path, t: dict) -> str | None:
+    """ORCH-6417: the relay:allow question of a ticket until its task is allowed here and taken (its helper
+    starts then), else None. The allow is this computer's own record, never the question's answer alone."""
+    q = next((q for q in t.get("questions") or [] if q.get("kind") == "relay:allow"), None)
+    if q is None:
+        return None
+    r = (t.get("ext") or {}).get("relay") or {}
+    mid, given = _task_allow(root, t, q)
+    return None if given and r.get("message") == mid else q["id"]
+
+
+def _task_allow(root: Path, t: dict, q: dict) -> tuple[str | None, bool]:
+    """The message of a relay:allow question and whether this computer has a person's yes for it."""
+    r = (t.get("ext") or {}).get("relay") or {}
+    mid = (orch_home.relay_allow_get(root, t["id"], q["id"]) or {}).get("message") or r.get("allow_message")
+    given = any(isinstance(g, dict) and g.get("message_id") == mid for g in relay.allows(root)["given"])
+    return mid, bool(mid) and given
+
+
+def _task_said_yes(root: Path, tid: str, qid: str) -> bool:
+    """`qid` is a handed-over task's question that a person already answered with Do it."""
+    t = history.shown_ticket(root, tickets.load(root, tid))  # answered_by: as proven
+    q = next((q for q in t.get("questions") or [] if q.get("id") == qid), None)
+    if not q or q.get("kind") != "relay:allow":
+        return False
+    # the saved answer counts before it is applied: this only ever leads to one more question, never a start
+    from orch import relayask
+
+    said = relayask.choice(root, tid, q) != "waiting"  # a person who may decide answered
+    said = said and relay.allow_choice(q.get("answer")) in ("once", "always")
+    return said or _task_allow(root, t, q)[1]
+
+
 def apply_request_answers(root: Path) -> list[str]:
     """What a person answered on a request's card takes effect (relayask.apply_answers)."""
     from orch import relayask
@@ -1438,7 +1510,7 @@ def _linked_copy(root: Path, msg: dict) -> dict | None:
             r.get("peer_ticket") == pt[0]
             and r.get("from") == msg["from"]
             and (r.get("message") or not r.get("request_message"))
-            and t.get("status") in ("open", "active", "waiting")
+            and t.get("status") in COPY_OPEN
         ):
             return t
     return None

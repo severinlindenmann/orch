@@ -133,7 +133,7 @@ def test_a_shared_browser_that_still_runs_ends_by_itself(ws, folder):
     assert asyncio.run(go())
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the shared browser is Linux only")
+@pytest.mark.skipif(sys.platform == "win32", reason="the shared browser is not on Windows")
 def test_on_is_said_only_when_the_shared_browser_has_ended(ws, person, monkeypatch):
     folder = shared.home(ws)
     shared.set_locked(ws, False)
@@ -223,7 +223,7 @@ def test_where_there_is_no_shared_browser_it_says_so(ws, person, capsys, monkeyp
     assert code == 0 and "changes nothing on this computer" in out
 
 
-# ------------------------------------------------------------------ with the real shared browser (Linux)
+# ------------------------------------------------------------------ with the real shared browser
 
 
 @real

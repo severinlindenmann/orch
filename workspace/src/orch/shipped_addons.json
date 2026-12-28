@@ -194,18 +194,18 @@
    "panel": "browser",
    "subtitle": "Watch the web pages helpers have open, and say which sites may open."
   },
-  "description": "Helpers use web pages in a browser (Linux: one shared, signed-in browser); it downloads a browser program.",
+  "description": "Helpers use web pages in a browser (Linux and macOS: one shared, signed-in browser); it downloads a browser program.",
   "docs": "docs.json",
   "docs_pages": [
    {
     "good": [
      "One browser per ticket, deleted at the end: no sign-in, cookie or history stays behind.",
      "No AI call in the filter: a program decides each connection and writes it to the ticket's network log.",
-     "On Linux without locked mode helpers use the shared browser instead: see the next page."
+     "On Linux and macOS without locked mode helpers use the shared browser instead: see the next page."
     ],
     "icon": "eye",
     "id": "browse",
-    "one": "On macOS and Windows, and on Linux in locked mode, each ticket gets a private browser that only reads.",
+    "one": "On Windows, and everywhere in locked mode, each ticket gets a private browser that only reads.",
     "related": [
      "helper-run",
      "questions",
@@ -213,8 +213,8 @@
     ],
     "steps": [
      {
-      "detail": "Helpers normally use the shared browser there, where every site opens. Locked mode closes it, keeps its logins for later, and gives each ticket this browser instead. Only a person turns it on or off. On macOS and Windows helpers always have this browser.",
-      "text": "On Linux you turn on Locked mode on the Browser page",
+      "detail": "Helpers normally use the shared browser there, where every site opens. Locked mode closes it, keeps its logins for later, and gives each ticket this browser instead. Only a person turns it on or off. On Windows helpers always have this browser.",
+      "text": "On Linux and macOS you turn on Locked mode on the Browser page",
       "who": "you"
      },
      {
@@ -320,13 +320,13 @@
    {
     "good": [
      "Locked mode on the Browser page turns this browser off: each ticket then gets one that only reads listed sites.",
-     "On a Mac the browser is a window on that computer; watch and control in the dashboard work on Linux.",
+     "On a Mac the browser is a minimised window on that computer, and you use it there; a page that opens a tab by itself brings it to the front.",
      "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
      "No AI call in any of this: a program decides who has the browser."
     ],
     "icon": "eye",
     "id": "browse-shared",
-    "one": "On Linux a workspace keeps one browser that stays signed in; helpers use it, you watch or take control.",
+    "one": "On Linux and macOS a workspace keeps one browser that stays signed in; on Linux you watch or take control.",
     "related": [
      "browse",
      "safety"
@@ -434,7 +434,8 @@
     "npx"
    ],
    "platforms": [
-    "linux"
+    "linux",
+    "darwin"
    ]
   },
   "name": "browse",

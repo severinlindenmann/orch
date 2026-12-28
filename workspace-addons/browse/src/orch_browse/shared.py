@@ -114,6 +114,18 @@ def set_locked(root: Path, on: bool) -> None:
 # ------------------------------------------------------------------ uploads
 
 
+def _within(f: Path, folder: Path) -> bool:
+    """The file lies in that folder, however it is spelled: a Mac's disk takes `.ORCH/Secrets` for `.orch/secrets`,
+    so the folders themselves are compared, not only their names."""
+    if f.is_relative_to(folder):
+        return True
+    for parent in f.parents:
+        with contextlib.suppress(OSError):
+            if os.path.samefile(parent, folder):
+                return True
+    return False
+
+
 def may_upload(root: Path, folder: Path, name: str) -> Path:
     """The file as it may go to a site: never orch's keys or anything of the person's orch folder (every
     workspace's logins live there), however the path is written. A full path only: this process and the one
@@ -122,7 +134,7 @@ def may_upload(root: Path, folder: Path, name: str) -> Path:
         raise Refused(f"{name} is not a full path.")
     f = Path(name).resolve()
     private = [(root / ".orch" / "secrets").resolve(), folder.parent.parent.resolve()]
-    if any(f.is_relative_to(p) for p in private):
+    if any(_within(f, p) for p in private):
         raise Refused(f"{name} holds keys or logins and is never uploaded.")
     if not f.is_file():  # a whole folder could hold them
         raise Refused(f"{name} is not a file.")
@@ -373,6 +385,7 @@ class Server:
             uploadable=lambda name: may_upload(root, folder, name),
             downloads=folder / "incoming",
             downloaded=lambda t, got, name, url: keep_download(root, folder, t, got, name, url),
+            own_window=realbrowser.mac(),
             visited=self.visited,
         )
         self.origins = dict.fromkeys(signins.visited(folder))  # in the order they were first opened
@@ -390,6 +403,8 @@ class Server:
         """The screen to show, or why there is none."""
         if self.stopping.is_set() or not self.browser.running() or not self.gone or self.gone.done():
             raise screen.NoView("No browser is open.")
+        if realbrowser.mac():
+            raise screen.NoView("On a Mac the browser is a window on that computer: click it in the Dock.")
         if not self.browser.display:
             raise screen.NoView("The browser has no screen here (Xvfb is missing). A person installs xvfb.")
         if not self.blocked:
@@ -621,7 +636,8 @@ class Server:
                 if not self.browser.running():
                     await self._after_end()
                     self.state(why="the browser stopped by itself; it starts again on the next use")
-        elif self.browser.proc is not None and quiet > self.idle:
+        elif self.browser.proc is not None and quiet > self.idle and not realbrowser.mac():
+            # on a Mac a person uses the window itself, which orch does not see: it never closes under their hands
             await self.close_browser("nobody used it for a while")
         elif not self.service and self.browser.proc is None and not self.keys and quiet > self.idle:
             self.stopping.set()  # a process of its own does not stay for nothing
@@ -675,7 +691,7 @@ STILL_CLOSING = "The browser is still closing. Look again in a minute: orch brow
 
 def serve(root: Path, service: bool = False) -> int:
     if not realbrowser.supported():
-        print("The real browser works on Linux for now.")
+        print("The real browser works on Linux and macOS.")
         return 2
     if locked(root):
         print(LOCKED)
@@ -786,7 +802,7 @@ def _spawn(root: Path, folder: Path) -> None:
 def ensure(root: Path) -> int:
     """The door's port; starts the process that looks after the browser when it does not run."""
     if not realbrowser.supported():
-        raise Refused("The real browser works on Linux for now. Use orch browse open here.")
+        raise Refused("The real browser works on Linux and macOS. Use orch browse open here.")
     if locked(root):
         raise Refused(LOCKED)
     folder = home(root)
@@ -845,13 +861,14 @@ def stop(root: Path) -> bool:
         return False
     if not (_is_service(root) and _services(root, "stop", SERVICE, "--json") is not None):
         pid = paths.read_state(folder).get("pid")
-        try:  # only a process that is still ours: a pid can belong to another program by now
-            words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-            if not isinstance(pid, int) or not {b"real", b"serve"} <= set(words):
+        words = realbrowser.command_words(
+            pid
+        )  # only one still ours: a pid can belong to another program by now
+        if words is not None:  # None: it just ended by itself
+            if not {"real", "serve"} <= words:
                 raise Refused("The browser's process could not be found. Restart the computer to end it.")
-            os.kill(pid, signal.SIGTERM)
-        except (FileNotFoundError, ProcessLookupError):
-            pass  # it just ended by itself
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
     _wait_ended(folder)
     return True
 

@@ -220,7 +220,9 @@ def command(program: str, display: str, xauth: Path, control: bool = False) -> l
 
 
 def _uid(sock) -> int:
-    """The user at the other end, as the system says it (Linux)."""
+    """The user at the other end, as the system says it."""
+    if sys.platform == "darwin":  # LOCAL_PEERCRED at SOL_LOCAL gives a struct xucred: version, user, groups
+        return struct.unpack_from("=II", sock.getsockopt(0, 1, 76))[1]
     raw = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
     return struct.unpack("3i", raw)[1]
 
@@ -420,10 +422,10 @@ def _call(
     root: Path, asked: dict, seconds: float, gone: Callable[[], bool], most: int = 4096
 ) -> tuple[dict, socket.socket]:
     """Say one line, hear one line. shared.Refused says why not."""
-    from . import shared
+    from . import realbrowser, shared
 
-    if not sys.platform.startswith("linux"):
-        raise shared.Refused("The live view of the whole browser works on Linux.")
+    if not realbrowser.supported():
+        raise shared.Refused("The shared browser works on Linux and macOS.")
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(0.5)
     try:
