@@ -29,10 +29,9 @@ class Stop(Exception):
     """The command is not done; the helper reads this."""
 
 
-def on() -> bool:
-    """This computer has the workspace's real browser. The switch to the walled one is for tests only."""
-    walled = os.environ.get("ORCH_BROWSE_WALLED") and os.environ.get("ORCH_HOME_STRICT") == "1"
-    return realbrowser.supported() and not walled
+def on(root: Path) -> bool:
+    """Helpers use the workspace's real browser here: Linux or macOS, and no locked mode (shared.locked)."""
+    return realbrowser.supported() and not shared.locked(root)
 
 
 def _control(folder: Path) -> str:

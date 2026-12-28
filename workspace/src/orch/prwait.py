@@ -738,6 +738,8 @@ def _wait_once(
 TEST_PREFIX, TEST_SUFFIXES = "test_", ("_test", ".test", ".spec")
 UPDATE_ROUNDS = 2  # times develop is taken in for an overlap before it is left to the helper
 MANY_FILES = 300  # GitHub's compare lists at most this many: more than that counts as an overlap
+READ_TRIES = 3  # looks at what changed before a green pull request is left unmerged
+READ_PAUSE_SECS = 10
 
 
 def _module(path: str) -> tuple[str, bool]:
@@ -839,7 +841,12 @@ def run_one(
         if (now.get("baseRefName") or base) != base:  # moved to another base branch: never merged there
             line = f"{url} was moved to another base branch while its checks ran; not merged."
             return Outcome(url, False, "changed", line, verdict)
-        landed, changed = src.landed(head, base), src.changed_files()
+        for attempt in range(READ_TRIES):  # one missed answer must not throw a green run away
+            if attempt:
+                time.sleep(READ_PAUSE_SECS)
+            landed, changed = src.landed(head, base), src.changed_files()
+            if landed is not None and changed is not None:
+                break
         if landed is None or changed is None:
             line = f"GitHub did not say what changed on {base} or in {url}; not merged. Run it again."
             return Outcome(url, False, "checks passed", line, verdict)

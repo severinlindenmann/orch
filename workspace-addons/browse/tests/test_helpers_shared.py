@@ -132,7 +132,7 @@ def test_the_walled_browser_has_no_fill_or_download(ws, capsys):
 
 
 def test_a_helper_uses_the_shared_browser_for_its_own_ticket_only(ws, folder, capsys, monkeypatch):
-    monkeypatch.setattr(use, "on", lambda: True)
+    monkeypatch.setattr(use, "on", lambda _root: True)
     monkeypatch.setattr(use, "command", lambda *_a: pytest.fail("never reached"))
     (ws / ".orch" / "tickets" / f"{A}.json").write_text(json.dumps({"id": A}))
     monkeypatch.setenv("ORCH_TICKET", B)
@@ -164,8 +164,6 @@ def test_uploads_never_take_orchs_keys_or_files_from_elsewhere(ws, folder, tmp_p
 
 @real
 def test_a_helper_fills_chooses_uploads_and_downloads_in_its_own_tab(ws, up, site, capsys, monkeypatch):
-    monkeypatch.delenv("ORCH_BROWSE_WALLED")
-
     def run(*argv):
         code = cli.main([*argv, "--ticket", A])
         return code, capsys.readouterr().out
@@ -198,7 +196,6 @@ def test_a_helper_fills_chooses_uploads_and_downloads_in_its_own_tab(ws, up, sit
 @real
 @seen
 def test_a_helper_asks_a_person_who_gets_that_page_and_gives_back(ws, up, site, monkeypatch):
-    monkeypatch.delenv("ORCH_BROWSE_WALLED")
     asked = []
     do_get = _Site.do_GET
     monkeypatch.setattr(_Site, "do_GET", lambda self: (asked.append(self.path), do_get(self))[1])

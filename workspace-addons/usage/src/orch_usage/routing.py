@@ -597,6 +597,34 @@ def next_start(root: Path, found: list | None, at: datetime | None = None) -> di
     return {"account": first, "rooms": rooms, "until": until}
 
 
+def answer_sign_in(root: Path, req: dict, at: datetime | None = None) -> dict:
+    """The gateway for one short answer without tools (`answer: true` in the request, ORCH-6478), by the same policy,
+    accounts, limits and health check as a helper start. Nothing is held, switched or written down for it. Without a
+    gateway to use: refused with policy gateway, the tool's own sign-in with fallback."""
+    at = at or datetime.now(UTC)
+    if gateway_policy(root) not in ("gateway", "fallback"):
+        return {"go": True}
+    gateway.from_admin(root)
+    doc = store.load(root)
+    usable, policy, only = _usable(root, doc["accounts"], "helpers", req, at, when.zone(root))
+    reasons: list[str] = []
+    for a in usable:
+        if not a.get("gateway"):
+            continue
+        ok, why, _ = _credit_room(a, at, doc["accounts"], doc["together"], root)
+        if ok:
+            h = _health(root, a, at)
+            if h["ok"]:
+                return {"go": True, "account": a["label"][:64], "keyname": a["gateway"]["keyname"]}
+            why = f"{a['label']} did not answer ({HEALTH_SAY.get(h['state'], 'no answer')})"
+        if why:
+            reasons.append(why)
+    if policy == "fallback" and not only:
+        return {"go": True}
+    reasons.append("the gateway policy allows only model gateways, and none can run this work here")
+    return {"go": False, "why": f"No room for {store.KIND_WORDS['helpers']}: {reasons[0]}."[:200]}
+
+
 def decide(
     root: Path,
     req: dict,
@@ -617,6 +645,8 @@ def decide(
 
     if isinstance(req.get("credit"), dict):
         return credit_start(root, req, at)
+    if req.get("answer") is True:
+        return answer_sign_in(root, req, at)
     at = at or datetime.now(UTC)
     kind = probe or kind_of(req)
     go, hold, room_again = _go, _hold, _room_again

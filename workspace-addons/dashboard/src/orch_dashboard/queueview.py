@@ -191,6 +191,9 @@ def gather(root: Path, now: float | None = None) -> dict | None:
         if t["id"] not in shown and t.get("status") in ("ready", "open"):
             with contextlib.suppress(Exception):
                 why = dispatcher.why_not(root, t, {x["id"] for x in line})
+                if why == getattr(dispatcher, "KEPT_OPEN", ""):
+                    unlisted.append(t)  # a standing ticket with nothing to do is no work (Tickets: Ongoing)
+                    continue
         rows.append(
             {
                 "id": t["id"],
@@ -223,6 +226,11 @@ def gather(root: Path, now: float | None = None) -> dict | None:
     )
     with contextlib.suppress(Exception):
         came = "workflow.dispatcher" in ownpasses.not_here(root)
+    starts = None  # #6484: an add-on here starts a waiting ticket (ORCH-5105); None: an older core
+    with contextlib.suppress(Exception):
+        from orch import startwhen
+
+        starts = startwhen.starts_waits(root)
     merges = False
     with contextlib.suppress(Exception):  # two queues at once: no word about who merges
         merges = mergequeue.Queue(root).provider is not None
@@ -258,6 +266,7 @@ def gather(root: Path, now: float | None = None) -> dict | None:
         "tickets": rows,
         "others": others,
         "merge_queue": merges,
+        "starts_waits": starts,
     }
 
 
@@ -492,7 +501,7 @@ def build(f: dict) -> dict:
     base = len(line_rows) if first_auto_normal is None else first_auto_normal
     for a in after_rows:
         left = left_of.get(a["on"]) if a["event"] == "review" else None
-        if left is not None:
+        if left is not None and f.get("starts_waits") is not False:  # nothing starts it: no time (#6484)
             pend.append(
                 {"id": a["id"], "ready": left, "auto": True, "cap": None, "pos": base - 0.5 + left / 100000}
             )

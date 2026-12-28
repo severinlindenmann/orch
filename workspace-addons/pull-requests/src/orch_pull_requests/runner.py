@@ -1907,12 +1907,12 @@ class Runner:
             return self._not_followed(repo, url, base, sha, inside, o)
         if o.ok and o.status == "merged":
             for e in inside:
-                v = self._merged(e["url"])
+                if _state(self.root, e["url"]) == MERGED:  # written down when the merge happened
+                    continue
+                v = self.record_merged(e, url)
                 if v is not None and v.get("state") == "MERGED":
-                    self.finish(
-                        e, MERGED, f"Merged {e['url']} with the group {url} on green checks.", "merged"
-                    )
-                elif v is not None and v.get("headRefOid") != e["head"]:
+                    continue
+                if v is not None and v.get("headRefOid") != e["head"]:
                     store.back_to_front(
                         self.root, [e["url"]], "it got a new commit while the group was checked; waits again"
                     )
@@ -2088,6 +2088,12 @@ class Runner:
                     got.append(_Trouble(url, e))
                 finally:
                     me.done.set()
+                if me.merged:  # written down now: the caller is busy until the group on top has ended
+                    try:
+                        for e in inside:
+                            self.record_merged(e, url)
+                    except Exception as x:  # noqa: BLE001 - the caller records what is left
+                        self.log(f"The merge of {url} is written down later ({x.__class__.__name__}).")
 
             t = threading.Thread(target=wait, name=f"merge-queue {url}", daemon=True)
             t.start()
@@ -2426,6 +2432,14 @@ class Runner:
                 return v
             self.sleep(5)
         return last
+
+    def record_merged(self, e: dict, url: str) -> dict | None:
+        """A member of the merged group `url` leaves the queue as merged, once GitHub marked it so. What was
+        seen of it is returned."""
+        v = self._merged(e["url"])
+        if v is not None and v.get("state") == "MERGED":
+            self.finish(e, MERGED, f"Merged {e['url']} with the group {url} on green checks.", "merged")
+        return v
 
     def tidy_when_idle(self) -> None:
         """tidy() now only when nothing waits in line. Each close and delete takes a place of the write limit, and

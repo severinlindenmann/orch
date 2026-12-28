@@ -30,6 +30,7 @@ def test_every_rule_has_words_and_a_readable_value(proj):
         ("workflow.prepare_daily_limit", "80", "3"),
         ("github.merge_per_hour", "50", "2"),
         ("workflow.dispatcher_helpers", "8", "1"),
+        ("workflow.copies_max", "5", "2"),
     ],
 )
 def test_helper_may_only_lower_a_number(proj, run, key, wide, narrow):

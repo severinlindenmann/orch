@@ -10,6 +10,7 @@ Everything lives in `<orch home>/browse/<workspace id>/` (0700):
   b.sock         the live view of its screen (screen.py), for this user only
   state.json     {pid, port, state, browser, screen, view, tickets, control, why}: what runs, never a key or the
                  private debugging port
+  locked.json    {"locked": true} while a person has locked mode on: this browser does not run (ORCH-4538)
   opened.jsonl   {t, ticket, host} for each site a ticket opened, and {t, host, why} for what was blocked
 """
 
@@ -38,6 +39,8 @@ from .proxy import OpenFilter
 IDLE_SECONDS = 30 * 60
 KEY_SECONDS = 24 * 3600  # a run that was killed never gives its key back: a key nobody used for a day ends
 LOG_MAX = 5_000_000
+NAT64_SECONDS = 60  # how often the network's own IPv6 prefixes are read again while the browser runs
+NAT64_WAIT = 5  # a start waits this long for them; a slower answer counts when it comes
 SERVICE = "browser"
 RUN_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,80}")
 
@@ -65,6 +68,49 @@ def home(root: Path) -> Path:
         p.mkdir(parents=True, exist_ok=True)
         os.chmod(p, 0o700)
     return base / "browse" / wid
+
+
+# ------------------------------------------------------------------ locked mode
+
+LOCKED = (
+    "Locked mode is on, so the shared browser is off. Use orch browse open <address>: a fresh browser for the "
+    "ticket that only reads the listed sites."
+)
+
+
+def locked(root: Path) -> bool:
+    """A person has locked mode on (ORCH-4538): each ticket gets the walled browser (broker.py), and this one does
+    not run. The switch lies next to the logins, not in the workspace, so a changed workspace file never unlocks.
+    A file that cannot be read counts as on."""
+    try:
+        folder = home(root)
+    except Refused:  # no folder of its own, so no shared browser either
+        return False
+    return _locked_in(folder)
+
+
+def _locked_in(folder: Path) -> bool:
+    try:
+        return json.loads((folder / "locked.json").read_text(encoding="utf-8"))["locked"] is not False
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+
+
+def set_locked(root: Path, on: bool) -> None:
+    """Turn locked mode on or off; the caller checked that a person asks. On returns only when
+    the shared browser has ended; its keys end too, its logins stay."""
+    folder = home(root)
+    paths._replace_text(folder / "locked.json", json.dumps({"locked": on}))
+    if on and realbrowser.supported():
+        with _keys(folder) as keys:  # first, so none is left when the rest fails; new_key gives no new one
+            keys.clear()
+        with paths.start_lock(folder) as got:  # a start under way ends first; a later one reads the switch
+            if not got:
+                raise Refused(STILL_CLOSING)
+            if not stop(root):  # no answer from it: it may still be starting or ending
+                _wait_ended(folder)
 
 
 # ------------------------------------------------------------------ uploads
@@ -147,6 +193,8 @@ def new_key(folder: Path, ticket: str, run: str = "", via: str = "", of_run: boo
     run is orch's own, so the key ends with it."""
     key = secrets.token_urlsafe(32)
     with _keys(folder) as keys:
+        if _locked_in(folder):  # turned on since the caller looked
+            raise Refused(LOCKED)
         if via:
             for h, k in list(keys.items()):
                 if (k["ticket"], k.get("run"), k.get("via")) == (ticket, run, via):
@@ -281,6 +329,11 @@ def signed_in(root: Path) -> list[str]:
 
 
 def forget(root: Path, site: str) -> list[str]:
+    if locked(root):  # only the running browser can take one site out of its folder
+        raise Refused(
+            "Locked mode is on, so the shared browser is off and cannot forget one site. Forget all of them, or turn "
+            "locked mode off first."
+        )
     ensure(root)
     return screen.ask_signins(root, "forget", site)["sites"]
 
@@ -295,6 +348,8 @@ def forget_all(root: Path) -> None:
                 return
             finally:
                 os.close(lock)
+        if locked(root):  # it is on its way out
+            raise Refused(STILL_CLOSING)
         ensure(root)  # one is starting: it does it
     screen.ask_signins(root, "forget-all")
 
@@ -312,6 +367,8 @@ class Server:
         self.keys_mark: tuple | None = None
         self.touched: set[str] = set()
         self.starting = asyncio.Lock()
+        self.nat64_read: asyncio.Task | None = None
+        self.nat64_at = 0.0
         self.gone: asyncio.Task | None = None
         self.stopping = asyncio.Event()
         self.why = ""
@@ -388,14 +445,32 @@ class Server:
             with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write(json.dumps({"t": round(time.time(), 3), "ticket": ticket, "host": host}) + "\n")
 
+    async def read_nat64(self) -> None:
+        """The network's own IPv6 spelling of IPv4 addresses, so a metadata address cannot hide in it. Read again
+        before each browser start and while it runs: the network changes under a process that lives for days
+        (ORCH-6478, #6116). A lookup that failed keeps the prefixes known so far."""
+        self.nat64_at = time.monotonic()
+        got = await asyncio.to_thread(netcheck.read_nat64)
+        if got is not None:
+            self.filter.nat64 = got
+
+    def nat64_again(self) -> asyncio.Task:
+        """One lookup at a time, beside the rounds: a slow name server never holds them up."""
+        if self.nat64_read is None or self.nat64_read.done():
+            self.nat64_read = asyncio.create_task(self.read_nat64())
+        return self.nat64_read
+
     async def ensure_browser(self) -> str:
         """The browser's private address; starts it when it does not run."""
         async with self.starting:
             if self.stopping.is_set():
                 raise Refused("The browser is closing. Try again in a minute.")
+            if locked(self.root):
+                raise Refused(LOCKED)
             if self.browser.running() and self.gone and not self.gone.done():
                 return self.browser.ws_url
             await self._after_end()
+            await asyncio.wait({self.nat64_again()}, timeout=NAT64_WAIT)
             try:
                 await asyncio.to_thread(self.browser.start, self.filter.port, self.folder / "browser.log")
                 self.gone = await self.door.follow(self.browser.ws_url)
@@ -556,6 +631,9 @@ class Server:
         await self.door.drop({k["ticket"] for k in self.keys.values()})
 
     async def tick(self, n: int) -> None:
+        if locked(self.root):  # the switch stops it itself; this is for a switch that was cut off half way
+            self.stopping.set()
+            return
         if n % 5 == 0:
             await asyncio.to_thread(end_over, self.root, self.folder, {c.ticket for c in self.door.clients})
         self._load_keys()
@@ -572,6 +650,8 @@ class Server:
             self.used()
         if self.said != self._said():
             self.state()
+        if self.browser.proc is not None and time.monotonic() - self.nat64_at > NAT64_SECONDS:
+            self.nat64_again()
         quiet = time.monotonic() - self.used_at
         if self.browser.proc is not None and not self.browser.running():
             async with self.starting:
@@ -600,8 +680,7 @@ class Server:
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, self.stopping.set)
         await asyncio.to_thread(self.browser.clear_leftovers)
-        # the network's own IPv6 spelling of IPv4 addresses, so a metadata address cannot hide in it
-        self.filter.nat64 = await asyncio.to_thread(netcheck.nat64_prefixes)
+        await self.read_nat64()
         self.filter.start()
         old = paths.read_state(self.folder).get("port")
         await self.door.listen(old if isinstance(old, int) and 1024 <= old < 65536 else 0)
@@ -627,18 +706,26 @@ class Server:
 
 
 BUSY = 3
+ENDED_SECONDS = 40
+STILL_CLOSING = "The browser is still closing. Look again in a minute: orch browse real status"
 
 
 def serve(root: Path, service: bool = False) -> int:
     if not realbrowser.supported():
         print("The real browser works on Linux and macOS.")
         return 2
+    if locked(root):
+        print(LOCKED)
+        return 0  # not a failure: the service tool does not start it again
     os.umask(0o077)  # every file here is the person's alone
     folder = home(root)
     lock = paths.broker_lock(folder)
     if lock is None:  # one per folder, also for two copies of a workspace with the same id
         print("The workspace's browser is already looked after by another process.")
         return BUSY
+    if locked(root):  # turned on between the look above and the lock
+        os.close(lock)
+        return 0
     try:
         asyncio.run(Server(root, folder, service).run())
     finally:
@@ -737,6 +824,8 @@ def ensure(root: Path) -> int:
     """The door's port; starts the process that looks after the browser when it does not run."""
     if not realbrowser.supported():
         raise Refused("The real browser works on Linux and macOS. Use orch browse open here.")
+    if locked(root):
+        raise Refused(LOCKED)
     folder = home(root)
     port = health(folder)
     if port:
@@ -747,6 +836,8 @@ def ensure(root: Path) -> int:
         port = health(folder)
         if port:
             return port
+        if locked(root):  # turned on while this start waited
+            raise Refused(LOCKED)
         if not _start_service(root):
             _spawn(root, folder)
         deadline = time.monotonic() + 30
@@ -799,22 +890,54 @@ def stop(root: Path) -> bool:
                 raise Refused("The browser's process could not be found. Restart the computer to end it.")
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGTERM)
-    deadline = time.monotonic() + 40
+    _wait_ended(folder)
+    return True
+
+
+def _wait_ended(folder: Path) -> None:
+    deadline = time.monotonic() + ENDED_SECONDS
     while time.monotonic() < deadline:
         lock = paths.broker_lock(folder)
         if lock is not None:
             os.close(lock)
-            return True
+            return
         time.sleep(0.2)
-    raise Refused("The browser is still closing. Look again in a minute: orch browse real status")
+    raise Refused(STILL_CLOSING)
 
 
 MCP_PACKAGE = "@playwright/mcp@0.0.88"  # pinned; an update is its own pull request
 
 
+def _no_tools() -> int:
+    """The browser tools' server in locked mode: it answers and has no tool, so no helper's tool list shows a broken
+    server."""
+    for line in sys.stdin:
+        try:
+            msg = json.loads(line)
+            n, method, params = msg["id"], msg["method"], msg.get("params") or {}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # a notification, or nothing to answer
+        out: dict = {"jsonrpc": "2.0", "id": n}
+        if method == "initialize":
+            out["result"] = {
+                "protocolVersion": params.get("protocolVersion") or "2025-06-18",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "orch-browser", "version": "1"},
+                "instructions": LOCKED,
+            }
+        elif method in ("tools/list", "ping"):
+            out["result"] = {"tools": []} if method == "tools/list" else {}
+        else:
+            out["error"] = {"code": -32601, "message": LOCKED}
+        print(json.dumps(out), flush=True)
+    return 0
+
+
 def mcp(root: Path, ticket: str) -> int:
     """The browser tools of one helper run: Playwright's MCP server, attached to the door for this ticket. orch's
     MCP door starts it (manifest [mcp_server]). The key goes in its environment, never on a command line."""
+    if locked(root):
+        return _no_tools()
     npx = shutil.which("npx")
     if not npx:
         print("npx is not installed, so there are no browser tools.", file=sys.stderr)
@@ -861,6 +984,8 @@ def command(root: Path, rest: list[str], ticket, run: str, as_json: bool) -> tup
         st = status(root)
         if as_json:
             return 0, json.dumps(st)
+        if locked(root):
+            return 0, LOCKED
         if not st["running"]:
             return 0, "The workspace's browser does not run." + (
                 f" Last time: {st['why']}." if st.get("why") else ""

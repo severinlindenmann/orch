@@ -57,4 +57,4 @@ label = "Browser"
 icon = "globe"
 order = 45
 panel = "browser"
-subtitle = "Each ticket that needs the web gets its own fresh browser, closed when the work is done."
+subtitle = "Watch the web pages helpers have open, and say which sites may open."

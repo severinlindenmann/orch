@@ -30,6 +30,7 @@ DETAIL = {"input": "hello", "output": "world"}
 LINK = "reparse" if os.name == "nt" else "link"  # Windows sees a symlink as a reparse point first
 CORE = {
     "_tree_size",  # ORCH-6427: sizes by listing and lstat through _walk, nothing opened
+    "_written_before",  # #6658: which run files are old, by listing and lstat through _walk
     "_identity",  # ORCH-634: fstat of an fd the core opened (the long-running reader's memory)
     "_quick",  # ORCH-634: lstat through _path_info of a run file and its pending folder
     "_quick_dirs",  # ORCH-634: lstat through _path_info of the folders a run file is reached through
@@ -324,7 +325,8 @@ from orch.collect_execjson import _hash, detail_name
 from orch.errors import Refused
 from orch.hider import Hider, NoHiderError
 from orch.phone_view import redact
-from orch.record_files import MAX_INPUT, file_ok""".splitlines()
+from orch.record_files import MAX_INPUT, file_ok
+from orch.record_schema import SCHEMA as _SCHEMA""".splitlines()
 )
 SAFE_EXCEPTIONS = {
     "ValueError",

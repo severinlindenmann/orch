@@ -7,8 +7,8 @@ What it takes, and only that:
 - temp files of the ticket index that a killed process left (the writer removes its own otherwise).
 - the details of the activity record, by the record's own settings (insights.keep_days, insights.max_mb).
   Never those of a run that still has its claim, nor of the newest run of a ticket that is Working or Waiting.
-  The run files stay: the usage counts are built from them, and folding them into daily counts
-  (contracts/activity.md, Retention) is not built.
+- the run files of the record that are as old and that nothing reads any more (contracts/activity.md,
+  Retention): each is folded into the daily counts first, so the usage counts stay the same (#6658).
 
 Tickets and their files are the person's: never touched. `show` only lists big files on tickets closed long
 ago.
@@ -203,12 +203,23 @@ def _rester():
 def _clean_record(root: Path, now: float, **how) -> dict:
     from orch import cli_record
 
-    if not (root / ".orch" / "record" / "detail").is_dir():
+    if not any((root / ".orch" / "record" / part).is_dir() for part in ("detail", "runs")):
         return {"count": 0, "freed": 0}
     when = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     live = _live(root)
     res = cli_record.prune_details(root, when, frozenset(live.values()), held=_held(root, live), **how)
-    return {"count": len(res["delete_detail"]), "freed": int(res["freed_mb"] * MB), "files": res["files"]}
+    gone = {*res["delete_detail"], *res["delete_run"]}
+    return {
+        "count": len(gone),
+        "freed": int((res["freed_mb"] + res["runs_mb"]) * MB),
+        "files": res["files"],
+        "details": {
+            "runs": len(res["delete_detail"]),
+            "files": res["files"],
+            "mb": round(res["freed_mb"], 1),
+        },
+        "folded": {"runs": len(res["delete_run"]), "mb": round(res["runs_mb"], 1)},
+    }
 
 
 PARTS = {  # name -> (words, clean)
@@ -397,7 +408,8 @@ def dry_run(root: Path, now: float | None = None) -> dict:
     out = {"dry_run": True, "logs": {"count": logs["count"], "mb": round(logs["bytes"] / MB, 1)}}
     try:
         r = _clean_record(root, now, dry_run=True)
-        out["record"] = {"runs": r["count"], "files": r.get("files", 0), "mb": round(r["freed"] / MB, 1)}
+        nothing = {"runs": 0, "files": 0, "mb": 0.0}
+        out["record"] = r.get("details", nothing) | {"folded": r.get("folded", {"runs": 0, "mb": 0.0})}
     except Exception as e:  # noqa: BLE001 - as in `clean`: a part that cannot be told never hides the other
         out["record"] = {"failed": type(e).__name__}
     return out
@@ -412,6 +424,11 @@ def dry_run_text(res: dict) -> str:
     if "failed" in rec:
         return "\n".join([*out, "  details of old runs: could not be read. Try again later."])
     out.append(f"  details of old runs: {rec['runs']} runs, {rec['files']} files ({rec['mb']} MB)")
+    if rec["folded"]["runs"]:
+        out.append(
+            f"  activity of old runs on closed tickets: {rec['folded']['runs']} runs "
+            f"({rec['folded']['mb']} MB); the usage counts keep them"
+        )
     return "\n".join(out)
 
 

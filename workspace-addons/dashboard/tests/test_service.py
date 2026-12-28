@@ -109,13 +109,34 @@ def test_start_waits_for_a_slow_first_answer(ws, monkeypatch):
         service.stop(ws)
 
 
+def test_start_waits_for_a_server_that_is_silent_for_long(ws, monkeypatch):
+    """The first start on Windows after `orch addon add` or `orch update` (ORCH-6462): everything is read for the
+    first time and the new server answers its first request only after more than 12 seconds. That is our own slow
+    server, not something else on the port."""
+    real, began = service.ident, []
+
+    def cold(port, c):
+        began.append(time.monotonic())
+        if began[-1] - began[0] < 14:
+            return None
+        return real(port, c)
+
+    monkeypatch.setattr(service, "ident", cold)
+    cur = service.start(ws, port=_free_port())
+    try:
+        assert service.running(ws) == cur
+    finally:
+        monkeypatch.undo()
+        service.stop(ws)
+
+
 def test_start_gives_up_when_the_port_never_answers(ws, monkeypatch):
     monkeypatch.setattr(service, "ident", lambda port, c: None)
-    monkeypatch.setattr(service, "ANSWER_WAIT", 0.6)
+    monkeypatch.setattr(service, "FIRST_ANSWER_WAIT", 0.6)
     t0 = time.time()
-    with pytest.raises(RuntimeError, match="Something else answers"):
+    with pytest.raises(RuntimeError, match="did not answer") as e:  # silence is not "something else"
         service.start(ws, port=_free_port())
-    assert time.time() - t0 < 10
+    assert "Something else" not in str(e.value) and time.time() - t0 < 10
     monkeypatch.undo()
     assert service.running(ws) is None and not list(_rundir(ws).glob("ready-*"))
 

@@ -116,6 +116,53 @@ def test_a_ticket_that_moved_on_is_left_alone(ws, capped, moved):
     assert len(runs_started(ws)) == n and load_state(ws)[TID]["retry_start"] is None
 
 
+def sync_on(ws):
+    (ws / ".orch/.git").mkdir()  # the sync add-on's repository: sync is on here (history.sync_enabled)
+
+
+def made_here(ws, **kinds):
+    from orch import history
+
+    assert history.remember(ws, TID, kinds)  # what core records for a wait or status set on this computer
+
+
+@pytest.mark.parametrize("here", [True, False])
+def test_with_sync_on_only_a_wait_set_here_is_tried_again(ws, here):
+    """Issue 6374: the wake asked whether the wait was set on this computer, the next try did not."""
+    sync_on(ws)
+    add_ticket(ws, TID, status="ready")
+    (ws / f"capped-{TID}").write_text("")
+    (ws / f"ended-{TID}").write_text("")
+    s = Scheduler(ws)
+    s.now = T(8)
+    assert s.start_run(TID, "a person started it", T(8)) == "failed"
+    (ws / f"capped-{TID}").unlink()
+    put(ws, status="waiting", waiting_on=WAIT)
+    if here:
+        made_here(ws, waits=[WAIT])
+    n = len(runs_started(ws))
+    assert s.retry_starts(T(8, 5), []) == ([TID] if here else [])
+    assert len(runs_started(ws)) == n + here
+    assert here or load_state(ws)[TID]["retry_start"] is None
+
+
+@pytest.mark.parametrize("change, again", [(None, True), ("synced", False), ("here", True)])
+def test_with_sync_on_a_status_the_sync_changed_ends_the_plan(ws, change, again):
+    sync_on(ws)
+    add_ticket(ws, TID, status="ready")  # it came through sync, and a person started it here
+    (ws / f"capped-{TID}").write_text("")
+    (ws / f"ended-{TID}").write_text("")
+    s = Scheduler(ws)
+    s.now = T(8)
+    assert s.start_run(TID, "a person started it", T(8)) == "failed"
+    (ws / f"capped-{TID}").unlink()
+    if change:
+        put(ws, status="open")
+    if change == "here":
+        made_here(ws, status=[tk(ws)])
+    assert s.retry_starts(T(8, 5), []) == ([TID] if again else [])
+
+
 @pytest.mark.parametrize(
     "why", ["This repeat came by sync and is not allowed on this computer yet", "No helper is set yet"]
 )

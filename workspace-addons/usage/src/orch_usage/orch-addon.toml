@@ -14,6 +14,7 @@ read_commands = ["status", "needs", "history", "rules now", "rules past"]
 background = true
 before_start = true
 before_start_required = "only_keys"          # while on, a start waits when Usage does not answer (ORCH-5454)
+before_answer = "gateway_policy"             # while set, a short answer asks Usage for its gateway first (ORCH-6478)
 needs = true                                # orch usage needs --json: the warnings, once each; which rule wins
 # The Chat shows Usage's "No room" line when a helper asked for room and got none
 chat_notes = [{ args = ["ask"], kind = "usage", take = "line", line = "No room" }]

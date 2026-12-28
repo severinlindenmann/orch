@@ -209,12 +209,33 @@ def scan_blob(path, data):
     return out
 
 
+def _ext_pairs(doc, name=""):
+    """`name: value` for the strings an add-on keeps under a name that only ever holds a secret (password, token,
+    api key; ORCH-6478, #6790): the check knows such a value by the name in front of it. `key`, `session` and the
+    like hold plain ids in a ticket, `tokens` mostly an amount. A list's texts carry the list's name; line ends are
+    blanks, so a pair is one line."""
+    from orch import secretscan
+
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            yield from _ext_pairs(v, str(k))
+    elif isinstance(doc, list):
+        for v in doc:
+            yield from _ext_pairs(v, name)
+    elif isinstance(doc, str) and doc.strip() and secretscan._strong_name(name):
+        if name.lower().endswith("tokens") and not secretscan._random_piece(doc):
+            return
+        yield " ".join(f"{name}: {json.dumps(doc, ensure_ascii=False)}".split())
+
+
 def _ticket_texts(data):
-    """Every string of a ticket, keys too; None when it cannot be read as one."""
+    """(every string of a ticket, keys too; its _ext_pairs), or None when it cannot be read as one."""
     from orch import secretscan
 
     try:
-        return [text for _, text in secretscan._leaves(json.loads(data))]
+        doc = json.loads(data)
+        ext = doc.get("ext") if isinstance(doc, dict) else None
+        return [text for _, text in secretscan._leaves(doc)], list(_ext_pairs(ext))
     except (ValueError, RecursionError):
         return None
 
@@ -252,12 +273,16 @@ def core_finds(path, data, sent=None):
     try:
         if not _TICKET_RE.match(path):
             return finds(data, path.rsplit("/", 1)[-1])
-        texts = _ticket_texts(data)
-        if texts is None:
+        now = _ticket_texts(data)
+        if now is None:
+            return True
+        texts, pairs = now
+        old, old_pairs = (_ticket_texts(sent) if sent is not None else None) or ([], [])
+        left = set(old_pairs)
+        if any(finds(p) for p in pairs if p not in left):
             return True
         if not finds("\n".join(texts)):
             return False
-        old = _ticket_texts(sent) if sent is not None else None
         return not old or finds("\n".join(_not_sent(texts, old, finds)))
     except Exception:  # noqa: BLE001 - a check that cannot run is never a pass
         return True
