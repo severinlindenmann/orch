@@ -34,6 +34,7 @@ function load() {
   };
   const document = {createElement: t => new N(t), visibilityState: 'visible', body: new N('body')};
   const window = {UI};
+  vm.runInNewContext(read('widgets.js').match(/^UI\.pickedWord=.*$/m)[0], {UI});  // the page's own words (widgets.js)
   vm.runInNewContext(read('review.js'), {window, document, setInterval, clearInterval, setTimeout, clearTimeout, console});
   return {UI, toasts, decks, document};
 }
@@ -822,6 +823,20 @@ test('W-038: Waiting, the three groups with their counts and Answered stand in o
   btn('quick').onclick(); assert.equal(page.group, '', 'a click on the group on screen shows all again');
   btn('time').onclick(); btn('deck').onclick(); assert.equal(page.group, '', 'Waiting shows all again');
   btn('time').onclick(); btn('answered').onclick(); assert.equal(page.group, '', 'Answered leaves the group');
+});
+test('ORCH-6592: What you decided names the answer the person picked, never Looks good', async () => {
+  const stack = ['q1', 'q2', 'q3', 'q4'].map(id => grp(id, 'quick'));
+  const {decks, btn} = await mountTiles(stack);
+  btn('quick').onclick();
+  const d = decks.at(-1), [one, big, own, plain] = d.items;
+  one.oneTap = true; own.answers = [{label:'Do it now', picked:'now'}];
+  d.o.onDecide(one, 'ok', {picked:'Rot'});
+  d.o.onDecide(big, 'ok', {picked:'B', changes:{text:'a bit wider'}});
+  d.o.onDecide(own, 'ok', {picked:'now'});
+  d.o.onDecide(plain, 'ok', null);
+  await flush();
+  assert.deepEqual(d.o.endView().byClass('attn-decided-row').map(r => r.textContent),
+    ['Home block q1Rot', 'Home block q2Use B with changes', 'Home block q3Do it now', 'Home block q4Build it']);
 });
 test('W-038: a group answered to its end: What you decided, Still waiting, Next: <group>, All waiting; nothing is answered by itself', async () => {
   const stack = [grp('q1', 'quick'), grp('q2', 'quick'), grp('q3', 'quick'), grp('s1', 'short'), grp('s2', 'short'), grp('s3', 'short')];
