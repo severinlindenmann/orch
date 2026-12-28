@@ -9,6 +9,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 import zlib
 from pathlib import Path
 
@@ -630,3 +631,52 @@ def _rows(png: bytes) -> list[list[bytes]]:
         rows.append([bytes(row[x : x + bpp]) for x in range(0, stride, bpp)])
         prev = row
     return rows
+
+
+class _UnansweredFrame:
+    """A page whose one frame process fails to say whether it loads `fails` times, then says `answer`."""
+
+    def __init__(self, fails, answer=False):
+        self.fails, self.answer, self.asked, self.shot_after = fails, answer, 0, None
+        self.children = {"page": ["frame"]}
+
+    def call(self, method, params=None, session=None, timeout=30):
+        if method == "Target.createTarget":
+            return {"targetId": "t"}
+        if method == "Target.attachToTarget":
+            return {"sessionId": "page"}
+        if method == "Page.getFrameTree":
+            return {"frameTree": {"frame": {"id": session}}}
+        if method == "Page.createIsolatedWorld":
+            return {"executionContextId": params["frameId"]}
+        if method == "Runtime.evaluate":
+            if params["contextId"] != "frame":
+                return {"result": {"value": False}}
+            self.asked += 1
+            if self.asked <= self.fails:
+                raise RuntimeError("Runtime.evaluate: Cannot find context with specified id")
+            answer, self.answer = self.answer, False
+            return {"result": {"value": answer}}
+        if method == "Page.captureScreenshot":
+            self.shot_after = self.asked
+            return {"data": base64.b64encode(b"png").decode()}
+        return {}
+
+    def wait_event(self, *a):
+        return True
+
+    def settle(self, *a):
+        time.sleep(0.01)
+
+
+def test_a_frame_that_could_not_be_asked_is_asked_again():
+    # ORCH-6475 (#6080): no answer from a frame counted as "not loading", so it was pictured half drawn
+    pipe = _UnansweredFrame(fails=1, answer=True)
+    assert cli_shot.capture(pipe, "http://h/", 390, 200, 5) == b"png"
+    assert pipe.shot_after == 3  # no answer, "still loading", "loaded"
+
+
+def test_a_frame_that_never_answers_still_gets_a_picture():
+    pipe = _UnansweredFrame(fails=10**9)
+    assert cli_shot.capture(pipe, "http://h/", 390, 200, 60) == b"png"
+    assert pipe.shot_after == cli_shot.UNANSWERED  # not the whole --wait

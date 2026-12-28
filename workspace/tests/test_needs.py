@@ -702,3 +702,28 @@ def test_no_stranded_row_while_a_helper_is_coming_and_no_hint_where_waits_are_wa
     monkeypatch.setattr(runs, "read", lambda root, tid: {"run": "r1", "renewed_at": "x"})
     monkeypatch.setattr(runs, "state", lambda rec, at=None: "alive")
     assert not [r for r in _rows(run) if r["ticket"] == waiting]
+
+
+def test_an_ask_running_since_before_a_command_does_not_keep_its_old_rows(na, asked, proj):
+    """ORCH-6475 (#6120): a background ask that began before `Got it` answered after it and was saved as
+    fresh, so Home showed the warning again until the next rebuild."""
+    compute(proj)
+    m = addons.active_manifests(proj)["hello"]
+    old = needs_mod._Pull(proj, "hello", m)  # asked before the command
+    old.start()
+    old.join(30)
+    (proj / "rows.json").write_text(json.dumps([]), encoding="utf-8")  # the command settled it
+    needs_mod.ask_again(proj, "hello")
+    needs_mod._settle(proj, "hello", old, None)  # the old answer comes in last
+    assert compute(proj) == []
+
+
+def test_after_a_command_a_late_addon_is_not_answered_from_its_old_rows(na, asked, proj, monkeypatch):
+    """ORCH-6475 (#6120): the other way in: an add-on that was late last time was answered from its saved
+    rows, also right after its own command had changed them."""
+    compute(proj)
+    needs_mod._set_late(proj, "hello", True)
+    (proj / "rows.json").write_text(json.dumps([]), encoding="utf-8")
+    needs_mod.ask_again(proj, "hello")
+    monkeypatch.setattr(needs_mod, "FAST_BUDGET", 0)  # as slow as before
+    assert compute(proj) == []

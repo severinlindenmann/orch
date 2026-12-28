@@ -362,6 +362,9 @@ release pull request, the develop head once a night after 01:00 UTC, then the ne
 pushed while the clone was busy are skipped. A failed run is run once more before it counts. The result goes on
 the commit as the status `windows (winvm)`, and a failed one on develop opens the red-develop ticket
 (`releasekeeper.winvm_red`).
+A busy VM is never a red (ORCH-6493): when another run or clone holds the one VM slot for 2 hours
+(`WINVM_SLOT_WAIT`), `run.sh` ends with exit 75 before anything ran; the commit keeps a pending status "Windows VM
+busy, try later", gets no re-run, and the dispatcher runs it again after the same pause as for a full host.
 A full host is never a red (ORCH-4373): the host's guard refuses a start that would book more than 40 of 48 GB or
 36 vCPUs and pauses (15 % free memory) or stops (5 %) test clones. `run.sh` waits up to 30 minutes for room, then
 ends with exit 76 (start refused) or 77 (clone found paused or stopped after a failed step); the commit keeps a
