@@ -78,6 +78,8 @@ def plan(
     sid = None if fresh else tickets.sessions_for(root, tid, ticket, name, runs.host())
     cold_note = None
     folder = runs.workdir_for(root, runs.read(root, tid), tid)
+    if a["from_settings"] and (why := config.agent_copy_refused(root, name, folder)):  # ORCH-6495
+        raise runs.Refused(why)
     subscription = (runs.read(root, tid) or {}).get("subscription") if not prepare else None
     if sid:
         from orch import acctrun
