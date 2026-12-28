@@ -2150,6 +2150,7 @@ def add_link_views(tickets: list[dict], kinds: list[dict]) -> None:
                 ln["view"] = refs.describe(ln, kinds)
                 ln["view"].update(
                     shown_type=shown_type(ln["view"].get("label"), ln["url"], refs),
+                    known=refs.site(ln["url"]) is not None,  # the own site of a tool orch knows (#6853)
                     **dict(zip(("host_head", "domain"), host_parts(ln["url"]))),
                 )
 

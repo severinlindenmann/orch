@@ -577,8 +577,11 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .ref-row .ic{flex:none;width:16px;height:16px;color:var(--text-muted)}
 .ref-key{flex:none;color:var(--text-muted);font-variant-numeric:tabular-nums}
 .ref-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* the site a link goes to, when it is not the tool's own: the title gives way first */
+.ref-site{flex:none;max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-meta);line-height:16px;color:var(--text-muted)}
 .ref-state{flex:none;min-width:64px;display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-meta);line-height:16px;color:var(--text-muted);white-space:nowrap}
 .ref-state:empty{min-width:64px}
+.ref-site+.ref-state:empty{min-width:var(--s4)}  /* the title gets the room; the remove button keeps its own */
 .ref-state:not(:empty):before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--text-faint)}
 .ref-state.active:before{background:var(--working)}.ref-state.done:before{background:var(--done)}.ref-state.bad:before{background:var(--failed)}
 .ref-x{position:absolute;right:0;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--r1);background:var(--surface-2);color:var(--text-muted);cursor:pointer;opacity:0}
