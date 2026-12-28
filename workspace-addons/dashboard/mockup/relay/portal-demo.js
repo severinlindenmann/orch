@@ -43,7 +43,7 @@
  // own page #config?server=acme-wiki. ?signin=account|unnamed|failed|needed|none picks how its sign-in goes.
  state.teams=[];state.teamTools={};state.teamCalls=[];state.signin={};
  state.seedTeam=how=>{
-  const tool=(name,description,ticked,only_reads,props,o)=>({name,title:null,description,inputSchema:{type:'object',properties:Object.fromEntries(props.map(p=>[p,{type:'string'}]))},hash:'h_'+name,only_reads,cannot:null,ticked,state:ticked?'same':'not_ticked',...o});
+  const tool=(name,description,ticked,only_reads,props,o)=>({name,title:null,description,inputSchema:{type:'object',properties:Object.fromEntries(props.map(p=>[p,p==='email'?{type:'string',description:'The address of the person'}:{type:'string'}]))},hash:'h_'+name,only_reads,cannot:null,ticked,state:ticked?'same':'not_ticked',...o});
   const empty=how==='empty',bad=how==='problem';
   state.teams=[{name:'acme-wiki',label:'acme-wiki',url:'https://wiki.acme.example/mcp',on:how!=='stopped',signed_in:empty?'no':bad?'ended':how==='key'?'key':'account',workspaces:empty?[]:['ws_demo_a','ws_demo_c','ws_demo_d'],own_client:null,updated_at:0,
    ...(how==='key'?{header:'x-api-key'}:empty||bad?{}:{account:'orch-team@acme.example',signs_in_at:'https://login.acme.example',renews:true,ends_at:null})}];
