@@ -74,15 +74,15 @@ struct ChatHistoryView: View {
                     Section("Finished groups") {
                         let all = GroupRoomRules.rows(model.groups, closed: true).filter { $0.key.host == workspaceId }
                         let groups = ChatDay.searchTitles(all, query) { $0.title }
-                        if all.isEmpty { Text("No finished groups yet.").foregroundStyle(Theme.muted) }
+                        if all.isEmpty { Text("No finished groups yet.").foregroundStyle(Theme.muted).listRowBackground(Theme.bg) }
                         else if groups.isEmpty {
                             Text(ChatDay.noGroupMatchText(query.trimmingCharacters(in: .whitespacesAndNewlines)))
-                                .themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("history-groups-no-match")
+                                .themeFont(15).foregroundStyle(Theme.muted).listRowBackground(Theme.bg).accessibilityIdentifier("history-groups-no-match")
                         }
                         ForEach(groups, id: \.key) { group in
                             NavigationLink(value: ChatRoute.group(host: group.key.host, id: group.key.id)) {
                                 Text("\(group.title) · finished \(ShellTime.day(group.messages.last?.at))")
-                            }.accessibilityIdentifier(GroupListRow.rowID(group))
+                            }.listRowBackground(Theme.bg).accessibilityIdentifier(GroupListRow.rowID(group))
                         }
                     }
                 }.listStyle(.plain).scrollContentBackground(.hidden).background(Theme.bg)

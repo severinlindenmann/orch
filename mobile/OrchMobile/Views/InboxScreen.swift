@@ -547,7 +547,7 @@ struct InboxPicture: View {
                 VStack(spacing: 6) {
                     Image(systemName: InboxScreen.icon(item)).font(.system(size: 24)).foregroundStyle(Theme.muted)
                     Text(InboxRules.name(item)).themeFont(11).foregroundStyle(Theme.muted).lineLimit(2).multilineTextAlignment(.center).padding(.horizontal, 4)
-                }
+                }.dynamicTypeSize(...DynamicTypeSize.accessibility1)   // a third of the screen: larger, a word broke in the middle
             }
         }
     }

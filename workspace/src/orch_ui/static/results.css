@@ -139,7 +139,9 @@ dialog.result-overlay>.ui-overlay-close{position:absolute;top:var(--s2);right:va
 .result-prev svg{transform:scaleX(-1)}
 .result-ov-body{display:grid;align-content:start;justify-items:stretch;gap:var(--s3);min-height:0;padding:var(--s4);background:var(--bg);overflow:auto}
 .result-ov-body>*{width:min(100%,960px);justify-self:center}
-.result-ov-body[data-type=page],.result-ov-body[data-type=pdf]{align-content:stretch}
+.result-ov-body[data-type=page],.result-ov-body[data-type=pdf]:has(>.result-frame){align-content:stretch}
+.result-ov-body[data-type=pdf]>.stack>.result-pic{height:240px}
+.result-ov-body[data-type=pdf]>.stack .result-glyph{width:min(100%,400px);height:100%}
 .result-ov-body[data-type=page] .result-frame,.result-ov-body[data-type=pdf] .result-frame{height:100%;min-height:480px;width:100%}
 .result-ov-body[data-type=video] .result-media{max-height:70vh}
 .result-ov-body .result-code{max-height:none}

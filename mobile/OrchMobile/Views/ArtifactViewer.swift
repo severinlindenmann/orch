@@ -52,7 +52,7 @@ struct ArtifactViewer: View {
                     .accessibilityAddTraits(.isHeader)
                 if let share = shareURL ?? (item.kind == .link || item.kind == .html ? item.safeLinkURL : nil) {
                     ShareLink(item: share) {
-                        Image(systemName: "square.and.arrow.up").themeFont(18)
+                        Image(systemName: "square.and.arrow.up").themeFont(18).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                             .foregroundStyle(Theme.muted).frame(width: 44, height: 44)
                             .background(Theme.surface3, in: Circle())
                     }
@@ -61,7 +61,7 @@ struct ArtifactViewer: View {
                     .accessibilityIdentifier("artifact-share")
                 }
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").themeFont(18)
+                    Image(systemName: "xmark").themeFont(18).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .foregroundStyle(Theme.muted).frame(width: 44, height: 44)
                         .background(Theme.surface3, in: Circle())
                 }
@@ -73,8 +73,10 @@ struct ArtifactViewer: View {
                 Text(item.subtitle(pages: pageCount)).themeFont(14).foregroundStyle(Theme.muted)
                     .accessibilityIdentifier("artifact-subtitle")
                 if let version = item.versionDetail {
-                    Button(showDetails ? version : "Details") { showDetails.toggle() }
-                        .themeFont(13).foregroundStyle(Theme.muted).frame(minHeight: 44)
+                    Button { showDetails.toggle() } label: {
+                        Text(showDetails ? version : "Details").frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }
+                        .themeFont(13).foregroundStyle(Theme.muted)
                         .accessibilityIdentifier("artifact-details")
                 }
             }
