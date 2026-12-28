@@ -35,6 +35,12 @@ HARMLESS = [
     "sessions: ORCH-2700 and DM1-12.",
     "Sessions: ORCH-2700 ORCH-2701 ORCH-2702",
     "session=DM1-12 width=1280",
+    # ORCH-6514: helper sessions are named by the ticket's own id; a walk's step list names them
+    "sessions: t_c62wui",
+    "- tmux sessions: t_80f3mm,t_ah5c1i; live (Working) one used: none",
+    "sessions: t_e5urdq; live (Working) one used: t_e5urdq",
+    "helper sessions: t_6vo1pw, ORCH-12 and t_wsr6sn.",
+    "sessions: ORCH-12; live (Working) one used: none",
     # ORCH-2806: the log strings of whisper.cpp, as they sit in the compiled program
     "%s: n_tokens=%d > n_ctx=%d",
     "%s: too many resulting tokens: %d (max %d)",
@@ -78,6 +84,24 @@ STILL_REFUSED = [
     f"session=DM1-12{PW}",
     f"session=DM1-12 token={PW}",
     "session: orch-2700",  # only as orch writes them, in capitals
+    # ORCH-6514: only a whole session id, only after "sessions", and no value behind it
+    f"sessions: t_c62wui {PW}",
+    f"sessions: t_c62wui,{PW}",
+    f"sessions: t_c62wui; {PW}",
+    f"sessions: t_c62wui; live {HEX20}",
+    "sessions: t_c62wui; Sunshine",
+    "sessions: t_c62wui; sunshine",
+    "sessions: t_c62wui; correct horse battery staple",
+    "sessions: t_c62wui; password: letmein",
+    "sessions: ORCH-12; token: abcdefghijkl",
+    "sessions: t_c62wui; live (Working) one used: sunshine",
+    "sessions: t_c62wui; live (Working) one used: none sunshine",
+    f"sessions: t_c62wui; token={PW}",
+    f"sessions: t_c62wui{PW}",
+    f"sessions: t_{HEX20}",
+    "password: t_c62wui",
+    "token: t_c62wui",
+    "session: t_c62wui",
     "token: ABCDE-123456789",
     # printf: only the conversion itself, and after `:` nothing value-shaped behind it
     f"token = %s{PW}",

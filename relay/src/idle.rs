@@ -618,6 +618,7 @@ fn sweep_with(c: &Connection, key: &Key, at: i64, l: Limits) -> rusqlite::Result
                      idle_warned_at=NULL WHERE id=?1",
                     params![ws, at],
                 )?;
+                crate::mcpshared::forget_ws(c, &ws)?;
                 hint.extend(store::related(c, &ws).into_iter().filter(|x| x != &ws));
                 out.unlinked_workspaces.push(ws);
             }
