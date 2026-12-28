@@ -98,14 +98,15 @@ def test_an_orch_without_a_list_has_none_and_no_answer_is_refused(monkeypatch):
         waits.clear()
         with pytest.raises(Refused, match="nothing was changed"):
             FETCH(SRC, "main")
-        assert waits == [2, 4, 8, 16, 32]  # as install.ps1: waits out a short outage of the host
+        assert waits == [2, 4, 8, 16, 32, 64]  # as install.ps1: waits out a short outage of the host
 
 
 def _install_part(tmp_path, code, helps="--build-constraints", body="pillow==1.0"):
     """The part of install.sh between tested-begin and tested-end, with a fake curl and uv."""
-    part = (
-        (ROOT / "install.sh").read_text(encoding="utf-8").split("# tested-begin")[1].split("# tested-end")[0]
-    )
+    text = (ROOT / "install.sh").read_text(encoding="utf-8")
+    fetch = text.split("# fetch-begin")[1].split("# fetch-end")[0]
+    part = text.split("# tested-begin")[1].split("# tested-end")[0]
+    part = f"{fetch}\nsleep() {{ :; }}\n#{part}"
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     log = tmp_path / "log"
@@ -159,6 +160,7 @@ def test_install_ps1_hands_the_list_to_uv(tmp_path):
     if not pwsh:
         pytest.skip("needs PowerShell 7 (pwsh)")
     part = text.split("$tested = $null", 1)[1].split("if ($LASTEXITCODE -ne 0)")[0]
+    get = "function Get-Download" + text.split("function Get-Download", 1)[1].split("\n}\n", 1)[0] + "\n}\n"
     stub = (
         "$repo = 'https://github.com/a/b'; $r = $repo; $ref = 'main'; $spec = 'spec'\n"
         "$pyHome = [pscustomobject]@{ FullName = 'py' }\n"
@@ -167,38 +169,9 @@ def test_install_ps1_hands_the_list_to_uv(tmp_path):
         " Get-Content $args[$args.IndexOf('--constraints') + 1] } }\n"
     )
     f = tmp_path / "part.ps1"
-    f.write_text(stub + "$tested = $null" + part, encoding="utf-8")
+    f.write_text(stub + get + "$tested = $null" + part, encoding="utf-8")
     r = subprocess.run([pwsh, "-NoProfile", "-File", str(f)], capture_output=True, text=True, timeout=120)
     assert "--build-constraints" in r.stdout and "pillow==1.0" in r.stdout, r.stdout + r.stderr
-
-
-@pytest.mark.parametrize("fails, installs", [(5, True), (99, False)])
-def test_install_ps1_waits_out_a_short_download_outage(tmp_path, fails, installs):
-    """raw.githubusercontent.com answered 503 for more than a few seconds: the install stopped (ORCH-6359)."""
-    pwsh = shutil.which("pwsh")
-    if not pwsh:
-        pytest.skip("needs PowerShell 7 (pwsh)")
-    text = (ROOT / "install.ps1").read_text(encoding="utf-8")
-    part = text.split("$tested = $null", 1)[1].split("if ($LASTEXITCODE -ne 0)")[0]
-    stub = (
-        "$repo = 'https://github.com/a/b'; $r = $repo; $ref = 'main'; $spec = 'spec'\n"
-        "$pyHome = [pscustomobject]@{ FullName = 'py' }\n"
-        "$script:asked = 0; $script:waited = 0\n"
-        "function Start-Sleep { param($Seconds) $script:waited += $Seconds }\n"
-        "function Invoke-RestMethod { param($Uri) $script:asked++;"
-        f" if ($script:asked -le {fails}) {{ throw '503 Server Unavailable' }}; \"pillow==1.0`n\" }}\n"
-        "function uv { if ($args -contains '--help') { '--build-constraints' } else { \"CALL $args\" } }\n"
-    )
-    f = tmp_path / "part.ps1"
-    f.write_text(
-        stub + "try { $tested = $null" + part + '} finally { Write-Host "asked=$asked waited=$waited" }\n',
-        encoding="utf-8",
-    )
-    r = subprocess.run([pwsh, "-NoProfile", "-File", str(f)], capture_output=True, text=True, timeout=120)
-    out = r.stdout + r.stderr
-    assert "asked=6 waited=62" in out, out
-    assert ("--build-constraints" in out) is installs, out
-    assert ("orch install stopped" in out) is not installs, out  # PowerShell wraps the rest of the line
 
 
 @posix

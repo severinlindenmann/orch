@@ -525,7 +525,7 @@ function showMenu() {
   const show = showLines();
   if (!show) return null;
   const label = show.hidden ? show.hidden + ' hidden' : 'All tickets';
-  return h('details', {className:'menu show-menu wide-only', 'data-key':'show-menu'},
+  return h('details', {className:'menu menu-layer show-menu wide-only', 'data-end':'', 'data-key':'show-menu'},
     h('summary', {className:'btn outline', 'aria-label':'What the list shows: ' + label, 'data-hiding':show.hidden ? 'true' : null, 'data-key':'show-menu-btn'}, iconEl('filter'), h('span', {'data-key':'show-menu-label'}, label), h('span', {className:'chev', 'aria-hidden':'true'})),
     h('div', {className:'menu-pop show-pop', role:'group', 'aria-label':'What the list shows'}, show.lines));
 }

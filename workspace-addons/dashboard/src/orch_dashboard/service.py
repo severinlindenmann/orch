@@ -5,6 +5,7 @@ port proves it knows the nonce (HMAC of a fresh challenge; the nonce itself is n
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -12,6 +13,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -527,19 +529,34 @@ def end_others(root: Path, keep: int | None = None) -> list[int]:
 
     root = root.resolve()
     ended: list[tuple[int, str]] = []
+
+    def same(pid: int, born: str) -> bool:
+        return runfiles.proc_start(pid) == born and _dashboard_of(root, pid)
+
     for pid in workspace_dashboards(root) or []:
         if pid in (keep, os.getpid()):
             continue
         born = runfiles.proc_start(pid)
-        if born and stop_tree(
-            pid,
-            verified=lambda pid=pid, born=born: runfiles.proc_start(pid) == born and _dashboard_of(root, pid),
-        ):
+        if born and stop_tree(pid, verified=lambda pid=pid, born=born: same(pid, born)):
             ended.append((pid, born))
     end = time.monotonic() + EXIT_WAIT  # one deadline for all of them: a pile of 45 never waits minutes
-    for pid, born in ended:
-        _gone(pid, born, max(0.0, end - time.monotonic()))
+    left = [(pid, born) for pid, born in ended if not _gone(pid, born, max(0.0, end - time.monotonic()))]
+    for pid, born in left:
+        # A server has no handler for the stop signal: one that is still there has it blocked for good (a copy that
+        # got stuck, see one_way_to_start) and would keep the port for ever (ORCH-6496)
+        if os.name != "nt" and same(pid, born):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+            _gone(pid, born)
     return [pid for pid, _ in ended]
+
+
+def one_way_to_start() -> None:
+    """The server starts every program the same way (ORCH-6496). On Linux Python picks posix_spawn for some and
+    vfork for others. posix_spawn holds a lock of the C library until the new program runs, and a vfork copy of
+    this process waits for that lock with every signal blocked. A server that was stopped at that moment left the
+    copy waiting for ever, with the server's command line and its port. Python's own switch turns posix_spawn off."""
+    subprocess._USE_POSIX_SPAWN = False
 
 
 SUPERSEDED_EVERY = 30.0  # s between two looks

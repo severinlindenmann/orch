@@ -193,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         if cur:  # a person typed `orch dashboard` while the background one runs: its link, no traceback
             print(f"The dashboard already runs for {root.name}: {service.url(cur['port'])}")
             return 0
+    service.one_way_to_start()
     listen, why = _listen(root)
     try:
         try:

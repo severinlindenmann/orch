@@ -132,20 +132,25 @@ fn step_dir(st: &State, name: &str, vroot: &FsPath) -> PathBuf {
     st.cfg.app_root(name).join(format!(".step-{v}"))
 }
 
-/// Deletes a folder; in container mode the app's uid gets its rights back first.
-pub(crate) async fn rm_tree(p: &FsPath) {
+/// Deletes a folder with the server's own rights. False: something is left that only the app's uid may delete.
+fn rm_own(p: &FsPath) -> bool {
     // a link planted by app code is only unlinked, never followed; folders outside our roots are skipped
     if std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink()) {
         let _ = std::fs::remove_file(p);
-        return;
+        return true;
     }
     if !p.exists() || !crate::runner::guard_dir(p) {
-        return;
+        return true;
     }
-    if container_mode() {
+    std::fs::remove_dir_all(p).is_ok()
+}
+
+/// Deletes a folder; in container mode, when the server may not delete all of it, the app's uid frees it first.
+pub(crate) async fn rm_tree(p: &FsPath) {
+    if !rm_own(p) && container_mode() {
         crate::runner::make_deletable(p).await;
+        let _ = std::fs::remove_dir_all(p);
     }
-    let _ = std::fs::remove_dir_all(p);
 }
 
 /// Version folders (`v<8>`, `.step-v<8>`) under the apps folder that no app row names (ORCH-5032). An app's data
@@ -1323,7 +1328,11 @@ pub async fn remove(st: &State, name: &str) -> ApiResult<()> {
     if container_mode() {
         crate::runner::remove_images(name, None).await;
     }
-    rm_tree(&aside).await;
+    // the app is gone: the caller never waits for the helper container, which may have to fetch its image first
+    // (#5703). A restart in between: finish_deletes removes the folder.
+    if !rm_own(&aside) {
+        tokio::spawn(async move { rm_tree(&aside).await });
+    }
     let _ = std::fs::remove_file(st.cfg.log_path(name));
     let _ = crate::appenv::remove(&st.cfg, name);
     if queued > 0 {

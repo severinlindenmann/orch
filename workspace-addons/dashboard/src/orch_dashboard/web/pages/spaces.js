@@ -885,7 +885,11 @@ document.addEventListener('click', e => {
   if (a === 'run-model') { spRunGet(sid).model = c.dataset.model || ''; spRunSave(sid); render(); return; }
   if (a === 'run-clear') { spRunGet(sid).items = []; spRunSave(sid); render(); return; }
   if (a === 'run-start') { spRunStart(sid); return; }
-  if (a === 'unrun') { spDo('space.unrun', {space:sid, item}, 'Taken out of Run now. It is not started.'); return; }
+  if (a === 'unrun') {
+    // one that waits for a time or a pull request too keeps that wait and starts then (ORCH-6495)
+    spDo('space.unrun', {space:sid, item}).then(r => { if (r) window.orch.toast('Taken out of Run now.' + (ticketOf(item)?.status === 'waiting' ? '' : ' It is not started.'), 'ok'); });
+    return;
+  }
   if (a === 'delete') { const x = spRowOf(sid, item); spDo('space.remove', {space:sid, item}, 'Deleted “' + (x?.title || 'the to-do') + '”'); if (spUi.panel === sid + ':' + item) spUi.panel = null; return; }
   if (a === 'take-out') { spDo('space.remove', {space:sid, item}, 'Taken out of the space. It stays on Tickets.'); return; }
   if (a === 'unfile') { spDo('space.todo', {space:sid, item, remove:[c.dataset.name]}, 'Removed ' + c.dataset.name); return; }

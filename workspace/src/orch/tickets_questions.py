@@ -1247,6 +1247,27 @@ def answered_on(device: str | None):
         _DEVICE.reset(token)
 
 
+def answer_words(q: dict) -> str:
+    """A question's answer as a helper reads it (ORCH-6503): with a pick or a yes the person's typed
+    words are stored apart (decision.words) and can overrule it, so they are said with it, on one line.
+    Words that already are the answer (a change, their own words) are not said twice; a key of a known make
+    typed in them is not repeated."""
+    answer, d = q.get("answer"), q.get("decision")
+    d = d if isinstance(d, dict) else {}
+    words = d.get("words")
+    text = words.get("text") if isinstance(words, dict) else None
+    said = " ".join(text.split()) if isinstance(text, str) else ""
+    # whole matches only: "no" is inside "Deploy now" and must still be said
+    shown = {" ".join(str(x).split()).rstrip(".") for x in (answer, *(d.get("changes") or []))}
+    if not said or said.rstrip(".") in shown:
+        return str(answer)
+    from orch import secretscan
+
+    for _, rx in secretscan.PATTERNS:
+        said = rx.sub(lambda m: "[key]" if secretscan._random_piece(m[0]) else m[0], said)  # noqa: SLF001
+    return f"{answer} (in their words: {said})"
+
+
 def answered_device(q: dict) -> str | None:
     """The phone's name to show beside who answered, None when there is none."""
     d = q.get("device")
