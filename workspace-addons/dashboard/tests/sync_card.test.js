@@ -118,14 +118,14 @@ test('ORCH-5699: Backup turned on with no place picked never says that Backup is
   vm.runInContext("addons = () => [{name:'sync', active:true, dashboard:{label:'Backup'}}];", c);
   const row = () => text(byKey(c.addonDetailPage(sync), 'addon-detail-switch'));
   ui.card = {...BASE, mode:'off', shown:'off'};
-  assert.match(row(), /^Backup add-on Choose below where to keep a copy\./);
+  assert.match(row(), /^Backup No copy is kept\. Choose below where to keep one\. Added, no backup yet/);
   assert.doesNotMatch(text(c.addonDetailPage(sync)), /Backup is on|Keeps a copy/);
   assert.equal(text(byKey(c.addonDetailPage(sync), 'sync-line')), 'Backup is off: no copy is kept.');
   ui.card = null;   // not read yet: no claim either way
   assert.doesNotMatch(row(), /Backup is on|Backup is off|copy/);
   ui.card = {...BASE};
   assert.match(row(), /^Backup is on Keeps a copy\./);
-  ui.card = {...BASE, mode:'off', shown:'off', copy:{on:true}};   // the encrypted copy runs on its own
+  ui.card = {...BASE, mode:'off', shown:'off', copy:{on:true, last_ok:'2026-11-11T10:15:00Z'}};   // the encrypted copy runs on its own
   assert.match(row(), /^Backup is on Keeps a copy\./);
   assert.match(text(byKey(c.addonDetailPage({...sync, active:false}), 'addon-detail-switch')), /^Backup is off/);
 });
@@ -812,4 +812,20 @@ test('the Backup page and its settings never say sync, whatever state the add-on
   const {page, c} = syncPage({...BASE, ...INFO, history:[{at:'2026-11-11T09:15:00Z', ok:false, text:'did not finish'}]});
   assert.match(text(byKey(page, 'sync-history')), /^Last backup .*Did not finish/);
   assert.equal(c.backupWords('Not synced: my sync.txt, sync-notes.md. Sync tries again'), 'Not backed up: my sync.txt, sync-notes.md. Backup tries again');
+});
+
+test('Backup says On only when a copy was made; before that: Added, no backup yet, and the way to choose a place', () => {
+  const {c, ui} = context({settings:{...ON}});
+  vm.runInContext("addons = () => [{name:'sync', active:true, dashboard:{label:'Backup'}}];", c);
+  const a = {name:'sync', active:true, label:'Backup'}, say = card => { ui.card = card; const line = c.backupNoneLine(a); const [word, chip] = [c.addonOnWord(a), c.backupNoneChip(a)]; assert.ok(!(word && chip), 'never both'); return [text(word || chip), line ? text(line) : null]; };
+  assert.deepEqual(say({...BASE, mode:'off', shown:'off', last_ok:null}), ['Added, no backup yet', 'No copy is kept. Choose where to keep one']);
+  assert.equal(byKey(c.backupNoneLine(a), 'backup-choose').attrs.href, '#settings/addons/sync');
+  assert.match(c.backupNoneChip(a).attrs.className, /warning/);
+  assert.deepEqual(say({...BASE, shown:'never', last_ok:null}), ['Added, no backup yet', 'The first copy is not made yet. Look at Backup']);
+  assert.deepEqual(say({...BASE, mode:'off', shown:'off', copy:{on:true, shown:'problem', last_ok:null}})[0], 'Added, no backup yet');
+  assert.deepEqual(say({...BASE}), ['On', null]);
+  ui.card = null;   // not read yet: neither On nor the chip
+  assert.deepEqual([c.addonOnWord(a), c.backupNoneChip(a)], [null, null]);
+  assert.equal(text(c.addonOnWord({...a, active:false})), 'Off');
+  assert.equal(text(c.addonOnWord({name:'relay', active:true})), 'On');
 });

@@ -60,6 +60,8 @@ if (typeof module === 'object' && module.exports) {
   // One live line for an add-on that is on, from what the page already knows.
   function addonsLine(a) {
     if (a.page?.live_session === true) return addonsLiveLine(window.DashSearch?.working?.() || 0);
+    // ORCH-6583: Backup without a copy says so here too (settings.js; the status is read once this page is open)
+    if (typeof backupNoneLine === 'function' && backupNoneLine({name:a.name, active:true})) return 'Added, no backup yet';
     const status = typeof addonViews === 'object' ? addonViews[a.name]?.view?.header?.status?.label : null;
     if (typeof status === 'string' && status.trim()) return clean(status);
     const svc = array(state?.services).find(x => x && x.addon === a.name);

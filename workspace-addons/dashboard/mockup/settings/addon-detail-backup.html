@@ -44,8 +44,8 @@ function show(st){const u=new URL(location);u.searchParams.set('copy',st);histor
  const body=['choose','picked','other','change','renew'].includes(st)?choose(st==='other',st==='renew'?'new':st==='change'):['on','code','known'].includes(st)?on():st==='unwritten'?on({unwritten:true}):st==='busy'?on({busy:true}):st==='failed'?on({failed:true}):st==='damaged'?on({failed:true,damaged:true}):head()+row('copy-what','Keep a copy outside this computer',WHAT,btn('Choose a folder','choose'));
  document.getElementById('sync-line').hidden=!['off'].includes(st);
  // ORCH-5699: turned on, but no copy is kept until a place is picked: the first row claims neither
- const kept=!['off','choose','picked','other'].includes(st);document.getElementById('backup-says').textContent=kept?'Backup is on':'Backup add-on';
- document.getElementById('backup-line').textContent=kept?'Keeps a copy of tickets and files on this computer, another computer or your own storage. Never secrets.':'Choose below where to keep a copy.';
+ const kept=!['off','choose','picked','other'].includes(st);document.getElementById('backup-says').textContent=kept?'Backup is on':'Backup';
+ document.getElementById('backup-line').textContent=kept?'Keeps a copy of tickets and files on this computer, another computer or your own storage. Never secrets.':'No copy is kept. Choose below where to keep one.';
  host.innerHTML='<div class="card sync-card" id="copy-card" aria-busy="false">'+body+'</div>'+(st==='code'||st==='known'?codeBox(st==='known'):'');
  const d=document.getElementById('copy-dialog');if(d){d.addEventListener('close',()=>{if(q.get('copy')==='code')show('unwritten');if(q.get('copy')==='known')show('on')});(window.orch?.open||(x=>x.showModal()))(d)}}
 host.addEventListener('click',e=>{const b=e.target.closest('[data-copy-go]');if(b)show(b.dataset.copyGo)});

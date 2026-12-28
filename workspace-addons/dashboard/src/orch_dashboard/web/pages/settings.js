@@ -580,6 +580,25 @@ const SYNC_STATUS = {synced:['ok', 'Last backup'], never:['', 'No backup yet'], 
 // card = the add-on's last status answer; draft = the person's unsaved choice (the review line shows while it differs)
 const syncUi = {card:null, loading:false, failed:false, draft:null, check:null, note:'', busy:false, nowBusy:false, details:false, wasOff:false, timer:null};
 const syncSaved = card => ({where:card?.mode === 'remote' ? 'remote' : card?.mode === 'local' ? 'local' : 'off', addr:card?.mode === 'remote' ? card.remote || '' : '', every:String(card?.interval && card.mode === 'remote' ? card.interval : 15)});
+// ORCH-6583: a place is chosen and a copy was made there. Added alone is not a backup, so "On" waits for this.
+const backupMade = card => !!card && ((card.mode !== 'off' && !!card.last_ok) || (!!card.copy?.on && !!card.copy.last_ok));
+const backupPlaced = card => !!card && (card.mode !== 'off' || !!card.copy?.on);
+// The word beside an add-on's switch: none for Backup without a copy, its amber chip says it (nothing while it is not read).
+function addonOnWord(a) {
+  return a.name === SYNC && a.active && !snapshot && !backupMade(syncUi.card) ? null : h('span', {className:'switch-text', 'aria-hidden':'true'}, a.active ? 'On' : 'Off');
+}
+function backupNoneChip(a) {
+  return a.name === SYNC && a.active && !snapshot && syncUi.card && !backupMade(syncUi.card) ? h('span', {className:'chip warning', 'data-key':'backup-none'}, 'Added, no backup yet') : null;
+}
+// The line under Backup in the add-on lists while there is no copy: what is missing, with the way to it.
+function backupNoneLine(a) {
+  if (a.name !== SYNC || !a.active || snapshot) return null;
+  if (!syncUi.loading && !syncUi.timer) queueMicrotask(syncLoad);
+  if (!syncUi.card || backupMade(syncUi.card)) return null;
+  const placed = backupPlaced(syncUi.card);
+  return h('p', {className:'meta mkt-row-note', 'data-key':'backup-none-line'}, placed ? 'The first copy is not made yet. ' : 'No copy is kept. ',
+    h('a', {href:addonSettingsPlace(SYNC), 'data-key':'backup-choose'}, placed ? 'Look at Backup' : 'Choose where to keep one'));
+}
 const syncNow = () => syncUi.draft || syncSaved(syncUi.card);
 const syncSame = (a, b) => a.where === b.where && (a.where !== 'remote' || (a.addr === b.addr && a.every === b.every));
 const syncHost = addr => { const text = String(addr || '').trim(); const scp = /^[^@\s/]+@([^:\s/]+):/.exec(text); if (scp) return scp[1]; try { return new URL(text).host || text; } catch (_) { return text; } };
@@ -613,7 +632,7 @@ async function syncRead() {
 // The Sync card lives in Settings › General and on the Sync page itself (#addon/sync): both change settings in place.
 // The settings say Sync is installed but off (ORCH-960): the 15 s look stops instead of reading a status that is refused.
 const syncTurnedOff = () => array(state.settings?.addons).find(a => a.name === SYNC)?.active === false;
-const syncPageOpen = () => { const r = route(); return r.kind === 'settings' || (r.kind === 'addon' && r.id === SYNC); };
+const syncPageOpen = () => { const r = route(); return r.kind === 'settings' || r.kind === 'addons' || (r.kind === 'addon' && r.id === SYNC); };
 async function syncLoad() {
   if (syncUi.loading || snapshot) return;
   clearTimeout(syncUi.timer); syncUi.timer = null;
@@ -1217,10 +1236,10 @@ function addonDetailRows(addon, connection = true) {
   const item = (title, line, control, key) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, settingsText('h3', {}, title), line ? settingsText('p', {className:'meta'}, line) : null), control);
   // ORCH-5699: Backup turned on keeps no copy until a place is picked: this line then claims neither (syncInfoLine and
   // the choice below say it). Also while the place is not read yet.
-  const card = syncUi.card, noCopy = addon.name === SYNC && addon.active && !(card && (card.mode !== 'off' || card.copy?.on));
+  const card = syncUi.card, noCopy = addon.name === SYNC && addon.active && !backupPlaced(card), noneYet = addon.name === SYNC && addon.active && !backupMade(card);
   const settingsRows = [
-    item(noCopy ? label + ' add-on' : label + (addon.active ? ' is on' : ' is off'), noCopy ? (card ? 'Choose below where to keep a copy.' : '') : addon.description || '',
-      fragment(switchBusy(addon), h('span', {className:'switch-text', 'aria-hidden':'true'}, addon.active ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':!!addon.active, 'aria-label':label + ' on or off', 'data-key':'settings-switch-' + addon.name, 'data-action':'settings-addon', 'data-name':addon.name, disabled:snapshot || settingsBusy.has('addon-' + addon.name)}, addon.active ? 'On' : 'Off')), 'addon-detail-switch'),
+    item(noneYet ? label : label + (addon.active ? ' is on' : ' is off'), noCopy ? (card ? 'No copy is kept. Choose below where to keep one.' : '') : noneYet ? 'The first copy is not made yet.' : addon.description || '',
+      fragment(switchBusy(addon), backupNoneChip(addon), addonOnWord(addon), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':!!addon.active, 'aria-label':label + ' on or off', 'data-key':'settings-switch-' + addon.name, 'data-action':'settings-addon', 'data-name':addon.name, disabled:snapshot || settingsBusy.has('addon-' + addon.name)}, addon.active ? 'On' : 'Off')), 'addon-detail-switch'),
     addon.page?.live_session === true && addon.active && typeof state.settings?.typing_on === 'boolean' ? item('Let me type into the helper\u2019s screen', 'When on, you can click the helper\u2019s live screen and type into it.',
       fragment(h('span', {className:'switch-text', 'aria-hidden':'true'}, state.settings.typing_on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':state.settings.typing_on, 'aria-label':'Let me type into the helper\u2019s screen', 'data-action':'session-typing', 'data-key':'addon-detail-typing', disabled:snapshot || settingsBusy.has('session-typing')}, state.settings.typing_on ? 'On' : 'Off')), 'addon-detail-typing-row') : null,
     connection && addon.active && d ? item('Connection', connected && d.address ? 'Connection address: ' + d.address : '', connected ? h('span', {className:'on-dot', 'data-key':'addon-detail-status'}, 'Connected') : h('span', {className:'off-dot', 'data-key':'addon-detail-status'}, 'Not connected yet'), 'addon-detail-connection') : null,
