@@ -585,7 +585,7 @@ class Computer:
             shutil.rmtree(self.folder / d, ignore_errors=True)
         with contextlib.suppress(OSError):
             (Path.home() / ALONE).unlink(missing_ok=True)
-        self.note("Network reach was removed from this computer. Only this log stays.")
+        self.note("Network reach was removed here. Only this log stays.")
 
 
 def _hide(data: bytes, values: list[bytes], given: list[bytes]) -> bytes:

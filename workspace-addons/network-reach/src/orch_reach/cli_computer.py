@@ -34,7 +34,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("off", help="stop at once, also a running command")
     a = sub.add_parser("log", help="every command, also the refused ones")
     a.add_argument("--lines", type=int, default=20)
-    sub.add_parser("leave", help="remove network reach from this computer; the log stays")
+    sub.add_parser("leave", help="remove network reach; the log stays")
     return p
 
 
