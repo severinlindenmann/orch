@@ -2,7 +2,8 @@
 
 A page asks for about a dozen files at once. Before Python 3.15 http.server lets only 5 connections wait; on a
 busy computer the system reset the rest and the page opened without its script or styles. The repair is one
-class, orch.httpaccept.PageServer. This check keeps an add-on from starting Python's bare server again."""
+class, orch.httpaccept.PageServer. Browse's network filter is no page server and has its own long line
+(ORCH-6553). This check keeps an add-on from starting Python's bare server again."""
 
 import ast
 import socket
@@ -15,10 +16,6 @@ from orch.httpaccept import PageServer
 REPO = Path(__file__).resolve().parents[2]
 BARE = {"HTTPServer", "ThreadingHTTPServer", "TCPServer", "ThreadingTCPServer"}
 ENOUGH = 64  # Files, the smallest of them
-# class -> why it may keep Python's short line; a new entry needs a reason too
-ALLOW = {
-    "workspace-addons/browse/src/orch_browse/proxy.py:_Server": "no page server: the network filter",
-}
 
 
 def _name(node: ast.AST) -> str:
@@ -37,7 +34,7 @@ def _findings(rel: str, tree: ast.AST):
         if isinstance(node, ast.Call) and _name(node.func) in BARE:
             yield f"{rel}:{node.lineno}: {_name(node.func)} lets 5 connections wait; use PageServer"
         elif isinstance(node, ast.ClassDef) and BARE & {_name(b) for b in node.bases}:
-            if _waiting(node) < ENOUGH and f"{rel}:{node.name}" not in ALLOW:
+            if _waiting(node) < ENOUGH:
                 yield f"{rel}:{node.lineno}: {node.name} lets too few connections wait; base it on PageServer"
 
 
