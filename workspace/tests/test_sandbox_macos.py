@@ -171,8 +171,9 @@ def test_what_somebody_else_runs_later_stays_closed(world):
 
 
 @mac
-def test_a_second_project_in_the_workspace_is_closed_the_same_way(world):
-    sub = world.ws / "projects" / "one"
+@pytest.mark.parametrize("where", ["projects/one", ".dots", ".hidden/a/b/two"])
+def test_a_second_project_in_the_workspace_is_closed_the_same_way(world, where):
+    sub = world.ws / where
     sub.mkdir(parents=True)
     git(sub, "init", "-q")
     for name, ok in (("hooks/pre-commit", False), ("config", False), ("info/exclude", True)):
