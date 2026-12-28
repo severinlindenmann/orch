@@ -50,7 +50,12 @@ def background(args, root):
         if args.once:
             print(json.dumps({"woken": watch.once(root)}))
             return 0
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        try:
+            from orch.procs import end_on_stop_signal
+        except ImportError:  # no orch in this Python (the add-on's own test env): the plain handler
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        else:
+            end_on_stop_signal()
         print(f"orch factory watcher for {root.name} started", flush=True)
         page = None
         try:

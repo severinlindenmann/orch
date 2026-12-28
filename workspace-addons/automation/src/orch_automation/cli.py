@@ -6,7 +6,6 @@ import argparse
 import contextlib
 import json
 import os
-import signal
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -458,16 +457,16 @@ def _run(args, root: Path) -> int:
         print(json.dumps(data) if args.json else text)
 
     if args.cmd == "run":
+        from orch.procs import end_on_stop_signal
 
-        def _stopped(*_):  # ORCH-2740: every end of the loop leaves one line in automation.log
+        def _stopped() -> None:  # ORCH-2740: every end of the loop leaves one line in automation.log
             orchcli.end_waits()  # ORCH-3599: no relay long poll is left behind without its loop
             with contextlib.suppress(OSError, ValueError):
                 print(
                     f"orch automation stopped {datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}: stop signal", flush=True
                 )
-            sys.exit(0)
 
-        signal.signal(signal.SIGTERM, _stopped)
+        end_on_stop_signal(_stopped)
         # ORCH-2556: one automation process per workspace. The loop holds this lock as long as it lives (the
         # system frees it when the process ends, however it ends); a second one stops here, before it
         # records itself or starts anything. A single pass (--once) is no second loop and takes no lock.
