@@ -337,7 +337,10 @@ def test_a_hooks_folder_beside_the_project_stays_closed(ws, inside):  # noqa: F8
     assert rc == 0, out
     (ws / "group").mkdir()
     git(ws / "group", "init", "-q", "deep")
-    git(ws / "app", "config", "core.hooksPath", "../group/hooks")  # closing it would close all of deep
+    git(ws / "app", "config", "core.hooksPath", "../group/hooks")  # closed, and deep stays open
+    out, rc = inside(ws, tid, f"echo x > '{ws}/group/deep/new' && ! echo x > '{ws}/group/hooks/pre-commit'")
+    assert rc == 0, out
+    git(ws / "app", "config", "core.hooksPath", "../group")  # closing it would close all of deep
     with pytest.raises(OSError, match="a folder the helper must be able to change"):
         inside(ws, tid, "true")
 
@@ -351,6 +354,153 @@ def test_a_closed_place_stays_closed_when_its_folder_is_opened_later(ws, inside,
     git(ws / who, "config", "core.hooksPath", f"{named}/.github/githooks")
     out, rc = inside(ws, ws.tids[0], f"echo x > '{d}/pre-commit'")
     assert rc != 0 and not (d / "pre-commit").exists(), out
+
+
+def _further_copy(ws, how):  # noqa: F811
+    """(the folder a person's git works in, the hook the helper is after) for each way .git is a file."""
+    app, kit = ws / "app", ws / "kit"
+    allow = ("-c", "protocol.file.allow=always")
+    if how == "submodule":
+        git(app, *allow, "submodule", "add", "-q", str(kit), "libs/a/b/c/d/kit")
+        d = app / "libs/a/b/c/d/kit"
+    elif how == "submodule of the workspace":
+        git(ws, "init", "-q")
+        git(ws, *allow, "submodule", "add", "-q", str(kit), "sub")
+        d = ws / "sub"
+    elif how == "working copy":
+        d = ws / "trees" / "two"
+        git(app, "worktree", "add", "-q", "-b", "two", str(d))
+    else:
+        d = ws / "own"
+        (ws / "gits").mkdir()
+        git(ws, "init", "-q", "--separate-git-dir", str(ws / "gits" / "own.git"), str(d))
+        return d, ws / "gits" / "own.git" / "hooks" / "pre-commit"
+    git(d, "config", "core.hooksPath", ".husky")
+    return d, d / ".husky" / "pre-commit"
+
+
+@limited
+@pytest.mark.parametrize(
+    "how", ["submodule", "submodule of the workspace", "working copy", "git folder elsewhere"]
+)
+def test_the_hooks_of_a_folder_whose_git_is_a_file_stay_closed(ws, inside, how):  # noqa: F811
+    d, hook = _further_copy(ws, how)
+    top = hook.parents[1]
+    for script in (
+        f"mkdir -p '{hook.parent}'; echo x > '{hook}'",
+        f"mv '{top}' '{top}2' && mkdir -p '{hook.parent}' && echo x > '{hook}'",
+        f"mv '{top.parent}' '{top.parent}2' && mkdir -p '{hook.parent}' && echo x > '{hook}'",
+        f"echo 'gitdir: /elsewhere' > '{d}/.git'",
+    ):
+        out, rc = inside(ws, ws.tids[0], script)
+        assert rc != 0 and not hook.exists() and (d / ".git").is_file(), (script, out)
+    out, rc = inside(ws, ws.tids[0], f"echo x > '{d}/work' && git -C '{d}' status")
+    assert rc == 0, out
+    git(d, "status")  # and it still works outside
+
+
+def _try(inside, ws, script):  # noqa: F811
+    """As inside(); a start that is refused (Linux cannot keep a link closed) writes nothing either."""
+    try:
+        return inside(ws, ws.tids[0], script)
+    except OSError as e:
+        return str(e), 1
+
+
+def _closed_to(ws, inside, *hooks):  # noqa: F811
+    for hook in hooks:
+        out, rc = inside(ws, ws.tids[0], f"mkdir -p '{hook.parent}'; echo x > '{hook}'")
+        assert rc != 0 and not hook.exists(), (hook, out)
+
+
+@limited
+@pytest.mark.parametrize("how", ["submodule", "working copy", "git folder elsewhere", "project"])
+@pytest.mark.parametrize("harm", ["mv HEAD H", "echo x > HEAD", "mv refs r"])
+def test_a_git_folder_a_helper_damaged_stays_closed(ws, inside, how, harm):  # noqa: F811
+    if how == "project":
+        git(ws / "app", "config", "core.hooksPath", ".husky")
+        g, hook = ws / "app" / ".git", ws / "app" / ".husky" / "pre-commit"
+    else:
+        d, hook = _further_copy(ws, how)
+        g = Path(git(d, "rev-parse", "--absolute-git-dir"))
+    subprocess.run(["/bin/sh", "-c", harm], cwd=g, check=False)  # an earlier turn; some of it was refused
+    _closed_to(ws, inside, hook)
+
+
+@limited
+def test_a_bare_project_and_its_working_copies_stay_closed(ws, inside, tmp_path_factory):  # noqa: F811
+    bare, out_there = ws / "repo.git", tmp_path_factory.mktemp("out") / "two"
+    git(ws, "clone", "-q", "--bare", str(ws / "app"), str(bare))
+    git(bare, "worktree", "add", "-q", "-b", "a", str(ws / "a2"))
+    git(bare, "worktree", "add", "-q", "-b", "b", str(out_there))
+    git(bare, "config", "core.hooksPath", ".husky")
+    _closed_to(ws, inside, bare / "hooks" / "pre-commit", bare / ".husky" / "x", ws / "a2" / ".husky" / "x")
+    note = bare / "worktrees" / "two" / "commondir"
+    for script in (f"echo x >> '{bare}/config'", f"echo /x > '{note}'", f"mv '{bare}' '{bare}2'"):
+        out, rc = inside(ws, ws.tids[0], script)
+        assert rc != 0, (script, out)
+    git(out_there, "status")
+
+
+@limited
+def test_a_forged_git_file_opens_nothing(ws, inside):  # noqa: F811
+    cache = ws / "app" / ".claude" / "cache"
+    store = ws / ".orch" / "addons" / "x" / "git"
+    for d, at in ((cache / "x", "one"), (store / "y.git", "two")):
+        git(ws, "init", "-q", "--bare", str(d))
+        (ws / "app" / f"fake-{at}").mkdir()
+        (ws / "app" / f"fake-{at}" / "commondir").write_text(str(d), encoding="utf-8")
+        (ws / "app" / at).mkdir()
+        (ws / "app" / at / ".git").write_text(f"gitdir: ../fake-{at}\n", encoding="utf-8")
+    for d in (cache, cache / "x", store, store / "y.git"):
+        try:
+            _, rc = inside(ws, ws.tids[0], f"echo x > '{d}/new'")
+        except OSError:
+            rc = 1  # no helper started
+        assert rc != 0 and not (d / "new").exists(), d
+    out, rc = inside(ws, ws.tids[0], f"cat '{store}/y.git/config'")
+    assert rc != 0, out
+
+
+@limited
+def test_a_hooks_folder_above_a_submodule_and_one_of_another_branch_are_closed(ws, inside):  # noqa: F811
+    d, _ = _further_copy(ws, "submodule")
+    git(d, "config", "core.hooksPath", "../hooks")
+    (ws / "app" / "rel.inc").write_text("[core]\n hooksPath = .relhooks\n", encoding="utf-8")
+    git(ws / "app", "config", "includeIf.onbranch:rel.path", "../rel.inc")
+    _closed_to(ws, inside, d.parent / "hooks" / "x", ws / "app" / ".relhooks" / "x")
+    out, rc = inside(ws, ws.tids[0], f"echo x > '{d.parent}/work'")
+    assert rc == 0, out
+
+
+@limited
+def test_a_further_copy_whose_project_is_gone_stops_no_start(ws, inside):  # noqa: F811
+    (ws / "stale").mkdir()
+    (ws / "stale" / ".git").write_text("gitdir: /gone/.git/worktrees/stale\n", encoding="utf-8")
+    out, rc = inside(ws, ws.tids[0], f"echo x > '{ws}/stale/work'")
+    assert rc == 0, out
+
+
+@limited
+def test_no_link_on_the_way_to_the_hooks_can_be_turned(ws, inside):  # noqa: F811
+    for n in ("a", "b", "c/real"):
+        (ws / n).mkdir(parents=True)
+    (ws / "a" / "one").symlink_to("../b/two")
+    (ws / "b" / "two").symlink_to("../c/real")
+    git(ws / "app", "config", "core.hooksPath", "../a/one")
+    for script in (
+        f"ln -sfn '{ws}/app' '{ws}/b/two'",
+        f"ln -sfn '{ws}/app' '{ws}/a/one'",
+        f"echo x > '{ws}/c/real/pre-commit'",
+        f"mv '{ws}/b' '{ws}/b2'",
+    ):
+        out, rc = _try(inside, ws, script)
+        assert rc != 0, (script, out)
+    (ws / "cur").symlink_to("c/real")
+    git(ws / "app", "config", "core.hooksPath", "../cur/../hooks")
+    out, rc = _try(inside, ws, f"ln -sfn '{ws}/app' '{ws}/cur'")
+    assert rc != 0 and os.readlink(ws / "cur") == "c/real", out
+    assert os.readlink(ws / "b" / "two") == "../c/real" and not list((ws / "c" / "real").iterdir())
 
 
 @limited
@@ -643,13 +793,25 @@ def test_a_saved_key_a_limited_helper_wrote_is_said_once_when_it_ends(proj, new_
     assert (said(clean), said(tid)) == (0, 1)
 
 
-def test_projects_in_hidden_folders_and_further_down_are_found(tmp_path):
+def test_every_place_where_git_works_is_found(tmp_path):
     for d in ("shop", "clients/acme", ".dots", "shop/vendor/lib", "node_modules/x", ".claude/p", "a/b/c/d/e"):
         (tmp_path / d / ".git").mkdir(parents=True)
     (tmp_path / "link").symlink_to(tmp_path / "clients")
-    found, shut = sandboxrun.deeper(tmp_path, [".claude"])
-    assert [p.relative_to(tmp_path).as_posix() for p in found] == [".dots", "clients/acme", "shop/vendor/lib"]
-    assert shut == []
+    (tmp_path / "venv" / "two").mkdir(parents=True)
+    (tmp_path / "venv" / "two" / ".git").write_text("gitdir: x", encoding="utf-8")
+    (tmp_path / "bare.git").mkdir()  # damaged: only the closed file is left
+    (tmp_path / "bare.git" / "config").write_text("[core]\n repositoryFormatVersion = 0\n", encoding="utf-8")
+    got = {
+        k: [p.relative_to(tmp_path).as_posix() for p in v] for k, v in sandboxrun.git_places(tmp_path).items()
+    }
+    assert sorted(got["found"]) == [
+        ".claude/p", ".dots", "a/b/c/d/e", "clients/acme", "node_modules/x", "shop/vendor/lib",
+    ]  # fmt: skip
+    assert got["linked"] == ["venv/two"] and got["homes"] == ["bare.git"] and got["shut"] == []
+    (tmp_path / "clients" / "b").mkdir()
+    (tmp_path / "clients" / "b" / ".git").symlink_to("../acme/.git")
+    with pytest.raises(OSError, match="is a link"):
+        sandboxrun.git_places(tmp_path)
 
 
 def test_a_search_that_does_not_finish_starts_no_helper(tmp_path, monkeypatch):
@@ -659,7 +821,7 @@ def test_a_search_that_does_not_finish_starts_no_helper(tmp_path, monkeypatch):
     (tmp_path / "zz" / "1" / "2" / "3" / "4" / "5" / ".orch").mkdir(parents=True)
     assert sandboxrun.stores(tmp_path) == ([tmp_path / "zz/1/2/3/4/5/.orch"], [])
     monkeypatch.setattr(sandboxrun, "SEEN_MAX", 20)
-    for look in (lambda: sandboxrun.stores(tmp_path), lambda: sandboxrun.deeper(tmp_path, [])):
+    for look in (lambda: sandboxrun.stores(tmp_path), lambda: sandboxrun.git_places(tmp_path)):
         with pytest.raises(OSError, match="No helper started: .* more than 20 folders"):
             look()
 

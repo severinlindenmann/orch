@@ -32,6 +32,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -249,7 +250,7 @@ class _View:
         self.home = Path(os.path.realpath(home))
         self.at: dict[str, tuple[str, str]] = {}  # place -> (kind, source)
         self.links: dict[str, str] = {}
-        self.shut: set[Path] = set()  # stays read only with all below it, whatever opens it later
+        self.shut: set[str] = set()  # stays read only with all below it, whatever opens it later
 
     def real(self, p: Path | str) -> Path:
         """Where p really is; the links on the way are made inside too."""
@@ -300,10 +301,24 @@ class _View:
             )
         self._put("--ro-bind", p, None)
 
+    def _closed(self, p: Path) -> bool:
+        return any(str(d) in self.shut for d in (p, *p.parents))
+
+    def is_open(self, p: Path) -> bool:
+        """The helper can write there by now, and what it sees is what really lies there."""
+        near = next((self.at[str(d)] + (str(d),) for d in (p, *p.parents) if str(d) in self.at), None)
+        return near is not None and near[0] == "--bind" and near[1] == near[2] and not self._closed(p)
+
+    def pin(self, p: Path, top: Path) -> None:
+        """p, and each folder above it in top, a mount of its own: none can be renamed. Opens nothing."""
+        for d in (*reversed(p.parents), p):
+            if d != top and d.is_relative_to(top) and str(d) not in self.at and self.is_open(d):
+                self.write(d)
+
     def args(self) -> list[str]:
         out: list[str] = []
         for p, (kind, source) in sorted(self.at.items(), key=lambda x: (x[0].count("/"), x[0])):
-            if any(Path(p).is_relative_to(s) for s in self.shut):
+            if self._closed(Path(p)):
                 kind = "--ro-bind"
             out += [kind, source, p]
         return out
@@ -342,6 +357,7 @@ def _hold(view: _View, held: _Held, name: str, text: str | None = None) -> None:
     """The name stays as it is: read only when it is there, else taken."""
     p = held.folder / name
     view.lock(p if os.path.lexists(p) else held.take(name, text))
+    view.shut.add(str(p))
 
 
 def _git_folder(view: _View, g: Path, st: dict, base: Path, own: Path | None = None) -> _Held:
@@ -349,6 +365,7 @@ def _git_folder(view: _View, g: Path, st: dict, base: Path, own: Path | None = N
     file that names another folder for them. The git folders of submodules (`modules`) as a whole: a helper
     changes a submodule's files, a person commits them there. git's notes about separate copies: all of them,
     but with `own` (the note of the ticket's own copy, there or not yet) only the ones there are of others."""
+    st["gits"].add(g)
     st["held"].append(held := _Held(base, g))
     _hold(view, held, "hooks")
     _hold(view, held, "commondir", ".\n")
@@ -372,22 +389,53 @@ def _projects(box, view: _View, work: Path, st: dict, base: Path) -> None:
     """A workspace of several projects: what git and an editor run later stays closed in each, the ticket's
     folder for copies of them is open (orch copy make). A project, its copy and git's notes about that are
     mounts of their own: a folder above a closed file could be renamed otherwise."""
+    from orch.sandboxrun import projects
+
     copies = view.write(box.copies) if box.copies else None
     # in hidden folders and further down: closed the same way, orch makes no copies of them
-    tops, found, shut = st["projects"]
-    for p in tops:
+    places = st["places"][work]
+    for p in projects(work):
         _project(view, p, st, base, copies / p.name if copies else None)
-    for p in sorted([*found, *shut]):
-        above = [d for d in reversed(p.parents) if d != work and d.is_relative_to(work)]
-        if any(view.at.get(str(d), ("",))[0] == "--ro-bind" for d in (*above, p)):
+    for p in sorted([*places["found"], *places["shut"]]):
+        if not view.is_open(p):
             continue  # closed as a whole already
-        for d in above:  # a mount of its own: it cannot be renamed
-            if str(d) not in view.at:
-                view.write(d)
-        if p in shut:  # a helper could have closed it to keep it off this list
+        view.pin(p.parent, work)
+        if p in places["shut"]:  # a helper could have closed it to keep it off this list
             view.lock(p)
         else:
             _project(view, p, st, base, None)
+
+
+def _linked(view: _View, top: Path, st: dict, base: Path) -> None:
+    """In `top`, a folder that is open for writing: git folders with a name of their own, submodules and
+    further working copies."""
+    from orch import sandbox_later
+    from orch.sandboxrun import git_home
+
+    places = st["places"][top]
+    git = {p: sandbox_later.git_folders(p) for p in places["linked"]}
+    # the shared folders first: what is a note in one of them is closed with it
+    homes = [*places["homes"], *(g[0] for g in git.values() if g), *(g[-1] for g in git.values() if g)]
+    for g in dict.fromkeys(homes):
+        if g in st["gits"] or ".orch" in g.parts[len(top.parts) :] or not view.is_open(g):
+            continue
+        view.pin(g, top)
+        held = _git_folder(view, g, st, base)
+        if re.search(rb"bare\s*=\s*true", git_home(g)):  # else a folder that names it is looked at below
+            _named_in_settings(view, st, base, g, g, g, held, held)
+    for p in sorted(git):
+        if not view.is_open(p):
+            continue
+        view.pin(p, top)
+        view.lock(p / ".git")
+        view.shut.add(str(p / ".git"))
+        st["held"].append(names := _Held(base, p))
+        if git[p]:
+            held = None
+            if view.is_open(git[p][0]):
+                st["held"].append(held := _Held(base, git[p][0]))
+            _named_in_settings(view, st, base, git[p][0], p, p, names, held, git[p][-1])
+        _hold_all(view, names, st, base)
 
 
 def _project(view: _View, p: Path, st: dict, base: Path, copy: Path | None) -> None:
@@ -417,19 +465,19 @@ def _project(view: _View, p: Path, st: dict, base: Path, copy: Path | None) -> N
 
 
 def _named_in_settings(
-    view: _View, st: dict, tmp_base: Path, g: Path, top: Path, work: Path, held: _Held, git: _Held | None
-) -> None:
+    view: _View, st: dict, tmp_base: Path, g: Path, top: Path, work: Path, held: _Held, git: _Held | None,
+    own: Path | None = None,
+) -> None:  # fmt: skip
     """What git's settings name in an open folder (sandbox_later) stays closed. `git`: the names held in the
     git folder, None when that is only to read."""
     from orch import sandbox_later
 
-    for base, name in sandbox_later.named_in_settings(g, top, work, st["also"], st["never"]):
+    for base, name in sandbox_later.named_in_settings(g, top, work, st["also"], st["never"], own):
         if base == g and git is None:
             continue
         if base not in (work, g):  # in another folder the helper may write
             st["held"].append(other := _Held(tmp_base, base))
         _hold(view, held if base == work else git if base == g else other, name)
-        view.shut.add(base / name)
 
 
 def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
@@ -695,14 +743,23 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
         view.write(box.work)
     st["held"].append(names := _Held(base, work))
     # where this helper may write, and where helpers' copies and tests lie: what git's settings name there
-    from orch.sandboxrun import deeper, projects
+    from orch import sandbox_later
+    from orch.sandboxrun import git_places, projects
 
-    st["projects"] = (projects(work), *deeper(work, _locked())) if work == root else ([], [], [])
-    st["also"] = tuple(
-        dict.fromkeys(
-            (work, *([view.real(box.copies)] if box.copies else []), *st["projects"][0], *st["projects"][1])
-        )
-    )
+    st["gits"] = set()
+    shops = projects(work) if work == root else []
+    group = view.real(box.copies) if box.copies else None
+    there = [d for p in shops if group and (d := group / p.name).is_dir() and not d.is_symlink()]
+    st["places"] = places = {top: git_places(top) for top in (work, *there)}
+    if work != root:  # a copy: what a helper made in it for its tests stays its own
+        places[work]["found"], places[work]["shut"] = [], []
+    links = [p for v in places.values() for p in v["linked"]]
+    homes = [g for p in links for g in sandbox_later.git_folders(p)] + places[work]["homes"]
+    also = [work, *([group] if group else []), *there, *shops, *places[work]["found"], *links]
+    also += [
+        g for g in homes if ".git" not in g.parts and any(g != t and g.is_relative_to(t) for t in places)
+    ]
+    st["also"] = tuple(dict.fromkeys(also))
     st["never"] = tuple(
         Path(f(view.home / d)) for d in ("orch-wt", ".orch-test") for f in (str, os.path.realpath)
     )
@@ -711,6 +768,8 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     _hold_all(view, names, st, base)
     if work == root:
         _projects(box, view, work, st, base)
+    for top in places:
+        _linked(view, top, st, base)
     looks = [view.real(p) for p in box.looks]
     copies = view.real(box.copies) if box.copies else None
     made = [p for p in copies.iterdir() if p.is_dir() and not p.is_symlink()] if copies else []
@@ -740,6 +799,11 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     out += ["--perms", "0000", "--dir", "/var/spool/cron"]
     out += ["--ro-bind", str(tmp / "n"), DOOR]
     out += [*view.args(), *view.link_args()]
+    if len(out) > 8900:  # bubblewrap itself takes 9000
+        raise OSError(
+            f"No helper started: {root} holds more git projects and working copies than the sandbox can keep "
+            "apart. Remove working copies you no longer need, then start the ticket again."
+        )
     out += ["--remount-ro", "/", "--chdir", str(work), "--"]
     ways = json.dumps({"port": port, "local": r.local_names()})
     out += [os.path.realpath(sys.executable), "-I", "-S", str(Path(__file__).resolve()), ways, *argv]

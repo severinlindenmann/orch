@@ -230,6 +230,10 @@ def _closed(tops: list[str], bases: list[str], home: str, also: list[str] = ()) 
                 f"No helper started: {dot} is a link, and the sandbox cannot keep a link closed. Put the "
                 "real folder there, then start the ticket again."
             )
+        git = sandbox_later.git_folders(Path(top)) if dot == os.path.join(top, ".git") else ()
+        if git:
+            common = common or str(git[0])  # a submodule, or a git folder with a name of its own
+            out += [os.path.join(g, n) for g in git for n in _GIT_LATER]
         names = [os.path.join(top, n) for n in (*_LATER, *_agents("settings"), ".github", ".github/hooks")]
         if common:
             out += [
@@ -240,6 +244,7 @@ def _closed(tops: list[str], bases: list[str], home: str, also: list[str] = ()) 
                     Path(top),
                     tuple(Path(p) for p in also),
                     tuple(Path(f(os.path.join(home, d))) for d in _COPIES for f in (str, _real)),
+                    git[-1] if git else None,
                 )
             ]
             names += [os.path.join(common, n) for n in _GIT_LATER]
@@ -257,14 +262,6 @@ def _closed(tops: list[str], bases: list[str], home: str, also: list[str] = ()) 
                     )
                 out.append(os.path.join(base, os.path.relpath(p, base).split("/")[0]))
     return list(dict.fromkeys(out))
-
-
-def _further_down(root: str) -> tuple[list[str], list[str]]:
-    """(the workspace's projects in hidden folders and further down, the folders nobody can look into)."""
-    from orch.sandboxrun import deeper
-
-    found, shut = deeper(Path(root), (*_LATER, *_agents("settings")))
-    return [str(p) for p in found], [str(p) for p in shut]
 
 
 def _closed_notes(common: str, dots: list[str]) -> tuple[list[str], list[str], list[str]]:
@@ -347,7 +344,8 @@ def _own_copies(box, home: str) -> list[str]:
 
 def _links(p: str) -> list[str]:
     """Every link on the way to p, folders included (uv links to its Python): macOS reads each."""
-    todo, at, out = os.path.abspath(p).split("/")[:0:-1], "/", []
+    # not abspath: that takes "link/.." away, and the link with it
+    todo, at, out = [x for x in reversed(os.path.join(os.getcwd(), p).split("/")) if x], "/", []
     while todo and len(out) < 32:  # as many links as macOS itself follows
         step = os.path.normpath(os.path.join(at, todo.pop()))
         if not os.path.islink(step):
@@ -435,12 +433,13 @@ def profile(
             "into a folder of its own, or: orch config set sandbox.mode off"
         )
     from orch import runtoken, sandbox_later
-    from orch.sandboxrun import plain_store, projects, stores
+    from orch.sandboxrun import git_home, git_places, plain_store, projects, stores
 
     plain_store(Path(root, ".orch"))
     shops = [_real(p) for p in projects(Path(root))]
     own = _own_copies(box, home)
-    deep, shut = _further_down(root) if work == root else ([], [])
+    here = {k: [str(p) for p in v] for k, v in git_places(Path(work)).items()}
+    deep, shut = (here["found"], here["shut"]) if work == root else ([], [])
     before = _made_before(own, home, [root, work, *shops, *deep])
     mine = list(dict.fromkeys([*_copies_there(box, shops, home), *before]))
     gits = [_git(p, home) for p in dict.fromkeys((root, work, *shops, *mine, *deep))]
@@ -457,6 +456,15 @@ def profile(
     ours = list(dict.fromkeys([root, work, *commons]))
     # a helper could make .github with hooks in it, and macOS cannot tell that from an empty one
     tops = list(dict.fromkeys((root, work, *shops, *mine, *deep)))
+    open_tops = list(dict.fromkeys((work, *mine)))
+    links = [*here["linked"], *(str(p) for t in mine if t != work for p in git_places(Path(t))["linked"])]
+    tops = list(dict.fromkeys((*tops, *links)))
+    # git folders with a name of their own, but for those handled above
+    named = [str(g) for p in links for g in sandbox_later.git_folders(Path(p))]
+    homes = [
+        g for g in dict.fromkeys((*here["homes"], *named))
+        if any(g != t and _under(g, t) for t in open_tops) and not any(_under(g, c) for c in commons)
+    ]  # fmt: skip
     # where this helper may write, and the projects there
     also = [
         work,
@@ -464,11 +472,24 @@ def profile(
         *mine,
         *(shops if work == root else []),
         *deep,
+        *links,
+        *homes,
     ]
-    closed = _closed(tops, [*ours, *mine, *shops, *deep], home, also)
+    closed = _closed(tops, [*ours, *mine, *shops, *deep, *links], home, also)
+    closed += [os.path.join(p, ".git") for p in links]
+    closed += [os.path.join(g, n) for g in homes for n in (*_GIT_LATER, "worktrees")]
+    for g in map(Path, here["homes"]):
+        if re.search(rb"bare\s*=\s*true", git_home(g)):  # else a folder that names it was looked at
+            closed += [
+                str(d / n) for d, n in sandbox_later.named_in_settings(g, g, g, tuple(map(Path, also)))
+            ]
     fixed = [*ours, *shops, *mine, *(os.path.join(p, ".github") for p in tops)]
     for p in deep:  # nor a folder above one: its name could be given to another
         while p != root:
+            fixed.append(p)
+            p = os.path.dirname(p)
+    for p in (*links, *homes):  # nor their git folders, and the folders above
+        while any(p != t and _under(p, t) for t in open_tops):
             fixed.append(p)
             p = os.path.dirname(p)
     places = list(dict.fromkeys([root, work, *mine, *(_real(p) for p in box.looks)]))

@@ -41,7 +41,6 @@ STORE_READ = (
     "ask-when.md", "config.toml", "workspace.toml", "workspace-rules.md", "ticket-counter.json",
     "skills-off.json", "skills-removed.json", "local/person-names.json", "local/keys-note",
 )  # fmt: skip
-_NO_PROJECTS = (".git", ".orch", "node_modules", ".venv", "venv", "__pycache__")
 
 _OPEN: list[Box] = []  # of this process: ended by end_all whatever happened
 
@@ -154,16 +153,43 @@ def _look(root: Path, skip=(".orch",), depth: int | None = None):
             todo += [(d / n, deep + 1) for n in inside if n not in skip]
 
 
-def deeper(root: Path, skip) -> tuple[list[Path], list[Path]]:
-    """(the git projects in hidden folders and further down, which projects() leaves out; the folders on the
-    way that cannot be looked into). Not in folders named in `skip`, and four folders down at most."""
-    known, found, shut = set(projects(root)), [], []
-    for d, inside in _look(root, (*skip, *_NO_PROJECTS), 4):
+def git_places(root: Path) -> dict[str, list[Path]]:
+    """Where git works below this folder, however far down, by what a helper cannot take away: `found`: a .git
+    folder lies in it (but for those projects() names); `linked`: its .git is a file (submodules, further
+    working copies, projects that keep their git folder elsewhere); `homes`: git folders with another name
+    (bare ones too), known by their settings file, which stays closed; `shut`: nobody can look into it."""
+    known = set(projects(root))
+    out: dict[str, list[Path]] = {"found": [], "linked": [], "homes": [], "shut": []}
+    for d, inside in _look(root, (".git", ".orch")):
         if inside is None:
-            shut.append(d)
-        elif ".git" in inside and d != root and d not in known:
-            found.append(d)
-    return found, shut
+            out["shut"].append(d)
+        if inside is None or d == root:
+            continue
+        if ".git" in inside:
+            out["found"] += [d] if d not in known else []
+            continue
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError, PermissionError):
+            mode = (d / ".git").lstat().st_mode
+            if stat.S_ISLNK(mode):
+                raise OSError(
+                    f"No helper started: {d / '.git'} is a link, and the sandbox cannot keep a link closed. "
+                    "Put the real folder there, then start the ticket again."
+                )
+            if stat.S_ISREG(mode):
+                out["linked"].append(d)
+                continue
+        if git_home(d):
+            out["homes"].append(d)
+    return out
+
+
+def git_home(d: Path) -> bytes:
+    """The settings of a git folder with a name of its own; empty when this is none."""
+    with contextlib.suppress(OSError):
+        if stat.S_ISREG((d / "config").lstat().st_mode):
+            text = (d / "config").read_bytes()[:65536].lower()
+            return text if b"repositoryformatversion" in text else b""
+    return b""
 
 
 def stores(top: Path) -> tuple[list[Path], list[Path]]:

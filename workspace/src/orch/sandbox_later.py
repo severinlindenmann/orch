@@ -13,36 +13,25 @@ _ASK = r"^(core\.hookspath|include\.path|includeif\..*\.path)$"
 
 
 def named_in_settings(
-    g: Path, top: Path, work: Path, also: tuple[Path, ...] = (), never: tuple[Path, ...] = ()
+    g: Path,
+    top: Path,
+    work: Path,
+    also: tuple[Path, ...] = (),
+    never: tuple[Path, ...] = (),
+    own: Path | None = None,
 ) -> list[tuple[Path, str]]:
     """The project's own hooks folder (core.hooksPath) and further settings files (include.path), when git's
     settings name one inside `work` or the git folder `g`: (that folder, the first name below it), since a
-    deeper one could be given away with the folder above it. `top` is the project's folder.
+    deeper one could be given away with the folder above it. `top` is the project's folder, `own` the git
+    folder of a further working copy.
     `also`: further folders the helper may write, and the projects in them, which cannot be moved; a place in
     one is closed the same way. `never`: folders of helpers' own copies and tests, where nothing a person runs
     may be named."""
-    from orch import safegit
-
-    if not (g / "HEAD").is_file() or not safegit.git_on_path():
-        return []  # no project to git, or no git: nobody follows them here
-    # in every settings file git would read, and which one it stands in: an include counts from there
-    argv = ["config", "--null", "--show-origin", "--get-regexp", _ASK]
-    rc, out, err = safegit.run(argv, top, 15, read_only=True, strip=False, root=work)
-    if rc not in (0, 1):  # 1: none
-        raise OSError(
-            f"No helper started: git cannot read the settings of {top} ({err.strip()[:160]}). "
-            "Put that right, then start the ticket again."
-        )
     found: dict[tuple[Path, str], None] = {}
-    words = out.split("\0")
-    for origin, entry in zip(words[::2], words[1::2], strict=False):
-        key, _, value = entry.partition("\n")
-        if not value:
-            continue
-        kind, _, file = origin.partition(":")
-        start = top if key == "core.hookspath" else (top / file).parent if kind == "file" else g
-        path = start / os.path.expanduser(value)
-        for p in dict.fromkeys((Path(os.path.normpath(path)), _real(path))):  # and where links lead to
+    for key, value, file in _settings(g, own or g, work):
+        path = (top if key == "core.hookspath" else file.parent) / value
+        # the place, every link on the way to it and where they lead
+        for p in dict.fromkeys((Path(os.path.normpath(path)), *_links(path), _real(path))):
             inside = _below(p, g)
             if inside is None:
                 if place := _elsewhere(p, work, also, never, key):
@@ -52,6 +41,47 @@ def named_in_settings(
             else:
                 raise _refused(key, p)
     return list(found)
+
+
+def _settings(g: Path, own: Path, work: Path) -> list[tuple[str, str, Path]]:
+    """(name, place, the file it stands in) from every settings file git may read there: the computer's, the
+    person's, the project's, and all they include, whatever the condition (it can be another branch
+    tomorrow). Read file by file, never by asking git about the project: a helper can damage a git folder,
+    and git then sees no project and names nothing."""
+    from orch import safegit
+
+    if not g.is_dir() or not any(g.iterdir()) or not safegit.git_on_path():
+        return []  # only a held name, or no git: nobody follows them here
+    todo: list[Path | None] = [
+        None,
+        *dict.fromkeys(d / n for d in (g, own) for n in ("config", "config.worktree")),
+    ]
+    out, seen = [], set()
+    while todo:
+        file = todo.pop()
+        if file in seen or (file is not None and not file.is_file()):
+            continue
+        seen.add(file)
+        if len(seen) > 200:
+            raise OSError(f"No helper started: git's settings of {g} include more than 200 files.")
+        rc, text, err = safegit.settings(_ASK, file, work)
+        if rc not in (0, 1):  # 1: none
+            raise OSError(
+                f"No helper started: git cannot read the settings in {file or 'your home folder'} "
+                f"({err.strip()[:160]}). Put that right, then start the ticket again."
+            )
+        words = text.split("\0")
+        for origin, entry in zip(words[::2], words[1::2], strict=False):
+            key, _, value = entry.partition("\n")
+            kind, _, name = origin.partition(":")
+            if not value or (file is None and kind != "file"):
+                continue
+            at = file or Path(name)
+            value = os.path.expanduser(value.removeprefix(":(optional)"))
+            out.append((key, value, at))
+            if key != "core.hookspath":
+                todo.append(at.parent / value)
+    return out
 
 
 def _refused(key: str, p: Path) -> OSError:
@@ -67,6 +97,28 @@ def _real(p: Path) -> Path:
 
         return Path(sandbox_macos._real(p))
     return Path(os.path.realpath(p))
+
+
+def _links(p: Path) -> list[Path]:
+    from orch import sandbox_macos
+
+    return [] if os.name == "nt" else [Path(x) for x in sandbox_macos._links(str(p))]
+
+
+def git_folders(d: Path) -> tuple[Path, ...]:
+    """For a folder whose .git is a file: the git folder with the settings and hooks, and the one the file
+    names when that is another (a further working copy). Empty when nothing is there. The folder need not be
+    whole: a helper could have damaged it."""
+    try:
+        word, _, where = (d / ".git").read_text(encoding="utf-8").strip().partition(": ")
+        own = _real(d / where)
+        if word != "gitdir" or not where or not own.is_dir():
+            return ()
+        note = own / "commondir"
+        common = _real(own / note.read_text(encoding="utf-8").strip()) if note.is_file() else own
+    except (OSError, ValueError):
+        return ()
+    return tuple(dict.fromkeys((common if common.is_dir() else own, own)))
 
 
 def _same(name: str) -> str:
@@ -94,12 +146,11 @@ def _elsewhere(p: Path, work: Path, also, never, key: str) -> tuple[Path, str] |
         if any(_below(p, n) is not None for n in never):
             raise _refused(key, p)
         return None
-    names = _below(p, base)
+    names, known = _below(p, base), (work, *also)
+    while names and any(_below(f, base / names[0]) is not None for f in known):
+        base, names = base / names[0], names[1:]  # a folder above a project: it cannot be moved either
     if not names or _same(names[0]) == ".orch":
         raise _refused(key, p)
-    held = base / names[0]
-    if base != work and (
-        os.path.lexists(held / ".git") or any(_below(f, held) is not None for f in (work, *also))
-    ):
+    if base != work and os.path.lexists(base / names[0] / ".git"):
         raise _refused(key, p)
     return base, names[0]

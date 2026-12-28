@@ -516,8 +516,7 @@ def test_a_git_file_somebody_wrote_opens_no_other_folder(copy):
     dot.write_text(before)
     before = (own / "commondir").read_text()
     (own / "commondir").write_text(f"{ssh}\n")
-    with pytest.raises(OSError, match="git cannot read the settings"):
-        copy.sh("true")
+    assert copy.sh('cat "$1"', ssh / "id").returncode and copy.sh('echo x > "$1/new"', ssh).returncode
     (own / "commondir").write_text(before)
     deep = copy.home / "mail" / "worktrees" / "x"
     deep.mkdir(parents=True)
