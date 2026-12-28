@@ -379,11 +379,19 @@ def ticket_line(root, tid: str, name: str, kept: bool, who: str) -> None:
         pass
 
 
+def _typed_here(what: str) -> None:
+    """At a terminal these commands wait for typed text: say so, never stand still without a word (ORCH-6531)."""
+    if term.is_terminal(sys.stdin):
+        end = "Ctrl-Z and Enter" if sys.platform == "win32" else "Ctrl-D"
+        print(f"Paste {what} here, then press Enter and {end}.", file=sys.stderr)
+
+
 def _scan(args, root: Path) -> None:
     """`orch secret scan [file]`: a file or the text on stdin in, what looks like a secret out (kind and line,
     never the text)."""
     path = getattr(args, "file", None)
     if path is None:
+        _typed_here("the text")
         data = sys.stdin.buffer.read(secretscan.MAX_BYTES + 1)
     else:
         try:
@@ -496,6 +504,8 @@ def dispatch(args, root: Path) -> bool:
         if action == "add":
             if args.file is not None and args.type != "key-file":
                 raise Refused("Refused: --file is only for a key-file.")
+            if args.file is None:
+                _typed_here("the key")
             if args.type == "key-file":
                 if args.file is not None:
                     value = _file_bytes(args.file)

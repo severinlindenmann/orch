@@ -151,3 +151,31 @@ def test_a_call_file_that_is_not_there_is_said_in_plain_words(ws, run):
     (ws / "bad.json").write_text("not json", encoding="utf-8")
     err = run("chat", "points", "bad.json")[2]
     assert "bad.json is not valid JSON" in err
+
+
+def test_the_daily_card_names_its_next_step_once(ws, run):
+    """ORCH-6531: the last line of `orch chat daily` stood there twice."""
+    assert run("inbox", "drop", "--text", "Call the caterer")[0] == 0
+    out = run("chat", "daily")[1]
+    assert out.count("Next: ") == 1 and "orch chat sorted" in out
+
+
+@pytest.mark.parametrize(
+    "argv", [("secret", "scan"), ("secret", "add", "mailkey", "--type", "token", "--by", "human:owner")]
+)
+def test_a_command_that_waits_for_typed_text_says_so(ws, run, monkeypatch, argv):
+    """ORCH-6531: at a terminal both stood still without a word."""
+    import io
+    import sys
+
+    from orch import term
+
+    class Typed(io.TextIOWrapper):
+        pass
+
+    monkeypatch.setattr(sys, "stdin", Typed(io.BytesIO(b"nothing special\n"), encoding="utf-8"))
+    monkeypatch.setattr(term, "is_terminal", lambda stream: stream is sys.stdin)
+    assert "then press Enter and Ctrl-D" in run(*argv)[2]
+    monkeypatch.setattr(sys, "stdin", Typed(io.BytesIO(b"nothing special\n"), encoding="utf-8"))
+    monkeypatch.setattr(term, "is_terminal", lambda stream: False)
+    assert "Ctrl-D" not in run(*argv)[2]

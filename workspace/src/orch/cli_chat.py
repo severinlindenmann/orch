@@ -305,7 +305,8 @@ def dispatch(args, root: Path) -> bool:
         if args.day and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.day):
             raise Refused(f"'{args.day}' is not a day. Use e.g. --day 2026-12-05.")
         c = inbox_daily.card(root, args.day or chat.day_key(root))
-        _out(args, c, inbox_daily.text(c))
+        # the card in Chat ends with its next step; here the command line adds that line itself (ORCH-6531)
+        _out(args, c, inbox_daily.text(c).removesuffix(f"\nNext: {c['next']}"))
     elif args.sub == "keep":
         # ORCH-4590: the value on stdin only, never an argument (a list of running programs shows those)
         import sys
