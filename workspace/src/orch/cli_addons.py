@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from orch import addongit, addonjob, addonown, addons, addontemplates, history, nextstep
+from orch import addongit, addonjob, addonown, addons, addontemplates, history, nextstep, winfinish
 from orch.errors import Refused
 
 
@@ -279,6 +279,8 @@ def dispatch(args, root: Path) -> bool:
         )
         if bad := addons.consent_problem(root):  # stderr: --json stays the plain list (ORCH-5696)
             print(f"{bad['text']} {bad['fix']}", file=sys.stderr)
+        if why := winfinish.last_failure(addons.home()):  # it said: check with orch addon list (ORCH-6570)
+            print(f"The last change did not finish. {why}", file=sys.stderr)
         text = text or "No add-ons are installed. Turn one on with: orch addon add <name>"
         if avail:
             text += "\n\nAvailable (not installed yet; add one with: orch addon add <name>)\n" + "\n".join(

@@ -45,7 +45,20 @@
     else card.append(meta, title, make('p', 'muted', question.text), status, controls);
     root.FileViewer?.linkify?.(card);
     el.replaceChildren(card);
-    let phase, undoButton, draft = '';
+    let phase, undoButton;
+    /* ORCH-6592: words typed as an own answer stay in this tab through a reload and another page (as in the composer's
+       draftKey) until they are answered or discarded. Never on a tile card, whose box is filled with the answer itself. */
+    const draftAt = 'orch.draft.q:' + question.ticket + '.' + question.id;
+    let drafts = opts.drafts;
+    if (!drafts) { try { drafts = root.sessionStorage; } catch (_) { /* Optional storage. */ } }
+    let secret = false;
+    const keep = words => {
+      if (question.tiles === true) return;
+      if (!words) secret = false;
+      try { if (words.trim() && !secret) drafts.setItem(draftAt, words); else drafts.removeItem(draftAt); } catch (_) { /* Optional storage. */ }
+    };
+    const kept = () => { try { return (question.tiles !== true && drafts.getItem(draftAt)) || ''; } catch (_) { return ''; } };
+    let draft = compact ? '' : kept();
     /* ORCH-3400: the helper's reason for its suggested answer (`orch ask --because`), one quiet line under the
        suggested choice, as Live shows it; never under a choice that is not the suggested one. */
     const because = typeof question.because === 'string' ? question.because.trim().slice(0, 300) : '';
@@ -100,7 +113,7 @@
         options.append(row);
       });
       const editor = make('form', 'qeditor');
-      editor.hidden = true;
+      editor.hidden = tiles || !draft.trim();  // words not sent yet are seen, not kept behind the button
       const label = make('label', '', 'Your answer');
       const input = make('textarea', 'input');
       input.id = title.id + '-answer';
@@ -114,7 +127,7 @@
       err.id = input.id + '-error';
       err.setAttribute('aria-live', 'polite');
       input.setAttribute('aria-describedby', counter.id + ' ' + err.id);
-      input.addEventListener('input', () => { draft = input.value; counter.textContent = draft.length + ' / 2000'; });
+      input.addEventListener('input', () => { draft = input.value; keep(draft); counter.textContent = draft.length + ' / 2000'; });
       const send = make('button', 'btn primary', 'Send');
       send.type = 'submit';
       const footer = make('div', 'row');
@@ -144,7 +157,7 @@
       });
       editor.id = input.id + '-editor';
       other.setAttribute('aria-controls', editor.id);
-      other.setAttribute('aria-expanded', 'false');
+      other.setAttribute('aria-expanded', String(!editor.hidden));
       if (tiles) {
         const row = make('div', 'row answer-more');
         if (change) { other.textContent = 'Change'; other.className = 'btn outline'; row.append(other); }
@@ -163,7 +176,7 @@
           status.textContent = 'Discarding…';
           let r;
           try { r = await opts.discard(); } catch (e) { r = {ok: false, text: String(e && e.message || '')}; }
-          if (r && r.ok) return;
+          if (r && r.ok) { keep(''); return; }
           drop.disabled = false;
           status.className = 'qstatus error';
           status.textContent = (r && r.text) || 'Could not discard this question.';
@@ -199,13 +212,18 @@
       } else if (phase === 'sending') {
         status.textContent = "Sending '" + s.answer + "'...";
       } else if (phase === 'sent') {
+        keep('');
         status.textContent = ["Answered '" + s.answer + "'", root.QuestionCardState.whoWord(s.who), root.QuestionCardState.viaWord(s.via)].filter(Boolean).join(' · ');
       } else if (phase === 'conflict') {
+        keep('');
         status.textContent = 'Someone answered first: ' + root.QuestionCardState.otherLine(s.other);
       } else {
         if (phase === 'undone') status.textContent = 'Not sent.';
         if (phase === 'notsent') status.textContent = "This answer was not sent: '" + s.answer + "'. Answer again.";
-        if (phase === 'error') status.textContent = s.message;
+        if (phase === 'error') {
+          status.textContent = s.message;
+          if (/password|token|\bkey\b|secret/i.test(s.message || '')) { secret = true; keep(draft); }  // refused as one: never kept
+        }
         choices();
       }
       if (hadFocus) {
@@ -217,7 +235,7 @@
     state.init();
     const unsubscribe = state.subscribe(render);
     render(state.getState());
-    return {state, reset() { draft = ''; state.reset(); }, destroy() { unsubscribe(); state.reset(); card.remove(); }};
+    return {state, reset() { draft = ''; keep(''); state.reset(); }, destroy() { unsubscribe(); state.reset(); card.remove(); }};
   }
   root.QuestionCard = {mount};
 })(window);
