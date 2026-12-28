@@ -20,9 +20,11 @@ import sys
 import threading
 import time
 from functools import partial
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from importlib import resources
 from pathlib import Path
+
+from orch.httpaccept import PageServer
 
 from . import checkup
 
@@ -242,12 +244,10 @@ def make_server(root: Path, port: int = DEFAULT_PORT, gather=None, nonce: str | 
     data = PageData(root.resolve(), gather)
     health = PageData(root.resolve(), checkup.page)
     nonce = os.environ.get(NONCE_ENV, "") if nonce is None else nonce
-    return ThreadingHTTPServer(
-        ("127.0.0.1", port), partial(Handler, data=data, health=health, nonce=nonce, vouch=vouch)
-    )
+    return PageServer(("127.0.0.1", port), partial(Handler, data=data, health=health, nonce=nonce, vouch=vouch))
 
 
-def serve_in_background(root: Path, port: int | None = None) -> ThreadingHTTPServer | None:
+def serve_in_background(root: Path, port: int | None = None) -> PageServer | None:
     """The page next to the switching loop: the preferred port, else any free one. None when nothing binds
     (the loop still runs; the page then shows the dashboard's 'not running')."""
     for p in (port or DEFAULT_PORT, 0):
