@@ -352,6 +352,9 @@
   const hm = s => s.slice(11, 16);
   const mins = s => +s.slice(11, 13) * 60 + +s.slice(14, 16);
   const fmtDay = (s, opts) => dayOf(s).toLocaleDateString('en-GB', {timeZone: 'UTC', ...opts});
+  // "4 to 10 Jan 2027", and with its own month (and year) where the week crosses one: "28 Dec 2026 to 3 Jan 2027"
+  const weekTitle = (from, end) => fmtDay(from, {day: 'numeric', ...(from.slice(0, 7) !== end.slice(0, 7) && {month: 'short'}), ...(from.slice(0, 4) !== end.slice(0, 4) && {year: 'numeric'})})
+    + ' to ' + fmtDay(end, {day: 'numeric', month: 'short', year: 'numeric'});
   const weekNo = s => { const d = dayOf(s); d.setUTCDate(d.getUTCDate() + 3 - (d.getUTCDay() + 6) % 7);
     const y = new Date(Date.UTC(d.getUTCFullYear(), 0, 4)); return 1 + Math.round(((d - y) / DAY - 3 + (y.getUTCDay() + 6) % 7) / 7); };
   let calFrom = null, calHidden = new Set();
@@ -511,7 +514,7 @@
       button('Next', 'btn ghost sm', () => { calFrom = addDays(calFrom, 7); route(); }));
     nav.firstChild.setAttribute('aria-label', 'Previous week');
     nav.lastChild.setAttribute('aria-label', 'Next week');
-    bar.append(el('div', null, el('h2', null, fmtDay(w.from, {day: 'numeric'}) + ' to ' + fmtDay(end, {day: 'numeric', month: 'short', year: 'numeric'})),
+    bar.append(el('div', null, el('h2', null, weekTitle(w.from, end)),
       el('p', 'meta', 'Week ' + weekNo(w.from) + ' · read from your Calendar app ' + when(w.read_at))), nav);
     const top = el('section', 'card pad stack');
     top.append(bar, legend);

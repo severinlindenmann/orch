@@ -17,3 +17,12 @@ test('Calendar draws its sources with the week and the levels it read', () => {
   const at = src.lastIndexOf(`function ${name}(`);
   assert.match(src.slice(at, at + 400), /w\.calendars/);
 });
+
+test('a week that crosses a month or a year names both', () => {
+  const at = src.indexOf('const weekTitle ='), day = src.match(/const fmtDay = .*/)[0], of = src.match(/const dayOf = .*/)[0];
+  assert.ok(at > 0);
+  const title = new Function(`${of}\n${day}\n${src.slice(at, src.indexOf('const weekNo', at))}\nreturn weekTitle;`)();
+  assert.equal(title('2027-01-04', '2027-01-10'), '4 to 10 Jan 2027');
+  assert.equal(title('2027-03-29', '2027-04-04'), '29 Mar to 4 Apr 2027');
+  assert.equal(title('2026-12-28', '2027-01-03'), '28 Dec 2026 to 3 Jan 2027');
+});
