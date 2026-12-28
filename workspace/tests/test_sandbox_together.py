@@ -343,6 +343,24 @@ def test_a_hooks_folder_beside_the_project_stays_closed(ws, inside):  # noqa: F8
 
 
 @limited
+@pytest.mark.parametrize("who,named", [("app", "../kit"), ("kit", "../app"), ("app", ".")])
+def test_a_closed_place_stays_closed_when_its_folder_is_opened_later(ws, inside, who, named):  # noqa: F811
+    """.github is opened for work, whichever project comes first; its named hooks folder is not."""
+    d = ws / who / named / ".github" / "githooks"
+    d.mkdir(parents=True)
+    git(ws / who, "config", "core.hooksPath", f"{named}/.github/githooks")
+    out, rc = inside(ws, ws.tids[0], f"echo x > '{d}/pre-commit'")
+    assert rc != 0 and not (d / "pre-commit").exists(), out
+
+
+@limited
+def test_a_named_orch_folder_opens_no_secrets(ws, inside):  # noqa: F811
+    git(ws / "app", "config", "core.hooksPath", str(ws / ".orch" / "hooks"))
+    with pytest.raises(OSError, match="a folder the helper must be able to change"):
+        inside(ws, ws.tids[0], "true")
+
+
+@limited
 def test_a_copy_of_a_project_with_its_hooks_folder_by_full_path_starts(ws, inside):  # noqa: F811
     tid = ws.tids[0]
     config.set_copies_mode(ws, "always")

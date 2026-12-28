@@ -1,6 +1,7 @@
 """Which folders git's own settings name (ORCH-6575): both engines of the helper sandbox close them."""
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -66,3 +67,32 @@ def test_what_cannot_be_closed_in_another_folder_refuses_the_start(shop, tmp_pat
     config(shop, "core.hooksPath", str(named))
     with pytest.raises(OSError, match="a folder the helper must be able to change"):
         sandbox_later.named_in_settings(shop / ".git", shop, shop, (other,), (copies,))
+
+
+@pytest.mark.parametrize("where", ["here", "other"])
+def test_orchs_own_folder_is_never_named(shop, tmp_path, where):
+    other = Path(tmp_path, "other").resolve()
+    other.mkdir()
+    config(shop, "core.hooksPath", str({"here": shop, "other": other}[where] / ".orch" / "hooks"))
+    with pytest.raises(OSError, match="a folder the helper must be able to change"):
+        sandbox_later.named_in_settings(shop / ".git", shop, shop, (other,))
+
+
+def test_a_place_in_a_project_further_down_is_closed_there(shop):
+    kit = shop / "kit"
+    kit.mkdir()
+    config(shop, "core.hooksPath", "kit/hooks")
+    assert sandbox_later.named_in_settings(shop / ".git", shop, shop, (shop, kit)) == [(kit, "hooks")]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="other disks tell upper from lower case")
+def test_a_mac_finds_the_folder_in_every_spelling(shop, tmp_path):
+    other = Path(tmp_path, "other").resolve()
+    other.mkdir()
+    g = shop / ".git"
+    config(shop, "core.hooksPath", str(other).upper() + "/hooks")
+    assert {b for b, _ in sandbox_later.named_in_settings(g, shop, shop, (other,))} == {other}
+    with pytest.raises(OSError):
+        sandbox_later.named_in_settings(g, shop, shop, (), (other,))
+    config(shop, "core.hooksPath", str(shop).upper() + "/tools/hooks")
+    assert {b for b, _ in sandbox_later.named_in_settings(g, shop, shop)} == {shop}

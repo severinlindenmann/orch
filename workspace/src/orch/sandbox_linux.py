@@ -249,6 +249,7 @@ class _View:
         self.home = Path(os.path.realpath(home))
         self.at: dict[str, tuple[str, str]] = {}  # place -> (kind, source)
         self.links: dict[str, str] = {}
+        self.shut: set[Path] = set()  # stays read only with all below it, whatever opens it later
 
     def real(self, p: Path | str) -> Path:
         """Where p really is; the links on the way are made inside too."""
@@ -302,6 +303,8 @@ class _View:
     def args(self) -> list[str]:
         out: list[str] = []
         for p, (kind, source) in sorted(self.at.items(), key=lambda x: (x[0].count("/"), x[0])):
+            if any(Path(p).is_relative_to(s) for s in self.shut):
+                kind = "--ro-bind"
             out += [kind, source, p]
         return out
 
@@ -369,13 +372,10 @@ def _projects(box, view: _View, work: Path, st: dict, base: Path) -> None:
     """A workspace of several projects: what git and an editor run later stays closed in each, the ticket's
     folder for copies of them is open (orch copy make). A project, its copy and git's notes about that are
     mounts of their own: a folder above a closed file could be renamed otherwise."""
-    from orch.sandboxrun import deeper, projects
-
     copies = view.write(box.copies) if box.copies else None
     # in hidden folders and further down: closed the same way, orch makes no copies of them
-    found, shut = deeper(work, _locked())
-    st["also"] = tuple(dict.fromkeys((*st["also"], *projects(work), *found)))
-    for p in projects(work):
+    tops, found, shut = st["projects"]
+    for p in tops:
         _project(view, p, st, base, copies / p.name if copies else None)
     for p in sorted([*found, *shut]):
         above = [d for d in reversed(p.parents) if d != work and d.is_relative_to(work)]
@@ -424,14 +424,12 @@ def _named_in_settings(
     from orch import sandbox_later
 
     for base, name in sandbox_later.named_in_settings(g, top, work, st["also"], st["never"]):
-        if base == work:
-            _hold(view, held, name)
-        elif base == g:
-            if git is not None:
-                _hold(view, git, name)
-        else:  # in another folder the helper may write
+        if base == g and git is None:
+            continue
+        if base not in (work, g):  # in another folder the helper may write
             st["held"].append(other := _Held(tmp_base, base))
-            _hold(view, other, name)
+        _hold(view, held if base == work else git if base == g else other, name)
+        view.shut.add(base / name)
 
 
 def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
@@ -697,7 +695,14 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
         view.write(box.work)
     st["held"].append(names := _Held(base, work))
     # where this helper may write, and where helpers' copies and tests lie: what git's settings name there
-    st["also"] = tuple(dict.fromkeys((work, *([view.real(box.copies)] if box.copies else []))))
+    from orch.sandboxrun import deeper, projects
+
+    st["projects"] = (projects(work), *deeper(work, _locked())) if work == root else ([], [], [])
+    st["also"] = tuple(
+        dict.fromkeys(
+            (work, *([view.real(box.copies)] if box.copies else []), *st["projects"][0], *st["projects"][1])
+        )
+    )
     st["never"] = tuple(
         Path(f(view.home / d)) for d in ("orch-wt", ".orch-test") for f in (str, os.path.realpath)
     )
