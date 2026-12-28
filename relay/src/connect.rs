@@ -176,6 +176,7 @@ pub async fn redeem(
         }
     }
     c.commit()?;
+    crate::mcpcall::look_again(&app, &db);
     Ok(private(
         StatusCode::OK,
         json!({"workspace": id, "name": name}),

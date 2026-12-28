@@ -121,6 +121,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from orch.ghmerge import changed_paths, files_cut, owner_change
+
 from . import blame, broken, localcheck, picture, required_checks, settings, signin, store
 from . import precheck as prechecks
 from .github import MARK
@@ -857,6 +859,8 @@ class Runner:
             self._hold(r, why + "; it keeps its place and the others go on")
             return False
         if not failed:
+            if got and got.get("hidden"):
+                r["recheck"] = True  # GitHub still shows the old red one: only a group of its own proves it
             return True
         cancelled = _only_cancelled(repo, rows, stopped, settings.summary_checks(self.root))
         done, tried = rerun_seen(r, head)
@@ -942,8 +946,6 @@ class Runner:
         it, or it changes CI or the merge queue itself, so its own green group run is the proof."""
         if proof:
             return "a person merges it, so it is checked alone in a queue group first"
-        from .github import files_cut
-
         files = v.get("files")
         if not isinstance(files, list):
             return ""
@@ -1141,6 +1143,8 @@ class Runner:
             return
         store.set_state(self.root, u, WAITING, why, held_told=told)
         self.log(f"{u} {why}.")
+        # added again for another ticket meanwhile: that one hears it (#5784)
+        e = dict(e, ticket=row.get("ticket"))
         if not e.get("ticket"):
             return
         line = f"{u} {why}; it keeps its place in the merge queue."
@@ -2412,9 +2416,11 @@ class Runner:
         """Who merges a proved pull request, making the Merge card on its ticket when there is none yet.
         None: GitHub did not answer while the card was made."""
         card, why = (merge_cards(self.root) or {}).get(pr_key(e["url"])), ""
-        if not card and e.get("ticket"):
+        # the ticket it has now: it may have been added again for another one while its group ran (#5784)
+        tid = (store.find(store.read(self.root), e["url"]) or {}).get("ticket") or e.get("ticket")
+        if not card and tid:
             try:  # a Done ticket is opened again for it (ORCH-1377): the card is the only way it gets merged
-                card = self.ask(self.root, e["ticket"], e["url"])
+                card = self.ask(self.root, tid, e["url"])
             except Exception as x:  # noqa: BLE001 - said in the line, never silently
                 if _no_answer(x):
                     return None
@@ -2527,8 +2533,15 @@ class Runner:
         extra = (
             {"red_head": e["head"]} if state == OUT and status == "checks failed" and e.get("head") else {}
         )
-        row = store.set_state(self.root, e["url"], state, line, **extra)
-        if row is None and state == OUT and _state(self.root, e["url"]) in FINISHED:
+        # merged is a fact about the pull request; every other verdict is only for the entry that was looked at
+        only = e.get("id") if state == OUT else None
+        row = store.set_state(self.root, e["url"], state, line, entry=only, **extra)
+        now = store.find(store.read(self.root), e["url"]) if row is None and state == OUT else None
+        if now and only and now.get("id") != only and now.get("state") not in FINISHED:
+            # taken out and added again while the runner looked at it (#6339): the new entry gets a look of its own
+            self.log(f"{e['url']} was added to the merge queue again meanwhile; it is looked at anew.")
+            return
+        if now and now.get("state") in FINISHED:
             # it ended while the runner looked at it (someone took it out, or it merged): that ending stands.
             # Before, its helper was woken and a Done ticket opened again with a reason the queue never kept
             self.log(f"{e['url']} had left the merge queue already; its helper is not woken.")
@@ -2536,6 +2549,9 @@ class Runner:
         self.log(line)
         if state == MERGED and e.get("repo"):
             self.unblock(e["repo"], str(e.get("base") or ""))
+        if row is not None:
+            # the ticket it has now, also when it was added again for another one meanwhile (#5784)
+            e = dict(e, ticket=row.get("ticket"))
         if not e.get("ticket"):
             return
         if state == OUT and status not in NO_WAKE:
@@ -2830,50 +2846,6 @@ def _release_fix(root: Path, tid: str | None) -> bool:
     return "green" in str(t.get("done_when") or "")  # its deploy tickets are done when production answers
 
 
-OWNERS_FILES = ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS")  # where GitHub reads code owners
-
-
-def owner_change(v: dict) -> bool:
-    """The pull request changes a CI workflow, an action in .github/actions/ (ORCH-5187) or the code owners file
-    (or its file list could not be read whole, so one could be among them): GitHub holds it for the code owner,
-    so a person merges it (ORCH-305) and the queue only checks it. In one with more files than gh lists, an
-    action in another folder asks a person too, as it did when every such pull request went to a person
-    (ORCH-6186)."""
-    from orch.ghmerge import ACTIONS_DIR, WORKFLOW_DIR, is_action
-
-    from .github import FILES_SHOWN, files_cut
-
-    files = v.get("files")
-    if not isinstance(files, list) or files_cut(v):  # not listed, or a workflow could be in the rest
-        return True
-    changed = changed_paths(files)
-    if changed is None:  # a file was renamed from a path GitHub did not say: it could have been a workflow
-        return True
-    if len(files) >= FILES_SHOWN and any(is_action(p) for p in changed):
-        return True
-    owned = (WORKFLOW_DIR, ACTIONS_DIR)  # the folders .github/CODEOWNERS names
-    return any(p.startswith(owned) or p in OWNERS_FILES for p in changed)
-
-
-def changed_paths(files: list) -> list[str] | None:
-    """Every path the pull request changes: each file's path and, for a renamed one, the path it came from (gh
-    lists only the new one; moving a workflow away changes the workflow folder, ORCH-3815). None when a renamed
-    file has no old path, so the caller fails closed."""
-    from .github import MOVED
-
-    out = []
-    for f in files:
-        if not isinstance(f, dict):
-            continue
-        out.append(str(f.get("path") or ""))
-        if f.get("changeType") in MOVED:
-            old = f.get("previousPath")
-            if not isinstance(old, str) or not old:
-                return None
-            out.append(old)
-    return out
-
-
 def _ask_merge(root: Path, tid: str, url: str) -> str | None:
     """Make the owner's Merge card for a proved pull request on its ticket; the ticket key. A Done ticket is
     opened again (Waiting) first: an agent may not change a closed ticket, and without the card nobody merges
@@ -3088,7 +3060,7 @@ def _wake(root: Path, tid: str, text: str) -> str:
 
 def admit(root: Path, gh, url: str) -> dict:
     """What `queue add` checks before an entry goes in line: an open, ready pull request into an allowed base
-    branch, without changes requested, added by the login the queue merges with. Returns {base, login}."""
+    branch, without changes requested, added by the login the queue merges with. Returns {base, login, title}."""
     v = gh.pr(url)
     if v is None:
         from orch import prwait
@@ -3120,6 +3092,8 @@ def admit(root: Path, gh, url: str) -> dict:
             f"switch gh to it (gh auth switch --user {want}) and try again."
         )
     out = {"base": b, "login": me}
+    if v.get("title"):  # the page names it at once, GitHub is read again only every minute
+        out["title"] = str(v["title"])[:200]
     fix = _fix_target(v.get("labels"))
     if fix is not None:
         out["fix_release"] = fix  # checked alone and ahead of the line (ORCH-552)

@@ -139,6 +139,10 @@ test('result text is never markup and a web page sits in an empty sandbox', () =
   assert.ok(markup.every(m => !m.includes('onerror')), 'item text went into innerHTML');
   const frame = UI.result({type: 'page', name: 'p.html', src: 'p.html'}, {size: 'lg'}).all(n => n.tag === 'iframe')[0];
   assert.equal(frame.attrs.sandbox, '');
+  // a page handed over as text (the Files add-on, ORCH-6558) is shown the same way, not called empty
+  const own = UI.result({type: 'page', name: 'p.html', size: 20, html: '<h1>Hi</h1>'}, {size: 'sm'}).all(n => n.tag === 'iframe')[0];
+  assert.equal(own.srcdoc, '<h1>Hi</h1>'); assert.equal(own.attrs.sandbox, '');
+  assert.match(UI.result({type: 'page', name: 'p.html', size: 0, html: ''}, {size: 'sm'}).textContent, /This page is empty/);
 });
 
 test('numbers in words use the right singular and plural', () => {
@@ -147,6 +151,18 @@ test('numbers in words use the right singular and plural', () => {
   const pdf = UI.result({type: 'pdf', name: 'o.pdf', src: 'o.pdf', pages: 1}).textContent;
   assert.match(pdf, /1 page/);
   assert.doesNotMatch(pdf, /1 pages/);
+});
+
+test('a PDF opened big: the viewer on a page of orch, its own tab from a closed frame', () => {
+  const big = () => { UI.resultOverlay([{type: 'pdf', name: 'o.pdf', src: 'o.pdf?x', href: 'o.pdf?x'}], 0); return body.lastChild.find('result-ov-body')[0]; };
+  assert.equal(big().all(n => n.tag === 'object').length, 1);
+  window.origin = 'null';  // what a sandboxed page has
+  try {
+    const box = big(), link = box.all(n => n.tag === 'a')[0];
+    assert.equal(box.all(n => n.tag === 'object').length, 0);  // a white box in every browser
+    assert.equal(link.textContent, 'Open in new tab');
+    assert.equal(link.href, 'o.pdf?x'); assert.equal(link.target, '_blank');
+  } finally { delete window.origin; }
 });
 
 test('too big shows only the first part with a plain sentence', () => {

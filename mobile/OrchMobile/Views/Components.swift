@@ -280,7 +280,7 @@ struct JumpToLatestButton: View {
     let count: Int
     var body: some View {
         VStack(spacing: 0) {
-            Image(systemName: "arrow.down").themeFont(18)
+            Image(systemName: "arrow.down").themeFont(18).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             if count > 0 { Text("\(count)").themeFont(11, .semibold) }
         }.frame(minWidth: 44, minHeight: 44).foregroundStyle(Theme.brand)
             .background(Theme.surface3, in: Circle()).accessibilityLabel(count > 0 ? "Jump to latest, \(count) unread" : "Jump to latest")

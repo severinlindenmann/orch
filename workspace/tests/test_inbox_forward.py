@@ -55,6 +55,16 @@ def test_two_workspaces_get_every_word_and_file(proj, two):
     assert sorted(t["name"] for t in shown) == ["Servers", "Travel"]
 
 
+def test_a_workspace_without_a_name_of_its_own_is_named_by_its_folder(proj, two):
+    """ORCH-6543: the other side read "Forwarded from None"."""
+    assert config.workspace_name(proj) is None
+    batch, _ = _drop(proj, text="hello")
+    inbox_forward.forward(proj, [batch], ["Servers"], by=ME)
+    words = [m["body"]["text"] for m in two.sent if m["body"].get("text")]
+    assert words and all(w.startswith(f"Forwarded from {proj.name}: ") for w in words)
+    assert f"Forwarded by the workspace {proj.name}." in _bytes(two, _files_sent(two, PEER)[0]).decode()
+
+
 def test_the_same_forward_again_sends_nothing_twice(proj, two):
     batch, _ = _drop(proj, text="hello")
     inbox_forward.forward(proj, [batch], ["Servers"], by=ME)

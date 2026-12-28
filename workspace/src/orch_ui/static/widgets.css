@@ -1740,7 +1740,10 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
 .wall-meta{display:flex;flex-wrap:wrap;gap:0 var(--s3);align-items:center}
 .wall-foot{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;min-height:var(--s7)}
 .wall-steps{display:inline-flex;gap:var(--s2);align-items:center}
-.wall-acts{display:inline-flex;gap:var(--s2);align-items:center;margin-left:auto}  /* a tile's buttons wrap as one group, never ⋯ alone (ORCH-1663) */
+/* a tile's buttons wrap as one group, never ⋯ alone (ORCH-1663); a tile too narrow for them in one row (pinned, beside an
+   open pane) has its round buttons (.wall-icons) together under Open ticket (ORCH-6559) */
+.wall-acts{display:inline-flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s2);align-items:center;margin-left:auto}
+.wall-icons{display:inline-flex;gap:var(--s2);align-items:center}
 .wall-steps .progress{width:60px}
 .wall-steps .meta{margin:0}
 .wall-tk{display:inline-flex;align-items:center;min-height:var(--s6);font-size:var(--fs-meta);color:var(--brand);white-space:nowrap}
@@ -1766,6 +1769,8 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
   /* pinned sits beside needs you and working only when it holds tiles; an empty one leaves the whole width to them */
   .wall-bands:has([data-band=pin] .wall-tiles) .wall-band:is([data-band=pin]){grid-column:span 2}
   .wall-bands:has([data-band=pin] .wall-tiles) .wall-band:is([data-band=need]){grid-column:span 4}
+  /* the pinned band is the left one and may be narrower than the menu of ⋯: it opens to the right, not under the side menu (ORCH-6559) */
+  .wall-band[data-band=pin] .wall-tile .live-pop{right:auto;left:0}
   .wall-bands:has([data-band=queue]) .wall-band:is([data-band=queue],[data-band=idle]){grid-column:span 3}
 }
 @media(max-width:720px){
@@ -1904,10 +1909,15 @@ body:has(.swipe-scrim) .ui-toasts{top:max(16px,env(safe-area-inset-top));bottom:
 @media(max-width:720px){.cal-week{display:none}.cal-days{display:grid;gap:var(--s4)}}
 /* a row's buttons as one group (.row-acts): on a phone they move under the words instead of squeezing them */
 .row-acts{display:flex;flex:none;align-items:center;gap:var(--s2)}
-@media(max-width:600px){.list-row:has(>.row-acts){flex-wrap:wrap}.list-row>.row-acts{width:100%;justify-content:flex-end}}
+/* with a chip that holds a name (Ticket: …) the chip wraps, so the row's own words and the buttons keep their room */
+.list-row>.row-acts:has(>.chip){flex:0 1 auto;min-width:0;max-width:60%}
+.list-row>.row-acts>.chip{min-width:0;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:600px){.list-row:has(>.row-acts){flex-wrap:wrap}.list-row>.row-acts,.list-row>.row-acts:has(>.chip){width:100%;max-width:none;justify-content:flex-end}}
 /* List row with visible actions (issue 863): a block list item whose buttons (Edit, Delete) show without opening the row */
 .acc-li>.row-acts{align-self:center;padding:var(--s2) var(--s3)}
 @media(max-width:600px){.acc-li>.row-acts{width:100%;justify-content:flex-end;padding-top:0}}
+/* a switch with its word beside it goes under the words as one pair too: alone it slipped into the card's corner (ORCH-6542) */
+@media(max-width:600px){.acc-li>.li-row:has(~.switch-text){flex:1 1 100%;padding-bottom:0}.acc-li>.switch-text{margin:0 0 var(--s3) auto}.acc-li>.switch-text~.switch{margin:0 var(--s4) var(--s3) 0}}
 /* File card (issue 1025): one .file-tile per file in a .file-grid (thumbnail, name, kind · size · date); the whole card is
    one .file-preview-link button. List mode: .files-collection[data-view-mode=list]. Loading: .file-tile.skeleton-tile. */
 .file-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s4);padding:var(--s1) 0 20px}
@@ -2010,7 +2020,8 @@ button.gtree-row:hover{background:var(--surface-2)}
 /* the message box stays at the bottom of the pane while the chat above it scrolls (draft D, ORCH-695) */
 /* on a phone the field is 16 px; its hint keeps the body size, so a wider font does not wrap it onto a second line and
    push the newest message out of the chat (ORCH-5730) */
-.live-msg textarea::placeholder{font-size:var(--fs-body)}
+/* a hint longer than its room (beside Continue helper) stays on one line, never cut through a second one; Safari ends it with … (ORCH-6547) */
+.live-msg textarea::placeholder{font-size:var(--fs-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* the box inside a pane keeps its rows close (4 px), so the chat above keeps room for its newest message (ORCH-1361) */
 .live-pb[data-live-body]>.live-msg .composer-row form{gap:var(--s1)}
 .live-pb[data-live-body]>.live-msg{position:sticky;bottom:calc(-1 * var(--s3));z-index:1;padding-bottom:var(--s3);margin-bottom:calc(-1 * var(--s3));background:var(--surface)}
@@ -3356,7 +3367,7 @@ button.status-row-none{color:var(--text-muted)}
 .role-run-row[open] .role-open{visibility:hidden}
 .role-run-detail{padding-top:0;padding-left:calc(var(--s4) + var(--s5))}
 .role-run-detail ul{margin:0;padding-left:var(--s5)}
-.role-chat>.live-chat{max-height:50vh;margin-bottom:var(--s3)}
+.role-chat>.live-chat{flex:0 1 auto;max-height:50vh;margin-bottom:var(--s3)}  /* as high as its words, up to half the screen: the page gives it no height to fill (ORCH-6542) */
 .role-chat>.live-chat>*{flex:none}
 .role-chat .live-ask,.role-chat .ticket-question,.card-row .live-ask{margin:0;padding:var(--s3);border:1px solid var(--needs-you);border-radius:var(--r1);background:var(--warning-soft)}
 .card-row .live-ask{margin-top:var(--s2)}  /* ORCH-1643: under the ticket name of a Review row */

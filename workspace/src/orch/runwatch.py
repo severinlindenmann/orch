@@ -740,6 +740,8 @@ def list_text(rows: list[dict], line: list[dict] | None = None) -> str:
 
 
 LOG_TAIL_BYTES = 64 * 1024  # how much of a one-step run's log is read for its last lines
+# Windows: a virus scanner or a sync program holds a new file for a moment; how long log_tail waits for it
+LOG_HELD_WAITS = (0.05, 0.1, 0.2)
 
 
 def log_tail(root: Path, rec: dict, lines: int = SCREEN_LINES) -> list[str]:
@@ -748,10 +750,17 @@ def log_tail(root: Path, rec: dict, lines: int = SCREEN_LINES) -> list[str]:
     [] when there is no log yet. Read-only (ORCH-1797: Focus shows it where no live screen can be had)."""
     from orch.phone_view import redact
 
-    try:
-        data = runs.log_bytes(runs.log_file(root, rec if isinstance(rec, dict) else None), LOG_TAIL_BYTES + 1)
-    except OSError:
-        return []
+    path = runs.log_file(root, rec if isinstance(rec, dict) else None)
+    for wait in (*LOG_HELD_WAITS, None):
+        try:
+            data = runs.log_bytes(path, LOG_TAIL_BYTES + 1)
+            break
+        except PermissionError:  # another program holds it for a moment: that is not "no log"
+            if wait is None:
+                return []
+            time.sleep(wait)
+        except OSError:
+            return []
     start = len(data) > LOG_TAIL_BYTES  # one byte more was asked for: there is more before it
     raw = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if start:

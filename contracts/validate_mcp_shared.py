@@ -123,6 +123,25 @@ def _depth(v):
     return 0
 
 
+def _beyond(n):
+    """A whole number that needs more than 64 bits: a relay that rounds it could name another thing."""
+    return type(n) is int and not -(2**63) <= n < 2**64
+
+
+def _any_beyond(v):
+    if isinstance(v, (dict, list)):
+        return any(map(_any_beyond, v.values() if isinstance(v, dict) else v))
+    return _beyond(v)
+
+
+def _beyond_as_text(v):
+    if isinstance(v, dict):
+        return {k: _beyond_as_text(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_beyond_as_text(x) for x in v]
+    return str(v) if _beyond(v) else v
+
+
 def _http(status, error, **headers):
     return {"status": status, "error": error, **({"headers": headers} if headers else {})}
 
@@ -176,6 +195,8 @@ def receive(vec, case):
             raise ValueError
     except ValueError:
         return _http(400, "invalid")
+    if _any_beyond(msg):
+        return _rpc(400, rid, -32602)
     method, is_call = msg["method"], msg["method"] == "tools/call"
     done = {"status": 202}
     meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
@@ -311,7 +332,7 @@ def answer(vec, case):
     if status >= 500:
         return bad("maybe_done")
     last = None
-    for msg in got.get("messages", []):
+    for msg in [_beyond_as_text(json.loads(got["raw"]))] if "raw" in got else got.get("messages", []):
         if isinstance(msg, dict) and "method" in msg and msg.get("id") is not None and msg["method"] != "ping":
             return bad("asks_person")
         if isinstance(msg, dict) and "method" not in msg and msg.get("id") == "<relay>":
@@ -339,7 +360,7 @@ def answer(vec, case):
 
 def story(vec, case):
     """Replays steps; one short word per step that is a message."""
-    made, ticked, on, signed_in = {}, set(case["ticked"]), True, True
+    made, ticked, on, signed_in, tools = {}, set(case["ticked"]), True, True, True
     running, out = {}, []
     now = 0
     for s in case["steps"]:
@@ -377,7 +398,7 @@ def story(vec, case):
             else:
                 if sid in made:
                     made[sid]["used"] = now
-                out.append("stopped" if not on else "signin_needed" if not signed_in else "passed")
+                out.append("tool_off" if not tools else "stopped" if not on else "signin_needed" if not signed_in else "passed")
                 if out[-1] == "passed" and s.get("call"):
                     running[s["call"]] = ws
         elif do == "server says 404":
@@ -406,8 +427,10 @@ def story(vec, case):
             on = True
         elif do == "sign in":
             signed_in = True
+        elif do == "tick tools":
+            tools = True
         elif do == "new address":
-            ticked, signed_in = set(), False
+            ticked, signed_in, tools = set(), False, False
             end()
         else:
             raise ValueError(do)

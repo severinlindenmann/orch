@@ -628,8 +628,12 @@ def _read_texts(con, root: Path, folds: bool, seconds, pr: Progress, on_progress
 
 
 # ---- search
+# quote marks around words ("Müller AG", „Müller“) are how people type a search, not part of what they look for
+QUOTES = dict.fromkeys(map(ord, '"“”„«»'), " ")
+
+
 def _terms(q: str) -> tuple[list[str], list[str]]:
-    words = [w for w in fold(q).split() if w]
+    words = [w for w in fold(q).translate(QUOTES).split() if w]
     return [w for w in words if len(w) >= 3], [w for w in words if len(w) < 3]
 
 

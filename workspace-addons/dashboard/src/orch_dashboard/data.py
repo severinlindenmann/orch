@@ -3663,6 +3663,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     try:
         got = f_tickets.result()
     except Late:  # the copy the page shows stays as it is until they are read
+        parts.settle()
         state = {**parts.held, "late": parts.late()}
         return {**state, "rev": state_rev(state)}
     tickets, skipped = got[0], got[1]

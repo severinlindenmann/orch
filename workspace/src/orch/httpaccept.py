@@ -20,6 +20,8 @@ shortens the process's switch interval to SWITCH_INTERVAL. Measured (150 connect
 150 every round. With nothing busy socketserver's loop also lost up to 16 of 150; BurstAccept none.
 
 `BurstAccept` goes first in the bases of a socketserver server (ThreadingHTTPServer). Handlers need no change.
+
+`PageServer` is the plain server of an add-on's page: the browser asks it for about a dozen files at once.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ import select
 import socket
 import sys
 import threading
+from http.server import ThreadingHTTPServer
 
 WAITING_MAX = 1024  # connections taken and not yet started; past this the rest wait in the kernel's queue
 SWITCH_INTERVAL = 0.0005  # seconds: how long a busy thread may keep the GIL from the accept thread
@@ -182,3 +185,10 @@ class BurstAccept:
             waiting.put(conn)
             took += 1
         return True
+
+
+class PageServer(ThreadingHTTPServer):
+    """An add-on's page server. The page asks for about a dozen files at once; before Python 3.15 only 5
+    connections may wait, and on a busy computer the system resets the rest (ORCH-6540, ORCH-6541)."""
+
+    request_queue_size = 128

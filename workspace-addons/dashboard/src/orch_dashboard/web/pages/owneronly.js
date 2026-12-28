@@ -23,6 +23,7 @@ const OWNER_CONTROLS = [
   ['[data-wh-off]', 'webhook.off'],
   ['[data-renew], [data-replace], [data-approve]', 'logins.renew'],
   ['[data-sync-allow]', 'addon.allow'],
+  ['[data-addon-edit]', 'schedule'],  // the Edit window of a repeat: its Save is refused
   ['[data-action="update-check-back"]', 'update.start'],
   ['[data-action="update-check-ok"], [data-action="auto-update-note-ok"]', 'update.note.dismiss'],
   ['[data-key="live-ok-allow"], [data-key="live-ok-deny"]', 'term.confirm'],
@@ -33,7 +34,7 @@ const OWNER_CONTROLS = [
   ['[data-key^="need-core:moved:"] button', 'addon.dismiss'],
   ['[data-chat-key="show"], [data-chat-key="copy"], [data-chat-key^="delete"], [data-chat-key="undo"]', 'chat.key.show'],
   ['[data-key^="role-setting-"] button, [data-key^="role-setting-"] select, [data-key^="role-setting-"] input', 'schedule'],
-  ['[data-browse-act="open"], [data-browse-act="add"], [data-browse-act="confirm"], [data-browse-act="remove"]', 'browse.take'],
+  ['[data-browse-act="open"], [data-browse-act="add"], [data-browse-act="confirm"], [data-browse-act="remove"], [data-browse-act="lock"], [data-browse-act="all"]', 'browse.take'],
   ['[data-native]:not([data-native$="-copy"], [data-native$="-open"], [data-native="link-text"])', 'link.share'],
 ];
 // What stays open in Settings: finding, opening and closing, copying, this person's own sign-in, reporting a problem.

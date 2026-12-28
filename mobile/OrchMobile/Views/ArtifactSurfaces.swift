@@ -230,7 +230,11 @@ struct PDFSurface: UIViewRepresentable {
             lastPins = parent.store.pins
             for i in 0..<document.pageCount {
                 guard let page = document.page(at: i) else { continue }
-                for annotation in page.annotations where annotation is PinAnnotation { page.removeAnnotation(annotation) }
+                for annotation in page.annotations where annotation is PinAnnotation {
+                    annotation.shouldDisplay = false   // a removed pin stays painted until the page is told to draw again
+                    page.removeAnnotation(annotation)
+                    view.annotationsChanged(on: page)
+                }
                 let box = page.bounds(for: .cropBox)
                 for pin in parent.store.pins where pin.place.page == i + 1 {
                     let point = CGPoint(x: box.minX + box.width * pin.place.x, y: box.maxY - box.height * pin.place.y)

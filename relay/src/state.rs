@@ -321,6 +321,7 @@ impl App {
                 "could not bring the web devices' workspace lists in line at start: {e}"
             );
         }
+        crate::mcpcall::after_start(&conn).map_err(|e| e.to_string())?;
         crate::store::write_schema(&conn).map_err(crate::store::start_error)?;
         let limits = upload_limits_from_env();
         Ok(Arc::new(App {

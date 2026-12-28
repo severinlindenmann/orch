@@ -221,6 +221,61 @@ def test_focus_gets_the_readable_log_of_a_one_step_run(proj):
     assert not any('"type"' in r for r in rows)
 
 
+def _log(proj):
+    log = proj / ".orch" / "run" / "logs" / "t_x-r_1.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("Reading the ticket.\n", encoding="utf-8")
+    return log, {"log": str(log.relative_to(proj))}
+
+
+def test_a_log_another_program_holds_for_a_moment_still_shows(proj, monkeypatch):
+    """Windows, ORCH-6590: a virus scan holds a new file for a moment. Focus said "no log" for it."""
+    log, rec = _log(proj)
+    tries, read = [], runwatch.runs.log_bytes
+
+    def held(path, last):
+        tries.append(path)
+        if len(tries) < 3:
+            raise PermissionError(13, "held by another program")
+        return read(path, last)
+
+    monkeypatch.setattr(runwatch.runs, "log_bytes", held)
+    monkeypatch.setattr(runwatch, "LOG_HELD_WAITS", (0, 0, 0), raising=False)
+    assert runwatch.log_tail(proj, rec, 20) == ["Reading the ticket."]
+    tries.clear()
+    monkeypatch.setattr(runwatch, "LOG_HELD_WAITS", (0,), raising=False)
+    assert runwatch.log_tail(proj, rec, 20) == []  # held for longer: no log now, never an error
+    log.unlink()
+    tries.clear()
+    monkeypatch.setattr(runwatch.runs, "log_bytes", read)
+    monkeypatch.setattr(runwatch.time, "sleep", lambda s: tries.append(s))
+    assert runwatch.log_tail(proj, rec, 20) == [] and not tries  # no log yet: no wait either
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to open a file another program holds")
+def test_a_log_windows_really_holds_for_a_moment_still_shows(proj, monkeypatch):
+    import ctypes
+    import threading
+
+    log, rec = _log(proj)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = ctypes.c_void_p
+    k32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    k32.CreateFileW.argtypes += [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = k32.CreateFileW(str(log), 0x80000000, 0, None, 3, 0x80, None)  # read, shared with nobody
+    assert handle != ctypes.c_void_p(-1).value
+    monkeypatch.setattr(
+        runwatch, "LOG_HELD_WAITS", (0.1,) * 100, raising=False
+    )  # a busy computer starts the timer late
+    timer = threading.Timer(0.3, k32.CloseHandle, [handle])
+    timer.start()
+    try:
+        assert runwatch.log_tail(proj, rec, 20) == ["Reading the ticket."]
+    finally:
+        timer.join()
+
+
 @pytest.mark.skipif(os.name == "nt", reason="no tmux on Windows")
 def test_tmux_runs_by_name_on_path_and_by_its_path_off_it(tmp_path, monkeypatch):
     """On PATH nothing changes (`tmux`); off PATH the found program runs by its full path."""

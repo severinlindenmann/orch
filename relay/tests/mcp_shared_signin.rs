@@ -430,7 +430,7 @@ async fn only_a_tick_gives_access() {
         404
     );
     assert_eq!(c.one().await["workspaces"].as_array().unwrap().len(), 2);
-    // it hears that something changed, and until ORCH-5191 nothing of the server
+    // it hears that something changed, and of the server only its label
     assert!(c
         .t
         .inbox(&b)
@@ -438,7 +438,8 @@ async fn only_a_tick_gives_access() {
         .iter()
         .any(|m| m["type"] == "refresh-hint"));
     let snap = c.t.call(&b, "GET", "/v1/refresh", None).await.1;
-    assert!(!snap.to_string().contains("crm"), "{snap}");
+    assert_eq!(snap["mcp_shared"], json!({"crm": {"label": "crm"}}));
+    assert!(!snap.to_string().contains("crm.example"), "{snap}");
     // taken away; linked again with a new key; deleted
     c.t.admin_json("DELETE", &tick(&a), None).await;
     assert_eq!(c.one().await["workspaces"], json!([b.id]));

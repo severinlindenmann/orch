@@ -39,10 +39,14 @@ class Git:
             ["-c", f'credential.helper=!"{gh}" auth git-credential'] if gh else []
         )
 
-    def run(self, *args: str, timeout: int = 300, ok=(0,)) -> subprocess.CompletedProcess:
+    def run(
+        self, *args: str, timeout: int = 300, ok=(0,), attributes: str = ""
+    ) -> subprocess.CompletedProcess:
         # no inherited GIT_DIR / GIT_WORK_TREE / ...: they would point git at another repository
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         env.update(GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+        if attributes:  # git older than 2.41 does not know it and merges without them, as before
+            env["GIT_ATTR_SOURCE"] = attributes
         try:
             got = subprocess.run(
                 [self.git, *self.cred, f"--git-dir={self.dir}", *args],
@@ -100,11 +104,15 @@ class Git:
         return sha
 
     def build(self, base_sha: str, heads: list[tuple[int, str]]) -> tuple[str, list[int], list[int]]:
-        """Merge each (number, head sha) on top of base_sha in order. Returns (result sha, included, conflicted)."""
+        """Merge each (number, head sha) on top of base_sha in order. Returns (result sha, included, conflicted).
+        How a file is merged (.gitattributes: docs/decisions.md keeps both sides, #6069) is read from base_sha: a
+        bare copy has no work folder to read it from, and a pull request must not choose it for itself."""
         cur, included, conflicted = base_sha, [], []
         ident = [] if self._has_identity() else ["-c", f"user.name={NAME}", "-c", f"user.email={EMAIL}"]
         for n, head in heads:
-            got = self.run("merge-tree", "--write-tree", "--no-messages", cur, head, ok=(0, 1))
+            got = self.run(
+                "merge-tree", "--write-tree", "--no-messages", cur, head, ok=(0, 1), attributes=base_sha
+            )
             tree = (got.stdout.splitlines() or [""])[0].strip()
             if got.returncode == 1 or not SHA.fullmatch(tree):
                 conflicted.append(n)

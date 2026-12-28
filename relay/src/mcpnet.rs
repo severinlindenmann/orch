@@ -66,11 +66,14 @@ pub fn check(raw: &str) -> Option<Url> {
     ok.then_some(u)
 }
 
-fn guarded() -> ClientBuilder {
+pub(crate) fn guarded() -> ClientBuilder {
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .referer(false)
         .no_proxy()
+        // HTTP/2 sends the headers, sign-in and marked arguments included, before the body is asked for; HTTP/1 sends
+        // both or nothing, and `mcpwire::Latch` stands in the body
+        .http1_only()
         .connect_timeout(CONNECT)
 }
 

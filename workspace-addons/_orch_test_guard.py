@@ -165,6 +165,27 @@ def check_real_home(session) -> None:
         session.exitstatus = 1
 
 
+def page_tests(tests: Path) -> list[Path]:
+    """The page tests of an add-on (its own *.test.js files), for a parametrized test that calls `run_page_test`:
+    so they run wherever the add-on's Python tests run, a new file too (ORCH-6577)."""
+    return sorted(p for p in tests.iterdir() if p.name.endswith((".test.js", ".test.mjs", ".test.cjs")))
+
+
+def run_page_test(file: Path) -> None:
+    """One page test file with node. A computer without node skips it; a check on GitHub never does."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        assert not os.environ.get("CI"), "node is missing on this runner, so no page test would run"
+        pytest.skip("node is not installed")
+    out = subprocess.run(
+        [node, "--test", str(file)], check=False, capture_output=True, encoding="utf-8", timeout=120
+    )
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
 # Starts a server's real command and hands the stop signal to one of its side threads, as Linux does now and
 # then while that thread starts a program (ORCH-6498). Sent once the main thread stayed at one place for 1.5 s.
 _SIDE_STOP = """
