@@ -37,11 +37,17 @@ async fn walk(name: &str) {
         }
     }
     // the ids in the workspace's log are the relay's
-    let ids: Vec<&str> = said.lines().filter_map(|l| l.strip_prefix("CALL ")).collect();
+    let ids: Vec<&str> = said
+        .lines()
+        .filter_map(|l| l.strip_prefix("CALL "))
+        .collect();
     let log = c.log().await;
     assert!(ids.len() >= 2);
     for id in ids {
-        assert!(log.iter().any(|l| l["call"] == id), "{id} is not in the relay's log");
+        assert!(
+            log.iter().any(|l| l["call"] == id),
+            "{id} is not in the relay's log"
+        );
     }
     assert!(!said.contains(TOKEN) && !said.contains(RENEWAL));
 }
