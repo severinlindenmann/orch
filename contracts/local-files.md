@@ -230,17 +230,21 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
 - **Helper sandbox** (ORCH-4379, off by default): `sandbox.json` in the orch home, keyed by the workspace's real path:
   `{mode: off|on|required, network: open|list|off, hosts: [...], tickets: {<ticket id>: {mode?, network?}}}`. A ticket's entry
   only narrows. A file that cannot be read refuses every start. A run that began with the sandbox on carries `sandbox` (the
-  start line) and `sandbox_limits` on its run record; with it off nothing is written.
+  start line) and `sandbox_limits` on its run record; with it off nothing is written. Beside `mode`, `chat` is the id of the
+  Chat's ticket (or null), noted when the sandbox is first switched on and when the Chat is made later: `general` in a
+  ticket file gives a limited helper nothing.
 - **Allowed for one ticket** (ORCH-4383): `sandbox-allow.json` in the orch home, keyed like `sandbox.json`:
   `{<workspace>: {<ticket>: [{kind: "folder"|"address", what, question, by, at}]}}`. Written only by a person's answer to a
   question of kind `sandbox:allow`; the entry goes with Take back and when the ticket is done or dropped. One that cannot be
   read opens nothing. The question's `action.sandbox` is `{kind, what, why}`; its words are orch's own, and an answer to one
   with other words is refused.
 - **Run token** (ORCH-4379): only while a helper with the sandbox on works. `sandbox-runs/<run>.json` in the orch home:
-  `{run, ticket, agent, root, limits: {mode, network, hosts}, token_sha256, pid, pid_started, agent_pid?,
+  `{run, ticket, agent, root, limits: {mode, network, hosts}, chat, bound, token_sha256, pid, pid_started, agent_pid?,
   agent_pid_started?}`; the token itself beside it in `<run>.token` (0600), named to the helper in
   `ORCH_RUN_TOKEN_FILE`. Both are deleted when the helper's process ends. orch commands of that process are refused
-  unless listed in `orch.runtoken.COMMANDS`, and change its own ticket only.
+  unless listed in `orch.runtoken.COMMANDS`, and change its own ticket only. `bound` names the folder
+  `sandbox-runs/bound-<workspace>-<ticket>/`; its `ticket.json` `{ticket}` is the one a person bound that session to. Only
+  this file gives a limited session that ticket, never `bound_to` in the ticket file.
 - **Clean start** (ORCH-4380): only while a helper with the sandbox on works. `orch-box-<pid>-<random>/` (0700) in the
   system's temporary folder is its home, settings and temporary folder; deleted when its process ends, and one of a killed
   wrapper at the next start. In the orch home: `sandbox-signin-<hash>` and `.tried` beside it (a lock and the time of the last

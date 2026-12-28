@@ -371,14 +371,6 @@ def _program(argv0: str, env: dict, home: str) -> list[str]:
     return [p for p in dict.fromkeys(out) if not _under(home, p)]
 
 
-def _own_tickets(box) -> list[str]:
-    """The run's ticket, and the one a person bound a session without a ticket to."""
-    from orch import sessions
-
-    also = sessions.bound(box.root, box.tid)
-    return [box.tid, *([also["id"]] if also else [])]
-
-
 def _orch_rules(root: str, run: str, tids: list[str]) -> list[str]:
     """What of the workspace's .orch is open, the last word on it."""
     orch = os.path.join(root, ".orch")
@@ -422,7 +414,7 @@ def profile(
             "orch cannot limit a helper in a workspace that is the whole home folder. Move the workspace "
             "into a folder of its own, or: orch config set sandbox.mode off"
         )
-    from orch import sandbox_later
+    from orch import runtoken, sandbox_later
     from orch.sandboxrun import projects
 
     shops = [_real(p) for p in projects(Path(root))]
@@ -539,7 +531,7 @@ def profile(
         f"(deny file-write* file-link {_lit(dict.fromkeys(fixed))} {_sub(shut)} {by_path})",
         # the folder of the copies itself stays: a link there would open where it leads at the next start
         *([f"(deny file-write* file-link (literal {_q(_real(box.copies))}))"] if box.copies else []),
-        *_orch_rules(root, box.run, _own_tickets(box)),
+        *_orch_rules(root, box.run, runtoken.own_tickets(box.root, {**box.record, "ticket": box.tid})),
         # the network: the proxy, and servers of the helper's own
         f"(allow network-outbound {net})",
         '(allow network-bind network-inbound (local ip "localhost:*"))',

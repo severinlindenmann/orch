@@ -584,10 +584,14 @@ def _orch_home(box, view: _View, tmp: Path) -> None:
         (runs / f"{box.run}.json").write_text(json.dumps(rec), encoding="utf-8")
         shutil.copyfile(box.token, runs / box.token.name)
         os.chmod(runs / box.token.name, 0o600)
+        bound = Path(box.record["bound"])  # the real folder: a person may bind a session that runs
+        (runs / bound.name).mkdir()
     at = view.write(home, mine)
     for name in ("sandbox.json", "sandbox-runs"):
         if (mine / name).exists():
             view.at[str(at / name)] = ("--ro-bind", str(mine / name))
+    if box.token is not None:
+        view.at[str(at / "sandbox-runs" / bound.name)] = ("--ro-bind", str(bound))
 
 
 # ------------------------------------------------------------------ the engine (contract: sandboxrun)

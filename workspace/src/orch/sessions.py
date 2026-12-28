@@ -26,7 +26,7 @@ import os
 import time
 from pathlib import Path
 
-from orch import adapters, manager, runs, runs_live, sandbox, sessionmode, termserver, tickets
+from orch import adapters, manager, runs, runs_live, runtoken, sandbox, sessionmode, termserver, tickets
 from orch.errors import Refused
 
 KINDS = ("empty", "chat", "terminal", "manager")
@@ -458,7 +458,7 @@ def bound(root: Path, hidden: str) -> dict | None:
     a plain terminal's while the terminal is open."""
     try:
         h = tickets.load(root, hidden)
-        tid = h.get("bound_to")
+        tid = runtoken.noted(root, hidden) or h.get("bound_to")
         if not isinstance(tid, str):
             return None
         if h.get("session") == "empty" and _claim_of(root, tid, hidden) is None:
@@ -536,6 +536,11 @@ def bind(root: Path, kind: str, number: int | None, ticket: str, by: str) -> dic
                 pass
     if cur:
         _end_binding(root, hidden, cur["id"], by)
+    # a limited session gets the right to the ticket from this note alone, never from bound_to
+    limited = kind == "empty" and (
+        sandbox.effective(root, hidden)["mode"] != "off" or runtoken.limits_of(rec.get("run")) is not None
+    )
+    runtoken.note_bound(root, hidden, tid if limited else None)
     tickets.apply_op(root, hidden, lambda h: h.__setitem__("bound_to", tid), by=by)
     key = t.get("key") or tid
 
@@ -563,11 +568,12 @@ def unbind(root: Path, hidden: str, by: str) -> str | None:
     """End the binding of the session on this hidden ticket (its end, or `orch session unbind`): the claim it
     holds on the ticket ends. The id of the ticket it was bound to, None when it was not."""
     try:
-        tid = tickets.load(root, hidden).get("bound_to")
+        tid = runtoken.noted(root, hidden) or tickets.load(root, hidden).get("bound_to")
     except Exception:  # noqa: BLE001
         return None
     if not isinstance(tid, str):
         return None
+    runtoken.note_bound(root, hidden, None)
     _end_binding(root, hidden, tid, by)
     tickets.apply_op(root, hidden, lambda h: h.pop("bound_to", None), by=by)
     return tid
@@ -576,17 +582,21 @@ def unbind(root: Path, hidden: str, by: str) -> str | None:
 def _rebind(root: Path, hidden: str, by: str) -> list[str]:
     """After a new start of the empty helper on hidden (a new permission mode, or after it ended by itself):
     still bound to an open ticket whose claim it lost, it takes the claim again with its new process; when
-    another helper took the ticket meanwhile, the binding ends."""
+    another helper took the ticket meanwhile, the binding ends. A limited helper is bound again only to the
+    ticket noted outside its reach."""
     try:
         h = tickets.load(root, hidden)
     except Exception:  # noqa: BLE001
         return []
-    tid = h.get("bound_to")
+    tid = runtoken.noted(root, hidden)
+    if tid is None and sandbox.effective(root, hidden)["mode"] == "off":
+        tid = h.get("bound_to")
     if not isinstance(tid, str) or _claim_of(root, tid, hidden) is not None:
         return []
     try:  # its old claim is dead, so bind() sees no binding and takes the claim again
         bind(root, "empty", tickets.session_number(h), tid, by)
     except Exception as e:  # noqa: BLE001 - busy, finished or gone: it starts without a ticket
+        runtoken.note_bound(root, hidden, None)
         tickets.apply_op(root, hidden, lambda x: x.pop("bound_to", None), by=by)
         return [f"It starts without a ticket: {e}"]
     return []

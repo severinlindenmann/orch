@@ -13,7 +13,7 @@ import types
 
 import pytest
 
-from orch import cli, config, runs, runtoken, sandbox, sandboxrun, tickets
+from orch import cli, config, runs, runs_live, runtoken, sandbox, sandboxrun, sessions, tickets
 from orch.errors import Refused
 
 PERSON = ("--by", "human:owner")
@@ -42,6 +42,70 @@ def _refused(got, words):
 
 
 # ---------------------------------------------------------------- its own ticket, and nothing else
+
+
+def _write_ticket(root, tid, **fields):
+    """As a helper does: past orch, straight into the file."""
+    p = tickets.ticket_path(root, tid)
+    p.write_text(json.dumps({**json.loads(p.read_text(encoding="utf-8")), **fields}), encoding="utf-8")
+
+
+def _live(root, tid):
+    """A limited helper that runs live on this ticket; its token record."""
+    run = runs.claim(root, tid, "human:t", "claude", "live", pid=os.getpid())["run"]
+    return runtoken.mint(root, run, tid, "claude", sandbox.effective(root, tid))
+
+
+def test_a_session_works_the_ticket_a_person_bound_it_to_and_no_other(limited, monkeypatch):
+    root, other = limited.root, limited.other
+    tid = tickets.ensure_session(root, "empty", "human:t")
+    rec = _live(root, tid)
+    monkeypatch.setattr(runs_live, "send", lambda *a, **k: None)
+    monkeypatch.setattr(sessions, "_is_open", lambda *a: True)
+    sessions.bind(root, "empty", 1, other, "human:t")
+    assert runtoken.own_tickets(root, rec) == [tid, other]
+    third = tickets.create(root, "Third", "human:t")["id"]
+    _write_ticket(root, tid, bound_to=third)
+    assert runtoken.own_tickets(root, rec) == [tid, other] and sessions.bound(root, tid)["id"] == other
+    _write_ticket(root, tid, bound_to=None)  # hidden from the ticket: the person still sees and ends it
+    assert sessions.unbind(root, tid, "human:t") == other
+    assert runtoken.own_tickets(root, rec) == [tid] and runs.read(root, other) is None
+    runtoken.end(rec)
+    assert not os.path.exists(rec["bound"])
+
+
+def test_a_restart_binds_a_limited_session_only_to_what_orch_noted(limited, monkeypatch):
+    root, other = limited.root, limited.other
+    tid = tickets.ensure_session(root, "empty", "human:t")
+    monkeypatch.setattr(sessions, "_is_open", lambda *a: True)
+    _write_ticket(root, tid, bound_to=other)
+    assert sessions._rebind(root, tid, "human:t") == [] and runs.read(root, other) is None  # no token yet
+    rec = _live(root, tid)
+    assert sessions._rebind(root, tid, "human:t") == [] and runs.read(root, other) is None
+    assert runtoken.own_tickets(root, rec) == [tid]
+    runtoken.end(rec)
+
+
+def test_only_the_real_chat_has_the_chats_commands(limited):
+    root = limited.root
+    limits = sandbox.effective(root, None)
+    _write_ticket(root, limited.own, general=True)
+    rec = runtoken.mint(root, "r_abc12345", limited.own, "claude", limits)
+    assert rec["chat"] is False
+    _refused(limited.run("log", limited.other, "x"), "its own ticket only")
+    _write_ticket(root, limited.own, general=False)
+    chat = tickets.ensure_general(root, "human:t")  # made after the sandbox was switched on
+    assert sandbox.chat_id(root) == chat
+    rec = runtoken.mint(root, "r_chat1234", chat, "claude", limits)
+    assert rec["chat"] is True
+    runtoken.end(rec)
+
+
+def test_a_chat_that_was_there_before_the_sandbox_stays_the_chat(proj):
+    chat = tickets.ensure_general(proj, "human:t")
+    assert sandbox.chat_id(proj) is None and not sandbox._file().exists()  # off: nothing is written
+    sandbox.set_value(proj, "sandbox.mode", "on", True)
+    assert sandbox.chat_id(proj) == chat
 
 
 def test_it_works_its_own_ticket(limited):

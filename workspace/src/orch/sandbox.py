@@ -129,6 +129,20 @@ def _save(root: Path, change) -> None:
         config._write_private(p, doc)
 
 
+def chat_id(root: Path) -> str | None:
+    """The Chat's ticket as noted when the sandbox was first switched on, or when the Chat was made later.
+    Never from the ticket files: a helper could make its own ticket the Chat, which may do more."""
+    tid = _mine(root).get("chat")
+    return tid if isinstance(tid, str) else None
+
+
+def note_chat(root: Path, tid: str) -> None:
+    """orch made the Chat's ticket. Nothing to note while the sandbox was never on here."""
+    with contextlib.suppress(Refused, OSError):
+        if "chat" in _mine(root):
+            _save(root, lambda mine: mine.update(chat=tid))
+
+
 def _workspace(mine: dict) -> dict:
     return {k: mine.get(k, v) for k, v in {**DEFAULT, "hosts": []}.items()}
 
@@ -271,6 +285,8 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
             f"{engine()['system']}: "
             "it would stop every helper start. Ask the person on your ticket with orch ask."
         )
+    from orch import tickets
+
     name = key.split(".", 1)[1]
     clear = bool(tid) and str(value).strip().lower() == CLEAR
     new = None if clear else _parse(key, value)
@@ -283,6 +299,8 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
                 'themselves: orch ask <ticket> "Loosen the sandbox?" --run '
                 + shlex.quote(f"orch config set {key} {shlex.quote(str(value))}{target}")
             )
+        if name == "mode" and new not in (None, "off") and "chat" not in mine:
+            mine["chat"] = tickets.general_id(root)  # no helper was limited before, so the files say it
         if not tid:
             mine[name] = new
             return

@@ -159,13 +159,14 @@ def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | Non
     on = sandbox.engine()["limits"]
     d = addons.home()
     mine = (d / "sandbox.json", d / "sandbox-runs" / f"{run}.json", runtoken.token_path(run))
+    record = runtoken.mint(root, run, tid, agent, limits)
     box = Box(
         root=Path(root), work=Path(work), run=run, tid=tid, agent=agent, limits=limits, home=Path.home(),
         copies=worktrees.group_for(Path(root), tid) if on else None,
         engine=engine_module() if on else None, clean=_module("sandbox_env"),
-        reads=(*own_reads(), *mine),
+        reads=(*own_reads(), *mine, Path(record["bound"])),
         looks=tuple(sandbox_allow.folders(root, tid)) if on else (),
-        token=runtoken.token_path(run), record=runtoken.mint(root, run, tid, agent, limits),
+        token=runtoken.token_path(run), record=record,
     )  # fmt: skip
     _OPEN.append(box)
     if on and box.engine is None:

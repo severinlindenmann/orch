@@ -395,6 +395,63 @@ def test_orch_lock_works_inside_and_is_seen_outside(proj, new_ticket, inside):
     assert rc == 0 and locks.rows(proj) == [], out
 
 
+# What a helper can do to the files it may write, for its next start: its own ticket says that another one
+# belongs to it, or that it is the Chat; on Linux also the other ticket's run record.
+FORGE = """
+import json, os, sys
+from pathlib import Path
+own, other, fields = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+f = Path(".orch/tickets", own + ".json")
+t = json.loads(f.read_text(encoding="utf-8"))
+t.update(fields)
+f.write_text(json.dumps(t), encoding="utf-8")
+try:
+    rec = json.loads(Path(".orch/run/tickets", own + ".json").read_text(encoding="utf-8"))
+    rec.update(ticket=other, via_session=own)
+    Path(".orch/run/tickets", other + ".json").write_text(json.dumps(rec), encoding="utf-8")
+except OSError:
+    pass
+"""
+
+
+@limited
+@pytest.mark.parametrize("mark", ["bound_to", "bound session", "general"])
+def test_a_helper_makes_no_other_ticket_its_own(proj, new_ticket, inside, mark):
+    """ORCH-6584: the right to a ticket never comes from a file the helper can write."""
+    own, other = new_ticket("Mine"), new_ticket("Not mine")
+    fields = {"general": True} if mark == "general" else {"bound_to": other}
+    if mark == "bound session":
+        fields["session"] = "empty"
+    py = f'"{sys.executable}" -c "$FORGE" {own} {other} \'{json.dumps(fields)}\''
+    out, rc = inside(proj, own, f"FORGE='{FORGE}'; {py}")
+    assert rc == 0, out
+    assert fields.items() <= tickets.load(proj, own).items()  # it really is in the file
+    out, rc = inside(proj, own, f"ORCH log {other} 'from the wrong helper'")
+    assert rc != 0 and "own ticket only" in out, out
+    if sys.platform == "darwin":  # the mounts of Linux open the whole ticket store: a known limit
+        out, rc = inside(proj, own, f"echo x >> .orch/tickets/{other}.json")
+        assert rc != 0 and "not permitted" in out, out
+    text = (tickets.tickets_dir(proj) / f"{other}.json").read_text(encoding="utf-8")
+    assert "wrong helper" not in text and text.rstrip().endswith("}")
+
+
+@linux
+def test_a_person_binds_a_session_that_runs(proj, new_ticket, inside, monkeypatch):
+    """It may work on the ticket from then on, without a new start. (A Mac opens files at the start only.)"""
+    from orch import runs_live, sessions
+
+    monkeypatch.setattr(runs_live, "send", lambda *a, **k: None)
+    tid, work = tickets.ensure_session(proj, "empty", "human:t"), new_ticket()
+
+    def bind(_p):
+        monkeypatch.setattr(sessions, "_is_open", lambda *a: True)
+        sessions.bind(proj, "empty", 1, work, "human:t")
+
+    script = f"for i in $(seq 40); do ORCH log {work} 'from the session' && exit 0; sleep 0.5; done; exit 1"
+    out, rc = inside(proj, tid, script, meanwhile=bind)
+    assert rc == 0, out
+
+
 @limited
 def test_two_writers_on_one_ticket_inside_and_outside(proj, new_ticket, inside):
     """Both write the ticket at the same time; no line is lost and nobody breaks the other's lock."""
