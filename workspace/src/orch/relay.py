@@ -1770,7 +1770,11 @@ def webhook_new(root: Path, mode: str, ticket: str | None, inbox: bool = False) 
         body["ticket"] = ticket
     if inbox:
         body["inbox"] = True
-    return _api(root, "POST", "/v1/webhooks", body)[1]
+    out = _api(root, "POST", "/v1/webhooks", body)[1]
+    from orch import webhooklog
+
+    webhooklog.made(root)
+    return out
 
 
 def webhook_list(root: Path) -> list[dict]:

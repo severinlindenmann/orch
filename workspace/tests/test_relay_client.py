@@ -549,6 +549,11 @@ def test_webhooks(proj, run, rel):
     connect(run, rel)
     code, out, _ = run("relay", "webhook", "new", "--once", "--ticket", "t_7k3f9q")
     assert "whk_" in out and "shown only now" in out
+    from orch import webhooklog
+
+    assert (
+        webhooklog.made_at(proj) > 0
+    )  # the dashboard reads the lists again (full test: it came up to a minute late)
     assert rel.webhooks["wh_0000000000"]["ticket"] == "t_7k3f9q"
     assert "wh_0000000000" in run("relay", "webhook", "list")[1]
     assert run("relay", "webhook", "delete", "wh_0000000000")[0] == 0 and not rel.webhooks
