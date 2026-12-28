@@ -783,7 +783,8 @@ def main(argv: list[str] | None = None) -> int:
         moved = bool(
             first and old and old.get("state") == store.WAITING and not old.get("first")
         )  # --first on an entry already in line moves it to the front (ORCH-391)
-        row, new = store.add(root, url, ticket, _actor(), first=first, **seen)
+        row, new = store.add(root, url, ticket, _actor(), first=first, move=True, **seen)
+        was = None if new or not old else old.get("ticket")
         move_clicked_up(root, _github())  # a person said Merge on it already: it goes next (ORCH-6107)
         start_runner(root)
         if not args.wait:
@@ -792,7 +793,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps({**row, "new": new, "ahead": ahead, "moved": moved}))
             else:
                 where = "Added to" if new else "Moved to the front of" if moved else "Already in"
-                print(f"{where} the merge queue: {url} ({ahead} ahead of it).")
+                other = was and row["ticket"] != was  # it goes to the ticket named now (#5784)
+                now = f" Its ticket is {_key(root, ticket)} now." if other else ""
+                print(f"{where} the merge queue: {url} ({ahead} ahead of it).{now}")
             return 0
         return _wait(root, url, args.max_wait * 60, args.json)
     except Refused as e:

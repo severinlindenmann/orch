@@ -1143,6 +1143,7 @@ class Runner:
             return
         store.set_state(self.root, u, WAITING, why, held_told=told)
         self.log(f"{u} {why}.")
+        e = dict(e, ticket=row.get("ticket"))  # added again for another ticket meanwhile: that one hears it (#5784)
         if not e.get("ticket"):
             return
         line = f"{u} {why}; it keeps its place in the merge queue."
@@ -2406,9 +2407,11 @@ class Runner:
         """Who merges a proved pull request, making the Merge card on its ticket when there is none yet.
         None: GitHub did not answer while the card was made."""
         card, why = (merge_cards(self.root) or {}).get(pr_key(e["url"])), ""
-        if not card and e.get("ticket"):
+        # the ticket it has now: it may have been added again for another one while its group ran (#5784)
+        tid = (store.find(store.read(self.root), e["url"]) or {}).get("ticket") or e.get("ticket")
+        if not card and tid:
             try:  # a Done ticket is opened again for it (ORCH-1377): the card is the only way it gets merged
-                card = self.ask(self.root, e["ticket"], e["url"])
+                card = self.ask(self.root, tid, e["url"])
             except Exception as x:  # noqa: BLE001 - said in the line, never silently
                 if _no_answer(x):
                     return None
@@ -2529,6 +2532,8 @@ class Runner:
         self.log(line)
         if state == MERGED and e.get("repo"):
             self.unblock(e["repo"], str(e.get("base") or ""))
+        if row is not None:  # the ticket it has now, also when it was added again for another one meanwhile (#5784)
+            e = dict(e, ticket=row.get("ticket"))
         if not e.get("ticket"):
             return
         if state == OUT and status not in NO_WAKE:
