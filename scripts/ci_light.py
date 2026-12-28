@@ -21,7 +21,7 @@ sample leaves out every file that ran whole before it (ORCH-4872).
 The group set (--group, ORCH-1177): the before-merge checks of a merge queue group, run on this computer in a clean
 copy of the group commit (the queue's local check, ORCH-1123/1124). Every text check, brand wording, contracts,
 ruff check and format check of the workspace and of every add-on CI checks, the whole-tree rule tests and the
-changed workspace test files (--all-tests: every not-slow one), then the suites of the
+workspace tests that are changed or name a changed file (--all-tests: every not-slow one), then the suites of the
 add-ons the group touched; at most WORKERS test workers. The brand tests and the smokes run next to the others; a
 "step times:" line says how long the longest steps took. The rest runs after the merge (ORCH-1120). It stops at the
 first red and ends with one line: "local check: PASS (...)" or "local check: FAIL at <step> (...)"; exit 0 green,
@@ -688,11 +688,32 @@ def with_users(files: list[str], texts: dict[str, str]) -> list[str]:
     return sorted(f"{n}.py" for n in want if f"{n}.py" in texts)
 
 
+def naming(files: list[str], texts: dict[str, str]) -> set[str]:
+    """The workspace test files that name what changed outside workspace/: they read it as a file, so no import says
+    so (ORCH-6563). An add-on: every test that reads workspace-addons/. Else the file's name, and a script's module."""
+    words: set[str] = set()
+    for f in files:
+        if f.startswith(("workspace/", "contracts/")):
+            continue
+        if f.startswith("workspace-addons/"):
+            words.add("workspace-addons")
+            continue
+        p = Path(f)
+        words.add(p.name)
+        if p.suffix == ".py" and "_" in p.stem:
+            words.add(p.stem)
+    if not words:
+        return set()
+    rx = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, sorted(words)))})(?![\w])")
+    return {n for n, text in texts.items() if rx.search(text)}
+
+
 def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
     """The workspace tests of the group set (ORCH-1123): every not-slow workspace test took 12-21 min here, no faster
     than GitHub (ORCH-1180), so before the merge only what can be told runs here: the rule tests over the whole tree
-    (always, about 15 s), then the test files the group changed and those that use them. A group that changes workspace
-    code or a contract never gets this far: GitHub checks it (UNPICKABLE, ORCH-6563)."""
+    (always, about 15 s), then the test files the group changed, those that use them and those that name a changed
+    file outside workspace/ (naming). A group that changes workspace code or a contract never gets this far: GitHub
+    checks it (UNPICKABLE, ORCH-6563)."""
     rules = rule_tests(texts)
     steps = [
         {
@@ -702,11 +723,11 @@ def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
         }
     ]
     whole = {r.split("::")[0] for r in rules if "::" not in r}
-    tests = [t for t in with_users(files, texts) if t not in whole]
+    tests = sorted({*with_users(files, texts), *naming(files, texts)} - whole)
     if tests:
         steps.append(
             {
-                "name": f"workspace: {len(tests)} test file(s) this group changed or that use one",
+                "name": f"workspace: {len(tests)} test file(s) this group changed or that read a changed file",
                 "cwd": "workspace",
                 "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" '
                 + " ".join(shlex.quote(f"tests/{t}") for t in tests),

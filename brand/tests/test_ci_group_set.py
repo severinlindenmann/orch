@@ -240,10 +240,22 @@ def test_with_texts_the_full_suite_is_replaced_by_rule_tests_and_the_changed_tes
     steps = _ws(["workspace/tests/test_worktrees.py"])
     assert [s["name"] for s in steps] == [
         "workspace: rule tests over the whole tree",
-        "workspace: 1 test file(s) this group changed or that use one",
+        "workspace: 1 test file(s) this group changed or that read a changed file",
     ]
     assert steps[1]["cmd"] == 'uv run pytest -q -n 8 -m "not slow" tests/test_worktrees.py'
     assert "workspace: tests (not slow)" not in names(light.group_plan(["workspace/x"], ADDONS, "b", texts=TEXTS))
+
+
+def test_a_change_outside_the_workspace_runs_the_tests_that_name_it():
+    texts = {
+        "test_addon_files.py": 'ROOT / "workspace-addons" / name',
+        "test_script.py": "import check_style",
+        "test_install.py": 'REPO / "install.sh"',
+        "test_far.py": "uninstall.sh and check_style_more",
+    }
+    assert light.naming(["workspace-addons/sync/x.py"], texts) == {"test_addon_files.py"}
+    assert light.naming(["scripts/check_style.py", "install.sh"], texts) == {"test_script.py", "test_install.py"}
+    assert light.naming(["workspace/src/orch/x.py", "contracts/x.json"], texts) == set()
 
 
 def test_the_rule_tests_always_run_and_name_the_core_text_rule_of_test_addons():

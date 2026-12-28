@@ -114,8 +114,8 @@ suite again. Contracts, publish, relay, mobile and the dashboard pictures still 
 The local check of a queue group runs no sample of the workspace tests (ORCH-6563). Most of them drive the command
 line, so the tests a change of workspace code can break cannot be told from its imports (28 Dec: `tickets_files.py`
 broke `test_refusals.py` and develop). A group that changes anything under `workspace/` except test files, or a
-contract, ends "GitHub only", where every test runs. A group with changed test files runs them and the test files
-that import them.
+contract, ends "GitHub only", where every test runs. The local check runs the changed test files, the test files that
+import them and those that name a changed file outside `workspace/` (an add-on: every one that reads `workspace-addons/`).
 With the queue setting `group_check = shadow` (ORCH-1124) GitHub checks and decides every group as before, and the
 local check runs next to it on the same group commit; `orch pull-requests queue local-checks [--hours N]` shows how
 often both gave the same verdict and why a group was not compared. The side-by-side check is extra work for this
