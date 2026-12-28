@@ -1068,6 +1068,7 @@ def start_live(
         hooks = adapters.hooks_doc(name, run, root)
         if hooks:
             runs._atomic(hooks_path, json.dumps(hooks, indent=2) + "\n", 0o600)
+        runs.first_brief(root, tid, by, busy_text)
         p = runs.plan(
             root, tid, fresh=fresh, mode="live", agent=name, hooks_file=str(hooks_path), model_hint=model_hint
         )

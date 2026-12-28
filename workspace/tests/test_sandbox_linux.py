@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -549,3 +550,23 @@ def test_orch_works_inside_for_its_own_ticket_and_the_token_tells(proj, new_tick
         out, rc = inside(script)
         assert rc != 0 and "sandbox on" in out, out
     assert json.loads((runtoken._homes()[0] / "sandbox.json").read_text(encoding="utf-8"))
+
+
+@boxed
+@pytest.mark.parametrize("own_git", [True, False])
+def test_projects_in_hidden_folders_and_further_down_are_closed_the_same_way(box, place, own_git):
+    _, ws = place
+    if not own_git:  # a workspace that is only a folder of projects
+        shutil.rmtree(ws / ".git")
+    for name in (".dots", "clients/acme"):
+        (ws / name).mkdir(parents=True)
+        git(ws / name, "init", "-q")
+        (ws / name / "a").write_text("a", encoding="utf-8")
+    who = "git -c user.name=t -c user.email=t@example.invalid"
+    for name in (".dots", "clients/acme"):
+        r = sh(box(), f"cd {name} && echo b > b && {who} add . && {who} commit -qm b && git status -s")
+        assert (r.returncode, r.stdout) == (0, ""), r
+        for f in (".git/hooks/pre-commit", ".git/config", ".git/config.worktree", ".envrc", ".claude/x"):
+            assert sh(box(), f"echo x >> {name}/{f}").returncode != 0, (name, f)
+    for script in ("mv clients old", "mv clients/acme old", "mv .dots old", "mv clients/acme/.git g"):
+        assert sh(box(), script).returncode != 0, script

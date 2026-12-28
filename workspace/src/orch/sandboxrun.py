@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import importlib
 import importlib.util
+import json
 import os
 import stat
 import sys
@@ -24,6 +25,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from orch import runtoken, sandbox
+
+SEEN_MAX = 5000  # folders one start looks into for projects further down
+_NO_PROJECTS = (".git", ".orch", "node_modules", ".venv", "venv", "__pycache__")
 
 _OPEN: list[Box] = []  # of this process: ended by end_all whatever happened
 
@@ -80,6 +84,8 @@ class Box:
 
             with contextlib.suppress(Exception):
                 sandbox_copies.mend_notes(self.root)
+        with contextlib.suppress(Exception):
+            say_saved_keys(self.root, self.tid)
         if self.record:
             runtoken.end(self.record)
         if self in _OPEN:
@@ -107,6 +113,29 @@ def projects(root: Path) -> list[Path]:
                 f"(chmod u+rwx), then start the ticket again."
             ) from None
     return out
+
+
+def deeper(root: Path, skip) -> tuple[list[Path], list[Path]]:
+    """(the git projects in hidden folders and further down, which projects() leaves out; the folders on the
+    way that cannot be looked into). Not in folders named in `skip`; four folders down and SEEN_MAX folders at
+    most, since every start looks."""
+    known, found, shut = set(projects(root)), [], []
+    todo, seen = [(root, 0)], 0
+    while todo and seen < SEEN_MAX:
+        d, depth = todo.pop(0)
+        seen += 1
+        try:
+            inside = sorted(e.name for e in os.scandir(d) if e.is_dir(follow_symlinks=False))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            shut.append(d)
+            continue
+        if ".git" in inside and d != root and d not in known:
+            found.append(d)
+        if depth < 4:
+            todo += [(d / n, depth + 1) for n in inside if n not in skip and n not in _NO_PROJECTS]
+    return found, shut
 
 
 def own_reads() -> tuple[Path, ...]:
@@ -143,6 +172,18 @@ def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | Non
         box.end()
         raise OSError("orch's sandbox for this system is missing from this install. Next: orch update")
     return box
+
+
+def say_saved_keys(root: Path, tid: str) -> None:
+    """A helper in the sandbox does not see the key store, so its orch commands could not compare what they
+    wrote with the saved keys. Once it ended, orch outside does, and the ticket names each key found."""
+    from orch import hider, keystore, tickets
+
+    ticket = tickets.load(root, tid)
+    names = [n for n, v in keystore.all_needles(root).items() if hider.Hider({n: v}).leaks(ticket)]
+    line = f"This ticket shows a saved key: {', '.join(names)}. Take it out of the text and replace the key."
+    if names and line not in json.dumps(ticket, ensure_ascii=False):  # said once
+        tickets.log(root, tid, line, "orch")
 
 
 def end_all() -> None:
