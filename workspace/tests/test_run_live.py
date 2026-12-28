@@ -480,6 +480,10 @@ def test_stop_in_a_chat_without_a_session_names_no_ticket(proj, run, monkeypatch
     code, _, err = run("run", "interrupt", chat)
     assert code == 2 and "Nothing is running right now, so there is nothing to stop." in err
     assert chat not in err and "No live session" not in err
+    gone = "t_mgr817aa"  # the page still shows a helper whose ticket is gone: the same sentence, no raw id
+    code, _, err = run("run", "interrupt", gone)
+    assert code == 2 and "Nothing is running right now, so there is nothing to stop." in err
+    assert gone not in err
     tid = _ticket(run)
     code, _, err = run("run", "interrupt", tid)
     assert code == 2 and f"No live session on {tickets.load(proj, tid)['key']}, so" in err
