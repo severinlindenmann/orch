@@ -2012,6 +2012,8 @@ from orch.relay_peers import (  # noqa: E402, F401
     _stays_in_chat,
     _take_its_files,
     _target_ticket,
+    _task_allow,
+    _task_said_yes,
     _their_tickets,
     _typed_line,
     _update_kind,

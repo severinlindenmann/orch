@@ -1324,12 +1324,14 @@ def _task_allow(root: Path, t: dict, q: dict) -> tuple[str | None, bool]:
 
 def _task_said_yes(root: Path, tid: str, qid: str) -> bool:
     """`qid` is a handed-over task's question that a person already answered with Do it."""
-    t = tickets.load(root, tid)
+    t = history.shown_ticket(root, tickets.load(root, tid))  # answered_by: as proven
     q = next((q for q in t.get("questions") or [] if q.get("id") == qid), None)
     if not q or q.get("kind") != "relay:allow":
         return False
     # the saved answer counts before it is applied: this only ever leads to one more question, never a start
-    said = str(q.get("answered_by") or "").startswith("human:")
+    from orch import relayask
+
+    said = relayask.choice(root, tid, q) != "waiting"  # a person who may decide answered
     said = said and relay.allow_choice(q.get("answer")) in ("once", "always")
     return said or _task_allow(root, t, q)[1]
 
