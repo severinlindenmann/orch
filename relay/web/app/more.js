@@ -96,9 +96,9 @@
       if (l.quiet && !l.task && !l.files && l.sender !== 'you' && l.sender !== 'other') continue;
       if (l.event) { const t = R.groupEventText(l.event, g.hostName, g.names[l.event.ws] || 'Workspace', null); if (t) items.push(`<p class="sys-line">${esc(t)}</p>`); continue; }
       if (l.task) items.push(`<p class="sys-line">${esc((g.names[l.task.ws] || 'Workspace') + ': ' + (l.task.title ? l.task.title + ' · ' : '') + R.taskLabel(l.task.status, g.names[l.task.ws] || 'Workspace'))}</p>`);
-      // the host's copy of my text has only its words: my own one knows its files and place (ORCH-6537)
+      // my own text knows all its files and its place, also a file the group did not get (ORCH-6537)
       const own = l.sender === 'you' && l.origin ? D.messages.find((it) => it.message.id === l.origin) : null, sent = (own && own.message.body) || {};
-      const files = sentFiles(l.files ? l.files.map((f) => ({ ...f, mime: f.mime || picMime(f.name) })) : sent.attachments || []) + (sent.location ? locationChip(sent.location) : '');
+      const files = sentFiles(sent.attachments && sent.attachments.length ? sent.attachments : (l.files || []).map((f) => ({ ...f, mime: f.mime || picMime(f.name) }))) + (sent.location ? locationChip(sent.location) : '');
       if (!l.text && !files) continue;
       const mine = l.sender === 'you', ws = l.sender.split(':')[1];
       const who = mine ? '' : l.sender === 'other' ? SOMEONE : (g.names[ws] || 'Workspace');
@@ -112,7 +112,7 @@
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><span class="wsb s32 x-grp" aria-hidden="true">${ic('users', 16)}</span>
       <div class="grow"><h1 class="truncate">${esc(g.title)}</h1><span class="meta truncate" data-group-members>${esc(R.stripText(g.members.map((m) => m.name)))}</span></div>
       <label class="sr-only" for="gm-${esc(g.id)}">Notifications for this group</label><select class="input x-select" id="gm-${esc(g.id)}" data-group-mute="${esc(g.key)}">${MUTES.map(([k, t]) => `<option value="${k}"${(!mute && !k) || (mute === 'forever' && k === 'forever') ? ' selected' : ''}>${esc(t)}</option>`).join('')}${mute && mute !== 'forever' ? `<option value="keep" selected>Muted until ${esc(when(mute))}</option>` : ''}</select></header>
-      <div class="b-scroll" tabindex="0" role="log" aria-label="Group ${esc(g.title)}"><div class="x-log"><p class="meta x-note">${esc('Members see the group\'s messages from when they joined. They do not see the rest of the ' + g.hostName + ' ticket.')}</p>${items.join('') || '<p class="meta">Nothing written here yet.</p>'}</div></div>
+      <div class="b-scroll" tabindex="0" role="log" aria-label="Group ${esc(g.title)}"><div class="x-log"><p class="meta x-note">${esc('Members see the group\'s messages from when they joined, and the files shared before that. They do not see the rest of the ' + g.hostName + ' ticket.')}</p>${items.join('') || '<p class="meta">Nothing written here yet.</p>'}</div></div>
       <div class="b-compose">${g.closed ? '<p class="meta x-note">This group is done. Its messages stay here.</p>' : reply ? composerHtml(wsById(g.host) || { id: g.host, name: g.hostName, last_seen: new Date().toISOString() }, null, { group: g }) : `<p class="meta x-note">${esc('You can answer once ' + g.hostName + ' wrote to you here.')}</p>`}</div>`;
   }
 

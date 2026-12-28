@@ -67,6 +67,7 @@ SEEN_EVERY = 10  # seconds between two `seen` reports of one group
 LOG_KEEP = 200
 ORIGINS_KEEP = 3000
 COPIES_KEEP = 300
+FILES_KEEP = 50  # shared files remembered per group: a member who joins later gets them too (the newest)
 PROCESSED_KEEP = 4000
 CHAT_GROUPS_VERSION = 2  # the chat groups contract version this orch speaks (chat-groups.md §6)
 CHAT_LINES_MAX = 200  # body.shared_chat: at most this many chat lines, newest kept
@@ -1646,6 +1647,7 @@ def add_member(
             "from_seq": g["seq"] + 1,
             "added_by": added_by,
             "chat_due": True,  # cleared once the joining card went out (a crash before: sync sends it)
+            "files_due": True,  # the files shared before it came, right after the card (_send_files)
         }
         g["card"].get("sent", {}).pop(ws, None)  # added back: it gets the card again
         _event(
@@ -1661,6 +1663,7 @@ def add_member(
             added_by=added_by,
         )
         card = _send_card(root, g, ws, force=True, joined=True)
+        _send_files(root, g, ws)
         chat = bool(card and "shared_chat" in card.get("body", {}))
         out = {"group": g["id"], "ws": ws, "added": True, "card": bool(card), "chat": chat}
     _mirror_by_id(root, "grp_" + tid, by)
@@ -2402,7 +2405,8 @@ def replay_pending(root: Path, g: dict) -> None:
                     k: spec[k]
                     for k in ("origin_from", "blob_id", "name", "size", "sha", "mime", "ttl", "only")
                 }
-                _publish_file(root, g, oid, **a, errors=[], snap=spec["snap"], view=spec.get("view"))
+                _publish_file(root, g, oid, **a, errors=[], snap=spec["snap"], view=spec.get("view"),
+                              echo_of=spec.get("echo_of"))  # fmt: skip
             else:
                 _publish(root, g, origin_id=oid, **{**spec, "exclude": tuple(spec.get("exclude") or ())})
         except Refused:
@@ -2663,7 +2667,9 @@ def _publish_file(
     errors: list,
     snap: dict | None = None,
     view: dict | None = None,
+    echo_of: str | None = None,
 ) -> None:
+    """One file to every member and the phones. `echo_of`: the phone text this file came with."""
     host = g["host"]
     prev = g["origins"].get(oid)
     # what can fail comes first; only then the number, the origin and the intent are written together
@@ -2674,7 +2680,7 @@ def _publish_file(
             raise Refused("This group has used up its message numbers.")
         at = tickets.now()
     snap = snap or {"gw": _wire(g), "recipients": list(_active(g))}
-    share = {"kind": "image" if mime.startswith("image/") else "file", "title": ttl, "mime": mime}
+    kind = "image" if mime.startswith("image/") else "file"
     if view is None and not only:
         view = phone_view.view_for(root, g["ticket"]) or {
             "title": g["title"],
@@ -2689,7 +2695,7 @@ def _publish_file(
         atts = [a for a in view.get("attachments", []) if a.get("blob_id") != blob_id]
         atts.insert(
             0,
-            {"kind": share["kind"], "title": ttl, "blob_id": blob_id, "name": name, "size": size, "at": at},
+            {"kind": kind, "title": ttl, "blob_id": blob_id, "name": name, "size": size, "at": at},
         )
         view["attachments"] = atts
         phone_view.fit(view)
@@ -2702,26 +2708,21 @@ def _publish_file(
         g.setdefault("pending", {})[oid] = {
             "kind": "file", "origin_from": origin_from, "blob_id": blob_id, "name": name, "size": size,
             "sha": sha, "mime": mime, "ttl": ttl, "only": only, "snap": snap, "view": view,
+            "echo_of": echo_of,
         }  # fmt: skip
+        if not only:
+            f = {"oid": oid, "origin_from": origin_from, "blob_id": blob_id, "name": name, "size": size,
+                 "sha": sha, "ttl": ttl, "at": at, "seq": seq, "mime": mime}  # fmt: skip
+            g["files"] = [*g.get("files", []), f][-FILES_KEEP:]
         _trim_origins(g)
         _persist(root)
-    by, via, _ = _by_via(origin_from, host)
+    by, via, phone = _by_via(origin_from, host)
+    who = {"by": by, "via": via, **({"phone": phone} if phone else {})}
     gw = {**snap["gw"], "seq": seq}
     for ws in snap["recipients"]:
         if ws == origin_from or (only and ws != only) or _gone(g, ws, {}):
             continue
-        body = {
-            "blob_id": blob_id,
-            "name": name,
-            "size": size,
-            "sha256": sha,
-            "text": ttl,
-            "group": gw,
-            "by": by,
-            "via": via,
-            "share": share,
-            "origin": {"id": oid, "from": origin_from, "at": at},
-        }
+        body = _file_body(g, gw, oid, origin_from, blob_id, name, size, sha, mime, ttl, at)
         _send(root, ws, "file", body, g["ticket"], fanout_id(host, oid, ws), at=at, errors=errors)
     if origin_from in snap["recipients"] and (not only or only == origin_from):
         _own_seq_stub(root, g, oid, origin_from, at, gw, ttl, errors)
@@ -2729,19 +2730,85 @@ def _publish_file(
         pb = {
             "text": ttl,
             "group": gw,
-            "by": by,
-            "via": via,
+            **who,
             "origin": {"id": oid, "from": origin_from, "at": at},
             "update": {"kind": "note"},
             "ticket_view": view,
             "shared_files": [blob_id],
         }
+        if echo_of:
+            pb["echo_of"] = echo_of
         if msg := _send(
             root, "phones", "text", pb, g["ticket"], fanout_id(host, oid, "phones"), at=at, errors=errors
         ):
             _remember_copy(g, msg["id"])
     if g.get("pending", {}).pop(oid, None) is not None:
         g["msgs"] += 1  # counted when the intent completes (also after a crash), never twice
+
+
+def _file_body(
+    g: dict, gw: dict, oid: str, origin_from: str, blob_id: str, name: str, size: int, sha: str, mime: str,
+    ttl: str, at: str,
+) -> dict:  # fmt: skip
+    """The `file` message a member gets."""
+    by, via, phone = _by_via(origin_from, g["host"])
+    body = {
+        "blob_id": blob_id,
+        "name": name,
+        "size": size,
+        "sha256": sha,
+        "text": ttl,
+        "group": gw,
+        "by": by,
+        "via": via,
+        "share": {"kind": "image" if mime.startswith("image/") else "file", "title": ttl, "mime": mime},
+        "origin": {"id": oid, "from": origin_from, "at": at},
+    }
+    if phone:
+        body["phone"] = phone
+    return body
+
+
+def _send_files(root: Path, g: dict, ws: str) -> None:
+    """A member who joined later gets the files shared before it came, once, with the number and time they
+    had: a number below its own start is shown and changes nothing (G12). The fan-out ids stay the same, so
+    a second try after a crash, or a file it already had, never shows twice."""
+    m = g["members"].get(ws) or {}
+    if not m.get("files_due") or m.get("chat_due"):
+        return  # nothing owed, or its card is still on the way: that comes first
+    for f in g.get("files", []):
+        if f["origin_from"] == ws:
+            continue
+        what = [f[k] for k in ("oid", "origin_from", "blob_id", "name", "size", "sha", "mime", "ttl", "at")]
+        body = _file_body(g, {**_wire(g), "seq": f["seq"]}, *what)
+        _send(root, ws, "file", body, g["ticket"], fanout_id(g["host"], f["oid"], ws), at=f["at"])
+    m.pop("files_due", None)
+
+
+def _tell_missed(root: Path, g: dict, oid: str, name: str, errors: list[str]) -> None:
+    """The group hears who did not get a file and why (`errors` of `_send`): never silently."""
+    who = [
+        _line(g["members"][ws].get("name") or ws, 60)
+        for ws in dict.fromkeys(e.split(": ", 1)[0] for e in errors)
+        if ws in g["members"]
+    ]
+    if who:
+        _tell(root, g, oid, f"{' and '.join(who)} did not get {name}: {_why(errors)}")
+
+
+def _tell(root: Path, g: dict, oid: str, text: str) -> None:
+    """One line of the host about the file `oid`, said once also when the file is tried again."""
+    nid = _file_oid(oid, "told")
+    if nid in g["origins"]:
+        return
+    with contextlib.suppress(Refused):
+        _publish(
+            root, g, text=text, origin_id=nid, origin_from=g["host"], at=tickets.now(), to_person=True, errors=[]
+        )  # fmt: skip
+
+
+def _file_oid(mid: str, part: str) -> str:
+    return "m_" + hashlib.sha256(f"{mid}\n{part}".encode()).hexdigest()[:16]
 
 
 # ---- host: what members and phones send ----------------------------------------------------------------
@@ -3023,9 +3090,12 @@ def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list) -> dict:
         return _drop(st, m, "the relay stored something different from the file")
     g["bytes"] += len(raw)
     ttl = _line(b["share"].get("title") or name, 120) or name
+    missed: list = []
     _publish_file(
-        root, g, m["id"], frm, blob["blob_id"], name, len(raw), blob["sha256"], mime, ttl, None, errors
+        root, g, m["id"], frm, blob["blob_id"], name, len(raw), blob["sha256"], mime, ttl, None, missed
     )
+    errors.extend(missed)
+    _tell_missed(root, g, m["id"], name, missed)
     _history(root, g["ticket"], _by_name(g, frm), f"Group file: {ttl}", chat=True, mid=m["id"])
     return {
         "handled": True,
@@ -3171,32 +3241,91 @@ def on_allow(root: Path, m: dict) -> None:
                 return
 
 
-def phone_text(root: Path, tid: str, msg: dict) -> bool:
+def phone_text(root: Path, tid: str, msg: dict, final: bool = True) -> bool:
     """G8: a phone text on a host ticket joins the group only when reply_to names a group copy sent to phones.
-    Returns True when it was fanned out. Anything else stays a host-only note."""
+    Returns True when it was fanned out, its files too. Anything else stays a host-only note. Transient when
+    the relay did not take a file just now and it is not the `final` try: what already went is not sent again."""
     if not (isinstance(msg.get("reply_to"), str) and str(msg.get("from", "")).startswith("ph_")):
         return False
     if not paired_phone(root, msg["from"]):
         return False  # origin.from (ph_) is only ever a phone paired to this workspace
+    body = msg.get("body") or {}
+    atts = body.get("attachments")
+    # a voice recording goes as its words, like before
+    atts = [a for a in atts if isinstance(a, dict) and a.get("kind") != "voice"] if isinstance(atts, list) else []
     with _state(root) as st:
         g = st["hosted"].get("grp_" + tid)
         if g is None or g["closed"]:
             return False
         if not phone_joins_group(msg, _host_ctx(g)):
             return False
-        text = clean_untrusted(str((msg.get("body") or {}).get("text", "")), TEXT_MAX)
-        if not text.strip():
+        text = clean_untrusted(str(body.get("text", "")), TEXT_MAX)
+        if not text.strip() and not atts:
             return False
-        _publish(
-            root,
-            g,
-            text=text,
-            origin_id=msg["id"],
-            origin_from=msg["from"],
-            at=msg.get("created_at") or tickets.now(),
-            errors=[],
-        )
+        if text.strip() and msg["id"] not in g["origins"]:
+            _publish(
+                root,
+                g,
+                text=text,
+                origin_id=msg["id"],
+                origin_from=msg["from"],
+                at=msg.get("created_at") or tickets.now(),
+                errors=[],
+            )
+    for a in atts[:10]:
+        _phone_file(root, "grp_" + tid, msg, a, final)
     return True
+
+
+def _phone_file(root: Path, gid: str, msg: dict, att: dict, final: bool) -> None:
+    """One file of a phone text to every member: read from the ticket (already saved there), checked like a
+    member's file, uploaded as the host's own (a phone's upload is open to this workspace only). What can't
+    be passed on is said in the group with its reason."""
+    from orch import relay
+
+    oid, blob_id = _file_oid(msg["id"], str(att.get("blob_id"))), att.get("blob_id")
+    with _state(root) as st:
+        if oid in st["hosted"][gid]["origins"]:
+            return  # went before (`sync` finishes sends that a crash cut off)
+    try:
+        name = relay.safe_name(phone_view.redact(str(att.get("name") or "file")))[:120] or "file"
+    except Refused:
+        name = "file"
+    try:
+        saved = relay._v3_state(root).get("saved", {}).get(f"{msg['id']}:{blob_id}")
+        if saved and (root / saved).is_file():
+            raw = (root / saved).read_bytes()
+        else:
+            raw = relay._fetch_blob(root, blob_id, att.get("size"), att.get("sha256"))
+        if raw is None:
+            raise Refused("It could not be downloaded. Send it again.")
+        mime = check_file(raw, name, host_side=True)  # the person sent it here; secrets are still refused
+        try:
+            blob = relay._api(root, "POST", "/v1/blobs", raw, 300)[1]
+        except Refused as e:
+            raise (relay.Transient(str(e)) if relay._unreachable(e) else e) from None
+        sha = hashlib.sha256(raw).hexdigest()
+        if blob.get("sha256") != sha or blob.get("size") != len(raw):
+            raise relay.Transient("The relay stored something different from the file. Send it again.")
+        with _state(root) as st:
+            g = st["hosted"][gid]
+            if g["closed"] or oid in g["origins"]:
+                return
+            if g["bytes"] + len(raw) > GROUP_BYTES_MAX or g["msgs"] >= GROUP_MSGS_MAX:
+                raise Refused("This group has reached its limit for shared files.")
+            g["bytes"] += len(raw)
+            missed: list = []
+            _publish_file(
+                root, g, oid, msg["from"], blob["blob_id"], name, len(raw), sha, mime, name, None, missed,
+                echo_of=msg["id"],
+            )  # fmt: skip
+            _tell_missed(root, g, oid, name, missed)
+    except Refused as e:
+        if isinstance(e, relay.Transient) and not final:
+            raise
+        with _state(root) as st:
+            if not st["hosted"][gid]["closed"]:
+                _tell(root, st["hosted"][gid], oid, f"{name} did not go to the group: {_line(str(e), 300)}")
 
 
 def phone_team(root: Path, tid: str, msg: dict, by: str) -> dict | None:
@@ -3983,6 +4112,7 @@ def sync(root: Path) -> None:
                 continue
             for ws in _active(g):
                 _send_card(root, g, ws)
+                _send_files(root, g, ws)
             _check_asks(root, st, g)
         for j in st["joined"].values():
             if j["left"]:

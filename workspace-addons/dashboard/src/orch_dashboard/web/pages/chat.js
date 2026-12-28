@@ -47,7 +47,7 @@ function chatJoinedGroup(g) {
   const members = chatGroupMembers(g.members), nameOf = ws => clean(members.find(m => m.ws === ws)?.name);
   const messages = chatObjects(g.log).map(x => ({id:x.id, at:x.at, by:'ws', name:clean(x.shown), text:x.text || '',
     group_event:x.event ? {...x.event, name:x.event.name || nameOf(x.event.ws)} : null, task:x.task ? {...x.task, name:nameOf(x.task.ws) || 'Workspace'} : null,
-    share:x.file ? {kind:'file', title:x.file.title || x.file.name} : null}));
+    share:x.file ? {kind:'file', title:x.file.title || x.file.name, name:x.file.name} : null}));
   const last = messages.filter(m => m.text).pop(), card = g.card, times = chatTimes([...chatObjects(g.members).map(m => m.joined_at), ...messages.map(m => m.at)]);
   return {id:g.id, host:g.host, title:g.title, key:'', closed:g.closed || g.left, done:g.closed || g.left, readOnly:true, members, messages, last:last?.text || '', last_at:last?.at, unread:0,
     shared_ticket:card && typeof card === 'object' ? card : null, started:times[0], finished:times.at(-1)};
@@ -602,7 +602,7 @@ function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
       !g && m.sorted ? chatSorted(m, snapshot) : null,
       g && m.task ? chatTask(m.task, g, readOnly) : null,
       g && m.added_to ? h('a', {className:'chat-card', href:chatLink(g.ticket)}, 'Added to ', clean(m.added_to.key), ' › ', clean(m.added_to.label)) : null,
-      m.share ? chatText('span', 'chat-file-chip', m.share.title || m.share.kind) : null,
+      m.share?.name ? chatDmFile({id:m.id, file:{name:m.share.name}}) : m.share ? chatText('span', 'chat-file-chip', m.share.title || m.share.kind) : null,
       delivered, after));
 }
 // ORCH-3060 (owner pick: draft A): under each thing that came in, one quiet line says where it went and why, with
@@ -812,7 +812,7 @@ function chatComposer(g) {
   return h('div', {className:'chat-composer-area', 'data-key':'composer-' + id}, chip, menu, banner,
     typeof serverSigninNotices === 'function' ? serverSigninNotices(g || {id:state?.general?.id}, {chat:true}) : null, g ? null : chatAboveBox(g),
     chatBox(id, {label:g ? 'Message the group' : 'Message your helper', attach:!g, max:g ? 2000 : 20000, blocked:!!blocked}),
-    g ? chatText('p', 'chat-context', "Everyone in this group sees what you write here. Members see the group's messages from when they joined, not the rest of the " + chatHost(g) + ' ticket.') : null);
+    g ? chatText('p', 'chat-context', "Everyone in this group sees what you write here. Members see the group's messages from when they joined and the files shared before that, not the rest of the " + chatHost(g) + ' ticket.') : null);
 }
 // The box host: the composer fills it after drawing. Without the kit (a shared copy, tests) a plain form does the same.
 function chatBox(id, o) {
