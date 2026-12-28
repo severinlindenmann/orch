@@ -473,6 +473,18 @@ def test_no_limit_by_default_the_fifth_starts_at_once(proj, run, lab, tmp_path, 
     assert len(runs_live.live_alive(proj)) == 5
 
 
+def test_stop_in_a_chat_without_a_session_names_no_ticket(proj, run, monkeypatch):
+    """The chat's hidden ticket has no key: the page cut its raw id, "No live session on , so ..." (#5671)."""
+    monkeypatch.setattr(runs_live, "interrupt", lambda root, tid: False)
+    chat = tickets.ensure_general(proj, "human:tester")
+    code, _, err = run("run", "interrupt", chat)
+    assert code == 2 and "Nothing is running right now, so there is nothing to stop." in err
+    assert chat not in err and "No live session" not in err
+    tid = _ticket(run)
+    code, _, err = run("run", "interrupt", tid)
+    assert code == 2 and f"No live session on {tickets.load(proj, tid)['key']}, so" in err
+
+
 @needs_tmux
 def test_attach_runs_tmux_on_the_workspace_socket(proj, run, lab, monkeypatch):
     _generic_live(proj)
