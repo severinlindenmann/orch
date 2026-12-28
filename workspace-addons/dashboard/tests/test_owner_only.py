@@ -448,17 +448,22 @@ MANAGER_SETS = {
 @pytest.mark.parametrize("door,right", [("relay", "owner"), ("password", "owner"), ("relay", "member")])
 def test_the_owner_sets_the_manager_from_their_own_sign_in(live, monkeypatch, op, door, right):  # noqa: F811
     """The people list is on and the orch command really runs: its own check says who the owner is."""
-    from orch import config, people, signin
+    from orch import addons, config, people, signin
 
     root, start, _calls = live
     path = os.pathsep.join(p for p in sys.path if p)
+    # the child gets the test's account home too: a runner's temp folder is outside its real one
+    core = (
+        "import sys, pathlib; from orch import addons, cli; "
+        f"addons.real_home = lambda: pathlib.Path({str(addons.real_home())!r}); sys.exit(cli.main(sys.argv[1:]))"
+    )
 
     def real(argv, **k):
         """The page's own words and environment; only how the core is found differs (it is not installed here)."""
         words = argv[argv.index("manager") :]
         k["env"] = {**k["env"], "PYTHONPATH": path}
         k.pop("check", None)
-        return subprocess.run([sys.executable, "-m", "orch", *words], check=False, **k)
+        return subprocess.run([sys.executable, "-c", core, *words], check=False, **k)
 
     monkeypatch.setattr(actions, "_run", real)
     people.turn_on(root, "Severin", by="human:t")
