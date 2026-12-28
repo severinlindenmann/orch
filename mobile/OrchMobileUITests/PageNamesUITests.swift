@@ -61,7 +61,7 @@ final class PageNamesUITests: XCTestCase {
     override func tearDown() { listener?.cancel() }
     /// A page of this computer's own: white for 4 s, then dark, as a page is whose colours come late.
     private func serveLatePage() throws -> String {
-        let html = "<!doctype html><meta name=viewport content='width=device-width'><body style='background:#fff;height:2000px'><p>Page</p><script>setTimeout(()=>{document.body.style.background='#222';document.documentElement.style.background='#222';document.body.style.color='#fff'},4000)</script>"
+        let html = "<!doctype html><meta name=viewport content='width=device-width'><body style='background:white;height:2000px'><p>Page</p><script>setTimeout(()=>{document.body.style.background='rgb(34,34,34)';document.documentElement.style.background='rgb(34,34,34)';document.body.style.color='white'},4000)</script>"
         let body = Data(html.utf8), server = try NWListener(using: .tcp, on: .any)
         let ready = expectation(description: "page server")
         server.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
