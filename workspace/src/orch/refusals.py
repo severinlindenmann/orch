@@ -23,6 +23,7 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 import types
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -199,11 +200,13 @@ def _ticket_mark(root: Path | None, ticket: str) -> str:
     return hashlib.sha256(f"{os.path.realpath(root)}\0{ticket}".encode()).hexdigest()[:12]
 
 
-def shape(parser: argparse.ArgumentParser, argv: list[str]) -> str:
+def shape(parser: argparse.ArgumentParser, argv: list[str], addon: str | None = None) -> str:
     """The typed command in orch's own words only: command words, option names and fixed choices (and the kind
     in `--on pr:…`). Every other word, which may be a name, a path or a text, is "…" (ORCH-6114). No "…"
-    follows an option's name: the secret check reads `--token …` as a token and refuses the report."""
-    out, node, taking = ["orch"], parser, None  # taking: the option that reads the next word
+    follows an option's name: the secret check reads `--token …` as a token and refuses the report. `addon`:
+    the parser is the one of this add-on's own program."""
+    out, node = ["orch", *([addon] if addon else [])], parser
+    taking = None  # the option that reads the next word
 
     def word(value: str, action) -> str:
         if action is not None and action.choices and value in action.choices:
@@ -238,14 +241,89 @@ def shape(parser: argparse.ArgumentParser, argv: list[str]) -> str:
     return text if len(text) <= TYPED_MAX else text[: TYPED_MAX - 1].rstrip() + "…"
 
 
+# --- the refusals of an add-on ----------------------------------------
+HAND = "ORCH_REFUSAL_FILE"  # where an add-on's own program leaves its refusal, for the core to count
+
+
+@contextlib.contextmanager
+def handed(name: str):
+    """While the program of add-on `name` runs: a private file it may leave its refusal in (`hand`). Yields
+    the function that reads it. Only for the add-ons orch ships: the texts of any other one are not orch's
+    own words."""
+    from orch import addons
+
+    path, before = None, os.environ.get(HAND)
+    if name in addons.SHIPPED_ADDONS:
+        with contextlib.suppress(OSError):
+            fd, path = tempfile.mkstemp(prefix="orch-refusal-")
+            os.close(fd)
+
+    def said() -> dict:
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            got = json.loads(Path(path).read_text(encoding="utf-8"))
+            if isinstance(got, dict) and all(isinstance(got.get(k), str) for k in ("text", "typed")):
+                return {"text": got["text"][:TEXT_MAX], "typed": got["typed"][:TYPED_MAX]}
+        return {}
+
+    try:
+        if path:
+            os.environ[HAND] = path
+        else:
+            os.environ.pop(HAND, None)
+        yield said
+    finally:
+        if before is None:
+            os.environ.pop(HAND, None)
+        else:
+            os.environ[HAND] = before
+        if path:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+
+
+def hand(e: BaseException, parser: argparse.ArgumentParser, argv: list[str] | None = None) -> None:
+    """Called by an add-on's own program for a refusal it prints: the text and the typed command go to the
+    core, which counts them like its own (#6821), in the program's own words only (`template`, `shape`).
+    Never raises; nothing happens when the program was not started by `orch <add-on>`."""
+    with contextlib.suppress(Exception):
+        if path := os.environ.get(HAND):
+            typed = shape(parser, sys.argv[1:] if argv is None else list(argv), os.environ["ORCH_ADDON"])
+            data = json.dumps({"text": template(e), "typed": typed}).encode("utf-8")
+            # never made here: gone means the command that asked has ended
+            fd = os.open(path, os.O_WRONLY | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0))
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+
+
+def _addon_shape(name: str, argv: list[str]) -> str:
+    """The shape of `orch <add-on> <argv>` refused before its program ran: the core does not know its parser,
+    only the subcommands its manifest names and the ones every add-on has. All else is "…"."""
+    from orch import addons, service_guard
+
+    m = addons.discover().get(name) or {}
+    known = {"start", "stop", "restart", "status", *m.get("acts", ())}
+    known.update(r.split()[0] for r in m.get("read_commands") or () if r.split())
+    lines = service_guard.addon_lines(argv)
+    sub = next((line[0] for line in lines if line[0] in known), None)
+    more = len(argv) > (sub is not None)
+    return " ".join(["orch", name, *([sub] if sub else []), *(["…"] if more else [])])
+
+
+def _command_of(typed: str) -> str:
+    """`orch services stop …` -> `services stop`: the command words at the start of a shape, two at most."""
+    m = re.match(r"orch((?: [a-z][\w-]*){1,2})(?!\S)", typed)
+    return m[1].strip() if m else ""
+
+
 def count(
     root: Path | None,
     command: str,
     e: BaseException | None,
     typed: tuple[argparse.ArgumentParser, list[str]] | None = None,
+    said: dict | None = None,
 ) -> None:
     """One refused command, written down. Never raises and never waits long: a missed line is no loss.
-    `e` None: an add-on's own program refused, which says its reason itself."""
+    `e` None: an add-on's own program refused, which says its reason itself; `said`: what it handed over."""
     with contextlib.suppress(Exception):
         queued = getattr(e, "extra", {}).get("pending")  # a start kept in line (ORCH-6241)
         if isinstance(e, Taken) or queued or not diag.enabled(root):  # waiting one's turn is no fault
@@ -261,7 +339,16 @@ def count(
         }
         if typed is not None:
             with contextlib.suppress(Exception):  # without its shape the refusal still counts
-                row["typed"] = shape(*typed)
+                from orch import addons
+
+                name = typed[1][0] if typed[1] else ""
+                if name == command and name in addons.SHIPPED_ADDONS and name in addons.active(root):
+                    row["typed"] = _addon_shape(name, typed[1][1:])
+                    row["cmd"] = _command_of(row["typed"]) or row["cmd"]
+                else:
+                    row["typed"] = shape(*typed)
+        if said:
+            row.update(said, cmd=_command_of(said["typed"]) or row["cmd"])
         if ticket := os.environ.get("ORCH_TICKET"):  # a helper's run: which refusals repeat on one ticket
             row["ticket"] = _ticket_mark(root, ticket)
         data = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
@@ -347,11 +434,14 @@ def due(limit: int = 3) -> list[dict]:
 
 
 def _typed_of(text: str) -> list[str]:
-    """The most common command shapes that met this refusal, each with its number."""
-    seen = Counter(
-        r["typed"] for r in _rows(DAYS) if r.get("text") == text and isinstance(r.get("typed"), str)
-    )
-    return [f"{n}x {line}" for line, n in seen.most_common(TYPED_SHOWN)]
+    """The most common command shapes that met this refusal, each with its number and when it was last
+    refused: the logs in a report may start later (#6821)."""
+    seen, last = Counter(), {}
+    for r in _rows(DAYS):
+        if r.get("text") == text and isinstance(r.get("typed"), str):
+            seen[r["typed"]] += 1
+            last[r["typed"]] = max(r["at"], last.get(r["typed"], ""))
+    return [f"{n}x {line} (last {last[line]})" for line, n in seen.most_common(TYPED_SHOWN)]
 
 
 def typed_said(rows: list[dict]) -> str | None:
