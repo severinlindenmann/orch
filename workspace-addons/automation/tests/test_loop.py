@@ -210,6 +210,36 @@ def test_a_repeats_helper_that_ends_well_after_a_minute_is_done(ws):
     assert row["subtitle"] == "claude"
 
 
+def _recent(ws, now):
+    from orch_automation.view import build
+
+    (table,) = [b for b in build(ws, now)["blocks"] if b.get("title") == "Recent starts"]
+    return [(r["cells"]["when"], r["cells"]["result"]) for r in table["rows"]]
+
+
+def test_a_repeat_due_again_while_its_helper_works_is_one_row(ws, set_tz):
+    """#6623: the planned time that found the run still going moved last_run on, and the page took it for a second
+    start with the first one's result."""
+    set_tz("UTC")
+    ext = {"automation": {"recurring": True, "cron": "* * * * *", "tz": "UTC", "agent": "claude"}}
+    add_ticket(ws, "t_twice001", ext=ext)
+    s = Scheduler(ws)
+    assert s.tick(T(8)) == ["t_twice001"]
+    busy = ws / "busy-t_twice001"
+    busy.write_text("")
+    assert s.tick(T(8, 2)) == []
+    assert tk(ws, "t_twice001")["ext"]["automation"]["last_run"] == "2026-11-04T08:02:00Z"
+    assert [when for when, _ in _recent(ws, T(8, 2))] == ["Wed 08:00"]  # still going: the time it started
+    end_run(ws, "t_twice001", age=60)
+    _core_ended(ws, "t_twice001")
+    s.check_watch()
+    assert len((ws / ".orch/addons/automation/runs.jsonl").read_text().splitlines()) == 1
+    assert _recent(ws, T(8, 3)) == [("Wed 08:00", "Done in 1 min")]
+    busy.unlink()
+    assert s.tick(T(8, 4)) == ["t_twice001"]  # a real second start has its own row
+    assert [when for when, _ in _recent(ws, T(8, 4))] == ["Wed 08:04", "Wed 08:00"]
+
+
 def test_a_crash_nobody_watched_stays_stopped_when_the_next_run_starts(ws):
     """ORCH-5458: after a restart of the loop (or Start now) no line is written when the helper ends: the page reads
     core's record, and the line the next start writes for that run says the same."""

@@ -458,6 +458,11 @@ MOVED_FROM = (
     "Refused: this folder's saved keys still belong to {old} (the folder was copied or moved). "
     "If you moved it here, run this yourself in a terminal in this folder: " + MOVE_HERE
 )
+ADDONS_OFF = (
+    "This folder was moved here from {old}, so its add-ons are off. Turn them on again: run "
+    + MOVE_HERE
+    + " yourself in a terminal in this folder."
+)
 COPY_OF = (
     "Refused: this folder is a copy of {old} (copied or moved, and that folder is still there), so its saved "
     "keys stay with {old}. If {old} is not this workspace any more, rename it, then run "
@@ -635,6 +640,20 @@ def _check_binding(root: Path, d: Path) -> None:
         same = False
     if not same:
         raise BoundElsewhere(stored, d.name)
+
+
+def moved_words(old: str | None) -> str:
+    return ADDONS_OFF.format(old=old)
+
+
+def moved_message(root: Path) -> str | None:
+    """Why the add-ons this workspace lists are off, and the way out, when its folder was moved; else None."""
+    from orch import addons
+
+    if not addons.listed(root):
+        return None
+    state, old = binding_check(root)
+    return moved_words(old) if state == "moved" else None
 
 
 def binding_check(root: Path) -> tuple[str, str | None]:

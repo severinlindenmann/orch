@@ -13,6 +13,7 @@ ticket_ext = "ext.schema.json"
 needs = true
 background = true                          # `orch factory start|stop|status`: the watcher that wakes the manager
 runs_agents = true                         # it starts the manager run (orch run start) when you answer
+reads_record = true                        # it measures the time of an order from the record of its tickets (measure.py)
 checks_own_stop = true                     # `stop <order> --file` is a stop review; only the watcher stop is guarded (cli.py)
 
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
