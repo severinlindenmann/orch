@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 from pathlib import Path
 
 SUFFIXES = (
@@ -129,7 +130,7 @@ def _one(path: str) -> str:
     except FileNotFoundError:
         return "missing"
     except OSError:
-        return "unreadable"
+        return f"unreadable {secrets.token_hex(8)}"  # never the same twice: nobody could look at it
 
 
 def _files(top: Path, entry: dict, relative: bool = False) -> list[str]:
@@ -153,6 +154,6 @@ def same(root: Path, folder: Path, entry: dict) -> bool:
     top = root.resolve()
     for f in _files(top, entry, relative=True):
         there = _content(os.path.join(folder, f))
-        if there == "unreadable" or there not in ("missing", _content(os.path.join(top, f))):
+        if there not in ("missing", _content(os.path.join(top, f))):
             return False
     return True

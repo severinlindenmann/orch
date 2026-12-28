@@ -174,6 +174,20 @@ def test_a_script_in_a_folder_with_a_space_counts(proj):
     assert not config.agent_approved(proj, "mine", e)
 
 
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="chmod 000 does not stop this reader")
+def test_a_script_nobody_can_read_is_never_a_yes(proj, script):
+    config.add_agent(proj, "mine", "./scripts/agent.sh", approve=True, by="human:tester")
+    e = config._raw_entries(proj)["mine"]
+    script.chmod(0)
+    try:
+        config.approve_agent(proj, "mine", e)
+        assert not config.agent_approved(proj, "mine", e)
+        assert not agentscript.same(proj, proj, e)
+        assert config.pending_agents(proj)[0]["name"] == "mine"
+    finally:
+        script.chmod(0o600)
+
+
 def test_a_module_and_a_name_without_its_ending_count(proj):
     for command, path in (("python3 -m mine", "mine.py"), ("node ./app", "app.js")):
         e = entry(command)
