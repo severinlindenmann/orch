@@ -857,6 +857,8 @@ class Runner:
             self._hold(r, why + "; it keeps its place and the others go on")
             return False
         if not failed:
+            if got and got.get("hidden"):  # GitHub still shows the old red one: only a group of its own proves it
+                r["recheck"] = True
             return True
         cancelled = _only_cancelled(repo, rows, stopped, settings.summary_checks(self.root))
         done, tried = rerun_seen(r, head)

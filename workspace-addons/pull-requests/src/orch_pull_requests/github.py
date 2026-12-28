@@ -175,7 +175,9 @@ class GitHub:
         "pending": [name], "cancelled": [{name, link}]}; None when GitHub did not answer. gh exits 8 while some still run: still read.
         Only the checks that count (prstate.current, the page's rule too): a check of an older run of a workflow
         whose newer run still goes is pending, never failed (#2411). A check GitHub gave a result but still
-        shows as in progress counts by its result (_ended, ORCH-2707)."""
+        shows as in progress counts by its result (_ended, ORCH-2707). gh itself shows only the check that started
+        last, so an old run that was run again hides the newer one: _hidden finds that one (#6504). "hidden" names
+        the red checks that count as passed because of it; the key is there only then."""
         from . import prstate
 
         got = self._run(
@@ -200,7 +202,13 @@ class GitHub:
             ]
         )  # fmt: skip
         bucket = [("pending" if x.get("replaced") else x["row"].get("bucket"), x["row"]) for x in rows]
+        newer = self._hidden(url, [r for b, r in bucket if b == "fail"])
+        bucket = [
+            (newer.get((r.get("link"), r.get("name")), b) if b == "fail" else b, r) for b, r in bucket
+        ]
+        green = [name for (_, name), b in newer.items() if b == "pass"]
         return {
+            **({"hidden": green} if green else {}),
             "failed": [
                 {
                     "name": str(r.get("name") or ""),
@@ -217,6 +225,57 @@ class GitHub:
                 if b == "cancel"
             ],
         }
+
+    def _hidden(self, url: str, red: list[dict]) -> dict[tuple, str]:
+        """{(link, name): "pass" | "pending"} of the red checks a newer run of the same workflow already made again
+        (#6504: a check from draft time fails by design, and running it again replays the draft; gh then showed
+        that one instead of the green one of the ready pull request). Only a newer pull_request run of the same
+        workflow on the same commit counts, and in it only a check of the same name that passed: that run still
+        goes = pending. Anything else, or no answer from GitHub: the check stays red."""
+        from .checks import JOB_URL
+
+        repo = url.split("github.com/", 1)[-1].split("/pull/", 1)[0].lower()
+        at = {}
+        for r in red:
+            m = JOB_URL.fullmatch(str(r.get("link") or ""))
+            if m and m[1].lower() == repo:
+                at[(r.get("link"), r.get("name"))] = int(m[2])
+        if not at:
+            return {}
+        v = self._json("pr", "view", url, "--json", "headRefOid")
+        head = str(v.get("headRefOid") or "") if isinstance(v, dict) else ""
+        if not head:
+            return {}
+        got = self._json("api", f"repos/{repo}/actions/runs?head_sha={head}&event=pull_request&per_page=100")
+        rows = got.get("workflow_runs") if isinstance(got, dict) else None
+        runs = {
+            r["id"]: r
+            for r in (rows if isinstance(rows, list) else [])
+            if isinstance(r, dict) and isinstance(r.get("id"), int) and r.get("workflow_id")
+            and r.get("event") == "pull_request" and r.get("head_sha") == head
+        }  # fmt: skip
+        out: dict[tuple, str] = {}
+        passed: dict[int, set[str]] = {}
+        for key, old in at.items():
+            if old not in runs:
+                continue
+            last = max(i for i, r in runs.items() if r["workflow_id"] == runs[old]["workflow_id"])
+            if last == old:
+                continue
+            if runs[last].get("status") != "completed":
+                out[key] = "pending"
+                continue
+            if last not in passed:
+                got = self._json("api", f"repos/{repo}/actions/runs/{last}/jobs?per_page=100")
+                jobs = got.get("jobs") if isinstance(got, dict) else None
+                passed[last] = {
+                    str(j.get("name"))
+                    for j in (jobs if isinstance(jobs, list) else [])
+                    if isinstance(j, dict) and j.get("conclusion") == "success"
+                }
+            if key[1] in passed[last]:
+                out[key] = "pass"
+        return out
 
     def _ended(self, rows: list, repo: str) -> list:
         """rows of `gh pr checks` with every job that has ended but still reads as running put right
