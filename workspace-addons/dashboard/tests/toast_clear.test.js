@@ -81,6 +81,9 @@ test('above the message box of Chat: never on Send, as wide as the box', () => {
   assert.equal(place([box(VH - 16 - 300, 300)]), 316 + 8 + 'px', 'a long text or files make the box tall');
   place([rect(VH - 44, 44)], {wide});
   assert.deepEqual(wide, {left:'', right:'', fit:false}, 'above a bar it keeps its own width');
+  // a red line over the box (the helper is not signed in) stays readable: above both, still as wide as the box
+  assert.equal(place([rect(VH - 16 - 190, 190), box(VH - 16 - 126, 126)], {wide}), 206 + 8 + 'px');
+  assert.deepEqual(wide, {left:'260px', right:'40px', fit:true});
   const chat = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/chat.js'), 'utf8');
   assert.match(chat, /className:'chat-box-host'[^]{0,300}'data-toast-clear':'box'/);
 });

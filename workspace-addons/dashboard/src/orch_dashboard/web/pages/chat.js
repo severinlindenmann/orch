@@ -195,7 +195,7 @@ function chatDmRow(c) {
   const said = chatPreview(last?.text) || clean(last?.file?.name || last?.task?.title || '');
   return h('button', {type:'button', className:'chat-list-row', 'data-chat-action':'select-dm', 'data-id':c.ws, 'data-key':'row-' + c.ws,
     'aria-current':chatUi.open === c.ws ? 'true' : null}, chatAvatar(c),
-    h('span', {className:'chat-row-text'}, chatText('strong', '', c.name), chatText('small', 'chat-row-preview', (last?.by === 'you' ? 'You: ' : '') + said)),
+    h('span', {className:'chat-row-text'}, chatText('strong', '', c.name), chatText('small', 'chat-row-preview', (last?.by === 'you' ? chatDmWho(last).name + ': ' : '') + said)),
     h('span', {className:'chat-row-time'}, chatWhen(last?.shown_at || last?.at || c.last_at), unread ? h('span', {className:'count', 'aria-label':unread + ' unread'}, unread) : null));
 }
 const chatGroupTime = g => Date.parse(g.last_at || g.finished || g.started) || 0;
@@ -809,7 +809,7 @@ function chatComposer(g) {
   // ORCH-3060: an unsure item never scrolls away: one chip above the box jumps to its card
   const needs = g ? 0 : chatNeedsYou(chatConversation());
   const chip = needs ? h('button', {type:'button', className:'chip attn', 'data-chat-action':'jump-unsure', 'data-key':'needs-you'}, needs + ' needs you ↓') : null;
-  return h('div', {className:'chat-composer-area', 'data-key':'composer-' + id}, chip, menu, banner,
+  return h('div', {className:'chat-composer-area', 'data-toast-clear':banner ? '' : null, 'data-key':'composer-' + id}, chip, menu, banner,
     typeof serverSigninNotices === 'function' ? serverSigninNotices(g || {id:state?.general?.id}, {chat:true}) : null, g ? null : chatAboveBox(g),
     chatBox(id, {label:g ? 'Message the group' : 'Message your helper', attach:!g, max:g ? 2000 : 20000, blocked:!!blocked}),
     g ? chatText('p', 'chat-context', "Everyone in this group sees what you write here. Members see the group's messages from when they joined, not the rest of the " + chatHost(g) + ' ticket.') : null);
@@ -1386,7 +1386,7 @@ function chatDmSelect(ws) {
 // wrote says their name.
 function chatDmWho(m, title) {
   const H = window.DashHelpers, wrote = m.by === 'you' && typeof m.who === 'string' && H?.historyWho && !snapshot ? clean(H.historyWho(m.who, state?.me, state)) : '';
-  if (m.by === 'you' || m.by === 'person') return {mine:true, name:wrote || 'You', helper:false};
+  if (m.by === 'you' || m.by === 'person') return {mine:true, name:wrote && wrote !== clean(state?.me) ? wrote : 'You', helper:false};  // signed in under an own name: me is that name
   if (m.by === 'helper') return {mine:true, name:CHAT_HELPER, helper:true};
   if (m.by === 'workspace') return {mine:true, name:chatWorkspace(), helper:true};
   // ORCH-2458: their text says who wrote it (wrote: person | helper); a person's long text stays as written.
