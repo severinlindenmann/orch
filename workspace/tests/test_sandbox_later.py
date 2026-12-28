@@ -45,3 +45,24 @@ def test_a_folder_the_helper_must_change_refuses_the_start(shop, folder):
     config(shop, "core.hooksPath", folder)
     with pytest.raises(OSError, match="a folder the helper must be able to change"):
         sandbox_later.named_in_settings(shop / ".git", shop, shop)
+
+
+def test_a_place_in_another_folder_the_helper_writes_is_closed_too(shop, tmp_path):
+    other = Path(tmp_path, "other").resolve()
+    other.mkdir()
+    g = shop / ".git"
+    config(shop, "core.hooksPath", str(other / "hooks" / "deep"))
+    assert sandbox_later.named_in_settings(g, shop, shop, (shop, other)) == [(other, "hooks")]
+    config(shop, "include.path", str(other / "a.inc"))
+    assert (other, "a.inc") in sandbox_later.named_in_settings(g, shop, shop, (other,))
+
+
+@pytest.mark.parametrize("where", ["base", "project", "copies"])
+def test_what_cannot_be_closed_in_another_folder_refuses_the_start(shop, tmp_path, where):
+    other = Path(tmp_path, "other").resolve()
+    (other / "proj" / ".git").mkdir(parents=True)
+    copies = Path(tmp_path, "orch-wt").resolve()
+    named = {"base": other, "project": other / "proj" / "hooks", "copies": copies / "w-1" / "hooks"}[where]
+    config(shop, "core.hooksPath", str(named))
+    with pytest.raises(OSError, match="a folder the helper must be able to change"):
+        sandbox_later.named_in_settings(shop / ".git", shop, shop, (other,), (copies,))

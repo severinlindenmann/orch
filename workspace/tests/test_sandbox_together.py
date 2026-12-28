@@ -317,6 +317,44 @@ def test_a_helper_makes_its_copy_and_commits_there(ws, inside):  # noqa: F811
 
 
 @limited
+def test_a_hooks_folder_beside_the_project_stays_closed(ws, inside):  # noqa: F811
+    """The workspace of several projects is open for writing; git runs these hooks for a person later."""
+    tid, hook = ws.tids[0], ws / "shared" / "hooks" / "pre-commit"
+    (ws / "shared" / "hooks").mkdir(parents=True)
+    git(ws / "app", "config", "core.hooksPath", "../shared/hooks")
+    git(ws / "kit", "config", "include.path", str(ws / "later.inc"))  # not there yet
+    for script in (
+        f"echo x > '{hook}'",
+        f"mv '{ws}/shared' '{ws}/old' && mkdir -p '{ws}/shared/hooks' && echo x > '{hook}'",
+        f"echo '[core]' > '{ws}/later.inc'",
+    ):
+        out, rc = inside(ws, tid, script)
+        assert rc != 0 and not hook.exists() and not (ws / "later.inc").is_file(), (script, out)
+    out, rc = inside(ws, tid, f"echo x > '{ws}/app/new' && echo x > '{ws}/plain'")
+    assert rc == 0, out
+    git(ws / "app", "config", "core.hooksPath", str(ws / "kit" / "hooks"))  # closed, and kit stays open
+    out, rc = inside(ws, tid, f"echo x > '{ws}/kit/new' && ! echo x > '{ws}/kit/hooks/pre-commit'")
+    assert rc == 0, out
+    (ws / "group").mkdir()
+    git(ws / "group", "init", "-q", "deep")
+    git(ws / "app", "config", "core.hooksPath", "../group/hooks")  # closing it would close all of deep
+    with pytest.raises(OSError, match="a folder the helper must be able to change"):
+        inside(ws, tid, "true")
+
+
+@limited
+def test_a_copy_of_a_project_with_its_hooks_folder_by_full_path_starts(ws, inside):  # noqa: F811
+    tid = ws.tids[0]
+    config.set_copies_mode(ws, "always")
+    worktrees.route(ws, tid)
+    git(ws / "app", "config", "core.hooksPath", str(ws / "app" / ".githooks"))
+    out, rc = inside(ws, tid, f"ORCH copy make {tid} app")
+    assert rc == 0, out
+    out, rc = inside(ws, tid, f"echo x > '{ws}/app/new' && ! echo x > '{ws}/app/.githooks/pre-commit'")
+    assert rc == 0, out
+
+
+@limited
 @pytest.mark.parametrize("what", ["copy", "folder", "other project"])
 def test_nothing_opens_through_what_a_helper_left_in_place_of_its_copy(ws, inside, tmp_path_factory, what):  # noqa: F811
     tid = ws.tids[0]

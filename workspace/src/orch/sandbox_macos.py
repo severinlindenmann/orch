@@ -216,7 +216,7 @@ def _spelled(p: str) -> str:
     return f"^{_rx(top)}/{''.join(out)}(/|$)"
 
 
-def _closed(tops: list[str], bases: list[str], home: str) -> list[str]:
+def _closed(tops: list[str], bases: list[str], home: str, also: list[str] = ()) -> list[str]:
     """Places in these project folders, by name, that stay closed besides the names _LATER: what git's
     settings name, and where a link leads that stands at a closed name. Each by its first folder below the
     folder a helper may write (`bases`): a deeper one could be given away with the folder above it."""
@@ -235,7 +235,11 @@ def _closed(tops: list[str], bases: list[str], home: str) -> list[str]:
             out += [
                 os.path.join(base, name)
                 for base, name in sandbox_later.named_in_settings(
-                    Path(common), Path(os.path.dirname(dot)), Path(top)
+                    Path(common),
+                    Path(os.path.dirname(dot)),
+                    Path(top),
+                    tuple(Path(p) for p in also),
+                    tuple(Path(f(os.path.join(home, d))) for d in _COPIES for f in (str, _real)),
                 )
             ]
             names += [os.path.join(common, n) for n in _GIT_LATER]
@@ -453,7 +457,15 @@ def profile(
     ours = list(dict.fromkeys([root, work, *commons]))
     # a helper could make .github with hooks in it, and macOS cannot tell that from an empty one
     tops = list(dict.fromkeys((root, work, *shops, *mine, *deep)))
-    closed = _closed(tops, [*ours, *mine, *shops, *deep], home)
+    # where this helper may write, and the projects there
+    also = [
+        work,
+        *([_real(box.copies)] if box.copies else []),
+        *mine,
+        *(shops if work == root else []),
+        *deep,
+    ]
+    closed = _closed(tops, [*ours, *mine, *shops, *deep], home, also)
     fixed = [*ours, *shops, *mine, *(os.path.join(p, ".github") for p in tops)]
     for p in deep:  # nor a folder above one: its name could be given to another
         while p != root:

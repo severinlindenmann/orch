@@ -1019,13 +1019,16 @@ def _drop_prepare_slot(root: Path, tid: str) -> None:
             startnote.queued(root, tid, startnote.line(root, tid, left))
 
 
-def _start_pressed(root: Path, tid: str) -> str | None:
-    """Who pressed Start while the prepare run worked (claim's Busy path queued that start), or None. An
-    item written from inside a helper is stored as agent:<tool> whatever it says (_pending_add_locked), so a
-    helper can never pass for a person here."""
+def _start_pressed(root: Path, tid: str, run: str) -> str | None:
+    """Who pressed Start while the prepare run worked (claim's Busy path queued that start), or None. A
+    helper can write the pending file itself, so with the sandbox on orch's note of this run must say the same
+    (startnote)."""
+    counts = startnote.counts(root)
+    noted = startnote.pressed_by(root, tid, run) if counts else None
     for i in runs.undelivered(root, tid):
         if i.get("kind") == "event" and i.get("via") is None and history.is_person_line(i):
-            return i["by"]
+            if not counts or i["by"] == noted:
+                return i["by"]
     return None
 
 
@@ -1310,6 +1313,7 @@ def set_process_fields(root: Path, tid: str, run: str, **fields) -> None:
         if rec and rec["run"] == run:
             rec.update(fields)
             runs._write(root, rec)
+            startnote.ran(root, tid, run, fields)
 
 
 def _on_term(root: Path, tid: str, run: str, current: dict) -> None:
@@ -1488,7 +1492,10 @@ def wrap(root: Path, run: str, tid: str, name: str, argv: list[str], **kw) -> in
         return _wrap(root, run, tid, name, argv, **kw)
     except Exception:
         with contextlib.suppress(Exception):
+            from orch import runtoken
+
             rec = runs.read(root, tid)
+            rec = rec and runtoken.with_processes(root, tid, rec)
             if (
                 rec
                 and rec["run"] == run
@@ -1682,7 +1689,7 @@ def _wrap(
         prepared = bool(rec.get("prepare"))  # this turn was Prepare, not work on the ticket
         if prepared:  # marked before the claim goes, so a Start right after sees how it ended
             runs._prepare_end(root, tid, run, rc, f"agent:{name}", spent)
-            starter = _start_pressed(root, tid) if rc == 0 else None
+            starter = _start_pressed(root, tid, run) if rc == 0 else None
             # a person pressed Start meanwhile and Prepare ended well: the same conversation goes on into the
             # work. Anything else (an error, not Working) leaves the Start queued for a normal start.
             if starter and _prepared_by(root, tid, run):

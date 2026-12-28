@@ -372,10 +372,11 @@ def _projects(box, view: _View, work: Path, st: dict, base: Path) -> None:
     from orch.sandboxrun import deeper, projects
 
     copies = view.write(box.copies) if box.copies else None
-    for p in projects(work):
-        _project(view, p, st, base, copies / p.name if copies else None)
     # in hidden folders and further down: closed the same way, orch makes no copies of them
     found, shut = deeper(work, _locked())
+    st["also"] = tuple(dict.fromkeys((*st["also"], *projects(work), *found)))
+    for p in projects(work):
+        _project(view, p, st, base, copies / p.name if copies else None)
     for p in sorted([*found, *shut]):
         above = [d for d in reversed(p.parents) if d != work and d.is_relative_to(work)]
         if any(view.at.get(str(d), ("",))[0] == "--ro-bind" for d in (*above, p)):
@@ -409,22 +410,28 @@ def _project(view: _View, p: Path, st: dict, base: Path, copy: Path | None) -> N
     if own.name != "-":
         _own_notes(view, own, st, base)
         st["held"].append(there := _Held(base, copy))  # a copy made in this run: from the next start on
-        _named_in_settings(view, g, copy, copy, there, held)
+        _named_in_settings(view, st, base, g, copy, copy, there, held)
         _hold_all(view, there, st, base)
-    _named_in_settings(view, g, p, p, names, held)
+    _named_in_settings(view, st, base, g, p, p, names, held)
     _hold_all(view, names, st, base)
 
 
-def _named_in_settings(view: _View, g: Path, top: Path, work: Path, held: _Held, git: _Held | None) -> None:
+def _named_in_settings(
+    view: _View, st: dict, tmp_base: Path, g: Path, top: Path, work: Path, held: _Held, git: _Held | None
+) -> None:
     """What git's settings name in an open folder (sandbox_later) stays closed. `git`: the names held in the
     git folder, None when that is only to read."""
     from orch import sandbox_later
 
-    for base, name in sandbox_later.named_in_settings(g, top, work):
+    for base, name in sandbox_later.named_in_settings(g, top, work, st["also"], st["never"]):
         if base == work:
             _hold(view, held, name)
-        elif git is not None:
-            _hold(view, git, name)
+        elif base == g:
+            if git is not None:
+                _hold(view, git, name)
+        else:  # in another folder the helper may write
+            st["held"].append(other := _Held(tmp_base, base))
+            _hold(view, other, name)
 
 
 def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
@@ -442,13 +449,13 @@ def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
     if g.is_dir():
         view.write(g)
         own_names = _git_folder(view, g, st, base)
-        _named_in_settings(view, g, top, work, names, own_names)
+        _named_in_settings(view, st, base, g, top, work, names, own_names)
         return
     from orch import sandbox_later
 
     own, common = _copys_notes(view, g, top)
     view.read(common)
-    _named_in_settings(view, common, top, work, names, None)
+    _named_in_settings(view, st, base, common, top, work, names, None)
     for name in sandbox_later.GIT_OPEN:
         if (common / name).is_symlink():
             view.lock(common / name)
@@ -689,6 +696,11 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
         view.read(box.root)
         view.write(box.work)
     st["held"].append(names := _Held(base, work))
+    # where this helper may write, and where helpers' copies and tests lie: what git's settings name there
+    st["also"] = tuple(dict.fromkeys((work, *([view.real(box.copies)] if box.copies else []))))
+    st["never"] = tuple(
+        Path(f(view.home / d)) for d in ("orch-wt", ".orch-test") for f in (str, os.path.realpath)
+    )
     _git(view, work, st, base, names)
     _store(box, view, root, tmp)
     _hold_all(view, names, st, base)

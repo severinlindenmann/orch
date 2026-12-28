@@ -508,7 +508,13 @@ def bind(root: Path, kind: str, number: int | None, ticket: str, by: str) -> dic
         return {**(one(root, kind, number) or {}), "changed": False}
     limited = False
     if kind == "empty":
-        rec = runs.read(root, hidden) or {}
+        # the helper writes this record: only process numbers orch noted are taken over
+        named = runs.read(root, hidden) or {}
+        rec = runtoken.with_processes(root, hidden, named)
+        if runtoken.unnoted(named, rec):
+            raise Refused(
+                f"The {name} began before orch noted its process. End it, open it again, then bind it."
+            )
         if not isinstance(rec.get("pid"), int) or not runs.snapshot(root, rec=rec).alive:
             raise Refused(f"The {name} is still starting. Bind it once it runs.")
         agent = str(rec.get("agent") or adapters.chosen(root))

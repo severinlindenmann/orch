@@ -132,10 +132,29 @@ def processes(root: Path, tid: str) -> dict:
 
 
 def with_processes(root: Path, tid: str, rec: dict) -> dict:
-    """The run record of the workspace, which a limited helper can write, with the processes orch noted for
-    that helper outside its reach: these are ended at a stop, never others the record names."""
+    """The run record of the workspace, which a limited helper can write, with the processes orch noted
+    outside its reach: these are ended at a stop, never others the record names. While a helper of the
+    workspace may be limited, a number orch did not note is left out."""
+    from orch import startnote
+
     known = processes(root, tid)
-    return {**{k: v for k, v in rec.items() if k not in _PIDS}, **known} if known else rec
+    if not known:
+        if not startnote.counts(root):
+            return rec
+        known = startnote.processes(root, tid, rec.get("run"))
+    return {**{k: v for k, v in rec.items() if k not in _PIDS}, **known}
+
+
+def unnoted(rec: dict, known: dict) -> int | None:
+    """The process number of a run that still works, when orch has no note of any for it (known: the record
+    with_processes gave): started before orch noted them, or written by a helper."""
+    from orch import runs
+
+    if any(k in known for k in ("pid", "agent_pid")):
+        return None
+    return next(
+        (rec[k] for k in ("pid", "agent_pid") if runs._running(rec.get(k), rec.get(f"{k}_started"))), None
+    )
 
 
 def _write(rec: dict) -> None:

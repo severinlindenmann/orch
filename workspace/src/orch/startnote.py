@@ -4,7 +4,12 @@ A start that waits in line stands in the ticket's pending file, a run's choices 
 helper in the sandbox writes both. orch, outside, would then start the ticket on the saved key, the account or
 the extra permissions the helper wrote there, for whoever it says asked. So the same is noted in the orch
 home, in `helper-starts.json`:
-{<workspace>: {<ticket>: {"line": [the queued starts], "run": {"run", "at", FIELDS}}}}.
+{<workspace>: {<ticket>: {"line": [the queued starts], "run": {"run", "at", FIELDS},
+"pressed": {"run", "at", "by"}, "procs": {"run", "at", PIDS}}}}.
+
+The same goes for a person's Start while Prepare works (it turns that run into work) and for a run's process
+numbers (a stop ends them). A waiting message is not covered: one a helper writes as a person can start its
+own ticket again, with no key, account or permission.
 
 While the sandbox is on for the workspace or any of its tickets (one helper may reach the files of another
 ticket), only the note counts. With it off everywhere the files count as before; a waiting start is noted all
@@ -21,6 +26,7 @@ from orch.errors import Refused
 
 FILE = "helper-starts.json"
 FIELDS = ("by", "agent", "mode", "start_opts", "retry_of", "prepare", "credit", "subscription")
+PIDS = ("pid", "pid_started", "agent_pid", "agent_pid_started")
 KEEP_SECONDS = 14 * 86400  # a run's note is needed while it works; nothing else takes it away
 
 
@@ -57,7 +63,8 @@ def _entry(root: Path, tid: str) -> dict:
         ) from None
 
 
-def _change(root: Path, tid: str, **parts) -> None:
+def _change(root: Path, tid: str, make=None, **parts) -> None:
+    """make(old entry) gives more parts, read and written under the one lock."""
     from orch import config
 
     p = _file()
@@ -65,11 +72,12 @@ def _change(root: Path, tid: str, **parts) -> None:
         doc, top = config._read_for_write(p), config._perm_key(root)
         mine = dict(doc[top]) if isinstance(doc.get(top), dict) else {}
         old = mine.get(tid) if isinstance(mine.get(tid), dict) else {}
+        parts = {**parts, **(make(old) if make else {})}
         mine[tid] = {k: v for k, v in {**old, **parts}.items() if v}
         since = time.time() - KEEP_SECONDS
         for t, e in list(mine.items()):
-            if isinstance(e, dict) and isinstance(e.get("run"), dict) and e["run"].get("at", 0) < since:
-                e = {k: v for k, v in e.items() if k != "run"}
+            if isinstance(e, dict):
+                e = {k: v for k, v in e.items() if not (isinstance(v, dict) and v.get("at", since) < since)}
             if e:
                 mine[t] = e
             else:
@@ -138,3 +146,42 @@ def trusted(root: Path, tid: str, rec: dict | None) -> dict:
     if isinstance(noted, dict) and noted.get("run") == rec.get("run"):
         return {**rec, **{k: noted.get(k) for k in FIELDS}}
     return {k: v for k, v in rec.items() if k not in ("credit", "subscription", "start_opts")}
+
+
+def pressed(root: Path, tid: str, run: str, by: str) -> None:
+    """A person pressed Start while this run works. From inside a helper it cannot be noted."""
+    with contextlib.suppress(Refused, OSError):
+        _change(root, tid, pressed={"run": run, "by": by, "at": time.time()})
+
+
+def pressed_by(root: Path, tid: str, run: str) -> str | None:
+    """Who pressed Start while this run worked, as orch noted it; one of an earlier run does not count."""
+    try:
+        noted = _entry(root, tid).get("pressed") or {}
+    except Refused:
+        return None
+    return noted.get("by") if noted.get("run") == run else None
+
+
+def ran(root: Path, tid: str, run: str, fields: dict) -> None:
+    """orch set these process numbers of the run."""
+    got = {k: fields[k] for k in PIDS if k in fields}
+    if not got:
+        return
+
+    def add(old: dict) -> dict:
+        before = old.get("procs") or {}
+        before = before if before.get("run") == run else {}
+        return {"procs": {**before, **got, "run": run, "at": time.time()}}
+
+    with contextlib.suppress(Refused, OSError):
+        _change(root, tid, add)
+
+
+def processes(root: Path, tid: str, run: str | None) -> dict:
+    """The process numbers orch noted for this run; {} when none."""
+    try:
+        noted = _entry(root, tid).get("procs") or {}
+    except Refused:
+        return {}
+    return {k: noted[k] for k in PIDS if k in noted} if noted.get("run") == run else {}

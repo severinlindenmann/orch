@@ -2949,7 +2949,12 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
         return  # a new run took over meanwhile: it is not ours to stop
     from orch import runtoken
 
-    rec = runtoken.with_processes(root, tid, rec)
+    named, rec = rec, runtoken.with_processes(root, tid, rec)
+    if rec.get("mode") != "live" and (pid := runtoken.unnoted(named, rec)):
+        raise Refused(
+            f"Nothing was stopped: orch has no note that it started process {pid}, which this run names. "
+            f"If it is the helper, end it yourself, then: orch run release {tid}"
+        )
     # ORCH-2502: everything the run started (the tool's MCP servers, their browsers), read before the
     # terminal is closed: once the tool is gone nothing says any more whose they were
     tree: list[int] = []

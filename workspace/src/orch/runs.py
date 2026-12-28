@@ -52,7 +52,10 @@ from orch import (
     tickettext,  # noqa: F401
 )
 from orch.errors import LockBusy, Refused
+from orch.lazy import lazy
 from orch.procs import pid_started, same_start
+
+startnote = lazy("orch.startnote")  # `orch check add` loads this module too
 
 LEASE_SECONDS = 30 * 60
 FINISHED = ("review", "done", "dropped")  # as runs_live.FINISHED
@@ -1035,6 +1038,8 @@ def claim(
                     # a repeated start queues its note once (#1293)
                     if not _same_event_waits(root, tid, by, busy_text):
                         _pending_add_locked(root, tid, by, "event", busy_text, None, None)
+                    if history.is_person_line(by) and not tickets.agent_tool():
+                        startnote.pressed(root, tid, cur["run"], by)
                     cur["pending"], queued = True, True
                 if queued or st == "maybe-stale":
                     _write(root, cur)
@@ -1068,6 +1073,7 @@ def claim(
             _end_locked(root, tid, cur, _last_seen(cur), new=rec)
         else:
             _write(root, rec)
+        startnote.ran(root, tid, rec["run"], rec)
         runs_live.note_ran(root, tid)
     if cur:
         _say_ended(root, tid, cur)
@@ -1147,6 +1153,7 @@ def set_process(root: Path, tid: str, run: str, pid: int, **fields) -> bool:
         rec["pid"], rec["pid_started"] = pid, pid_started(pid)
         rec.update(fields)
         _write(root, rec)
+        startnote.ran(root, tid, run, {**fields, "pid": rec["pid"], "pid_started": rec["pid_started"]})
         return True
 
 
@@ -1885,7 +1892,6 @@ def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
     """A start that only ran out of time is started again ONCE on its own (ORCH-3658): never a retry, a
     prepare run or Chat. True when the new start is going (the ticket stays Working) or waits in line for a
     free helper place (ORCH-5512), else False (it waits as before)."""
-    from orch import startnote
 
     st = start_state(rec, at)
     try:
