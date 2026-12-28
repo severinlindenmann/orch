@@ -24,7 +24,7 @@ from pathlib import Path
 
 from orch import runfiles
 
-from . import people
+from . import people, spareops
 from .data import forget_static, publish_connected, publish_limit_mb, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
@@ -4028,6 +4028,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return inbox_drop(root, orch_bin, args, session)
     if op == "space.todo" and isinstance(args, dict) and args.get("files"):
         return space_todo(root, orch_bin, args, session)
+    if op in ("spare.add", "spare.remove", "spare.use", "spare.on", "spare.off"):  # ORCH-6409
+        return spare_op(root, orch_bin, op, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)
         return login_input(root, orch_bin, op, args, session)
     if op == "app.env.set":  # an app's password or key (ORCH-2590): the value on stdin only
@@ -4542,6 +4544,7 @@ PERSON_GRANT_OPS = frozenset(
         "request.reason",  # ORCH-6261: the reason of a Decline goes to another workspace in the person's name
         "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too
         "contact.give_always",  # ORCH-4462: and so is giving one
+        *spareops.GRANT_OPS,  # ORCH-6409: a spare computer and the sign-in it gets are a person's choice
     }
 )
 # a signed-in answer may pick a draft, and a signed-in Done may finish a ticket that carries one (ORCH-582)
@@ -4666,6 +4669,29 @@ def login_input(
     if not msg:
         msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
     return 422, str(msg)[:500], None
+
+
+def spare_op(root: Path, orch_bin: str | None, op: str, args, session: bool) -> tuple[int, str, dict | None]:
+    """A change on Settings > Spare computers: `orch.spare` itself, for the signed-in person only."""
+    if not isinstance(args, dict):
+        raise BadRequest("The arguments must be an object.")
+    if not session:
+        raise NeedsPerson(SIGNIN)
+    tail = spareops.words(op, args, BadRequest)
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    env, fds = _person_env(root, orch_bin, op, session)
+    try:
+        r = _run_with_fds(
+            spareops.argv(tail), fds, check=False, cwd=root, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=60, env=env,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return 504, "That took too long. Please try again.", None
+    except OSError:
+        raise Unavailable("The orch command could not be started.") from None
+    forget_static()
+    return (200, "", None) if r.returncode == 0 else (422, spareops.refusal(r), None)
 
 
 def app_env_set(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:

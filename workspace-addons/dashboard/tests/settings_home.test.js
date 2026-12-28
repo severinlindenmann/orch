@@ -68,9 +68,9 @@ test('Settings sorts its pages under four headings: every page once, the helper 
   const all = [...H.SH_GROUPS].flatMap(g => [...g[1]]);
   assert.deepEqual([...H.SH_TABS], all, 'the tabs are the groups in order');
   assert.equal(new Set(all).size, all.length, 'no page under two headings');
-  assert.deepEqual([...all].sort(), ['about', 'agent', 'copies', 'general', 'home', 'inbox', 'limits', 'notify', 'people', 'problems', 'rules', 'signin'], 'no page was lost or added');
+  assert.deepEqual([...all].sort(), ['about', 'agent', 'computers', 'copies', 'general', 'home', 'inbox', 'limits', 'notify', 'people', 'problems', 'rules', 'signin'], 'no page was lost or added');
   const helpers = [...H.SH_GROUPS[1][1]];
-  for (const id of ['agent', 'rules', 'limits']) assert.ok(helpers.includes(id), id + ' is a helper page');
+  for (const id of ['agent', 'rules', 'limits', 'computers']) assert.ok(helpers.includes(id), id + ' is a helper page');
   assert.equal(H.SH_TAB_NAMES.home, 'All add-ons');
   assert.equal(H.SH_TAB_NAMES.general, 'Name and look', 'the page is not called like its heading');
   for (const g of H.SH_GROUPS) for (const id of g[1]) assert.notEqual(H.SH_TAB_NAMES[id] || H.SH_PAGES[id === 'home' ? 'addons' : id][0], g[0], id);
