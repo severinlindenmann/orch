@@ -4,6 +4,7 @@
 // helper runs, a double click starts one run, and a greyed choice says why.
 // A page puts startHost(t, key, opts) where the button goes; after each render startMount(main) builds the button once
 // per host (mounts skip reconcile) and feeds it the newest state. Earlier sessions come from GET /api/sessions/many (several tickets in one read).
+'use strict';
 
 const startOpts = new Map();  // host key -> {label, continueLabel, style, align, fresh, caretOnly, before, running}
 const startSess = new Map();  // ticket id -> {at, data}
