@@ -552,7 +552,8 @@ def test_only_the_add_gets_the_persons_proof(ws, run, monkeypatch, person):
 
     def spy(cmd, **kw):
         if "relay" in cmd:
-            given.append((cmd[cmd.index("relay") : cmd.index("relay") + 3], bool(kw.get("pass_fds"))))
+            # taken out before the real run: Windows has no pass_fds (there orch hands the proof over in env)
+            given.append((cmd[cmd.index("relay") : cmd.index("relay") + 3], bool(kw.pop("pass_fds", None))))
         return real(cmd, **kw)
 
     r, w = os.pipe()
