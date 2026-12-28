@@ -299,7 +299,8 @@ def result(text):
 
 def orch(verb, *args, cwd=None, timeout=120):
     r = subprocess.run([job["py"], "-I", "-P", "-m", "orch", verb, *args], cwd=cwd, capture_output=True,
-                       text=True, encoding="utf-8", errors="replace", timeout=timeout, creationflags=NO_WINDOW)
+                       text=True, encoding="utf-8", errors="replace",
+                       timeout=timeout, creationflags=NO_WINDOW)
     return r
 
 
