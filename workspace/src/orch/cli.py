@@ -3137,7 +3137,8 @@ def _main(argv: list[str] | None, watchdog) -> int:
     from orch import procs
 
     procs.arm_deadline()  # a probe orch started ends itself after its deadline (ORCH-2927)
-    for s_ in (sys.stdout, sys.stderr):
+    # stdin too: Windows reads a pipe in the computer's code page (ORCH-6570)
+    for s_ in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(s_, "reconfigure"):
             s_.reconfigure(encoding="utf-8")
     if argv[:1] == ["protected-check"] and "--hook" in argv:  # a tool's before-tool hook: always exit 0

@@ -8,6 +8,7 @@ class Node_ {
   constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.attrs = {}; this.dataset = {}; this.className = ''; this.textContent = ''; this.hidden = false; }
   append(...c) { this.children.push(...c); }
   replaceChildren(...c) { this.children = c; }
+  get childNodes() { return this.children; }
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
   click() { (this.listeners.click || []).forEach(f => f({})); }
@@ -233,4 +234,58 @@ test('facts: a title, label and value rows, the rest behind one click, the main 
   assert.deepEqual(quiet.children.map(n => n.textContent), ['Something else...', 'Discard']);
   assert.ok(!host.all(n => n.textContent === 'Needs you').length);
   mounted.destroy();
+});
+
+// ORCH-6592: words typed as an own answer were gone after a reload and after another page
+function mountOwn(drafts, send = async () => ({status: 200}), more = {}) {
+  const w = {};
+  globalThis.window = w;
+  delete require.cache[require.resolve('../static/question-card-state.js')];
+  delete require.cache[require.resolve('../static/question-card.js')];
+  w.QuestionCardState = require('../static/question-card-state.js');
+  require('../static/question-card.js');
+  const host = new Node_('div'); host.ownerDocument = doc;
+  const storage = {getItem: () => null, setItem() {}, removeItem() {}}, later = [];
+  const clock = {setTimeout: f => later.push(f), clearTimeout: id => { later[id - 1] = null; }, now: () => 0};
+  const question = {ticket: 't_1', id: 'q1', title: 'Which colour?', text: '', options: [{text: 'Blue'}, {text: 'Red'}], ...more};
+  const mounted = w.QuestionCard.mount(host, question, {plain: true, storage, drafts, clock, send});
+  const one = tag => host.all(n => n.tag === tag).at(-1);
+  const type = text => { const box = one('textarea'); box.value = text; box.listeners.input.forEach(f => f({})); };
+  const submit = () => one('form').listeners.submit[0]({preventDefault() {}});
+  const fire = async () => { later.filter(Boolean).at(-1)(); for (let i = 0; i < 6; i++) await Promise.resolve(); };
+  return {mounted, host, one, type, submit, fire, press: text => host.all(n => n.tag === 'button' && n.textContent.startsWith(text))[0].click()};
+}
+const tabStore = () => { const m = new Map(); return {m, getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k)}; };
+
+test('an own answer not sent yet is still there, and open, when the card is built again', () => {
+  const tab = tabStore(), first = mountOwn(tab);
+  assert.equal(first.one('form').hidden, true);
+  first.type('Green & "Yellow"');
+  first.mounted.destroy();
+  const again = mountOwn(tab);
+  assert.equal(again.one('textarea').value, 'Green & "Yellow"');
+  assert.equal(again.one('form').hidden, false);
+  again.type('');
+  assert.equal(tab.m.size, 0);
+});
+
+test('Undo brings the own answer back open; once sent it is forgotten', async () => {
+  const tab = tabStore(), card = mountOwn(tab);
+  card.type('Green'); card.submit(); card.press('Undo');
+  assert.equal(card.one('textarea').value, 'Green');
+  assert.equal(card.one('form').hidden, false);
+  card.submit(); await card.fire();
+  assert.equal(card.mounted.state.getState().phase, 'sent');
+  assert.equal(tab.m.size, 0);
+});
+
+test('words refused as a password are not kept, and a tile card keeps none', async () => {
+  const tab = tabStore(), card = mountOwn(tab, async () => ({status: 0, message: 'This looks like a password.'}));
+  card.type('hunter2'); card.submit(); await card.fire();
+  assert.equal(card.mounted.state.getState().phase, 'error');
+  assert.equal(tab.m.size, 0);
+  const tiles = mountOwn(tab, undefined, {tiles: true, change: {text: 'Take it', prefix: ''}});
+  tiles.type('Take it later');
+  assert.equal(tab.m.size, 0);
+  assert.equal(tiles.one('form').hidden, true);
 });

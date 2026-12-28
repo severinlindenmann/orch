@@ -66,6 +66,8 @@ def test_code_and_key_go_on_stdin_only(ws, monkeypatch, op, words):
     i = seen["argv"].index("logins")
     assert seen["argv"][i : i + len(words)] == words
     assert secret not in json.dumps(seen["argv"]) and seen["kw"]["input"] == secret
+    # orch reads its input as UTF-8; Windows would send the code page and garble an umlaut (ORCH-6570)
+    assert seen["kw"]["encoding"] == "utf-8" and "errors" not in seen["kw"]
     from orch import renew
 
     assert seen["kw"]["env"].get(renew.GRANT_ENV + "_FD")  # a one-time person grant goes with the call ...

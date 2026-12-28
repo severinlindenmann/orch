@@ -1406,18 +1406,13 @@ def _restart_later(root: Path, start=(), job: str | None = None, only: set[str] 
         argv.append(f"--job={job}")
     if only is not None:
         argv.append("--only=" + ",".join(sorted(only)))
-    kw: dict = {"start_new_session": True}
-    if sys.platform == "win32":
-        kw = {"creationflags": 0x00000008 | 0x00000200}  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     try:
         subprocess.Popen(  # noqa: S603
             argv,
             cwd=str(root),
-            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            close_fds=True,
-            **kw,
+            **procs.background_popen_kwargs(),
         )
     except OSError:
         lines = _restart_updated(root, only=only) + _start_added(root, start)

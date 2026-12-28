@@ -4,6 +4,7 @@
 // The window: orch starts the sign-in and shows its link; a code the page shows is pasted once and goes straight to the
 // tool; a new key is typed hidden and goes to orch's key store. Nothing here is kept, logged or shown again.
 // Words: docs/wording.md (Renew, Replace, Needs renewing). Mockup: proposals/login-warning (3a-3e).
+'use strict';
 
 const RENEW_POLL_MS = 1500;
 const RENEW_AGAIN = 'That code was not taken. Copy the whole code from the sign-in page and paste it again.';
