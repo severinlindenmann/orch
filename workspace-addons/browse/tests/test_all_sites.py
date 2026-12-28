@@ -268,14 +268,8 @@ def test_another_workspaces_helper_may_not_run_it():
 
 
 @pytest.fixture
-def core(monkeypatch, tmp_path):
-    before = set(sys.modules)
-    monkeypatch.syspath_prepend(str(CORE))
-    monkeypatch.setenv("PYTHONPATH", str(CORE))
-    yield
-    for name in set(sys.modules) - before:
-        if name == "orch" or name.startswith("orch."):
-            del sys.modules[name]
+def core(core, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", str(CORE))  # for `orch ask`, which runs as its own program
 
 
 @pytest.fixture
@@ -486,7 +480,7 @@ def test_the_shared_browser_has_no_site_to_ask_for(ws, ticket, monkeypatch, caps
 
     from orch_browse import use
 
-    monkeypatch.setattr(use, "on", lambda: True)
+    monkeypatch.setattr(use, "on", lambda _root: True)
     assert cli.main(["ask-site", "example.com", "For the price list.", "--ticket", ticket]) == 0
     assert "Every site already opens" in capsys.readouterr().out
     assert not tickets.load(ws, ticket).get("questions")

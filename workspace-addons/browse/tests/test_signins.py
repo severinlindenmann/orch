@@ -139,7 +139,6 @@ def test_no_helper_reaches_the_browser_while_a_site_is_forgotten(ws, folder, con
 
 @real
 def test_forget_takes_one_sites_sign_in_then_all(ws, up, site, monkeypatch):  # noqa: F811
-    monkeypatch.delenv("ORCH_BROWSE_WALLED")
     handler = _Site.do_GET
 
     def signs_in(self):

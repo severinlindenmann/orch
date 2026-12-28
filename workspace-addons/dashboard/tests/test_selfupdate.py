@@ -148,7 +148,7 @@ def test_an_update_of_any_file_counts_and_a_half_written_install_does_not(monkey
     code = {"id": "a"}
     asked = []
     monkeypatch.setattr(addons, "code_id", lambda names: asked.append(tuple(names)) or code["id"])
-    monkeypatch.setitem(selfupdate._code, "id", None)
+    monkeypatch.setattr(selfupdate, "_code", {})
     monkeypatch.setattr(selfupdate, "_START", selfupdate.stamp())
     code["id"] = None  # the file list is being written
     selfupdate._cache.update(at=-1e9, stamp=None)
@@ -156,6 +156,44 @@ def test_an_update_of_any_file_counts_and_a_half_written_install_does_not(monkey
     code["id"] = "b"
     assert selfupdate.changed(now=103.0) is True
     assert asked[0] == ("orch-workspace", "orch-dashboard")
+    selfupdate._cache.update(at=-1e9, stamp=None)
+
+
+def test_adding_an_addon_writes_the_same_install_again_and_is_no_update(tmp_path, monkeypatch):
+    """ORCH-6457: `orch addon add` takes the files away and writes them again. A page that asked in those
+    milliseconds was told "orch was updated" and reloaded, and the window with the add's steps was gone."""
+    from orch import addons
+
+    files = {tmp_path / "server.py": b"server", tmp_path / "web" / "index.html": b"page"}
+    code, version = {"id": "a"}, {"is": "1.0"}
+    (tmp_path / "web").mkdir()
+    for f, body in files.items():
+        f.write_bytes(body)
+    monkeypatch.setattr(selfupdate, "_HERE", tmp_path)
+    monkeypatch.setattr(selfupdate, "_version", lambda: version["is"])
+    monkeypatch.setattr(addons, "code_id", lambda names: code["id"])
+    monkeypatch.setattr(selfupdate, "_code", {})
+    monkeypatch.setattr(selfupdate, "_START", selfupdate.stamp())
+    selfupdate._cache.update(at=-1e9, stamp=None)
+
+    def write_again(_seconds=0):
+        for f, body in files.items():
+            f.write_bytes(body)
+        code["id"], version["is"] = "a", "1.0"
+
+    for f in files:
+        f.unlink()
+    code["id"] = version["is"] = None
+    monkeypatch.setattr(selfupdate.time, "sleep", lambda s: None)
+    assert selfupdate.changed(now=100.0) is False, "everything is gone for a moment"
+    write_again()
+    code["id"] = "half of the file list"
+    monkeypatch.setattr(selfupdate.time, "sleep", write_again)
+    assert selfupdate.changed(now=103.0) is False, "the file list is half written"
+    monkeypatch.setattr(selfupdate.time, "sleep", lambda s: None)
+    files[tmp_path / "server.py"] = b"new server"
+    write_again()
+    assert selfupdate.changed(now=106.0) is True, "a real update still counts, on the first look"
     selfupdate._cache.update(at=-1e9, stamp=None)
 
 

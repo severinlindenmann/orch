@@ -222,6 +222,7 @@ BROWSE = {
     },
     "/api/browse/send": {"ticket": "t_abc123", "generation": 1, "page": "p", "epoch": 1, "site": ""},
     "/api/browse/open": {"address": "https://example.com"},
+    "/api/browse/locked": {"on": True},
     "/api/browse/sites": {"scope": "workspace", "ticket": "", "add": "a.ch", "remove": "", "check": False},
 }
 
@@ -233,7 +234,7 @@ def test_a_browser_on_this_computer_is_the_owners(live, monkeypatch, path):  # n
     _root, start, _calls = live
     port = start()
     hit = []
-    for name in ("person", "open_own", "sites_change"):
+    for name in ("person", "open_own", "sites_change", "locked_change"):
         monkeypatch.setattr(browseview, name, lambda *a, **k: (hit.append(1), (200, "{}"))[1])
     cookie, page = _relay_signin(monkeypatch, "member")
     st, _, body = req(port, "POST", path, BROWSE[path], cookie=cookie, page=page)
