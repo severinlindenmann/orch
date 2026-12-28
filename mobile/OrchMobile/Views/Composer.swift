@@ -659,8 +659,6 @@ struct Composer: View {
 enum AnswerFiles {
     /// As many as one message takes (relay-api.md `attachments`).
     static let most = 10
-    /// The answer with the names of its files, so the helper knows what belongs to it. An answer is at most 2000 characters
-    /// and never empty: files alone answer as "See plan.pdf".
     private static func seeLine(_ names: [String]) -> String {
         "See " + names.prefix(most).map { String($0.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(80)) }.joined(separator: ", ")
     }
@@ -677,6 +675,8 @@ enum AnswerFiles {
         guard count > limit else { return ("\(count)/\(limit)", false) }
         return ("\(count)/\(limit) · only the first \(limit) characters are sent", true)
     }
+    /// The answer with the names of its files, so the helper knows what belongs to it. An answer is at most 2000 characters
+    /// and never empty: files alone answer as "See plan.pdf".
     static func words(_ typed: String, names: [String]) -> String {
         guard !names.isEmpty else { return typed }
         let see = seeLine(names)
