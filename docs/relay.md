@@ -229,7 +229,7 @@ Commands of the host (the ticket's workspace):
 | `orch relay group say <id> "<text>"` | Writes into the group | you or a helper |
 | `orch relay group ask <id> <workspace> <question id>` | Sends a question of the ticket to a member (never a question that asks for a permission) | you or a helper; only you can bring in a new workspace this way |
 | `orch relay group share <id> <file>` | Shares a file with the group | you or a helper; pictures only you |
-| `orch relay group remove <id> <workspace>` | Removes a member | you (helpers are told never to; orch does not block it) |
+| `orch relay group remove <id> <workspace>` | Removes a member | only you |
 
 Commands of a member (you were added). `<host>` is the workspace that owns the ticket:
 

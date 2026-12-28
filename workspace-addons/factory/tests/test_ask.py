@@ -1,12 +1,13 @@
 """Ask another workspace at a stop (#816 A): the act, its refusals, the secret scan, what the page derives."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 from test_flow import autopilot_order, core, edit, started, stop_file, waiting_stop
 
-from orch_factory import ask, pageapi
+from orch_factory import ask, orchcli, pageapi
 from orch_factory.store import Refused, Store
 
 WS = "ws_design0001"
@@ -535,3 +536,35 @@ def test_the_dialog_names_the_kept_item_and_sends_what_it_says(ws, run, tmp_path
     refused = run("act", "ask", pf["targets"][0], "--by", "human:anna", code=2)
     assert "after.png" in refused["error"] and "nothing was sent" in refused["error"]
     assert live(ws, order) == [] and not any(c[:2] == ["relay", "group"] for c in calls(ws)[before:])
+
+
+# ---- the person's proof goes on to the one command only a person may run (ORCH-6481) --------------------------
+
+
+@pytest.mark.parametrize("person", [True, False])
+def test_only_the_add_gets_the_persons_proof(ws, run, monkeypatch, person):
+    """`orch relay group add` takes no name for a person (issue 6850), and a command started from here has no
+    terminal: the person's own proof is handed on to it, and to nothing else."""
+    reach(ws)
+    order, _ = stop_with_pictures(ws, run)
+    given = []
+    real = orchcli.subprocess.run
+
+    def spy(cmd, **kw):
+        if "relay" in cmd:
+            given.append((cmd[cmd.index("relay") : cmd.index("relay") + 3], bool(kw.get("pass_fds"))))
+        return real(cmd, **kw)
+
+    r, w = os.pipe()
+    os.close(w)
+    monkeypatch.setattr(orchcli, "person_here", lambda root, by: person)
+    monkeypatch.setattr(orchcli, "_hand_on", lambda root, env: (r,))
+    monkeypatch.setattr(orchcli.subprocess, "run", spy)
+    assert ask.act(ws, target(order), "human:anna")["state"] == "delivered"
+    assert (["relay", "group", "add"], person) in given
+    assert not any(proof for cmd, proof in given if cmd[2] != "add")
+    if person:
+        with pytest.raises(OSError):
+            os.fstat(r)  # closed after the command ended
+    else:
+        os.close(r)

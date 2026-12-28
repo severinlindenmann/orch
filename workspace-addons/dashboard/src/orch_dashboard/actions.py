@@ -4184,7 +4184,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         target, _ = addon_review_target(root, orch_bin, argv, args["addon"])
         if target != args.get("seen"):
             raise BadRequest("This changed after you opened it. Nothing was changed; open it again.")
-    env, fds = _person_env(root, orch_bin, op, session)
+    act = (args["addon"], args["verb"]) if op == "addon.act" else None
+    env, fds = _person_env(root, orch_bin, op, session, act)
     text_in = save_input(args) if op == "addon.act" else new_ticket_input(op, args)
     if text_in is not None:
         argv_ok([text_in])
@@ -4556,15 +4557,23 @@ PERSON_GRANT_OPS = frozenset(
 )
 # a signed-in answer may pick a draft, and a signed-in Done may finish a ticket that carries one (ORCH-582)
 # ORCH-6261: and a signed-in person writes about a request a helper may not answer
+# ORCH-6481: and only a person says who is in a chat
 DRAFT_GRANT_OPS = frozenset(
-    {"answer", "review.answer", "ticket.patch", "message.send", "group.say", "group.share", *MOBILE_REPLY_OPS}
+    {
+        *("answer", "review.answer", "ticket.patch", "message.send", *MOBILE_REPLY_OPS),
+        *("group.say", "group.share", "group.add", "group.remove"),
+    }
 )
+# ORCH-6481: an add-on's button whose command adds a workspace to a chat for the person
+GRANT_ACTS = frozenset({("factory", "ask")})
 # ORCH-818: a signed-in Start may raise a session's permission mode; without a session no grant, and the core
 # refuses a raise (keeping or lowering it starts as before)
 SESSION_GRANT_OPS = frozenset({"session.new"})
 
 
-def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict, tuple[int, ...]]:
+def _person_env(
+    root: Path, orch_bin: str, op: str, session: bool, act: tuple[str, str] | None = None
+) -> tuple[dict, tuple[int, ...]]:
     """The person's environment for one orch call, and the descriptors to pass to it (pass_fds) and close after;
     for Renew/Replace with a grant that only a signed-in page session gets (orch.renew.person_only refuses
     these calls without it, whatever --by says). The grant goes through an inherited pipe, never the child's
@@ -4598,7 +4607,7 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         fds = () if fd is None else (fd,)
     elif op in SESSION_GRANT_OPS and REQUEST_PERSON.get() and not REQUEST_OWNER.get():
         pass  # ORCH-4980: raising a session's permission mode is the owner's; without the grant the core refuses it
-    elif op in (DRAFT_GRANT_OPS | SESSION_GRANT_OPS) and session:
+    elif (op in (DRAFT_GRANT_OPS | SESSION_GRANT_OPS) or act in GRANT_ACTS) and session:
         # ORCH-582: a draft (and the Check of a ticket with one) is answered only by a signed-in person; the
         # core takes nothing else as proof, whatever --by or --via say. Without a session: no grant, and the
         # core refuses a draft (other cards answer as before).
