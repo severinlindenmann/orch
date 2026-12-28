@@ -11,43 +11,10 @@ $('#attachments').onchange=e=>addFiles(e.target.files);const form=$('#ticket-for
 // ORCH-3743 (R7.5): the lines say "Your helper", never the tool's name; Save says first what it costs
 function sayWhat(){const who='Your helper';$('[data-save-line]').textContent='orch sets it up and starts it. You can change, stop or delete it there.';$('[data-plan-note]').textContent=who+' waits for your OK before work begins.'}
 document.querySelectorAll('[name=helper]').forEach(r=>r.onchange=sayWhat);
-UI.date($('#due-date'),$('#date-toggle'),$('#date-picker'));
-// Keep the shared calendar, but host it as a popover within this modal form.
-const dateToggle=$('#date-toggle'),calendar=document.getElementById(dateToggle.getAttribute('aria-controls'));
-calendar.setAttribute('popover','manual');
-calendar.setAttribute('role','group');
-calendar.dataset.overlayReady='true';
-dateToggle.removeAttribute('aria-haspopup');
-($('#new-dialog')||document.body).append(calendar);
-const dateOpen=dateToggle.onclick,closeOtherPopover=UI.closePopover;
-const dateIsOpen=()=>calendar.matches(':popover-open');
-calendar.showModal=()=>{
-  closeOtherPopover?.();
-  calendar.showPopover();
-  const r=dateToggle.getBoundingClientRect();
-  calendar.style.left=Math.max(8,Math.min(r.right-calendar.offsetWidth,innerWidth-calendar.offsetWidth-8))+'px';
-  calendar.style.top=Math.max(8,r.top-calendar.offsetHeight-8)+'px';
-};
-calendar.close=()=>{
-  if(!dateIsOpen())return;
-  calendar.hidePopover();
-  calendar.dispatchEvent(new Event('close'));
-  dateToggle.focus({preventScroll:true});
-};
-dateToggle.onclick=()=>dateIsOpen()?calendar.close():dateOpen();
-UI.closePopover=()=>{if(dateIsOpen()){calendar.close();return true}return closeOtherPopover?.()||false};
-document.addEventListener('click',e=>{
-  if(dateIsOpen()&&!calendar.contains(e.target)&&!dateToggle.contains(e.target)){
-    calendar.close();
-    // An outside click dismisses this layer only, including the parent backdrop.
-    e.preventDefault();e.stopImmediatePropagation();
-  }
-},true);
-$('#new-dialog')?.addEventListener('close',()=>calendar.close());
-window.addEventListener('resize',()=>calendar.close());
+UI.date($('#due-date'),$('#date-toggle'));
 // Parts (ORCH-14): each part becomes its own ticket inside this one, with its own text and files.
 const epicList=$('#epic-tickets'),epicAdd=$('#epic-add');
-function renumberEpic(){const rows=[...epicList.children];rows.forEach((b,i)=>{b.querySelector('.new-ticket-step-name').textContent='Part '+(i+1);b.querySelector('textarea').setAttribute('aria-label','Part '+(i+1)+': what needs doing?');b.querySelector('[data-remove]').setAttribute('aria-label','Remove part '+(i+1))});$('#epic-help').hidden=!rows.length;epicAdd.textContent=rows.length?'＋ Add another part':'＋ Split into parts';(rows.length?$('#epic-foot'):$('.new-ticket-file-bar')).append(epicAdd)}
+function renumberEpic(){const rows=[...epicList.children];rows.forEach((b,i)=>{b.querySelector('.new-ticket-step-name').textContent='Part '+(i+1);b.querySelector('textarea').setAttribute('aria-label','Part '+(i+1)+': what needs doing?');b.querySelector('[data-remove]').setAttribute('aria-label','Remove part '+(i+1))});$('#epic-help').hidden=!rows.length;epicAdd.textContent=rows.length?'＋ Add another part':'＋ Split into parts';(rows.length?$('#epic-foot'):$('#more-bar')).append(epicAdd)}
 epicAdd.onclick=()=>{const box=mk('div','new-ticket-step'),row=mk('div','new-ticket-step-row'),text=mk('textarea','input'),pick=mk('input'),add=mk('button','btn ghost sm new-ticket-step-files','＋ Files'),rm=mk('button','btn ghost sm','Remove'),list=mk('ul','new-ticket-files');text.rows=1;text.placeholder='What needs doing in this part?';pick.type='file';pick.multiple=true;pick.hidden=true;add.type=rm.type='button';rm.dataset.remove='';add.onclick=()=>pick.click();pick.onchange=e=>{for(const f of e.target.files)list.append(chip(f,ev=>ev.target.closest('li').remove()))};rm.onclick=()=>{box.remove();renumberEpic()};row.append(mk('span','meta new-ticket-step-name'),text,add,rm);box.append(row,pick,list);epicList.append(box);renumberEpic();text.focus()};
 form.addEventListener('reset',()=>{files.length=0;renderFiles();$('#file-error').textContent='';epicList.replaceChildren();renumberEpic()});
 })();
