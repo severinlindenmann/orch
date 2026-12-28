@@ -862,6 +862,41 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
     return mid
 
 
+def _tell_when_out(root: Path, tk: dict, mid: str, line: str) -> None:
+    """Write `line` ("Result sent to ...") on the ticket, but not while its message still waits in the outbox
+    (the relay is away or refused our access key): then it is kept and _say_what_went_out writes it later."""
+    if mid in {m["id"] for m in outbox_list(root)}:
+        tk["ext"]["relay"].setdefault("told_later", []).append({"message": mid, "line": line})
+    else:
+        tickets.add_history(tk, RECEIPT_BY, line, "relay")
+
+
+def _say_what_went_out(root: Path, t: dict) -> None:
+    """The kept lines of _tell_when_out whose message has left this computer now go on the ticket. One the
+    relay refused in the end goes without a line: the waiting message was dropped with its own words."""
+    rows = t["ext"]["relay"].get("told_later")
+    if not isinstance(rows, list) or not rows:
+        return
+    waiting = {m["id"] for m in outbox_list(root)}  # before posted_ids: a message is noted there first
+    if all(isinstance(x, dict) and x.get("message") in waiting for x in rows):
+        return
+    posted = set(posted_ids(root))
+
+    def op(tk):
+        rr = tk["ext"]["relay"]
+        left = []
+        for x in rr.pop("told_later", None) or []:
+            if isinstance(x, dict) and x.get("message") in waiting:
+                left.append(x)
+            elif isinstance(x, dict) and x.get("message") in posted and isinstance(x.get("line"), str):
+                tickets.add_history(tk, RECEIPT_BY, x["line"], "relay")
+        if left:
+            rr["told_later"] = left
+
+    with contextlib.suppress(Refused, OSError):
+        tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
+
+
 DROPPED_TOLD_DAYS = 2  # a hand-over closed longer ago is history: an update of orch tells nobody about it
 
 
@@ -992,7 +1027,7 @@ def _answer_asks(root: Path, t: dict) -> bool:
             if row["result_sent"] is None:
                 del row["result_sent"]
             if line:
-                tickets.add_history(tk, RECEIPT_BY, line, "relay")
+                _tell_when_out(root, tk, row.get("result_sent") or "", line)
 
         with contextlib.suppress(Refused, OSError):
             tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -1023,7 +1058,7 @@ def _tell_dropped(root: Path, t: dict, r: dict, n: int, who: str) -> bool:
             return tickets.NO_WRITE
         rr["dropped_sent"], rr["results"] = mid, n + 1  # the next round gets its own message ids
         rr.pop("failure_sent", None)
-        tickets.add_history(tk, RECEIPT_BY, line, "relay")
+        _tell_when_out(root, tk, mid, line)
 
     with contextlib.suppress(Refused, OSError):
         tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
@@ -1037,6 +1072,8 @@ def sync_peer_results(root: Path) -> list[str]:
     told: list[str] = []
     for t in tickets.list_all(root, ext="relay"):
         r = (t.get("ext") or {}).get("relay")
+        if isinstance(r, dict):
+            _say_what_went_out(root, t)
         if isinstance(r, dict) and isinstance(r.get("asks"), list) and _answer_asks(root, t):
             told.append(t["id"])
         if not (
@@ -1112,9 +1149,7 @@ def sync_peer_results(root: Path) -> list[str]:
                         return tickets.NO_WRITE
                     rr["failure_sent"] = fid
                     if fid != "not sent":
-                        tickets.add_history(
-                            tk, RECEIPT_BY, f"Told {who}: the helper could not start", "relay"
-                        )
+                        _tell_when_out(root, tk, fid, f"Told {who}: the helper could not start")
 
                 with contextlib.suppress(Refused, OSError):
                     tickets.apply_op(root, t["id"], failed, by=tickets.SYSTEM)
@@ -1136,7 +1171,7 @@ def sync_peer_results(root: Path) -> list[str]:
                 return tickets.NO_WRITE
             rr["result_sent"], rr["results"] = mid, n + 1
             rr.pop("failure_sent", None)  # a later round that cannot start is told again
-            tickets.add_history(tk, RECEIPT_BY, line, "relay")
+            _tell_when_out(root, tk, mid, line)
 
         with contextlib.suppress(Refused, OSError):
             tickets.apply_op(root, t["id"], mark, by=tickets.SYSTEM)
