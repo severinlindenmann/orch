@@ -59,13 +59,14 @@
       window.parent.postMessage({type: 'orch.save', id, target, revision, text, chan: (window.OrchFrame || {}).chan}, location.origin);
     });
   }
-  function askDashboard(verb, target, wait) {
+  const askDashboard = (verb, target, wait) => tellDashboard({type: 'orch.act', verb, target}, wait);
+  function tellDashboard(msg, wait) {
     return new Promise(resolve => {
       const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
       const timer = setTimeout(() => finish({ok: false, error: 'The dashboard did not answer. Reload the page and try again.'}), wait || 30000);
       function finish(r) { clearTimeout(timer); asked.delete(id); resolve(r); }
       asked.set(id, finish);
-      window.parent.postMessage({type: 'orch.act', id, verb, target, chan: (window.OrchFrame || {}).chan}, location.origin);
+      window.parent.postMessage({...msg, id, chan: (window.OrchFrame || {}).chan}, location.origin);
     });
   }
   // ORCH-4619: the dashboard opens its Sign in window over this page and answers once the person is signed in. The row
@@ -76,6 +77,18 @@
     asked.clear();  // one Sign in window at a time: an earlier one is closed
     asked.set(id, r => { asked.delete(id); if (r.ok) load(true); else say(r.error, 'error'); });
     window.parent.postMessage({type: 'orch.signin', id, server: it.server, label: plain(it.name), chan: (window.OrchFrame || {}).chan}, location.origin);
+  }
+  // ORCH-6599: Allow on a service that waits for a person's OK. The dashboard runs `orch mcp ok` as the signed-in
+  // person, the same check as in a terminal; `seen` names what this panel showed, so a changed service is refused.
+  async function allow(it) {
+    if (!embedded) return say('Open Skills from the dashboard to allow it.', 'error');
+    if (busy) return;
+    busy = true;
+    const r = await tellDashboard({type: 'orch.allow', server: it.allow.server, seen: it.allow.seen}, 60000);
+    busy = false;
+    if (r.ok) say('Allowed: ' + plain(it.name) + '. Helpers get it from their next start.');
+    else say(r.error || 'That did not work. Nothing was changed.', 'error');
+    await load(true);
   }
   function say(text, kind, undo) {
     $('local-feedback').textContent = text;
@@ -343,7 +356,9 @@
     const box = h('div', {className: 'stack'},
       h('div', {className: 'row'}, badge(it), h('span', {className: 'meta', text: from(it)})),
       needs(it) ? h('div', {className: 'banner attn stack', role: 'group', 'aria-label': 'How to fix it', tabindex: '-1', 'data-fix': ''}, looks(it).map(l => h('div', {},
-        h('p', {}, h('strong', {text: l.say})), l.fix ? h('p', {text: l.fix}) : null))) : null,
+        h('p', {}, h('strong', {text: l.say})), l.fix ? h('p', {text: l.fix}) : null)),
+        it.allow ? h('div', {className: 'row'}, h('button', {className: 'btn primary', type: 'button', 'data-owner-act': '', text: 'Allow', 'aria-label': 'Allow ' + plain(it.name),
+          onclick: () => { d.close(); allow(it); }})) : null) : null,
       it.newer ? h('div', {className: 'banner info', role: 'status'}, h('p', {text: it.newer + '.'})) : null,
       it.kind === 'login' ? (it.switch ? h('div', {className: 'stack'},
         h('p', {text: it.on ? it.on_means + '.' : it.off_means + '.'}),

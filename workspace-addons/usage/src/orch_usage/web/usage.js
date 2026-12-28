@@ -479,6 +479,30 @@
     const hints = Array.isArray(a && a.hints) ? a.hints.filter(x => typeof x === 'string' && x) : [];
     return hints.length ? text.replace(/\.?$/, '. ') + hints.join(' ') : text;
   }
+  // ORCH-6599: the hint after a moved subscription is a message with a button that stays, not a command to type. It
+  // runs `orch usage pace off`, a person's choice there too; Undo turns the order by pace on again.
+  const PACE_HINT = / To keep your order: orch usage pace off$/;
+  let ordersItself = '';
+  function takePaceHint(a) {
+    const all = Array.isArray(a.hints) ? a.hints : [], mine = all.find(x => typeof x === 'string' && PACE_HINT.test(x));
+    ordersItself = mine ? mine.replace(PACE_HINT, '') : '';
+    return mine ? {...a, hints: all.filter(x => x !== mine)} : a;
+  }
+  const paceNote = () => h('div', {className: 'banner info', role: 'status', 'data-pace-note': ''}, h('p', {className: 'grow', text: ordersItself}),
+    h('button', {className: 'btn outline sm', type: 'button', text: 'Keep my order', onclick: e => setPace('off', e.currentTarget)}));
+  async function setPace(to, control) {
+    if (busy || saving || !embedded) return;
+    busy = true;
+    if (control) control.disabled = true;
+    const r = await ask({type: 'orch.act', verb: 'pace', target: to}, 30000);
+    busy = false;
+    if (r.ok) ordersItself = '';
+    const words = !r.ok ? r.error || 'That could not be saved. Nothing was changed.' : to === 'off' ? 'Your order stays.' : 'Usage orders subscriptions by itself again.';
+    $('local-feedback').textContent = words;
+    window.UI?.toast?.(words, r.ok && to === 'off' ? () => setPace('on') : null, r.ok ? undefined : 'error');
+    await load(true);
+    ownRevision();
+  }
   async function reloadKeep() {
     note = null;
     await load(true);
@@ -502,7 +526,7 @@
       updateBar();
       return;
     }
-    const a = r.answer || {};
+    const a = takePaceHint(r.answer || {});
     await load(true);
     saving = false;
     editRev = model.rules_save.revision;
@@ -1324,6 +1348,7 @@
     // ORCH-5019: how a helper start gets a subscription with room, the same choice as `orch usage route`. With one
     // subscription there is nothing to choose; while the rules are being changed the page shows only the form.
     if (!editing && m.route && !m.one_account) parts.push(routeCard(m));
+    if (ordersItself) parts.push(paceNote());
     parts.push(...(editing ? editView(m) : overview(ask ? {...m, box: null} : m)));
     // ORCH-2746: whose accounts these are
     parts.push(h('p', {className: 'meta'}, m.computer_wide ? 'Subscriptions are shared by every workspace on this computer; API credits and helper tools added here belong to this workspace. ' : '',

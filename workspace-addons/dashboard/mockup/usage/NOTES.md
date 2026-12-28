@@ -7,3 +7,6 @@
 - What was on the Insights page and is not here: the health check is in `../skills/skills.html`; recording, sharing and
   deleting one ticket's details are in `../settings/settings-general.html`; a workspace that had only Insights gets one
   row on Home (`../home/home.html`, `need-core-moved-insights`).
+- After "Move here" saved an order that Usage would change by itself, a message stands under "How helpers get an account"
+  (ORCH-6599): `<div class="banner info"><p class="grow">Usage orders subscriptions by itself.</p><button
+  type="button" class="btn outline sm">Keep my order</button></div>`. A press answers "Your order stays." with Undo.

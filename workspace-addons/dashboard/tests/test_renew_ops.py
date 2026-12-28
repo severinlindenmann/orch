@@ -220,6 +220,21 @@ def test_the_sign_in_steps_build_one_fixed_argv():
             actions.build_argv(op, bad)
 
 
+def test_allow_runs_the_terminals_own_ok_for_the_version_the_page_showed():
+    """ORCH-6599"""
+    argv = actions.build_argv("mcp.ok", {"name": "my_docs", "seen": SID})
+    assert argv[:3] == ["mcp", "ok", "my_docs"] and argv[argv.index("--seen") + 1] == SID
+    assert "mcp.ok" not in actions.EVERYONE_OPS  # another person who may write here does not allow a program
+    for bad in (
+        {"name": "docs"},
+        {"name": "docs", "seen": "--x"},
+        {"name": "../x", "seen": SID},
+        {"name": "docs", "seen": 5},
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv("mcp.ok", bad)
+
+
 def test_the_pasted_address_goes_on_stdin_only(ws, monkeypatch):
     from orch.pagesession import SELF
 

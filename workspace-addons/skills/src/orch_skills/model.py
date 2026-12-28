@@ -729,6 +729,35 @@ def _orch_list(root: Path, tools: list[str]) -> tuple[dict, dict]:
         return {}, {}
 
 
+def _waits_for_ok(root: Path, e: dict) -> tuple[str, str | None]:
+    """(what an entry that waits for the OK is, the version Allow says yes to). The words and the version come from
+    one read. Allow stands only under the whole address or command: a person never says yes to something this page
+    leaves out (other people read the page too, so an address's query and a command with a secret stay out)."""
+    from urllib.parse import urlsplit
+
+    from orch import mcpimport, mcplist
+
+    table = mcplist.admin_servers(root) if e.get("source") == "admin" else mcplist.workspace_servers(root)
+    raw = table.get(e["name"]) or {}
+    where = mcplist.where(raw)
+    try:  # the same look for a key as `orch mcp add` takes, a random part of an address and a stored key among them
+        shape = mcplist.shape(raw)[0]
+        whole = bool(where and shape) and not mcpimport.holds_key(root, shape, ids_ok=True)
+    except Exception:  # noqa: BLE001 - not looked through: not shown, and no Allow
+        whole = False
+    if raw.get("url"):
+        parts = urlsplit(where)  # an https address without a login in it: mcplist.shape took it
+        whole = whole and not (parts.query or parts.fragment)
+        place = where.removeprefix("https://").rstrip("/") if whole else parts.netloc
+        words = f"It is a web service at {place}."
+    else:
+        words = f"It is a program on this computer: {where}." if whole else "It is a program on this computer."
+    seen = mcplist.short(mcplist.version(raw))
+    if whole and seen == mcplist.short(e.get("version")):
+        return words, seen
+    return f"{words} See all of it in your terminal: orch mcp list. Then: orch mcp ok {e['name']}.", None
+
+
 def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
     """One sign-in state per server (kept by orch, not per tool) and the tools that get it."""
     name = e["name"]
@@ -773,14 +802,17 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
     if blocked:
         it["blocked"] = blocked
     if e.get("state") == "needs-ok":
-        off = f"Blocked tools: {blocked}. " if blocked else ""
+        off = f" Blocked tools: {blocked}." if blocked else ""
+        words, seen = _waits_for_ok(root, e)
         look = _look(
             "Waits for a person's OK",
-            "Your relay admin shared this program. It runs here after a person's OK."
+            "Your relay admin shared this program. It runs here after your OK."
             if e.get("source") == "admin"
-            else "Helpers get it after a person's OK.",
-            f"{off}In your terminal: orch mcp ok {name}.",
+            else "Helpers get it after your OK.",
+            words + off,
         )
+        if seen:  # ORCH-6599: the page's Allow runs `orch mcp ok <name> --seen <version>`
+            it["allow"] = {"server": name, "seen": seen}
         it["problems"].append(look["detail"])
         it["looks"].append(look)
     elif e.get("state") in ("waits", "bad-name"):

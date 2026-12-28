@@ -7,12 +7,10 @@ const path = require('path');
 
 module.exports = {
   name: 'Skills: sign in to an MCP server, see the account, use it',
-  covers: ['page:home', 'mcp.signin.start', 'mcp.signin.status', 'mcp.signin.paste', 'mcp.signin.keep', 'mcp.signin.cancel'],
+  covers: ['page:home', 'mcp.ok', 'mcp.signin.start', 'mcp.signin.status', 'mcp.signin.paste', 'mcp.signin.keep', 'mcp.signin.cancel'],
   async run({ page, open, reload, act, must, orch, python, workspace, until, standins, addonOn, addonOff, shot }) {
     await addonOn('skills');
     orch('mcp', 'add', 'shop', '--url', standins.mcp + '/mcp', '--label', 'Shop');
-    // the person's OK at a terminal, played as in the workspace tests (fixture `person`): this demo workspace only
-    python('import sys; from pathlib import Path; from orch import mcplist, msgtrust; msgtrust._is_tty = lambda: True; mcplist.approve(Path(sys.argv[1]), "shop")', workspace);
     let comesBack = true, asked = null;
     await page.context().route(u => u.href.startsWith(standins.mcp + '/authorize'), r => {
       asked = new URL(r.request().url()).searchParams;
@@ -28,6 +26,12 @@ module.exports = {
     const frame = page.frameLocator('iframe').first();
     await frame.getByRole('tab', { name: /services/i }).click();
     const row = frame.locator('tr', { hasText: 'Shop' });
+    // ORCH-6599: the person's OK is a button under the whole address, no command to type
+    const allow = frame.getByRole('button', { name: 'Allow Shop' });
+    await row.getByText('Shop').first().click();
+    await frame.getByText('It is a web service at ' + new URL(standins.mcp).host + '/mcp.').waitFor({ timeout: 20000 });
+    await shot('allow');
+    await act('mcp.ok', () => allow.click());
     const signIn = row.getByRole('button', { name: /^Sign in/ });
     await signIn.waitFor({ timeout: 30000 });
     const dlg = page.locator('dialog[open]');

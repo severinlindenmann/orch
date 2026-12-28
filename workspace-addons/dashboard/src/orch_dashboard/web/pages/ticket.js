@@ -4191,6 +4191,23 @@ function runEmbedSignin(req) {
   serverSignin({name:req.server, label:req.label}, {done:() => reply({type:'orch.act.done', answer:{changed:true}})});
 }
 addEventListener('message', e => { const req = embedSigninRequest(e); if (req) runEmbedSignin(req); });
+// Allow on the same row (ORCH-6599): the person's OK for a new service, only right after their click. `orch mcp ok`
+// takes this page's session as the proof of a person, and refuses a service that is not what the page showed (seen).
+function embedAllowRequest(e) {
+  const data = e && e.data;
+  if (!data || typeof data !== 'object' || data.type !== 'orch.allow') return null;
+  const shown = shippedFrame(e);
+  if (!shown || typeof data.id !== 'string' || !EMBED_IDEA_ID.test(data.id)) return null;
+  if (typeof data.server !== 'string' || !EMBED_SERVER.test(data.server) || typeof data.seen !== 'string' || !/^[0-9a-f]{16,64}$/.test(data.seen)) return null;
+  return {...shown, id:data.id, server:data.server, seen:data.seen, clicked:personClicked()};
+}
+async function runEmbedAllow(req) {
+  const reply = msg => { try { req.frame.contentWindow?.postMessage({...msg, id:req.id}, '*'); } catch (_) { /* The page was left. */ } };
+  if (!req.clicked) return reply({type:'orch.act.failed', error:NO_CLICK});
+  const result = await act('mcp.ok', {name:req.server, seen:req.seen});
+  reply(result.ok ? {type:'orch.act.done', answer:{changed:true}} : {type:'orch.act.failed', error:String(result.text || '').slice(0, 300)});
+}
+addEventListener('message', e => { const req = embedAllowRequest(e); if (req) runEmbedAllow(req); });
 
 // Save in a shipped add-on page's editor (Skills, ORCH-840): the shown page names an opaque item id of ITS add-on,
 // the revision it loaded and the text. Only right after the person's own click (Save), one at a time. The dashboard
