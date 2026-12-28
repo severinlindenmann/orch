@@ -426,6 +426,12 @@ def close(root: Path, kind: str, by: str, number: int | None = None) -> dict:
     return {**(one(root, kind, number) or gone), "closed": closed}
 
 
+def kept(root: Path, kind: str, number: int | None = None) -> bool:
+    """A conversation of this session is in its History (a tool that keeps none leaves it empty)."""
+    tid = _id(root, kind, number or 1)
+    return bool(tid and tickets.load(root, tid).get("sessions"))
+
+
 def interrupt(root: Path, kind: str, number: int | None = None) -> dict:
     """Stop only the current step of the session without a ticket of this kind (`orch session stop`,
     ORCH-817): the session stays open. A plain terminal has no step to stop."""

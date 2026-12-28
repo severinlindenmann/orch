@@ -281,6 +281,18 @@ def spend_log(root: Path) -> str:
     return str(Path(root) / ".orch" / "run" / keystart.SPEND_LOG)
 
 
+def check_address(root: Path, label: str, workspace: str | None, kind: str | None = None) -> None:
+    """Refuse an address or a kind that cannot work, before the person types a token for it."""
+    kind = check_kind(kind) if kind is not None else None
+    if not workspace:
+        return
+    want = (label or "").strip().lower()
+    have = next(
+        (a for a in store.load(root)["accounts"] if a["label"].lower() == want and a.get("gateway")), None
+    )
+    base_url(workspace, kind or (kind_of(have) if have else "databricks"))
+
+
 def setup(
     root: Path,
     who: str,

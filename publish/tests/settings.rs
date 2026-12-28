@@ -101,7 +101,12 @@ async fn the_same_rights_as_a_deploy_and_only_your_own_app() {
     let other = t.workspace("B", all_rights()).await;
     assert_eq!(put(&t, &ws, "mine", "").await.status, 200);
     // open on the internet needs the public right; permanent needs its right too
-    assert_eq!(set(&t, &ws, "mine", "auth=0").await.status, 403);
+    let no = set(&t, &ws, "mine", "auth=0").await;
+    assert_eq!(no.status, 403);
+    // the word the app pages use, and who can change it (full test, 28 Dec)
+    assert!(no
+        .text()
+        .contains("may not share apps without an access link. The publish admin can allow it."));
     assert_eq!(set(&t, &ws, "mine", "permanent=1").await.status, 403);
     // open on the private network is fine without it
     assert_eq!(

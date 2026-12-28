@@ -15,7 +15,7 @@ from .cron import fmt, next_after, valid
 from .listen import NOT_LISTENING
 from .loop import Scheduler, group_of, scheduled, workspace_paused
 from .runner import load_state
-from .view import cron_human
+from .view import count, cron_human, tickets_words
 
 
 class Refused(Exception):
@@ -850,7 +850,7 @@ def _role_cmd(args, root: Path, out) -> int:
         rl = roles.runs(root, t, running)
         tot = roles.totals(root, t, all_t, rl)
         lines = [
-            f"{key}: {tot['runs']} runs, {tot['findings']} findings, {tot['fixed']} fixed, {tot['open']} open, {tot['dropped']} dropped."
+            f"{key}: {count(tot['runs'], 'run')}, {count(tot['findings'], 'finding')}, {tickets_words(tot)}."
         ]
         lines += [
             f"  Run {r['run']} · {r['words']}" + (f": {r['text']}" if r["text"] else "") for r in rl[:10]

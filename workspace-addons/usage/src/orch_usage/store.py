@@ -681,9 +681,11 @@ def expire(accounts: list[dict], rows: list[dict], at: datetime | None = None, s
 
 def sync_found(accounts: list[dict], rows: list[dict], found, provider: str, reader: str) -> None:
     """Add subscriptions the reader sees that Usage does not know yet (on, last in order, no limits)."""
-    known = {a.get("source", {}).get("key") for a in accounts}
+    known = {a.get("source", {}).get("key"): a for a in accounts}
     for f in found:
-        if f.key in known:
+        if (a := known.get(f.key)) is not None:
+            if f.full and a["label"] == f.full[:40]:  # kept by an earlier orch, cut without …
+                a["label"] = f.label
             continue
         a = {
             "id": new_id(accounts),
@@ -697,7 +699,7 @@ def sync_found(accounts: list[dict], rows: list[dict], found, provider: str, rea
             "prev": None,
         }
         accounts.append(a)
-        known.add(f.key)
+        known[f.key] = a
         rows.append(_line(USAGE, "account found", a, None, {"label": a["label"], "order": a["order"]}))
 
 

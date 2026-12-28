@@ -162,7 +162,7 @@ def dispatch(args, root: Path) -> bool:
         again = sessions.words(kind, number)
         kept = (
             ""
-            if kind == "terminal"
+            if kind == "terminal" or not sessions.kept(root, kind, number)
             else f" Its conversation is in History: orch session new {again} continues it."
         )
         _out(args, d, f"Ended the {name}.{kept}" if d.get("closed") else f"The {name} is not open.")

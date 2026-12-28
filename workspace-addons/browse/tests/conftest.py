@@ -60,6 +60,14 @@ def ws(tmp_path, monkeypatch):
     lock(root, Path(os.environ["ORCH_HOME"]))
     for k in ("ORCH_RUN", "ORCH_AGENT", "ORCH_TICKET"):
         monkeypatch.delenv(k, raising=False)
+    # Another test may have left the core importable. The guard only points it at the faked home when it was
+    # loaded before the test, so a test that loads it first would be refused: do the same here.
+    try:
+        from orch import addons
+    except ImportError:
+        pass
+    else:
+        monkeypatch.setattr(addons, "real_home", lambda: Path(os.environ["HOME"]))
     return root
 
 

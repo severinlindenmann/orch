@@ -385,6 +385,11 @@ def test_cli_session_stop_and_end_and_run_interrupt(proj, run, monkeypatch):
     assert code == 0 and "Stopped the current step" in out and len(sent) == 2
     monkeypatch.setattr(runs_live, "stop", lambda root, t, hold=False: t == tid)
     code, out, _ = run("session", "end", "empty")
+    assert code == 0 and "Ended the Empty helper" in out and "History" not in out  # this tool kept nothing
+    t = tickets.load(proj, tid)
+    t["sessions"] = [{"id": "s1", "at": "2026-12-28T10:00:00Z"}]
+    tickets.save(proj, t)
+    code, out, _ = run("session", "end", "empty")
     assert code == 0 and "Ended the Empty helper" in out and "History" in out
     monkeypatch.setattr(runs_live, "session_exists", lambda root, t: False)
     code, out, err = run("run", "interrupt", tid)

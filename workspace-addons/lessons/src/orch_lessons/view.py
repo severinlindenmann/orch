@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 
 from . import flow, journal, store
 
@@ -14,7 +15,17 @@ TITLE = "Saved lessons"
 SUGGESTED = "Suggested changes"
 
 
-_day = store.local_day  # one rule for the terminal and the page
+def _day(iso: str) -> str:
+    """The local day as the other pages say it: "today", "28 December", with the year when it is another one.
+    The terminal keeps the full date (store.local_day). A time that cannot be read is shown as it is."""
+    day = store.local_day(iso)
+    try:
+        d, now = date.fromisoformat(day), date.today()
+    except ValueError:
+        return day
+    if d == now:
+        return "today"
+    return f"{d.day} {d:%B}" + ("" if d.year == now.year else f" {d.year}")
 
 
 def _who(actor: str) -> str:
