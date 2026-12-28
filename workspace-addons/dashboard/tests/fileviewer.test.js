@@ -183,3 +183,8 @@ test('ORCH-5663: a link inside bold, bold inside a link and an address with brac
   assert.equal(bad.all('a').length, 0);
   assert.equal(bad.textContent, 'bad bad');
 });
+
+test('a browser without a PDF viewer: the words stand on the page colour, not on the white of the paper (ORCH-6547)', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../workspace/src/orch_ui/static/fileviewer.css'), 'utf8');
+  assert.match(css, /\.fv-frame>\.fv-fallback\{[^}]*min-height:100%[^}]*background:var\(--surface\)/);
+});
