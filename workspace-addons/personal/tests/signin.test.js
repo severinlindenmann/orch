@@ -64,12 +64,12 @@ test('a server error keeps the reload error', async () => {
 // ORCH-1697: "Add a part" showed twice on Home (the heading's link and the tile)
 const texts = n => typeof n === 'string' ? [n] : [n.textContent, ...n.children.flatMap(texts)];
 test('home with parts says Add a part once: the tile, not the heading link too', async () => {
-  const ids = await run(200, {parts: [{part: 'notes', label: 'Notes', glance: 'x'}], needs_you: [], activity: [], ways: []});
+  const ids = await run(200, {can_add: ['mail'], parts: [{part: 'notes', label: 'Notes', glance: 'x'}], needs_you: [], activity: [], ways: []});
   assert.equal(texts(ids.view).filter(t => t === 'Add a part').length, 1, 'the tile is the one Add a part');
   assert.equal(ids['add-link'].hidden, true);
 });
 test('home with nothing added keeps the heading link: the first-note card points to it', async () => {
-  const ids = await run(200, {parts: [], needs_you: [], activity: [], ways: []});
+  const ids = await run(200, {can_add: ['notes'], parts: [], needs_you: [], activity: [], ways: []});
   assert.equal(ids['add-link'].hidden, false);
   assert.ok(!texts(ids.view).includes('Add a part'));
 });
