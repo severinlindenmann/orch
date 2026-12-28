@@ -645,8 +645,9 @@ async function config(v){
  const teamItems=()=>team?.tools?.items||[];
  const teamKept=i=>({name:i.name,hash:(i.ticked_as||i).hash});
  const teamSet=(without)=>teamItems().filter(i=>i.ticked&&i.name!==without).map(teamKept);
- const putTools=(t,list)=>api(teamPath(t.name,'/tools'),'PUT',{tools:list});
- function teamTurn(t,i,on){const was=teamSet(),next=teamSet(i.name);if(on)next.push({name:i.name,hash:i.hash});change(on?'Helpers may now use '+i.name:'Helpers can no longer use '+i.name,()=>putTools(t,next),i.state==='gone'?null:()=>putTools(t,was))}
+ // `had`: what was on here. When another page changed it meanwhile the relay says no, so nothing turned off comes back.
+ const putTools=(t,list,had=teamSet())=>api(teamPath(t.name,'/tools'),'PUT',{tools:list,had});
+ function teamTurn(t,i,on){const was=teamSet(),next=teamSet(i.name);if(on)next.push({name:i.name,hash:i.hash});change(on?'Helpers may now use '+i.name:'Helpers can no longer use '+i.name,()=>putTools(t,next),i.state==='gone'?null:()=>putTools(t,was,next))}
  const teamSays=i=>i.only_reads?'The service says: only reads':'Can change things';
  const lines=text=>String(text||'').split(/\n+/).filter(x=>x.trim()).map(x=>el('p',{},x));
  const inputsBox=x=>el('pre',{class:'copy-box'},JSON.stringify(x.inputSchema||{},null,1));
