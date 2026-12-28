@@ -548,6 +548,8 @@ def test_adding_two_addons_leaves_no_older_files_warning(svc, proj, run, tmp_pat
             f.write_bytes(f.read_bytes())
 
     monkeypatch.setattr(addons, "run_uv", reinstall)
+    # the detached restart helper waits for this process to end, so it would outlive the test
+    monkeypatch.setattr(addons, "_restart_later", lambda *a, **k: None)
     names = {"hello": "orch_hello", "quiet": "orch_quiet"}
     for name in ("alpha", "beta"):
         folder = make_addon(tmp_path / name, name=name)
