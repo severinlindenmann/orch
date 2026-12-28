@@ -13,7 +13,7 @@ from .store import Refused, parse_url
 
 VIEW = (
     "state,isDraft,baseRefName,headRefOid,number,title,closingIssuesReferences,isCrossRepository,"
-    "reviewDecision,reviews,labels,files,changedFiles"
+    "reviewDecision,reviews,labels,files,changedFiles,headRefName"
 )
 # the commit status the queue sets on what it checked (a develop rule can require it)
 MARK = "orch/merge-queue"
@@ -33,6 +33,25 @@ LAG_READS = 30  # reads per look at most; a pull request has a few runs, so this
 def _first_line(text: str) -> str:
     line = next((x.strip() for x in (text or "").splitlines() if x.strip()), "no reason given")
     return line.removeprefix("X ").removeprefix("! ")[:200]
+
+
+def _cut(compare: dict) -> bool:
+    """GitHub listed only some of the commits."""
+    return int(compare.get("total_commits") or 0) > len(compare.get("commits") or [])
+
+
+def _changes(compare: dict) -> dict | None:
+    """What a compare changes, without where in the file: {name: (status, old name, added and removed lines)}; a
+    file with no patch (binary, very large) by its content. None when GitHub cut the list (300 files)."""
+    files = compare.get("files")
+    if not isinstance(files, list) or len(files) >= 300:
+        return None
+    out = {}
+    for f in files:
+        patch = f.get("patch")
+        lines = f.get("sha") if patch is None else tuple(x for x in patch.split("\n") if x[:1] in ("+", "-"))
+        out[f.get("filename")] = (f.get("status"), f.get("previous_filename"), lines)
+    return out
 
 
 class GitHub:
@@ -615,6 +634,41 @@ class GitHub:
         words."""
         got = self._run("pr", "merge", url, "--merge", "--match-head-commit", head)
         return "" if got.returncode == 0 else _first_line(got.stderr or got.stdout)
+
+    def newer(
+        self, repo: str, base: str, old: str, new: str, login: str | None
+    ) -> tuple[str, list[dict] | None] | None:
+        """What the commits a pull request got on top of `old` are, for a group that is checking `old`: (why the
+        group may go on with `old`, the files `old` changes). why: "only takes in <base>" (only merge commits, and
+        the pull request changes the same lines as before), "comes from a helper" (every new commit written and
+        committed by `login`, the helpers' account) or "" (anything else, also a rewritten branch). None when
+        GitHub did not answer."""
+        step = self._json("api", f"repos/{repo}/compare/{old}...{new}")
+        before = self._json("api", f"repos/{repo}/compare/{base}...{old}")
+        after = self._json("api", f"repos/{repo}/compare/{base}...{new}")
+        if not all(isinstance(x, dict) for x in (step, before, after)):
+            return None
+        changed = before.get("files")
+        files = None  # cut or not given: the security rule then holds it
+        if isinstance(changed, list) and len(changed) < 300:
+            files = [{"path": f.get("filename")} for f in changed]
+        if step.get("status") != "ahead" or _cut(step) or _cut(after):
+            return "", files
+        added = {c.get("sha") for c in step.get("commits") or []}
+        fresh = [c for c in after.get("commits") or [] if c.get("sha") in added]  # not those of the base
+        if not fresh:
+            return "", files
+        if all(len(c.get("parents") or []) > 1 for c in fresh):
+            was, now = _changes(before), _changes(after)
+            if was is not None and was == now:
+                return f"only takes in {base}", files
+        if login and all(
+            str((c.get(k) or {}).get("login") or "").lower() == login.lower()
+            for c in fresh
+            for k in ("author", "committer")
+        ):
+            return "comes from a helper", files
+        return "", files
 
     def open_prs(self, repo: str, base: str) -> list[dict] | None:
         """The open pull requests into base: {number, headRefOid, headRefName, isDraft}, None when GitHub did not

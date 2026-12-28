@@ -7,7 +7,7 @@ mosh to a listed machine, the hook answers with a refusal and a plain reason. On
 or deploy step (its text starts with "Release" or "Deploy") may connect.
 
 The same hook also keeps simulator and Xcode starts off this computer when the workspace says phone
-builds run in CI only (orch.iosbuilds, ORCH-2601).
+builds run in CI only (orch.iosbuilds, ORCH-2601), and refuses a `git push` to a held branch (orch.pushhold).
 
 Only a tool with a before-tool hook has it (guard_hooks in agents/reminder.json), and the step's text is
 the helper's own to write (R5.3).
@@ -25,7 +25,7 @@ import re
 import sys
 from pathlib import Path
 
-from orch import iosbuilds
+from orch import iosbuilds, pushhold
 
 REMOTE_TOOLS = frozenset({"ssh", "scp", "sftp", "rsync", "mosh", "autossh", "ssh-copy-id"})
 _SEGMENT = re.compile(r"[;|&\n]+")
@@ -215,6 +215,9 @@ def hook_answer(data) -> str | None:
         if not why:  # ORCH-2601: with "iOS builds in CI only" on, no simulator and no Xcode build here
             cwd = data.get("cwd")
             why = iosbuilds.verdict(root, command, Path(cwd) if isinstance(cwd, str) and cwd else None)
+        if not why:  # a branch that is being checked takes no push (orch.pushhold)
+            cwd = data.get("cwd")
+            why = pushhold.verdict(root, command, Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd())
         if not why:
             return None
         return json.dumps(
