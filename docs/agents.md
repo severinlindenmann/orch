@@ -67,9 +67,16 @@ says what it limits. macOS and Linux limit it (Linux needs `bwrap`, bubblewrap);
 `python -m orch.sandboxescape` shows which ways out are open on this computer.
 While it is on, `orch copy make` and `orch copy update` work inside, but orch does not run the setup command of a new
 copy: it says which one to run there first. The settings of agent tools and editors (`.claude`, `.vscode`, `.envrc`)
-stay closed in the workspace and in the copy: a merge that changes them there needs a person. A copy made in this run
+stay closed in the workspace and in the copy: a merge that changes them there needs a person. So do git's
+hooks and settings, a hooks folder or further settings file those name, `.github/hooks` and the git folders of submodules.
+A helper that works in a copy of the workspace only looks into the workspace itself. A copy made in this run
 gets that from the helper's next start on, so look at its changes before you open it in an editor. `orch lock` works across helpers. A lock another Linux process space holds
 is freed only by its age (5 minutes), as nobody can see from outside whether its holder still runs.
+Of the workspace's `.orch` folder a helper reads only named parts (tickets, inbox, settings); secrets, recorded
+conversations, messages, people and the add-ons' data stay closed. The folder above another orch workspace inside this one cannot
+be moved while a helper works. On a Mac a helper copies folders file by file, never as one clone.
+A workspace with more than 200,000 folders in it starts no limited helper: orch could not check them all. A folder orch
+itself cannot open is closed for the helper too.
 While it is on, a helper's orch commands work for its own ticket only: it reads other tickets, but changes no other
 ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
 answer its own question. It may make the sandbox of its own ticket stricter.

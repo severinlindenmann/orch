@@ -231,8 +231,7 @@ def _log(proj):
 def test_a_log_another_program_holds_for_a_moment_still_shows(proj, monkeypatch):
     """Windows, ORCH-6590: a virus scan holds a new file for a moment. Focus said "no log" for it."""
     log, rec = _log(proj)
-    tries = []
-    read = runwatch.runs.log_bytes
+    tries, read = [], runwatch.runs.log_bytes
 
     def held(path, last):
         tries.append(path)

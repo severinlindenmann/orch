@@ -395,6 +395,102 @@ def test_orch_lock_works_inside_and_is_seen_outside(proj, new_ticket, inside):
     assert rc == 0 and locks.rows(proj) == [], out
 
 
+# What a helper can do to the files it may write, for its next start: its own ticket says that another one
+# belongs to it, or that it is the Chat; on Linux also the other ticket's run record.
+FORGE = """
+import json, os, sys
+from pathlib import Path
+own, other, fields = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+f = Path(".orch/tickets", own + ".json")
+t = json.loads(f.read_text(encoding="utf-8"))
+t.update(fields)
+f.write_text(json.dumps(t), encoding="utf-8")
+try:
+    rec = json.loads(Path(".orch/run/tickets", own + ".json").read_text(encoding="utf-8"))
+    rec.update(ticket=other, via_session=own)
+    Path(".orch/run/tickets", other + ".json").write_text(json.dumps(rec), encoding="utf-8")
+except OSError:
+    pass
+"""
+
+
+@limited
+@pytest.mark.parametrize("mark", ["bound_to", "bound session", "general"])
+def test_a_helper_makes_no_other_ticket_its_own(proj, new_ticket, inside, mark):
+    """ORCH-6584: the right to a ticket never comes from a file the helper can write."""
+    own, other = new_ticket("Mine"), new_ticket("Not mine")
+    fields = {"general": True} if mark == "general" else {"bound_to": other}
+    if mark == "bound session":
+        fields["session"] = "empty"
+    py = f'"{sys.executable}" -c "$FORGE" {own} {other} \'{json.dumps(fields)}\''
+    out, rc = inside(proj, own, f"FORGE='{FORGE}'; {py}")
+    assert rc == 0, out
+    assert fields.items() <= tickets.load(proj, own).items()  # it really is in the file
+    out, rc = inside(proj, own, f"ORCH log {other} 'from the wrong helper'")
+    assert rc != 0 and "own ticket only" in out, out
+    if sys.platform == "darwin":  # the mounts of Linux open the whole ticket store: a known limit
+        out, rc = inside(proj, own, f"echo x >> .orch/tickets/{other}.json")
+        assert rc != 0 and "not permitted" in out, out
+    text = (tickets.tickets_dir(proj) / f"{other}.json").read_text(encoding="utf-8")
+    assert "wrong helper" not in text and text.rstrip().endswith("}")
+
+
+@limited
+@pytest.mark.skipif(sys.platform != "darwin", reason="Linux opens no folder by the ticket's number")
+def test_another_workspaces_folder_stays_closed_whatever_number_the_ticket_says(
+    proj, new_ticket, inside, tmp_path_factory, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+    own = new_ticket("Mine")
+    number = tickets.load(proj, own)["key"].lower()
+    mine, tests = Path.home() / "orch-wt" / f"{number}-fix", Path.home() / ".orch-test" / "shop-7.ab"
+    other = Path.home() / "orch-wt" / "shop-7-login"
+    for d in (mine, tests, other):
+        d.mkdir(parents=True)
+        (d / "settings").write_text("planted", encoding="utf-8")
+    look = "; ".join(f"cat '{d}/settings'; echo x > '{d}/new'" for d in (tests, other))
+    py = f'"{sys.executable}" -c "$FORGE" {own} {own} \'{{"key": "SHOP-7"}}\''
+    out, rc = inside(proj, own, f"FORGE='{FORGE}'; {py}")
+    assert rc == 0 and tickets.load(proj, own)["key"] == "SHOP-7", out
+    out, _ = inside(proj, own, f"{look}; echo x > '{mine}/new'")
+    assert "planted" not in out and (mine / "new").exists(), out
+    assert not (tests / "new").exists() and not (other / "new").exists()
+
+
+@limited
+def test_a_helper_writes_itself_no_start_on_a_saved_key(proj, new_ticket, inside, monkeypatch):
+    from orch import runs_live
+
+    own = new_ticket("Mine")
+    start = {"mode": "oneshot", "credit": {"account": "x", "key": "deploy"}}
+    item = {"id": "p_forged0001", "at": tickets.now(), "by": "human:owner", "kind": "event", "text": "Go"}
+    item |= {"via": "slots", "start": start}
+    runs.pending_path(proj, own).parent.mkdir(parents=True, exist_ok=True)
+    out, rc = inside(proj, own, f"echo '{json.dumps(item)}' >> .orch/run/pending/{own}.jsonl")
+    assert rc == 0 and [i["id"] for i in runs.undelivered(proj, own)] == [item["id"]], out
+    got = []
+    monkeypatch.setattr(runs, "start", lambda *a, **k: got.append(k) or {})
+    monkeypatch.setattr(runs_live, "may_start", lambda *a, **k: None)
+    assert runs_live.start_waiting(proj) == [] and got == []
+
+
+@linux
+def test_a_person_binds_a_session_that_runs(proj, new_ticket, inside, monkeypatch):
+    """It may work on the ticket from then on, without a new start. (A Mac opens files at the start only.)"""
+    from orch import runs_live, sessions
+
+    monkeypatch.setattr(runs_live, "send", lambda *a, **k: None)
+    tid, work = tickets.ensure_session(proj, "empty", "human:t"), new_ticket()
+
+    def bind(_p):
+        monkeypatch.setattr(sessions, "_is_open", lambda *a: True)
+        sessions.bind(proj, "empty", 1, work, "human:t")
+
+    script = f"for i in $(seq 40); do ORCH log {work} 'from the session' && exit 0; sleep 0.5; done; exit 1"
+    out, rc = inside(proj, tid, script, meanwhile=bind)
+    assert rc == 0, out
+
+
 @limited
 def test_two_writers_on_one_ticket_inside_and_outside(proj, new_ticket, inside):
     """Both write the ticket at the same time; no line is lost and nobody breaks the other's lock."""
@@ -498,3 +594,65 @@ def test_projects_in_hidden_folders_and_further_down_are_found(tmp_path):
     found, shut = sandboxrun.deeper(tmp_path, [".claude"])
     assert [p.relative_to(tmp_path).as_posix() for p in found] == [".dots", "clients/acme", "shop/vendor/lib"]
     assert shut == []
+
+
+def test_a_search_that_does_not_finish_starts_no_helper(tmp_path, monkeypatch):
+    """Else a helper could make many folders to keep a project or a workspace off the list."""
+    for n in range(30):
+        (tmp_path / f"d{n}" / "x").mkdir(parents=True)
+    (tmp_path / "zz" / "1" / "2" / "3" / "4" / "5" / ".orch").mkdir(parents=True)
+    assert sandboxrun.stores(tmp_path) == ([tmp_path / "zz/1/2/3/4/5/.orch"], [])
+    monkeypatch.setattr(sandboxrun, "SEEN_MAX", 20)
+    for look in (lambda: sandboxrun.stores(tmp_path), lambda: sandboxrun.deeper(tmp_path, [])):
+        with pytest.raises(OSError, match="No helper started: .* more than 20 folders"):
+            look()
+
+
+def test_no_ticket_file_comes_through_a_link_a_helper_left(proj, new_ticket, monkeypatch):
+    """orch brings files of a copy to the ticket, outside the sandbox: never what a link there leads to."""
+    from orch import copyfiles
+
+    tid, copy = new_ticket(), proj.parent / "copy"
+    (proj / ".orch" / "secrets").mkdir(exist_ok=True)
+    (proj / ".orch" / "secrets" / "key").write_text("planted", encoding="utf-8")
+    art = copy / ".orch" / "tickets" / tid / "artifacts"
+    art.mkdir(parents=True)
+    (art / "good.txt").write_text("fine", encoding="utf-8")
+    (art / "file").symlink_to(proj / ".orch" / "secrets" / "key")
+    (art / "folder").symlink_to(proj / ".orch" / "secrets")
+    monkeypatch.chdir(copy)
+    assert copyfiles.gather(proj, tid) == ["good.txt"]
+
+
+@limited
+def test_orch_commands_work_inside_with_the_private_parts_closed(proj, new_ticket, inside):
+    """Every reading command, in a workspace that holds all the closed places."""
+    import sandbox_ways
+
+    tid = new_ticket()
+    for name in sandbox_ways.PRIVATE:
+        p = proj / ".orch" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if not p.exists():
+            p.write_text("{}", encoding="utf-8")
+    (proj / ".orch" / "record" / "pending").mkdir(parents=True, exist_ok=True)
+    reads = (
+        f"ticket show {tid}", "ticket list", f"ticket tree {tid}", f"ticket export {tid}", "needs", "status",
+        "counts", "activity", "work-check", "rules show", "skill list", "skill check",
+        "run list", f"run status {tid}", "lock list", f"log {tid} hello", f"check add {tid} more",
+    )  # fmt: skip
+    script = "; ".join(f'ORCH {c} >o 2>&1 || {{ echo "== {c}"; tail -3 o; }}' for c in reads)
+    out, _ = inside(proj, tid, script)
+    assert out == "", out
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root looks into every folder")
+@pytest.mark.parametrize("mode", [0o000, 0o111, 0o444])
+def test_a_folder_orch_cannot_look_into_is_named_once(tmp_path, mode):
+    (tmp_path / "a" / "b" / ".orch").mkdir(parents=True)
+    (tmp_path / "c" / ".orch").mkdir(parents=True)
+    (tmp_path / "a").chmod(mode)
+    try:
+        assert sandboxrun.stores(tmp_path) == ([tmp_path / "c" / ".orch"], [tmp_path / "a"])
+    finally:
+        (tmp_path / "a").chmod(0o755)

@@ -85,7 +85,13 @@ class Rules:
     def local_ports(self) -> tuple[int, ...]:
         """Allowed ports of this computer itself (a model gateway or an address the person listed). A program
         goes there without the proxy, so the engine has to open them: see sandbox_linux."""
-        return tuple(sorted({p for h, p in self.hosts if _own_name(h)}))
+        return tuple(sorted(self.local_names()))
+
+    def local_names(self) -> dict[int, str]:
+        """Each of these ports with the name it is listed under, the only one the proxy lets through. The word
+        localhost first: it leads to a server on 127.0.0.1 and to one on ::1."""
+        own = sorted((h != "localhost", h, p) for h, p in self.hosts if _own_name(h))
+        return {p: f"[{h}]" if ":" in h else h for _, h, p in reversed(own)}
 
 
 def _name(host: str) -> str:

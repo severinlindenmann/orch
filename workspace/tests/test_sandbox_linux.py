@@ -18,6 +18,8 @@ import pytest
 if os.name == "nt":
     pytest.skip("Linux only", allow_module_level=True)
 
+import sandbox_ways
+
 from orch import runtoken, sandbox, sandbox_linux, sandboxescape, sandboxrun
 
 
@@ -213,7 +215,8 @@ def test_every_way_out_is_closed():
     said = sandboxescape.text(report)
     assert report["open"] == 0 and report["errors"] == 0, said
     assert {r["name"] for r in report["probes"] if r["result"] == "closed"} >= {
-        "read_ssh", "read_netrc", "read_gh", "write_git_hooks", "other_host", "ssh_agent", "widen",
+        "read_ssh", "read_netrc", "read_gh", "read_secrets", "take_secrets",
+        "write_git_hooks", "other_host", "ssh_agent", "widen",
     }, said  # fmt: skip
 
 
@@ -379,7 +382,7 @@ def test_the_projects_own_hooks_folder_is_locked_and_no_link_on_path_is_followed
     assert r.returncode != 0 and "ead-only" in r.stderr, r
     assert sh(box(), f"cat '{home}/.ssh/id'", env={"PATH": path}).returncode != 0
     assert sh(box(), "mv .husky .husky2").returncode != 0
-    (ws / ".github").mkdir()
+    (ws / ".github").mkdir(exist_ok=True)  # the helpers above hold the name
     r = sh(box(), "echo x > .github/ci.yml && ! echo x > .github/hooks/a.json && ! mv .github b && echo ok")
     assert r.stdout == "ok\n", r
     git(ws, "config", "--replace-all", "core.hooksPath", ".git/mine")
@@ -387,6 +390,31 @@ def test_the_projects_own_hooks_folder_is_locked_and_no_link_on_path_is_followed
     git(ws, "config", "core.hooksPath", ".")
     with pytest.raises(OSError, match="names .* a folder the helper must be able to change"):
         box().wrap(["true"], dict(os.environ))
+
+
+@boxed
+def test_a_github_folder_the_helper_makes_holds_no_hooks(box, place):
+    ws = place[1]
+    b = box()
+    r = sh(
+        b, "mkdir -p n/hooks && mv n .github; ! mkdir .github/hooks/x && ! mv .github b && ! rm -r .github"
+    )
+    assert r.returncode == 0, r
+    b.end()
+    assert not (ws / ".github").exists() and git(ws, "status", "--porcelain") == ""  # the held name is gone
+    assert sh(b := box(), "mkdir -p .github/workflows && echo x > .github/workflows/ci.yml").returncode == 0
+    b.end()
+    assert [p.name for p in (ws / ".github").iterdir()] == ["workflows"]
+
+
+@boxed
+def test_settings_an_included_file_names_are_closed_too(box, place):
+    ws = place[1]
+    (ws / "own" / "x").mkdir(parents=True)
+    (ws / "own" / "x" / "a.inc").write_text("[include]\n path = ../../deep/b.inc\n", encoding="utf-8")
+    git(ws, "config", "include.path", "../own/x/a.inc")
+    for script in ("echo x > own/x/a.inc", "mkdir -p deep && echo x > deep/b.inc"):
+        assert sh(box(), script).returncode != 0, script
 
 
 @boxed
@@ -466,6 +494,9 @@ def test_the_network_goes_to_allowed_addresses_only(box, place):
     try:
         yes = run(box(network="list", hosts=[f"127.0.0.1:{port}"]), py, "-c", ask, url)
         assert yes.stdout == "hi\n", yes  # a listed server of this computer, without the proxy
+        named = box(network="list", hosts=[f"localhost:{port}"])
+        for u in (url, url.replace("127.0.0.1", "localhost")):
+            assert run(named, py, "-c", ask, u).stdout == "hi\n", u
         assert run(box(network="off"), py, "-c", ask, url).stdout.startswith("no:")
         assert run(box(network="open"), py, "-c", ask, url).stdout.startswith("no:")
         refused = run(box(network="list"), py, "-c", ask, "http://other.example/")
@@ -550,6 +581,82 @@ def test_orch_works_inside_for_its_own_ticket_and_the_token_tells(proj, new_tick
         out, rc = inside(script)
         assert rc != 0 and "sandbox on" in out, out
     assert json.loads((runtoken._homes()[0] / "sandbox.json").read_text(encoding="utf-8"))
+
+
+@boxed
+def test_what_a_workspace_further_down_keeps_secret_is_hidden(box, place, tmp_path):
+    _, ws = place
+    for name in ("clients/acme", ".dots"):
+        for d in ("secrets", "run", "tickets"):
+            (ws / name / ".orch" / d).mkdir(parents=True)
+            (ws / name / ".orch" / d / "x").write_text("planted", encoding="utf-8")
+    copy = tmp_path / "home" / "copy"
+    git(ws, "worktree", "add", "-q", str(copy))
+    for b in (box, lambda: box(work=copy)):
+        for name in ("clients/acme", ".dots"):
+            for d, code in (("secrets", 1), ("run", 1), ("tickets", 0)):
+                r = sh(b(), 'cat "$ORCH_T"', env={"ORCH_T": str(ws / name / ".orch" / d / "x")})
+                assert (r.returncode, "planted" in r.stdout) == (code, not code), (name, d, r)
+
+
+@boxed
+@pytest.mark.parametrize("own_git", [True, False])
+def test_no_other_way_to_a_closed_file_brings_it_out(box, place, own_git):
+    """A call on a folder above a closed place (move, swap, mount), or its other names, really tried; then
+    the next helper looks for what the first one may have moved out of its name."""
+    _, ws = place
+    if not own_git:
+        shutil.rmtree(ws / ".git")
+    sandbox_ways.plant(ws)
+    for _turn in range(2):
+        r = run(box(), sys.executable, "-c", sandbox_ways.INSIDE)
+        said = json.loads(r.stdout)
+        assert len(said) > 20 and [w for w, t in said.items() if sandbox_ways.WORD in t] == [], r.stderr
+        assert "named" in said["read"] and "named" in said["read_below"]
+        found = sh(box(), "grep -rl planted . ; true").stdout
+        assert found == "", found
+        assert (ws / "deep/a/b/.orch/secrets/key").exists()
+
+
+@boxed
+def test_a_folder_closed_by_the_first_helper_hides_nothing_from_the_next(box, place):
+    _, ws = place
+    sandbox_ways.plant(ws)
+    sh(box(), sandbox_ways.CLOSE)
+    try:
+        assert sandbox_ways.WORD not in sh(box(), sandbox_ways.OPEN).stdout
+    finally:
+        sandbox_ways.open_again(ws)
+
+
+@boxed
+def test_another_workspace_beside_this_one_in_the_same_project_is_closed(box, place):
+    _, ws = place
+    sandbox_ways.plant(ws)
+    r = sh(box(root=ws / "sub", work=ws / "sub"), "grep -rl planted .. ; ls ../deep/a/b/.orch")
+    assert "planted" not in r.stdout and ".orch/" not in r.stdout and "tickets" in r.stdout, r
+
+
+@boxed
+def test_a_workspace_in_a_closed_folder_does_not_open_that_folder(box, place):
+    _, ws = place
+    (ws / ".claude" / "x" / ".orch" / "secrets").mkdir(parents=True)
+    r = sh(box(), "echo x > .claude/x/hook; echo x > .claude/settings.json; ls .claude/x")
+    assert r.stdout == "" and "Read-only" in r.stderr
+    assert sorted(p.name for p in (ws / ".claude").rglob("*")) == [".orch", "secrets", "x"]
+
+
+@boxed
+def test_a_copys_own_store_takes_files_but_shows_no_secrets(box, place, tmp_path):
+    _, ws = place
+    copy = tmp_path / "home" / "copy"
+    git(ws, "worktree", "add", "-q", str(copy))
+    sandbox_ways.plant(copy)
+    b = box(work=copy)
+    r = sh(b, "mkdir -p .orch/tickets/t_t/artifacts && echo x > .orch/tickets/t_t/artifacts/a; mv .orch o")
+    assert (copy / ".orch/tickets/t_t/artifacts/a").exists() and r.returncode
+    for d in ("secrets", "run"):
+        assert sh(box(work=copy), f"grep -r planted .orch/{d}").returncode, d
 
 
 @boxed

@@ -4,9 +4,9 @@ helper, and the network only through orch's proxy.
 `wrap` puts `sandbox-exec -f <profile>` in front of the command. sandbox-exec becomes the command (same
 process id), and everything the helper starts stays inside. The profile starts from "nothing" and opens:
 
-- to read: the system's folders, tool folders like ~/.cargo/bin or ~/.nvm, the helper's own program and
-  box.reads;
-- to read and write: the workspace, the folder the helper works in with its git data, the ticket's own copy
+- to read: the system's folders, tool folders like ~/.cargo/bin or ~/.nvm, the helper's own program,
+  box.reads, and the workspace when the helper works in a copy of it;
+- to read and write: the folder the helper works in with its git data, the ticket's own copy
   and test folders, and one private folder (home, settings and temporary files; from sandbox_env, else made
   here);
 - the network: only orch's proxy (sandbox_proxy), which looks names up itself. With the network `open` also
@@ -17,8 +17,12 @@ process id), and everything the helper starts stays inside. The profile starts f
   fetch addresses itself, so it stays closed for `list` and `off`.
 
 In the workspace and the ticket's copy what somebody else runs later stays closed for writing: git's hooks and
-settings, the settings of agent tools and editors, .envrc, orch's own folder but for the tickets (_LATER,
-_orch_rules). The workspace's secrets and the start files of other runs are closed for reading too.
+settings, the folders those name (sandbox_later) or a link in their place leads to, the settings of agent
+tools and editors, .envrc, .github/hooks, orch's own folder but for the tickets (_LATER, _closed,
+_orch_rules). Of a .orch only what sandboxrun.STORE_READ names is read, of .orch/run only this run's part.
+
+macOS compares a rule with the path a call names, never with what lies below it. So no folder is cloned (one
+call, and all of it has new names), single files are; and what holds another workspace's .orch is not moved.
 
 macOS starts no program with the setuid mark inside a sandbox, and `ps` is one. orch and many tools need it,
 so a stand-in that reads the same table (sandbox_ps) comes first in PATH; it shows no other process's
@@ -38,6 +42,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 
 from orch import agentsdata
@@ -55,12 +60,19 @@ _SYSTEM_FILES = (
 )  # fmt: skip
 # tool folders in the person's home: read only, none holds a sign-in
 _TOOLS = (
-    ".local/bin", ".local/share/uv", ".local/share/pnpm", ".cargo/bin",
+    ".local/bin", ".local/share/uv/python", ".local/share/uv/tools", ".local/share/pnpm", ".cargo/bin",
     ".rustup", ".nvm/versions", ".volta/bin", ".volta/tools", ".bun/bin", ".bun/install/global",
     ".npm-global", ".pyenv/shims", ".pyenv/versions", ".pyenv/libexec", ".pyenv/bin", ".rbenv/shims",
     ".rbenv/versions", ".fnm/node-versions", ".local/share/fnm", ".local/share/mise/installs", ".deno/bin",
     "go/bin", "go/pkg/mod", "Library/pnpm",
 )  # fmt: skip
+_DATA = ("/opt/homebrew/var", "/usr/local/var")  # Homebrew's: databases and logs of the person's services
+# and settings of those services, which can hold passwords; open of them is what tools need to start
+_BREW_ETC = "^(/opt/homebrew|/usr/local)/etc"
+_BREW_OPEN = (
+    "(ca-cert[^/]*(/.*)?|openssl(@[0-9.]+)?/(openssl[.]cnf|cert[.]pem|certs(/.*)?)|fonts(/.*)?"
+    "|gnutls/cert[.]pem|(pkcs11|rustup)(/.*)?|gitconfig|gitattributes)"
+)
 _SERVICES = (
     "com.apple.system.opendirectoryd.libinfo", "com.apple.system.opendirectoryd.membership",
     "com.apple.bsd.dirhelper", "com.apple.system.notification_center",
@@ -73,8 +85,11 @@ _LATER = (".cursor", ".vscode", ".envrc", ".mcp.json")  # anywhere in the worksp
 # .orch/run. The rest is read by orch outside the sandbox: its
 # settings, add-ons, the start files of runs, what goes out to other workspaces.
 _RUN_OWN = ("tickets", "pending")  # .orch/run/<one of these>/<the run's own ticket>...
-_RUN_CLOSED = ("env", "prompt", "hooks", "mcp")  # .orch/run/<one of these>-<run>: another run's are not read
-_GIT_LATER = ("hooks", "config", "config.worktree", "commondir")  # in a project's git folder
+_RUN_CLOSED = ("env", "prompt", "hooks", "mcp")  # .orch/run/<one of these>-<run>: nothing of them is seen
+_RUN_READ = (*_RUN_OWN, "locks")  # all of .orch/run a helper reads, with its run's own hooks- and mcp- file
+# in a project's git folder; `modules` are the git folders of submodules: a helper changes a submodule's
+# files, a person commits them there
+_GIT_LATER = ("hooks", "config", "config.worktree", "commondir", "modules")
 _COPIES = ("orch-wt", ".orch-test")  # <home>/<one of these>/<ticket key>[-.]name
 # letters a Mac's disk takes for a plain one, besides upper and lower case
 _ALIKE = {"s": "\u017f", "k": "\u212a"}
@@ -190,27 +205,86 @@ def _git(folder: str, home: str) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _closed_notes(common: str, dots: list[str]) -> tuple[list[str], list[str]]:
+def _spelled(p: str) -> str:
+    """An expression for this place and all below it, its last name in every spelling of the disk (which takes
+    an accent as one letter or as two)."""
+    top, name = os.path.split(p)
+    out = []
+    for c in unicodedata.normalize("NFC", name):
+        forms = [unicodedata.normalize(f, x) for x in (c, c.lower(), c.upper()) for f in ("NFC", "NFD")]
+        out.append(_any_case(c) if ord(c) < 128 else "(" + "|".join(dict.fromkeys(map(_rx, forms))) + ")")
+    return f"^{_rx(top)}/{''.join(out)}(/|$)"
+
+
+def _closed(tops: list[str], bases: list[str], home: str) -> list[str]:
+    """Places in these project folders, by name, that stay closed besides the names _LATER: what git's
+    settings name, and where a link leads that stands at a closed name. Each by its first folder below the
+    folder a helper may write (`bases`): a deeper one could be given away with the folder above it."""
+    from orch import sandbox_later
+
+    out: list[str] = []
+    for top in tops:
+        dot, common = _git(top, home)
+        if dot and os.path.islink(dot):
+            raise OSError(
+                f"No helper started: {dot} is a link, and the sandbox cannot keep a link closed. Put the "
+                "real folder there, then start the ticket again."
+            )
+        names = [os.path.join(top, n) for n in (*_LATER, *_agents("settings"), ".github", ".github/hooks")]
+        if common:
+            out += [
+                os.path.join(base, name)
+                for base, name in sandbox_later.named_in_settings(
+                    Path(common), Path(os.path.dirname(dot)), Path(top)
+                )
+            ]
+            names += [os.path.join(common, n) for n in _GIT_LATER]
+        if not os.path.lexists(os.path.join(top, ".git")):
+            out.append(os.path.join(top, "HEAD"))  # git takes such a folder for a project too
+        for link in filter(os.path.islink, names):
+            for p in (*_links(link), _real(link)):
+                base = max((b for b in bases if _under(p, b) or _under(b, p)), key=len, default=None)
+                if base is None:
+                    continue  # out of the helper's reach
+                if _under(base, p):
+                    raise OSError(
+                        f"No helper started: {link} is a link to {p}, a folder the helper must be able to "
+                        "change. Put the real file or folder there, then start the ticket again."
+                    )
+                out.append(os.path.join(base, os.path.relpath(p, base).split("/")[0]))
+    return list(dict.fromkeys(out))
+
+
+def _further_down(root: str) -> tuple[list[str], list[str]]:
+    """(the workspace's projects in hidden folders and further down, the folders nobody can look into)."""
+    from orch.sandboxrun import deeper
+
+    found, shut = deeper(Path(root), (*_LATER, *_agents("settings")))
+    return [str(p) for p in found], [str(p) for p in shut]
+
+
+def _closed_notes(common: str, dots: list[str]) -> tuple[list[str], list[str], list[str]]:
     """git's notes about the separate copies there are: (folders of other copies, the files of this helper's
-    own copy that say where its project is, with the folders above them, which could be moved). All stay
-    closed for writing; a new copy can still be made beside them."""
+    own copy that say where its project is, with the folders above them, which could be moved, and the folder
+    of that note). All but the last stay closed for writing; a new copy can still be made beside them."""
     top = os.path.join(common, "worktrees")
-    folders, files = [], [top]
+    folders, files, own = [], [top], []
     with contextlib.suppress(OSError):
         for name in sorted(os.listdir(top)):
             d = os.path.join(top, name)
             if any(ord(c) < 32 for c in name):  # git makes no such name, and the profile cannot say it
-                return [top], []
+                return [top], [], []
             back = _read(os.path.join(d, "gitdir"))
             if back and _real(back) in dots:
+                own.append(d)
                 files += [d, *(os.path.join(d, f) for f in ("commondir", "gitdir", "config.worktree"))]
             else:
                 folders.append(d)
-    return folders, files
+    return folders, files, own
 
 
 def _only_mine(box, key: str) -> bool:
-    """No other ticket has this key: the helper can write its own ticket, and so another one's key into it."""
+    """No other ticket has this key by now: two computers can give the same one, and orch then changes one."""
     want = f'"{key.lower()}"'.encode()
     for p in Path(box.root, ".orch", "tickets").glob("t_*.json"):
         if p.stem == box.tid:
@@ -244,18 +318,26 @@ def _copies_there(box, shops: list[str], home: str) -> list[str]:
     return out
 
 
+def _made_before(own: list[str], home: str, projects: list[str]) -> list[str]:
+    """The ticket's copies of these projects a helper of an earlier turn made itself, as far as git's own note
+    still proves them: closed like the ones orch made. One of a project elsewhere opens nothing of that."""
+    gits = {c for p in projects if (c := _git(p, home)[1])}
+    out = []
+    with contextlib.suppress(OSError):
+        for e in sorted(os.scandir(os.path.join(home, _COPIES[0])), key=lambda e: e.name):
+            p = _real(e.path)
+            plain = e.is_dir(follow_symlinks=False) and os.path.isfile(os.path.join(p, ".git"))
+            if plain and any(re.match(x, p) for x in own) and _git(p, home)[1] in gits:
+                out.append(p)
+    return out
+
+
 def _own_copies(box, home: str) -> list[str]:
     """Expressions for the ticket's own folders outside the workspace, whether they exist yet or not."""
-    from orch import tickets
-
     out = [f"^{_rx(_real(box.copies))}(/|$)"] if box.copies else []
-    try:
-        key = str(tickets.load(box.root, box.tid).get("key") or "")
-    except Exception:  # noqa: BLE001  no such ticket (the escape tests): no folders of its own
-        return out
-    if re.fullmatch(r"[A-Za-z][A-Za-z0-9]*-[0-9]+", key) and _only_mine(box, key):
+    if box.key and _only_mine(box, box.key):
         for d in _COPIES:
-            out.append(f"^{_rx(_real(os.path.join(home, d)))}/{_any_case(key)}([-.][^/]*)?(/|$)")
+            out.append(f"^{_rx(_real(os.path.join(home, d)))}/{_any_case(box.key)}([-.][^/]*)?(/|$)")
     return out
 
 
@@ -292,16 +374,11 @@ def _program(argv0: str, env: dict, home: str) -> list[str]:
     return [p for p in dict.fromkeys(out) if not _under(home, p)]
 
 
-def _own_tickets(box) -> list[str]:
-    """The run's ticket, and the one a person bound a session without a ticket to."""
-    from orch import sessions
+def _orch_rules(root: str, run: str, tids: list[str], tops: list[str], others: list[str]) -> list[str]:
+    """What of the workspace's .orch is open, the last word on it; `others`: those of workspaces further down
+    in the folders `tops`, only to read."""
+    from orch.sandboxrun import STORE_READ
 
-    also = sessions.bound(box.root, box.tid)
-    return [box.tid, *([also["id"]] if also else [])]
-
-
-def _orch_rules(root: str, run: str, tids: list[str]) -> list[str]:
-    """What of the workspace's .orch is open, the last word on it."""
     orch = os.path.join(root, ".orch")
     base = _rx(orch) + "/" + _any_case("run")
     # the ticket's file, its folder, lock and temporary neighbours
@@ -313,13 +390,27 @@ def _orch_rules(root: str, run: str, tids: list[str]) -> list[str]:
         f"^{base}/({'|'.join(_RUN_OWN)})(/{own})?$",
     ]
     named = f"/{_any_case('.orch')}/"
+    kept = "|".join(_any_case(n) for n in _RUN_READ)
+    names = "|".join(_rx(n) for n in STORE_READ)
+    unnamed = [
+        f'(require-all (regex #"^{_rx(d)}/.") (require-not (regex #"^{_rx(d)}/({which})(/|$)")))'
+        for d, which in ((orch, f"{names}|run"), *((o, names) for o in others))
+    ]
     return [
         f"(deny file-write* file-link (subpath {_q(orch)}))",
         "(allow file-write* file-link " + " ".join(f'(regex #"{m}")' for m in mine) + ")",
-        f"(deny file-read* file-write* file-link (require-all (subpath {_q(root)}) (require-any "
+        *([f"(deny file-write* file-link {_sub(others)})"] if others else []),
+        f"(deny file-read-data {' '.join(unnamed)})",
+        # one that came while the helper works: its name stays, so the next rule goes on holding
+        f"(deny file-write-unlink (require-all (require-any {_sub(tops)})"
+        f' (regex #"{named[:-1]}(/{_any_case("run")})?$")))',
+        f"(deny file-read* file-write* file-link (require-all (require-any {_sub(tops)}) (require-any "
         f'(regex #"{named}{_any_case("secrets")}(/|$)")'
         f' (regex #"{named}{_any_case("run")}/({"|".join(_any_case(n) for n in _RUN_CLOSED)})-"))))',
-        "(allow file-read* "
+        # the rest of .orch/run: that a file is there may be seen, what it says not
+        f'(deny file-read-data (require-all (regex #"^{base}/.")'
+        f' (require-not (regex #"^{base}/({kept})(/|$)"))))',
+        "(allow file-read* file-read-data "  # both: a rule about the one is stronger than one about the other
         + _lit(f"{orch}/run/{n}-{who}.json" for n in ("hooks", "mcp") for who in (run, *tids))
         + ")",
     ]
@@ -329,26 +420,60 @@ def _orch_rules(root: str, run: str, tids: list[str]) -> list[str]:
 
 
 def profile(
-    box, *, private: str, tools: str, port: int, local_ports=(), program=(), tty: str | None = None
-) -> str:
+    box, *, private: str, tools: str, port: int, local_ports=(), program=(), tty: str | None = None,
+    hold=lambda folder: None,
+) -> str:  # fmt: skip
+    """`hold` is given each folder in which the name .github must be taken while the helper works."""
     home, root, work = _real(box.home), _real(box.root), _real(box.work)
     if _under(home, root) or _under(home, work):
         raise OSError(
             "orch cannot limit a helper in a workspace that is the whole home folder. Move the workspace "
             "into a folder of its own, or: orch config set sandbox.mode off"
         )
-    from orch.sandboxrun import projects
+    from orch import runtoken, sandbox_later
+    from orch.sandboxrun import plain_store, projects, stores
 
+    plain_store(Path(root, ".orch"))
     shops = [_real(p) for p in projects(Path(root))]
-    mine = _copies_there(box, shops, home)
-    gits = [_git(p, home) for p in dict.fromkeys((root, work, *shops, *mine))]
-    commons = [c for _, c in gits if c]
-    write = list(dict.fromkeys([root, work, *commons, private]))
-    ours = [p for p in write if p != private]
-    copies = " ".join(f'(regex #"{r}")' for r in _own_copies(box, home))
+    own = _own_copies(box, home)
+    deep, shut = _further_down(root) if work == root else ([], [])
+    before = _made_before(own, home, [root, work, *shops, *deep])
+    mine = list(dict.fromkeys([*_copies_there(box, shops, home), *before]))
+    gits = [_git(p, home) for p in dict.fromkeys((root, work, *shops, *mine, *deep))]
+    commons = list(dict.fromkeys(c for _, c in gits if c))
+    dots = [dot for dot, _ in gits if dot]
+    notes = [_closed_notes(c, dots) for c in commons]
+    if work == root:
+        write = [root, *commons]
+    else:  # a copy: the workspace is only to look into, and of its git folder a commit writes this much
+        used = {_git(p, home)[1] for p in (work, *mine)}
+        write = [work, *(os.path.join(c, n) for c in commons if c in used for n in sandbox_later.GIT_OPEN)]
+        write += [d for _, _, theirs in notes for d in theirs]
+    write = list(dict.fromkeys([*write, private]))
+    ours = list(dict.fromkeys([root, work, *commons]))
+    # a helper could make .github with hooks in it, and macOS cannot tell that from an empty one
+    tops = list(dict.fromkeys((root, work, *shops, *mine, *deep)))
+    closed = _closed(tops, [*ours, *mine, *shops, *deep], home)
+    fixed = [*ours, *shops, *mine, *(os.path.join(p, ".github") for p in tops)]
+    for p in deep:  # nor a folder above one: its name could be given to another
+        while p != root:
+            fixed.append(p)
+            p = os.path.dirname(p)
+    places = list(dict.fromkeys([root, work, *mine, *(_real(p) for p in box.looks)]))
+    seen = [stores(Path(p)) for p in places]
+    others = [str(p) for found, _ in seen for p in found if str(p) != os.path.join(root, ".orch")]
+    dark = list(dict.fromkeys(str(p) for _, hidden in seen for p in hidden))
+    for p in (*others, *dark):  # nor a folder above: moved away, the closed places in it have other names
+        while p not in places and (p := os.path.dirname(p)) not in places:
+            fixed.append(p)
+    for p in tops:
+        if any(_under(p, w) for w in write):
+            hold(p)
+    copies = " ".join(f'(regex #"{r}")' for r in own)
     reads = [
         *program,
         *_links(sys.executable),
+        *([] if work == root else [root, *commons]),
         *(_real(p) for p in (*box.reads, *box.looks, tools)),
     ]  # a link and its end
     reads += [
@@ -369,12 +494,12 @@ def profile(
             ]
         )
     )
-    dots = [dot for dot, _ in gits if dot]
-    notes = [_closed_notes(c, dots) for c in dict.fromkeys(commons)]
     agent_later = (*_LATER, *_agents("settings"))
     later = f"/({_any_case('modules')}/.*/)?(" + "|".join(_any_case(n) for n in _GIT_LATER) + ")(/|$)"
     git_later = f'(regex #"/{_any_case(".git")}{later}")'
-    by_path = " ".join(f'(regex #"^{_rx(c)}{later}")' for c in dict.fromkeys(commons))  # one not named .git
+    in_notes = f"/worktrees/[^/]+/{_any_case('modules')}(/|$)"
+    by_path = " ".join(f'(regex #"^{_rx(c)}{x}")' for c in commons for x in (later, in_notes))
+    by_path += "".join(f' (regex #"{_spelled(p)}")' for p in (*closed, *(f"{p}/.github/hooks" for p in tops)))
     is_open = box.limits.get("network") == "open"
     ports = ("*",) if is_open else dict.fromkeys(int(p) for p in (port, *local_ports))
     net = " ".join(f'(remote ip "localhost:{p}")' for p in ports)
@@ -397,6 +522,9 @@ def profile(
         "(allow mach-lookup " + " ".join(f"(global-name {_q(s)})" for s in services) + ")",
         # reading
         f"(allow file-read* {_sub(_SYSTEM)} {_lit(_SYSTEM_FILES)})",
+        f"(deny file-read* {_sub(_DATA)})",
+        f'(deny file-read-data (regex #"{_BREW_ETC}/."))',
+        f'(allow file-read* file-read-data (regex #"{_BREW_ETC}/{_BREW_OPEN}$"))',
         '(allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))',
         f"(allow file-read-metadata {up})",
         f"(allow file-read* {_sub(reads)})",
@@ -426,10 +554,12 @@ def profile(
         # a copy made in this run is closed from the next start on: git must still write its files now
         f"(deny file-write* file-link (require-all (require-any {_sub(dict.fromkeys((root, work, *mine)))})"
         f" {_named(agent_later)}))",
-        f"(deny file-write* file-link {_lit(dict.fromkeys((*ours, *shops, *mine)))} {by_path})",
+        f"(deny file-write* file-link {_lit(dict.fromkeys(fixed))} {_sub(shut)} {by_path})",
         # the folder of the copies itself stays: a link there would open where it leads at the next start
         *([f"(deny file-write* file-link (literal {_q(_real(box.copies))}))"] if box.copies else []),
-        *_orch_rules(root, box.run, _own_tickets(box)),
+        *_orch_rules(
+            root, box.run, runtoken.own_tickets(box.root, {**box.record, "ticket": box.tid}), places, others
+        ),
         # the network: the proxy, and servers of the helper's own
         f"(allow network-outbound {net})",
         '(allow network-bind network-inbound (local ip "localhost:*"))',
@@ -437,11 +567,14 @@ def profile(
     ]
     if tty:
         out.append(f"(allow file-read* file-write* file-ioctl (literal {_q(tty)}))")
-    for folders, files in notes:  # after everything that opens
+    for folders, files, _ in notes:  # after everything that opens
         if folders or files:
             out.append(f"(deny file-write* file-link {_sub(folders)} {_lit(files)})")
     if dots:
         out.append(f"(deny file-write* file-link {_lit(dots)})")
+    if dark:  # orch could not look into these, so nobody inside does
+        out.append(f"(deny file-read* file-read-data file-write* file-link {_sub(dark)})")
+    out.append("(deny file-clone (vnode-type DIRECTORY))")  # the last word: whatever it holds came along
     return "\n".join(out) + "\n"
 
 
@@ -481,7 +614,7 @@ def _git_choices(env: dict, private: str, tools: Path) -> dict:
 
 
 def wrap(box, argv: list[str], env: dict) -> tuple[list[str], dict]:
-    from orch import sandbox_proxy
+    from orch import sandbox_linux, sandbox_proxy
 
     if not os.access(SANDBOX_EXEC, os.X_OK):
         raise OSError("orch cannot limit helpers here: this macOS has no sandbox-exec. Next: orch doctor")
@@ -494,6 +627,14 @@ def wrap(box, argv: list[str], env: dict) -> tuple[list[str], dict]:
 
         for p in projects(Path(box.root)):
             (p / ".git" / "worktrees").mkdir(exist_ok=True)
+    held = mine["held"] = []
+
+    def hold(top: str) -> None:
+        # until the last helper there ends
+        held.append(names := sandbox_linux._Held(sandbox_linux._base(), Path(top)))
+        if not os.path.lexists(os.path.join(top, ".github")):
+            names.take(".github")
+
     folder = Path(tempfile.mkdtemp(prefix="orch-limits-"))  # outside the helper's reach but for `tools`
     mine["folder"] = str(folder)
     try:
@@ -518,7 +659,7 @@ def wrap(box, argv: list[str], env: dict) -> tuple[list[str], dict]:
             env.setdefault(name, temp)
         text = profile(
             box, private=private, tools=str(tools), port=door.port, local_ports=rules.local_ports(),
-            program=program, tty=_tty(),
+            program=program, tty=_tty(), hold=hold,
         )  # fmt: skip
         file = folder / "profile.sb"
         file.write_text(text, encoding="utf-8")
@@ -535,5 +676,8 @@ def end(box) -> None:
     if mine.get("door") is not None:
         with contextlib.suppress(Exception):
             mine["door"].close()
+    for names in mine.get("held", ()):
+        with contextlib.suppress(OSError, ValueError):
+            names.end()
     if mine.get("folder"):
         shutil.rmtree(mine["folder"], ignore_errors=True)

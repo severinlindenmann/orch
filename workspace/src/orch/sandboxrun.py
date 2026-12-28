@@ -10,7 +10,12 @@ and `wrap` turns the command and the environment into the limited ones, in this 
 
 A module that is not there yet is skipped; an engine is used for real runs only once ENGINES says `limits`.
 `end` calls each module's `end(box)`, last one first. A module that cannot do its part raises OSError with one
-plain sentence: then nothing is started and the ticket says why. It never lets the helper start without it."""
+plain sentence: then nothing is started and the ticket says why. It never lets the helper start without it.
+
+The rule of both engines (ORCH-6575): what a helper may read is NAMED, never "all but the closed places". A
+closed place inside an open folder leaks through every call that takes the folder above it (a clone, a move,
+a mount) and with every new file nobody thought to close. Where a closed place must lie in an open folder,
+nothing above it may be cloned or moved, and a search for such places that cannot finish starts no helper."""
 
 from __future__ import annotations
 
@@ -21,12 +26,21 @@ import json
 import os
 import stat
 import sys
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from orch import runtoken, sandbox
 
-SEEN_MAX = 5000  # folders one start looks into for projects further down
+SEEN_MAX = 200_000  # folders one start looks into for projects and workspaces further down
+# What a helper may read of a workspace's .orch, by name: tickets, settings and what its orch commands need.
+# The rest is not (secrets, recorded conversations, people, messages, add-ons' own data), and neither is what
+# orch or an add-on puts there one day. Of .orch/run each engine names the run's own part.
+STORE_READ = (
+    "tickets", "diag", "inbox", "harness", "checks", "own-addons", ".gitignore", ".local-id", "addons.json",
+    "ask-when.md", "config.toml", "workspace.toml", "workspace-rules.md", "ticket-counter.json",
+    "skills-off.json", "skills-removed.json", "local/person-names.json", "local/keys-note",
+)  # fmt: skip
 _NO_PROJECTS = (".git", ".orch", "node_modules", ".venv", "venv", "__pycache__")
 
 _OPEN: list[Box] = []  # of this process: ended by end_all whatever happened
@@ -57,6 +71,7 @@ class Box:
     token: Path | None = None  # the token's file
     record: dict = field(default_factory=dict)  # runtoken's record
     copies: Path | None = None  # the ticket's folder for copies of single projects (worktrees.group_for)
+    key: str = ""  # the ticket's number as noted outside the helper's reach (runtoken.ticket_key)
     looks: tuple[Path, ...] = ()  # folders a person allowed this ticket to look into (sandbox_allow)
     state: dict = field(default_factory=dict)  # what a module keeps between wrap and end, under its own name
 
@@ -115,27 +130,70 @@ def projects(root: Path) -> list[Path]:
     return out
 
 
-def deeper(root: Path, skip) -> tuple[list[Path], list[Path]]:
-    """(the git projects in hidden folders and further down, which projects() leaves out; the folders on the
-    way that cannot be looked into). Not in folders named in `skip`; four folders down and SEEN_MAX folders at
-    most, since every start looks."""
-    known, found, shut = set(projects(root)), [], []
-    todo, seen = [(root, 0)], 0
-    while todo and seen < SEEN_MAX:
-        d, depth = todo.pop(0)
+def _look(root: Path, skip=(".orch",), depth: int | None = None):
+    """(folder, the names of the folders in it or None when nobody can look into it), the nearest first. Never
+    a part of the answer: a helper could make many folders to keep one off the list."""
+    todo, seen = deque([(root, 0)]), 0
+    while todo:
+        d, deep = todo.popleft()
         seen += 1
+        if seen > SEEN_MAX:
+            raise OSError(
+                f"No helper started: {root} holds more than {SEEN_MAX} folders, too many to check for other "
+                "projects and workspaces. Move some out of it, then start the ticket again."
+            )
         try:
             inside = sorted(e.name for e in os.scandir(d) if e.is_dir(follow_symlinks=False))
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError:
-            shut.append(d)
+            yield d, None
             continue
-        if ".git" in inside and d != root and d not in known:
+        yield d, inside
+        if depth is None or deep < depth:
+            todo += [(d / n, deep + 1) for n in inside if n not in skip]
+
+
+def deeper(root: Path, skip) -> tuple[list[Path], list[Path]]:
+    """(the git projects in hidden folders and further down, which projects() leaves out; the folders on the
+    way that cannot be looked into). Not in folders named in `skip`, and four folders down at most."""
+    known, found, shut = set(projects(root)), [], []
+    for d, inside in _look(root, (*skip, *_NO_PROJECTS), 4):
+        if inside is None:
+            shut.append(d)
+        elif ".git" in inside and d != root and d not in known:
             found.append(d)
-        if depth < 4:
-            todo += [(d / n, depth + 1) for n in inside if n not in skip and n not in _NO_PROJECTS]
     return found, shut
+
+
+def stores(top: Path) -> tuple[list[Path], list[Path]]:
+    """(the .orch folders of other workspaces in this folder, however far down and whatever they lie in; the
+    folders that cannot be looked into: a helper could have closed one to hide a workspace there)."""
+    out, shut = [], []
+    for d, inside in _look(top):
+        if shut and any(p in shut for p in d.parents):
+            continue
+        try:
+            os.lstat(f"{d}/.")  # one may be listed and still not be entered
+        except PermissionError:
+            inside = None
+        if inside is None:
+            shut.append(d)
+        elif d != top:
+            plain_store(d / ".orch")
+            out += [d / ".orch"] if ".orch" in inside else []
+    return out, shut
+
+
+def plain_store(store: Path) -> None:
+    """Refused when a workspace's .orch, or a closed folder in it, is a link: where it leads has another name,
+    and that one would be open."""
+    for p in (store, store / "secrets", store / "run"):
+        if p.is_symlink():
+            raise OSError(
+                f"No helper started: {p} is a link, and the sandbox cannot keep a link closed. Put the real "
+                "folder there, then start the ticket again."
+            )
 
 
 def own_reads() -> tuple[Path, ...]:
@@ -159,13 +217,15 @@ def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | Non
     on = sandbox.engine()["limits"]
     d = addons.home()
     mine = (d / "sandbox.json", d / "sandbox-runs" / f"{run}.json", runtoken.token_path(run))
+    key = runtoken.ticket_key(root, tid)
+    record = runtoken.mint(root, run, tid, agent, limits)
     box = Box(
         root=Path(root), work=Path(work), run=run, tid=tid, agent=agent, limits=limits, home=Path.home(),
         copies=worktrees.group_for(Path(root), tid) if on else None,
         engine=engine_module() if on else None, clean=_module("sandbox_env"),
-        reads=(*own_reads(), *mine),
+        reads=(*own_reads(), *mine, Path(record["bound"])),
         looks=tuple(sandbox_allow.folders(root, tid)) if on else (),
-        token=runtoken.token_path(run), record=runtoken.mint(root, run, tid, agent, limits),
+        token=runtoken.token_path(run), record=record, key=key,
     )  # fmt: skip
     _OPEN.append(box)
     if on and box.engine is None:

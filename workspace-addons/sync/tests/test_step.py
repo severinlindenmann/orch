@@ -357,7 +357,7 @@ def test_step_lock_covers_state_write_and_recovers_scratch(root, monkeypatch):
     def checked(root, relative, data):
         if relative == "run/sync/state.json":
             assert repo.safe(root, "run/sync/step.lock").exists()
-            assert "already running" in run(root)["last_error"]
+            assert run(root)["last_error"] == step.BUSY
         write(root, relative, data)
 
     monkeypatch.setattr(step, "write", checked)

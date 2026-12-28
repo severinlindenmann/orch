@@ -19,6 +19,11 @@ What this is not: a wall. Until the engine of a system is built, a helper that l
 environment behind, or writes files directly, is not seen here. The engines (sandboxrun.engine_module) close
 that; what runs outside for a helper (the network proxy, the GitHub sign-in) asks `verify`.
 
+What a run may touch besides its ticket never comes from the ticket file, which the helper writes: the record
+says whether its ticket is the Chat (`chat`), and names the folder (`bound`) where orch, outside, notes the
+ticket a person bound the session to. The ticket's number, which names folders outside the workspace, is the
+one noted before a limited helper could write the ticket (`ticket_key`). All of it lies in the orch home.
+
 A workspace that leaves the sandbox off has no record: `caller()` looks for a folder that is not there."""
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ from orch.errors import Refused
 TOKEN_ENV = "ORCH_RUN_TOKEN_FILE"
 _RUN = re.compile(r"r_[A-Za-z0-9_]{1,40}\Z")
 _MAX = 64 * 1024
+_PIDS = ("pid", "pid_started", "agent_pid", "agent_pid_started")
 ENDED = (
     "This helper run has ended, so orch takes no more commands from it. Start the ticket again: "
     "orch run start <ticket>"
@@ -117,6 +123,21 @@ def _alive(rec: dict) -> bool:
     return any(runs._running(rec.get(k), rec.get(f"{k}_started")) for k in ("agent_pid", "pid"))
 
 
+def processes(root: Path, tid: str) -> dict:
+    """The process numbers and start times of the limited run that works on this ticket, as orch noted them
+    outside the helper's reach; {} when there is none."""
+    top = str(Path(root).resolve())
+    rec = next((r for r in _records() if (r.get("root"), r.get("ticket")) == (top, tid) and _alive(r)), {})
+    return {k: rec[k] for k in _PIDS if k in rec}
+
+
+def with_processes(root: Path, tid: str, rec: dict) -> dict:
+    """The run record of the workspace, which a limited helper can write, with the processes orch noted for
+    that helper outside its reach: these are ended at a stop, never others the record names."""
+    known = processes(root, tid)
+    return {**{k: v for k, v in rec.items() if k not in _PIDS}, **known} if known else rec
+
+
 def _write(rec: dict) -> None:
     from orch import config
 
@@ -126,7 +147,7 @@ def _write(rec: dict) -> None:
 
 def mint(root: Path, run: str, tid: str, agent: str, limits: dict) -> dict:
     """A new token for the helper process about to start; its record. An older one of the same run ends."""
-    from orch import home, runs
+    from orch import home, runs, sandbox
 
     if not _RUN.match(run):
         raise Refused("That run cannot carry a sandbox token.")
@@ -137,6 +158,7 @@ def mint(root: Path, run: str, tid: str, agent: str, limits: dict) -> dict:
                 p.unlink(missing_ok=True)
                 if old and _RUN.match(str(old.get("run"))):
                     token_path(old["run"]).unlink(missing_ok=True)
+                    _tidy_bound(old)
     token = secrets.token_urlsafe(32)
     rec = {
         "run": run,
@@ -144,11 +166,14 @@ def mint(root: Path, run: str, tid: str, agent: str, limits: dict) -> dict:
         "agent": agent,
         "root": str(Path(root).resolve()),
         "limits": {k: limits[k] for k in ("mode", "network", "hosts")},
+        "chat": sandbox.chat_id(root) == tid,
+        "bound": str(_bound_dir(root, tid)),
         "token_sha256": hashlib.sha256(token.encode()).hexdigest(),
         "pid": os.getpid(),
         "pid_started": runs.pid_started(os.getpid()),
     }
     _write(rec)
+    _bound_dir(root, tid).mkdir(exist_ok=True)  # there from the start: an engine opens it for reading
     home._write_private(token_path(run), token + "\n")
     return rec
 
@@ -168,6 +193,88 @@ def end(rec: dict) -> None:
             (d / "sandbox-runs" / f"{rec['run']}.json").unlink(missing_ok=True)
     with contextlib.suppress(OSError, Refused):
         token_path(rec["run"]).unlink(missing_ok=True)
+    _tidy_bound(rec)
+
+
+# ------------------------------------------------------------------ the ticket a session is bound to
+
+
+def _bound_dir(root: Path, tid: str) -> Path:
+    from orch import addons
+
+    top = hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()[:12]
+    return addons.home() / "sandbox-runs" / f"bound-{top}-{tid}"
+
+
+def _tidy_bound(rec: dict) -> None:
+    """The run is over: its folder goes when nothing is noted in it and no newer run of the ticket has it."""
+    if isinstance(rec.get("bound"), str) and not processes(Path(rec["root"]), rec["ticket"]):
+        with contextlib.suppress(OSError):
+            os.rmdir(rec["bound"])
+
+
+def note_bound(root: Path, session: str, tid: str | None) -> None:
+    """orch, outside, bound the session on this hidden ticket to ticket tid; None: to none any more."""
+    from orch import config
+
+    if tid is not None:
+        config._write_private(_bound_dir(root, session) / "ticket.json", {"ticket": tid})
+        return
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError, Refused):  # Refused: no orch home in use
+        (_bound_dir(root, session) / "ticket.json").unlink()
+
+
+def noted(root: Path, session: str) -> str | None:
+    """The ticket noted for this session, for orch outside the sandbox."""
+    with contextlib.suppress(Refused):
+        return _noted(_bound_dir(root, session))
+    return None
+
+
+def _noted(d: Path) -> str | None:
+    try:
+        got = json.loads((d / "ticket.json").read_bytes())
+    except (OSError, ValueError):
+        return None
+    tid = got.get("ticket") if isinstance(got, dict) else None
+    return tid if isinstance(tid, str) else None
+
+
+def ticket_key(root: Path, tid: str) -> str:
+    """The ticket's number (WEB-12) as it was before a limited helper could write the ticket: noted at its
+    first limited start, or when a limited session is bound to it. Folders all workspaces share are opened by
+    it, so a number that is not of this workspace is noted as none (""), for good."""
+    from orch import addons, config, tickets
+
+    p, top = addons.home() / "sandbox-keys.json", config._perm_key(root)
+    with config._writing(p.with_name(".sandbox-keys.lock"), p):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+            mine = doc.get(top, {})
+            key = mine.get(tid)
+        except (OSError, ValueError, AttributeError):  # never read as a first start, which would note anew
+            raise Refused(
+                f"{p} cannot be read, so orch does not know which folders belong to the ticket. Close the "
+                "program that holds it, or repair the file by hand."
+            ) from None
+        if not isinstance(key, str):
+            key = str(tickets.load(root, tid).get("key") or "")
+            code = config.workspace_code(root)
+            if not code or not re.fullmatch(re.escape(code) + "-[1-9][0-9]{0,8}", key, re.I):
+                key = ""
+            config._write_private(p, {**doc, top: {**mine, tid: key}})
+    return key
+
+
+def own_tickets(root: Path, rec: dict) -> list[str]:
+    """The run's ticket; for a session also the one it is bound to, while it holds that ticket's claim."""
+    from orch import sessions
+
+    tid = _noted(Path(rec["bound"])) if isinstance(rec.get("bound"), str) else None
+    with contextlib.suppress(Refused, OSError, ValueError):
+        if tid is not None and sessions._claim_of(root, tid, rec["ticket"]) is not None:
+            return [rec["ticket"], tid]
+    return [rec["ticket"]]
 
 
 # ------------------------------------------------------------------ who calls
@@ -361,14 +468,6 @@ def enter(root: Path, argv: list[str], addon: bool = False) -> None:
         raise _no(rec, f"orch {argv[0][:40]} is not for a helper.")
 
 
-def _own(root: Path, rec: dict) -> set[str]:
-    """The run's ticket; for a session without a ticket also the one a person bound it to."""
-    from orch import sessions
-
-    also = sessions.bound(root, rec["ticket"])
-    return {rec["ticket"], *([also["id"]] if also else [])}
-
-
 def guard(root: Path, args) -> None:
     """The parsed command (cli.run): listed, with listed arguments only, on the run's own ticket."""
     rec = _NOW
@@ -376,7 +475,7 @@ def guard(root: Path, args) -> None:
         return
     from orch import chat, sandbox, tickets
 
-    if rec["ticket"] == tickets.general_id(root):
+    if rec.get("chat") is True:  # as noted outside: a helper can write "general" into its own ticket
         if not chat.is_helper(root):
             raise _no(rec, "orch cannot tell which run this is.")
         return  # the Chat helper has a list of its own, checked just before (chat.guard)
@@ -393,7 +492,7 @@ def guard(root: Path, args) -> None:
     if more := sorted(used - allowed - {"by"}):
         raise _no(rec, f"{said} with {', '.join(more)} is not for a helper.")
     if kind == OWN:
-        own = _own(root, rec)
+        own = own_tickets(root, rec)
         for name in names:
             v = getattr(args, name, None)
             for ref in v if isinstance(v, list) else [v]:

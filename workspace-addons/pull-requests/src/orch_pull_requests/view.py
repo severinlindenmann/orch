@@ -565,6 +565,9 @@ def build(
             and r.get("state") == "OPEN"
             and not _queue_group(r)
         ]
+    # merged by the queue, GitHub not read again yet (once a minute): not open any more
+    newest = {_key(e.get("url")): e.get("state") for e in entries}
+    every = [r for r in every if newest.get(_key(r["url"])) != store.MERGED]
     queue = {_key(u): q for u, q in _queue_state(root, qrows, queue_alive, now).items()}
     queued_for = {_key(q["url"]): q.get("ticket") for q in reversed(qrows)}  # the first entry of each wins
     runs: list = []  # the live helper runs, read once and only when a red pull request with a ticket needs them
