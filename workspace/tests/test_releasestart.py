@@ -5,9 +5,9 @@ run."""
 import subprocess
 
 import pytest
+from test_releasekeeper import DEV, KNOWN, MAIN, TB31, UN3, cfg
 
 from orch import releasekeeper as rk
-from tests.test_releasekeeper import DEV, KNOWN, MAIN, TB31, UN3, cfg
 
 BRANCH = TB31.split(":", 1)[1]
 DIAL = 'Get "https://api.github.com/x": dial tcp 20.250.119.72:443: connect: operation timed out'
