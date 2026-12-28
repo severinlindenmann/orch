@@ -434,3 +434,17 @@ def test_no_gh_or_a_slow_gh_is_one_plain_sentence(monkeypatch):
     monkeypatch.setattr(prread.subprocess, "run", gone)
     with pytest.raises(prread.GhError, match="install gh"):
         prread._gh(["api"])
+
+
+def test_a_refusal_goes_to_the_count_with_its_words_and_command(ws, tmp_path, monkeypatch):
+    """A repeated-refusal report names the refused command (#6821)."""
+    from orch import refusals
+
+    left = tmp_path / "refusal"
+    left.touch()
+    monkeypatch.setenv(refusals.HAND, str(left))
+    monkeypatch.setenv("ORCH_ADDON", "pull-requests")
+    assert cli.main(["queue", "add", "https://github.com/acme/app/issues/3"]) == 2
+    said = json.loads(left.read_text(encoding="utf-8"))
+    assert said["typed"] == "orch pull-requests queue add …" and len(said["text"]) > 10
+    assert "acme" not in str(said)
