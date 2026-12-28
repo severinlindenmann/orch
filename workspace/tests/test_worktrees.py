@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import adapters, addons, config, harness, runs, safegit, tickets, worktrees
+from orch import adapters, addons, config, harness, publish, runs, safegit, tickets, worktrees
 from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="uses shell-free POSIX stubs")
@@ -893,3 +893,77 @@ def test_the_copy_imports_its_own_harness_file_never_one_outside_it(repo, monkey
     assert harness.write_local_file(f, "CLAUDE.local.md", "@AGENTS.md", harness_root=repo)
     assert (f / ".orch-harness" / "AGENTS.orch.md").read_text() == "# orch rules v2\n"
     assert git(f, "status", "--porcelain", "-uall") == ""
+
+
+# ---------------------------------------------------------------- sharing from a copy (ORCH-6426)
+
+
+@pytest.fixture
+def ticket_copy(repo):
+    """The second ticket's own copy, made the way a second helper gets it."""
+    a, b = repo.tids
+    _alive(repo, a)
+    folder, _ = _route(repo, b)
+    assert worktrees.is_orch_copy(folder)
+    return folder
+
+
+def _page(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "index.html").write_text("<p>Hello</p>")
+    return folder
+
+
+def test_a_page_a_file_and_an_app_in_a_tickets_copy_can_be_shared(repo, ticket_copy):
+    assert publish.check(repo, _page(ticket_copy / "site"))["files"] == ["index.html"]
+    for f in (ticket_copy / "site" / "index.html", ticket_copy / "code.py"):
+        assert publish.check(repo, f) == {"ok": True, "kind": "file"}
+    app = _page(ticket_copy / "app")
+    (app / "app.toml").write_text('name = "demo"\nstack = "static"\n')
+    assert publish.pack(app, root=repo, name="demo")
+
+
+@pytest.mark.parametrize("rel", [".git-x", ".orch/tickets", ".ssh", "secrets", "site/.drafts"])
+def test_hidden_and_secret_folders_in_a_copy_stay_refused(repo, ticket_copy, rel):
+    folder = _page(ticket_copy / rel)
+    for path in (folder, folder / "index.html"):
+        with pytest.raises(Refused, match="Nothing was shared"):
+            publish.check(repo, path)
+
+
+def test_the_whole_copy_and_key_files_in_it_stay_refused(repo, ticket_copy):
+    with pytest.raises(Refused, match="whole copy"):
+        publish.bundle(ticket_copy, root=repo)
+    with pytest.raises(Refused, match="whole copy"):
+        publish.pack(ticket_copy, root=repo, name="demo")
+    (ticket_copy / ".env").write_text("x")
+    with pytest.raises(Refused, match="never shares"):
+        publish.check(repo, ticket_copy / ".env")
+
+
+def test_a_link_or_a_step_up_out_of_a_copy_is_no_way_out(repo, ticket_copy):
+    _page(repo / ".orch" / "secrets" / "site")
+    (ticket_copy / "plain").symlink_to(repo / ".orch" / "secrets" / "site", target_is_directory=True)
+    owner = ticket_copy.parent / ".owner"
+    assert owner.is_file()
+    (ticket_copy.parent / "note.txt").write_text("x")
+    for path in (
+        ticket_copy / "plain",
+        ticket_copy / "plain" / "index.html",
+        owner,
+        ticket_copy / ".." / "note.txt",
+    ):
+        with pytest.raises(Refused, match="Nothing was shared"):
+            publish.check(repo, path)
+
+
+def test_a_folder_beside_the_copies_that_orch_did_not_make_stays_refused(repo, ticket_copy):
+    fake = _page(ticket_copy.parent / "t_zzz999")
+    with pytest.raises(Refused, match="hidden folder"):
+        publish.check(repo, fake)
+    # and a real copy means nothing to another workspace
+    other = repo.parent / "other-ws"
+    (other / ".orch").mkdir(parents=True)
+    addons.workspace_id(other, create=True)
+    with pytest.raises(Refused, match="hidden folder"):
+        publish.check(other, _page(ticket_copy / "site"))
