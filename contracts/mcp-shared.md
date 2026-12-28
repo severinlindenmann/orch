@@ -34,9 +34,10 @@ server and ask the person to sign in):
 - A tick or *Take away* raises `version` and sends the usual refresh-hint. The field only says what to show: whether a
   call passes is decided on the relay, on every call.
 - What is no longer in it is gone in the workspace: no row, no address for the next helper run.
-- **Name taken twice:** the shared server wins over an entry of the same name in `mcp` and over the workspace's own. The
-  relay refuses to save a second server of the name (`409 conflict`). The workspace's own sign-in for that name is never
-  sent to the relay, and the Skills page says that the relay's server is used instead of the workspace's own.
+- **Name taken twice:** the shared server wins over an entry of the same name in `mcp`, over the workspace's own and over
+  the server of an add-on. The relay refuses to save a second server of the name (`409 conflict`). The workspace's own
+  sign-in for that name is never sent to the relay, and the Skills page says that the relay's server is used instead of
+  the workspace's own.
 - **A run keeps what a name meant when it started.** A shared server that is gone never turns into the workspace's own of
   that name, or the other way round, in the middle of a run: the helper reads `not_shared`.
 - A relay passes nothing of this on to partner relays, phones or other people.
