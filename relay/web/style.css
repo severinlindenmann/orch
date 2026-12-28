@@ -161,6 +161,8 @@ input::placeholder,textarea::placeholder,.input::placeholder{color:var(--text-fa
 .page-intro{display:grid;gap:4px}
 /* Shared tools (ORCH-3148, draft A of ORCH-3064): one list per kind, who gets each tool, services in their own section */
 .tools-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+/* One connection's own page (ORCH-5193): the way back and a tool's name are links of the master's height (.page-back) */
+.page-back,.tool-open{display:inline-flex;align-items:center;min-height:24px}
 .tools-sec{display:grid;gap:4px;margin-top:16px}.tools-sec h2{font-size:var(--fs-4);line-height:28px}
 .tools-say{color:var(--text-muted);font-size:12px;font-weight:400;margin-left:8px}
 .btn.tool-line{display:flex;width:100%;justify-content:flex-start;align-items:center;gap:12px;min-height:56px;padding:8px 16px;border:0;border-radius:0;background:none;color:var(--text);text-align:left;font-weight:400;white-space:normal}

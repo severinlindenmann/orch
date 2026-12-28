@@ -38,7 +38,52 @@
   state.gateways=[{name:'team-gateway',credential:'gateway-team-gateway',kind:'anthropic',url:'https://ai.example.com',models:{opus:'claude-opus',sonnet:'claude-sonnet',haiku:'claude-haiku'},headers:[],updated_at:0,keys:[{ws:'ws_demo_a',set_at:0},{ws:'ws_demo_c',set_at:0}]},
    {name:'foundry-eu',credential:'gateway-foundry-eu',kind:'foundry',url:'https://acme-eu.services.ai.azure.com/anthropic',models:{sonnet:'sonnet-eu'},headers:[],updated_at:0,keys:[]}];
  };
- if(options.has('tools'))state.seedTools();
+ if(options.has('tools')||options.has('team'))state.seedTools();
+ // ?team=ok|empty|problem|stopped|key: a connection with one team account (ORCH-5193, contracts/mcp-shared.md), on its
+ // own page #config?server=acme-wiki. ?signin=account|unnamed|failed|needed|none picks how its sign-in goes.
+ state.teams=[];state.teamTools={};state.teamCalls=[];state.signin={};
+ state.seedTeam=how=>{
+  const tool=(name,description,ticked,only_reads,props,o)=>({name,title:null,description,inputSchema:{type:'object',properties:Object.fromEntries(props.map(p=>[p,p==='email'?{type:'string',description:'The address of the person'}:{type:'string'}]))},hash:'h_'+name,only_reads,cannot:null,ticked,state:ticked?'same':'not_ticked',...o});
+  const empty=how==='empty',bad=how==='problem';
+  state.teams=[{name:'acme-wiki',label:'acme-wiki',url:'https://wiki.acme.example/mcp',on:how!=='stopped',signed_in:empty?'no':bad?'ended':how==='key'?'key':'account',workspaces:empty?[]:['ws_demo_a','ws_demo_c','ws_demo_d'],own_client:null,updated_at:0,
+   ...(how==='key'?{header:'x-api-key'}:empty||bad?{}:{account:'orch-team@acme.example',signs_in_at:'https://login.acme.example',renews:true,ends_at:null})}];
+  state.teamTools={'acme-wiki':{looked_at:empty?null:1796400000,items:empty?[]:[tool('search_docs','Finds pages by words',true,true,['words','area']),
+   tool('read_page','Opens one page with its comments',true,true,['page'],bad?{description:'Opens one page with its comments and its older versions',hash:'h_read_page_2',state:'changed',ticked_as:{name:'read_page',description:'Opens one page with its comments',inputSchema:{type:'object',properties:{page:{type:'string'}}},hash:'h_read_page'}}:{}),
+   tool('list_spaces','Lists the areas the account can see',true,true,[]),tool('write_page','Makes or changes a page',false,null,['page','text']),tool('delete_page','Deletes a page',false,null,['page']),
+   tool('invite_user','Invites a person to an area',false,null,['email','area'],bad?{state:'new'}:{}),tool('run_script','Runs a script on the wiki',false,null,['script'],{cannot:'Its description has characters nobody can see.'})]}};
+  const call=(at,workspace,tool,result,code)=>({call:'mc_demo',at:'2026-11-28T'+at+':00Z',workspace,server:'acme-wiki',tool,result,code:code||null,ms:120,sent:90,received:900,args:'00',count:1});
+  state.teamCalls=empty?[]:[call('12:41','ws_demo_c','search_docs','ok'),call('12:40','ws_demo_c','read_page','ok'),call('12:22','ws_demo_d','(not allowed)','refused','tool_off'),call('11:58','ws_demo_a','read_page','unknown','maybe_done'),call('11:02','ws_demo_a','search_docs','ok')];
+ };
+ if(options.has('team'))state.seedTeam(options.get('team')||'ok');
+ const teamList=()=>({items:state.teams.map(t=>{const l=state.teamTools[t.name]||{looked_at:null,items:[]};return {...t,tools:{ticked:l.items.filter(i=>i.ticked).length,looked_at:l.looked_at,differ:l.items.filter(i=>['new','changed','gone'].includes(i.state)).length}}}).sort((a,b)=>a.name.localeCompare(b.name))});
+ // The answers of /admin/api/mcp-shared… (contracts/relay-api.md): [status, value], or null for another path
+ const teamAnswer=(method,path,body,q)=>{
+  if(path==='/mcp-shared-log'){const l=state.teamCalls.filter(c=>c.server===q.get('server')),from=Number(q.get('before'))||0,n=Number(q.get('limit'))||100;return [200,{items:l.slice(from,from+n),next:from+n<l.length?from+n:null}]}
+  if(path==='/mcp-shared')return [200,teamList()];
+  const m=path.match(/^\/mcp-shared\/([^/]+)(\/.*)?$/);if(!m)return null;
+  const n=decodeURIComponent(m[1]),rest=m[2]||'',t=state.teams.find(t=>t.name===n),l=state.teamTools[n]??={looked_at:null,items:[]};
+  if(!rest&&method==='PUT'){const had=state.shared.mcp.includes(n);if(!/^https:\/\/[^/?#@\s]+\.[^/?#@\s]+(\/[^?#\s]*)?$/.test(body.url))return [422,{message:'`url` must be the server\'s public https address, such as https://mcp.example.com/mcp.'}];
+   if(!t&&had&&!body.replace)return [409,{message:'Another shared server has this name. Remove it first or take another name.'}];
+   if(had){state.shared.mcp=state.shared.mcp.filter(x=>x!==n);for(const a of Object.values(state.shared.assign))a.mcp=a.mcp.filter(x=>x!==n)}
+   if(t){if(t.url!==body.url){Object.assign(t,{url:body.url,signed_in:'no',workspaces:[]});state.teamTools[n]={looked_at:null,items:[]}}}else state.teams.push({name:n,label:n,url:body.url,on:false,signed_in:'no',workspaces:[],own_client:null,updated_at:0});return [200,teamList()]}
+  if(!t)return [404,{message:'No such server.'}];
+  if(!rest&&method==='DELETE'){state.teams=state.teams.filter(x=>x!==t);delete state.teamTools[n];return [204,{}]}
+  if(rest==='/on'){t.on=body.on;return [200,teamList()]}
+  if(rest==='/key'){if(String(body.key||'').length<16)return [422,{message:'`key` is the key alone, one word of 16 to 4096 letters, digits and symbols.'}];Object.assign(t,{signed_in:'key',header:(body.header||'authorization').toLowerCase()});return [200,teamList()]}
+  if(rest.startsWith('/workspaces/')){const ws=rest.split('/')[2];t.workspaces=t.workspaces.filter(x=>x!==ws);if(method==='PUT')t.workspaces.push(ws);return [200,teamList()]}
+  if(rest==='/tools'&&method==='PUT'){for(const i of l.items){const p=body.tools.find(p=>p.name===i.name);if(p&&p.hash===i.hash)delete i.ticked_as;i.ticked=!!p;if(i.state!=='gone')i.state=p?(i.ticked_as?'changed':'same'):'not_ticked'}l.items=l.items.filter(i=>i.state!=='gone'||i.ticked);return [200,{name:n,...l}]}
+  if(rest==='/tools')return [200,{name:n,newer:true,...l}];
+  if(rest==='/tools/look'){if(!l.items.length){const was=state.teams;state.seedTeam('ok');const seen=state.teamTools['acme-wiki'];state.teams=was;state.teamCalls=[];seen.items.forEach(i=>{i.ticked=false;i.state='not_ticked'});state.teamTools[n]=seen}return [200,{name:n,...state.teamTools[n]}]}
+  const how=options.get('signin')||state.signin.how||'account',issuer='https://login.acme.example';
+  if(rest==='/signin/look')return how==='none'?[409,{message:'This server does not say where to sign in.'}]:[200,{issuer,page:'login.acme.example',return_address:'https://relay.example/mcp/return/team/acme',client:how==='needed'?'needed':'by_itself'}];
+  if(rest==='/signin'&&method==='POST'){state.signin.open='si_'+(state.signin.n=(state.signin.n||0)+1);state.signin.sent=body;state.signin.asked=0;return [201,{id:state.signin.open,url:issuer+'/authorize?demo',issuer,expires_in:600}]}
+  if(rest==='/signin'&&method==='DELETE'){for(const k of ['account','signs_in_at','renews','ends_at','header'])delete t[k];const cancelled=t.signed_in==='account'&&!state.signin.keeps;t.signed_in='no';return [200,{cancelled}]}
+  if(rest.startsWith('/signin/')){if(rest.split('/')[2]!==state.signin.open)return [404,{message:'No such sign-in is waiting. Start again.'}];
+   if(method==='DELETE'){state.signin.open=null;return [204,{}]}
+   if(method==='POST'){state.signin.open=null;Object.assign(t,{signed_in:'account',account:how==='unnamed'?null:'orch-team@acme.example',signs_in_at:issuer,renews:true,ends_at:null});return [200,teamList()]}
+   if(options.has('waiting')||state.signin.hold||state.signin.asked++<1)return [200,{state:'waiting'}];
+   return [200,how==='failed'?{state:'failed',message:'The service did not allow the sign-in.'}:{state:'account',account:how==='unnamed'?null:'orch-team@acme.example'}]}
+  return null};
  // ?many: 48 workspaces for the Workspaces table's filters and pages (ORCH-3439, layout A of ORCH-3440).
  if(options.has('many'))state.workspaces.push(...Array.from({length:46},(_,i)=>{const t=['Sales','Support','Finance','Research'][i%4],n=['Backend','Reports','Pricing','Website','Payroll','Newsletter'][i%6];
   return {...state.workspaces[0],id:'ws_many_'+i,name:t+' · '+n+' '+(1+Math.floor(i/12)),group:i%3?'g_work':'g_private',online:i%5!==2,last_seen:stamp,unread:i%7===3?i:0,orch_version:'33',phone_outdated:i%9===4,dashboard_url:i%4===1?null:'https://ws'+i+'.example.com'}}));
@@ -53,7 +98,9 @@
   const u=new URL(url,location.href),path=u.pathname.replace('/admin/api',''),method=options.method||'GET',body=typeof options.body==='string'?JSON.parse(options.body):{};
   let value=null,status=200;
   if(!u.pathname.startsWith('/admin/api/'))throw Error('This preview only uses demo data.');
-  if(method==='GET'){
+  const team=teamAnswer(method,path,body,u.searchParams);
+  if(team)[status,value]=team;
+  else if(method==='GET'){
    if(path==='/workspaces')value={items:state.workspaces};
    else if(path==='/old-browser-links')value={count:0,url:'https://relay.example/app',ends:null,ended:true};
    else if(path==='/history')value={items:[]};
@@ -134,6 +181,6 @@
   else if(method==='PUT'&&path==='/signing-keys/settings'){state.require_signed=body.require_signed;value={require_signed:state.require_signed}}
   else if(method==='POST'&&path.endsWith('/block')){const w=state.signatures.find(w=>path.includes(w.workspace));if(w?.key){w.key.state='blocked';value={}}}
   if(value===null){status=400;value={message:'This action is not seeded in the preview. Use the local relay demo for this check.'}}
-  const text=JSON.stringify(value);return {ok:status===200,status,text:async()=>text,json:async()=>JSON.parse(text)};
+  const text=JSON.stringify(value);return {ok:status<300,status,text:async()=>text,json:async()=>JSON.parse(text)};
  };
 })();
