@@ -524,10 +524,14 @@ def _save_registry(root: Path, reg: dict) -> None:
     )
 
 
-def count(root: Path) -> int:
-    """How many registered copy folders currently exist (not vanished registry paths)."""
+def count(root: Path, places: bool = False) -> int:
+    """How many registered copy folders currently exist (not vanished registry paths). `places`: only those
+    that take a place under workflow.copies_max. ORCH-6434: the copy of a closed ticket that is only kept
+    (uncommitted changes) takes none, else closing a ticket would free no place."""
     n = 0
-    for v in registry(root).values():
+    for ticket, v in registry(root).items():
+        if places and _ticket_closed(root, ticket) and not _alive_here(root, ticket):
+            continue
         if _is_multi(v["paths"]):  # one copy folder, however many projects it holds
             n += Path(v["paths"][0]["path"]).parent.is_dir()
         else:
@@ -1161,7 +1165,7 @@ def make_project_copy(root: Path, ticket: str, project: str) -> tuple[Path, bool
                 "No other helper works in this workspace, so no copy is made: change the project in its "
                 "own folder."
             )
-        if not ent and count(root) >= config.copies_max(root):
+        if not ent and count(root, places=True) >= config.copies_max(root):
             raise Refused(
                 f"{config.copies_max(root)} separate copies exist already (the most at once): change the "
                 "project in its own folder, or close a ticket with a copy first."
@@ -3361,7 +3365,7 @@ def _route(root: Path, ticket: str) -> tuple[Path, list[str], list]:
         return root, [], []
     if not reg and mode == "together" and not sharedfolder.alive_in(root, root, ticket):
         return root, [], []
-    if not reg and count(root) >= config.copies_max(root):
+    if not reg and count(root, places=True) >= config.copies_max(root):
         n = config.copies_max(root)
         return (
             root,

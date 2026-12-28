@@ -540,6 +540,46 @@ def _size(ws, rel):
         return 0
 
 
+def _tree_size(ws, rel, skip=()):
+    """Bytes of the files under record/<rel>/, for showing a size: one listing per folder and one lstat per
+    file, no file is opened (ORCH-6427: opening hundreds of thousands took minutes). The same things as in
+    `_size` count as changed outside orch. `skip`: entries of this folder that are not looked at."""
+    if len(rel) >= _MAX_DEPTH:
+        raise RecordTampered("not_dir")
+    total, folders = 0, []
+    try:
+        with _walk(ws, rel) as directory:
+            with _io(), os.scandir(directory.fd if _FD else directory.path) as entries:
+                for entry in entries:
+                    if entry.name in skip:
+                        continue
+                    _parts((entry.name,))
+                    try:
+                        # Windows: a listing entry has no link count, only a new lstat does
+                        info = entry.stat(follow_symlinks=False) if _FD else os.lstat(entry.path)
+                        if _reparse(info):
+                            raise RecordTampered("reparse")
+                        if stat.S_ISLNK(info.st_mode):
+                            raise RecordTampered("link")
+                        folder = stat.S_ISDIR(info.st_mode)
+                        _check_info(info, want_dir=folder)
+                    except FileNotFoundError:
+                        continue  # gone while we looked
+                    except RecordUnavailable as error:
+                        if error.reason != "missing":
+                            raise
+                        continue
+                    if folder:
+                        folders.append(entry.name)
+                    else:
+                        total += info.st_size
+    except RecordUnavailable as error:
+        if error.reason != "missing":
+            raise
+        return 0
+    return total + sum(_tree_size(ws, (*rel, name)) for name in folders)
+
+
 def _rmtree(ws, rel):
     # Preflight the entire tree before deleting anything; directory links refuse. Never used on pending/
     # (spool entries are flat files: see RecordWriter._reject).
@@ -2417,19 +2457,14 @@ def record_sizes(workspace):
     """ReadResult of {"record": bytes, "detail": bytes} through the hardened walk (no record yet: zeros). A
     name orch never writes inside the record counts as changed outside orch."""
     try:
-        try:
-            names = _entries(workspace, ())
-        except RecordUnavailable as error:
-            if error.reason != "missing":
-                raise
-            names = []
         # pending/ and quarantine/ hold what an agent can plant: only their direct entries are counted, flat
         # (one lstat each, nothing below them is walked)
         flat = ("pending", "quarantine")
-        total = sum(_size(workspace, (name,)) for name in names if name not in flat)
+        detail = _tree_size(workspace, ("detail",))  # by far the most files: looked at once
+        total = detail + _tree_size(workspace, (), skip=(*flat, "detail"))
         for name in flat:
             total += _flat_size(workspace, name)
-        return ReadResult("ok", dict(record=total, detail=_size(workspace, ("detail",))))
+        return ReadResult("ok", dict(record=total, detail=detail))
     except RecordInvalid:
         return _report(workspace, RecordTampered("swapped"), "folder", None, "reader")
     except (RecordTampered, RecordUnavailable) as error:
