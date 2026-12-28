@@ -5,7 +5,7 @@
 use crate::api::parse_body;
 use crate::auth;
 use crate::error::*;
-use crate::mcpclient::{server_ok, workspace_ok};
+use crate::mcpclient::{server_ok, workspace_ok, TEAM};
 use crate::state::AppState;
 use crate::util::*;
 use axum::body::Bytes;
@@ -50,7 +50,7 @@ impl Live {
         m
     }
 
-    fn register(&self, ws: &str, server: &str, hash: &str, wait: Duration) -> Res<()> {
+    pub(crate) fn register(&self, ws: &str, server: &str, hash: &str, wait: Duration) -> Res<()> {
         let mut m = self.open();
         let key = (ws.to_string(), hash.to_string());
         if m.contains_key(&key) {
@@ -83,7 +83,7 @@ impl Live {
     }
 
     /// `None`: nothing waits under this hash. `Some(None)`: no answer yet.
-    fn fetch(&self, ws: &str, hash: &str) -> Option<Option<String>> {
+    pub(crate) fn fetch(&self, ws: &str, hash: &str) -> Option<Option<String>> {
         let mut m = self.open();
         let w = m.get_mut(&(ws.to_string(), hash.to_string()))?;
         if w.answer.is_some() {
@@ -92,7 +92,12 @@ impl Live {
         Some(w.answer.clone())
     }
 
-    fn drop_one(&self, ws: &str, hash: &str) -> bool {
+    /// Ends when an answer came, whoever waits for it.
+    pub(crate) fn arrived(&self) -> tokio::sync::futures::Notified<'_> {
+        self.1.notified()
+    }
+
+    pub(crate) fn drop_one(&self, ws: &str, hash: &str) -> bool {
         self.open()
             .remove(&(ws.to_string(), hash.to_string()))
             .is_some()
@@ -207,6 +212,7 @@ pub async fn remove(
 }
 
 /// `GET /mcp/return/<workspace>/<server>?code=…&state=…` (public): where the provider sends the person's browser.
+/// `team` in the workspace's place: the admin's own sign-in to a shared server (mcpshared.rs).
 /// Never a redirect, and nothing of the address is shown.
 pub async fn landing(
     State(app): State<AppState>,
@@ -215,7 +221,8 @@ pub async fn landing(
     uri: Uri,
 ) -> Response {
     let at = at.ok().map(|Path(p)| p);
-    let Some((ws, server)) = at.filter(|(w, s)| workspace_ok(w) && server_ok(s)) else {
+    let Some((ws, server)) = at.filter(|(w, s)| (workspace_ok(w) || w == TEAM) && server_ok(s))
+    else {
         return crate::api::not_found_page(uri).await;
     };
     if method != Method::GET {

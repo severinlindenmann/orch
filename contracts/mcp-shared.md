@@ -1,6 +1,7 @@
 # Shared MCP servers: calls through the relay (ORCH-5189)
 
-**Not built yet.** This is the contract for ORCH-5190 to 5194, the plan the owner picked on ORCH-4623: the relay admin
+**Calls are not built yet**; the relay's own part, the admin's sign-in and its renewal, is (ORCH-5190, admin routes in
+`relay-api.md`). This is the contract for ORCH-5190 to 5194, the plan the owner picked on ORCH-4623: the relay admin
 signs in to an MCP server once with a team account, ticks tools and workspaces, and helpers in those workspaces use the
 server through the relay. No workspace ever holds that sign-in.
 

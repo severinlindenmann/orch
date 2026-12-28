@@ -147,6 +147,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "setup-check", help="can your other devices open the dashboard? (for orch doctor workspace)"
     )
+    he = sub.add_parser("health", help="what held the page up lately: the Health card on Home")
+    he.add_argument("--json", action="store_true")
     sn = sub.add_parser("snapshot", help="write a static read-only HTML snapshot")
     sn.add_argument("--out", default="dashboard-snapshot.html")
     sn.add_argument(
@@ -170,6 +172,12 @@ def main(argv: list[str] | None = None) -> int:
         return _open(args, root)
     if args.cmd == "setup-check":
         print(json.dumps(_setup_row(root)))
+        return 0
+    if args.cmd == "health":
+        from .parts import health_doc, read_note
+
+        rows = [f"Slow: {r['words']}, {r['seconds']:.0f} s" for r in read_note(root)]
+        print(json.dumps(health_doc(root)) if args.json else "\n".join(rows) or "The page is not slow.")
         return 0
     if args.cmd == "remote":
         return _remote(args, root)

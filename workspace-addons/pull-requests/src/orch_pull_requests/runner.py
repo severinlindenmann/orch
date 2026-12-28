@@ -2004,6 +2004,8 @@ class Runner:
         self.log(f"Local check on {sha[:12]} ...")
         res = localcheck.run(git, sha, on or sha, settings.check_command(self.root), labels=labels, **how)
         self.log(f"Local check on {sha[:12]}: {res.line}")
+        if res.times:
+            self.log(f"Local check on {sha[:12]}: {res.times}")
         localcheck.keep_pattern(self.root, res.pattern)
         # A GitHub-only handoff says all in its line; saving it pushed the outputs of red runs out of the newest
         # OUTPUT_KEEP within hours (groups 5168 and 5189 of 15 Dec were gone by the next morning, ORCH-1124).
