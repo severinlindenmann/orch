@@ -16,6 +16,7 @@ def _locked(monkeypatch):
     worker (a test with `core` leaves orch half unloaded and the temp orch home is then refused: ci run 52386665364)."""
     monkeypatch.setattr(use, "on", lambda root: False)
 
+
 OLD_LOG = b"Executable doesn't exist at /old/chromium\nRun: playwright install\n"
 
 
