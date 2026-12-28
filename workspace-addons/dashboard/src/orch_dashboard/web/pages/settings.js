@@ -1300,8 +1300,8 @@ function settingsPage() {
   const home = settingsTab === 'home', inDetail = settingsTab === 'addons' && !!detailAddon;
   const pageName = home ? 'Add-ons' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : (typeof SH_TAB_NAMES === 'object' && SH_TAB_NAMES[settingsTab]) || SETTINGS_PAGE_NAMES[settingsTab] || '';
   // the tabs under their four headings (ORCH-5016): the add-on list and an add-on's own page belong to All add-ons
-  const tabShown = id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'));
-  const groups = (typeof SH_GROUPS === 'object' ? SH_GROUPS : [['', ['home', 'inbox', 'agent', 'rules', 'limits', 'general', 'people', 'signin', 'notify', 'copies', 'problems', 'about']]])
+  const tabShown = id => !((id === 'signin' || id === 'computers') && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'));
+  const groups = (typeof SH_GROUPS === 'object' ? SH_GROUPS : [['', ['home', 'inbox', 'agent', 'rules', 'limits', 'computers', 'general', 'people', 'signin', 'notify', 'copies', 'problems', 'about']]])
     .map(([name, ids]) => [name, ids.filter(tabShown).flatMap(id => id === 'home' && phoneAddon ? [id, 'phone'] : [id])]).filter(g => g[1].length);
   const current = settingsTab === 'addons' ? 'home' : settingsTab;
   const tabNames = typeof SH_TAB_NAMES === 'object' ? SH_TAB_NAMES : {home:'Add-ons'};
@@ -1338,6 +1338,7 @@ function settingsPage() {
     panel('rules', settingsTab === 'rules' && typeof settingsRulesPage === 'function' ? settingsRulesPage(settings) : []),
     // ORCH-4150: Limits (pages/settings-limits.js); ORCH-5017: every cap sits on Limits
     panel('limits', settingsTab === 'limits' && typeof settingsLimitsPage === 'function' ? settingsLimitsPage(settings) : []),
+    snapshot ? null : panel('computers', settingsTab === 'computers' && typeof settingsSparePage === 'function' ? settingsSparePage() : []),
     panel('notify', settingsTab === 'notify' && typeof settingsNotifyPage === 'function' ? settingsNotifyPage(settings) : []),
     panel('copies', copiesCard(settings)),
     panel('problems', [diagCard(settings, false), typeof reportTicketsCard === 'function' ? reportTicketsCard(settings) : null]),
@@ -1354,7 +1355,7 @@ function settingsPage() {
   ));
 }
 // The page names of Settings (layout M): the home's rows lead to these.
-const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', limits:'Limits', safety:'Safety rules', notify:'Notifications', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
+const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', limits:'Limits', computers:'Spare computers', safety:'Safety rules', notify:'Notifications', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
 // ---- About & updates (Settings): the installed release, the newest one, what changed, one Update button, the steps.
 // Data: GET /api/update-info (orch asks its install source; nothing is sent). The click runs a detached `orch update`.
 // The phase comes from update.js ("orch-update-state" events).
