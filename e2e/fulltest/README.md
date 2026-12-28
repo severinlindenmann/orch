@@ -50,6 +50,6 @@ sees boxes; open the picture before you believe it. Join refuses a file with an 
 
 ## Load
 
-A walk waits by itself when 4 run on this computer (`FULLTEST_WALKS`); at most 4 environments run at once. Each
+A walk waits by itself when 3 run on this computer (`FULLTEST_WALKS`; measured: a fourth makes all of them slower); at most 4 environments run at once. Each
 environment ends by itself after 3 hours (`--hours`). WebKit is Safari's engine, not the iPhone app. Areas A16 to A19 (phone,
 clean computers, Windows) cannot run here; `start` says where they do. Never put a password or key into a result file.

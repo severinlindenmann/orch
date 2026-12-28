@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const headless = require('../headless.cjs');
-const { look } = require('./look.cjs');
+const { look, bring } = require('./look.cjs');
 const { args, pagesOf, ownerOf, playwright } = require('./walk.cjs');
 
 const ALL = JSON.parse(fs.readFileSync(path.join(__dirname, 'parts.json'), 'utf8'));
@@ -20,11 +20,13 @@ for (const engine of ['chromium', 'webkit']) {
     const browser = await headless.launch(pw[engine]);
     try {
       const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      await page.addInitScript(`window.ftBring = ${bring}`);
       const seen = async file => { await page.goto('file://' + path.join(__dirname, 'fixtures', file)); return page.evaluate(look, {}); };
       const bad = (await seen('bad.html')).problems;
       for (const [kind, words] of Object.entries(PLANTED)) assert.ok(bad.some(p => p.kind === kind && words.test(p.text)), `${kind} not found in ${JSON.stringify(bad)}`);
       assert.ok(bad.some(p => p.kind === 'cut off' && /planted low box/.test(p.text)), 'words cut in height not found');
       assert.ok(bad.some(p => p.kind === 'unreachable' && /Planted outside/.test(p.text)), 'a button outside the window not found');
+      assert.ok(bad.some(p => p.kind === 'unreachable' && /Planted in a closed box/.test(p.text)), 'a button in a box that nobody can scroll not found');
       assert.deepEqual((await seen('good.html')).problems, []);
     } finally { await browser.close(); }
   });

@@ -15,7 +15,7 @@
 // sample ids of the environment. Writes <out>/walk-<…>.json and <out>/pictures/;
 // walks into one folder (Chromium and WebKit side by side) are read together by kit.sh draft. Exit 0 also with problems: a walk reports.
 //
-// One walk is one browser at a time. At most FULLTEST_WALKS (4) walks run at once on this computer; the next one waits.
+// One walk is one browser at a time. At most FULLTEST_WALKS (3) walks run at once on this computer; the next one waits.
 'use strict';
 const fs = require('node:fs');
 const os = require('node:os');
@@ -23,14 +23,14 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const headless = require('../headless.cjs');
 const { signIn } = require('../signin.cjs');
-const { look } = require('./look.cjs');
+const { look, bring } = require('./look.cjs');
 const REPO = path.join(__dirname, '..', '..');
 const ux = require(path.join(REPO, 'workspace/src/orch_ui/tests/ux_checks.cjs'));
 
 const STATIC = path.join(REPO, 'workspace/src/orch_ui/static');
 const HEIGHT = { 390: 844, 320: 700, 1920: 1080 };
 const TALLEST = 6000;   // px of a page in one picture
-const SHOTS_PER_PAGE = 8;   // close pictures of problems, per page and width
+const SHOTS_PER_PAGE = 60;   // close pictures of problems, per page and width
 const WAIT_MINUTES = 45;
 
 function args(argv) {
@@ -39,7 +39,7 @@ function args(argv) {
     const a = argv[i], next = () => { if (argv[i + 1] === undefined) throw new Error(`${a} needs a value`); return argv[++i]; };
     if (a === '--design') o.design = true;
     else if (a === '--keys') o.keys = true;
-    else if (a === '--env') o.env = JSON.parse(fs.readFileSync(next(), 'utf8'));
+    else if (a === '--env') { const f = next(); o.env = { ...JSON.parse(fs.readFileSync(f, 'utf8')), folder: path.dirname(path.resolve(f)) }; }
     else if (a === '--area') o.area = next();
     else if (a === '--commit') o.commit = next();
     else if (a === '--part') o.parts = next().split(',');
@@ -71,21 +71,25 @@ function pagesOf(o, all) {
 const ownerOf = (parts, matches) => (parts.find(p => p.select && matches.includes(p.id)) || parts.find(p => !p.select) || parts[0]).id;
 
 /** One of the walks this computer can take at once; waits in line for it. */
-async function slot(most = Number(process.env.FULLTEST_WALKS || 4)) {
-  const dir = path.join(os.userInfo().homedir, '.orch-test', 'fulltest-walks');
+async function slot(most = Number(process.env.FULLTEST_WALKS || 3)) {
+  return (await inLine(path.join(os.userInfo().homedir, '.orch-test', 'fulltest-walks'), 'walk', most, 3000, `${most} walks run already`)).number;
+}
+
+/** One of `most` places in a line of processes on this computer: a file with the process number, free again when that process ends. */
+async function inLine(dir, name, most, pause, waiting) {
   fs.mkdirSync(dir, { recursive: true });
   const end = Date.now() + WAIT_MINUTES * 60000;
   for (let said = false; ; said = true) {
     for (let i = 1; i <= most; i++) {
-      const f = path.join(dir, `walk-${i}`);
-      try { process.kill(Number(fs.readFileSync(f, 'utf8')), 0); } catch (e) { if (e.code !== 'EPERM') fs.rmSync(f, { force: true }); }
+      const f = path.join(dir, `${name}-${i}`), leave = () => fs.rmSync(f, { force: true });
+      try { process.kill(Number(fs.readFileSync(f, 'utf8')), 0); } catch (e) { if (e.code !== 'EPERM') leave(); }
       try { fs.writeFileSync(f, String(process.pid), { flag: 'wx' }); } catch { continue; }
-      process.on('exit', () => fs.rmSync(f, { force: true }));
-      return i;
+      process.on('exit', leave);
+      return { number: i, leave: () => { process.off('exit', leave); leave(); } };
     }
-    if (Date.now() > end) throw new Error(`${most} walks still run after ${WAIT_MINUTES} minutes; try again later`);
-    if (!said) console.log(`${most} walks run already: waiting in line`);
-    await new Promise(r => setTimeout(r, 3000));
+    if (Date.now() > end) throw new Error(`${waiting} after ${WAIT_MINUTES} minutes; try again later`);
+    if (!said) console.log(`${waiting}: waiting in line`);
+    await new Promise(r => setTimeout(r, pause));
   }
 }
 
@@ -125,7 +129,9 @@ function doors(browser, env, design) {
         await page.evaluate(k => localStorage.setItem('orch_page_secret', k), s.page);
       } else {
         const own = { ...env, first: where };
-        await signIn(page, person(own, 'open', new URL(ws.url).port).url, 30000);
+        // a new sign-in link replaces the one before it, so walks of one environment sign in one after another
+        const turn = await inLine(env.folder, `sign-in-${where}`, 1, 200, 'another walk is signing in');
+        try { await signIn(page, person(own, 'open', new URL(ws.url).port).url, 30000); } finally { turn.leave(); }
       }
       states.set(where, await first.storageState());
       await first.close();
@@ -146,7 +152,7 @@ async function picture(page, file, options = {}) {
 /** The picture of one part on a page that shows many: its first example, with the block around it. */
 async function partPicture(page, part, file) {
   const mark = await page.evaluate(sel => {
-    const el = [...document.querySelectorAll(sel)].find(e => { const r = e.getBoundingClientRect(); return r.width > 20 && r.height > 8 && r.top + scrollY >= 0 && e.checkVisibility(); });
+    const el = [...document.querySelectorAll(sel)].find(e => { const r = e.getBoundingClientRect(); return r.width > 20 && r.height > 8 && r.top + scrollY >= 0 && !e.matches('.skip-link') && e.checkVisibility(); });
     if (!el) return false;
     let box = el;
     while (box.parentElement && !box.parentElement.matches('section.spec-section, main, body') && box.parentElement.getBoundingClientRect().height < 700) box = box.parentElement;
@@ -157,15 +163,24 @@ async function partPicture(page, part, file) {
   return mark && closePicture(page, '[data-ft-part]', file, 8, 900);
 }
 
-async function closePicture(page, selector, file, margin, tallest = 600) {
-  const box = await page.evaluate(({ selector, margin, tallest }) => {
+/** A picture of the place around one element; `frame` draws a red frame around it for the picture. */
+async function closePicture(page, selector, file, margin, tallest = 600, frame = false) {
+  const box = await page.evaluate(({ selector, margin, tallest, frame }) => {
     const el = document.querySelector(selector);
     if (!el) return null;
-    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    window.ftBring(el);
     const r = el.getBoundingClientRect(), x = Math.max(0, r.left - margin), y = Math.max(0, r.top - margin);
+    if (frame) {
+      const f = document.createElement('div');
+      f.id = 'ft-frame';
+      Object.assign(f.style, { position: 'fixed', left: `${r.left - 3}px`, top: `${r.top - 3}px`, width: `${r.width + 6}px`, height: `${r.height + 6}px`, boxSizing: 'border-box', border: '2px solid red', pointerEvents: 'none', zIndex: 2147483647 });
+      (el.closest('dialog[open]') || document.body).append(f);
+    }
     return { x, y, width: Math.min(innerWidth, r.right + margin) - x, height: Math.min(innerHeight, r.bottom + margin, y + tallest) - y };
-  }, { selector, margin, tallest });
-  return !!box && box.width > 1 && box.height > 1 && picture(page, file, { clip: box });
+  }, { selector, margin, tallest, frame });
+  const ok = !!box && box.width > 1 && box.height > 1 && await picture(page, file, { clip: box });
+  if (frame) await page.evaluate(() => document.getElementById('ft-frame')?.remove());
+  return ok;
 }
 
 async function main() {
@@ -178,7 +193,7 @@ async function main() {
   const mine = await slot();
   const design = groups.some(g => g.open.startsWith('design:')) ? await ux.serve(STATIC) : null;
   const began = Date.now(), parts = {}, pages = [];
-  for (const g of groups) for (const p of g.parts) parts[p.id] = { address: g.open, pictures: [], problems: [], notes: [], ...(g.parts.length > 1 && !p.select && p !== g.parts[0] ? { same_page_as: g.parts[0].id } : {}) };
+  for (const g of groups) for (const p of g.parts) parts[p.id] = { address: g.open, pictures: [], problems: [], notes: [], ...(!p.select && p.id !== ownerOf(g.parts, []) ? { same_page_as: ownerOf(g.parts, []) } : {}) };
   try {
     for (const engine of o.engines) {
       const browser = await headless.launch(pw[engine]);
@@ -209,6 +224,7 @@ async function onePage({ o, door, g, width, engine, parts }) {
   try {
     let base;
     ({ ctx, base } = await door.context(place, { viewport: { width, height: HEIGHT[width] || 800 }, ...(width <= 480 ? { hasTouch: true } : {}) }));
+    await ctx.addInitScript(`window.ftBring = ${bring}`);
     const page = await ctx.newPage(), heard = [];
     let looking = false;
     // taking a picture puts a style of its own into the page, which WebKit reports as refused by the page's rules
@@ -240,7 +256,7 @@ async function onePage({ o, door, g, width, engine, parts }) {
     const shot = new Map();
     for (const p of seen.problems) {
       const id = ownerOf(g.parts, owners[p.mark]);
-      if (!shot.has(p.mark) && shot.size < SHOTS_PER_PAGE) { const f = file(id, `-${p.mark}`); if (await closePicture(page, `[data-ft="${p.mark}"]`, path.join(o.out, f), 60)) shot.set(p.mark, f); }
+      if (!shot.has(p.mark) && shot.size < SHOTS_PER_PAGE) { const f = file(id, `-${p.mark}`); if (await closePicture(page, `[data-ft="${p.mark}"]`, path.join(o.out, f), 220, 460, true)) shot.set(p.mark, f); }
       to(id, { kind: p.kind, text: p.text, at: p.at, ...(shot.has(p.mark) ? { picture: shot.get(p.mark) } : {}) });
     }
     // the page scrolls sideways is look()'s own finding too; the rules name an element only in words

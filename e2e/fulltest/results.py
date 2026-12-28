@@ -67,6 +67,7 @@ def draft(walk: dict, by: str, parts: dict) -> dict:
     for p in mine:
         seen = walk["parts"].get(p["id"], {})
         note = f"same page as {seen['same_page_as']}" if seen.get("same_page_as") else "" if seen else "no address: check it by hand"
+        note = "; ".join([note] * bool(note) + [n for n in seen.get("notes", []) if n.startswith("no picture")])
         out["parts"][p["id"]] = {"checked": [], "pictures": [x["file"] for x in seen.get("pictures", [])], "note": note}
         groups: dict = {}
         for x in seen.get("problems", []):

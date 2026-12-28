@@ -1,4 +1,4 @@
-// What a person would see as broken, found inside the page (walk.cjs runs look() there, so it uses nothing from here).
+// What a person would see as broken, found inside the page (walk.cjs runs look() there, so it uses nothing from here but bring()).
 //
 //   sideways     the page scrolls sideways
 //   cut off      words that end at the edge of their box or of the window, with no way to reach the rest
@@ -9,6 +9,16 @@
 // Words shortened with "…" on purpose are notes, not problems, and only when the whole text is nowhere to be had.
 // Each problem's element is marked data-ft="<number>", so the walk can take a picture of it and name its part.
 'use strict';
+
+/** Scrolls to an element as a person can: a box that hides what is too much stays as it is (scrollIntoView moves that too).
+ *  It has to be in the page as window.ftBring before look() runs. */
+function bring(el) {
+  const still = [];
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) { const s = getComputedStyle(p);
+    if (/hidden|clip/.test(s.overflowX + s.overflowY)) still.push([p, /hidden|clip/.test(s.overflowX) ? p.scrollLeft : null, /hidden|clip/.test(s.overflowY) ? p.scrollTop : null]); }
+  el.scrollIntoView({ block: el.getBoundingClientRect().height > innerHeight ? 'start' : 'center', inline: 'center', behavior: 'instant' });
+  for (const [p, left, top] of still) { if (left !== null) p.scrollLeft = left; if (top !== null) p.scrollTop = top; }
+}
 
 function look({ most = 25, ignore = '' } = {}) {
   const problems = [], notes = [];
@@ -74,7 +84,7 @@ function look({ most = 25, ignore = '' } = {}) {
 
   const cutSeen = new Set();
   for (const { n, el, r } of lines) {
-    if (cutSeen.has(n)) continue;
+    if (cutSeen.has(n) || !/[\p{L}\p{N}]/u.test(n.textContent)) continue;   // an arrow or a dot fills only part of its box
     let x = true, y = true;   // still to be judged in this direction
     for (let p = el; p && p !== document.body && (x || y); p = p.parentElement) {
       const s = css(p);
@@ -143,6 +153,10 @@ function look({ most = 25, ignore = '' } = {}) {
     }
     return { hit: false, over, out };
   };
+  const frame = el => { const r = el.getBoundingClientRect(), x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;   // the box that hides the middle of it
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) { const s = css(p), b = p.getBoundingClientRect();
+      if ((/hidden|clip/.test(s.overflowX) && (x < b.left || x > b.right)) || (/hidden|clip/.test(s.overflowY) && (y < b.top || y > b.bottom))) return p; }
+    return null; };
   let pressed = 0;
   for (const el of document.querySelectorAll(controls)) {
     if (!shown(el) || !inPlay(el) || el.disabled || el.getAttribute('aria-disabled') === 'true' || el.closest('[aria-hidden=true],.skip-link') || css(el).pointerEvents === 'none') continue;
@@ -151,15 +165,17 @@ function look({ most = 25, ignore = '' } = {}) {
     pressed++;
     const label = el.closest('label') || (el.labels && el.labels[0]);
     if (press(el, label).hit) continue;
-    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    window.ftBring(el);
     const got = press(el, label);
     if (got.hit) continue;
-    const what = `${name(el)} "${words(el.getAttribute('aria-label') || el.innerText || el.placeholder)}"`;
-    add('unreachable', el, got.out ? `${what} stays outside the window.` : `${what} cannot be pressed: ${got.over ? `${name(got.over)} lies over it` : 'nothing answers there'}.`);
+    const what = `${name(el)} "${words(el.getAttribute('aria-label') || el.innerText || el.placeholder || el.title || (label && label.textContent) || el.name || el.id || el.type)}"`;
+    const cut = frame(el);
+    add('unreachable', el, cut ? `${what} is hidden by the edge of its box (${name(cut)}).` : got.out ? `${what} stays outside the window.`
+      : `${what} cannot be pressed: ${got.over ? `${name(got.over)} lies over it` : 'nothing answers there'}.`);
   }
   window.scrollTo(...home);
   for (const [kind, n] of Object.entries(count)) if (n > most) notes.push(`${n - most} more of the kind "${kind}" are not listed`);
   return { problems, notes, controls: pressed, lines: lines.length };
 }
 
-module.exports = { look };
+module.exports = { look, bring };
