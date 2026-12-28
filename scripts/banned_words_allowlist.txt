@@ -187,3 +187,4 @@ relay/schema.txt  # the relay database's existing table and column names (sign_k
 # noVNC as it is, a library: `signature` is a field of the VNC protocol, no word of orch (ORCH-4536)
 workspace/src/orch_ui/static/novnc.js
 relay/tests/web-app-words.test.cjs  # reads the wire field of the msgsig envelope a sent text carries (ORCH-5839)
+e2e/fulltest/parts.json              # the list of every existing part, by the names they have today (ORCH-6513)
