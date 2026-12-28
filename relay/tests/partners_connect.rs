@@ -1015,10 +1015,12 @@ async fn the_admins_name_for_the_relay_reaches_partners() {
         (Some("Acme AG"), Some("connected"))
     );
 
-    // a relay that connects later has the name from the start
-    let c = relay().await;
-    connect(&a, &c).await;
-    assert_eq!(c.only().await["name"], "Acme AG");
+    // a partner that connects later has the name from the start
+    let (c, d) = (relay().await, relay().await);
+    c.call("PUT", "/relay-card", Some(json!({"name": "Acme AG"})))
+        .await;
+    connect(&c, &d).await;
+    assert_eq!(d.only().await["name"], "Acme AG");
 
     // names the card's readers would refuse are refused here, and nothing changes
     for bad in [
