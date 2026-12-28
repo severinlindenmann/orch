@@ -2965,7 +2965,7 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
 
         with contextlib.suppress(Exception):
             livespend.finish(root, run)
-    runs.release(root, tid, run)
+    runs.release(root, tid, run, stopped=True)
     runs.settle(root, tid, f"agent:{rec.get('agent')}", ignore_input=True)  # what waits stays queued
     (runs.run_dir(root) / f"hooks-{run}.json").unlink(missing_ok=True)
 

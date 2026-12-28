@@ -63,7 +63,7 @@ TOP_KEYS = frozenset(
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
     "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch "
-    "home_card ticket_panel commands outside_workspace rule_area starts_waiting "
+    "home_card ticket_panel commands outside_workspace rule_area starts_waiting reads_record "
     "read_commands watch manager_task replaces mcp_server offer".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
@@ -1966,6 +1966,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         "checks_own_stop",
         "before_start",
         "starts_waiting",
+        "reads_record",
         "ticket_text",
     ):
         if not isinstance(m.setdefault(key, False), bool):
@@ -2812,10 +2813,7 @@ def not_on_message(root: Path, name: str) -> str:
 
         state, old = orch_home.binding_check(root)
         if state == "moved":
-            return (
-                f"This folder was moved here from {old}, so its add-ons are off. Turn them on again: run "
-                f"{orch_home.MOVE_HERE} yourself in a terminal in this folder."
-            )
+            return orch_home.moved_words(old)
         if state == "copy":
             return (
                 f"This folder is a copy of {old}, so {name} is off here. Work in {old}, or turn it on here "

@@ -1152,7 +1152,8 @@ def test_a_helpers_steps_are_recorded_with_no_addon_at_all(proj, monkeypatch):
         assert adapters.collector("claude", proj) is adapters.live_collector("claude", proj) is not None
         assert adapters.collector("plain", proj) is None  # a tool whose output orch cannot read
         plain = turn("plain", adapters.render("plain", "fresh", "oneshot", {"prompt": "work"}, proj))
-        assert [e["id"] for e in plain] == ["generic-step"]
+        assert [e["id"] for e in plain if e["kind"] != "run.state"] == ["generic-step"]
+        assert plain[-1]["data"] == {"state": "done"}  # orch itself writes the end (#6658)
         rows = turn("claude", argv)
         assert [e["id"] for e in rows if e["kind"] == "step"] == ["generic-step", TOOL_ID, TOOL_ID]
 

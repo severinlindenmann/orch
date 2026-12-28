@@ -164,6 +164,7 @@
    "script list",
    "fix-failed status"
   ],
+  "reads_record": false,
   "recommended": true,
   "requires": [],
   "run": "orch_automation",
@@ -513,6 +514,7 @@
    "rules past",
    "view"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "rule_area": {
@@ -647,6 +649,7 @@
    "setup-check",
    "remote status"
   ],
+  "reads_record": false,
   "recommended": true,
   "requires": [],
   "run": "orch_dashboard",
@@ -800,6 +803,7 @@
    "schema",
    "view"
   ],
+  "reads_record": true,
   "recommended": false,
   "requires": [],
   "run": "orch_factory",
@@ -969,6 +973,7 @@
   "read_commands": [
    "status"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_files",
@@ -1129,6 +1134,7 @@
   "read_commands": [
    "server status"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_fleet",
@@ -1249,6 +1255,7 @@
    "needs",
    "setup"
   ],
+  "reads_record": false,
   "recommended": true,
   "requires": [],
   "run": "orch_focus",
@@ -1396,6 +1403,7 @@
    "list",
    "view"
   ],
+  "reads_record": false,
   "recommended": true,
   "requires": [],
   "run": "orch_lessons",
@@ -1575,6 +1583,7 @@
    "rule show",
    "view"
   ],
+  "reads_record": false,
   "recommended": true,
   "requires": [],
   "rule_area": {
@@ -1740,6 +1749,7 @@
    "status",
    "parts"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_personal",
@@ -2028,6 +2038,7 @@
    "queue snapshot",
    "queue local-checks"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_pull_requests",
@@ -2305,6 +2316,7 @@
    "needs",
    "view"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_services",
@@ -2562,6 +2574,7 @@
    "rules now",
    "rules past"
   ],
+  "reads_record": false,
   "recommended": false,
   "replaces": {
    "insights": {
@@ -2721,6 +2734,7 @@
    "view",
    "copy status"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_sync",
@@ -3004,6 +3018,7 @@
    "rules now",
    "rules past"
   ],
+  "reads_record": false,
   "recommended": false,
   "replaces": {
    "insights": {
