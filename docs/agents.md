@@ -68,6 +68,12 @@ which ways out are open on this computer.
 While it is on, a helper's orch commands work for its own ticket only: it reads other tickets, but changes no other
 ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
 answer its own question. It may make the sandbox of its own ticket stricter.
+While it is on, a helper also starts clean: only listed environment settings, a private folder of its own as home and
+settings folder (your instructions, skills and plain settings copied in, never back; plugins stay out), and your
+subscription's sign-in without the part that renews it (orch passes a renewed one on). It never gets your GitHub
+sign-in. For git and `gh` make a fine-grained token on GitHub for this workspace's repositories only and store it:
+`orch secret add github-sandbox --type token`. Store it again after a new project came into the workspace. orch refuses a token
+that opens private repositories of other work; which public ones it may write, GitHub does not say.
 Any number of helpers may work at once. To allow fewer, run `orch config set workspace.live_max 3`
 (2 to 20; `none` is no limit again; while a number is set, Settings > Limits shows it too): the next start waits in line
 until one is finished.
