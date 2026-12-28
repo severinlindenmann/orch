@@ -3626,7 +3626,9 @@ function inlineField(t, field) {
   Object.assign(node.dataset, {action:'inline', field, ticket:t.id});
   if ((MULTILINE.includes(field) || field === 'title') && /https?:\/\//i.test(raw) && window.FileViewer?.linkText) {
     const words = h('span', {className:'preserve-lines'}, window.FileViewer.linkText(raw));
-    node.textContent = 'Edit ' + FIELD_LABEL[field];
+    node.className = 'btn ghost icon xs';  // the small pencil, never a second headline under a title with a link
+    node.replaceChildren(iconEl('pencil'));
+    node.setAttribute('aria-label', 'Edit ' + FIELD_LABEL[field]);
     host.append(words, node);
   } else host.append(node);
   return host;

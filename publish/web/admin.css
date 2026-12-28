@@ -22,6 +22,8 @@ svg{flex-shrink:0;vertical-align:middle}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .eyebrow{font-size:11px;font-weight:500;letter-spacing:.05em;text-transform:uppercase;color:var(--text-muted)}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* The tags of a workspace, under the row of what it may do */
+.workspace-tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .grow{flex:1;min-width:0}
 .stack{display:flex;flex-direction:column;gap:12px}
 .end{justify-content:flex-end}
