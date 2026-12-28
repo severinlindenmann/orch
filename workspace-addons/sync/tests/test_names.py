@@ -206,7 +206,7 @@ def test_a_name_that_cannot_be_saved_is_named_with_its_reason(root, capsys):
         n[:120]: act.WHY[why] for n, why in files.items()
     }
     listed = next(
-        b for b in view.build(root, settings)["blocks"] if b.get("title", "").startswith("Kept here")
+        b for b in view.build(root, settings)["blocks"] if b.get("title", "").startswith("Not backed up")
     )
     assert len(listed["items"]) == len(files)
     capsys.readouterr()
@@ -225,7 +225,7 @@ def test_more_than_fifty_are_counted_not_dropped(root, capsys):
     card = act.status(root, settings)
     assert len(card["not_synced"]) == 50 and card["not_synced_more"] == 10
     listed = next(
-        b for b in view.build(root, settings)["blocks"] if b.get("title", "").startswith("Kept here")
+        b for b in view.build(root, settings)["blocks"] if b.get("title", "").startswith("Not backed up")
     )
     assert listed["title"].endswith("60") and listed["more"] == 10
     capsys.readouterr()
