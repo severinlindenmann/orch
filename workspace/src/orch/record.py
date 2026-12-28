@@ -2579,6 +2579,44 @@ def _counted_mb(workspace, run, read, counted):
     return dict(detail_mb=detail / 1024**2, file_mb=lines / 1024**2)
 
 
+def _with_detail(workspace, runs):
+    """Those of `runs` that have a detail folder: of any other there is no detail to take."""
+    try:
+        there = set(_entries(workspace, ("detail",)))
+    except RecordUnavailable as error:
+        if error.reason != "missing":
+            raise
+        return []
+    return [run for run in runs if run in there]
+
+
+def _detail_fits(workspace, max_mb) -> bool:
+    """All of detail/ together is at most max_mb, by listing alone: then no run needs counting on its own
+    (which opens every file). What counts toward max_mb is never more than what lies there. False when that
+    cannot be told."""
+    try:
+        return _tree_size(workspace, ("detail",)) <= max_mb * 1024**2
+    except (RecordInvalid, RecordTampered, RecordUnavailable):
+        return False
+
+
+def _last_at(events, now) -> str:
+    """The time of the last line; `now` when it cannot be told (the run then counts as the newest)."""
+    try:
+        return max((e["at"] for e in events), key=datetime.fromisoformat)
+    except (KeyError, TypeError, ValueError):
+        return now
+
+
+def _last_of(runs, held) -> set[str]:
+    """The newest run of each ticket in `held`: the session that works on it, or waits for an answer."""
+    newest: dict[str, str] = {}
+    for run in sorted(runs, key=lambda r: datetime.fromisoformat(r["last"])):
+        for ticket in run["tickets"] & held:
+            newest[ticket] = run["run"]
+    return {newest[ticket] for ticket in newest}
+
+
 def apply_retention(
     workspace,
     now,
@@ -2587,10 +2625,18 @@ def apply_retention(
     fold: Callable[[str, list[dict]], Any],
     details_only: bool = False,
     live: frozenset[str] = frozenset(),
+    held: frozenset[str] = frozenset(),
+    dry_run: bool = False,
+    rest: Callable[[], Any] = lambda: None,
 ):
     """Apply retention; fold must be idempotent per run because skipped runs may retry. details_only: only the
     detail folders go, every run file stays (then nothing needs folding); a run that went quiet counts as over
-    (_quiet_end), never one in `live`."""
+    (_quiet_end), never one in `live`. With details_only also: `held`, tickets that are worked on or wait (the
+    newest run of each stays); `dry_run`, only say what would go; `rest`, called after every run, so a
+    background pass can leave the computer room. Each run is done on its own: a pass that is stopped halfway
+    has lost nothing, and the next one goes on with what is still there."""
+    if dry_run and not details_only:
+        raise ValueError("a dry run is for the details only")
 
     def end_of(run, read):
         if details_only:
@@ -2601,7 +2647,7 @@ def apply_retention(
         fold_first=[], delete_detail=[], delete_run=[], status="ok", reason=None, message=None, alert=None
     )
     if details_only:
-        result["freed_mb"] = 0.0
+        result.update(freed_mb=0.0, files=0)
 
     def failed(read):
         if read.status == "ok":  # read, but changed outside orch: kept and reported
@@ -2614,8 +2660,17 @@ def apply_retention(
     if listed.status != "ok":
         failed(listed)
         return result
+    names = listed.value
+    if details_only:
+        try:
+            names = _with_detail(workspace, names)
+        except (RecordTampered, RecordUnavailable) as error:
+            failed(_report(workspace, error, "folder", None, "retention"))
+            return result
+    fits = details_only and _detail_fits(workspace, max_mb)
     runs = []
-    for run in listed.value:
+    for run in names:
+        rest()
         read = read_run(workspace, run, seen_by="retention")
         try:
             end = end_of(run, read)
@@ -2629,13 +2684,18 @@ def apply_retention(
         ):  # changed outside orch: never pruned, stays reported
             failed(read)
             continue
+        if dry_run and read.pending:  # the pass itself leaves it too
+            continue
+        own = _own(read.value)
         try:
             runs.append(
                 dict(
                     run=run,
                     ended=end[0],
                     counted=end[1],
-                    **_counted_mb(workspace, run, read, end[1]),
+                    tickets={e["ticket"] for e in own if e.get("ticket")},
+                    last=_last_at(own, now),
+                    **(dict(detail_mb=0, file_mb=0) if fits else _counted_mb(workspace, run, read, end[1])),
                 )
             )
         except (RecordTampered, RecordUnavailable) as error:
@@ -2643,15 +2703,28 @@ def apply_retention(
     if (
         details_only
     ):  # the run files stay: counted, they alone could fill max_mb and take every detail with them
-        runs = [r | {"file_mb": 0} for r in runs]
+        stay = _last_of(runs, held)
+        runs = [r | {"file_mb": 0} | ({"ended": None} if r["run"] in stay else {}) for r in runs]
     plan = plan_retention(runs, now, keep_days, max_mb)
     if details_only:
-        sizes = {r["run"]: r["detail_mb"] for r in runs}
         plan["fold_first"] = []
         plan["delete_run"] = []
-        plan["delete_detail"] = [r for r in plan["delete_detail"] if sizes[r] > 0]
+    if dry_run:
+        for run in plan["delete_detail"]:
+            rest()
+            try:
+                parts, size = _detail_parts(workspace, run, "retention")
+            except (RecordTampered, RecordUnavailable) as error:
+                failed(_report(workspace, error, "folder", run, "retention"))
+                continue
+            if parts:
+                result["delete_detail"].append(run)
+                result["files"] += len(parts)
+                result["freed_mb"] += size / 1024**2
+        return result
     snapshots = {r["run"]: r["ended"] for r in runs}
     for run in dict.fromkeys(plan["fold_first"] + plan["delete_detail"]):
+        rest()
         try:
             with _lock(workspace, run) as check_lock:
                 _reject_bad_spool(workspace, run, check_lock)  # only entries orch made can block a run
@@ -2669,7 +2742,11 @@ def apply_retention(
                 # Check every deletion target before invoking the irreversible fold. In detail/<run> only the
                 # run's folder can refuse; a planted file in it is skipped (delete_detail), never a veto.
                 check_lock()
-                _detail_parts(workspace, run, "retention")
+                parts, size = _detail_parts(workspace, run, "retention")
+                if details_only and not parts:  # nothing of orch's own left in it (a pass stopped there)
+                    check_lock()
+                    _rmdir_empty(workspace, ("detail", run))
+                    continue
                 check_lock()
                 _pending_preflight(workspace, run)
                 for rel in (("jobs", run), ("runs", run + ".jsonl")):
@@ -2689,7 +2766,8 @@ def apply_retention(
                     delete_detail(workspace, [run], seen_by="retention")
                     result["delete_detail"].append(run)
                     if details_only:
-                        result["freed_mb"] += sizes[run]
+                        result["freed_mb"] += size / 1024**2
+                        result["files"] += len(parts)
                 if run in plan["delete_run"]:
                     check_lock()
                     _rmtree(workspace, ("jobs", run))
