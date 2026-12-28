@@ -58,7 +58,10 @@ def _uv_removes_then_fails(env, bindir, message):
         ("error: Executable already exists: orch (use `--force` to overwrite)", "Another program named orch"),
         ("error: Failed to fetch: `https://github.com/x.zip` dns error", "No internet connection to GitHub"),
         ("error: something else", "The reinstall failed"),
-        ("error: uv is not installed. Run the orch install script first.", "orch cannot find uv"),  # ORCH-6558
+        (
+            "error: uv is not installed. Run the orch install script first.",
+            "orch cannot find uv",
+        ),  # ORCH-6558
         # ORCH-871: a build error is not "no internet", though uv starts it with "Failed to download"
         (
             "  x Failed to download and build `orch-workspace @ https://github.com/x.zip#subdirectory=a`\n"
