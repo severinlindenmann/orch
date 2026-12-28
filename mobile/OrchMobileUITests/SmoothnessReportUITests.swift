@@ -26,9 +26,18 @@ final class SmoothnessReportUITests: XCTestCase {
         XCTAssertEqual(send.value as? String, "0", "off until the person turns it on")
         snap(app, "settings")
         send.switches.firstMatch.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["freeze-reports-workspace"].waitForExistence(timeout: 10), "then it asks where to")
+        let place = app.buttons["freeze-reports-workspace"]
+        XCTAssertTrue(place.waitForExistence(timeout: 10), "then it asks where to")
         XCTAssertEqual(send.value as? String, "1")
         app.swipeUp()
         snap(app, "settings-on")
+        // the place can be changed, and the line under the switch names the new one
+        place.tap()
+        let others = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'freeze-to-' AND isSelected == NO"))
+        XCTAssertTrue(others.firstMatch.waitForExistence(timeout: 5), "the menu lists the other workspaces")
+        snap(app, "settings-pick")
+        let name = others.firstMatch.label
+        others.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["At most once a day, to the Inbox of \(name), through your relay."].waitForExistence(timeout: 5))
     }
 }

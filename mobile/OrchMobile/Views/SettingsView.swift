@@ -77,9 +77,14 @@ struct FreezeReportSettings: View {
                 .themeFont(13).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if name != nil, choices.count > 1 {
-                Picker("Workspace", selection: $to) {
-                    ForEach(choices, id: \.id) { Text($0.name).tag($0.id) }
-                }.pickerStyle(.navigationLink).themeFont(17).frame(minHeight: 44).accessibilityIdentifier("freeze-reports-workspace")
+                // a menu, as in Voice settings: the navigationLink style is plain text outside a List and cannot be tapped
+                HStack {
+                    Text("Workspace").themeFont(17)
+                    Spacer(minLength: 8)
+                    Picker("Workspace", selection: $to) {
+                        ForEach(choices, id: \.id) { Text($0.name).tag($0.id).accessibilityIdentifier("freeze-to-\($0.id)") }
+                    }.pickerStyle(.menu).tint(Theme.muted).labelsHidden().accessibilityIdentifier("freeze-reports-workspace")
+                }.frame(minHeight: 44).accessibilityElement(children: .combine)
             }
         }.padding(16).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
     }
