@@ -9,7 +9,8 @@ its business: `take` gets an envelope, `answers` gives what is to be sent.
     <folder>/keys.json       this computer's keys and the workspace it belongs to
     <folder>/state.json      requests seen, tickets that ended, answers still to send
     <folder>/log.txt         every request, also a refused one, for the person to read
-    <folder>/system          the sandbox's own file system; <folder>/tickets/<id>.tar: a ticket's work folder
+    <folder>/system          the sandbox's own file system
+    <folder>/tickets/        a ticket's work folder, <ticket>.<rev>.tar: of no use once a login changed (`rev`)
 
 Off after install. Nothing a message says changes the first three."""
 
@@ -133,8 +134,12 @@ class Computer:
         with statefile.locked(self.folder / ".settings.lock", error=Refused):
             self._write("settings.json", {**self.settings(), **new})
 
+    def _logins(self) -> dict:
+        """`rev` counts the times a stored login was changed or removed."""
+        return {"rev": 0, "values": {}, **self._read("logins.json")}
+
     def logins(self) -> dict[str, str]:
-        return self._read("logins.json")
+        return self._logins()["values"]
 
     @contextlib.contextmanager
     def _state(self):
@@ -181,15 +186,15 @@ class Computer:
                 f"A login has at least {LOGIN_LEAST} characters, else it cannot be hidden in a result."
             )
         with statefile.locked(self.folder / ".settings.lock", error=Refused):
-            d = self.logins()
+            d = self._logins()
+            if d["values"].get(name) not in (None, value):  # a ticket's work folder may hold the old one
+                d["rev"] += 1
             if value is None:
-                d.pop(name, None)
+                d["values"].pop(name, None)
             else:
-                d[name] = value
+                d["values"][name] = value
             self._write("logins.json", d)
-        # a ticket's work folder may hold the old one, and nothing would hide it any more
-        for tid in self._read("state.json").get("tickets", {}):
-            self._remove(tid)
+        self.tidy()
 
     def set_programs(self, names: list[str]) -> list[str]:
         from . import programs
@@ -362,26 +367,22 @@ class Computer:
             return "no_login"
         return None
 
-    def _stop(self, body: dict, had: dict[str, str]) -> str | None:
+    def _stop(self, body: dict, rev: int) -> str | None:
         """Asked again and again while a command runs. What the person takes back counts at once: the switch, an
         address of this command, any login that was stored when it started."""
         try:
-            s, now = self.settings(), self.logins()
-            if (
-                s["on"] is not True
-                or not set(body["args"]["addresses"]) <= set(s["addresses"])
-                or not set(body["args"].get("logins", [])) <= set(now)
-                or any(now.get(n) != v for n, v in had.items())
-            ):
+            s = self.settings()
+            listed = set(body["args"]["addresses"]) <= set(s["addresses"])
+            if s["on"] is not True or not listed or self._logins()["rev"] != rev:
                 return "off"
             return "ended" if self._over(body) else None
         except Refused:  # settings nobody can read: never taken for on
             return "off"
 
     def _run(self, m: dict, body: dict) -> str:
-        rid, tid, had = m["id"], body["ticket"]["id"], {}
+        rid, tid, had = m["id"], body["ticket"]["id"], {"rev": -1, "values": {}}
         try:
-            had = self.logins()
+            had = self._logins()
             why = self._refusal(body)
         except Refused:  # settings nobody can read: never taken for on
             why = "off"
@@ -401,10 +402,10 @@ class Computer:
         finally:
             with self._lock:
                 self._running.pop(tid, None)
-            if self._stop(body, had):
+            if self._stop(body, had["rev"]):
                 self._remove(tid)
 
-    def _run_now(self, m: dict, body: dict, had: dict[str, str]) -> str:
+    def _run_now(self, m: dict, body: dict, stored: dict) -> str:
         rid, tid, args = m["id"], body["ticket"]["id"], body["args"]
         try:  # no command without its line in the log
             os.close(
@@ -414,8 +415,9 @@ class Computer:
             )
         except OSError:
             return self._answer(m, "failed", "no_sandbox")
+        rev, had = stored["rev"], stored["values"]
         logins = {n: v for n, v in had.items() if n in args.get("logins", [])}
-        work = self.folder / "tickets" / f"{tid}.tar"
+        work = self.folder / "tickets" / f"{tid}.{rev}.tar"
         work.parent.mkdir(exist_ok=True, mode=0o700)
         o = self.engine().run(
             self.folder / "system",
@@ -427,14 +429,15 @@ class Computer:
             files=args.get("files", []),
             files_most=mc.FILE_MAX,
             work=work,
-            stop=lambda: self._stop(body, had),
+            stop=lambda: self._stop(body, rev),
         )
         if o.why in ("ended", "off"):
             self._entry(rid, body, f"stopped: {o.why}", o, had=had)
             return self._answer(m, "cancelled", o.why)
         # every stored login, not only the named ones: an earlier command may have left one in the work folder
         values = sorted((v.encode() for v in had.values()), key=len, reverse=True)
-        out, err = (_hide(x, values, o.cut or o.why is not None) for x in (o.out, o.err))
+        given = [v.encode() for v in logins.values()] if o.cut or o.why else []
+        out, err = (_hide(x, values, given) for x in (o.out, o.err))
         cut = o.cut or max(len(out), len(err)) > wire.OUT_MOST
         out, err = out[: wire.OUT_MOST], err[: wire.OUT_MOST]
         files = [(n, d) for n, d in o.files if not any(v in d for v in values)]
@@ -522,10 +525,15 @@ class Computer:
         """Called again and again: the sandbox of a ticket whose reach is over goes, also when nobody says so."""
         now, s = self.clock(), self.settings()
         off = s["on"] is not True or not s["until"] or wire.over(s["until"], now)
-        st = self._read("state.json")
+        st, rev = self._read("state.json"), self._logins()["rev"]
         for tid, t in st.get("tickets", {}).items():
             if (off or now >= t["ends_ms"] or wire.over(t["until"], now)) and tid not in self._running:
                 self._remove(tid)
+        known = self._read("state.json").get("tickets", {})
+        for p in (self.folder / "tickets").glob("*.tar"):  # by what is there, not only by what is noted
+            tid, _, of = p.name.removesuffix(".tar").rpartition(".")
+            if tid not in self._running and (tid not in known or of != str(rev)):
+                p.unlink(missing_ok=True)
         old = any(now - x["at_ms"] > SEEN_MS for x in st.get("seen", {}).values())
         if old or any(now - at > ENDED_MS for at in st.get("ended", {}).values()):
             with self._state() as st:
@@ -535,8 +543,8 @@ class Computer:
                 st["ended"] = {t: at for t, at in st["ended"].items() if now - at <= ENDED_MS}
 
     def _remove(self, tid: str) -> None:
-        with contextlib.suppress(FileNotFoundError):
-            (self.folder / "tickets" / f"{tid}.tar").unlink()
+        for p in (self.folder / "tickets").glob(f"{tid}.*.tar"):
+            p.unlink(missing_ok=True)
         if tid in self._read("state.json").get("tickets", {}):
             with self._state() as st:
                 st["tickets"].pop(tid, None)
@@ -572,14 +580,13 @@ class Computer:
         self.note("Network reach was removed from this computer. Only this log stays.")
 
 
-def _hide(data: bytes, values: list[bytes], stopped: bool) -> bytes:
-    """Without the logins; also without the first part of one, where the output was `stopped` in its middle."""
+def _hide(data: bytes, values: list[bytes], given: list[bytes]) -> bytes:
+    """Without the logins. Where the output stopped early, also without the first part of one at its end: only of the
+    `given` ones, else a command could try out the letters of a login it does not have."""
     for v in values:
         data = data.replace(v, HIDDEN.encode())
-    if stopped:
-        part = max((n for v in values for n in range(1, len(v)) if data.endswith(v[:n])), default=0)
-        data = data[: len(data) - part]
-    return data
+    part = max((n for v in given for n in range(1, len(v)) if data.endswith(v[:n])), default=0)
+    return data[: len(data) - part]
 
 
 def _name(name: str, logins: list[str]) -> str:

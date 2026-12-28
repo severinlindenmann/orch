@@ -216,7 +216,7 @@ def test_the_sandbox_goes_when_the_allow_ends_and_nobody_says_so(tmp_path, box):
     now = [computer.now_ms()]
     c, ws, pub = ready(tmp_path / "r", box, clock=lambda: now[0])
     assert ask(c, ws, pub, ws.request(pub["seal"], ws.body()))
-    kept = c.folder / "tickets" / f"{TID}.tar"
+    kept = c.folder / "tickets" / f"{TID}.0.tar"
     c.tidy()
     assert kept.exists()
     now[0] += DAY + 1000
@@ -293,6 +293,28 @@ def test_what_the_person_takes_back_stops_a_running_command(tmp_path, take_back)
     (answer,) = c.answers().values()
     r = ws.read(pub["key"], answer)[0]
     assert (r["status"], r["reason"]) == ("cancelled", "off") and not list((c.folder / "tickets").iterdir())
+
+
+def test_a_new_login_keeps_the_work_folders_and_a_changed_one_drops_them_also_later(tmp_path):
+    box = Box()
+    c, ws, pub = ready(tmp_path / "r", box)
+    c.set_login("PGPASSWORD", "hunter2-long")
+    ask(c, ws, pub, ws.request(pub["seal"], ws.body("x")))
+    c.set_login("SECOND", "something")
+    (kept,) = (c.folder / "tickets").iterdir()
+    c.set_login("PGPASSWORD", "another-one")
+    kept.write_bytes(b"written again by a program that was cut off")
+    ask(c, ws, pub, ws.request(pub["seal"], ws.body("x")))
+    assert box.calls[-1][2]["work"] != kept
+    computer.Computer(c.folder, engine=box).begin()
+    assert not kept.exists()
+
+
+def test_cut_output_does_not_tell_the_first_letters_of_a_login_the_command_does_not_have(tmp_path):
+    c, ws, pub = ready(tmp_path / "r", Box(out=b"guess hunt", cut=True))
+    c.set_login("PGPASSWORD", "hunter2-long")
+    _, (_, out, _, _) = ask(c, ws, pub, ws.request(pub["seal"], ws.body("x")))
+    assert out == b"guess hunt"
 
 
 @pytest.mark.parametrize("how", [{"cut": True}, {"why": "timeout", "exit": None}])
