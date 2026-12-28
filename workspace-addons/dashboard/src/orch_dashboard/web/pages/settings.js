@@ -976,7 +976,7 @@ function copyCard() {
   const status = copy.on ? h('span', {className:'sync-status' + (copy.shown === 'problem' ? ' you' : ''), role:'status', 'data-key':'copy-status'}, h('span', {className:'dot ' + dot, 'aria-hidden':'true'}), words + (copy.shown === 'copied' ? ' ' + time(copy.last_ok) : '')) : null;
   const body = copyUi.choose ? copyChooseBody(copy) : copy.on ? copyOnBody(copy)
     : h('div', {className:'card-row set-item', 'data-key':'copy-what'}, h('div', {className:'grow'}, h('h3', {}, 'Keep a copy outside this computer'),
-      h('p', {className:'meta'}, 'Once a day, your tickets with their files, evidence and chats go into a folder you choose. Only your recovery code opens them.')),
+      h('p', {className:'meta'}, 'Once a day, your tickets with their files and evidence, your Spaces and your chats go into a folder you choose. Only your recovery code opens them.')),
       copyButton('Choose a folder', 'outline sm', 'copy-choose', copyChoose));
   return h('div', {className:'card sync-card', id:'copy-card', 'data-key':'settings-copy'}, h('header', {className:'card-h', 'data-key':'copy-head'}, h('h3', {}, 'Encrypted copy'), status), body);
 }
