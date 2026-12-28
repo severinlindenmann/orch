@@ -552,6 +552,7 @@ test('a group shows the files: one I sent without words, before and after the ho
   const draw = (items) => { app.D.messages = items; return app.groupPane(app.groupsOf(items, names, ['ph_web1'])[0]); };
   const first = g(1, 'm_1', { text: 'We can print it.', by: 'ws_bbbbbbbbbb' });
   assert.match(draw([first, mine('m_f', { text: '', attachments: flyer })]), /flyer\.pdf/, 'a file without words is not an empty bubble');
+  assert.strictEqual(draw([first, mine('m_l', { load: true })]).includes('msg-row mine'), false, 'a ticket opened on one of my devices is no empty bubble');
   const echoed = draw([first, mine('m_g', { text: 'The flyer', attachments: flyer }), g(2, 'm_2', { text: 'The flyer', by: 'you', via: 'phone', phone: 'ph_web1', echo_of: 'm_g', origin: { id: 'm_g', from: 'ph_web1', at }, update: { kind: 'note' } })]);
   assert.strictEqual(echoed.split('The flyer').length - 1, 1, 'my text stands once');
   assert.match(echoed, /flyer\.pdf/, 'and keeps its file once the host has it');
