@@ -41,6 +41,12 @@ test('tickets without a due date are counted, not placed', () => {
   assert.equal(plan.weeks.flatMap(w => w.days).reduce((n, d) => n + d.items.length, 0), 1);
 });
 
+test('finished tickets are not counted as having no due date: the page holds only some of them (ORCH-6543)', () => {
+  const plan = C.plan([{key:'F-1', status:'open'}, {key:'F-2', status:'done'}, {key:'F-3', status:'active'}],
+    {now, statusOf:t => t.key === 'F-3' ? 'done' : t.status});
+  assert.equal(plan.noDue, 1);
+});
+
 test('a day with five tickets shows three and "+2 more"; four show in full', () => {
   const five = Array.from({length:5}, (_, i) => ({key:'M-' + i, due:'2026-11-26', status:'ready'}));
   const items = day(C.plan(five, {now}), '2026-11-26').items;

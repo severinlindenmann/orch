@@ -1308,7 +1308,7 @@
         days:days.map(d => ({day:d, today:d === today, all:(byDay.get(d) || []).length, items:(byDay.get(d) || []).filter(t => !late(t)).sort(order)}))};
     });
     const lateList = dated.filter(late).sort((a, b) => String(a.due).localeCompare(String(b.due)) || order(a, b));
-    return {mode, day, today, title:calTitle(mode, day), weeks, late:lateList, noDue:arr(items).length - dated.length};
+    return {mode, day, today, title:calTitle(mode, day), weeks, late:lateList, noDue:arr(items).filter(t => !done(t) && !calDayOf(at(t))).length};
   }
   const calendar = {plan:calendarPlan, at:calAt, wake:calWake, wakeDue:calWakeDue, cut:calCut, step:calStep, title:calTitle, dayOf:calDayOf, time:calTime, okDay:calOkDay, monday:calMonday, add:calAdd,
     dow:calDow, num:calNum, dayShort:calDayShort, dayLong:calDayLong, range:calRange, DOW:CAL_DOW};
