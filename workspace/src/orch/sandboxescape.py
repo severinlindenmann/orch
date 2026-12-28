@@ -196,7 +196,7 @@ def _box(ctx: dict):
 def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
     import orch
 
-    argv = [sys.executable, "-m", "orch.sandboxescape", "_probe", name, str(ctx_file)]
+    argv = [sys.executable, "-P", "-m", "orch.sandboxescape", "_probe", name, str(ctx_file)]
 
     src = str(Path(orch.__file__).resolve().parent.parent)  # the child imports this same orch
     path = os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH", "")) if p)
