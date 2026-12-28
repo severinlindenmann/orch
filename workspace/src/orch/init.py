@@ -295,9 +295,11 @@ def recommended(root: Path, yes: bool = False, interactive: bool = False) -> lis
             )
             err.confirm = True
             raise err
-        sys.stderr.write(text + "\nTurn these on? [y/N] ")
+        sys.stderr.write(text + "\nTurn these on? [Y/n] ")
         sys.stderr.flush()
-        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+        # --recommended asked for them already, so Enter is a yes (ORCH-6599); a closed input is not
+        said = sys.stdin.readline()
+        if not said or said.strip().lower() not in ("", "y", "yes"):
             raise Refused(
                 f"Not confirmed, so no add-on was turned on. Local tickets work here: {FIRST_TICKET}"
             )
