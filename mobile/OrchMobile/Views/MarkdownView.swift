@@ -8,7 +8,8 @@ enum MarkdownBlocks {
         case heading(String, level: Int)
         case paragraph(String)
         case bullet([String])
-        case numbered([String])
+        /// `start`: the number the helper wrote; a line in between ends a list, and the next one goes on from there.
+        case numbered([String], start: Int = 1)
         case quote(String)
         case code(String)
         case table(header: [String], rows: [[String]])
@@ -61,7 +62,7 @@ enum MarkdownBlocks {
                 flush()
                 var items = [item]; i += 1
                 while i < lines.count, let next = numberedItem(lines[i].trimmingCharacters(in: .whitespaces)) { items.append(next); i += 1 }
-                out.append(.numbered(items)); continue
+                out.append(.numbered(items, start: Int(line.prefix { $0.isNumber }) ?? 1)); continue
             }
             if line.hasPrefix(">") {
                 flush()
@@ -259,11 +260,11 @@ struct MarkdownView: View {
                     }
                 }
             }
-        case .numbered(let items):
+        case .numbered(let items, let start):
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { n, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(n + 1).").themeFont(size).foregroundStyle(Theme.muted).monospacedDigit()
+                        Text("\(start + n).").themeFont(size).foregroundStyle(Theme.muted).monospacedDigit()
                         Text(inline(item)).themeFont(size).fixedSize(horizontal: false, vertical: true)
                     }
                 }
