@@ -2251,6 +2251,7 @@ final class AppModel {
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; moves = [:]; moveTimers.values.forEach { $0.cancel() }; moveTimers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
         outbox.wipe(); drafts.wipe(); contacts = [:]; contactsUnsaved = false; NotificationCenter.default.post(name: .orchTextMemoEmpty, object: nil)
         speech.reset(); settingsLine = SettingsLine(); messagesNext = nil; messagesWholeTo = nil; readToTheStart = false; olderFailed = false; ticketPages = [:]; ticketOnly = []; relayLacksTicketPages = false
+        FreezeReports.clear()
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; ownReviews = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
