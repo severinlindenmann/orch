@@ -76,7 +76,11 @@ def _restarting() -> tuple[bytes, str]:
         found = (kit / "restarting.html").read_text(encoding="utf-8")
         for name, starts in _LOOK.items():
             sheet = (kit / name).read_text(encoding="utf-8")
-            look += sheet if starts is None else "\n".join(x for x in sheet.splitlines() if x.startswith(starts)) + "\n"
+            look += (
+                sheet
+                if starts is None
+                else "\n".join(x for x in sheet.splitlines() if x.startswith(starts)) + "\n"
+            )
         page = _SHEET.sub("", found)
     except (ImportError, OSError, TypeError, ValueError):
         look = ""

@@ -540,10 +540,16 @@ def test_orch_6586_the_restarting_page_looks_like_orch_in_one_piece():
     import re
 
     page, csp = selfupdate.PAGE.decode(), selfupdate.PAGE_CSP
-    assert "orch is restarting</h1>" in page and "This page comes back by itself." in page and 'class="brand-mark"' in page
+    assert (
+        "orch is restarting</h1>" in page
+        and "This page comes back by itself." in page
+        and 'class="brand-mark"' in page
+    )
     assert "<link" not in page and " src=" not in page and "url(" not in page and "@import" not in page
     look = re.search(r"<style>(.*?)</style>", page, re.DOTALL).group(1)
-    assert "style-src 'sha256-" + base64.b64encode(hashlib.sha256(look.encode()).digest()).decode() + "'" in csp
+    assert (
+        "style-src 'sha256-" + base64.b64encode(hashlib.sha256(look.encode()).digest()).decode() + "'" in csp
+    )
     for starts in selfupdate._LOOK.values():  # a renamed rule in the kit would silently drop out of the page
         for start in starts or ("  --bg:",):
             assert "\n" + start in "\n" + look, start

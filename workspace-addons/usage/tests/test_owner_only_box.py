@@ -29,7 +29,12 @@ def test_who_may_not_renew_reads_who_can():
         pytest.skip("no node here")
     page = resources.files("orch_usage").joinpath("web", "usage.js")
     out = subprocess.run(
-        [node, "-e", RUN, str(page)], check=False, capture_output=True, text=True, encoding="utf-8", timeout=30
+        [node, "-e", RUN, str(page)],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
     )
     assert out.returncode == 0, out.stderr
     why = "p:Your helper cannot be reached."
