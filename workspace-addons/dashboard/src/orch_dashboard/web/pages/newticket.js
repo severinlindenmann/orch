@@ -241,6 +241,7 @@ function ticketForm(t, {host = null} = {}) {
   let planBox = null, planLabel = null, reviewBox = null, pinBox = null;
   const reviewDefault = !(typeof state !== 'undefined' && state && state.settings?.auto_reviewer_on === true);
   let pastedText = '', files = [], reading = Promise.resolve(), closed = false;
+  let addStep = null, partsRow = null;  // Split into parts, and the row under More it sits in (one button, ORCH-6421)
   let updateAttachments = () => {}, grow = () => {}, readInto = null;
   const steps = [];  // ORCH-14: an epic. Each entry becomes its own ticket inside the new one, with its own text and files
   const updateValidity = () => {
@@ -357,7 +358,8 @@ function ticketForm(t, {host = null} = {}) {
       stepHelp.hidden = !steps.length;
       addStep.textContent = steps.length ? '＋ Add another part' : '＋ Split into parts';
       // the first press sits beside Add files; once there are parts, "Add another part" follows the last one
-      if (steps.length) stepFoot.append(addStep); else attach.after(addStep);  // Start after a ticket stays last in the row
+      if (steps.length) stepFoot.append(addStep); else if (partsRow) partsRow.prepend(addStep); else attach.after(addStep);  // Start after a ticket stays last in the row
+      if (partsRow) sayWhat();
     };
     const newStep = () => {
       const step = {files:[]}, box = el('div', 'new-ticket-step'), top = el('div', 'new-ticket-step-row');
@@ -396,7 +398,7 @@ function ticketForm(t, {host = null} = {}) {
       return step;
     };
     d.newStep = newStep;
-    const addStep = button('', 'btn outline sm new-ticket-add-step', newStep);
+    addStep = button('', 'btn outline sm new-ticket-add-step', newStep);
     fileBar.append(chips, attach);
     fields.append(status, fileBar, picker, fileError, hint, help, stepHelp, stepList, stepFoot); updateAttachments(); renumber();
     // Helper (owner, 25 Nov): only the helpers this workspace really has, by name only (no "good at" lines). Several:
@@ -490,10 +492,13 @@ function ticketForm(t, {host = null} = {}) {
   const error = el('p', 'bad'); error.setAttribute('role', 'alert');
   const reload = button('Reload ticket', 'outline sm', async () => { await refresh(); await window.orch.close(d); const latest = ticketOf(t?.id); if (latest) ticketForm(latest); });
   reload.hidden = true;
-  const submit = el('button', 'btn primary', t ? 'Save changes' : 'Save ticket'); submit.type = 'submit';
+  // ORCH-6421 (draft R of ORCH-6356): on the page, with a helper, there is one button. Create ticket makes the ticket and
+  // orch sets it up (pages/ticketsetup.js); everything else is folded under More. With no helper it only saves.
+  const one = onPage && !noHelper;
+  const submit = el('button', 'btn primary', t ? 'Save changes' : one ? 'Create ticket' : 'Save ticket'); submit.type = 'submit';
   // ORCH-1852: Save ticket is the main button (and Enter with Cmd or Ctrl); Start now is the explicit, outlined
   // choice beside it, offered only when this workspace has a helper. Nothing starts a helper without that press.
-  const startBtn = t || noHelper ? null : button('Start now', 'outline new-ticket-save-btn', () => { if (!created) startAfter = true; form.requestSubmit(); });
+  const startBtn = t || noHelper || one ? null : button('Start now', 'outline new-ticket-save-btn', () => { if (!created) startAfter = true; form.requestSubmit(); });
   let startAfter = false, startOff = false;  // startOff: the picked helper tool is not signed in (ORCH-3732)
   let go = null, startCell = null;
   if (!t) {
@@ -505,7 +510,17 @@ function ticketForm(t, {host = null} = {}) {
     const saveLine = el('p', 'meta new-ticket-what'), startLine = el('p', 'meta new-ticket-what'), startFix = el('span', 'start-fix');
     startFix.hidden = true;
     saveLine.setAttribute('role', 'status');
+    const sayOne = () => {
+      const logins = typeof state !== 'undefined' ? state?.logins : null, H = window.DashHelpers, sw = startWhen?.value();
+      const off = H?.helperStartReason ? H.helperStartReason(logins, helperChoice()) : '', item = off ? H.helperSignedOut(logins, helperChoice()) : null;
+      saveLine.textContent = sw ? (sw.now ? 'Your helper begins at once. This uses paid helper time.' : 'It waits for the other ticket. Costs nothing now.')
+        : steps.length ? 'Makes the ticket and its parts. Nothing starts yet.'
+        : off ? off + ' The ticket is kept as you wrote it.' : 'orch sets it up and starts it. You can change, stop or delete it there.';
+      const fix = off && item && typeof signInAction === 'function' ? signInAction(item, 'new-ticket-sign-in') : null;
+      startFix.replaceChildren(...(fix ? [fix] : [])); startFix.hidden = !fix;
+    };
     sayWhat = () => {
+      if (one) { sayOne(); return; }
       if (!startBtn) return;
       const who = whoName();
       // ORCH-3411: what one preparation costs, so Save is not a hidden spend (owner 8 Dec, option A); ORCH-3743: said
@@ -535,7 +550,7 @@ function ticketForm(t, {host = null} = {}) {
       submit.textContent = !sw ? 'Save ticket' : sw.now ? 'Save and start' : 'Save and wait';
       if (sw) saveLine.textContent = sw.now ? who + ' begins at once. This uses paid helper time.' : 'Costs nothing now. When it starts it uses paid helper time.';
     };
-    if (!startBtn) {
+    if (!startBtn && !one) {
       const bad = typeof state !== 'undefined' && state?.settings?.file_problem;
       if (bad) saveLine.textContent = clean(bad.text) + ' ' + clean(bad.fix) + ' Until then a ticket cannot be saved.';  // ORCH-5110
       else {
@@ -547,12 +562,13 @@ function ticketForm(t, {host = null} = {}) {
     submit.addEventListener('click', () => { if (!created) startAfter = false; });  // a retry keeps the first choice
     submit.className = 'btn primary new-ticket-save-btn';
     const saveCell = el('div', 'new-ticket-choice'); saveCell.append(submit, saveLine);
+    if (one) saveCell.append(startFix, el('p', 'meta new-ticket-keys', 'Ctrl or ⌘ + Enter: Create ticket.'));
     const buttons = el('div', 'new-ticket-buttons'); buttons.append(saveCell);
     if (startBtn) { startCell = el('div', 'new-ticket-choice'); startCell.append(startBtn, startLine, startFix, planLabel); buttons.append(startCell); }
     actions.className = 'actions new-ticket-cancel'; buttons.append(actions);
     go = el('div', 'new-ticket-go'); go.append(error, buttons);
     sayWhat();
-    newTicketSay = () => { if (startBtn.isConnected) sayWhat(); else newTicketSay = null; };  // a sign-in that ends turns Start now on
+    newTicketSay = () => { if ((startBtn || submit).isConnected) sayWhat(); else newTicketSay = null; };  // a sign-in that ends turns Start now on
   } else actions.append(submit);
   const startNow = async (quiet = false) => {
     // Save ticket prepares the ticket in the background (ORCH-738): no word on screen when it cannot
@@ -569,7 +585,14 @@ function ticketForm(t, {host = null} = {}) {
   };
   if (t) form.append(fields, error, reload, actions);
   else {
-    form.append(fields, ...(spaceBox ? [spaceBox] : []), ...(helperBox ? [helperBox] : []), go, more, reload);
+    if (one) {  // the page is as simple as its first line: the text, its files, one button; the rest is one press away
+      const fold = el('details', 'new-ticket-fold'), row = el('div', 'new-ticket-file-bar'), after = fields.querySelector?.('.new-ticket-start-when');
+      const block = fields.querySelector?.('.start-when');
+      row.append(addStep, ...(after ? [after] : []));
+      partsRow = row;
+      fold.append(el('summary', '', 'More'), row, ...(block ? [block] : []), ...(spaceBox ? [spaceBox] : []), ...(helperBox ? [helperBox] : []), more);
+      form.append(fields, go, fold, reload); form.className += ' one';
+    } else form.append(fields, ...(spaceBox ? [spaceBox] : []), ...(helperBox ? [helperBox] : []), go, more, reload);
     if (spaceBox) { form.className += ' has-space'; window.UI?.select?.enhance?.(spacePick); }
     if (!helperBox) form.className += ' no-helper';  // the optional settings take the whole right column
   }
@@ -634,7 +657,7 @@ function ticketForm(t, {host = null} = {}) {
     box.scrollIntoView?.({block:'nearest'}); keep.focus();
   };
   // Cmd+Enter (Ctrl+Enter) saves from any field, like the Save button.
-  form.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented) { event.preventDefault(); if (!created) startAfter = false; form.requestSubmit(); } });
+  form.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented) { event.preventDefault(); if (event.repeat) return; if (!created) startAfter = false; form.requestSubmit(); } });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const hadFocus = !!document.activeElement && form.contains(document.activeElement);  // ORCH-4802
@@ -648,11 +671,12 @@ function ticketForm(t, {host = null} = {}) {
     submit.disabled = true; error.textContent = ''; reload.hidden = true;
     // At once: the button that was pressed says what is happening (the helper start can take a while).
     const busy = startAfter && startBtn && !startBtn.hidden && !startCell?.hidden ? startBtn : submit, busyText = busy.textContent;
-    busy.textContent = t || !startAfter ? 'Saving…' : 'Starting…'; busy.setAttribute('aria-busy', 'true'); if (startBtn) startBtn.disabled = true;
+    const choose = one && !created && !sw && !steps_().length;  // orch chooses and shows it on the ticket's own page
+    busy.textContent = choose ? 'Creating…' : t || !startAfter ? 'Saving…' : 'Starting…'; busy.setAttribute('aria-busy', 'true'); if (startBtn) startBtn.disabled = true;
     const idle = () => { launch?.fail(); launch = null; form.hidden = false; heads().forEach(n => { n.hidden = false; }); busy.textContent = busyText; busy.removeAttribute?.('aria-busy'); busy.ariaBusy = null; if (startBtn) startBtn.disabled = creationUnresolved || startOff; };
     togetherDone = false; epicProblems = [];
     // On the page the form steps aside for the starting moment at once (ORCH-1037); a refusal brings it back.
-    if (onPage && window.UI?.launch) {
+    if (onPage && !choose && window.UI?.launch) {
       const labels = [...(keepName ? ['Keeping the key ' + keepName] : []), 'Creating the ' + (steps_().length ? 'tickets' : 'ticket'), ...(startAfter ? ['Starting your helper'] : []), 'Opening it'];
       launch = window.UI.launch({title:startAfter ? 'Starting…' : 'Saving…', sub:ticketTextTitle(inputs.text.value || pastedText || files[0]?.name || '', 80), steps:labels});
       launchAt = Date.now(); form.hidden = true; heads().forEach(n => { n.hidden = true; }); d.append(launch.el);
@@ -686,7 +710,7 @@ function ticketForm(t, {host = null} = {}) {
         const previous = new Set(tickets().map(t => t.id));
         const planFirst = (startAfter || !startBtn) && !!planBox?.checked;
         const epic = epicMade = steps.some(step => ticketStepArgs(step.input.value, step.files, 'x'));
-        const args = {...base, ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(pinBox?.checked ? {pinned:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...(sw && !sw.now ? {start_when:{ref:sw.ref, on:sw.on}} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]])), ...(spacePick?.value ? {space:spacePick.value} : {})};
+        const args = {...base, ...(choose ? {choose:true} : {}), ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(pinBox?.checked ? {pinned:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...(sw && !sw.now ? {start_when:{ref:sw.ref, on:sw.on}} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]])), ...(spacePick?.value ? {space:spacePick.value} : {})};
         // ORCH-185: the epic and its tickets go in ONE request (all checked before anything is made) when they fit; a
         // bigger set (many pictures) still goes one ticket at a time, as before.
         const filled = epic ? steps.filter(step => ticketStepArgs(step.input.value, step.files, 'x')) : [];
@@ -744,6 +768,11 @@ function ticketForm(t, {host = null} = {}) {
         const byOrch = !Array.isArray(created.history) || created.history.some(x => /^Added to the space .* by orch$/.test(x?.text || ''));
         const sp = spacePick?.value === 'auto' && created.space && byOrch ? array(state?.spaces).find(x => x && x.id === created.space) : null;
         ticketSpaceAdded = sp ? {id:created.id, space:sp.id, name:sp.name, icon:sp.icon || ''} : null;
+        if (choose && typeof setupBegin === 'function') {
+          setupBegin(created.id);
+          if (!closed) { newTicketFrom = ''; location.hash = href(created.id); } else window.orch.toast('Ticket created', 'ok');
+          return;
+        }
         if (onPage) { await launchInto(created); return; }
         window.orch.toast(waitSent ? (state?.starts_waits === false ? 'Saved. It waits until ' : 'Saved. It starts by itself when ') + waitSent.label + '.' : startAfter ? (epicMade ? 'Ticket and its parts created' : 'Ticket created') : 'Saved. The ' + (epicMade ? 'ticket and its parts are' : 'ticket is') + ' open; start it when you are ready.', 'ok');
         window.orch.close(d);

@@ -189,6 +189,12 @@ open the Prepare states of the ticket page (`../ticket/ticket-prepared.html`, `.
 - `?helper=badsettings` (ORCH-5110): `.orch/config.toml` cannot be read. The line under Save names the file, the line and
   the fix, and says a ticket cannot be saved until then.
 
+### new.html: one button (ORCH-6421, draft R of ORCH-6356, 27 Dec)
+- Replaces the two buttons below: one button **Create ticket** under the text, with "orch sets it up and starts it. You
+  can change, stop or delete it there." Split into parts, Start after a ticket, Space, Helper and the optional settings
+  are folded under **More**. The ticket then opens as `../ticket/ticket-setup.html`.
+- With parts or Start after a ticket, orch chooses nothing. No helper: the button is Save ticket and nothing starts.
+
 ### new.html: option A (ORCH-2162, owner 25 Nov)
 - Two columns from 1000 px: left the request, its files in a row (each chip with its kind), Add files and Split into
   parts, the parts as short "Part 1, Part 2" rows, then Save ticket and Start now side by side with one line each and
