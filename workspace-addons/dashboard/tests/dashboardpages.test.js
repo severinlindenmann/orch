@@ -277,6 +277,10 @@ test('Separate copies card: one plain row with a switch; when, cap, setup and th
   assert.deepEqual(choices.map(n => n.attrs['data-mode']), ['together', 'always']);
   assert.deepEqual(choices.map(n => n.attrs['aria-checked']), [false, true]);
   assert.equal(all(details, n => n.tag === 'select')[0].value, '5');
+  // ORCH-6539: the number follows the helpers at once, so it can be one the list did not have
+  const seven = all(vm.runInContext('copiesCard', c)({copies:'together', copies_max:7}), n => n.tag === 'select')[0];
+  assert.equal(seven.value, '7');
+  assert.deepEqual(seven.children.map(o => o.attrs.value), ['1', '2', '3', '4', '5', '6', '7', '8', '10', '20']);
   assert.match(text(details), /Needs saved earlier versions in this folder\./);
   assert.equal(all(card, n => n.attrs?.['data-key'] === 'settings-copies-none').length, 0, 'no "no copies" line where copies work');
   // ORCH-3405 (R1.3): a folder with no saved earlier versions says in one line where helpers work instead
