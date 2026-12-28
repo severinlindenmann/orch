@@ -121,6 +121,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from orch.ghmerge import changed_paths, files_cut, owner_change
+
 from . import blame, broken, localcheck, picture, required_checks, settings, signin, store
 from . import precheck as prechecks
 from .github import MARK
@@ -857,8 +859,8 @@ class Runner:
             self._hold(r, why + "; it keeps its place and the others go on")
             return False
         if not failed:
-            if got and got.get("hidden"):  # GitHub still shows the old red one: only a group of its own proves it
-                r["recheck"] = True
+            if got and got.get("hidden"):
+                r["recheck"] = True  # GitHub still shows the old red one: only a group of its own proves it
             return True
         cancelled = _only_cancelled(repo, rows, stopped, settings.summary_checks(self.root))
         done, tried = rerun_seen(r, head)
@@ -944,8 +946,6 @@ class Runner:
         it, or it changes CI or the merge queue itself, so its own green group run is the proof."""
         if proof:
             return "a person merges it, so it is checked alone in a queue group first"
-        from .github import files_cut
-
         files = v.get("files")
         if not isinstance(files, list):
             return ""
@@ -1143,7 +1143,8 @@ class Runner:
             return
         store.set_state(self.root, u, WAITING, why, held_told=told)
         self.log(f"{u} {why}.")
-        e = dict(e, ticket=row.get("ticket"))  # added again for another ticket meanwhile: that one hears it (#5784)
+        # added again for another ticket meanwhile: that one hears it (#5784)
+        e = dict(e, ticket=row.get("ticket"))
         if not e.get("ticket"):
             return
         line = f"{u} {why}; it keeps its place in the merge queue."
@@ -2532,7 +2533,8 @@ class Runner:
         self.log(line)
         if state == MERGED and e.get("repo"):
             self.unblock(e["repo"], str(e.get("base") or ""))
-        if row is not None:  # the ticket it has now, also when it was added again for another one meanwhile (#5784)
+        if row is not None:
+            # the ticket it has now, also when it was added again for another one meanwhile (#5784)
             e = dict(e, ticket=row.get("ticket"))
         if not e.get("ticket"):
             return
@@ -2826,50 +2828,6 @@ def _release_fix(root: Path, tid: str | None) -> bool:
     except Exception:  # noqa: BLE001 - not readable: not a fix (it waits its turn like any other)
         return False
     return "green" in str(t.get("done_when") or "")  # its deploy tickets are done when production answers
-
-
-OWNERS_FILES = ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS")  # where GitHub reads code owners
-
-
-def owner_change(v: dict) -> bool:
-    """The pull request changes a CI workflow, an action in .github/actions/ (ORCH-5187) or the code owners file
-    (or its file list could not be read whole, so one could be among them): GitHub holds it for the code owner,
-    so a person merges it (ORCH-305) and the queue only checks it. In one with more files than gh lists, an
-    action in another folder asks a person too, as it did when every such pull request went to a person
-    (ORCH-6186)."""
-    from orch.ghmerge import ACTIONS_DIR, WORKFLOW_DIR, is_action
-
-    from .github import FILES_SHOWN, files_cut
-
-    files = v.get("files")
-    if not isinstance(files, list) or files_cut(v):  # not listed, or a workflow could be in the rest
-        return True
-    changed = changed_paths(files)
-    if changed is None:  # a file was renamed from a path GitHub did not say: it could have been a workflow
-        return True
-    if len(files) >= FILES_SHOWN and any(is_action(p) for p in changed):
-        return True
-    owned = (WORKFLOW_DIR, ACTIONS_DIR)  # the folders .github/CODEOWNERS names
-    return any(p.startswith(owned) or p in OWNERS_FILES for p in changed)
-
-
-def changed_paths(files: list) -> list[str] | None:
-    """Every path the pull request changes: each file's path and, for a renamed one, the path it came from (gh
-    lists only the new one; moving a workflow away changes the workflow folder, ORCH-3815). None when a renamed
-    file has no old path, so the caller fails closed."""
-    from .github import MOVED
-
-    out = []
-    for f in files:
-        if not isinstance(f, dict):
-            continue
-        out.append(str(f.get("path") or ""))
-        if f.get("changeType") in MOVED:
-            old = f.get("previousPath")
-            if not isinstance(old, str) or not old:
-                return None
-            out.append(old)
-    return out
 
 
 def _ask_merge(root: Path, tid: str, url: str) -> str | None:

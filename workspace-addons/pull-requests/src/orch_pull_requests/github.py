@@ -7,6 +7,8 @@ import re
 import shutil
 from urllib.parse import quote
 
+from orch.ghmerge import FILES_SHOWN, MOVED, files_cut
+
 from .store import Refused, parse_url
 
 VIEW = (
@@ -15,10 +17,6 @@ VIEW = (
 )
 # the commit status the queue sets on what it checked (a develop rule can require it)
 MARK = "orch/merge-queue"
-MOVED = (
-    "RENAMED",
-)  # gh's changeType of a file moved from another path (a copy leaves the old file as it was)
-FILES_SHOWN = 100  # gh's file list of a pull request ends here
 FILES_MOST = 3000  # and GitHub's own whole list here: with this many, some may be left out
 # GitHub also answers 404 when the token cannot see the ref: only this 422 line means the branch is really gone
 GONE = ("reference does not exist",)
@@ -30,13 +28,6 @@ ENDED = {
     "failure": "fail", "timed_out": "fail", "action_required": "fail", "startup_failure": "fail",
 }  # fmt: skip
 LAG_READS = 30  # reads per look at most; a pull request has a few runs, so this is never reached by its own
-
-
-def files_cut(v: dict) -> bool:
-    """The pull request's file list may lack some: gh gave as many as it ever lists, and the whole list could not
-    be read (GitHub.pr sets filesWhole when it was)."""
-    files = v.get("files")
-    return isinstance(files, list) and len(files) >= FILES_SHOWN and v.get("filesWhole") is not True
 
 
 def _first_line(text: str) -> str:
@@ -203,9 +194,7 @@ class GitHub:
         )  # fmt: skip
         bucket = [("pending" if x.get("replaced") else x["row"].get("bucket"), x["row"]) for x in rows]
         newer = self._hidden(url, [r for b, r in bucket if b == "fail"])
-        bucket = [
-            (newer.get((r.get("link"), r.get("name")), b) if b == "fail" else b, r) for b, r in bucket
-        ]
+        bucket = [(newer.get((r.get("link"), r.get("name")), b) if b == "fail" else b, r) for b, r in bucket]
         green = [name for (_, name), b in newer.items() if b == "pass"]
         return {
             **({"hidden": green} if green else {}),

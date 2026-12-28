@@ -617,6 +617,57 @@ def _is_ci(path) -> bool:
     return is_workflow(path) or is_action(path)
 
 
+MOVED = ("RENAMED",)  # gh's changeType of a file moved from another path (a copy leaves the old one)
+FILES_SHOWN = 100  # gh's file list of a pull request ends here
+OWNERS_FILES = ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS")  # where GitHub reads code owners
+
+
+def files_cut(v: dict) -> bool:
+    """The pull request's file list may lack some: gh gave as many as it ever lists, and the whole list could
+    not be read (whoever read it whole sets filesWhole)."""
+    files = v.get("files")
+    return isinstance(files, list) and len(files) >= FILES_SHOWN and v.get("filesWhole") is not True
+
+
+def changed_paths(files: list) -> list[str] | None:
+    """Every path the pull request changes: each file's path and, for a renamed one, the path it came from
+    (gh lists only the new one; moving a workflow away changes the workflow folder, ORCH-3815). None when a
+    renamed file has no old path, so the caller fails closed."""
+    out = []
+    for f in files:
+        if not isinstance(f, dict):
+            continue
+        out.append(str(f.get("path") or ""))
+        if f.get("changeType") in MOVED:
+            old = f.get("previousPath")
+            if not isinstance(old, str) or not old:
+                return None
+            out.append(old)
+    return out
+
+
+def owned_ci(paths: list[str]) -> bool:
+    """One of them is in the folders .github/CODEOWNERS names: the CI workflows and the actions they run."""
+    return any(p.startswith((WORKFLOW_DIR, ACTIONS_DIR)) for p in paths)
+
+
+def owner_change(v: dict) -> bool:
+    """The pull request changes a CI workflow, an action in .github/actions/ (ORCH-5187) or the code
+    owners file (or its file list could not be read whole, so one could be among them): GitHub holds it
+    for the code owner, so a person merges it (ORCH-305): a merge queue only checks it, and the Merge
+    unblocker asks (#6948). In one with more files than gh lists, an action in another folder asks a
+    person too, as it did when every such pull request went to a person (ORCH-6186)."""
+    files = v.get("files")
+    if not isinstance(files, list) or files_cut(v):  # not listed, or a workflow could be in the rest
+        return True
+    changed = changed_paths(files)
+    if changed is None:  # a file was renamed from a path GitHub did not say: it could have been a workflow
+        return True
+    if len(files) >= FILES_SHOWN and any(is_action(p) for p in changed):
+        return True
+    return owned_ci(changed) or any(p in OWNERS_FILES for p in changed)
+
+
 def line_risks(text: str) -> list[tuple[str, str, bool]]:
     """What one added workflow line does that the owner should see: [(finding words, short mark, blocks the
     "Safe to merge" label)]. Comments count too: a word too many is cheaper than one missed."""
