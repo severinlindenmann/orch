@@ -1,4 +1,5 @@
 import json
+import time
 
 import pytest
 from conftest import as_helper, jrun
@@ -396,3 +397,19 @@ def test_a_busy_settings_file_on_windows_is_waited_out_not_called_broken(tmp_pat
 
     monkeypatch.setattr(Path, "read_text", busy_read)
     assert "notes" in store.settings(tmp_path)["parts"] and len(reads) == 3
+
+
+def test_times_are_said_in_this_computers_time_like_on_the_page(monkeypatch):
+    """ORCH-6558: orch personal said 15:44 (UTC) for the note the page shows at 16:44."""
+    from orch_personal import cli as personal_cli
+
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    if hasattr(time, "tzset"):
+        time.tzset()
+        assert personal_cli._when("2026-12-28T15:44:00Z") == "2026-12-28 16:44"
+        assert personal_cli._when("2026-07-01T23:30:00+00:00") == "2026-07-02 01:30"
+    assert personal_cli._when("2026-11-18T10:21:03") == "2026-11-18 10:21"  # a chat export says local time
+    assert personal_cli._when("2026-11-18") == "2026-11-18" and personal_cli._when(None) == ""
+    monkeypatch.undo()
+    if hasattr(time, "tzset"):
+        time.tzset()

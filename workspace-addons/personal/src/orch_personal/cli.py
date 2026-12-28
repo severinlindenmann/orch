@@ -91,6 +91,12 @@ def _fail(args, msg: str) -> int:
 
 
 def _when(iso: str | None) -> str:
+    """In this computer's own time, as the page says it; a time that names no zone is that already."""
+    try:
+        at = datetime.datetime.fromisoformat((iso or "").replace("Z", "+00:00"))
+        iso = at.astimezone().isoformat() if at.tzinfo else iso
+    except ValueError:
+        pass
     return (iso or "")[:16].replace("T", " ")
 
 
