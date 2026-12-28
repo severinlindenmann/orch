@@ -45,10 +45,26 @@ const ownerOnly = {may:null, seen:null};
 function ownerGrey(el) {
   if (!el.disabled) { el.disabled = true; el.title = ownerOnly.may.why; }
 }
+// ORCH-6586: a grey control says nothing on a phone, where no mouse shows its title. These stand alone in their row: a
+// button makes room for one short sentence, a switch keeps showing on or off and gets the sentence behind it.
+const OWNER_SAYS = [
+  ['[data-action="start"]', 'Ask the owner to start it.'],
+  ['[data-action="switch-here"], [data-key="review-paused-on"]', 'Ask the owner to turn it on.'],
+  ['[data-action="queue-switch"], [data-key^="review-switch-"]', 'Only the owner can change this.'],
+];
+function ownerSay(el, words) {
+  if (!el.disabled || el.closest(OWNER_SETTINGS) || el.closest('[role="menu"]')) return;
+  if (!el.matches('.switch')) el.hidden = true;
+  if (el.nextElementSibling?.dataset.ownerSays !== undefined) return;
+  const p = document.createElement('span');
+  p.className = 'meta'; p.dataset.ownerSays = ''; p.textContent = words;
+  el.after(p);
+}
 function ownerPaint() {
   if (!ownerOnly.may) return;
   const shown = typeof shownAddon === 'function' && typeof route === 'function' ? shownAddon() : null;  // route(): app.js, the last script (ORCH-5653)
   for (const [sel, op] of OWNER_CONTROLS) if (!ownerMay(ownerOnly.may, op)) document.querySelectorAll(sel).forEach(ownerGrey);
+  for (const [sel, words] of OWNER_SAYS) document.querySelectorAll(sel).forEach(el => ownerSay(el, words));
   document.querySelectorAll('[data-addon-act], [data-addon-prompt]').forEach(el => {
     if (!ownerMay(ownerOnly.may, 'addon.act', {addon:shown, verb:el.dataset.verb})) ownerGrey(el);
   });
@@ -71,6 +87,9 @@ function ownerOnlySet(may) {
   });
   ownerOnly.seen.observe(document.body, {childList:true, subtree:true, attributes:true, attributeFilter:['disabled']});
   ownerPaint();
+  // the rows drawn before this was known: sentences for buttons (renewAsk), and the add-on pages that are open
+  if (typeof state !== 'undefined' && state && typeof render === 'function') render();
+  if (typeof embedFrames === 'function') embedFrames().forEach(f => postWindowWide(f.contentWindow));
 }
 // The line on top of Settings and Add-ons for a person who is not the owner (null for the owner).
 function ownerAddonsNote() {

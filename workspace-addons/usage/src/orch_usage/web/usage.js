@@ -1289,15 +1289,15 @@
   }
 
   function draw(m) {
-    const auto = $('auto'), autoNote = $('auto-note');
+    const auto = $('auto'), autoNote = $('auto-note'), looksOnly = document.documentElement.hasAttribute('data-not-owner');
     auto.checked = !!m.switching;
-    auto.disabled = !embedded || !m.switcher || m.one_account;
+    auto.disabled = !embedded || looksOnly || !m.switcher || m.one_account;
     // one account: the empty card below says why switching is off; no second sentence up here
     // ORCH-3740: the page opens with the status line; why switching is off is said next to the subscriptions
     autoNote.hidden = true;
     autoNote.textContent = '';
     const edit = $('edit');
-    edit.hidden = editing;
+    edit.hidden = editing || looksOnly;
     edit.disabled = !embedded || !m.accounts.length || null;
     const parts = [];
     // ORCH-943: another workspace on this computer switches the accounts; this one follows it, or a person takes over
@@ -1328,6 +1328,15 @@
       parts.unshift(h('p', {className: 'meta', text: 'Open Usage from the dashboard to change it.'}));
       // showing more history lines changes nothing, so it stays a button here too
       for (const el of parts) el.querySelectorAll?.('input,select,button:not([data-reveal])').forEach(c => { c.disabled = true; });
+    }
+    if (looksOnly) {
+      // ORCH-6586: a person who is not the owner: the sentence on top says who can; a choice shows what is set, the
+      // buttons that would only refuse are not there
+      for (const el of parts) {
+        el.querySelectorAll?.('input,select,.segmented button').forEach(c => { c.disabled = true; });
+        el.querySelectorAll?.('button:not([data-reveal]):not(.segmented button)').forEach(b => { b.dataset.ownerAct = ''; });
+        if (el.matches?.('.usage-grp') && !el.querySelector('.usage-tile')) el.dataset.ownerAct = '';  // Add an account: only buttons
+      }
     }
     const active = document.activeElement, keepF = active?.dataset?.f, keep = active?.getAttribute('aria-label');
     $('loaded').classList.toggle('usage-edit', editing);
@@ -1364,6 +1373,7 @@
     }
   }
 
+  addEventListener('orch:owner', () => { if (model) draw(model); });
   $('auto').addEventListener('change', e => act('switching', e.currentTarget.checked ? 'on' : 'off', e.currentTarget));
   const pen = ic('pencil', 14);
   if (pen) $('edit').prepend(pen, ' ');
