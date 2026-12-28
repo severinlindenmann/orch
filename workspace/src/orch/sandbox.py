@@ -362,10 +362,13 @@ def prompt_lines(root: Path | None, tid: str | None = None) -> list[str]:
     """For the helper's start text: only when the sandbox is not off."""
     if effective(root, tid)["mode"] == "off":
         return []
+    from orch import sandbox_allow
+
     return [
         start_line(root, tid)
         + " Never try to get around it; ask the person on your ticket instead. Write what you find beside "
         "your work on this ticket (orch log): you cannot make or change other tickets."
+        + (sandbox_allow.prompt_line(root, tid) if tid and limiting(root, tid) else "")
     ]
 
 

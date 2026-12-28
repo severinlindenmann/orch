@@ -1075,6 +1075,8 @@ def _answer(args, root: Path) -> None:
     granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
     needs = ownerpick.is_draft_card(q) if q is not None else ownerpick.carries_draft(t)
     person = needs and granted
+    if (q or {}).get("kind") == "sandbox:allow":  # ORCH-4383: a name in --by or --via is no proof
+        person = granted or ownerpick.person_here(root, who, take=False)
     fn = review.change if q is not None and q.get("answer") is not None else review.decide
     entry = _guard(
         fn,

@@ -998,6 +998,11 @@ def apply_op(
         from orch import holders
 
         holders.touch(root, tid, by)
+    if (info.get("status_to") in CLOSED) != (info.get("status") in CLOSED):  # finished, or opened again
+        with contextlib.suppress(Exception):  # ORCH-4383: what a person allowed this ticket ends with it
+            from orch import sandbox_allow
+
+            sandbox_allow.ended(root, tid)
     if info.get("status_to") in ("review", *CLOSED) and info.get("status") != info.get("status_to"):
         # ORCH-4226: a ticket a space's lead holds is let go once it is finished (after the ticket lock)
         try:
