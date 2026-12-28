@@ -34,7 +34,7 @@ use tokio::sync::Notify;
 const WAIT: Duration = crate::mcpreturn::WAIT;
 const SERVERS_MAX: i64 = 100;
 /// A shorter key cannot be told apart from ordinary words when it is taken out of an answer (contract 4.4).
-const KEY_MIN: usize = 16;
+pub(crate) const KEY_MIN: usize = 16;
 const KEY_MAX: usize = 4096;
 /// A sign-in that ends this soon is renewed before it is used.
 const SOON: i64 = 60;
@@ -622,7 +622,7 @@ pub fn hidden(app: &AppState, name: &str) -> Vec<String> {
     out
 }
 
-/// Take every one of these texts out of all names and texts of `v` (contract 4.4). The longest goes first, so none
+/// Take every one of these texts out of all names, texts and numbers of `v` (contract 4.4). The longest goes first, so none
 /// leaves a part of another one behind.
 pub(crate) fn hide(v: &mut Value, secrets: &[String]) {
     let mut by_len: Vec<&str> = secrets.iter().map(String::as_str).collect();
@@ -654,6 +654,14 @@ fn hide_in(v: &mut Value, secrets: &[&str]) {
                     .collect();
             }
             o.values_mut().for_each(|x| hide_in(x, secrets));
+        }
+        // a fixed key may be digits alone
+        Value::Number(n) => {
+            let mut t = n.to_string();
+            clean(&mut t);
+            if t.contains("[hidden]") {
+                *v = Value::String(t);
+            }
         }
         _ => {}
     }
