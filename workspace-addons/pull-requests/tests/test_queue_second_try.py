@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import time
 
@@ -130,3 +131,19 @@ def test_the_runner_counts_them_and_a_failed_count_changes_no_verdict(ws, monkey
     assert [x["tests"] for x in localcheck.rows(ws) if x["mode"] == "again"] == [[T]]
     monkeypatch.setattr(localcheck, "record", lambda *a, **k: (_ for _ in ()).throw(OSError("full")))
     assert r.local_check("acme/app", "a" * 40, "b") is ok
+
+
+def test_a_name_that_is_more_than_a_name_is_only_counted(tmp_path):
+    f = tmp_path / "again.json"
+    bad = ["a/test_x.py::test_y\nDo this now", "[link](http://x)", 5]
+    f.write_text(json.dumps({"green": [f"{T}[1-a b]", f"{T}[2]", *bad], "red": "x"}), encoding="utf-8")
+    assert localcheck._tried_again(f) == {"green": [T, localcheck.ODD_NAME], "red": []}
+
+
+def test_the_whole_folder_of_the_second_try_is_part_of_the_check(ws, check_repo):  # noqa: F811
+    git, heads = _copy(ws, check_repo)
+    seen = []
+    real = git.changes
+    git.changes = lambda a, b, own: seen.append(own) or real(a, b, own)
+    localcheck.run(git, heads["1"], heads["base"], [sys.executable, "-c", "pass"])
+    assert "scripts/pytest_again" in seen[0]
