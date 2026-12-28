@@ -1002,8 +1002,16 @@ _TRIPLE = re.compile(r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})""")
 # three or more words of letters only, with the marks of a sentence: what a docstring holds, never a key
 _PLAIN_WORDS = re.compile(r"(?:\(?+[^\W\d_]++(?:[-'’][^\W\d_]++)*+[).,;:!?]*+(?:\s++|\Z)){3,}+")
 # a name, its separator and three quotes that open a block at the end of the line: the value is below
+# ORCH-6478: the type between a name and its `=` (`str`, `Optional[str]`, `str | None`)
+_ANNOTATION = (
+    r"(?:[A-Za-z_]\w{0,30}+\.)?+(?i:str|string|bytes|any|final|optional|union|annotated|classvar|secretstr"
+    r"|secretbytes|literalstring)\b(?:\[[^=\n]{0,80}?\])?+(?:[ \t]*+\|[ \t]*+[\w.]{1,40}+){0,4}+"
+    r"[ \t]*+=(?![=>])"
+)
+_ANNOTATED = re.compile(_ANNOTATION + r"[ \t]*+")
+_CODE_REFERENCE = re.compile(r"[A-Za-z_][\w.]*+[(\[]|[A-Za-z_]++(?:\.[A-Za-z_]++)++(?=[\s,;)#]|\Z)")
 _TRIPLE_OPEN = re.compile(
-    r"""(?<![\w.-])([\w.-]++)["'`\]]*+\s*+(?:=>|:=|[?+]?=|:)\s*+"""
+    r"""(?<![\w.-])([\w.-]++)["'`\]]*+\s*+(?:=>|:=|[?+]?=|:\s*+""" + _ANNOTATION + r"""|:)\s*+"""
     r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})[ \t\r\\]*+\Z"""
 )
 
@@ -1078,6 +1086,25 @@ def _judge_bare_label(tail: str, before: str, code: bool | str, test: bool) -> b
     return _judge(words + tail, hit, start, code, words + tail[: hit.start()], test)
 
 
+def _judge_annotated(t: str, hit, start: int, code: bool | str, before: str, test: bool) -> bool:
+    """ORCH-6478: `api_token: str = "x"` in a text, judged as `api_token = "x"`: the type is no value, the one
+    after the `=` is. False when no type stands there (or the value is none): the usual rule goes on."""
+    from orch import phone_view
+
+    typed = _ANNOTATED.match(t, start)
+    if typed is None:
+        return False
+    value = t[typed.end() :]
+    if _CODE_REFERENCE.match(value) is not None:  # os.environ["X"], field(default="x"), settings.token: code
+        return _literal(value, name=hit.group(1), test=test, lenient=True)
+    tail = f"{hit.group(1)} = {value}"
+    bare = next(phone_view._SECRET_KV._hits(tail), None)
+    if bare is None:
+        return False
+    at = len(before) + bare.end() - len(bare.group(3))
+    return _judge(before + tail, bare, at, code, before, test)
+
+
 def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bool = False) -> bool:
     """Is one `name: value` hit of the line t (the value at t[start:]) a secret? before: the line up to the
     secret name. test: the line is in a test file (is_test)."""
@@ -1087,6 +1114,8 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
     if code is not True and (rest := _after_quoted_label(t, start, before)) is not None:
         return _judge_bare_label(t[len(before) : start] + rest, before, code, test)
+    if code is not True and sep == ":" and _judge_annotated(t, hit, start, code, before, test):
+        return True
     if name.casefold() == "pass" and sep == ":":
         # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens. ORCH-2559: `pass:` or
         # `Pass:` that starts its line is the short form of password, a label as `password:` is, and its
