@@ -36,13 +36,20 @@ def names(root, ref="HEAD"):
     return {p for p in step.entries(root, ref) if "/artifacts/" in p}
 
 
+def at(root, folder=FOLDER):
+    """The folder, also for names that make a path longer than Windows opens by itself."""
+    return repo.wide(root / ".orch" / folder, always=True)
+
+
 def put(root, *files, data=b"text"):
     for name in files:
-        save(root, f"{FOLDER}/{name}", data)
+        p = at(root) / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
 
 
 def live(root):
-    top = root / ".orch" / FOLDER
+    top = at(root)
     return {p.relative_to(top).as_posix() for p in top.rglob("*") if p.is_file()}
 
 
@@ -67,8 +74,8 @@ def test_every_name_goes_to_the_other_computer_and_back(machines):  # noqa: F811
     put(b, NFC, NFD, data=b"changed on B")
     success(b)
     success(a)
-    assert (a / ".orch" / FOLDER / NFD).read_bytes() == b"changed on B"
-    (a / ".orch" / FOLDER / NFD).unlink()  # a removal finds its name in git too
+    assert (at(a) / NFD).read_bytes() == b"changed on B"
+    (at(a) / NFD).unlink()  # a removal finds its name in git too
     success(a)
     success(b)
     assert live(b) == set(NAMES) - {NFD}
@@ -282,7 +289,7 @@ def test_another_spelling_of_the_same_file_goes_on_under_its_first_name(root):
     save(root)
     put(root, "Plan ä.txt", "Bilder/1.txt")
     success(root)
-    top = root / ".orch" / FOLDER
+    top = at(root)
     os.rename(top / "Plan ä.txt", top / "plan Ä.txt")
     os.rename(top / "Bilder", top / "bilder")
     put(root, "bilder/2 ä.txt")
@@ -321,7 +328,7 @@ def test_keep_theirs_keeps_mine_beside_it_with_a_name_every_disk_takes(machines)
     success(a)
     assert run(b)["paused"]
     pause.resolve(b, f"{FOLDER}/{name}", "theirs")
-    got = {n: (b / ".orch" / FOLDER / n).read_bytes() for n in live(b)}
+    got = {n: (at(b) / n).read_bytes() for n in live(b)}
     assert got[name] == b"from A" and sorted(got.values()) == [b"from A", b"from B"]
     assert all(paths.allowed(f"{FOLDER}/{n}") for n in got)
 
@@ -337,13 +344,13 @@ def made(root, folder):
 
 def test_the_encrypted_copy_brings_every_name_back(work, empty):  # noqa: F811
     root, _, folder = work
-    top = root / f".orch/tickets/{T}/artifacts"
+    top = at(root, f"tickets/{T}/artifacts")
     for n, name in enumerate(NAMES):
         (top / name).parent.mkdir(parents=True, exist_ok=True)
         (top / name).write_bytes(str(n).encode())
     result = safecopy.restore(empty, folder, made(root, folder))
     assert result["failed"] == result["kept"] == []
-    back = empty / f".orch/tickets/{T}/artifacts"
+    back = at(empty, f"tickets/{T}/artifacts")
     found = {p.relative_to(back).as_posix() for p in back.rglob("*") if p.is_file()}
     assert set(NAMES) <= found
     assert all((back / name).read_bytes() == str(n).encode() for n, name in enumerate(NAMES))
@@ -377,7 +384,7 @@ def test_two_names_that_are_one_here_both_come_back(work, empty):  # noqa: F811
     (target / "days" / day).write_bytes(box.lock(safecopy.zlib.compress(json.dumps(doc).encode()), day))
     result = safecopy.restore(empty, folder, code)
     assert result["failed"] == result["kept"] == []
-    back = empty / f".orch/tickets/{T}/artifacts"
+    back = at(empty, f"tickets/{T}/artifacts")
     got = {p.name: p.read_bytes() for p in back.iterdir()}
     assert sorted(got.values()) == sorted(want.values())
     if two_spellings(empty):
