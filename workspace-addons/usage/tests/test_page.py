@@ -612,8 +612,8 @@ def test_signed_out_helper_tool_is_one_sentence(monkeypatch, tmp_path):
 def test_a_whole_page_of_requests_may_wait_for_the_server(tmp_path):
     """The page opens about a dozen connections at once. While the switching loop keeps the process busy nobody takes
     them, and with Python's own limit (5 before 3.15) macOS reset the rest: a page without its script (ORCH-6540)."""
-    srv = server.make_server(tmp_path, 0, gather=dict, read=lambda root, argv: {})  # listens, takes nothing yet
-    waiting = []
+    srv = server.make_server(tmp_path, 0, gather=dict, read=lambda root, argv: {})
+    waiting = []  # the server listens and takes nothing yet
     try:
         for _ in range(40):
             waiting.append(socket.create_connection(("127.0.0.1", srv.server_port), timeout=5))
