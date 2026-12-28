@@ -181,7 +181,7 @@
   const fileRows = () => S.rows.filter(r => r.type === 'file').map(r => r.f);
 
   // ---- marking the words found (nodes only, never innerHTML)
-  const words = () => fold(S.q).split(/\s+/).filter(Boolean);
+  const words = () => fold(S.q).split(/[\s"“”„«»]+/).filter(Boolean);  // quote marks are not looked for (index.QUOTES)
   function marked(text, ws, cls) {
     const span = el('span', cls), f = fold(text); let at = 0;
     if (f.length !== text.length) { span.textContent = text; return span; }  // folding changed the length: no marks
