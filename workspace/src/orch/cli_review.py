@@ -628,13 +628,9 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
         card["ok_label"] = "Merge"  # the button says what the click does (review.merge_url checks it)
         card.setdefault(
             "why",
-            MERGE_WHY[bool(wf)]
-            + (
-                " When you allowed it in Settings, it merges by itself once every check is green."
-                if getattr(args, "release", False)
-                else ""
-            ),
+            MERGE_WHY[bool(wf)] + (ghmerge.RELEASE_WHY if getattr(args, "release", False) else ""),
         )
+        say_review(card, args.open, head, wf)
     if args.suggest is not None and kind == "choice" and args.suggest not in options:
         raise Refused("--suggest must be one of the --option ids.")
     if args.suggest is not None and kind != "choice" and args.suggest not in SUGGEST_VERDICTS:
@@ -687,10 +683,19 @@ def _with_workflow(pv: dict, wf: dict | None) -> dict:
 # why a Merge card is asked, by "it changes a CI workflow" (ORCH-305)
 MERGE_WHY = {
     False: "Your click merges it on GitHub with your own GitHub login.",
-    True: "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
-    "this exact version and merges it with your own GitHub login.",
+    True: ghmerge.CI_WHY,
 }
 WORKFLOW_LINK = "Workflow changes"
+
+
+def say_review(card: dict, url: str, head: str, wf: dict | None) -> None:
+    """ORCH-6405: where GitHub may want the person's review, the card's box says first that the click gives
+    it (the box, never `why`, which a helper may write itself). Without the words no review is added."""
+    if ghmerge.card_says_review(card):
+        return  # the CI workflow reason says it already
+    if wf is not None or ghmerge.review_wanted(url, head):
+        pv = card["preview"]
+        pv["paras"] = [ghmerge.APPROVE_WORDS, *(pv.get("paras") or [])]
 
 
 def merge_links(links: list[dict] | None, url: str, wf: dict | None) -> list[dict] | None:
