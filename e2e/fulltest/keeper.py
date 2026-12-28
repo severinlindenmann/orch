@@ -8,7 +8,7 @@ ORCH_HOME. It makes, with this checkout's orch:
   network     the same, and a second workspace "Printshop", an own test relay and an own test publish server, both on
               127.0.0.1, with each workspace connected to them and allowed to write to the other
 
-In both, Anna owns Studio and Lea may only write (docs/people.md); person.py signs a browser in as either of them.
+In both, Anna owns Studio and Lea may only write (docs/people.md); person.py opens a browser as either of them.
 Helpers are the scripted one of e2e/fixtures/generic-agent: it does the next open task of its ticket and ends.
 """
 

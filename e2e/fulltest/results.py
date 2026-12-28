@@ -244,7 +244,7 @@ def write(j: dict, parts: dict, files: dict, commit: str, out: Path) -> None:
         own = [p for p in j["parts"] if p["area"] == a]
         per = {s: sum(p["state"] == s for p in own) for s in STATES}
         who = ", ".join(sorted({d["by"] for d in files.values() if d["area"] == a})) or "nobody yet"
-        rows += (f'<tr><td><a href="#{a}">{a}</a></td><td>{x(area["name"])}</td><td>{" ".join(chip(s, per[s]) for s in STATES if per[s])}</td>'
+        rows += (f'<tr><td class="key"><a href="#{a}">{a}</a></td><td>{x(area["name"])}</td><td>{" ".join(chip(s, per[s]) for s in STATES if per[s])}</td>'
                  f"<td>{x(who)}</td></tr>")
     detail = "".join(f'<details id="{a}"><summary>{a} {x(area["name"])}</summary><ul>'
                      + "".join(f'<li>{chip(p["state"])} {x(p["name"])} <span class="meta">{p["id"]}</span></li>' for p in j["parts"] if p["area"] == a)

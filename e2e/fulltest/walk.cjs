@@ -130,7 +130,7 @@ function doors(browser, env, design) {
       } else {
         const own = { ...env, first: where };
         // a new sign-in link replaces the one before it, so walks of one environment sign in one after another
-        const turn = await inLine(env.folder, `sign-in-${where}`, 1, 200, 'another walk is signing in');
+        const turn = await inLine(env.folder, `sign-in-${where}`, 1, 200, 'another walk is at the sign-in');
         try { await signIn(page, person(own, 'open', new URL(ws.url).port).url, 30000); } finally { turn.leave(); }
       }
       states.set(where, await first.storageState());
