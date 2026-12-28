@@ -336,6 +336,25 @@ def test_what_uv_and_homebrew_keep_beside_their_programs_is_not_read(world):
 
 
 @mac
+@pytest.mark.skipif(not os.path.isdir("/opt/homebrew/etc"), reason="no Homebrew here")
+def test_the_settings_of_homebrews_services_are_not_read(world):
+    """Only what tools need to start is open: the lists TLS trusts, git's and OpenSSL's settings."""
+    files = [str(p) for p in Path("/opt/homebrew/etc").rglob("*") if p.is_file() and not p.is_symlink()]
+    r = world.sh('for f in "$@"; do cat "$f" >/dev/null 2>&1 && echo "$f"; done', *files)
+    assert r.returncode in (0, 1), r
+    top = "/opt/homebrew/etc/"
+    bad = [f for f in r.stdout.splitlines() if not re.match(top + sandbox_macos._BREW_OPEN + "$", f)]
+    assert bad == []
+    text = sandbox_macos.profile(world.box(), private="/private/tmp/p", tools="/private/tmp/t", port=1)
+    assert f'(deny file-read-data (regex #"{sandbox_macos._BREW_ETC}/."))' in text
+    for f in ("my.cnf", "redis.conf", "openssl@3/private/key.pem", "gitconfig.bak"):
+        assert not re.match(sandbox_macos._BREW_OPEN + "$", f)
+    git_ = "/opt/homebrew/bin/git"
+    if os.path.exists(git_):
+        assert world.sh(f"{git_} config --system --list").returncode == 0
+
+
+@mac
 def test_what_orch_keeps_about_other_runs_is_not_read(world):
     run = world.ws / ".orch" / "run"
     for name in ("dashboard/sessions.json", "logs/r_other.log", "worktrees.json", "locks/locks.json"):

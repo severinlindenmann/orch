@@ -64,6 +64,12 @@ _TOOLS = (
     "go/bin", "go/pkg/mod", "Library/pnpm",
 )  # fmt: skip
 _DATA = ("/opt/homebrew/var", "/usr/local/var")  # Homebrew's: databases and logs of the person's services
+# and settings of those services, which can hold passwords; open of them is what tools need to start
+_BREW_ETC = "^(/opt/homebrew|/usr/local)/etc"
+_BREW_OPEN = (
+    "(ca-cert[^/]*(/.*)?|openssl(@[0-9.]+)?/(openssl[.]cnf|cert[.]pem|certs(/.*)?)|fonts(/.*)?"
+    "|gnutls/cert[.]pem|(pkcs11|rustup)(/.*)?|gitconfig|gitattributes)"
+)
 _SERVICES = (
     "com.apple.system.opendirectoryd.libinfo", "com.apple.system.opendirectoryd.membership",
     "com.apple.bsd.dirhelper", "com.apple.system.notification_center",
@@ -499,6 +505,8 @@ def profile(
         # reading
         f"(allow file-read* {_sub(_SYSTEM)} {_lit(_SYSTEM_FILES)})",
         f"(deny file-read* {_sub(_DATA)})",
+        f'(deny file-read-data (regex #"{_BREW_ETC}/."))',
+        f'(allow file-read* file-read-data (regex #"{_BREW_ETC}/{_BREW_OPEN}$"))',
         '(allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))',
         f"(allow file-read-metadata {up})",
         f"(allow file-read* {_sub(reads)})",
