@@ -384,3 +384,26 @@ def test_the_last_copy_shows_at_once_and_without_decided_cards_when_a_ticket_rea
     with _warming(cache, go):
         state, _age = _in_time(cache.get, 4.0)
         assert state["review"]["cards"] == cards[1:]
+
+
+def test_a_page_answer_never_waits_for_the_places_of_a_running_build(ws, monkeypatch, quick_limits):
+    """On a busy computer every page waited 10 to 20 s for its copy while a build ran: the one part an answer reads
+    itself (why the line does not move) stood in the queue behind the build's parts."""
+    now = {"waiting": ["t_7k3f9q"], "why": "The computer is busy.", "limit": 2, "stands": None}
+    monkeypatch.setattr(state_cache, "start_line", lambda root: now)
+    cache, release = _cache(ws), threading.Event()
+    try:
+        build = cache.parts_now()
+        for i in range(parts.SIDE):
+            build.start(f"slow{i}", release.wait, 30)
+        copy = {"tickets": [], "rev": "r", "start_line": {**now, "why": "before"}}
+        out, _age = _in_time(lambda: cache._served(copy, time.monotonic()))
+        assert out["start_line"] == now
+        # it hangs: the last one shows
+        monkeypatch.setattr(state_cache, "start_line", lambda root: release.wait(30))
+        out, _age = _in_time(lambda: cache._served(copy, time.monotonic()))
+        assert out["start_line"] == now
+        assert not cache.parts.places.acquire(blocking=False)  # it gave no place back that it never took
+    finally:
+        release.set()
+        cache.close()

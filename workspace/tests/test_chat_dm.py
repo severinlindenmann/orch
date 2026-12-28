@@ -546,6 +546,22 @@ def test_sync_all_scans_once_for_multiple_contacts(dm, monkeypatch):
         assert chat.dm_read(root, ws)["messages"][0]["text"] == ws
 
 
+def test_a_stopped_text_says_why_on_the_command_line(dm, monkeypatch, capsys):
+    """ORCH-6537: it said only "Not sent."; the reason (here a key in the text) names what to do."""
+    from orch import cli_chat
+
+    root, _ = dm
+
+    def stopped(*a, **k):
+        raise Refused(
+            "The message has a GitHub token in its text, so nothing was sent. Remove it and send again."
+        )
+
+    monkeypatch.setattr(relay, "send_text", stopped)
+    cli_chat.dispatch(cli.build_parser(show_all=True).parse_args(["chat", "send", WS, "the key"]), root)
+    assert "Not sent: The message has a GitHub token in its text" in capsys.readouterr().out
+
+
 def test_retry_cli_client_id(dm, monkeypatch, capsys):
     import json
 
@@ -1030,6 +1046,31 @@ def test_the_conversation_adds_what_the_relay_records_to_the_stored_thread(dm, m
     assert chat.dm_read(root, WS)["messages"] == stored  # a pure read: the stored thread is as it was
     monkeypatch.setattr(relay_view, "thread", lambda r, ws: 1 / 0)
     assert chat.dm_conversation(root, WS)["messages"] == stored  # no relay records: the thread still reads
+
+
+def test_a_text_on_its_way_stands_once_in_the_conversation(dm, monkeypatch):
+    """ORCH-6537: while a send runs (some seconds when the relay is away, for good when it was stopped half
+    way) the stored line does not know its relay id yet: the relay's record is the same text, not a second."""
+    from orch import relay_view
+
+    root, _ = dm
+    line = {"at": "2026-12-28T14:20:05Z", "by": "you", "text": "Is it dry?"}
+    stored = [
+        {**line, "id": "m_aaaaaaaaaaaaaaaa", "at": "2026-12-28T14:10:00Z", "state": "delivered"},
+        {**line, "id": "m_bbbbbbbbbbbbbbbb", "state": "sending"},
+    ]
+    net.write_json(chat._dm_path(root, WS), {"schema": "orch.chat-dm/1", "ws": WS, "messages": stored}, True)
+    waits = {"label": "Not sent yet", "tone": "warn"}
+    mine = {"by": "person", "text": "Is it dry?"}
+    extra = [
+        {**mine, "id": "m_older00000000000", "at": "2026-12-28T14:15:00Z"},  # said before: a text of its own
+        {**mine, "id": "m_rrrrrrrrrrrrrrrr", "at": "2026-12-28T14:20:06Z", "status": waits},
+        {**mine, "id": "m_ssssssssssssssss", "at": "2026-12-28T14:20:07Z", "by": "helper"},
+    ]
+    monkeypatch.setattr(relay_view, "thread", lambda r, ws: extra)
+    msgs = chat.dm_conversation(root, WS)["messages"]
+    assert [m["id"][:7] for m in msgs] == ["m_aaaaa", "m_older", "m_bbbbb", "m_sssss"]
+    assert msgs[2]["state"] == "sending" and msgs[2]["status"] == waits
 
 
 def test_a_stored_message_that_got_a_ticket_says_which_helper_run_took_it(dm, monkeypatch):

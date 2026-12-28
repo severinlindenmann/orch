@@ -75,3 +75,11 @@ test('Safety rules: the rules for software projects sit in one closed line that 
   assert.match(words(day1), /Helpers already ask before anything that cannot be undone\./);
   assert.doesNotMatch(words(page([], {permissions:'full'})), /already ask/, 'not said while helpers do risky things alone');
 });
+
+// ORCH-6531: the example said {task}; orch only fills {prompt}, so a tool got the word {task} itself
+test('the example command of an own helper uses the placeholder orch fills', () => {
+  const page = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
+  const form = page.slice(page.indexOf('function openAgentForm('), page.indexOf('function openAgentForm(') + 3000);
+  assert.match(form, /placeholder:'report-tool --task \{prompt\}'/);
+  assert.doesNotMatch(form, /\{task\}/);
+});

@@ -680,3 +680,23 @@ def test_a_frame_that_never_answers_still_gets_a_picture():
     pipe = _UnansweredFrame(fails=10**9)
     assert cli_shot.capture(pipe, "http://h/", 390, 200, 60) == b"png"
     assert pipe.shot_after == cli_shot.UNANSWERED  # not the whole --wait
+
+
+def test_an_address_that_does_not_answer_is_no_picture(monkeypatch, tmp_path):
+    """ORCH-6531: the browser's own error page was saved and handed over as the picture."""
+
+    class NoAnswer(FakePipe):
+        error = "net::ERR_CONNECTION_REFUSED"
+
+        def call(self, method, params=None, session=None, timeout=30):
+            r = super().call(method, params, session, timeout)
+            return {"errorText": self.error} if method == "Page.navigate" else r
+
+    monkeypatch.setattr(cli_shot, "find_browser", lambda: "/b")
+    monkeypatch.setattr(cli_shot, "_launch", lambda cmd: (None, NoAnswer()))
+    with pytest.raises(Refused) as e:
+        cli_shot.shoot("http://127.0.0.1:1/", [390], tmp_path, "shot", None, 1)
+    assert "the page did not open: ERR_CONNECTION_REFUSED" in str(e.value)
+    assert list(tmp_path.glob("*.png")) == []
+    monkeypatch.setattr(NoAnswer, "error", "net::ERR_ABORTED")  # a page that sends the browser on: no failure
+    assert cli_shot.shoot("http://127.0.0.1:1/", [390], tmp_path, "shot", None, 1)

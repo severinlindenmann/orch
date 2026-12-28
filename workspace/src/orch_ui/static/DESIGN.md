@@ -115,6 +115,7 @@ card with the before and after pictures.
 | Check | Items | Where |
 |---|---|---|
 | Master gallery at 1280, 390 and 320 px wide: no page sideways scroll | I1, H9 (width part) | `workspace/src/orch_ui/tests/ux_checks.cjs` (job `page-smoke`) |
+| Gallery samples at 320, 390, 1280 and 1920 px: words and buttons stay inside their card, a list scrolls to its last row, chart dates do not touch, focus goes back to the opener also where a click gives a button no focus (Safari) | I1, H3 | `workspace/src/orch_ui/tests/gallery_fits.cjs` (job `page-smoke`; also in WebKit where Playwright has it) |
 | Every control at least 24x24 CSS px, or 24 px clear of the next one (WCAG 2.5.8; links inside a sentence exempt) | H5 (pointer part) | same |
 | Every control reached with Tab shows a focus mark (outline or ring), first 60 Tab stops | H4 (mark part) | same |
 | Every control has a name (text, `aria-label`, a label, `title`); an icon-only button needs `aria-label` | H6 (name part) | same |

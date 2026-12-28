@@ -20,7 +20,12 @@ function prepare(d){if(d.dataset.overlayReady)return;d.dataset.overlayReady='tru
  d.addEventListener('submit',e=>{if((e.submitter?.formMethod||e.target.method)==='dialog'){e.preventDefault();d.close(e.submitter?.value||'')}},true);
  d.addEventListener('close',()=>{if(!d.open)finish(d)});
 }
-HTMLDialogElement.prototype.showModal=function(){prepare(this);if(this.open){if(pending.has(this))stopClose(this);return}const from=document.activeElement;this._uiOpener=from;this._uiNear=neighbours(from);this._uiFinished=false;release();if(!locked){previousOverflow=document.documentElement.style.overflow;document.documentElement.style.overflow='hidden';locked=true}stack.push(this);nativeShow.call(this);this.classList.remove('ui-closing');UI.placePreview?.();};
+/* Safari gives a clicked button no focus: the page itself (or the box around the button) has it. Then the control that
+   was pressed last is the opener, so focus goes back there as in the other browsers. */
+let pressed=null;
+document.addEventListener('click',e=>{pressed=e.target.closest?.('button,a[href],summary,[tabindex],[role=button]')||null},true);
+const openerNow=()=>{const now=document.activeElement;return pressed?.isConnected&&pressed!==now&&(!now||now===document.body||now.contains(pressed))?pressed:now};
+HTMLDialogElement.prototype.showModal=function(){prepare(this);if(this.open){if(pending.has(this))stopClose(this);return}const from=openerNow();this._uiOpener=from;this._uiNear=neighbours(from);this._uiFinished=false;release();if(!locked){previousOverflow=document.documentElement.style.overflow;document.documentElement.style.overflow='hidden';locked=true}stack.push(this);nativeShow.call(this);this.classList.remove('ui-closing');UI.placePreview?.();};
 /* The one close lifecycle (ORCH-2060). Cancel, Escape, × Close, form method=dialog, orch.close and
    dialog.close() all come here. The dialog fades for the exit token (--dur-exit; none with reduced motion), then it is
    closed for real, leaves the stack and focus goes back, and only then the promise settles: whoever awaits it finds
