@@ -1,5 +1,5 @@
-"""Piped text on Windows (ORCH-6570): Python reads a pipe there in the computer's code page, while Git Bash, a helper
-and the dashboard send UTF-8, so an umlaut was kept as two wrong letters. orch reads its input as UTF-8 everywhere."""
+"""Piped text on Windows (ORCH-6570): Python reads a pipe there in the computer's code page, while Git Bash, a
+helper and the dashboard send UTF-8, so an umlaut was kept as two wrong letters."""
 
 import io
 
