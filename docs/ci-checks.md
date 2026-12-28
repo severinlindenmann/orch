@@ -202,7 +202,9 @@ On a pull request and a release, a check runs only when the change touches files
 keeper's manual `ci` run with `windows=true`; a manual run on any branch but main counts every file changed since
 main as changed, so its paths filter sees the whole release, #2559). On a push to develop and at night there is no merge left to stop: a
 red part there (known red aside) opens the release keeper's red-develop ticket, to be fixed by a pull request first
-in the queue.
+in the queue. A run that was only cancelled (nothing failed, and GitHub's note says who or what called it off) is
+not red: no ticket and no second try. A release's test runs are then dropped and the next pass takes the newest
+green develop; the same commit cancelled twice waits for develop to move (ORCH-6436).
 
 The phone suite runs for the files the phone reads (filter `mobile` in `ci.yml`): `mobile/`, the vectors, the schemas
 of blocks, look, message and chat groups, the message and ticket examples, the JSON files of `contracts/review/` and
