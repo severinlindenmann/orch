@@ -231,6 +231,16 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   `{mode: off|on|required, network: open|list|off, hosts: [...], tickets: {<ticket id>: {mode?, network?}}}`. A ticket's entry
   only narrows. A file that cannot be read refuses every start. A run that began with the sandbox on carries `sandbox` (the
   start line) and `sandbox_limits` on its run record; with it off nothing is written.
+- **Run token** (ORCH-4379): only while a helper with the sandbox on works. `sandbox-runs/<run>.json` in the orch home:
+  `{run, ticket, agent, root, limits: {mode, network, hosts}, token_sha256, pid, pid_started, agent_pid?,
+  agent_pid_started?}`; the token itself beside it in `<run>.token` (0600), named to the helper in
+  `ORCH_RUN_TOKEN_FILE`. Both are deleted when the helper's process ends. orch commands of that process are refused
+  unless listed in `orch.runtoken.COMMANDS`, and change its own ticket only.
+- **Clean start** (ORCH-4380): only while a helper with the sandbox on works. `orch-box-<pid>-<random>/` (0700) in the
+  system's temporary folder is its home, settings and temporary folder; deleted when its process ends, and one of a killed
+  wrapper at the next start. In the orch home: `sandbox-signin-<hash>` and `.tried` beside it (a lock and the time of the last
+  renewal, no sign-in), and `sandbox-github.json` `{<workspace>: {key, repos: ["owner/name"]}}`, the repositories the key
+  `github-sandbox` was stored for (`key`: its hash and date). One that cannot be read refuses the start.
 - Already-tracked orch files that are not shared with the team (shared: `.orch/.gitignore`, `workspace.toml`; the
   list is `TEAM_FILES` in core, every other file under `.orch` is private): `orch private` lists them (the personal
   files by name, the rest as "N other orch files"); `orch private move` (a person only) runs `git rm --cached` on them,

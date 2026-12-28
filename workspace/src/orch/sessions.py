@@ -511,7 +511,7 @@ def bind(root: Path, kind: str, number: int | None, ticket: str, by: str) -> dic
         if not isinstance(rec.get("pid"), int) or not runs.snapshot(root, rec=rec).alive:
             raise Refused(f"The {name} is still starting. Bind it once it runs.")
         agent = str(rec.get("agent") or adapters.chosen(root))
-        sandbox.check_bind(root, rec, tid, name)  # ORCH-4379
+        sandbox.check_bind(root, rec.get("run"), tid, name)  # ORCH-4379
         # one atomic claim: refused (Busy) while another helper works on the ticket
         try:
             claim = runs.claim(

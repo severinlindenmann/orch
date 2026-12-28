@@ -159,7 +159,11 @@ def _break_dead(lock: Path) -> bool:
     its name is never free for a third process while a waiter looks (ORCH-5660; a waiter that judged a moment
     too early used to rename away the fresh lock of the process that took over; the put-back could fail)."""
     seen = _lock_text(lock)
-    if not seen or not procs.owner_dead(seen):
+    try:
+        age = time.time() - lock.stat().st_mtime
+    except OSError:
+        return False
+    if not seen or not procs.owner_dead(seen, age):
         return False
     return tickets.break_stale(lock)
 
@@ -306,6 +310,8 @@ def _delete(root: Path, tid: str) -> None:
 
 
 def _running(pid, started) -> bool:
+    if isinstance(pid, int) and procs.boxed():
+        return True  # inside the sandbox no outside process can be asked after: never settle its run
     if not isinstance(pid, int) or not services.pid_alive(pid):
         return False
     now_started = pid_started(pid) if started else None
@@ -958,6 +964,13 @@ def _same_event_waits(root: Path, tid: str, by: str, text: str) -> bool:
         i.get("kind") == "event" and i.get("via") is None and i.get("by") == who and i.get("text") == words
         for i in undelivered(root, tid)
     )
+
+
+def first_brief(root: Path, tid: str, by: str, text: str | None) -> None:
+    """The words given with a start that begins right away (`orch run start --text`) wait as input just before
+    the prompt is built, so they are in it (ORCH-6536: only a busy ticket and the waiting line kept them)."""
+    if (text or "").strip() and not _same_event_waits(root, tid, by, text):
+        pending_add(root, tid, by, "event", text)
 
 
 def claim(
@@ -1646,10 +1659,10 @@ def start_failure_reason(root: Path, rec: dict) -> str:
         if binary and not adapters.find_binary(binary):
             return "helper command not found"
     tail = ""
-    log = rec.get("log")
+    log = log_file(root, rec)
     if log:
         with contextlib.suppress(OSError):
-            data = (root / log).read_bytes()[-2000:].decode("utf-8", "replace")
+            data = log_bytes(log, 2000).decode("utf-8", "replace")
             lines = [ln.strip() for ln in data.splitlines() if ln.strip()]
             tail = lines[-1] if lines else ""
     if tail and _NO_LOGIN.search(tail):
@@ -1680,6 +1693,40 @@ TIMED_OUT = (
 
 _NO_FOLDER = re.compile(r"PermissionError|Operation not permitted|Permission denied|getcwd", re.I)
 _NO_PROGRAM = re.compile(r"command not found|No such file or directory|No module named|ModuleNotFound", re.I)
+
+
+_LOG_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,120}\.log\Z")
+
+
+def log_file(root: Path, rec: dict | None) -> Path | None:
+    """The output file a run record names; None when it names none, or anything but a log in .orch/run/logs.
+    A helper can write its own record, and orch opens the file outside the helper's sandbox: so never another
+    place, and never through a link (ORCH-4381)."""
+    from orch import runfiles
+
+    rel = (rec or {}).get("log")
+    folder = run_dir(root) / "logs"
+    if not isinstance(rel, str) or not rel.startswith(".orch/run/logs/"):
+        return None
+    name = rel.removeprefix(".orch/run/logs/")
+    if not _LOG_NAME.match(name) or any(
+        runfiles.is_link(p) for p in (root / ".orch", run_dir(root), folder, folder / name)
+    ):
+        return None
+    return folder / name
+
+
+def log_bytes(path: Path | None, last: int) -> bytes:
+    """The last bytes of such a file, opened without following a link; OSError when it cannot be read."""
+    from orch import runfiles
+
+    if path is None:
+        raise FileNotFoundError("no log")
+    fd = os.open(path, os.O_RDONLY | runfiles.NOFOLLOW | runfiles.NONBLOCK | getattr(os, "O_BINARY", 0))
+    with os.fdopen(fd, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - last))
+        return f.read(last)
 
 
 def _died_at_once(rec: dict) -> bool:
@@ -1717,11 +1764,11 @@ def _keep_last_lines(root: Path, tid: str, rec: dict) -> None:
             rec["log"] = log.relative_to(root).as_posix()
 
 
-def _log_detail(root: Path, rec: dict) -> str:
+def _log_detail(log: Path) -> str:
     from orch.phone_view import redact
 
     with contextlib.suppress(OSError):
-        data = (root / rec["log"]).read_bytes()[-2000:].decode("utf-8", "replace")
+        data = log_bytes(log, 2000).decode("utf-8", "replace")
         lines = [ln.strip() for ln in data.splitlines() if ln.strip()]
         return _clip(redact(lines[-1]), 200) if lines else ""
     return ""
@@ -1913,9 +1960,9 @@ def _stop_leftovers(root: Path, tid: str, rec: dict) -> None:
 def _say_start_failed(root: Path, tid: str, rec: dict, text: str) -> None:
     """Where a person looks: the run line (ticket waits with the reason), Chat, ticket history, the log."""
     by = f"agent:{rec.get('agent')}"
-    if rec.get("log"):
-        detail = _log_detail(root, rec)  # read BEFORE orch's own line goes in: it is the agent's last line
-        with contextlib.suppress(OSError), open_log(root / rec["log"]) as f:
+    if log := log_file(root, rec):
+        detail = _log_detail(log)  # read BEFORE orch's own line goes in: it is the agent's last line
+        with contextlib.suppress(OSError), open_log(log) as f:
             f.write((text + "\n").encode("utf-8"))
             if detail:  # the agent's own last line, for the person who opens this log: redacted
                 f.write(("orch: the helper's last line was: " + detail + "\n").encode("utf-8"))
@@ -2081,10 +2128,12 @@ from orch.runs_start import (  # noqa: E402, F401
     _agent_environ,
     _ask_addons,
     _ask_left_in_reply,
+    _boxed,
     _close_door,
     _count_live,
     _credit_allowed,
     _drop_prepare_slot,
+    _end_boxes,
     _helper_at_work,
     _live_key,
     _live_sessions,

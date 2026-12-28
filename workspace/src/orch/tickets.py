@@ -615,9 +615,9 @@ def break_stale(lock: Path, _depth: int = 0, after: float | None = None) -> bool
         holder = lock.read_text(encoding="utf-8", errors="replace").strip()
         age = time.time() - lock.stat().st_mtime
         if after is not None:
-            stale = age > after or (bool(holder) and procs.owner_dead(holder))
+            stale = age > after or (bool(holder) and procs.owner_dead(holder, age))
         elif holder:
-            stale = procs.owner_dead(holder)  # a live or unverifiable holder keeps it
+            stale = procs.owner_dead(holder, age)  # a live or unverifiable holder keeps it
         else:
             stale = age > NAMELESS_STALE
         if stale:
@@ -644,7 +644,7 @@ def left_behind(lock: Path, after: float, looked: dict[str, float]) -> bool:
     if not holder or time.monotonic() - looked.get(holder, -1.0) < 0.5:
         return False
     looked[holder] = time.monotonic()
-    return procs.owner_dead(holder)
+    return procs.owner_dead(holder, age)
 
 
 @contextlib.contextmanager
@@ -726,7 +726,7 @@ def locked(root: Path, tid: str, wait: float = 5.0):
             elif time.monotonic() - looked.get(holder, -1.0) < 0.5:
                 stale = False
             else:
-                stale = procs.owner_dead(holder)  # a writer killed mid-write: its ticket is free at once
+                stale = procs.owner_dead(holder, age)  # a writer killed mid-write: its ticket is free at once
                 looked[holder] = time.monotonic()
             if stale and break_stale(lock):
                 broke = True

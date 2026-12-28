@@ -377,8 +377,10 @@ def test_soon_is_off_in_tests_and_never_raises(proj, monkeypatch):
 def test_a_failed_start_for_lack_of_a_login_checks_at_once(proj, monkeypatch):
     seen = []
     monkeypatch.setattr(health, "soon", lambda root, **kw: seen.append(kw))
-    (proj / "start.log").write_text("Error: not logged in\n", encoding="utf-8")
-    assert runs.start_failure_reason(proj, {"agent": "", "log": "start.log"}) == "no login"
+    log = proj / ".orch/run/logs/start.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("Error: not logged in\n", encoding="utf-8")
+    assert runs.start_failure_reason(proj, {"agent": "", "log": ".orch/run/logs/start.log"}) == "no login"
     assert seen == [{"force": True}]
 
 
