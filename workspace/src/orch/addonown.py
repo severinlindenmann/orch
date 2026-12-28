@@ -768,6 +768,10 @@ COLUMN_KEY = re.compile(r"[a-z_][a-z0-9_]{0,31}")  # as the page reads it (addon
 COLUMN_TYPES = ("text", "number", "duration", "date", "tone")
 
 
+def _said(d: object, key: str) -> bool:
+    return isinstance(d, dict) and isinstance(d.get(key), str) and bool(d[key])
+
+
 def _table_problem(b: dict) -> str | None:
     """What the page refuses in a table, in words for the helper who writes it (ORCH-6592)."""
     cols, rows = b.get("columns"), b.get("rows")
@@ -882,12 +886,22 @@ def _view_check(
             return False, f"block {i + 1} (table): {problem}"
         if t in ("list", "chips") and not isinstance(b.get("items"), list):
             return False, f"block {i + 1} ({t}) needs items"
+        if t == "list" and not _said(b, "title"):
+            return False, f"block {i + 1} (list) needs a title"
+        if t == "list" and not all(_said(x, "title") for x in b["items"]):
+            return False, f"block {i + 1} (list): every item needs a title"
+        if t == "chips" and not all(_said(x, "label") for x in b["items"]):
+            return False, f"block {i + 1} (chips): every chip needs a label"
         if t == "stat" and not isinstance(b.get("label"), str):
             return False, f"block {i + 1} (stat) needs a label"
+        if t == "stat" and not (_said(b, "value") or _number(b.get("value"))):
+            return False, f"block {i + 1} (stat) needs a value: a number or text"
         if t == "stat" and len(str(b.get("value", ""))) > 60:
             return False, f"block {i + 1} (stat): the value is over 60 characters; put the rest in text"
         if re.search(r"<[A-Za-z!/]", json.dumps(b)):
             return False, f"block {i + 1} holds HTML: views are plain text"
+        if re.search(r"[<>]", json.dumps(b)):
+            return False, f'block {i + 1} holds < or >, which the page refuses: write "under" or "over"'
     problem = _look_problem(v, files)
     return problem is None, problem
 
