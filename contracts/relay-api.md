@@ -97,7 +97,8 @@ before (folded when long); an older receiver ignores the field. Example body: `{
 ORCH-5124 (additive, no new field): a receiver also reads `via: "dashboard"` on a
 text with no `ticket` and no `reply_to` as "a person typed this in Chat" and keeps it a line of the conversation
 (no ticket, no card, no helper, no `Passed on` receipt; `Read` follows as usual), or passes it to the one ticket
-of its own that waits for an answer from the sender (as a reply link to that ticket's question would). It never
+of its own that waits for an answer from the sender (as a reply link to that ticket's question would). A text
+that only greets is never passed to a waiting ticket that way (ORCH-6430): it stays a line. It never
 makes a new ticket, a card or a right: the only work it can continue is a ticket that itself asked the sender. A sender sets `dashboard` only for words a person wrote (the dashboard's Chat,
 `orch chat send`, a person's own `orch relay send`); a text without the field, or with `helper`, is handled as
 before on every receiver.
@@ -150,7 +151,7 @@ No new route: an optional `body.request_state` on ordinary `text` messages from 
 each with `reply_to` = the asking message. Values: `waiting` (on the `Passed on to` receipt: their person has not
 said yes), `accepted` (ORCH-6311: said yes, by the person or by a standing allow, and no helper has read it yet; on that
 receipt when a standing allow said it, else one more receipt with the text `Delivered`, `body.general: true`),
-`working` (a helper has read it: one more receipt, `Working on it`, `body.general: true`), `answered` (on the answer their person released), `done` (on the result), `declined` (on the
+`working` (a helper has read it: one more receipt, `Working on it`, `body.general: true`), `answered` (on the answer their person released), `done` (on the result; for a text that joined a handed-over task, ORCH-6417, on one more receipt with the text `Done`, `body.general: true`, when that task is finished), `declined` (on the
 text `Not taken on`, optionally followed by `Reason: <line>`; a plain text, so an older workspace reads it as their
 answer). The receiver of a state takes it only from the workspace it sent that message to, only these words, and
 never goes back from answered, done or declined to working or accepted, nor from working to accepted. It is data (R3.2): it changes what the asking ticket

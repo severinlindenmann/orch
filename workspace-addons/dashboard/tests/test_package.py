@@ -39,7 +39,7 @@ def test_web_has_no_inline_styles():
         assert web_file(f"pages/{p}.js") and (
             p
             in ("review", "live", "live-layer", "addon-add")
-            + ("settings-home", "settings-limits", "settings-recorded")
+            + ("settings-home", "settings-limits", "settings-recorded", "settings-spare")
             or web_file(f"pages/{p}.css")
         )
         assert f'src="pages/{p}.js"' in web_file("index.html").decode()

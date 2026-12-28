@@ -2662,16 +2662,18 @@ def stack(root: Path, only: str | None = None) -> list[dict]:
     by_id = {t.get("id"): t for t in shown if isinstance(t, dict)}
     waited = attention.waited_on(_waiting_rows(root, stored)) if out else {}
     for r in out:
-        asked = next(
+        q = next(
             (
-                q.get("asked_by")
+                q
                 for q in (by_id.get(r["ticket"]) or {}).get("questions") or []
                 if isinstance(q, dict) and q.get("id") == r["key"]
             ),
-            None,
+            {},
         )
+        # ORCH-6418: a task another workspace hands over asks as its request does
+        new = {"new_request": True} if q.get("kind") == "relay:allow" else {}
         r["waits"] = attention.waits_of(
-            {**r, "asked_by": asked}, by_id.get(r["ticket"]), waited.get(r["ticket"])
+            {**r, "asked_by": q.get("asked_by"), **new}, by_id.get(r["ticket"]), waited.get(r["ticket"])
         )
     # grouped: the ticket (round) with the longest-waiting card first, then its tasks in checklist order,
     # cards without a task last; inside a group oldest first

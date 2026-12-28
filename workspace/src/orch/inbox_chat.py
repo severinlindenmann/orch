@@ -240,7 +240,9 @@ MOVED_OFF = "the item it was made for moved to "
 
 
 def _card(t: dict) -> dict | None:
-    return next((q for q in t.get("questions") or [] if q.get("kind") == "relay:request"), None)
+    """The card a message may wait on: a request's, or that of a task handed over (ORCH-6417)."""
+    kinds = ("relay:request", "relay:allow")
+    return next((q for q in t.get("questions") or [] if q.get("kind") in kinds), None)
 
 
 def _others_wait(root: Path, t: dict, qid: str, mid: str, to_words: str, held: bool) -> tuple | None:

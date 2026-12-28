@@ -458,6 +458,17 @@ def test_launch_refuses_while_a_job_is_live(proj, monkeypatch):
         addonjob.launch(proj, ["alpha"], "/bin/orch-fake", {})
 
 
+def test_a_job_of_another_workspace_is_named(proj, tmp_path, monkeypatch):
+    """ORCH-6418: "already adding" said nothing here, where nobody added anything."""
+    monkeypatch.setattr(addonjob, "_popen", lambda *a, **k: pytest.fail("started"))
+    _write({**_base(proj), "workspace": str(tmp_path / "Print shop")})
+    said = "already adding add-ons in the workspace Print shop"
+    with pytest.raises(Refused, match=said):
+        addonjob.launch(proj, ["alpha"], "/bin/orch-fake", {})
+    with pytest.raises(Refused, match=said):
+        addonjob.attach(proj, ["alpha"])
+
+
 def test_launch_refuses_while_orch_updates(proj, monkeypatch):
     monkeypatch.setattr(addonjob, "_popen", lambda *a, **k: pytest.fail("started"))
     monkeypatch.setattr(addonjob, "_update_running", lambda: True)

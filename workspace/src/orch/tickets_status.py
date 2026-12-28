@@ -798,6 +798,8 @@ def set_status(
             tickets.add_history(ticket, actor, f"Status {old} -> {target}")
         if target == "done" and old != "done":
             _note_agent_finish(ticket, actor)
+        if target != old and target in ("review", "done", "dropped"):
+            moved["tell"] = _asked_from_outside(ticket)
         if target in ("review", "done") and old not in ("review", "done"):
             moved["finished"] = True
             if actor.startswith("agent:") and isinstance(ticket.get("proof_check"), dict):
@@ -806,7 +808,15 @@ def set_status(
 
     moved: dict = {}
     t = tickets.apply_op(root, tid, op, by=by)[0]  # apply_op takes the copy away of a done/closed ticket
-    if moved:
+    if moved.get(
+        "tell"
+    ):  # ORCH-6418: the automation's pass sends the result back now, not up to a minute later
+        from orch import runs
+
+        with contextlib.suppress(OSError):
+            runs.wake_path(root).parent.mkdir(parents=True, exist_ok=True)
+            runs.wake_path(root).touch()
+    if moved.get("finished"):
         tickets.space_report(root, t, "finished")
     if moved.get("challenge"):
         from orch import challenger
@@ -814,6 +824,16 @@ def set_status(
         with contextlib.suppress(Exception):  # its own process; a start problem never holds the move
             challenger.start(root, t["id"])
     return t
+
+
+def _asked_from_outside(ticket: dict) -> bool:
+    """Another workspace handed this ticket over or asked for it, so it hears how it ended
+    (relay.sync_peer_results decides what is told)."""
+    r = (ticket.get("ext") or {}).get("relay")
+    if not isinstance(r, dict):
+        return False
+    asks = r.get("asks") if isinstance(r.get("asks"), list) else []
+    return bool(r.get("message")) and str(r.get("from") or "").startswith("ws_") or bool(asks)
 
 
 DUE_MSG = "due must be a date like 2026-11-10 or a time like 18:30."
