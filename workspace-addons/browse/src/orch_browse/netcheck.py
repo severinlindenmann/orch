@@ -306,14 +306,28 @@ def resolve_checked(
     return (v4 or addrs)[0], "allowed"
 
 
+# what a lookup says when the name has no IPv6 address: the network has no prefix of its own
+_NO_ADDRESS = frozenset(
+    getattr(socket, n) for n in ("EAI_NONAME", "EAI_NODATA", "EAI_ADDRFAMILY") if hasattr(socket, n)
+)
+
+
 def nat64_prefixes(getaddrinfo=socket.getaddrinfo) -> list[NET]:
-    """The network's own NAT64 prefixes (RFC 7050: the AAAA answers for ipv4only.arpa). The prefix length is
-    found from where the well-known 192.0.0.170/171 sits in the answer (RFC 6052: 32 to 96 bits)."""
+    """The network's own NAT64 prefixes, [] also when they could not be read (read_nat64 tells the two apart)."""
+    return read_nat64(getaddrinfo) or []
+
+
+def read_nat64(getaddrinfo=socket.getaddrinfo) -> list[NET] | None:
+    """The network's own NAT64 prefixes (RFC 7050: the AAAA answers for ipv4only.arpa); [] when it has none, None
+    when the lookup failed. The prefix length is found from where the well-known 192.0.0.170/171 sits in the
+    answer (RFC 6052: 32 to 96 bits)."""
     out: list[NET] = []
     try:
         infos = getaddrinfo("ipv4only.arpa", 80, family=socket.AF_INET6, type=socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        return out if e.errno in _NO_ADDRESS else None
     except (OSError, UnicodeError):
-        return out
+        return None
     known = {ipaddress.IPv4Address("192.0.0.170"), ipaddress.IPv4Address("192.0.0.171")}
     for *_, sa in infos:
         try:

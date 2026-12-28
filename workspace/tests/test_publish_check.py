@@ -121,6 +121,25 @@ def test_an_app_check_names_the_files_it_leaves_out_and_the_next_step(proj, run)
     assert json.loads(out)["skipped"] == ["lib/secrets.js", "secrets.py"]
 
 
+def test_an_app_leaves_out_a_secrets_folder_and_names_it(proj, run):
+    """#6842: a plain-named file in secrets/ went to the server, while a folder share left it out."""
+    turn_on(proj, "publish")
+    folder = proj / "app"
+    for d in ("lib/Secrets", "secrets/deep", "empty/secrets"):
+        (folder / d).mkdir(parents=True)
+    (folder / "app.toml").write_text('name = "demo"\nstack = "static"\n')
+    for name in ("index.html", "lib/a.js", "lib/Secrets/b.txt", "secrets/db.txt", "secrets/deep/c.txt"):
+        (folder / name).write_text("x = 1\n")
+    report: dict = {}
+    data = publish.pack(folder, root=proj, name="demo", report=report)
+    names = tarfile.open(fileobj=io.BytesIO(data)).getnames()
+    assert sorted(names) == ["app.toml", "index.html", "lib/a.js"]
+    assert report == {"skipped": ["lib/Secrets/", "secrets/"]}, "an empty one is not worth a line"
+    code, out, err = run("publish", "check", str(folder))
+    assert code == 0, err
+    assert "Left out (look like secrets): lib/Secrets/, secrets/" in out and "rename it" in out
+
+
 def test_a_left_out_app_file_with_a_secret_in_its_name_is_not_quoted(proj):
     folder = proj / "app"
     folder.mkdir()
