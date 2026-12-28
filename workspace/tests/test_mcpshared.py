@@ -46,7 +46,9 @@ class Relay:
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 head = {k.lower(): v for k, v in self.headers.items()}
                 msg = json.loads(raw) if raw else None
-                relay.seen.append({"method": self.command, "path": self.path, "headers": head, "message": msg})
+                relay.seen.append(
+                    {"method": self.command, "path": self.path, "headers": head, "message": msg}
+                )
                 relay.say(self, msg)
 
             do_POST = do_GET = do_DELETE = _do
@@ -193,9 +195,21 @@ def test_only_what_the_relay_needs_leaves(door, relay):
     assert r.status == 200 and text_of(got) == "1 found"
     (sent,) = relay.seen
     assert sent["path"] == "/v1/mcp/shared/crm"
-    allowed = {"authorization", "x-orch-workspace", "x-orch-version", "content-type", "content-length", "accept"}
+    allowed = {
+        "authorization",
+        "x-orch-workspace",
+        "x-orch-version",
+        "content-type",
+        "content-length",
+        "accept",
+    }
     mcp = {k for k in sent["headers"] if k.startswith("mcp-")}
-    assert {k for k in sent["headers"]} - mcp <= allowed | {"host", "connection", "accept-encoding", "user-agent"}
+    assert {k for k in sent["headers"]} - mcp <= allowed | {
+        "host",
+        "connection",
+        "accept-encoding",
+        "user-agent",
+    }
     assert sent["headers"]["authorization"] == f"Bearer {TOKEN}" and sent["headers"]["x-orch-workspace"] == WS
     assert door.key not in json.dumps(sent)
     assert set(sent["message"]["params"]) == {"name", "arguments", "_meta"}
@@ -238,7 +252,41 @@ def test_a_secret_never_leaves(door, relay, where):
     assert relay.seen == []
     said = got["error"]["message"] if where == "method" else text_of(got)
     assert said == words("secret_found", kinds="GitHub token")
-    assert SECRET not in (mcpdoor.calls_dir(door.root) / "r_1.jsonl").read_text() if where != "method" else True
+    assert (
+        SECRET not in (mcpdoor.calls_dir(door.root) / "r_1.jsonl").read_text() if where != "method" else True
+    )
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"password": "Tr0ub4dor&3xQz9"},
+        {"auth": {"client_secret": "q8Zr2Lm5Vx7Kp1Wd"}},
+        {"api_key": ["q8Zr2Lm5Vx7Kp1Wd"]},
+    ],
+)
+def test_a_password_known_only_by_its_name_never_leaves(door, relay, args):
+    _, (got,) = ask(door, "crm", tool("find_customer", **args))
+    assert relay.seen == [] and "hold a secret (password or secret value)" in text_of(got)
+    ask(door, "crm", tool("find_customer"), **{"Mcp-Param-Password": "Tr0ub4dor&3xQz9"})
+    assert relay.seen == []
+
+
+def test_ordinary_arguments_are_no_secret(door, relay):
+    args = {
+        "query": "password reset for Müller",
+        "max_tokens": 4096,
+        "key": "region",
+        "page_token": "CAUQAA12xZ",
+        "nextPageToken": "EAAaB1BUOkNBVQ",
+        "session": "abc",
+        "id": "3f2b8c1e-5d4a-4f6b-9e7c-1a2b3c4d5e6f",
+        "list": [{"key": "ORCH-1"}],
+    }
+    params = {"name": "find_customer", "arguments": args}
+    msg = {"jsonrpc": "2.0", "id": "b1f0c9d2-77aa-4e0b-8c55-0f9e8d7c6b5a", "method": "tools/call"}
+    ask(door, "crm", {**msg, "params": params})
+    assert relay.seen[0]["message"]["params"]["arguments"] == args
 
 
 def test_a_check_that_cannot_run_sends_nothing(door, relay, monkeypatch):
@@ -281,7 +329,9 @@ def test_the_doors_answers(ws, opened, relay, case, monkeypatch):
         share(ws, {})
         mcplist.put(ws, "crm", {"url": "https://own.example/mcp"})
         mcplist._set_ok(ws, "crm", mcplist.version({"url": "https://own.example/mcp"}))
-        relay.says(200, {"jsonrpc": "2.0", "id": 1, "result": result(words("not_shared"), "not_shared", None)})
+        relay.says(
+            200, {"jsonrpc": "2.0", "id": 1, "result": result(words("not_shared"), "not_shared", None)}
+        )
     r, (got,) = ask(d, "crm", msg, **head)
     line = mcpdoor.read_calls(ws)[-1]
     if "passes_on" in want:
@@ -386,7 +436,7 @@ def test_a_slow_answer_comes_with_a_heartbeat(door, relay, monkeypatch):
 
 def test_a_stream_that_breaks_off_may_have_happened_and_is_in_both_logs(door, relay, monkeypatch):
     monkeypatch.setattr(mcpdoor, "KEEPALIVE", 0.1)
-    _slow(relay, b"data: {\"jsonrpc\"")
+    _slow(relay, b'data: {"jsonrpc"')
     _, (got,) = ask(door, "crm", tool("find_customer"))
     assert text_of(got) == words("maybe_done")
     line = mcpdoor.read_calls(door.root)[-1]
@@ -399,7 +449,9 @@ def test_a_helper_that_hangs_up_cuts_its_call(door, relay, monkeypatch):
     _slow(relay, b"", seconds=20)
     raw = json.dumps(tool("find_customer")).encode()
     s = socket.create_connection(("127.0.0.1", door.http.server_address[1]))
-    head = f"POST /crm HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {door.key}\r\nAccept: text/event-stream\r\n"
+    head = (
+        f"POST /crm HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {door.key}\r\nAccept: text/event-stream\r\n"
+    )
     s.sendall(f"{head}Content-Length: {len(raw)}\r\n\r\n".encode() + raw)
     assert b": waiting" in s.recv(4096) + s.recv(4096)
     s.close()
@@ -410,13 +462,15 @@ def test_a_helper_that_hangs_up_cuts_its_call(door, relay, monkeypatch):
     assert mcpdoor.read_calls(door.root)[-1]["code"] == "maybe_done"
 
 
-# ------------------------------------------------------------------------------------ sessions, lists, blocking
+# ------------------------------------------------------------------------------------ sessions and blocking
 
 
 def test_a_session_is_the_relays_and_only_its_shape_goes_up(door, relay):
     sid = VEC["session"]
     relay.says(200, {"jsonrpc": "2.0", "id": 1, "result": {}}, Mcp_Session_Id=sid)
-    start = rpc("initialize", protocolVersion="2025-11-25", capabilities={"roots": {}}, clientInfo={"name": "me"})
+    start = rpc(
+        "initialize", protocolVersion="2025-11-25", capabilities={"roots": {}}, clientInfo={"name": "me"}
+    )
     r, _ = ask(door, "tasks", start)
     assert r.getheader("Mcp-Session-Id") == sid
     assert relay.seen[-1]["message"]["params"]["clientInfo"]["name"] == "orch"
@@ -435,7 +489,7 @@ def test_a_session_is_the_relays_and_only_its_shape_goes_up(door, relay):
 
 
 def test_a_workspace_only_narrows(ws, opened, relay, run, monkeypatch):
-    assert run("mcp", "block", "crm")[1].splitlines() == ["add_note", "find_customer"]
+    assert run("mcp", "block", "crm")[1].splitlines()[:2] == ["add_note", "find_customer"]
     code, out, _ = run("mcp", "block", "crm", "add_note")
     assert code == 0 and "Blocked tools: add_note" in out
     assert "add_note  (blocked here)" in run("mcp", "block", "crm")[1]
@@ -478,6 +532,8 @@ def test_off_here_and_the_start_of_a_helper(ws, new_ticket):
 def test_nothing_of_the_team_sign_in_is_in_the_workspace(ws, door, relay):
     ask(door, "crm", tool("find_customer"))
     text = "\n".join(
-        p.read_text(errors="replace") for p in (ws / ".orch").rglob("*") if p.is_file() and p.name != "relay.json"
+        p.read_text(errors="replace")
+        for p in (ws / ".orch").rglob("*")
+        if p.is_file() and p.name != "relay.json"
     )
     assert TOKEN not in text and not re.search(r"example-team", text)

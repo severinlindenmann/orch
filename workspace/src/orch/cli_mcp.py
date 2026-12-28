@@ -1,7 +1,7 @@
-"""`orch mcp list | add | import | block | remove | ok | signin | signout | log`: the workspace's one MCP server
-list, for every helper tool (mcplist.py, ORCH-4405), servers moved in from a tool (mcpimport.py, ORCH-4622),
-and one sign-in per server kept by orch (mcpsignin.py, mcpoauth.py, ORCH-4406). Servers the relay admin shared
-are listed too; only the admin changes those."""
+"""`orch mcp list | add | import | block | remove | ok | signin | signout | log`: the workspace's one MCP
+server list, for every helper tool (mcplist.py, ORCH-4405), servers moved in from a tool (mcpimport.py,
+ORCH-4622), and one sign-in per server kept by orch (mcpsignin.py, mcpoauth.py, ORCH-4406). Servers the
+relay admin shared are listed too; only the admin changes those."""
 
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def add_parsers(sub, common) -> None:
     k = s.add_parser(
         "block",
         parents=[common],
-        help="keep tools of a server the relay admin shares from helpers here; without a tool: list its tools",
+        help="keep tools of a server the relay admin shares from helpers here; no tool named: list them",
     )
     k.add_argument("name")
     k.add_argument("tool", nargs="*", help="a tool by its exact name")

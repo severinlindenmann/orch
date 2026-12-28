@@ -1,6 +1,6 @@
-"""The walk of relay/tests/mcp_shared_door.rs (ORCH-5192), started by it: a fresh workspace linked to the test relay
-uses a shared server through orch's own door, as a helper run does, while the admin takes things away. Prints each
-step; `CALL <id>` lines are the call ids of the workspace's log."""
+"""The walk of relay/tests/mcp_shared_door.rs (ORCH-5192), started by it: a fresh workspace linked to the
+test relay uses a shared server through orch's own door, as a helper run does, while the admin takes
+things away. Prints each step; `CALL <id>` lines are the call ids of the workspace's log."""
 
 import http.client
 import json
@@ -62,7 +62,7 @@ class Helper:
 
 
 def main(root: Path) -> None:
-    from orch import init, mcpdoor, mcplist, net, relay_pairing, tickets
+    from orch import init, mcpdoor, mcplist, net, relay, relay_pairing, tickets
 
     def names(helper):
         return [t["name"] for t in helper.ask("tools/list")[1]["result"]["tools"]]
@@ -72,8 +72,7 @@ def main(root: Path) -> None:
         assert want in got if isinstance(got, str) else want == got, f"wanted {want!r}"
 
     init.init(root)
-    net.write_json(net.secrets_dir(root) / "relay.json", {"url": RELAY, "workspace": WS, "token": KEY}, True)
-    relay_pairing.refresh(root)
+    relay.connect(root, RELAY, WS, KEY)
     (mine,) = [e for e in mcplist.entries(root) if e["name"] == SERVER]
     step("the refresh brings it, to be used through the relay", "relay", mine["source"])
     tid = tickets.create(root, "Walk", "human:tester")["id"]
@@ -130,10 +129,11 @@ def main(root: Path) -> None:
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="orch-walk-", ignore_cleanup_errors=True) as tmp:
+    tests = Path.home() / ".orch-test"  # a test workspace keeps its keys only in a test home there
+    tests.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="mcp-walk-", dir=tests, ignore_cleanup_errors=True) as tmp:
         os.environ["ORCH_HOME"] = str(Path(tmp) / "home")
-        os.environ["HOME"] = str(Path(tmp) / "person")
-        (Path(tmp) / "person").mkdir()
-        (Path(tmp) / "ws").mkdir()
+        for d in ("home", "ws"):
+            (Path(tmp) / d).mkdir(mode=0o700)
         main(Path(tmp) / "ws")
     sys.exit(0)

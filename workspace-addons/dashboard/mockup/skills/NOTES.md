@@ -84,3 +84,7 @@
   fields follow under "More about this skill" (`.sheet-section`, no toggle). Connected services and Logins offer Ask
   the helper beside the command (the mockup's `data-chat` sends it to the Chat mockup). An empty Connected services tab
   says it once, in its empty state.
+
+- ORCH-5192 (one team sign-in on the relay): a server the relay admin signed in to once says "Signed in by your relay
+  admin" and "Web service, used through the relay"; there is no Sign in button, because nobody signs in here. When this
+  workspace has its own server of that name, the panel adds that the relay's one is used instead. Demo: Support tickets.

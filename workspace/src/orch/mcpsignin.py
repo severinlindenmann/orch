@@ -211,7 +211,9 @@ def target(root: Path, name: str) -> dict:
             f"There is no MCP server named {name}. Add it first: orch mcp add {name} --url <address>"
         )
     if any(e["source"] == "relay" for e in found):
-        raise Refused(f"The relay admin signs in to {name} for everyone: there is nothing to sign in to here.")
+        raise Refused(
+            f"The relay admin signs in to {name} for everyone: there is nothing to sign in to here."
+        )
     admin = [e for e in found if e["source"] == "admin"]
     if admin:  # the admin's server owns the name: never a workspace entry of the same name
         found = admin

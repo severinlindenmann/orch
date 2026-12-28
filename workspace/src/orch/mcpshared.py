@@ -1,11 +1,11 @@
 """An MCP server the relay admin shares with one team sign-in, behind orch's MCP door (ORCH-5192,
-contracts/mcp-shared.md). The door calls it through the relay with the workspace's own relay key; the sign-in,
-the server's address and what is allowed stay on the relay, which decides on every call. Nothing here looks for
-a sign-in or waits for a person.
+contracts/mcp-shared.md). The door calls it through the relay with the workspace's own relay key; the sign-
+in, the server's address and what is allowed stay on the relay, which decides on every call. Nothing here
+looks for a sign-in or waits for a person.
 
-What leaves is written anew from what was read: only the parts of a message the relay uses, checked for secrets
-first (R5.2). A call is sent once. Whether it may have happened is told by how far it came: no connection means
-no, anything after that without a readable answer means maybe."""
+What leaves is written anew from what was read: only the parts of a message the relay uses, checked for
+secrets first (R5.2). A call is sent once. Whether it may have happened is told by how far it came: no
+connection means no, anything after that without a readable answer means maybe."""
 
 from __future__ import annotations
 
@@ -27,12 +27,13 @@ SOURCE = "relay"  # in mcplist.entries
 KEY = "io.severin.orch/mcp-shared"  # the relay's own word in an answer: {call, code}
 MAX_CALL = 1024 * 1024
 CONNECT = 15
-READ = 60  # the relay gives a sign of life every 15 seconds
+READ = 60  # a waiting relay writes a heartbeat every 15 seconds
 SESSION = re.compile(r"mcs_[A-Za-z0-9_-]{43}")
 CALL_ID = re.compile(r"mc_[a-z0-9]{16}")
 CODE = re.compile(r"[a-z_]{1,40}")
 VERSION = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 PARAM = re.compile(r"mcp-param-[!#$%&'*+.^_`|~0-9a-z-]+")
+PAGING = re.compile(r"(?i)(?:page|next|sync|cursor|continuation|resume|start|delta)[_.-]?token\Z")
 META_VERSION = mcpdoor_up.MCP_META + "protocolVersion"
 META_CAPS = mcpdoor_up.MCP_META + "clientCapabilities"
 # the parts of `params` that go on, by method; of every other method only its name does
@@ -57,7 +58,8 @@ RESULTS = {
 # the door's own words; the relay's come with its answer
 WORDS = {
     "not_shared": "{server} is not shared with this workspace. Go on without it.",
-    "rate_limited": "This workspace made too many calls in a minute. Wait a minute, then call the tool again.",
+    "rate_limited": "This workspace made too many calls in a minute. Wait a minute, "
+    "then call the tool again.",
     "call_too_big": "This call is too big for the relay. Send less.",
     "maybe_done": "The call to {server} was cut before its answer arrived. It may already have happened; "
     "check before you repeat it.",
@@ -155,7 +157,7 @@ def message(msg: dict) -> dict:
 
 
 def headers(helper: dict, msg: dict) -> dict:
-    """The MCP headers that go to the relay: made from the message, and the helper's own only in their shape."""
+    """The MCP headers that go to the relay: made from the message, the helper's own only in their shape."""
     low = {k.lower(): v for k, v in helper.items()}
     out = {}
     if VERSION.fullmatch(low.get("mcp-protocol-version", "")):
@@ -173,13 +175,29 @@ def headers(helper: dict, msg: dict) -> dict:
     return out
 
 
+def _named(v, name: str = ""):
+    """`name: value` for every text under a name that only ever holds a secret (password, client_secret):
+    such a value is often known by its name alone. The token that asks for the next page of a list is none."""
+    from orch import secretscan
+
+    if isinstance(v, dict):
+        for k, x in v.items():
+            yield from _named(x, str(k))
+    elif isinstance(v, list):
+        for x in v:
+            yield from _named(x, name)
+    elif isinstance(v, str) and secretscan._strong_name(name) and not PAGING.search(name):
+        yield f"{name}: {v}"
+
+
 def secrets_in(root, msg: dict, head: dict) -> str:
     """The kinds of secrets in what is about to leave, for the helper; "" when there is none. Raises when the
     check cannot run: then nothing is sent."""
     from orch import secretscan
 
-    values = {k: _decoded(v) for k, v in head.items() if k.startswith("mcp-param-")}
-    texts = [text for _field, text in secretscan._leaves([msg, values])]
+    params = {k.removeprefix("mcp-param-"): _decoded(v) for k, v in head.items() if PARAM.fullmatch(k)}
+    texts = [text for _field, text in secretscan._leaves([msg, params])]
+    texts += _named([msg.get("params"), params])
     try:
         found = secretscan.find("\n".join(texts), root, strict=False, shape=True)
     except Exception:  # noqa: BLE001 - a check that cannot run is never a pass
@@ -205,7 +223,7 @@ class Shared(mcpdoor_up.Remote):
     # one request to the relay
 
     def call(self, method: str, url: str | None, headers: dict, body: bytes | None = None, beat=None):
-        """The open answer of the relay; an error it says about MCP or a session is an answer too. Stopped with
+        """The open answer of the relay; an error about MCP or a session is an answer too. Stopped with
         its code for every other one. The relay's address comes from the workspace's link alone."""
         root = self.door.root
         try:
