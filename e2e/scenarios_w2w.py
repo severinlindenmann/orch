@@ -97,10 +97,10 @@ def known(e, ok: bool, ticket: str, what: str) -> str:
     return "" if ok and not what else (f" [now works, drop the marker: {ticket} {what}]" if ok else f" [known break {ticket}: {what}]")
 
 
-def _allow(n: Net, word: str) -> dict | None:
+def _allow(n: Net, word: str, title: str = "") -> dict | None:
     """Fernscout's person answers the one waiting allow card (None: no card waits, the task was allowed
-    before with Always)."""
-    waiting = [t for t in n.tickets(F) if t["status"] == "waiting"
+    before with Always). title: of this task alone; another flow may have left a card of its own open (MSG-N)."""
+    waiting = [t for t in n.tickets(F) if t["status"] == "waiting" and title in t["title"]
                and any(q.get("kind") == "relay:allow" and q.get("answer") is None for q in t.get("questions") or [])]
     if not waiting:
         return None
@@ -151,7 +151,7 @@ def _hand_over(n: Net, ticket: str, title: str, *checks: str, word: str = "Do it
     mid = e.orchj(M, "relay", "delegate", i[F], title, "--text", f"Details for: {title}", *args, "--ticket", ticket,
                   by="agent:e2e")["id"]
     n.tick(F)
-    _allow(n, word)
+    _allow(n, word, title)
     n.tick(F)  # the allowed task becomes Fernscout's ticket and its helper works it
     return mid, _copy(n, mid)
 
@@ -325,9 +325,9 @@ def flow_b(e):
     return "allowed once, worked, summary and file back on Management's ticket, its helper went on; later message with no person"
 
 
-@scenario("MSG-O", local_only=True)
-def flow_o(e):
-    """O. ORCH-5126: a handed-over task comes back, and the asking ticket's own page shows it. Management hands
+@scenario("MSG-P", local_only=True)
+def flow_p(e):
+    """P. ORCH-5126: a handed-over task comes back, and the asking ticket's own page shows it. Management hands
     a task to Fernscout from a ticket, Fernscout's helper finishes it, the result text and result.md come back.
     The file is then on Management's ticket (not only a line in its history), the hand-over line names who
     handed it over, and the helper-start line has no empty bracket. In the dashboard, with real clicks
@@ -338,7 +338,7 @@ def flow_o(e):
     from scenarios_look import browser_half, find_node, find_pw_dir
 
     n = net(e)
-    t = e.orchj(M, "ticket", "new", "O: plant list for the catalogue")["id"]
+    t = e.orchj(M, "ticket", "new", "P: plant list for the catalogue")["id"]
     mid, ft = _hand_over(n, t, "O make the plant list", "List the plants")
     n.tick(F)  # Fernscout tells its result
     n.tick(M)  # the result text and its file arrive

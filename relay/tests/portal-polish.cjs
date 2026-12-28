@@ -435,6 +435,12 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   failing.clear();click(byText(d.querySelector('[data-load-error=links]'),'button','Try again'));await wait();await settle();
   check('ORCH-5655 groups: Try again reads the links again',()=>{assert.equal(d.querySelector('[data-load-error]'),null);assert.equal(cell(),'None')});
   w.portalDemo.groups[0].talk=true;w.fetch=real}
+ // #6101: the admin gives the relay the name its partners see.
+ await go('partners');
+ check('#6101 partners: the name partners see is the address until there is one',()=>assert.equal(d.querySelector('#relay-name').textContent,'Partners see this relay as relay.example'));
+ for(const [typed,shown] of [[' Acme AG ','Acme AG'],['','relay.example']]){
+  click(byText(app(),'button','Change name'));const f=dlg().querySelector('form');f.elements.relayName.value=typed;f.requestSubmit();await wait();await settle();
+  check('#6101 partners: '+(typed.trim()?'a name is saved and shown':'an empty name shows the address again'),()=>{assert.equal(w.portalDemo.relay_name,typed.trim()||null);assert.equal(d.querySelector('#relay-name strong').textContent,shown)})}
  // ORCH-5668: the relay answers the reports in pages; every count is of all of them.
  {const real=w.fetch,one=w.portalDemo.problems[0],page=(ids,status,next)=>({status:200,ok:true,text:async()=>JSON.stringify({items:ids.map(id=>({...one,id,status})),next,readers:[]})});
   w.fetch=async(url,...rest)=>{const u=new w.URL(url,w.location.href);return u.pathname!=='/admin/api/problems'?real(url,...rest):u.searchParams.get('after')==='p2'?page(['pb_3'],'new',null):page(['pb_1','pb_2'],'new','p2')};

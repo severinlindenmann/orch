@@ -1,0 +1,70 @@
+{
+  "schema": "orch.ticket/1",
+  "id": "t_7k3f9q",
+  "title": "Spring campaign",
+  "status": "open",
+  "created_at": "2026-11-18T09:12:00Z",
+  "updated_at": "2026-11-18T09:12:00Z",
+  "checklist": [],
+  "refs": [],
+  "questions": [],
+  "history": [
+    {
+      "at": "2026-11-18T09:12:00Z",
+      "by": "human:severin",
+      "text": "Created"
+    },
+    {
+      "at": "2026-11-18T09:12:00Z",
+      "by": "human:severin",
+      "text": "Human review needed: off"
+    },
+    {
+      "at": "2026-11-18T09:12:00Z",
+      "by": "human:severin",
+      "text": "Pinned"
+    }
+  ],
+  "choices": {
+    "state": "running",
+    "at": "2026-11-18T09:12:00Z",
+    "on": [
+      {
+        "id": "publish.answers",
+        "name": "A page where people answer",
+        "say": "People open a link and answer; you get the result.",
+        "how": "Everyone picks their Fridays; answers return to this ticket",
+        "tell": "Make a small page where people answer. Publish it only after the person's yes.",
+        "yes": "Shared only after your yes.",
+        "holds": [
+          "file",
+          "app"
+        ],
+        "by": "orch",
+        "task": "c3",
+        "own_task": true
+      },
+      {
+        "id": "way.table",
+        "name": "Compare in a table",
+        "how": "Compares the three places",
+        "tell": "Show the comparison as one table.",
+        "by": "person",
+        "off": true
+      }
+    ],
+    "maybe": [
+      {
+        "id": "way.second-look",
+        "name": "A second helper checks it",
+        "how": "Looks for mistakes first"
+      }
+    ],
+    "assumed": [
+      "The party is in summer 2027"
+    ],
+    "open": [
+      "Who pays for drinks"
+    ]
+  }
+}

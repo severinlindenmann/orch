@@ -141,6 +141,9 @@ tokens file is removed once no such browser is left.
   the arrows, Undo); a tap on the row opens the tabs (Waiting, the groups, Answered), Auto Review and the list.
   **Answered > Done by itself** lists what orch decided without a card, each line with one way back (Undo, or Release
   anyway for a release that waits for a security fix).
+  An answered card leaves every open page within 2 seconds, wherever it was answered, and an older copy of the page
+  never brings it back. The marked row in the list is always the card on screen. When the page misses changes for
+  more than 30 seconds (a slow page build), one line under the heading says since when.
 - **Tickets:** every row ends in one state mark (an icon and one word); a click on the row opens the ticket at its
   question. One button at the end of the view row says how many tickets the list leaves out ("13 hidden", or "All tickets")
   and opens the **Show** menu: untick **Sub-tickets** to hide them, tick **Space tickets** to show the tickets of open

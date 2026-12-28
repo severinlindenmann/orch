@@ -23,6 +23,8 @@ V2_NEEDS_SERVERS = {"V2-P6", "V2-M1", "A22", "A23"}  # v2 scenarios that start t
 
 def scenario(sid: str, slow: bool = False, local_only: bool = False):
     def deco(fn):
+        if sid in REGISTRY:  # the second would replace the first, which then never runs (#6956)
+            raise ValueError(f"two scenarios are called {sid}: give one of them a free id")
         REGISTRY[sid] = {"fn": fn, "slow": slow, "local_only": local_only}
         return fn
 

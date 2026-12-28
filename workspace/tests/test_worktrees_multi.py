@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from orch import addons, config, runs, tickets, worktrees
+from orch import addons, config, publish, runs, tickets, worktrees
+from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="uses POSIX links")
 
@@ -653,3 +654,18 @@ def test_copy_make_makes_a_missing_folder_for_a_helper_that_kept_running(ws):
     worktrees.path_for(addons.workspace_id(ws), t).rmdir()
     folder, made, _ = worktrees.make_project_copy(ws, t, "app")
     assert made and folder == worktrees.group_for(ws, t) / "app"
+
+
+def test_a_page_in_a_projects_copy_can_be_shared(ws):
+    """ORCH-6426: the copies sit in a hidden folder beside the orch home; the page itself does not."""
+    folder, _ = _route(ws, ws.tids[0])
+    for rel in ("app/site", "app/.drafts"):
+        (folder / rel).mkdir()
+        (folder / rel / "index.html").write_text("<p>Hello</p>")
+    assert publish.check(ws, folder / "app" / "site")["files"] == ["index.html"]
+    assert publish.check(ws, folder / "app" / "site" / "index.html") == {"ok": True, "kind": "file"}
+    assert publish.check(ws, folder / "notes" / "n.txt") == {"ok": True, "kind": "file"}  # a link to its own
+    with pytest.raises(Refused, match="hidden folder .drafts"):
+        publish.check(ws, folder / "app" / ".drafts")
+    with pytest.raises(Refused, match="whole copy"):
+        publish.check(ws, folder)

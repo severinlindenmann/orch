@@ -61,6 +61,37 @@ def as_user(user: str, folder: str, argv: list[str]) -> list[str]:
     return [RUNUSER, "-u", user, "--", "/bin/sh", "-c", USER_CD, "sh", str(folder), *argv]
 
 
+RUN_LIMIT = 1800  # seconds one command may take
+
+
+def _run_apart(argv: list[str], env: dict | None, stdin: str) -> subprocess.CompletedProcess:
+    """Runs a workspace user's program in a session of its own. It is done when the program itself ends: a child it
+    leaves behind with its output open is not waited for (#5887), what came out until then counts."""
+    p = subprocess.Popen(argv, cwd=Path("/"), env=env, text=True, start_new_session=True, stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)  # fmt: skip
+    end, ended, feed = time.monotonic() + RUN_LIMIT, False, stdin
+    try:
+        while True:
+            try:
+                out, err = p.communicate(feed, timeout=1)
+                break
+            except subprocess.TimeoutExpired as e:
+                feed = None  # given once; communicate goes on where it stopped
+                if ended:  # a second after the program ended its output is still open: a child holds it
+                    out, err = ((b or b"").decode("utf-8", "replace") for b in (e.output, e.stderr))
+                    break
+                ended = p.poll() is not None
+                if not ended and time.monotonic() > end:
+                    p.kill()
+                    p.wait()
+                    raise subprocess.TimeoutExpired(argv, RUN_LIMIT) from None
+    finally:
+        for f in (p.stdin, p.stdout, p.stderr):
+            with contextlib.suppress(OSError):
+                f.close()
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
 class System:
     """The real server. Tests give a fake with the same methods."""
 
@@ -72,9 +103,11 @@ class System:
         if apart:
             cwd = Path("/")  # never a folder a workspace user owns: see USER_CD
         try:
-            r = subprocess.run(argv, cwd=cwd, env=env, input="" if apart and stdin is None else stdin,
-                               capture_output=True, text=True, timeout=1800, check=False,
-                               start_new_session=apart)  # fmt: skip
+            if apart:
+                r = _run_apart(argv, env, stdin or "")
+            else:
+                r = subprocess.run(argv, cwd=cwd, env=env, input=stdin, capture_output=True, text=True,
+                                   timeout=RUN_LIMIT, check=False)  # fmt: skip
         except FileNotFoundError as e:
             if (
                 cwd is not None and not Path(cwd).is_dir()
@@ -261,7 +294,7 @@ def _sums_line(text: str, filename: str) -> str | None:
 
 
 def _download(sysm: System, url: str, sums_url: str, filename: str, pin: str, dest: Path, what: str) -> str:
-    """dest holds the checked file: its checksum equals the pin in the fleet file AND the release's own list."""
+    """dest holds the checked file: its checksum equals the pin (fleet file or shipped list) AND the release's own list."""
     if _checked(dest, pin):
         return "ok"
     dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -272,7 +305,7 @@ def _download(sysm: System, url: str, sums_url: str, filename: str, pin: str, de
         if listed is None:
             raise Refused(f"The release of {what} lists no checksum for {filename}. Nothing was installed.")
         if listed != pin:
-            raise Refused(f"The checksum of {what} in the fleet file differs from the release's own list. "
+            raise Refused(f"The checksum pinned for {what} differs from the release's own list. "
                           "Nothing was installed: check which one is right.")  # fmt: skip
         got = Path(tmp) / filename
         sysm.fetch(url, got)
@@ -284,31 +317,35 @@ def _download(sysm: System, url: str, sums_url: str, filename: str, pin: str, de
     return "changed"
 
 
+def source(name: str, version: str, arch: str) -> tuple[str, str, str]:
+    """(address, address of the release's own checksum list, file name) of relay, publish or Kiri."""
+    if name == "kiri":  # one SHA256SUMS for all its files
+        filename = f"kiri_{version}_{DEB_ARCH[arch]}.deb"
+        base = f"{KIRI_RELEASES}/v{version}"
+        return f"{base}/{filename}", f"{base}/SHA256SUMS", filename
+    filename = f"orch-{name}-linux-{arch}"  # orch releases have one .sha256 per file ("<hex>  <name>")
+    base = f"{RELEASES}/{name}-v{version}/{filename}"
+    return base, base + ".sha256", filename
+
+
 def server_binary(name: str, release: dict, sysm: System, cache: Path = DOWNLOADS) -> tuple[Path, str]:
     """orch-relay or orch-publish at the pinned version for this processor."""
-    arch = sysm.arch()
+    arch, version = sysm.arch(), release["version"]
     pin = _pin(name, release["sha256"], arch)
-    tag = f"{name}-v{release['version']}"
-    filename = f"orch-{name}-linux-{arch}"
-    base = f"{RELEASES}/{tag}/{filename}"
-    dest = cache / f"{tag}-{arch}"
-    # orch releases have one .sha256 per file ("<hex>  <name>"); Kiri has one SHA256SUMS for all its files
-    return dest, _download(sysm, base, base + ".sha256", filename, pin, dest, f"{name} {release['version']}")
+    url, sums_url, filename = source(name, version, arch)
+    dest = cache / f"{name}-v{version}-{arch}"
+    return dest, _download(sysm, url, sums_url, filename, pin, dest, f"{name} {version}")
 
 
 def kiri_package(release: dict, sysm: System, cache: Path = DOWNLOADS) -> tuple[Path, str]:
     arch = sysm.arch()
-    deb_arch = DEB_ARCH.get(arch)
-    if deb_arch is None:
+    if arch not in DEB_ARCH:
         raise Refused(f"Kiri has no package for this server's processor ({arch}).")
     pin = _pin("kiri", release["sha256"], arch)
     version = release["version"]
-    filename = f"kiri_{version}_{deb_arch}.deb"
+    url, sums_url, filename = source("kiri", version, arch)
     dest = cache / filename
-    base = f"{KIRI_RELEASES}/v{version}"
-    return dest, _download(
-        sysm, f"{base}/{filename}", f"{base}/SHA256SUMS", filename, pin, dest, f"Kiri {version}"
-    )
+    return dest, _download(sysm, url, sums_url, filename, pin, dest, f"Kiri {version}")
 
 
 # --- backup before an upgrade, and the update policy ------------------------------------------------------------
