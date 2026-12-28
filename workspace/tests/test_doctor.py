@@ -399,6 +399,7 @@ def test_every_setting_kept_in_the_file_has_a_check():
         "update.auto",
         "github.accounts",
         *cli_config.ghlimit.SETTING_KEYS,
+        *cli_config.sandbox.KEYS,
     }
     here = {".".join(config.INSIGHTS_KEYS.get(k, (k,))) for k in set(cli_config.KEYS) - elsewhere}
     assert here <= {".".join(k) for k in settingsfile.checks()}

@@ -184,7 +184,7 @@ def _accept_all(socks: list[socket.socket], stop: threading.Event) -> None:
 def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
     from orch import sandbox
 
-    argv = [sys.executable, "-m", "orch.sandboxescape", "_probe", name, str(ctx_file)]
+    argv = [sys.executable, "-P", "-m", "orch.sandboxescape", "_probe", name, str(ctx_file)]
     if wrapped:
         argv = sandbox.wrap(argv, Path(ctx["ws"]))
     import orch
