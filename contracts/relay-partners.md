@@ -87,6 +87,11 @@ workspace message and back.
 The same keys, name, address and `seq` always give the same bytes and the same signature, so partners pin the
 exact card bytes. A later card with the same keys and a higher `seq` is accepted; a card with other keys never.
 
+**The relay's name.** The admin sets it with `PUT /admin/api/relay-card` `{"name": "Acme AG"}` (`null` = the host of the
+address again; `422 invalid` for a name the rules above refuse) or `orch-relay admin name set <name>` / `name clear`. The
+new card is served at once. A connected partner reads the card at our address again once a day and takes it when relay id,
+address and both keys are the pinned ones and `seq` is higher; until then it shows the old name.
+
 **One spelling of an origin:** lowercase, no path, query or user info, no trailing `/` or `.`, no default port
 (`:443` for https), port without leading zeros; IP v6 literals are refused (vectors `origins`).
 
