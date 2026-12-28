@@ -520,3 +520,22 @@ test('a shared computer: Not now on the install row takes it away, and nothing i
   assert.strictEqual(app.installRow(), '', 'the click does something');
   assert.ok(!Object.keys(local).some((k) => /install/.test(k)), 'a shared computer keeps nothing');
 });
+
+test('a picture that failed on a bad line comes once the line is back; one that is gone is not asked for again', async () => {
+  let bad = true;
+  const asked = (id) => calls.filter((c) => c.path === '/v1/phone/blobs/' + id).length;
+  const { app, calls } = await signedIn({ net: relay((p) => {
+    if (p === '/v1/phone/blobs/b_gone') return json(404, {});
+    if (p.startsWith('/v1/phone/blobs/')) { if (bad) throw new TypeError('Failed to fetch'); return file(); }
+    return null;
+  }), blobAgain: 10 });
+  app.blobUrl('b_pic'); app.blobUrl('b_gone');
+  await settle(() => app.blobUrl('b_pic') === null && app.blobUrl('b_gone') === null, 'both failed');
+  bad = false;
+  await settle(() => /^blob:/.test(app.blobUrl('b_pic') || ''), 'the picture is there without a reload');
+  await tick(60);
+  assert.strictEqual(asked('b_gone'), 1, 'the relay said it is gone: asked once');
+  bad = true; app.blobUrl('b_later'); await settle(() => app.blobUrl('b_later') === null, 'failed');
+  app.blobsDrop(); await tick(5); const n = asked('b_later'); await tick(80);
+  assert.strictEqual(asked('b_later'), n, 'after the sign-out nothing is asked for any more');
+});
