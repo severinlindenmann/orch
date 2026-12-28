@@ -65,6 +65,7 @@ POLICY = 1  # bump when the rules below change: a card made under older rules is
 COMMAND_MAX = 300
 TIMEOUT = 120  # seconds
 OUT_MAX = 64 * 1024  # bytes of output read; the rest is dropped
+SECRET_WORD_MIN = 4  # a shorter part of a command is found in too many lines
 TAIL_LINES = 20  # lines of output shown on the card and given to the helper
 SAFE_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 # a sign-in program may also live where its own installer puts it (the helper tools' installers)
@@ -732,6 +733,20 @@ def masked(root: Path, text: str) -> str:
     return "\n".join("(hidden: looks like a secret)" if i + 1 in bad else ln for i, ln in enumerate(lines))
 
 
+def masked_output(root: Path, spec: dict, text: str) -> str:
+    """What the card's command printed, `masked`. A command that holds a password may print it again without
+    its name (`No entry for x`), where it looks like nothing: every line with a word of it is hidden."""
+    text = masked(root, text)
+    if masked(root, spec["command"]) == spec["command"]:
+        return text
+    parts = {p for w in spec["argv"][1:] for p in (w, *re.split(r"[=:@\s]+", w))}
+    parts = {p for p in parts if len(p) >= SECRET_WORD_MIN and not p.startswith("-")}
+    return "\n".join(
+        "(hidden: repeats a word of the command)" if any(p in ln for p in parts) else ln
+        for ln in text.split("\n")
+    )
+
+
 def _tail(text: str, n: int = TAIL_LINES) -> str:
     return "\n".join(text.rstrip("\n").splitlines()[-n:])
 
@@ -821,7 +836,7 @@ def run(
         if starting:
             starting()
         code, out, secs = _exec(argv, Path(spec["cwd"]), timeout)
-        out = masked(root, out)
+        out = masked_output(root, spec, out)
         ok, reason = code == 0, None
         if code is None:
             reason = "timeout"
@@ -1645,7 +1660,7 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         say(f"\norch: it did not start: {e.strerror or e}")
         return end("exit", None, time.monotonic() - t0, "")
     secs = time.monotonic() - t0
-    text = masked(root, plain_output(raw.decode("utf-8", "replace")))
+    text = masked_output(root, spec, plain_output(raw.decode("utf-8", "replace")))
     tail = _tail(text)
     if code is None:
         say("\norch: " + error_words("cardrun-timeout", None))

@@ -1253,6 +1253,16 @@ def detect_env(environ: Mapping[str, str]) -> str | None:
     return None
 
 
+HELPER_MARKS = ("ORCH_RUN", "ORCH_TICKET", "ORCH_VIA", "ORCH_AGENT")  # set in every helper's session
+
+
+def helper_mark(environ: Mapping[str, str]) -> str | None:
+    """The name (never the value) of the variable that makes a process count as a helper's, None for a person.
+    For the words of a refusal only: it decides nothing (worktrees._agent_ticket does)."""
+    own = next((k for k in HELPER_MARKS if environ.get(k)), None)
+    return own or next((k for k in sorted(environ) if detect_env({k: environ[k]})), None)
+
+
 _CAP_WORDS = (
     ("resume", "continue"),
     ("interactive_tmux", "live session"),

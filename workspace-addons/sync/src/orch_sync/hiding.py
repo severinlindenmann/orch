@@ -6,6 +6,7 @@ takes nothing back, and the computer that wrote it may not know the key, so both
 
 import contextvars
 import re
+import shlex
 import unicodedata
 
 from orch import secretscan
@@ -16,14 +17,15 @@ HIDDEN = "[hidden]"
 REMOTE = "refs/remotes/origin/orch-state"
 UNREADABLE = "orch could not compare its texts with your saved keys"
 # the texts of a ticket that no check read when written; of a task only its text (a card's answer that asks for
-# changes becomes one), its evidence is checked when it is saved
-PARTS = ("questions", "history", "start_requires", "checklist")
+# changes becomes one), its evidence is checked when it is saved. run_attempts: what a Run card's last try printed
+PARTS = ("questions", "history", "start_requires", "checklist", "run_attempts")
 # fields with a fixed form (contracts/ticket.schema.json): never free words
 _FIXED = {
     "questions": {"id", "kind", "via", "check", "from_ticket", "asked_by", "answered_by"}
     | {"asked_at", "answered_at", "sent_at"},
     "history": {"id", "at", "by", "via", "person", "device", "addon"},
     "start_requires": {"ticket", "question"},
+    "run_attempts": {"at", "by", "reason", "state", "terminal", "started"},
 }
 _PATTERNS = [re.compile(p) for p in scan.PATTERNS.values()]
 hider_cache = contextvars.ContextVar("sync_hider", default=None)  # one per step: {} until the first use
@@ -82,6 +84,35 @@ def _hide(text, hider):
         lines[n - 1] = phone_view.redact(lines[n - 1])
     out = "\n".join(lines)
     return HIDDEN if _dirty(out, hider) else out
+
+
+def _secret_places(doc, hider):
+    """The places that repeat words of a Run card's command that holds a password. The card keeps the command
+    word by word too (`argv`, an add-on command's `op.args`), where `--password`, `x` are two texts and the second
+    alone looks like nothing; what the command printed may repeat it as well. All of these go."""
+    places = set()
+    questions = doc.get("questions")
+    for n, q in enumerate(questions if isinstance(questions, list) else []):
+        card = q.get("card") if isinstance(q, dict) else None
+        run = card.get("run") if isinstance(card, dict) else None
+        if not isinstance(run, dict):
+            continue
+        argv = run.get("argv")
+        words = [w for w in argv if isinstance(w, str)] if isinstance(argv, list) else []
+        forms = (str(run.get("command") or ""), " ".join(words), shlex.join(words))
+        if any(_dirty(f, hider) for f in forms):
+            qid = _name(q, n)
+            at = ("questions", qid, "card", "run")
+            places |= {(*at, k) for k in ("argv", "op", "changes", "undo")}
+            places |= {("questions", qid, "decision", "ran", "output"), ("run_attempts", qid, "output")}
+    return places
+
+
+def _in_secret_place(at, places):
+    """The program's own name, the kind of an operation and the names of fields stay readable."""
+    if at[-1] == "field name" or at[-2:] in (("argv", 0), ("op", "verb")):
+        return False
+    return any(at[:n] in places for n in range(3, len(at) + 1))
 
 
 def _name(item, n):
@@ -144,13 +175,15 @@ def _hidden(root, path, doc):
     if not any(doc.get(k) for k in PARTS):
         return doc, []
     hider, sent = _hider(root), None
+    places = _secret_places(doc, hider)
 
     def shown(whole):
         own, used = [], {}
 
         def hide(at, s):
             nonlocal sent
-            new = HIDDEN if _named(at[-1], s) else _hide(s, hider)
+            whole_text = _in_secret_place(at, places) or _named(at[-1], s)
+            new = HIDDEN if whole_text else _hide(s, hider)
             if new == s:
                 return s
             sent = _sent(root, path) if sent is None else sent
