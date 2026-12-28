@@ -71,7 +71,9 @@
   if(rest==='/on'){t.on=body.on;return [200,teamList()]}
   if(rest==='/key'){if(String(body.key||'').length<16)return [422,{message:'`key` is the key alone, one word of 16 to 4096 letters, digits and symbols.'}];Object.assign(t,{signed_in:'key',header:(body.header||'authorization').toLowerCase()});return [200,teamList()]}
   if(rest.startsWith('/workspaces/')){const ws=rest.split('/')[2];t.workspaces=t.workspaces.filter(x=>x!==ws);if(method==='PUT')t.workspaces.push(ws);return [200,teamList()]}
-  if(rest==='/tools'&&method==='PUT'){for(const i of l.items){const p=body.tools.find(p=>p.name===i.name);if(p&&p.hash===i.hash)delete i.ticked_as;i.ticked=!!p;if(i.state!=='gone')i.state=p?(i.ticked_as?'changed':'same'):'not_ticked'}l.items=l.items.filter(i=>i.state!=='gone'||i.ticked);return [200,{name:n,...l}]}
+  if(rest==='/tools'&&method==='PUT'){const on=l.items.filter(i=>i.ticked).map(i=>i.name+(i.ticked_as||i).hash).sort().join();
+   if(body.had&&body.had.map(p=>p.name+p.hash).sort().join()!==on)return [409,{message:'A tool changed since you looked at the list. Look again.'}];
+   for(const i of l.items){const p=body.tools.find(p=>p.name===i.name);if(p&&p.hash===i.hash)delete i.ticked_as;i.ticked=!!p;if(i.state!=='gone')i.state=p?(i.ticked_as?'changed':'same'):'not_ticked'}l.items=l.items.filter(i=>i.state!=='gone'||i.ticked);return [200,{name:n,...l}]}
   if(rest==='/tools')return [200,{name:n,newer:true,...l}];
   if(rest==='/tools/look'){if(!l.items.length){const was=state.teams;state.seedTeam('ok');const seen=state.teamTools['acme-wiki'];state.teams=was;state.teamCalls=[];seen.items.forEach(i=>{i.ticked=false;i.state='not_ticked'});state.teamTools[n]=seen}return [200,{name:n,...state.teamTools[n]}]}
   const how=options.get('signin')||state.signin.how||'account',issuer='https://login.acme.example';
