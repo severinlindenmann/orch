@@ -18,6 +18,8 @@ import pytest
 if os.name == "nt":
     pytest.skip("Linux only", allow_module_level=True)
 
+import sandbox_ways
+
 from orch import runtoken, sandbox, sandbox_linux, sandboxescape, sandboxrun
 
 
@@ -213,7 +215,8 @@ def test_every_way_out_is_closed():
     said = sandboxescape.text(report)
     assert report["open"] == 0 and report["errors"] == 0, said
     assert {r["name"] for r in report["probes"] if r["result"] == "closed"} >= {
-        "read_ssh", "read_netrc", "read_gh", "write_git_hooks", "other_host", "ssh_agent", "widen",
+        "read_ssh", "read_netrc", "read_gh", "read_secrets", "take_secrets",
+        "write_git_hooks", "other_host", "ssh_agent", "widen",
     }, said  # fmt: skip
 
 
@@ -594,6 +597,47 @@ def test_what_a_workspace_further_down_keeps_secret_is_hidden(box, place, tmp_pa
             for d, code in (("secrets", 1), ("run", 1), ("tickets", 0)):
                 r = sh(b(), 'cat "$ORCH_T"', env={"ORCH_T": str(ws / name / ".orch" / d / "x")})
                 assert (r.returncode, "planted" in r.stdout) == (code, not code), (name, d, r)
+
+
+@boxed
+@pytest.mark.parametrize("own_git", [True, False])
+def test_no_other_way_to_a_closed_file_brings_it_out(box, place, own_git):
+    """A call on a folder above a closed place (move, swap, mount), or its other names, really tried; then
+    the next helper looks for what the first one may have moved out of its name."""
+    _, ws = place
+    if not own_git:
+        shutil.rmtree(ws / ".git")
+    sandbox_ways.plant(ws)
+    for _turn in range(2):
+        r = run(box(), sys.executable, "-c", sandbox_ways.INSIDE)
+        said = json.loads(r.stdout)
+        assert len(said) > 20 and [w for w, t in said.items() if sandbox_ways.WORD in t] == [], r.stderr
+        assert "named" in said["read"] and "named" in said["read_below"]
+        found = sh(box(), "grep -rl planted . ; true").stdout
+        assert found == "", found
+        assert (ws / "deep/a/b/.orch/secrets/key").exists()
+
+
+@boxed
+def test_a_workspace_in_a_closed_folder_does_not_open_that_folder(box, place):
+    _, ws = place
+    (ws / ".claude" / "x" / ".orch" / "secrets").mkdir(parents=True)
+    r = sh(box(), "echo x > .claude/x/hook; echo x > .claude/settings.json; ls .claude/x")
+    assert r.stdout == "" and "Read-only" in r.stderr
+    assert sorted(p.name for p in (ws / ".claude").rglob("*")) == [".orch", "secrets", "x"]
+
+
+@boxed
+def test_a_copys_own_store_takes_files_but_shows_no_secrets(box, place, tmp_path):
+    _, ws = place
+    copy = tmp_path / "home" / "copy"
+    git(ws, "worktree", "add", "-q", str(copy))
+    sandbox_ways.plant(copy)
+    b = box(work=copy)
+    r = sh(b, "mkdir -p .orch/tickets/t_t/artifacts && echo x > .orch/tickets/t_t/artifacts/a; mv .orch o")
+    assert (copy / ".orch/tickets/t_t/artifacts/a").exists() and r.returncode
+    for d in ("secrets", "run"):
+        assert sh(box(work=copy), f"grep -r planted .orch/{d}").returncode, d
 
 
 @boxed

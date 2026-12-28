@@ -6,8 +6,9 @@ network, IPC and host-name spaces of its own and sees only:
     read        the system's program folders, orch and its Python, the person's tool chains, the project a
                 ticket's copy came from
     read+write  the folder it works in, the ticket store, a private temporary folder and a private home
-    closed      everything else, by not being there: the rest of the home folder, other runs, /run with every
-                socket (session bus, ssh agent, systemd), cron's folder
+    closed      everything else, by not being there: the rest of the home folder, what of a .orch has no
+                name in sandboxrun.STORE_READ, other runs, /run with every socket (session bus, ssh agent,
+                systemd), cron's folder
 
 What orch, git, an editor or the shell runs or trusts outside later stays read only inside the writable
 folders (LOCKED, STORE_OPEN, _git). A name that does not exist yet is held by an empty folder while helpers
@@ -19,7 +20,8 @@ and passes every connection to orch's proxy (sandbox_proxy) through one Unix soc
 Where the system does not let bubblewrap work, `wrap` refuses in one sentence with what to do (`why_not`).
 
 Known limits: mounts open the ticket store for every ticket, not only the run's own (orch's commands hold to
-their ticket: runtoken); a file that is replaced outside while a helper runs
+their ticket: runtoken); a workspace somebody makes inside this one while a helper runs is closed from the
+next start on; a file that is replaced outside while a helper runs
 (.git/config) loses its read-only mount for that run; SIGTERM ends the helper at once, without its two
 seconds; a git project the helper makes has the settings it gave: orch's own git calls ignore those (safegit),
 a person's do not; the names in LOCKED are closed at the top of a project and of the folder the helper works
@@ -434,9 +436,9 @@ def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
     if g.is_symlink():
         view.lock(g)  # says why it cannot be
     view.read(top)  # a workspace below the project's top folder: the rest of the project is only to read
-    for name in ("secrets", "run"):  # of a workspace up there
-        if top != work and os.path.lexists(top / ".orch" / name):
-            view.at[str(view.real(top / ".orch" / name))] = ("--ro-bind", str(st["tmp"] / "empty"))
+    if top != work and (top / ".orch").is_dir():  # of a workspace up there
+        view.lock(top / ".orch")  # says why a link cannot be
+        _named_only(view, top / ".orch", st["tmp"])
     if g.is_dir():
         view.write(g)
         own_names = _git_folder(view, g, st, base)
@@ -522,27 +524,58 @@ def _store(box, view: _View, root: Path, tmp: Path) -> None:
         if not os.path.lexists(d / name):
             (d / name).mkdir(mode=mode)
         view.lock(d / name)  # refuses a link
-    view.at[str(d / "secrets")] = ("--ro-bind", str(tmp / "empty"))
+        del view.at[str(d / name)]
+    for name in STORE_OPEN:
+        with contextlib.suppress(FileExistsError):
+            (d / name).mkdir()
+    shown = _named_only(view, d, tmp)
+    (shown / "secrets").mkdir()
+    (shown / "run").mkdir()
     view.at[str(d / "run")] = ("--bind", str(tmp / "run"))
     for kind in ("hooks", "mcp"):  # this run's own, for the helper tool's start
         with contextlib.suppress(FileNotFoundError):
             shutil.copyfile(d / "run" / f"{kind}-{box.run}.json", tmp / "run" / f"{kind}-{box.run}.json")
     for name in STORE_OPEN:
-        with contextlib.suppress(FileExistsError):
-            (d / name).mkdir()
         if (d / name).is_symlink():
             view.lock(d / name)
         view.write(d / name)
 
 
-def _others_stores(view: _View, tops, tmp: Path) -> None:
-    """Workspaces inside this one: what they keep secret and about their runs is hidden, like this one's."""
-    from orch.sandboxrun import stores
+def _named_only(view: _View, store: Path, tmp: Path) -> Path:
+    """In place of this .orch: a folder that holds only what sandboxrun.STORE_READ names, read only."""
+    from orch.sandboxrun import STORE_READ
 
-    for top in tops:
-        for d in stores(top, _locked()):
+    shown = Path(tempfile.mkdtemp(prefix="store-", dir=tmp))
+    view.at[str(store)] = ("--ro-bind", str(shown))
+    for name in STORE_READ:
+        p, at = store / name, shown / name
+        if p.is_symlink() or not p.exists() or p.parent.is_symlink():
+            continue
+        at.parent.mkdir(exist_ok=True)
+        at.mkdir() if p.is_dir() else at.touch()  # a mount needs something to lie on
+        view.at[str(p)] = ("--ro-bind", str(p))
+    return shown
+
+
+def _others_stores(view: _View, root: Path, writable, looks, tmp: Path) -> None:
+    """Workspaces inside these folders: read only, and of each only what is named. The folders above one are
+    mounts of their own: moved away, the next start would not find it by its name."""
+    from orch.sandboxrun import plain_store, stores
+
+    for top in dict.fromkeys((root, *writable, *looks)):
+        for d in stores([top]):
+            above = [p for p in reversed(d.parents) if p != top and p.is_relative_to(top)]
+            shut = any(view.at.get(str(p), ("",))[0] == "--ro-bind" for p in above)  # closed as a whole
+            _named_only(view, d, tmp)
+            for p in above if top in writable and not shut else ():
+                if str(p) not in view.at:
+                    view.write(p)
+    for d in (w / ".orch" for w in writable if w != root):  # a copy's own: files for the ticket lie in it
+        plain_store(d)
+        if d.is_dir():
+            view.write(d)
             for name in ("secrets", "run"):
-                if (d / name).is_dir() and not (d / name).is_symlink():
+                if (d / name).is_dir():
                     view.at[str(d / name)] = ("--ro-bind", str(tmp / "empty"))
 
 
@@ -655,7 +688,10 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     _hold_all(view, names, st, base)
     if work == root:
         _projects(box, view, work, st, base)
-    _others_stores(view, dict.fromkeys((root, work)), tmp)
+    looks = [view.real(p) for p in box.looks]
+    copies = view.real(box.copies) if box.copies else None
+    made = [p for p in copies.iterdir() if p.is_dir() and not p.is_symlink()] if copies else []
+    _others_stores(view, root, (work, *made), looks, tmp)
     if folder := clean.get("folder"):
         view.write(folder)
 

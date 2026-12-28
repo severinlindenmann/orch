@@ -555,3 +555,53 @@ def test_projects_in_hidden_folders_and_further_down_are_found(tmp_path):
     found, shut = sandboxrun.deeper(tmp_path, [".claude"])
     assert [p.relative_to(tmp_path).as_posix() for p in found] == [".dots", "clients/acme", "shop/vendor/lib"]
     assert shut == []
+
+
+def test_a_search_that_does_not_finish_starts_no_helper(tmp_path, monkeypatch):
+    """Else a helper could make many folders to keep a project or a workspace off the list."""
+    for n in range(30):
+        (tmp_path / f"d{n}" / "x").mkdir(parents=True)
+    (tmp_path / "zz" / "1" / "2" / "3" / "4" / "5" / ".orch").mkdir(parents=True)
+    assert sandboxrun.stores([tmp_path]) == [tmp_path / "zz/1/2/3/4/5/.orch"]
+    monkeypatch.setattr(sandboxrun, "SEEN_MAX", 20)
+    for look in (lambda: sandboxrun.stores([tmp_path]), lambda: sandboxrun.deeper(tmp_path, [])):
+        with pytest.raises(OSError, match="No helper started: .* more than 20 folders"):
+            look()
+
+
+def test_no_ticket_file_comes_through_a_link_a_helper_left(proj, new_ticket, monkeypatch):
+    """orch brings files of a copy to the ticket, outside the sandbox: never what a link there leads to."""
+    from orch import copyfiles
+
+    tid, copy = new_ticket(), proj.parent / "copy"
+    (proj / ".orch" / "secrets").mkdir(exist_ok=True)
+    (proj / ".orch" / "secrets" / "key").write_text("planted", encoding="utf-8")
+    art = copy / ".orch" / "tickets" / tid / "artifacts"
+    art.mkdir(parents=True)
+    (art / "good.txt").write_text("fine", encoding="utf-8")
+    (art / "file").symlink_to(proj / ".orch" / "secrets" / "key")
+    (art / "folder").symlink_to(proj / ".orch" / "secrets")
+    monkeypatch.chdir(copy)
+    assert copyfiles.gather(proj, tid) == ["good.txt"]
+
+
+@limited
+def test_orch_commands_work_inside_with_the_private_parts_closed(proj, new_ticket, inside):
+    """Every reading command, in a workspace that holds all the closed places."""
+    import sandbox_ways
+
+    tid = new_ticket()
+    for name in sandbox_ways.PRIVATE:
+        p = proj / ".orch" / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if not p.exists():
+            p.write_text("{}", encoding="utf-8")
+    (proj / ".orch" / "record" / "pending").mkdir(parents=True, exist_ok=True)
+    reads = (
+        f"ticket show {tid}", "ticket list", f"ticket tree {tid}", f"ticket export {tid}", "needs", "status",
+        "counts", "activity", "work-check", "rules show", "skill list", "skill check",
+        "run list", f"run status {tid}", "lock list", f"log {tid} hello", f"check add {tid} more",
+    )  # fmt: skip
+    script = "; ".join(f'ORCH {c} >o 2>&1 || {{ echo "== {c}"; tail -3 o; }}' for c in reads)
+    out, _ = inside(proj, tid, script)
+    assert out == "", out

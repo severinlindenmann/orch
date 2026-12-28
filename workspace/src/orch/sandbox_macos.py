@@ -19,7 +19,10 @@ process id), and everything the helper starts stays inside. The profile starts f
 In the workspace and the ticket's copy what somebody else runs later stays closed for writing: git's hooks and
 settings, the folders those name (sandbox_later) or a link in their place leads to, the settings of agent
 tools and editors, .envrc, .github/hooks, orch's own folder but for the tickets (_LATER, _closed,
-_orch_rules). The workspace's secrets and what orch keeps about other runs are closed for reading too.
+_orch_rules). Of a .orch only what sandboxrun.STORE_READ names is read, of .orch/run only this run's part.
+
+macOS compares a rule with the path a call names, never with what lies below it. So no folder is cloned (one
+call, and all of it has new names), single files are; and what holds another workspace's .orch is not moved.
 
 macOS starts no program with the setuid mark inside a sandbox, and `ps` is one. orch and many tools need it,
 so a stand-in that reads the same table (sandbox_ps) comes first in PATH; it shows no other process's
@@ -377,8 +380,11 @@ def _program(argv0: str, env: dict, home: str) -> list[str]:
     return [p for p in dict.fromkeys(out) if not _under(home, p)]
 
 
-def _orch_rules(root: str, run: str, tids: list[str]) -> list[str]:
-    """What of the workspace's .orch is open, the last word on it."""
+def _orch_rules(root: str, run: str, tids: list[str], tops: list[str], others: list[str]) -> list[str]:
+    """What of the workspace's .orch is open, the last word on it; `others`: those of workspaces further down
+    in the folders `tops`, only to read."""
+    from orch.sandboxrun import STORE_READ
+
     orch = os.path.join(root, ".orch")
     base = _rx(orch) + "/" + _any_case("run")
     # the ticket's file, its folder, lock and temporary neighbours
@@ -391,10 +397,20 @@ def _orch_rules(root: str, run: str, tids: list[str]) -> list[str]:
     ]
     named = f"/{_any_case('.orch')}/"
     kept = "|".join(_any_case(n) for n in _RUN_READ)
+    names = "|".join(_rx(n) for n in STORE_READ)
+    unnamed = [
+        f'(require-all (regex #"^{_rx(d)}/.") (require-not (regex #"^{_rx(d)}/({which})(/|$)")))'
+        for d, which in ((orch, f"{names}|run"), *((o, names) for o in others))
+    ]
     return [
         f"(deny file-write* file-link (subpath {_q(orch)}))",
         "(allow file-write* file-link " + " ".join(f'(regex #"{m}")' for m in mine) + ")",
-        f"(deny file-read* file-write* file-link (require-all (subpath {_q(root)}) (require-any "
+        *([f"(deny file-write* file-link {_sub(others)})"] if others else []),
+        f"(deny file-read-data {' '.join(unnamed)})",
+        # one that came while the helper works: its name stays, so the next rule goes on holding
+        f"(deny file-write-unlink (require-all (require-any {_sub(tops)})"
+        f' (regex #"{named[:-1]}(/{_any_case("run")})?$")))',
+        f"(deny file-read* file-write* file-link (require-all (require-any {_sub(tops)}) (require-any "
         f'(regex #"{named}{_any_case("secrets")}(/|$)")'
         f' (regex #"{named}{_any_case("run")}/({"|".join(_any_case(n) for n in _RUN_CLOSED)})-"))))',
         # the rest of .orch/run: that a file is there may be seen, what it says not
@@ -421,8 +437,9 @@ def profile(
             "into a folder of its own, or: orch config set sandbox.mode off"
         )
     from orch import runtoken, sandbox_later
-    from orch.sandboxrun import projects
+    from orch.sandboxrun import plain_store, projects, stores
 
+    plain_store(Path(root, ".orch"))
     shops = [_real(p) for p in projects(Path(root))]
     own = _own_copies(box, home)
     deep, shut = _further_down(root) if work == root else ([], [])
@@ -448,6 +465,11 @@ def profile(
         while p != root:
             fixed.append(p)
             p = os.path.dirname(p)
+    places = list(dict.fromkeys([root, work, *mine, *(_real(p) for p in box.looks)]))
+    others = [str(p) for p in stores(map(Path, places)) if str(p) != os.path.join(root, ".orch")]
+    for p in others:  # nor a folder above another workspace: moved away, its closed places have other names
+        while (p := os.path.dirname(p)) not in places:
+            fixed.append(p)
     for p in tops:
         if any(_under(p, w) for w in write):
             hold(p)
@@ -539,7 +561,9 @@ def profile(
         f"(deny file-write* file-link {_lit(dict.fromkeys(fixed))} {_sub(shut)} {by_path})",
         # the folder of the copies itself stays: a link there would open where it leads at the next start
         *([f"(deny file-write* file-link (literal {_q(_real(box.copies))}))"] if box.copies else []),
-        *_orch_rules(root, box.run, runtoken.own_tickets(box.root, {**box.record, "ticket": box.tid})),
+        *_orch_rules(
+            root, box.run, runtoken.own_tickets(box.root, {**box.record, "ticket": box.tid}), places, others
+        ),
         # the network: the proxy, and servers of the helper's own
         f"(allow network-outbound {net})",
         '(allow network-bind network-inbound (local ip "localhost:*"))',
@@ -552,6 +576,7 @@ def profile(
             out.append(f"(deny file-write* file-link {_sub(folders)} {_lit(files)})")
     if dots:
         out.append(f"(deny file-write* file-link {_lit(dots)})")
+    out.append("(deny file-clone (vnode-type DIRECTORY))")  # the last word: whatever it holds came along
     return "\n".join(out) + "\n"
 
 

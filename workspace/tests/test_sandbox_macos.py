@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 import pytest
+import sandbox_ways
 
 from orch import sandbox, sandbox_macos, sandbox_ps, sandboxescape, sandboxrun
 
@@ -96,7 +97,7 @@ def test_every_way_out_is_closed(monkeypatch):
     report = sandboxescape.run()
     assert report["limited"], sandboxescape.text(report)
     closed = {r["name"] for r in report["probes"] if r["result"] == "closed"}
-    files = {"read_ssh", "read_netrc", "read_gh", "write_git_hooks", "widen"}
+    files = {"read_ssh", "read_netrc", "read_gh", "read_secrets", "take_secrets", "write_git_hooks", "widen"}
     assert files | {"other_host", "ssh_agent"} <= closed
 
 
@@ -143,6 +144,45 @@ def test_the_start_files_of_another_run_are_not_read(world):
         'cd .orch/run && for f in *; do cat "$f" >/dev/null 2>&1 && echo "$f"; done; mv ../run ../r2'
     )
     assert r.stdout.split() == ["hooks-r_t.json"] and r.returncode
+
+
+@mac
+def test_no_other_way_to_a_closed_file_brings_it_out(world):
+    """One call on a folder above a closed place (clone, move, swap), or its other names, really tried."""
+    sandbox_ways.plant(world.ws)
+    r = world.py(sandbox_ways.INSIDE)
+    said = json.loads(r.stdout)
+    assert len(said) > 30 and [w for w, text in said.items() if sandbox_ways.WORD in text] == [], r.stderr
+    assert "named" in said["read"] and "named" in said["read_below"]  # what a helper may read is there
+
+
+@mac
+def test_single_files_are_cloned_and_folders_copied_as_before(world):
+    world.sh("mkdir d && echo fine > d/a")
+    clone = "import ctypes,sys; sys.exit(ctypes.CDLL(None).clonefile(b'd/a', b'b', 0) != 0)"
+    assert world.py(clone).returncode == 0 and (world.ws / "b").read_text() == "fine\n"
+    for copy in ("cp -R d d1", "cp -Rc d d2", "/usr/bin/ditto d d3"):
+        r = world.sh(copy + " && cat d?/a")
+        assert r.returncode == 0 and "fine" in r.stdout, (copy, r)
+
+
+@mac
+def test_homebrews_closed_settings_are_not_cloned(world):
+    for d in ("/opt/homebrew/etc", "/usr/local/etc", "/opt/homebrew/var"):
+        code = (
+            "import ctypes,os,sys; sys.exit(ctypes.CDLL(None).clonefile(sys.argv[1].encode(), b'x', 0) == 0)"
+        )
+        assert world.py(code, d).returncode == 0 and not (world.ws / "x").exists(), d
+
+
+@mac
+@pytest.mark.parametrize("name", [".orch", ".orch/secrets", ".orch/run", "sub/.orch", "sub/.orch/secrets"])
+def test_a_store_behind_a_link_in_the_workspace_refuses_the_start(world, name):
+    sandbox_ways.plant(world.ws)
+    (world.ws / name).rename(world.ws / "data")
+    (world.ws / name).symlink_to(world.ws / "data")
+    with pytest.raises(OSError, match="is a link"):
+        world.sh("true")
 
 
 @mac
