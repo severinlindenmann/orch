@@ -2807,10 +2807,7 @@ def not_on_message(root: Path, name: str) -> str:
 
         state, old = orch_home.binding_check(root)
         if state == "moved":
-            return (
-                f"This folder was moved here from {old}, so its add-ons are off. Turn them on again: run "
-                f"{orch_home.MOVE_HERE} yourself in a terminal in this folder."
-            )
+            return orch_home.moved_words(old)
         if state == "copy":
             return (
                 f"This folder is a copy of {old}, so {name} is off here. Work in {old}, or turn it on here "
