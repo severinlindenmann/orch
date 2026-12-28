@@ -231,7 +231,9 @@ def _write_file(root: Path, mid: str, name: str, data: bytes) -> None:
     os.replace(tmp, dest)
 
 
-def _own_again(rows: dict[str, dict], source: str, frm: str, kind: str, data: bytes, batch: str | None) -> str:
+def _own_again(
+    rows: dict[str, dict], source: str, frm: str, kind: str, data: bytes, batch: str | None
+) -> str:
     """The id of a part. A person's own part that is on a ticket already, handed in once more in another group
     (the same price list for a second ticket), is an item of its own: else the page says it is in the Inbox,
     yet it is nowhere (ORCH-6547). A retry has the same group and stays the same item."""

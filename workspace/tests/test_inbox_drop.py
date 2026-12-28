@@ -104,8 +104,8 @@ def test_a_put_item_dropped_again_stays_on_its_ticket(proj):
 
 @pytest.mark.parametrize("source, frm", [("computer", ""), ("phone", "ph_anna")])
 def test_the_same_file_and_words_go_on_a_second_ticket(proj, source, frm):
-    """ORCH-6547: one price list for two tickets. The second time the page said "Kept in the Inbox", yet it was
-    in no Inbox and on no second ticket: orch took it for a repeat of the first."""
+    """ORCH-6547: one price list for two tickets. The second time the page said "Kept in the Inbox", yet it
+    was in no Inbox and on no second ticket: orch took it for a repeat of the first."""
     one, two = _ticket(proj, "Kitchen"), _ticket(proj, "Bathroom")
 
     def hand_in(batch):
