@@ -2780,8 +2780,13 @@ def _asker(root: Path, ticket: dict, qid: str) -> str | None:
 
 def _resume_asker(root: Path, tid: str, q: dict) -> str | None:
     """The agent to start again after this answer, or None when the answer starts nothing."""
+    from orch import choices
+
     ticket = history.shown_ticket(root, tickets.load(root, tid))  # every person field as proven here
-    asker = _asker(root, ticket, q["id"]) if q.get("kind") in (None, "plain") else None
+    # ORCH-6426: the yes a helper asked for before it shares, sends or repeats something is its own question
+    # too; without it the helper came back only with the next look for tickets left behind, a minute later
+    own = q.get("kind") in (None, "plain", choices.QUESTION_KIND)
+    asker = _asker(root, ticket, q["id"]) if own else None
     if not asker or ticket.get("status") in ("done", "dropped") or tickets.open_questions(ticket):
         return None  # tickets.answer left it Ready (not Working): nobody works on it
     return asker
