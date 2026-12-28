@@ -371,3 +371,21 @@ def test_a_broken_engine_is_an_error_never_limited(proj, monkeypatch):
     report = sandboxescape.run(only=["read_ssh", "read_netrc"])
     assert [r["result"] for r in report["probes"]] == [sandboxescape.ERROR] * 2
     assert report["errors"] == 2 and not report["limited"] and report["verdict"] == "not limited yet"
+
+
+def test_other_settings_never_depend_on_the_sandbox_file(proj, run, monkeypatch):
+    """`orch config get` works without an orch home orch trusts, and with a broken file."""
+    before = run("config", "get", "--json")
+
+    def no_home():
+        raise Refused("no trusted orch home")
+
+    with monkeypatch.context() as m:
+        m.setattr(sandbox, "_file", no_home)
+        assert run("config", "get", "workflow.reviewer_look")[0] == 0
+        assert run("config", "get", "--json") == before
+    sandbox._file().parent.mkdir(parents=True, exist_ok=True)
+    sandbox._file().write_text("{broken", encoding="utf-8")
+    assert run("config", "get", "workflow.reviewer_look")[0] == 0
+    code, out, _ = run("config", "get", "--json")
+    assert code == 0 and json.loads(out)["sandbox.mode"] == "cannot be read"

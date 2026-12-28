@@ -588,8 +588,8 @@ def _config_rest(args, root: Path) -> None:
             },
             "notify.quiet": lambda: settingrules._current(root, "notify.quiet"),
         }
-        if sandbox.workspace(root) != sandbox.DEFAULT:  # left at its default: this list stays as it was
-            getters.update({k: (lambda k=k: settingrules._current(root, k)) for k in sandbox.KEYS})
+        if not args.key:  # one other setting never depends on the sandbox file
+            getters.update({k: (lambda v=v: v) for k, v in sandbox.listed(root).items()})
         if args.key:
             key = args.key
             value = getters[GET_ALIASES.get(key, key)]()
