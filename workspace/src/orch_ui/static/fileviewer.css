@@ -94,6 +94,7 @@ dialog.fv>.ui-overlay-close{position:absolute;top:16px;right:24px;margin:0;z-ind
 .fv-list td{padding:10px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
 .fv-list td.num{text-align:right;white-space:nowrap;color:var(--text-muted);padding-left:16px}
 .fv-fallback{flex:1;display:grid;place-content:center;justify-items:center;gap:8px;padding:48px 24px;text-align:center}
+.fv-frame>.fv-fallback{min-height:100%;box-sizing:border-box;background:var(--surface)}
 .fv-fb-title{margin:0;font-weight:600}
 .fv-fallback .meta{margin:0 0 8px}
 /* thumbnails (kit/fileviewer.js thumb()): a scaled first screen over the type icon */

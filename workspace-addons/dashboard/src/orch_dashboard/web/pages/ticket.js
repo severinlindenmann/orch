@@ -1283,6 +1283,9 @@ function ticketTasksPanel(t) {
   canAdd ? addTaskRow(t, 'tasks') : null];
 }
 // "+ Add task": one line, Enter adds it (orch check add). The draft is kept while the page refreshes.
+// ORCH-6547: Enter takes the words at once and frees the box; tasks typed while one is still being saved wait in line,
+// so each stays its own task and the order stays.
+let addTaskLine = Promise.resolve(), addTaskWaits = 0;
 function addTaskRow(t, scope) {
   if (snapshot) return null;
   const key = 'add-task-' + scope + '-' + t.id;
@@ -1296,19 +1299,26 @@ function addTaskRow(t, scope) {
   form.append(input, send);
   input.addEventListener('focusin', () => locks.add(key));
   input.addEventListener('blur', () => { if (!input.value.trim()) locks.delete(key); });
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    const text = input.value.trim();
-    if (send.disabled) return;
-    if (!text) { window.orch.toast('Type the task first.', 'error'); input.focus(); return; }
-    send.disabled = true;
+  const add = async text => {
     const result = await act('check.add', {ticket:t.id, text});
-    send.disabled = false;
-    if (!result.ok) { window.orch.toast(result.text, 'error'); return; }
-    // the next task typed while this one was on its way stays in the box
-    if (input.value.trim() === text) { input.value = ''; locks.delete(key); }
+    if (!result.ok) {  // refused: the words come back, in front of what was typed since
+      input.value = [text, input.value].filter(Boolean).join(' ');
+      locks.add(key);
+      window.orch.toast(result.text, 'error');
+      return;
+    }
+    if (!input.value.trim() && addTaskWaits === 1) locks.delete(key);  // nothing typed since, no other in line
     render();
     window.orch.toast('Added: ' + (text.length > 40 ? text.slice(0, 40) + '…' : text), 'ok');
+  };
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text && addTaskWaits) return;  // a double click is no empty task
+    if (!text) { window.orch.toast('Type the task first.', 'error'); input.focus(); return; }
+    input.value = '';
+    addTaskLine = (addTaskWaits++ ? addTaskLine.then(() => add(text)) : add(text)).catch(() => {}).then(() => { addTaskWaits--; });
+    return addTaskLine;
   });
   return form;
 }

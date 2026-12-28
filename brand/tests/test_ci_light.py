@@ -121,8 +121,7 @@ def test_the_sample_of_a_broad_change_leaves_out_only_the_files_that_ran_whole_b
     which only one test ran by name stays in the sample whole: --deselect matches by prefix and could drop another."""
     texts = {**TEXTS, "test_no_scan.py": "", "test_walks.py": "def test_tree():\n    list(ROOT.rglob('*'))\n"}
     files = ["workspace/tests/conftest.py", "workspace/tests/test_cli.py"]
-    group = light.group_plan(files, {}, "origin/develop", texts=texts)
-    for steps in (light.plan(files, texts, ADDONS), group):
+    for steps in (light.plan(files, texts, ADDONS),):  # the group set runs no sample (ORCH-6563)
         at = next(i for i, s in enumerate(steps) if "--part" in s["cmd"])
         ran = {w for s in steps[:at] for w in s["cmd"].split() if w.startswith("tests/")}
         out = {w.removeprefix("--ignore=") for w in steps[at]["cmd"].split() if w.startswith("--ignore=")}

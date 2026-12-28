@@ -140,7 +140,8 @@ def test_previews_per_kind(srv):
     pic = pv("Marketing/photo.png")
     assert pic["type"] == "picture" and pic["src"].startswith("api/file?p=")
     page = pv("Sales/page.html")
-    assert page["type"] == "page" and page["src"]
+    # its text, not its address: this page is sandboxed, so a file only this site may frame stays an empty box
+    assert page["type"] == "page" and page["html"].startswith("<") and "src" not in page
     env = pv("prod.env")
     assert env["private"] and "text" not in env and env["download"] is None
     assert get(srv, "/api/preview?p=nope.md")[0] == 404

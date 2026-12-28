@@ -652,7 +652,10 @@ pub async fn sweep(app: &AppState, at: i64) -> Swept {
         // ORCH-4140: old browser links after their grace time, ended web sessions and their browsers
         crate::webapp::sweep(&c, &app.key);
         match sweep_db(&c, &app.key, at) {
-            Ok(s) => s,
+            Ok(s) => {
+                crate::mcpcall::look_again(app, &c);
+                s
+            }
             Err(e) => {
                 tracing::warn!("idle sweep failed: {e}");
                 return Swept::default();

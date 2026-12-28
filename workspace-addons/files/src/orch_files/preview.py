@@ -103,6 +103,8 @@ def build(root: Path, path: str) -> dict | None:
     if kind in ("picture", "video", "audio", "pdf", "page"):
         if row["size"] > SERVE_LIMIT:
             return {**item, "state": "large", "too_big": True}
+        if kind == "page":
+            return {**item, **_web_page(root, path, row)}
         return {**item, "src": file_url(path)}
     if ext == "xlsx" or kind in ("doc", "archive"):
         key = _cache_key(row, _mtime_ns(root, path))
@@ -129,6 +131,17 @@ def build(root: Path, path: str) -> dict | None:
     if len(data) > TEXT_SHOWN or row["size"] > TEXT_SHOWN:
         out.update(state="large", shown=text.count("\n") or 1)
     return out
+
+
+def _web_page(root: Path, path: str, row: dict) -> dict:
+    """The page's own text, shown in a closed frame where nothing runs. Not its address: the Files page is
+    sandboxed, so no browser lets a file that may only be framed by this site show inside it (ORCH-6558)."""
+    data = walk.read_head(str(root), path, SERVE_LIMIT)
+    if data is None:
+        return {"state": "error"}
+    if secret_check(root, row, data):
+        return dict(PRIVATE_ITEM)
+    return {"html": extract.decode(data)} if extract.looks_text(data) else {"type": "file"}
 
 
 def secret_check(root: Path, row: dict, data: bytes) -> str | None:

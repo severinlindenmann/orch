@@ -1740,7 +1740,10 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
 .wall-meta{display:flex;flex-wrap:wrap;gap:0 var(--s3);align-items:center}
 .wall-foot{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;min-height:var(--s7)}
 .wall-steps{display:inline-flex;gap:var(--s2);align-items:center}
-.wall-acts{display:inline-flex;gap:var(--s2);align-items:center;margin-left:auto}  /* a tile's buttons wrap as one group, never ⋯ alone (ORCH-1663) */
+/* a tile's buttons wrap as one group, never ⋯ alone (ORCH-1663); a tile too narrow for them in one row (pinned, beside an
+   open pane) has its round buttons (.wall-icons) together under Open ticket (ORCH-6559) */
+.wall-acts{display:inline-flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s2);align-items:center;margin-left:auto}
+.wall-icons{display:inline-flex;gap:var(--s2);align-items:center}
 .wall-steps .progress{width:60px}
 .wall-steps .meta{margin:0}
 .wall-tk{display:inline-flex;align-items:center;min-height:var(--s6);font-size:var(--fs-meta);color:var(--brand);white-space:nowrap}
@@ -1766,6 +1769,8 @@ body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-he
   /* pinned sits beside needs you and working only when it holds tiles; an empty one leaves the whole width to them */
   .wall-bands:has([data-band=pin] .wall-tiles) .wall-band:is([data-band=pin]){grid-column:span 2}
   .wall-bands:has([data-band=pin] .wall-tiles) .wall-band:is([data-band=need]){grid-column:span 4}
+  /* the pinned band is the left one and may be narrower than the menu of ⋯: it opens to the right, not under the side menu (ORCH-6559) */
+  .wall-band[data-band=pin] .wall-tile .live-pop{right:auto;left:0}
   .wall-bands:has([data-band=queue]) .wall-band:is([data-band=queue],[data-band=idle]){grid-column:span 3}
 }
 @media(max-width:720px){
@@ -2010,7 +2015,8 @@ button.gtree-row:hover{background:var(--surface-2)}
 /* the message box stays at the bottom of the pane while the chat above it scrolls (draft D, ORCH-695) */
 /* on a phone the field is 16 px; its hint keeps the body size, so a wider font does not wrap it onto a second line and
    push the newest message out of the chat (ORCH-5730) */
-.live-msg textarea::placeholder{font-size:var(--fs-body)}
+/* a hint longer than its room (beside Continue helper) stays on one line, never cut through a second one; Safari ends it with … (ORCH-6547) */
+.live-msg textarea::placeholder{font-size:var(--fs-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* the box inside a pane keeps its rows close (4 px), so the chat above keeps room for its newest message (ORCH-1361) */
 .live-pb[data-live-body]>.live-msg .composer-row form{gap:var(--s1)}
 .live-pb[data-live-body]>.live-msg{position:sticky;bottom:calc(-1 * var(--s3));z-index:1;padding-bottom:var(--s3);margin-bottom:calc(-1 * var(--s3));background:var(--surface)}

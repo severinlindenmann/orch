@@ -58,6 +58,10 @@ def _uv_removes_then_fails(env, bindir, message):
         ("error: Executable already exists: orch (use `--force` to overwrite)", "Another program named orch"),
         ("error: Failed to fetch: `https://github.com/x.zip` dns error", "No internet connection to GitHub"),
         ("error: something else", "The reinstall failed"),
+        (
+            "error: uv is not installed. Run the orch install script first.",
+            "orch cannot find uv",
+        ),  # ORCH-6558
         # ORCH-871: a build error is not "no internet", though uv starts it with "Failed to download"
         (
             "  x Failed to download and build `orch-workspace @ https://github.com/x.zip#subdirectory=a`\n"
@@ -750,3 +754,16 @@ def test_an_orch_call_while_the_package_is_missing_says_still_updating(tmp_path)
     assert call["err"].startswith("orch is still updating: step 1 of 1, replacing orch"), call
     assert "Try again in a moment" in call["err"] and call["err"].count("\n") == 1, call
     assert (env / "orch_entry.py").read_text() == "NEW = True"  # the next try put the new orch over it
+
+
+def test_a_missing_uv_is_not_called_too_old(monkeypatch, capsys, tmp_path):
+    """ORCH-6558: orch said "this uv is too old" where there was no uv at all."""
+    from orch import addons_tested
+
+    (tmp_path / addons_tested._TESTED_PATH).parent.mkdir(parents=True)
+    (tmp_path / addons_tested._TESTED_PATH).write_text("x==1\n")
+    monkeypatch.setattr(addons, "repo", lambda: str(tmp_path))
+    monkeypatch.setattr(addons, "_is_local", lambda r: True)
+    monkeypatch.setattr(addons, "_which_uv", lambda: None)
+    assert addons_tested._tested_flags([]) == []
+    assert "too old" not in capsys.readouterr().out

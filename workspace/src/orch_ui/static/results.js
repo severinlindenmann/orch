@@ -85,7 +85,7 @@
       case 'archive': return (item.files || []).length > 0;
       case 'link': return !!safeHref(item.href) || !!item.plain;
       case 'file': return item.size !== 0;
-      default: return !!(item.src || item.thumb) && item.size !== 0;
+      default: return !!(item.src || item.thumb || (type === 'page' && String(item.html || '').trim())) && item.size !== 0;
     }
   };
   function stateOf(item, o, type) {
