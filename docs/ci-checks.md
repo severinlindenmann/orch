@@ -111,6 +111,11 @@ lines, instead of after a 16 minute group run. The full set runs **once per merg
 files the group touches. A push to develop whose files equal a green queue group (`scripts/ci_proven.py`: a merge
 commit with the tree of its second parent, and a green `ci` run of that parent on an `orch-queue/` branch) runs no
 suite again. Contracts, publish, relay, mobile and the dashboard pictures still follow their paths on a pull request.
+The local check of a queue group runs no sample of the workspace tests (ORCH-6563). Most of them drive the command
+line, so the tests a change of workspace code can break cannot be told from its imports (28 Dec: `tickets_files.py`
+broke `test_refusals.py` and develop). A group that changes anything under `workspace/` except test files, or a
+contract, ends "GitHub only", where every test runs. The local check runs the changed test files, the test files that
+import them and those that name a changed file outside `workspace/` (an add-on: every one that reads `workspace-addons/`).
 With the queue setting `group_check = shadow` (ORCH-1124) GitHub checks and decides every group as before, and the
 local check runs next to it on the same group commit; `orch pull-requests queue local-checks [--hours N]` shows how
 often both gave the same verdict and why a group was not compared. The side-by-side check is extra work for this
@@ -124,7 +129,7 @@ group 3953 of 4 Dec was red on GitHub in three Windows parts only).
 With the queue setting `group_check = local` (ORCH-1124) the queue checks a group with the local check on this Mac
 instead: its group pull request carries `orch-group-check: local`, ci.yml and rules.yml skip it only while the repository variable `GROUP_CHECK` is `local` (set it with the queue setting; unset, a pull request body alone skips nothing, ORCH-1124), and the push to
 develop runs the full set because a skipped group run proves nothing. Pull requests only GitHub can check (servers,
-phone app, Windows parts) then run in groups of their own, so they no longer send the others to GitHub.
+phone app, workspace code, contracts, Windows parts) then run in groups of their own, so they no longer send the others to GitHub.
 
 Why: 18 Nov, nearly every pull request ran the full set: 365 `ci` runs for 62 merges (5.9 per merge), GitHub ran
 about two full runs at once, pull requests waited up to two hours and the queue merged about one an hour.
@@ -263,7 +268,9 @@ build, browser page click-through).
 **The clock parts (ORCH-6348).** Each hour of `clock.yml` runs in six parts of about the same length: `workspace-1` and
 `workspace-2` (half of the workspace tests that name a day each, plus a few small add-ons), `dashboard`, `factory`,
 `sync` and `rest` (every other add-on, a new one too, and the page tests). Every suite runs in exactly one part
-(`brand/tests/test_ci_clock_parts.py`). Target: every part under 7 minutes at the middle in 10 green queue groups.
+(`brand/tests/test_ci_clock_parts.py`). An add-on's page tests (`tests/*.test.js`) run inside its Python tests
+(`test_page_scripts.py`), so wherever its suite runs; `brand/tests/test_addon_page_tests_run.py` is red for one that
+nothing runs (ORCH-6577). Target: every part under 7 minutes at the middle in 10 green queue groups.
 
 ## Scheduled runs that GitHub drops or delays (#2657)
 
@@ -363,6 +370,9 @@ release pull request, the develop head once a night after 01:00 UTC, then the ne
 pushed while the clone was busy are skipped. A failed run is run once more before it counts. The result goes on
 the commit as the status `windows (winvm)`, and a failed one on develop opens the red-develop ticket
 (`releasekeeper.winvm_red`).
+When the host has no room for that size, a 2 CPU, 4 GB clone runs a fixed **short set** instead (start, add-on
+install, processes, paths; `tests.ps1`), without the CLI smoke and the standard-user install. The status text then
+says `SHORT SET only`: a green one is not the full Windows check.
 A busy VM is never a red (ORCH-6493): when another run or clone holds the one VM slot for 2 hours
 (`WINVM_SLOT_WAIT`), `run.sh` ends with exit 75 before anything ran; the commit keeps a pending status "Windows VM
 busy, try later", gets no re-run, and the dispatcher runs it again after the same pause as for a full host.

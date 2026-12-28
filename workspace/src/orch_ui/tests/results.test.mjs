@@ -139,6 +139,10 @@ test('result text is never markup and a web page sits in an empty sandbox', () =
   assert.ok(markup.every(m => !m.includes('onerror')), 'item text went into innerHTML');
   const frame = UI.result({type: 'page', name: 'p.html', src: 'p.html'}, {size: 'lg'}).all(n => n.tag === 'iframe')[0];
   assert.equal(frame.attrs.sandbox, '');
+  // a page handed over as text (the Files add-on, ORCH-6558) is shown the same way, not called empty
+  const own = UI.result({type: 'page', name: 'p.html', size: 20, html: '<h1>Hi</h1>'}, {size: 'sm'}).all(n => n.tag === 'iframe')[0];
+  assert.equal(own.srcdoc, '<h1>Hi</h1>'); assert.equal(own.attrs.sandbox, '');
+  assert.match(UI.result({type: 'page', name: 'p.html', size: 0, html: ''}, {size: 'sm'}).textContent, /This page is empty/);
 });
 
 test('numbers in words use the right singular and plural', () => {

@@ -23,10 +23,12 @@ import re
 import sys
 import threading
 from functools import partial
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs
+
+from orch.httpaccept import PageServer
 
 DEFAULT_PORT = 8441
 NONCE_ENV = "ORCH_MONITOR_NONCE"
@@ -209,10 +211,10 @@ class Handler(BaseHTTPRequestHandler):
 def make_server(root: Path, port: int = DEFAULT_PORT, nonce: str | None = None):
     """Bind 127.0.0.1:<port>; with port 0 any free port. Callers own its lifetime."""
     nonce = os.environ.get(NONCE_ENV, "") if nonce is None else nonce
-    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, root=root.resolve(), nonce=nonce))
+    return PageServer(("127.0.0.1", port), partial(Handler, root=root.resolve(), nonce=nonce))
 
 
-def serve_in_background(root: Path, port: int | None = None) -> ThreadingHTTPServer | None:
+def serve_in_background(root: Path, port: int | None = None) -> PageServer | None:
     """The API next to the check loop: the preferred port, else any free one. None when nothing binds (the loop
     still runs; `orch monitor now` still answers)."""
     for p in (port or DEFAULT_PORT, 0):

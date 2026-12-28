@@ -83,6 +83,8 @@ def _tested_flags(entries: list[dict]) -> list[str]:
         path = addons.home() / "tested-versions.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
         addons._write_atomic(path, text)
+    if not addons._which_uv():
+        return []  # the install itself says that uv is missing
     if not _uv_holds_versions():
         print("Note: this uv is too old to hold orch's packages at the tested versions. Update uv.")
         return []

@@ -18,6 +18,9 @@ module.exports = {
     await open('#new');
     const form = page.locator('.new-ticket-page');
     const card = form.locator('.new-ticket-space');
+    // ORCH-6543: one card, also with a space: the two-column layout of the old form cut it apart (no edge under the text, none above the button)
+    const cut = await form.evaluate(f => { const a = f.querySelector('.new-ticket-main').getBoundingClientRect(), b = f.querySelector('.new-ticket-go').getBoundingClientRect(); return Math.abs(a.bottom - b.top) > 1 || Math.abs(a.left - b.left) > 1; });
+    must(!cut, 'Create ticket does not stand in the card right under the text');
     const more = async () => { await form.locator('.new-ticket-fold > summary').click(); await card.waitFor({ timeout: 15000 }); };  // ORCH-6421: under More
     await more();
     const pick = card.locator('select[name="space"]');

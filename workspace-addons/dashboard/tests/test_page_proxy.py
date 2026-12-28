@@ -135,6 +135,20 @@ def test_a_shipped_addon_page_keeps_its_origin_and_a_local_one_does_not(stack):
     assert local["Content-Security-Policy"].endswith("; sandbox allow-scripts")
 
 
+def test_an_addon_page_names_its_own_address_for_its_data(stack):
+    """ORCH-6527: Safari does not match 'self' for a fetch from a sandboxed page (its origin is opaque), so Usage,
+    Monitor and Skills showed "Can't show Usage right now" there. The policy names this address as well, only it."""
+    base, _ = stack
+    host = base.split("//")[1]
+    for name in ("focus", "viewer"):
+        csp = call(base + f"/addon/{name}/")[2]["Content-Security-Policy"]
+        assert f"connect-src 'self' http://{host} https://{host};" in csp
+    # a Host that is no plain name and port never gets into the policy
+    assert server_mod.proxy_csp("studio.example:8443").count("studio.example:8443") == 2
+    for bad in ("", "a.example; script-src *", "a.example *", "*", "*.example", "a.example\n"):
+        assert server_mod.proxy_csp(bad) == server_mod.PROXY_CSP
+
+
 def test_an_addon_not_listed_as_shipped_is_sandboxed_fail_closed(ws, tmp_path):
     import orch_dashboard.server as s
 

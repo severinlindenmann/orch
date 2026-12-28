@@ -330,6 +330,12 @@ def plain_reason(detail, restored):
         return "The update failed and orch could not be put back. Run the orch install script again."
     if full_disk(t):
         return "The disk is full - " + STILL_OLD + ". Free some space, then update again."
+    if "uv is not installed" in t:
+        return (
+            "orch cannot find uv - "
+            + STILL_OLD
+            + ". Open a new terminal or run the orch install script again."
+        )
     if fetch_failure(t):
         return "No internet connection to GitHub - " + STILL_OLD + ". Try again later."
     if "already exists" in t:

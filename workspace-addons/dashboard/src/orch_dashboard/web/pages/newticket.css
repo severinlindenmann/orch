@@ -147,9 +147,10 @@ body[data-live-narrow] .new-ticket-step-row > :last-child { grid-area: remove; }
   :where(body:not([data-live-narrow])) .new-ticket-form > .new-ticket-more { grid-area: more; align-self: start; }
   :where(body:not([data-live-narrow])) .new-ticket-form:not(.no-helper) > .new-ticket-more { margin-top: var(--s5); }
   :where(body:not([data-live-narrow])) .new-ticket-form.no-helper > .new-ticket-more { margin-top: 0; }
-  /* ORCH-4500: the Space card sits on top of the right column, above the helper */
-  :where(body:not([data-live-narrow])) .new-ticket-form.has-space { grid-template-rows: auto auto auto 1fr; grid-template-areas: "main space" "main helper" "main more" "go more"; }
-  :where(body:not([data-live-narrow])) .new-ticket-form.has-space.no-helper { grid-template-rows: auto auto 1fr; grid-template-areas: "main space" "main more" "go more"; }
+  /* ORCH-4500: the Space card sits on top of the right column, above the helper. Not on the one-button form (.one,
+     ORCH-6421): there everything is one column, and these rules cut its card in two (ORCH-6543) */
+  :where(body:not([data-live-narrow])) .new-ticket-form.has-space:where(:not(.one)) { grid-template-rows: auto auto auto 1fr; grid-template-areas: "main space" "main helper" "main more" "go more"; }
+  :where(body:not([data-live-narrow])) .new-ticket-form.has-space.no-helper:where(:not(.one)) { grid-template-rows: auto auto 1fr; grid-template-areas: "main space" "main more" "go more"; }
   :where(body:not([data-live-narrow])) .new-ticket-form > .new-ticket-space { grid-area: space; }
   :where(body:not([data-live-narrow])) .new-ticket-form.has-space > .new-ticket-helper:not(.new-ticket-space) { margin-top: var(--s5); }
   :where(body:not([data-live-narrow])) .new-ticket-form.has-space.no-helper > .new-ticket-more { margin-top: var(--s5); }
