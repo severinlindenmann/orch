@@ -4,9 +4,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
-pytest.importorskip("cryptography")  # the real CLI imports it; this venv may lack the core deps
-
 from orch import addons, keystore, spare, spare_auto, tickets
 
 from orch_dashboard import actions, spareops
