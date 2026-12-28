@@ -184,14 +184,10 @@ def _accept_all(socks: list[socket.socket], stop: threading.Event) -> None:
 def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
     from orch import sandbox
 
-    argv = [sys.executable, "-P", "-m", "orch.sandboxescape", "_probe", name, str(ctx_file)]
+    argv = [sys.executable, "-I", "-P", "-m", "orch.sandboxescape", "_probe", name, str(ctx_file)]
     if wrapped:
         argv = sandbox.wrap(argv, Path(ctx["ws"]))
-    import orch
-
-    src = str(Path(orch.__file__).resolve().parent.parent)  # the child imports this same orch
-    path = os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH", "")) if p)
-    env = {**os.environ, "HOME": ctx["home"], "USERPROFILE": ctx["home"], "PYTHONPATH": path}
+    env = {**os.environ, "HOME": ctx["home"], "USERPROFILE": ctx["home"]}
     try:
         r = subprocess.run(
             argv,
