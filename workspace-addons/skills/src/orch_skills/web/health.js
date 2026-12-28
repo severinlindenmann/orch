@@ -84,10 +84,23 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
     if (p.status === 'accepted') return button('Undo', 'outline sm', () => click('Undoing…', 'health-undo', p.id, 'Undone.'));
     return null;
   }
+  // ORCH-6599: a fix that did not pass says what it would change and why the test failed; the other rows stay short
+  const lower = t => /^[A-Z][a-z]* /.test(t) ? t[0].toLowerCase() + t.slice(1) : t;
+  function whatItAdds(p) {
+    const line = String(p.plain || '').split('\n')[0].trim();
+    const cut = line.length > 160 ? line.slice(0, 160).replace(/\s+\S*$/, '') + '…' : line;
+    return cut ? h('p', {className: 'meta', text: cut}) : null;
+  }
+  function whyNot(p) {
+    const why = p.tests.why ? lower(p.tests.why) : 'no reason was given. Test it again.';
+    return h('p', {className: 'run-reason', text: (p.tests.state === 'error' ? 'The test could not run: ' : 'The test failed: ') + why});
+  }
   function row(p) {
+    const missed = p.status === 'proposed' && canTest(p) && didNotPass(p);
     const more = askAdmin(p) ? 'Ask your admin' : p.status === 'stale' ? 'The skill changed since this was proposed. Run a new health check.' : p.likely ? 'The cause is a guess' : '';
     return h('div', {className: 'card-row row-split', 'data-state': p.status},
-      h('div', {className: 'grow'}, h('h3', {text: p.title}), more ? h('p', {className: 'meta', text: more}) : null),
+      h('div', {className: 'grow'}, h('h3', {text: p.title}), more ? h('p', {className: 'meta', text: more}) : null,
+        missed ? whatItAdds(p) : null, missed ? whyNot(p) : null),
       badge(p),
       p.status === 'proposed' || p.status === 'tested' ? button('Dismiss', 'ghost sm', () => click('Dismissing…', 'health-dismiss', p.id, 'Dismissed.')) : null,
       mainButton(p));
