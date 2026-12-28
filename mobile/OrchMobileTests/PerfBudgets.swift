@@ -4,7 +4,7 @@
 /// budget fails CI. A kind that is not named has the budget 0.
 ///
 /// Baselines: CI run 52261270316 (28 Dec 2026, three passes, the same counts each time; markdown: the first, cold pass).
-/// There are no iPhone baselines; these are the test Macs' counts, not milliseconds. Signature checks, cache drops and
+/// There are no iPhone baselines; these are the test Macs' counts, not milliseconds. Envelope checks, cache drops and
 /// disk work are the app's own logic and have no room; redraw, rebuild and parse counts have about a quarter, as iOS
 /// may draw a little differently. Raising a number: only with the reason in the pull request.
 enum PerfBudgets {
