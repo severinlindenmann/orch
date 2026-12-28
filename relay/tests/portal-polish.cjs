@@ -458,6 +458,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   await go('add');const f=app().querySelector('form');f.elements.name.value='New one';f.elements.group.value='g_work';f.requestSubmit();await wait();await settle();const shown=()=>d.querySelector('#install-prompt')?.textContent;assert.equal(shown(),'CONNECT ONCE');
   d.activeElement?.blur();w.dispatchEvent(new w.Event('focus'));await wait();await settle();
   check('ORCH-6528 the connect text is still there after coming back to the window',()=>assert.equal(shown(),'CONNECT ONCE'));w.fetch=real}
+ await go('people');api.addPersonSheet();{const f=dlg().querySelector('form');f.elements.name.value='Clara Close';f.requestSubmit();await wait();await settle();assert.ok(dlg().querySelector('.copy-box'));click(byText(dlg(),'button','Close'));await wait();await settle()}
+ check('ORCH-6528 a person added and closed with Close is in the list',()=>assert.match(text(),/Clara Close/));
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));
