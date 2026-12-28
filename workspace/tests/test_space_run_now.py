@@ -395,3 +395,42 @@ def test_an_entry_a_helper_made_counts_toward_the_daily_limit(proj, monkeypatch)
     starts, _ = brake._load(time.time(), proj)
     assert len(starts.get(by_helper["ticket"], [])) == 1  # counted as an automatic start
     assert by_person["ticket"] not in starts  # the person's own start is not
+
+
+def test_a_run_now_that_is_cut_off_leaves_the_rest_on_the_line(proj, sent, monkeypatch):
+    """The process is stopped during the second start: that one and the ones after it are tickets already, so
+    they stand in the line and the background pass starts them; the first one is not started again."""
+    sp = space(proj)
+    for i in range(4):
+        todo(proj, sp, f"T{i}")
+    whole = runs.start
+
+    class Cut(BaseException):
+        pass
+
+    def cut(root, tid, by, **kw):
+        if sent:
+            raise Cut
+        return whole(root, tid, by, **kw)
+
+    monkeypatch.setattr(runs, "start", cut)
+    items = [{"item": "d1"}, {"item": "d2"}, {"item": "d3"}, {"item": "d4", "after": "d2"}]
+    with pytest.raises(Cut):
+        spaces_work.run_now(proj, sp["id"], items, BY, model="sonnet", agent="codex")
+    by_title = {t["title"]: t for t in spaces.tickets_of(proj, sp["id"])}
+    line = spaces.load(proj, sp["id"])["line"]
+    assert [x["ticket"] for x in line] == [by_title["T1"]["id"], by_title["T2"]["id"]]
+    assert {(x["model"], x["agent"]) for x in line} == {("sonnet", "codex")}
+    assert tickets.load(proj, by_title["T3"]["id"])["status"] == "waiting"  # it runs after T1
+    monkeypatch.setattr(runs, "start", whole)
+    spaces_work.start_line(proj)
+    assert [t for t, _, _ in sent] == [by_title[k]["id"] for k in ("T0", "T1", "T2")]
+    assert "line" not in spaces.load(proj, sp["id"])
+
+
+def test_a_start_that_went_through_leaves_nothing_on_the_line(proj, sent):
+    sp = space(proj)
+    todo(proj, sp, "A")
+    spaces_work.run_now(proj, sp["id"], [{"item": "d1"}], BY)
+    s = spaces.load(proj, sp["id"])
+    assert "line" not in s and not any(spaces_work.FREE_WORDS in x["text"] for x in s["log"])
