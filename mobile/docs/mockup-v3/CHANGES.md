@@ -313,3 +313,16 @@ also in a workspace hidden on this phone, and says so on the row ("hidden on thi
 On a workspace's screen the row with Dashboard and the pinned pages stands right under the header, above General chat,
 as the mockup already draws it. It never stands between General chat and the other chats. General chat stays the first
 chat.
+
+## 28 Dec Small faults of the full test (ORCH-6552)
+
+Nothing new on a page; what was wrong now follows what the mockup already says.
+- **Search:** a ticket shows the same unread number as in its workspace, and its line starts "Today", not "today".
+- **A new ticket that still starts** says "Getting started…" once in its row. Its info button comes with the ticket (before,
+  it opened General chat's info).
+- **Numbered lists** go on after a line in between (1., 2., 3.), they no longer start at 1 again.
+- **Groups:** an answer the server did not take says "Not sent · Try again" on the card, as in every other chat. A group that
+  is not on this phone has the round back button.
+- **Older messages:** "Finished groups" stands on the same ground as the days.
+- **Largest letters:** the letter stays inside its badge, slim rows of Workspaces and "Muted until …" are there in full, the
+  caption of an Inbox tile stops growing before a word breaks.
