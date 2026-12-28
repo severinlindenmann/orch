@@ -183,3 +183,12 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - 26 Dec 2026 (ORCH-6227, owner picked draft D4): the Pinned card after Needs you: only what is new on pinned tickets, the
   closed ones first with `Got it`; the quiet ones in one line. No card while nothing is pinned; a ticket with a row in
   Needs you is not repeated (it has the pin mark there) and a pinned one is left out of Working now.
+
+## The page never waits for one part (28 Dec 2026, ORCH-6428)
+
+- `home.html?late=part`: one part of the page takes too long. The page is there, that part shows what it said last, and
+  the top bar says "Still loading: Settings" (two or more: "Still loading: Settings and 1 more").
+- `home.html?late=all`: right after a restart, an update or a long quiet time the page shows the copy of before at once
+  and says "Last updated 22:14" until the new one is there, by itself.
+- Both use the calm word of ORCH-3772 (small amber dot, longer words in the hover text), never a banner.
+- `home.html?slow`: Health says "Slow: Settings, 15 s" for 15 minutes when a part took more than 10 seconds.
