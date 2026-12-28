@@ -250,8 +250,8 @@ def test_a_full_list_of_manual_runs_is_refused_never_judged(tmp_path):
     w = rk.World(None, cfg(tmp_path), None, known=KNOWN)
     asked = []
     w._runs = lambda wf, event, branch, limit=10: asked.append(limit) or [{}] * n
-    n = rk.HAND_RUNS_MAX - 1
-    assert len(w.started_by_hand("e2e.yml", BRANCH)) == n and asked == [rk.HAND_RUNS_MAX]
-    n = rk.HAND_RUNS_MAX
+    n = releasestart.HAND_RUNS_MAX - 1
+    assert len(releasestart.by_hand(w, "e2e.yml", BRANCH)) == n and asked == [releasestart.HAND_RUNS_MAX]
+    n = releasestart.HAND_RUNS_MAX
     with pytest.raises(rk.Refused, match="too many manual runs"):
-        w.started_by_hand("e2e.yml", BRANCH)
+        releasestart.by_hand(w, "e2e.yml", BRANCH)

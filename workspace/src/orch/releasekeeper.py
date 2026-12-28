@@ -163,7 +163,6 @@ TEST_TIMEOUT_H = 4  # dispatched runs that have not finished after this: say it 
 TEST_BRANCH = redrun.TEST_BRANCH
 # Builds the server programs of the commit on the test branch, with no cache and no tests (ORCH-5297): the
 # only hand-started workflow whose program a release may deploy.
-HAND_RUNS_MAX = 100  # manual runs read on one test branch; a release makes one or two
 PROGRAMS = "release-programs.yml"
 OWN_RUNS_KEPT = 60  # ids of the keeper's own test runs kept in the state: far past the days GitHub lists
 KEEP_STAGED = 2  # newest prepared programs kept per server (rollback)
@@ -1395,16 +1394,6 @@ class World:
         rows = self._runs(workflow, event, branch)
         return [r for r in rows if not is_orch_nightly(r)] if event == "workflow_dispatch" else rows
 
-    def started_by_hand(self, workflow: str, branch: str) -> list[dict]:
-        """Every manual run of the workflow on the release's test branch. Refused when the list is full: the
-        keeper's own run could be cut off and a later copy of its one-time id be taken for it (ORCH-6497)."""
-        if self.sim is not None:
-            return self.runs(workflow, "workflow_dispatch", branch)
-        rows = self._runs(workflow, "workflow_dispatch", branch, HAND_RUNS_MAX)
-        if len(rows) >= HAND_RUNS_MAX:
-            raise Refused(f"too many manual runs of {workflow} on {branch} to tell which one is the keeper's")
-        return rows
-
     def _runs(self, workflow: str, event: str, branch: str, limit: int = 10) -> list[dict]:
         return (
             self._gh_json(
@@ -1862,14 +1851,6 @@ class World:
             self.own_runs.append(rid)
             return rid
         return None
-
-    def takes_id(self, sha: str, workflow: str) -> bool:
-        """The workflow at `sha` declares the one-time id input (releasestart.py, ORCH-6497): GitHub refuses
-        a start with an input the workflow does not have."""
-        if self.sim is not None:
-            return bool(self.sim.get("takes_id"))
-        r = self._git("show", f"{sha}:.github/workflows/{workflow}")
-        return r.returncode == 0 and releasestart.DECLARES_ID.search(r.stdout or "") is not None
 
     def start_programs(self, sha: str, ref: str, extra: list[str] | None = None) -> str | None:
         """Starts the build-only run (PROGRAMS) of the server programs on the release's test branch, when this
@@ -3666,16 +3647,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         states, noted = [], []
         tbr = rel.get("test_branch") or "develop"  # develop: a release dispatched before ORCH-1475
         for wf, _ in w.cfg.workflows:
-            named = rel.get("named") or {}
             try:
-                if not rel.get("runs") and not named.get(wf) and (rel.get("keys") or {}).get(wf):
-                    # found by its one-time id once, then pinned: a run that copies the id later, or takes
-                    # the place of a deleted one, decides nothing (ORCH-6497)
-                    found = releasestart.made(w, sys.modules[__name__], wf, rel)
-                    named = rel["named"] = {**named, wf: (found or {}).get("databaseId")}
-                    own = [named[wf]] if named[wf] else []
-                else:
-                    own = rel.get("runs") or ([named[wf]] if named.get(wf) else None)
                 s_, r_, n_ = run_state(
                     w,
                     wf,
@@ -3685,7 +3657,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     known,
                     tbr,
                     strict=True,
-                    own=own,
+                    own=releasestart.own_ids(w, wf, rel),
                 )
             except (Refused, subprocess.TimeoutExpired) as e:
                 # GitHub did not answer: say that, never "pending"; the test branch stays (ORCH-3381)

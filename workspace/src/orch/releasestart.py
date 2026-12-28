@@ -27,6 +27,7 @@ NO_ANSWER = re.compile(
 REFUSAL = re.compile(r"(?:HTTP|status code:) 4\d\d\b", re.I)
 PAUSES = (15, 30, 30)  # seconds before each next try: GitHub needs a moment to list a run it did make
 SKEW = timedelta(minutes=2)  # this computer's clock against GitHub's
+HAND_RUNS_MAX = 100  # manual runs read on one test branch; a release makes one or two
 ID_INPUT = "keeper_id"  # the workflow input that carries the one-time id into the run's name
 DECLARES_ID = re.compile(rf"^[ \t]+{ID_INPUT}:[ \t]*(?:#.*)?$", re.M)
 
@@ -52,6 +53,41 @@ def missing_tests(w, rel: dict) -> list[str]:
     return [wf for wf, _ in w.cfg.workflows if wf in rel.get("to_start", ())]
 
 
+def takes_id(w, sha: str, wf: str) -> bool:
+    """The workflow at `sha` declares ID_INPUT: GitHub refuses a start with an input it does not have."""
+    if w.sim is not None:
+        return bool(w.sim.get("takes_id"))
+    r = w._git("show", f"{sha}:.github/workflows/{wf}")
+    return r.returncode == 0 and DECLARES_ID.search(r.stdout or "") is not None
+
+
+def by_hand(w, wf: str, branch: str) -> list[dict]:
+    """Every manual run of `wf` on the test branch. Refused when the list is full: the keeper's own run could
+    be cut off, and a later copy of its one-time id be taken for it."""
+    if w.sim is not None:
+        return w.runs(wf, "workflow_dispatch", branch)
+    rows = w._runs(wf, "workflow_dispatch", branch, HAND_RUNS_MAX)
+    if len(rows) >= HAND_RUNS_MAX:
+        raise Refused(f"too many manual runs of {wf} on {branch} to tell which one is the keeper's")
+    return rows
+
+
+def own_ids(w, wf: str, rel: dict) -> list[int] | None:
+    """The run ids that may decide `wf` for this release. A run GitHub did not name is found by its one-time
+    id once, then pinned: one that copies the id later, or replaces a deleted run, decides nothing. Empty:
+    not listed yet. None: nothing proves the run (a workflow without ID_INPUT), the newest is judged."""
+    if rel.get("runs"):
+        return rel["runs"]
+    named = rel.setdefault("named", {})
+    if not named.get(wf):
+        if not (rel.get("keys") or {}).get(wf):
+            return None
+        from orch import releasekeeper as rk
+
+        named[wf] = (made(w, rk, wf, rel) or {}).get("databaseId")
+    return [named[wf]] if named[wf] else []
+
+
 def made(w, rk, wf: str, rel: dict) -> dict | None:
     """The run of `wf` this release's start made: on the test branch and commit, since the start, and with
     that start's one-time id in its name. The first such one: a later one can only be a copy. None without an
@@ -60,7 +96,7 @@ def made(w, rk, wf: str, rel: dict) -> dict | None:
     if not key:
         return None
     try:
-        rows = w.started_by_hand(wf, rel["test_branch"])
+        rows = by_hand(w, wf, rel["test_branch"])
     except (Refused, subprocess.TimeoutExpired) as e:
         raise NoAnswer(f"could not look for the run of {wf}: {e}") from None  # unknown: never start blind
     since = rk.ts(rel.get("dispatched_at"))
@@ -93,7 +129,7 @@ def start(w, st: dict, rel: dict) -> list[str]:
                     named[wf] = run.get("databaseId")
                     break
                 if wf not in tried:
-                    if w.takes_id(rel["sha"], wf):
+                    if takes_id(w, rel["sha"], wf):
                         keys[wf] = secrets.token_hex(16)  # before the start: a lost answer still knows it
                     tried.append(wf)
                 given = ["-f", f"{ID_INPUT}={keys[wf]}"] if wf in keys else []
