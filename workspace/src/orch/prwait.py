@@ -366,8 +366,16 @@ class Live:
         ]
 
     def failed_runs(self, head: str, cancelled: bool = False) -> list[dict]:
-        bad = ("failure", "timed_out", "cancelled") if cancelled else ("failure", "timed_out")
-        return [r for r in self.head_runs(head) or [] if r.get("conclusion") in bad]
+        """The head's red runs. cancelled: also those GitHub ended as cancelled, when a check that counts now
+        is red or cancelled in it (never an older run that a newer one replaced)."""
+        links = (JOB_LINK.match(str(c.get("link") or "")) for c in self.last if c.get("state") in OLD)
+        shown = {m[2] for m in links if m} if cancelled else set()
+        return [
+            r
+            for r in self.head_runs(head) or []
+            if r.get("conclusion") in ("failure", "timed_out")
+            or (r.get("conclusion") == "cancelled" and str(r.get("id")) in shown)
+        ]
 
     def cancel_runs(self) -> bool:
         """Cancel the head's unfinished workflow runs (a merge queue group that is red already) and wait until
@@ -414,7 +422,8 @@ class Live:
 
     def rerun(self, names: list[str], cancelled: bool = False) -> bool:
         """Run the failed jobs of the head's failed workflow runs once more; False when GitHub would not.
-        cancelled: also the runs orch cancelled itself (GitHub runs their cancelled jobs again too)."""
+        cancelled: also the runs that ended as cancelled: one job cancelled or past its time limit makes the
+        whole run that, whatever else failed in it (GitHub runs its cancelled jobs again too)."""
         v = self.view()
         if v is None:
             return False
@@ -576,8 +585,8 @@ def _cancel(src) -> bool:
 
 def _queue_wait(src, no_checks: float, timeout: float) -> Verdict:
     """A merge queue group (ORCH-1118): at the first failed check, the rest of the run ends on its own, then
-    the failed jobs run once more whatever the reason; red again: red, the rest is cancelled and the queue
-    splits the group.
+    the failed and cancelled jobs run once more whatever the reason; red again: red, the rest is cancelled
+    and the queue splits the group.
 
     ORCH-2670: the rest used to be cancelled at once and run again with the failed jobs. On 30 Nov that put
     a whole group run (about 25 jobs) back in GitHub's line in one go, three times in 13 minutes while the
@@ -591,11 +600,12 @@ def _queue_wait(src, no_checks: float, timeout: float) -> Verdict:
         if rest.unknown:
             _cancel(src)
         return rest
-    bad = [n for n, s in rest.checks if s in HARD]  # also what failed after the first red one
-    # what is red or cancelled now (the final check too) runs again: its old result is void
-    stale = frozenset(bad) | {n for n, s in rest.checks if s in OLD}
+    # also what failed after the first red one, and what was only cancelled or ran out of time (#7025: nothing
+    # ran again, a pull request left the queue with nothing to fix). It all runs again: its old result is void
+    bad = [n for n, s in rest.checks if s in OLD]
+    stale = frozenset(bad)
     try:
-        again = bool(bad) and src.rerun(bad)
+        again = bool(bad) and src.rerun(bad, cancelled=True)
     except Refused:
         again = False
     if not again:
@@ -738,6 +748,8 @@ def _wait_once(
 TEST_PREFIX, TEST_SUFFIXES = "test_", ("_test", ".test", ".spec")
 UPDATE_ROUNDS = 2  # times develop is taken in for an overlap before it is left to the helper
 MANY_FILES = 300  # GitHub's compare lists at most this many: more than that counts as an overlap
+READ_TRIES = 3  # looks at what changed before a green pull request is left unmerged
+READ_PAUSE_SECS = 10
 
 
 def _module(path: str) -> tuple[str, bool]:
@@ -839,7 +851,12 @@ def run_one(
         if (now.get("baseRefName") or base) != base:  # moved to another base branch: never merged there
             line = f"{url} was moved to another base branch while its checks ran; not merged."
             return Outcome(url, False, "changed", line, verdict)
-        landed, changed = src.landed(head, base), src.changed_files()
+        for attempt in range(READ_TRIES):  # one missed answer must not throw a green run away
+            if attempt:
+                time.sleep(READ_PAUSE_SECS)
+            landed, changed = src.landed(head, base), src.changed_files()
+            if landed is not None and changed is not None:
+                break
         if landed is None or changed is None:
             line = f"GitHub did not say what changed on {base} or in {url}; not merged. Run it again."
             return Outcome(url, False, "checks passed", line, verdict)

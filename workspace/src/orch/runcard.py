@@ -65,6 +65,7 @@ POLICY = 1  # bump when the rules below change: a card made under older rules is
 COMMAND_MAX = 300
 TIMEOUT = 120  # seconds
 OUT_MAX = 64 * 1024  # bytes of output read; the rest is dropped
+SECRET_WORD_MIN = 4  # a shorter part of a command is found in too many lines
 TAIL_LINES = 20  # lines of output shown on the card and given to the helper
 SAFE_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 # a sign-in program may also live where its own installer puts it (the helper tools' installers)
@@ -103,6 +104,54 @@ OTHER_OPS: dict[tuple[str, ...], int] = {
     ("brew", "upgrade"): 1,
 }
 NAMES_MAX = 5  # plain names after the shape; the number is the fewest it needs
+
+
+RUN_CARD_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30}")
+RUN_CARD_SLOT = re.compile(
+    r"\{([a-z][a-z0-9_]{0,15})(?::([A-Za-z0-9][A-Za-z0-9_.-]{0,31}(?:\|[A-Za-z0-9][A-Za-z0-9_.-]{0,31}){0,11}))?\}"
+)
+
+
+def manifest_problem(m: dict, text_ok) -> str | None:
+    """Why the [[run_card]] of a manifest is not valid, or None; `text_ok` is the manifest's text rule.
+    Its rows are the exact `orch <name> ...` commands a run card may run for the person: `args` words are
+    literal or a slot, {name} (one value) or {name:a|b} (one of these); `changes` (the add-on's words, may
+    name a slot) and optional `undo` (words after orch <name>)."""
+    rc = m.get("run_card", [])
+    if not isinstance(rc, list) or len(rc) > 8:
+        return "run_card has at most 8 entries"
+    bad = "a [[run_card]] entry needs args (the command after orch <name>), changes and optionally undo"
+    for row in rc:
+        if not isinstance(row, dict) or set(row) - {"args", "changes", "undo"}:
+            return bad
+        args, undo = row.get("args"), row.get("undo", [])
+        if (
+            not isinstance(args, list)
+            or not 1 <= len(args) <= 8
+            or not isinstance(undo, list)
+            or len(undo) > 8
+        ):
+            return bad
+        slots = set()
+        for a in args:
+            if not isinstance(a, str):
+                return bad
+            if (s := RUN_CARD_SLOT.fullmatch(a)) and s.group(1) not in slots:
+                slots.add(s.group(1))
+            elif not RUN_CARD_WORD.fullmatch(a):
+                return bad
+        for a in undo:
+            if not isinstance(a, str) or not (
+                RUN_CARD_WORD.fullmatch(a) or ((s := RUN_CARD_SLOT.fullmatch(a)) and s.group(1) in slots
+                                               and not s.group(2))
+            ):  # fmt: skip
+                return "a [[run_card]] undo uses plain words and the slots its args name"
+        if not text_ok(row.get("changes"), 120) or any(
+            n not in slots for n in re.findall(r"\{([^}]*)\}", row["changes"])
+        ):
+            return "a [[run_card]] changes is one plain sentence that names only its own slots"
+    m["run_card"] = rc
+    return None
 
 
 def _other_op(argv: list[str]) -> bool:
@@ -684,6 +733,20 @@ def masked(root: Path, text: str) -> str:
     return "\n".join("(hidden: looks like a secret)" if i + 1 in bad else ln for i, ln in enumerate(lines))
 
 
+def masked_output(root: Path, spec: dict, text: str) -> str:
+    """What the card's command printed, `masked`. A command that holds a password may print it again without
+    its name (`No entry for x`), where it looks like nothing: every line with a word of it is hidden."""
+    text = masked(root, text)
+    if masked(root, spec["command"]) == spec["command"]:
+        return text
+    parts = {p for w in spec["argv"][1:] for p in (w, *re.split(r"[=:@\s]+", w))}
+    parts = {p for p in parts if len(p) >= SECRET_WORD_MIN and not p.startswith("-")}
+    return "\n".join(
+        "(hidden: repeats a word of the command)" if any(p in ln for p in parts) else ln
+        for ln in text.split("\n")
+    )
+
+
 def _tail(text: str, n: int = TAIL_LINES) -> str:
     return "\n".join(text.rstrip("\n").splitlines()[-n:])
 
@@ -773,7 +836,7 @@ def run(
         if starting:
             starting()
         code, out, secs = _exec(argv, Path(spec["cwd"]), timeout)
-        out = masked(root, out)
+        out = masked_output(root, spec, out)
         ok, reason = code == 0, None
         if code is None:
             reason = "timeout"
@@ -1597,7 +1660,7 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         say(f"\norch: it did not start: {e.strerror or e}")
         return end("exit", None, time.monotonic() - t0, "")
     secs = time.monotonic() - t0
-    text = masked(root, plain_output(raw.decode("utf-8", "replace")))
+    text = masked_output(root, spec, plain_output(raw.decode("utf-8", "replace")))
     tail = _tail(text)
     if code is None:
         say("\norch: " + error_words("cardrun-timeout", None))

@@ -133,7 +133,7 @@ def test_the_start_goes_through_the_service_manager_when_it_can(tmp_path, monkey
     monkeypatch.setattr(detach, "run", fake)
     monkeypatch.setattr(services.subprocess, "run", lambda *a, **k: pytest.fail("started directly"))
     assert services._call(tmp_path, "files", {"run": "x_addon"}, "start") == {"running": True, "pid": 5}
-    assert calls == [("start", tmp_path, 60)]
+    assert calls == [("start", tmp_path, services.START_LIMIT)]
 
     monkeypatch.setattr(detach, "run", lambda *a: detach.Done(1, "", "Refused: port in use\n"))
     assert services._call(tmp_path, "files", {"run": "x_addon"}, "start") == {"error": "port in use"}
@@ -143,7 +143,7 @@ def test_the_start_goes_through_the_service_manager_when_it_can(tmp_path, monkey
 
     monkeypatch.setattr(detach, "run", slow)
     assert (
-        "did not answer within 60 seconds"
+        f"did not answer within {services.START_LIMIT} seconds"
         in services._call(tmp_path, "files", {"run": "x"}, "start")["error"]
     )
 

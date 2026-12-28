@@ -129,6 +129,7 @@ pub fn router(app: AppState) -> Router {
         .merge(crate::problems::admin_router())
         .merge(crate::signin::admin_router())
         .merge(crate::mac::admin_router())
+        .merge(crate::mcpshared::admin_router())
         .route("/admin/api/workspaces", get(list_ws).post(add_ws))
         .route(
             "/admin/api/workspaces/:id",
@@ -214,7 +215,10 @@ pub fn router(app: AppState) -> Router {
         .route("/admin/api/phones", get(list_phones).post(add_phone))
         .route("/admin/api/idle-limits", get(get_idle).put(put_idle))
         .route("/admin/api/version", get(get_version))
-        .route("/admin/api/relay-card", get(crate::relaycard::admin_show))
+        .route(
+            "/admin/api/relay-card",
+            get(crate::relaycard::admin_show).put(crate::relaycard::admin_set_name),
+        )
         .merge(crate::partners::admin_router())
         .route(
             "/admin/api/relay-keys/new",
@@ -591,6 +595,7 @@ async fn new_token(
             return Err(not_found("No such workspace."));
         }
         tx.commit()?;
+        crate::mcpcall::look_again(&app, &db);
     }
     let described: bool = app.db.lock().unwrap().query_row(
         "SELECT description_by='admin' AND description<>'' FROM workspaces WHERE id=?1",
@@ -665,6 +670,8 @@ async fn del_ws(
         "DELETE FROM signin_codes WHERE workspace=?1",
         // its own keys of shared model gateways (gateways.rs)
         "DELETE FROM gateway_keys WHERE ws=?1",
+        // its ticks for shared MCP servers with a team sign-in (mcpshared.rs)
+        "DELETE FROM mcp_shared_ws WHERE ws=?1",
     ] {
         tx.execute(sql, [&id])?;
     }
@@ -686,6 +693,7 @@ async fn del_ws(
     let (_, files) = crate::wipe::run(&tx, crate::wipe::Scope::Workspace(&id))?;
     store::bump_and_hint(&tx, &app.key, &rel)?;
     tx.commit()?;
+    crate::mcpcall::look_again(&app, &c);
     drop(c);
     files.remove(&app.cfg.data_dir);
     app.notify.notify_waiters();
@@ -1179,6 +1187,11 @@ fn save_shared(app: &AppState, kind: &str, name: &str, value: &Value) -> Res<i64
         [name],
         |r| r.get(0),
     )?;
+    if kind == "mcp" && crate::mcpshared::has(&c, name)? {
+        return Err(conflict(
+            "A shared server with a team sign-in has this name. Remove it first or take another name.",
+        ));
+    }
     // ORCH-3729: the item, its default groups and the hint go together or not at all
     let tx = c.unchecked_transaction()?;
     let ver = shared::put_item(&tx, &app.key, kind, name, value)?;

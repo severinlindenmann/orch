@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["schema", "orch_api", "name", "version", "description", "run", "skill"],
   "additionalProperties": false,
-  "dependentSchemas": { "before_start_required": { "required": ["before_start"], "properties": { "before_start": { "const": true } } }, "page": { "anyOf": [ { "required": ["background"], "properties": { "background": { "const": true } } }, { "properties": { "page": { "required": ["live_session"], "properties": { "live_session": { "const": true } } } } } ] } },
+  "dependentSchemas": { "before_start_required": { "required": ["before_start"], "properties": { "before_start": { "const": true } } }, "before_answer": { "required": ["before_start"], "properties": { "before_start": { "const": true } } }, "page": { "anyOf": [ { "required": ["background"], "properties": { "background": { "const": true } } }, { "properties": { "page": { "required": ["live_session"], "properties": { "live_session": { "const": true } } } } } ] } },
   "properties": {
     "schema": { "const": "orch.addon/1" },
     "orch_api": { "const": 1, "description": "Version of the add-on contract (CLI, view, ext rules) this add-on was written for." },
@@ -205,6 +205,21 @@
       "description": "The command after `orch <name>` that orch runs once the add-on is turned on and after every update (a download it needs). A failure never fails the add or the update.",
       "items": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30})$" }
     },
+    "offer": {
+      "type": "array", "maxItems": 6,
+      "description": "What the add-on can do for a new ticket (ORCH-6421, addon-manifest.md Offers for a new ticket). Data only; offered only while the add-on is on.",
+      "items": { "type": "object", "required": ["id", "name", "say", "when", "examples", "tell"], "additionalProperties": false, "dependentRequired": { "holds": ["yes"] }, "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[^<>]*$" },
+        "say": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^<>]*$" },
+        "when": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^<>]*$" },
+        "not_when": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^<>]*$" },
+        "examples": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
+        "words": { "type": "array", "maxItems": 24, "items": { "type": "string", "minLength": 1, "maxLength": 40 } },
+        "tell": { "type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^<>]*$" },
+        "yes": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^<>]*$" },
+        "holds": { "type": "array", "maxItems": 12, "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}( [a-z][a-z0-9-]{0,30}){0,2}$" } } } }
+    },
     "run_card": {
       "type": "array",
       "maxItems": 8,
@@ -221,6 +236,7 @@
       }
     },
     "starts_waiting": { "type": "boolean", "default": false, "description": "true = while it is on, the add-on starts a ticket once the ticket or pull request it waits on is finished (it calls `orch run tend --wakes`). With no such add-on on, orch says that a waiting ticket needs a start instead of promising one." },
+    "reads_record": { "type": "boolean", "default": false, "description": "true = the add-on reads the activity record of tickets that carry its data (`ext.<name>`), also of closed ones. orch then keeps the run files of these tickets when it cleans up old ones (activity.md, Retention), also while the add-on is off." },
     "recommended": { "type": "boolean", "default": false, "description": "true = `orch init --recommended` turns it on. The core lists no add-on by name." },
     "docs": { "type": "string", "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_./-]{1,200}$", "description": "JSON file inside the add-on folder with its pages on the Documentation page (docs-pages.md, docs-pages.schema.json)." },
     "gitignore": {
@@ -267,6 +283,7 @@
     "ticket_text": { "type": "boolean", "default": false, "description": "true = the add-on has `orch <name> ticket-text --json <ticket> [--again]`: text for the start of a run of that ticket (addon-manifest.md, Text for a ticket's run)." },
     "before_start": { "type": "boolean", "default": false, "description": "true = the add-on has `orch <name> before-start --json` (before-start.schema.json): the core asks it before every helper start which tool, model and account to use, or to wait." },
     "before_start_required": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$", "description": "Needs before_start = true. The key of one of the add-on's own true/false settings (`[<name>] <key>` in .orch/config.toml). While it is true, an automatic start waits when the add-on does not answer before the start; false or not set: the start goes on as usual (ORCH-5454)." },
+    "before_answer": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$", "description": "Needs before_start = true. The key of one of the add-on's own settings (`[<name>] <key>` in .orch/config.toml). While it is set, the core asks the add-on before a short answer without tools too, and no answer refuses it (ORCH-6478)." },
     "ticket_links": {
       "type": "array", "maxItems": 16,
       "description": "Reference types this add-on knows (ticket refs, workspace/src/orch/refs.py). While the add-on is on, `orch ref add` gives a matching address this kind, and its references show with label, icon and status; off, they show as known site or plain Reference. Kinds are unique; url, ticket, artifact and file are reserved.",

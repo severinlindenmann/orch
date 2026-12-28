@@ -31,15 +31,19 @@ WORDS = {
 # key: (rule, plain name used in a refusal, kind) where kind says what "wider" means for a stricter rule:
 # "on" = turning it on, "more" = a larger number, "none-more" = a larger number or no limit at all,
 # "copies" = copies made more often, "named" = naming a ticket or repository (off is the only narrower value),
-# "subset" = adding an entry to a comma-separated list.
+# "subset" = adding an entry to a comma-separated list, "sandbox" = what sandbox.wider says.
 RULES: dict[str, tuple[str, str, str]] = {
     # Safety rules
     "workspace.protected_machines": (PERSON, "the protected machines", ""),
     "workspace.ios_builds": (PERSON, "where iPhone apps are built", ""),
     "github.accounts": (PERSON, "which GitHub login merges for you", ""),
+    "sandbox.mode": (STRICTER, "the helper sandbox", "sandbox"),
+    "sandbox.network": (STRICTER, "the network of helpers", "sandbox"),
+    "sandbox.hosts": (STRICTER, "the addresses helpers may reach", "sandbox"),
     # What orch runs or does with your own rights, also after the helper that set it is gone (ORCH-5172)
     "workflow.copy_setup": (PERSON, "the command that prepares a new copy", ""),
     "workflow.copies": (STRICTER, "how often tickets get their own copy", "copies"),
+    "workflow.copies_max": (STRICTER, "the most separate copies at once", "more"),
     "github.unblock": (STRICTER, "the Merge unblocker", "named"),
     "github.unblock_merge": (STRICTER, "merging blocked pull requests with your GitHub login", "on"),
     "github.unblock_bases": (STRICTER, "the branches merged into with your GitHub login", "subset"),
@@ -98,6 +102,9 @@ CHECKED_BEFORE = frozenset(
         "workflow.reviewer_answers",
         "workflow.reviewer_look",
         "workflow.sort",
+        "sandbox.mode",  # sandbox.set_value: also for one ticket (--ticket)
+        "sandbox.network",
+        "sandbox.hosts",
     }
 )
 
@@ -130,6 +137,7 @@ def _current(root: Path, key: str):
         "workspace.ios_builds": lambda: config.ios_builds(root),
         "workflow.copy_setup": lambda: config.copy_setup(root),
         "workflow.copies": lambda: config.copies_mode(root),
+        "workflow.copies_max": lambda: config.copies_max(root),
         "github.unblock": lambda: unblock.role(root),
         "github.unblock_merge": lambda: unblock.merge_on(root),
         "github.unblock_bases": lambda: ",".join(unblock.bases(root)),
@@ -138,6 +146,11 @@ def _current(root: Path, key: str):
         "workflow.agents_may_finish": lambda: config.agents_may_finish(root),
         "workflow.reviewer": lambda: config.reviewer_on(root),
     }
+    if key.startswith("sandbox."):
+        from orch import sandbox
+
+        v = sandbox.workspace(root)[key.split(".", 1)[1]]
+        return ",".join(v) if isinstance(v, list) else v
     if key.startswith("models."):
         return config.model_rule(root, key.split(".", 1)[1])
     if key == "notify.quiet":
@@ -168,6 +181,10 @@ def wider(root: Path, key: str, value: str) -> bool:
     rule, _name, kind = RULES[key]
     if rule != STRICTER:
         return False
+    if kind == "sandbox":
+        from orch import sandbox
+
+        return sandbox.wider(root, key, value)
     v = str(value).strip().lower()
     if kind == "on":
         return v != "off" and not _current(root, key)

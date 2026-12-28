@@ -2723,7 +2723,6 @@ def test_discard_is_the_persons_answer_discard():
 
 
 def test_answer_argv_has_no_marker_and_parses_in_the_real_cli():
-    pytest.importorskip("cryptography")  # the real CLI imports it
     from orch import cli
 
     digest = "a" * 64
@@ -2742,7 +2741,6 @@ def test_answer_argv_has_no_marker_and_parses_in_the_real_cli():
 
 def test_check_edit_argv_puts_the_text_last_and_parses_in_the_real_cli():
     """ORCH-3378: `orch check edit <t> <c> [text]` ends in an optional text, which Python 3.11 refuses after a flag."""
-    pytest.importorskip("cryptography")  # the real CLI imports it
     from orch import cli
 
     for text, marker in (("Rename the step", False), ("-x then y", True)):
@@ -2763,8 +2761,6 @@ def test_a_shell_line_from_the_page_comes_last_and_parses_in_the_real_cli(op, su
         assert argv[:2] == ["run", sub]
         assert argv[argv.index("t_abcdef") :] == ["t_abcdef", *(["--"] if marker else []), text]
         built.append((argv, text))
-    # The order above is checked everywhere; this add-on's own test env has no cryptography.
-    pytest.importorskip("cryptography")  # the real CLI imports it
     from orch import cli
 
     for argv, text in built:
@@ -3063,6 +3059,26 @@ def test_inbox_drop_sends_each_file_through_orch_on_stdin(tmp_path, monkeypatch)
         )
     with pytest.raises(actions.BadRequest):
         actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"text": "x", "by": "agent:x"}, session=True)
+
+
+def test_inbox_drop_keeps_the_good_files_when_one_is_refused(tmp_path, monkeypatch):
+    """ORCH-6543: an invoice dropped together with a program was lost, and the page named only the program."""
+
+    class R:
+        returncode = 0
+        stderr = b""
+        stdout = json.dumps({"batch": "b_x", "items": [{"id": "m_" + "0" * 16, "new": True}]}).encode()
+
+    calls = []
+    monkeypatch.setattr(actions, "_run", lambda argv, **kw: calls.append(argv) or R())
+    monkeypatch.setattr(actions, "human_env", lambda root, orch_bin: {})
+    good, bad = {"name": "Rechnung.txt", "data": "YQ=="}, {"name": "bad.exe", "data": "YQ=="}
+    code, _, out = actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"files": [bad, good]}, session=True)
+    assert code == 200 and len(calls) == 1 and "--stdin=Rechnung.txt" in calls[0]
+    assert len(out["items"]) == 1 and len(out["failed"]) == 1 and out["failed"][0].startswith("bad.exe: ")
+    with pytest.raises(actions.BadRequest, match="bad.exe"):  # nothing good in it: refused as before
+        actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"files": [bad]}, session=True)
+    assert len(calls) == 1
 
 
 def test_inbox_drop_on_a_ticket_puts_the_whole_group_as_one_note(tmp_path, monkeypatch):

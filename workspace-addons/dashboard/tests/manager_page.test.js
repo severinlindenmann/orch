@@ -140,6 +140,23 @@ test('loading and a failed read; Talk to it only where the Live page is on', () 
   assert.equal(key(page(view(), {live:false}).managerPage(), 'mgr-talk'), undefined);
 });
 
+test('a helper tool that cannot be reached: Talk to it is off and says why, unless its session is open already (ORCH-6547)', () => {
+  const at = (why, sessions = []) => {
+    const x = page(view());
+    x.c.state.sessions = sessions;
+    x.c.liveBarNewOpen = (rows, kind) => rows.find(r => r.kind === kind) || null;
+    x.c.window.LiveNew = {signedOut:() => why, signInFor:k => ({tag:'div', attrs:{'data-key':k}, kids:[why]})};
+    return x.managerPage();
+  };
+  const off = at('Your helper cannot be reached.');
+  assert.equal(key(off, 'mgr-talk').attrs.disabled, true);
+  assert.equal(text(key(off, 'mgr-sign-in')), 'Your helper cannot be reached.');
+  for (const on of [at(''), at('Your helper cannot be reached.', [{kind:'manager', id:'s_1'}])]) {
+    assert.equal(key(on, 'mgr-talk').attrs.disabled, false);
+    assert.equal(key(on, 'mgr-sign-in'), undefined);
+  }
+});
+
 test('Home: a short report that links to the page, only while the Manager is on', () => {
   const p = page(view({done:3, needs:[NEED]})).managerReport();
   assert.equal(text(key(p, 'manager-words')), 'Did 3 things in the last day. 1 question waits for you. $1.03 of $6.00 used today.');

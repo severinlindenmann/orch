@@ -148,6 +148,8 @@ final class AppModel {
     private(set) var outbox: Outbox
     /// Per-phone settings kept on the relay (read aloud, Swiss German, monthly cap).
     private(set) var settings = PhoneSettings() { didSet { contentRevision &+= 1 } }
+    /// Where `settings` comes from: what the relay said and the changes on their way. Change them only through it.
+    @ObservationIgnored private var settingsLine = SettingsLine() { didSet { let now = settingsLine.shown; if settings != now { settings = now } } }
     /// Cursor for older messages (`GET /v1/phone/messages?after=`); nil = everything loaded.
     private(set) var messagesNext: String?
     // The new message format (ORCH-2600, MessageV2.swift): items of `GET /v1/phone/items`, folded.
@@ -996,6 +998,7 @@ final class AppModel {
             async let q = client.questions()
             let beforeUpdates = updates
             async let u = (try? await client.updates()) ?? beforeUpdates  // an older relay without /updates must not break the rest
+            let settingsBefore = settingsLine.version
             async let st = try? await client.settings()
             // Assign only what changed: an unchanged poll must not redraw (XCUITest idle, battery).
             var newWorkspaces = try await w
@@ -1016,7 +1019,7 @@ final class AppModel {
             let newQuestions = checkedQuestions(newQuestions0)   // after the workspaces: their listed keys are the hints
             if questions != newQuestions { questions = newQuestions }
             if updates != newUpdates { updates = newUpdates }
-            if let st = newSettings, settings != st { settings = st }
+            if let st = newSettings, settingsBefore == settingsLine.version { settingsLine.read(st) }   // else it may be from before a tap
             await syncV2()
             for qid in QuestionClosing.closedByTicket(questions: questions, updates: updates, answers: answers, pending: Set(pendingAnswers.keys)) {
                 answers[qid] = ""; markAnsweredElsewhere(qid)
@@ -1800,36 +1803,39 @@ final class AppModel {
     func updateSettings(_ patch: SettingsPatch) async {
         guard patch.isValid else { return }
         haptic(.tick)
-        let before = settings
-        settings = TapRules.applied(patch, to: settings)
-        do { settings = try await client.updateSettings(patch); message = nil; tapProblem = nil }
-        catch {
-            settings = TapRules.takenBack(patch, from: settings, to: before)
+        let id = settingsLine.tap { $0 = TapRules.applied(patch, to: $0) }
+        do {
+            let all = try await client.updateSettings(patch)
+            if settingsLine.saved(id, whole: all) { message = nil; tapProblem = nil }
+        } catch {
+            guard settingsLine.refused(id) else { return }
             tapFailed(error, TapRules.settingNotSaved) { [weak self] in await self?.updateSettings(patch) }
         }
     }
     func muteAll(_ mute: Mute) async {
         haptic(.tick)
-        let before = settings
-        settings.muteAllUntil = mute.wire
-        do { settings = try await client.muteAll(mute); message = nil; tapProblem = nil }
-        catch {
-            settings = before
+        let id = settingsLine.tap { $0.muteAllUntil = mute.wire }
+        do {
+            let all = try await client.muteAll(mute)
+            if settingsLine.saved(id, whole: all, { $0.muteAllUntil = all.muteAllUntil }) { message = nil; tapProblem = nil }
+        } catch {
+            guard settingsLine.refused(id) else { return }
             tapFailed(error, TapRules.muteNotSaved) { [weak self] in await self?.muteAll(mute) }
         }
     }
     func setGroupMute(_ key: GroupKey, _ mute: Mute) async {
         haptic(.tick)
-        let before = settings.groupMutes
-        settings.groupMutes = TapRules.groupMutes(settings.groupMutes ?? [], key: key, mute: mute)
+        let id = settingsLine.tap { $0.groupMutes = TapRules.groupMutes($0.groupMutes ?? [], key: key, mute: mute) }
         do {
             let result = try await client.setGroupMute(key, mute: mute)
-            var groups = (settings.groupMutes ?? []).filter { $0.key != key }
-            if MuteRules.isMuted(result.mutedUntil) { groups.append(result) }
-            settings.groupMutes = groups
-            message = nil; tapProblem = nil
+            let known = settingsLine.saved(id) {
+                var groups = ($0.groupMutes ?? []).filter { $0.key != key }
+                if MuteRules.isMuted(result.mutedUntil) { groups.append(result) }
+                $0.groupMutes = groups
+            }
+            if known { message = nil; tapProblem = nil }
         } catch {
-            settings.groupMutes = before
+            guard settingsLine.refused(id) else { return }
             tapFailed(error, TapRules.muteNotSaved) { [weak self] in await self?.setGroupMute(key, mute) }
         }
     }
@@ -1838,11 +1844,13 @@ final class AppModel {
     func ticketNews(_ workspace: String, _ ticket: String?) -> TicketNews? { TicketNewsRules.find(settings.ticketNews, workspace: workspace, ticket: ticket) }
     func setTicketNews(_ workspace: String, _ ticket: String, on: Bool) async {
         haptic(.tick)
-        let before = settings.ticketNews, patch = TicketNewsPatch(news: on)
-        settings.ticketNews = TicketNewsRules.applied(patch, to: before, workspace: workspace, ticket: ticket)
-        do { settings.ticketNews = try await client.setTicketNews(workspace: workspace, ticket: ticket, patch); message = nil; tapProblem = nil }
-        catch {
-            settings.ticketNews = before
+        let patch = TicketNewsPatch(news: on)
+        let id = settingsLine.tap { $0.ticketNews = TicketNewsRules.applied(patch, to: $0.ticketNews, workspace: workspace, ticket: ticket) }
+        do {
+            let list = try await client.setTicketNews(workspace: workspace, ticket: ticket, patch)
+            if settingsLine.saved(id, { $0.ticketNews = list }) { message = nil; tapProblem = nil }
+        } catch {
+            guard settingsLine.refused(id) else { return }
             tapFailed(error, TapRules.newsNotSaved) { [weak self] in await self?.setTicketNews(workspace, ticket, on: on) }
         }
     }
@@ -1850,17 +1858,17 @@ final class AppModel {
     /// connection the count comes back with the next refresh and is told again.
     private func seenNews(_ workspace: String, _ ticket: String) {
         guard let n = ticketNews(workspace, ticket), n.unseen > 0 else { return }
-        settings.ticketNews = TicketNewsRules.applied(.seen, to: settings.ticketNews, workspace: workspace, ticket: ticket)
+        settingsLine.told { $0.ticketNews = TicketNewsRules.applied(.seen, to: $0.ticketNews, workspace: workspace, ticket: ticket) }
         Task { [weak self, client] in
             guard let list = try? await client.setTicketNews(workspace: workspace, ticket: ticket, .seen), let self, self.credentials != nil || self.useMock else { return }
-            if self.settings.ticketNews != list { self.settings.ticketNews = list }
+            self.setTicketNews(list)
         }
     }
-    func setTicketNews(_ list: [TicketNews]) { if settings.ticketNews != list { settings.ticketNews = list } }
+    func setTicketNews(_ list: [TicketNews]) { if settings.ticketNews != list { settingsLine.told { $0.ticketNews = list } } }
     /// After an own line: the relay turned the news of its ticket on.
     private func refreshNews() async {
         guard let s = try? await client.settings(), credentials != nil || useMock, settings.ticketNews != s.ticketNews else { return }
-        settings.ticketNews = s.ticketNews
+        settingsLine.told { $0.ticketNews = s.ticketNews }
     }
 
     /// A control that changed on the tap and went back (ORCH-3434): what to say, and the same change again.
@@ -2242,7 +2250,8 @@ final class AppModel {
         for t in undoTimers.values { t.cancel() }
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; moves = [:]; moveTimers.values.forEach { $0.cancel() }; moveTimers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
         outbox.wipe(); drafts.wipe(); contacts = [:]; contactsUnsaved = false; NotificationCenter.default.post(name: .orchTextMemoEmpty, object: nil)
-        speech.reset(); settings = PhoneSettings(); messagesNext = nil; messagesWholeTo = nil; readToTheStart = false; olderFailed = false; ticketPages = [:]; ticketOnly = []; relayLacksTicketPages = false
+        speech.reset(); settingsLine = SettingsLine(); messagesNext = nil; messagesWholeTo = nil; readToTheStart = false; olderFailed = false; ticketPages = [:]; ticketOnly = []; relayLacksTicketPages = false
+        FreezeReports.clear()
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; ownReviews = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
@@ -2275,7 +2284,7 @@ final class AppModel {
     /// A plain line under the list for a failed v2 send (ORCH-2600), announced like every other error.
     func showProblem(_ text: String) { message = text; errorTick += 1; announcement = text }
     func showAnnouncement(_ text: String) { noticeTick += 1; announcement = text }
-    func setSettings(_ st: PhoneSettings) { if settings != st { settings = st } }
+    func setSettings(_ st: PhoneSettings) { settingsLine.read(st) }
 
     private func handle(_ error: Error) {
         if Self.isOffline(error) { transportDown = true }

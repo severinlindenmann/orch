@@ -19,22 +19,58 @@ enum TapRules {
         return s
     }
 
-    /// The settings after the relay refused `patch`: only the fields of that patch go back to what they were at the
-    /// tap, and only while they still show the refused value. A change made meanwhile stays (ORCH-5517: the switches
-    /// are not locked while a change is on its way, so the whole settings from the tap would undo a saved one).
-    static func takenBack(_ patch: SettingsPatch, from now: PhoneSettings, to before: PhoneSettings) -> PhoneSettings {
-        var s = now
-        if let v = patch.speak, s.speak == v { s.speak = before.speak }
-        if let v = patch.swissGerman, s.swissGerman == v { s.swissGerman = before.swissGerman }
-        if let v = patch.ttsCapUsd, s.ttsCapUsd == v { s.ttsCapUsd = before.ttsCapUsd }
-        if let v = patch.msg, s.msg == v { s.msg = before.msg }
-        return s
-    }
-
     /// The group mutes as they read once the relay took `mute` for `key`.
     static func groupMutes(_ mutes: [GroupMute], key: GroupKey, mute: Mute) -> [GroupMute] {
         var out = mutes.filter { $0.key != key }
         if let wire = mute.wire { out.append(GroupMute(host: key.host, id: key.id, mutedUntil: wire)) }
         return out
+    }
+}
+
+/// What the settings show while changes are on their way (#6358): what the relay last said, with every change it has not
+/// answered yet on top, in the order of the taps. The switches are not locked meanwhile (ORCH-5517), so a refusal takes
+/// away only its own change, and an answer to one change never moves another.
+struct SettingsLine {
+    typealias Change = (inout PhoneSettings) -> Void
+    private struct Tap { let id: UUID; var change: Change; var saved = false }
+    private var said = PhoneSettings()
+    /// A saved change stays here until no other is on its way: an answer written before it may still arrive.
+    private var taps: [Tap] = []
+    /// Moves on with every tap and every answer: a read that started before is older than what is shown.
+    private(set) var version = 0
+
+    var shown: PhoneSettings { taps.reduce(into: said) { $1.change(&$0) } }
+
+    mutating func tap(_ change: @escaping Change) -> UUID {
+        let id = UUID()
+        taps.append(Tap(id: id, change: change)); version += 1
+        return id
+    }
+    /// The relay took it. `whole`: the settings it answered with; `change`: this change as the relay has it now.
+    /// False: this phone was signed out meanwhile, the answer is not for the settings shown now.
+    mutating func saved(_ id: UUID, whole: PhoneSettings? = nil, _ change: Change? = nil) -> Bool {
+        guard let i = taps.firstIndex(where: { $0.id == id }) else { return false }
+        if let whole { said = whole }
+        if let change { taps[i].change = change }
+        taps[i].saved = true
+        settle()
+        return true
+    }
+    mutating func refused(_ id: UUID) -> Bool {
+        guard let i = taps.firstIndex(where: { $0.id == id }) else { return false }
+        taps.remove(at: i)
+        settle()
+        return true
+    }
+    /// The settings as just read from the relay.
+    mutating func read(_ settings: PhoneSettings) { said = settings }
+    /// One part the relay told in between (the news list).
+    mutating func told(_ change: @escaping Change) {
+        taps.append(Tap(id: UUID(), change: change, saved: true))
+        settle()
+    }
+    private mutating func settle() {
+        version += 1
+        if taps.allSatisfy(\.saved) { said = shown; taps = [] }
     }
 }

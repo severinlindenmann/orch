@@ -27,11 +27,13 @@ from orch import (
     history,
     mcplist,
     nextstep,
+    ownerpick,
     ownpasses,
     ownskills,
     procs,
     releasekeeper,
     report_tickets,
+    sandbox,
     settingrules,
     tickets,
     unblock,
@@ -97,6 +99,7 @@ KEYS = (
     "github.unblock",
     "github.unblock_merge",
     "github.unblock_bases",
+    *sandbox.KEYS,
     *releasekeeper.SETTING_KEYS,
     *config.MODEL_KEYS,
     *config.NOTIFY_KEYS,
@@ -123,12 +126,14 @@ def add_parsers(sub, common) -> None:
     )
     g = c.add_parser("get", parents=[common], help="show a setting, or all of them")
     g.add_argument("key", nargs="?", choices=(*KEYS, *GET_ALIASES))
+    g.add_argument("--ticket", help="sandbox.*: what is in force for this ticket")
     s = c.add_parser("set", parents=[common], help="change a setting")
     s.add_argument("key", choices=KEYS)
     s.add_argument("value")
     s.add_argument(
         "--if-current", dest="if_current", metavar="OLD", help="insights.*: refuse unless it is OLD"
     )
+    s.add_argument("--ticket", help="sandbox.mode, sandbox.network: narrow it for this ticket only")
     ch = c.add_parser("changes", parents=[common], help="who changed what helpers may do, newest first")
     ch.add_argument("--area", help="only this area (its id, as --json lists them)")
     ch.add_argument("--who", choices=("people", "helpers"), help="only changes by people, or by helpers")
@@ -449,12 +454,38 @@ def _nobody_runs_it(root: Path, on: bool) -> str:
     return f" {why}" if why else ""
 
 
+def _sandbox(args, root: Path) -> None:
+    """ORCH-4379: sandbox.* for the workspace, or narrowed for one ticket (--ticket)."""
+    tid = tickets.resolve(root, args.ticket) if args.ticket else None
+    name = args.key.split(".", 1)[1]
+    ref = {"ticket": tid} if tid else {}
+    if args.sub == "get":
+        v = sandbox.effective(root, tid)[name]
+        _out(args, {args.key: v, **ref}, _shown(v) or "(none)")
+        return
+    who = _actor(args)
+    person = ownerpick.person_here(root, who)
+    v = sandbox.set_value(root, args.key, args.value, person, tid)[name]
+    line = sandbox.start_line(root, tid)
+    where = f"for {args.ticket}" if tid else "for this workspace"
+    _out(
+        args,
+        {args.key: v, **ref, "start_line": line},
+        f"Saved {where}: {args.key} = {_shown(v) or 'none'}. It applies to the next helper start.\n{line}",
+    )
+
+
 def _config(args, root: Path) -> None:
     from orch import rulelog
 
     if args.sub == "changes":
         _changes(args, root)
         return
+    if args.sub in ("get", "set") and args.key in sandbox.KEYS:
+        _sandbox(args, root)
+        return
+    if getattr(args, "ticket", None):
+        raise Refused("--ticket works only with the sandbox settings.")
     if args.sub == "set" and args.key in rulelog.CONFIG_KEYS:  # ORCH-4334: who changed a rule
         before = _rule_value(root, args.key)
         _config_rest(args, root)
@@ -557,6 +588,8 @@ def _config_rest(args, root: Path) -> None:
             },
             "notify.quiet": lambda: settingrules._current(root, "notify.quiet"),
         }
+        if not args.key:  # one other setting never depends on the sandbox file
+            getters.update({k: (lambda v=v: v) for k, v in sandbox.listed(root).items()})
         if args.key:
             key = args.key
             value = getters[GET_ALIASES.get(key, key)]()
@@ -842,7 +875,7 @@ def _config_rest(args, root: Path) -> None:
         _out(
             args,
             {"workflow.prepare_on_save": value},
-            "Saved: Save ticket "
+            "Saved: saving a ticket "
             + ("prepares the ticket with a helper." if value else "keeps the ticket as written until Start."),
         )
     elif args.sub == "set" and args.key == "workflow.prepare_daily_limit":
@@ -1332,6 +1365,7 @@ def _private(args, root: Path) -> None:
         return
     if args.state == "move":
         who = _actor(args)
+        config.person_only(who, "takes files out of the team repo")
         moved = harness.move_to_private(root, who)
         if args.json:
             print(json.dumps({"moved": len(moved)}))

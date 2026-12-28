@@ -48,3 +48,16 @@ format = "text"
 field = "last_run"
 label = "Last run"
 format = "time"
+
+# What it can do for a new ticket (ORCH-6421, contracts/addon-manifest.md "Offers for a new ticket")
+[[offer]]
+id = "repeat"
+name = "Repeat it"
+say = "Does it again every day, week or month."
+when = "The person names a rhythm for the work: every Monday, daily, each month, jeden Freitag."
+not_when = "One-time work, also when it has a date or day in it."
+examples = ["Check our competitors' prices every Monday", "Schick mir jeden Freitag eine Zusammenfassung"]
+words = ["every day", "every week", "every month", "every morning", "every monday", "every tuesday", "every wednesday", "every thursday", "every friday", "weekly", "monthly", "jeden tag", "jede woche", "jeden monat", "jeden morgen", "jeden montag", "jeden dienstag", "jeden mittwoch", "jeden donnerstag", "jeden freitag", "wöchentlich", "monatlich"]
+tell = "Do the work once. Then, after the person's yes, repeat it in the rhythm they named: orch automation repeat (this ticket) and the rhythm."
+yes = "It repeats only after your yes. Each run uses your helper plan."
+holds = ["repeat"]

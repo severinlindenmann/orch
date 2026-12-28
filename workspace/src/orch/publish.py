@@ -695,6 +695,30 @@ def _left_out_why(root: Path | None, path: Path) -> str | None:
     return _left_out_place(root, (path.absolute().parent, real.parent))
 
 
+def _copy_rest(root: Path, folder: Path) -> tuple[str, ...] | None:
+    """ORCH-6426: inside a ticket's own copy of THIS workspace (tickets.own_copy: made and listed by orch),
+    the folders below that copy, else None. The copies live in a hidden folder beside the orch home, which
+    says nothing about what is in them; every folder below the copy still follows the rule."""
+    from orch import tickets, worktrees
+
+    base = worktrees.copies_dir(root)
+    if base is None:
+        return None
+    try:
+        parts = Path(os.path.normpath(folder)).relative_to(base).parts
+    except ValueError:
+        return None
+    if not parts or tickets.own_copy(root, parts[0]) is None:
+        return None
+    return parts[1:]
+
+
+def _refuse_whole_copy(root: Path | None, folder: Path) -> None:
+    """A ticket's whole copy stands for the workspace folder, which is never shared as one either."""
+    if root is not None and _copy_rest(root, folder.resolve()) == ():
+        raise Refused("This folder is the ticket's whole copy of the project. Share a folder inside it.")
+
+
 def _left_out_place(root: Path | None, folders: tuple[Path, ...]) -> str | None:
     """The first folder on the way that is never shared, else None: the rule of _left_out_why for folders.
     `folders`: where a thing sits as written and where its links lead."""
@@ -712,6 +736,9 @@ def _left_out_place(root: Path | None, folders: tuple[Path, ...]) -> str | None:
                         return ".orch"
                     dirs = rest
                 break
+            else:
+                rest = _copy_rest(root, folder)
+                dirs = dirs if rest is None else rest
         for d in dirs:
             if _left_out_dir(d):
                 return d
@@ -773,6 +800,7 @@ def bundle(folder: Path, report: dict | None = None, root: Path | None = None) -
     `report` gets "files" (bundled paths) and "skipped" (secret-looking files left out)."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Share a folder inside it.")
+    _refuse_whole_copy(root, folder)
     # ORCH-6258: where the folder itself sits follows the single file's rule
     if why := _left_out_place(root, (folder.absolute(), folder.resolve())):
         raise Refused(left_out_words(why))
@@ -1993,9 +2021,11 @@ def pack(
 ) -> bytes:
     """tar.gz of the folder. `reach` ("public" | "private") and `auth` override app.toml (None keeps it).
     `name`: the app name, scanned with the paths inside (the contents are not: ORCH-4021).
-    `report` gets "skipped": the secret-looking files left out, as bundle() reports them (ORCH-5479)."""
+    `report` gets "skipped": the secret-looking files left out, as bundle() reports them (ORCH-5479), and
+    each secrets folder, by its name with a `/`."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Publish an app folder inside it.")
+    _refuse_whole_copy(root, folder)
     if why := _left_out_place(root, (folder.absolute(), folder.resolve())):  # ORCH-6258: as bundle()
         raise Refused(left_out_words(why))
     buf = io.BytesIO()
@@ -2003,7 +2033,11 @@ def pack(
     skipped: list[str] = []
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for dirpath, dirs, files in os.walk(folder):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+            for d in dirs:  # ORCH-6478: a secrets/ folder stays here as for a folder share, and is named
+                p = Path(dirpath) / d
+                if d.lower() in SECRET_DIRS and not p.is_symlink() and any(p.iterdir()):
+                    skipped.append(p.relative_to(folder).as_posix() + "/")
+            dirs[:] = sorted(d for d in dirs if not _left_out_dir(d))
             for f in sorted(files):
                 p = Path(dirpath) / f
                 rel = p.relative_to(folder).as_posix()

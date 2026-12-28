@@ -18,11 +18,12 @@ helpers' login may not merge. Each pass
      and at most one such question a day goes to the owner;
   4. for a stuck one, in this order: into a base branch a merge queue merges into = one line on its ticket to
      put it in that queue, never merged here (#1809: merges went past the queue) and never a question
-     (ORCH-6343: the queue checks a workflow file too and shows its own Merge card); a workflow file or an
-     action it runs in it (or GitHub refused the merge for one) = one question to the owner on its ticket; no
-     room in the merge limit = one line on its ticket with when the next place frees; otherwise it is merged
-     on the checked commit as `orch ref wait --merge` merges (with the merge switch `github.unblock_merge`
-     off, the default, it is only reported). Each is said once per commit;
+     (ORCH-6343: the queue checks a workflow file too and shows its own Merge card); a workflow file, an
+     action it runs or the code owners file in it, or a file list that cannot tell (ghmerge.owner_change,
+     the merge queue's check too, #6948; or GitHub refused the merge for a workflow) = one question to the
+     owner on its ticket; no room in the merge limit = one line on its ticket with when the next place
+     frees; otherwise it is merged on the checked commit as `orch ref wait --merge` merges (with the merge
+     switch `github.unblock_merge` off, the default, it is only reported). Each is said once per commit;
   5. a pass that did or said something writes one note on the role ticket.
 
 Each pass first takes back its own open question when its pull request is merged, closed, a draft, inside
@@ -51,7 +52,6 @@ CLOSED_AGAIN = 24 * 3600  # a closed pull request can be reopened: asked about a
 FINISHED = ("done", "dropped")
 MAX_MERGES = 3  # merges per pass: each waits for the pause between two merges (ghlimit.PAUSE_SECS)
 DEFAULT_BASES = ("develop",)
-OWNED_DIRS = (ghmerge.WORKFLOW_DIR, ghmerge.ACTIONS_DIR)  # GitHub holds a change here for the code owner
 WORKFLOW_REFUSED = re.compile(r"workflow", re.IGNORECASE)
 NEVER_BASE = re.compile(r"^(main|master|release/.*)$")
 BASE_RE = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")
@@ -142,15 +142,38 @@ class GitHub:
             return None
         return data if isinstance(data, dict) and isinstance(data.get("headRefOid"), str) else None
 
-    def files(self, url: str) -> list[str] | None:
+    def files(self, url: str) -> dict | None:
+        """What ghmerge.owner_change reads: {"files", "headRefOid", "filesWhole"}, a renamed file with its
+        old path and a list longer than gh shows read whole (#6948). None = GitHub did not say; the next pass
+        asks again."""
         try:
-            got = ghmerge._gh_plain(_gh(), ["pr", "view", url, "--json", "files"], 20)
-            data = json.loads(got.stdout) if got.returncode == 0 else None
+            gh = _gh()
+            got = ghmerge._gh_plain(
+                gh, ["pr", "view", url, "--json", "files,changedFiles,headRefOid,baseRefName"], 20
+            )
+            v = json.loads(got.stdout) if got.returncode == 0 else None
+            if not isinstance(v, dict) or not isinstance(v.get("files"), list):
+                return None
+            files, count = v["files"], v.get("changedFiles")
+            moved = any(isinstance(f, dict) and f.get("changeType") in ghmerge.MOVED for f in files)
+            if not moved and not ghmerge.files_cut(v):
+                return v
+            if type(count) is not int or count >= ghmerge.FILES_MOST:
+                return v  # GitHub never lists them all: owner_change asks a person
+            whole = ghmerge._all_files(
+                ghmerge._gh_plain, gh, url, str(v.get("headRefOid")), str(v.get("baseRefName")), []
+            )
         except (Refused, ValueError):
             return None
-        if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        if whole is None:
             return None
-        return [str(f.get("path") or "") for f in data["files"] if isinstance(f, dict)]
+        rows = []
+        for f in whole:
+            row = {"path": f["filename"], "changeType": str(f.get("status") or "").upper()}
+            rows.append(
+                {**row, "previousPath": f["previous_filename"]} if f.get("previous_filename") else row
+            )
+        return {**v, "files": rows, "filesWhole": True}
 
     def inside(self, url: str, head: str, base: str) -> list[int] | None:
         """The other open pull requests into `base` that hold the commit `head`; None = GitHub did not say.
@@ -422,16 +445,18 @@ def _put(res: dict, kind: str, told: dict, line: str) -> None:
         res["new"] = True
 
 
-def _ask_owner(root: Path, item: dict, mins: int, doubt: bool = False) -> bool:
+def _ask_owner(root: Path, item: dict, mins: int, doubt: bool = False, ci: bool = True) -> bool:
+    """ci: it changes a workflow or an action for certain, so the question says so."""
     check = (
         "GitHub did not say whether another open pull request already holds it: check that first. "
         if doubt
         else ""
     )
+    what = "changes a GitHub workflow file or an action it runs, which " if ci else ""
     text = (
-        f"Pull request {_num(item['url'])} passed its checks {_ago(mins)} ago but changes a GitHub "
-        f"workflow file or an action it runs, which the helpers' GitHub login may not merge. {check}Please "
-        f"open it and merge it on GitHub: {item['url']}"
+        f"Pull request {_num(item['url'])} passed its checks {_ago(mins)} ago but {what}the helpers' GitHub "
+        f"login may not merge{'' if ci else ' it'}. {check}Please open it and merge it on GitHub: "
+        f"{item['url']}"
     )
     try:
         tickets.ask(root, item["ticket"], text, list(OPTIONS), OPTIONS[0], BY)
@@ -515,12 +540,13 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
             if now - float(st.get("doubt_asked") or 0) < DOUBT_EVERY:
                 continue
         into_queue = _queued(v, url, queue)
-        files = [] if into_queue else gh.files(url)
-        if files is None:
+        seen_files = {"files": []} if into_queue else gh.files(url)
+        if seen_files is None or seen_files.get("headRefOid", head) != head:  # or a push came in between
             res["errors"].append(f"GitHub did not list the files of {_num(url)}")
             continue
-        if any(f.startswith(OWNED_DIRS) for f in files):
-            if not dry and _ask_owner(root, item, mins, doubt=others is None):
+        if ghmerge.owner_change(seen_files):  # the merge queue's check too: in doubt a person is asked
+            ci = ghmerge.owned_ci(ghmerge.changed_paths(seen_files["files"]) or [])
+            if not dry and _ask_owner(root, item, mins, doubt=others is None, ci=ci):
                 told["asked"] = now
                 if others is None:
                     st["doubt_asked"] = now
@@ -605,7 +631,7 @@ def note_text(res: dict, now: float) -> str:
     if res["merged"]:
         parts.append("merged " + ", ".join(res["merged"]))
     if res["asked"]:
-        parts.append("the owner merges (workflow file) " + ", ".join(res["asked"]))
+        parts.append("the owner merges " + ", ".join(res["asked"]))
     if res["closed"]:
         parts.append("took back the question for " + ", ".join(res["closed"]))
     if res["limit"]:

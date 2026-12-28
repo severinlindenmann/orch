@@ -195,7 +195,9 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   No `tickets` key: every helper as before; an empty list: no helper. A person or script caller is not limited.
   `orch secret add <name> --type token --ticket <id>` (person only, value on stdin) stores the key and makes or widens
   the profile `<name>` with env `<NAME>` (upper case, dashes as underscores), `tickets` holding the ticket and
-  `agents_may_env` on: "keep it as a key" for one ticket. `orch secret profile ticket-remove <name> <id>` takes a
+  `agents_may_env` on: "keep it as a key" for one ticket. With `--type key-file` the profile names the
+  key under `files` (`<NAME>` then holds the file's path) and the helper uses `orch secret file`.
+  `orch secret profile ticket-remove <name> <id>` takes a
   ticket off (a lowering: anyone may). A ticket note names such a key as `[key <name>]` (the secret check lets that
   form pass; a curly `key:` form looks like a value and is refused). Level 1: this stops the accident of another
   ticket's helper using the key, not a helper that forges another live run's ids or reads the key folder.
@@ -309,6 +311,11 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   only what closes a format string may follow the conversion up to the next blank (`n_ctx=%d\n");`,
   `api_key=%s&page=%d`): `password=%s-<more>` and `token=%s;<more>` stay refused (ORCH-3084). A compiled
   program is still scanned byte for byte: a real token or `password=<value>` inside it refuses the send.
+- Helper session names pass after the plural `sessions` (ORCH-6514): ids of the form `t_` plus exactly six
+  lower-case letters or digits, and ticket ids (`tmux sessions: t_c62wui, ORCH-12`). The list may go on with one
+  fixed phrase of a walk's step list (`; live (Working) one used: none`, or such names after `used:`).
+  `sessions: t_c62wui <value>`, `sessions: t_c62wui; <any other words>`, `session: t_c62wui` and
+  `token: t_c62wui` stay refused.
 - ORCH-5183: three more shapes are no secret for every scan, each only as the whole value: an ssh setting with one
   of its fixed words (`-o StrictHostKeyChecking=accept-new`, `PasswordAuthentication=no`), a keyboard shortcut after
   the bare label `key` (`key: Ctrl+Shift+P`), and where a key file is, also as a Windows path

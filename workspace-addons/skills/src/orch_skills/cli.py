@@ -306,6 +306,8 @@ def _save(args, root: Path) -> int:
     try:
         res = edit.save(root, args.target, args.value or "", doc, who, names)
     except edit.Stale as e:
+        if hand := getattr(args, "hand", None):
+            hand(e)
         if args.json:
             print(json.dumps({"error": str(e), "revision": e.now, "changed_by": "someone else"}, ensure_ascii=False))
         else:
@@ -469,6 +471,8 @@ def _checkup(args, root: Path) -> int:
     try:
         res = _checkup_run(root, verb, target)
     except cc.CheckupError as e:
+        if hand := getattr(args, "hand", None):
+            hand(e)
         print(json.dumps({"error": str(e), "code": e.code}) if args.json else f"Refused: {e}")
         return 2
     print(json.dumps(res, ensure_ascii=False) if args.json else json.dumps(res, indent=2, ensure_ascii=False))
@@ -495,9 +499,9 @@ def _loop(args, root: Path) -> int:
 
     cmd = args.cmd
     if cmd == "run":
-        import signal
+        from orch.procs import end_on_stop_signal
 
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        end_on_stop_signal()
         print(f"orch skills for {root.name} started {model.now()}", flush=True)
         page = server.serve_in_background(root, args.port or service.preferred_port())
         port = page.server_address[1] if page else None
@@ -600,6 +604,14 @@ def run(args) -> int:
     return _loop(args, root)
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="orch skills")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
@@ -613,7 +625,7 @@ def main(argv=None) -> int:
     p("list", help="everything helpers get here, with ids")
     p("history", help="who turned on, off, edited, removed, deleted, restored or made what")
     p("bin", help="deleted skills that can be restored")
-    p("needs", help=argparse.SUPPRESS)
+    p("needs")
     s = p("seen", help="mark the new and changed shared skills as seen")
     s.add_argument("--by")
     for name in VERBS:
@@ -653,19 +665,20 @@ def main(argv=None) -> int:
     what = s.add_mutually_exclusive_group()
     what.add_argument("--draft")
     what.add_argument("--done", action="store_true", help="the check is finished, also with nothing to propose")
-    s = p("act", help=argparse.SUPPRESS)
+    s = p("act")
     s.add_argument("verb")
     s.add_argument("target")
     s.add_argument("--by")
     s.add_argument("--value", help=argparse.SUPPRESS)
-    s = p("rules", help=argparse.SUPPRESS)
+    s = p("rules")
     s.add_argument("what", choices=("now", "past"))
-    s = p("run", help=argparse.SUPPRESS)
+    s = p("run")
     s.add_argument("--port", type=int, default=None, help=argparse.SUPPRESS)
     for name in ("start", "stop", "status"):
         p(name)
     args = ap.parse_args(argv)
     args.json = bool(getattr(args, "json", False)) or "--json" in (argv if argv is not None else sys.argv)
+    args.hand = lambda e: _hand(e, ap, argv)  # for the refusals printed further down
     try:
         if args.cmd == "act" and args.verb == "save":  # Edit on the page: the text comes on stdin
             return _save(args, _root(args.dir))
@@ -693,6 +706,7 @@ def main(argv=None) -> int:
             args.cmd = args.verb
         return run(args)
     except Refused as e:
+        _hand(e, ap, argv)
         return _fail(args, str(e))
     except BrokenPipeError:  # the reader went away (orch ... | head): as before
         raise

@@ -636,6 +636,14 @@ def _run_loop(root):
     return code
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="orch sync")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
@@ -894,6 +902,8 @@ def main(argv=None):
             if isinstance(e, (ValueError, OSError, CoreRefused))
             else f"Sync stopped: {type(e).__name__}"
         )
+        if isinstance(e, (ValueError, CoreRefused)):  # a refusal, not a fault or a file trouble
+            _hand(e, ap, argv)
         print(
             json.dumps({"error": message}) if args.json else f"Refused: {message}",
             file=sys.stdout if args.json else sys.stderr,

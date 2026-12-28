@@ -2647,7 +2647,8 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
         return _pass_to_asker(root, tid, target, q, by, wait)
     rec = runs.read(root, tid)
     if runs.snapshot(root, rec=rec).alive:
-        send(root, tid, by, f"Answer to your question {q['id']}{_asked(q)}: {q['answer']}", "answer")
+        said = tickets.answer_words(q)
+        send(root, tid, by, f"Answer to your question {q['id']}{_asked(q)}: {said}", "answer")
         return None
     if wait:
         return resume_after_answer(root, tid, q, by)
@@ -2697,7 +2698,7 @@ def _asked(q: dict) -> str:
 
 def _answer_words(root: Path, tid: str, q: dict) -> str:
     phone = tickets.answered_device(q)
-    return f"Answer to your question {q['id']} on {ref(root, tid)}{_asked(q)}: {q['answer']}" + (
+    return f"Answer to your question {q['id']} on {ref(root, tid)}{_asked(q)}: {tickets.answer_words(q)}" + (
         f" (answered on the phone {phone})" if phone else ""
     )
 
@@ -2780,8 +2781,13 @@ def _asker(root: Path, ticket: dict, qid: str) -> str | None:
 
 def _resume_asker(root: Path, tid: str, q: dict) -> str | None:
     """The agent to start again after this answer, or None when the answer starts nothing."""
+    from orch import choices
+
     ticket = history.shown_ticket(root, tickets.load(root, tid))  # every person field as proven here
-    asker = _asker(root, ticket, q["id"]) if q.get("kind") in (None, "plain") else None
+    # ORCH-6426: the yes a helper asked for before it shares, sends or repeats something is its own question
+    # too; without it the helper came back only with the next look for tickets left behind, a minute later
+    own = q.get("kind") in (None, "plain", choices.QUESTION_KIND)
+    asker = _asker(root, ticket, q["id"]) if own else None
     if not asker or ticket.get("status") in ("done", "dropped") or tickets.open_questions(ticket):
         return None  # tickets.answer left it Ready (not Working): nobody works on it
     return asker
@@ -2965,7 +2971,7 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
 
         with contextlib.suppress(Exception):
             livespend.finish(root, run)
-    runs.release(root, tid, run)
+    runs.release(root, tid, run, stopped=True)
     runs.settle(root, tid, f"agent:{rec.get('agent')}", ignore_input=True)  # what waits stays queued
     (runs.run_dir(root) / f"hooks-{run}.json").unlink(missing_ok=True)
 

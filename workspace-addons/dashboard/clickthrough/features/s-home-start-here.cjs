@@ -64,7 +64,7 @@ module.exports = {
       await page.waitForFunction(() => location.hash === '#new');
       const form = page.locator('.new-ticket-page');
       await form.getByPlaceholder(/What should the helper do/).fill('Write the welcome note');
-      await act('ticket.new', () => form.getByRole('button', { name: 'Save ticket' }).click());
+      await act('ticket.new', () => form.getByRole('button', { name: 'Create ticket' }).click());
       await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 15000 });
       await open('#home');
       await reload();

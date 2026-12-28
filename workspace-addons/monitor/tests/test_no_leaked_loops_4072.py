@@ -6,6 +6,7 @@ still ran the code from before the recorder (installed 12 Dec)."""
 
 import itertools
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -13,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from orch_monitor import cli, loop, service, spikes
+from orch_monitor import cli, loop, server, service, spikes
 
 from .test_engine import T0, make_env, smp, tick
 
@@ -62,6 +63,29 @@ def test_the_loop_starts_its_new_code_when_the_add_on_was_updated(env, monkeypat
     with pytest.raises(loop.Updated):
         loop.run_forever(env["root"])
     assert looks  # it looked while the code was the same, and stopped once it changed
+
+
+def test_the_new_code_keeps_the_page_where_orch_looks_for_it(env, monkeypatch):
+    """ORCH-6527: orch keeps the page's address from the start; a loop that started itself again took another port,
+    and the Monitor page said "starting" until the next `orch start`."""
+    monkeypatch.setenv(loop.TEST_LOOP_ENV, "1")
+    monkeypatch.setenv("ORCH_PREFERRED_PORT", "")  # put back after the test: the loop sets it
+    monkeypatch.setattr(signal, "signal", lambda *a: None)
+    ports = []
+    real = server.serve_in_background
+    monkeypatch.setattr(server, "serve_in_background", lambda root, port=None: ports.append(real(root, 0)) or ports[-1])
+
+    def updated(root):
+        raise loop.Updated
+
+    monkeypatch.setattr(loop, "run_forever", updated)
+    seen = []
+    monkeypatch.setattr(cli.os, "execv", lambda *a: seen.append(service.preferred_port()))
+    assert cli.main(["run"]) == 0
+    port = ports[0].server_address[1]
+    assert seen == [port]
+    again = server.make_server(env["root"], port)  # free again: the new code can take it
+    again.server_close()
 
 
 def test_a_broken_update_is_not_started_and_the_old_loop_goes_on(env, monkeypatch):

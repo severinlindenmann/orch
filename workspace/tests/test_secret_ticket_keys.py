@@ -95,6 +95,57 @@ def test_the_tickets_helper_uses_it_and_never_sees_it(ws, run, events, monkeypat
     assert any(e.get("outcome", {}).get("ok") for e in events)
 
 
+KEY_FILE = "first line of a made-up key file\nsecond line of a made-up key file\n"
+
+
+def _keep_file(run, tmp_path, ticket=TICKET):
+    f = tmp_path / "shop key.pem"
+    f.write_text(KEY_FILE, encoding="utf-8", newline="\n")
+    return run("secret", "add", "shop-key", "--type", "key-file", "--file", str(f), "--ticket", ticket)
+
+
+def test_a_key_file_for_a_ticket_is_handed_in_as_a_file(ws, run, tmp_path, events):
+    """#6083: it was put in the profile as a plain variable, which every run refuses."""
+    code, out, err = _keep_file(run, tmp_path)
+    assert code == 0, out + err
+    assert "orch secret file shop-key" in out and "path is in $SHOP_KEY" in out
+    prof = keystore.read_profiles(ws)["shop-key"]
+    assert prof["files"] == {"SHOP_KEY": "shop-key"} and not prof.get("env")
+    assert prof["tickets"] == [TICKET] and prof["agents_may_env"] is True
+    assert _keep_file(run, tmp_path, OTHER)[0] == 0
+    assert keystore.read_profiles(ws)["shop-key"]["tickets"] == [TICKET, OTHER]
+
+
+@POSIX
+def test_the_tickets_helper_uses_the_key_file(ws, run, tmp_path, events, monkeypatch):
+    assert _keep_file(run, tmp_path)[0] == 0
+    _as_helper_of(ws, monkeypatch, TICKET)
+    show = "import os;print(len(open(os.environ['SHOP_KEY'], 'rb').read()))"
+    code, out, err = run("secret", "file", "shop-key", "--", PY, "-c", show)
+    assert code == 0 and out.strip() == str(len(KEY_FILE)), out + err
+    code, out, err = run("secret", "env", "shop-key", "--", PY, "-c", "print(1)")
+    assert code != 0 and "Use orch secret file" in out + err
+
+
+def test_a_profile_made_before_the_fix_is_put_right(ws, run, events):
+    keystore.add(ws, "shop-key", "key-file", KEY_FILE.encode())
+    keystore.write_profiles(
+        ws, {"shop-key": {"env": {"SHOP_KEY": "shop-key"}, "agents_may_env": True, "tickets": [TICKET]}}
+    )
+    code, out, err = run("secret", "profile", "ticket-add", "shop-key", OTHER)
+    assert code == 0, out + err
+    prof = keystore.read_profiles(ws)["shop-key"]
+    assert prof["files"] == {"SHOP_KEY": "shop-key"} and not prof.get("env")
+    assert prof["tickets"] == [TICKET, OTHER]
+
+
+def test_a_key_replaced_by_another_kind_is_handed_in_as_that_kind(ws, run, tmp_path, events):
+    assert _keep_file(run, tmp_path)[0] == 0
+    assert _keep(run, "shop-key")[0] == 0
+    prof = keystore.read_profiles(ws)["shop-key"]
+    assert prof["env"] == {"SHOP_KEY": "shop-key"} and not prof.get("files") and not prof.get("extra")
+
+
 @POSIX
 def test_another_tickets_helper_is_refused_before_the_key_is_read(ws, run, events, monkeypatch):
     assert _keep(run)[0] == 0

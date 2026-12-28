@@ -442,6 +442,30 @@
               },
               "partial": {
                 "type": "boolean"
+              },
+              "first": {
+                "$ref": "#/$defs/time",
+                "description": "Time of the run's first line (it is counted on that UTC day)."
+              },
+              "used": {
+                "type": "array",
+                "description": "What this run used: equal uses (same thing, version and result) as one line with their number and first and last time. The counts answer is built from these (#6658); `items` are the day's totals.",
+                "items": {
+                  "type": "object",
+                  "required": ["kind", "name", "source", "action", "version", "result", "uses", "first", "last"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": { "$ref": "#/$defs/kind" },
+                    "name": { "$ref": "#/$defs/name" },
+                    "source": { "$ref": "#/$defs/source" },
+                    "action": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/name" }] },
+                    "version": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/version" }] },
+                    "result": { "enum": ["ok", "failed", "refused", "unknown"] },
+                    "uses": { "type": "integer", "minimum": 1 },
+                    "first": { "$ref": "#/$defs/time" },
+                    "last": { "$ref": "#/$defs/time" }
+                  }
+                }
               }
             }
           }

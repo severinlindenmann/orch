@@ -1,4 +1,5 @@
-"""orch server setup: relay and publish on this server from the server part of a fleet file.
+"""orch server setup: relay and publish on this server from the server part of a fleet file, or from flags that stand
+for one (setupflags.py).
 
 Steps, each check, change, check again, in this order: checks before setup, the pinned orch (its deploy scripts
 are used), Kiri (publish never runs without it), relay and publish with the existing install scripts (keys come
@@ -16,7 +17,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import checks, firewall, guard, pinned, runstate
+from . import checks, firewall, guard, pinned, runstate, setupflags
 from .fleetfile import FleetFile, Refused, workspace_addons
 
 SUPPORTED = {("ubuntu", "24.04"), ("debian", "12"), ("debian", "13")}
@@ -407,6 +408,7 @@ def server_record(ff: FleetFile, private_ip: str) -> dict:
         "versions": {r: ff.data["releases"][r]["version"] for r in roles},
         "kiri": ff.data["releases"].get("kiri", {}).get("version") if "publish" in roles else None,
         "orch": ff.data["releases"]["orch"]["commit"],
+        **({"from": "flags"} if ff.flags else {}),
     }
 
 
@@ -493,8 +495,11 @@ def _setup(ff: FleetFile, sysm, store, paths: Paths | None, steps: Steps | None,
           "old firewall comes back")  # fmt: skip
     if roles:
         caddy(ff, roles, source, sysm, paths, steps)
-        steps("self-update", pinned.update_policy(sysm), "only a new version in the fleet file upgrades")
+        steps("self-update", pinned.update_policy(sysm), "only setup with a newer orch upgrades" if ff.flags
+              else "only a new version in the fleet file upgrades")  # fmt: skip
     firewall.apply(ff, sysm, paths, steps, private_ip, state)
+    if ff.flags:
+        steps("saved settings", setupflags.save(ff), str(ff.path))
     write_server_file(ff, private_ip, steps, state)
     if roles:
         health(ff, roles, sysm, steps)

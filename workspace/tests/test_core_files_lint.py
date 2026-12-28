@@ -19,11 +19,11 @@ LIMIT = 2500
 ROOM = 1000  # a ceiling further above the file than this was forgotten when a topic moved out
 LARGER = {
     "worktrees.py": 5000,
-    "addons.py": 5000,
+    "addons.py": 4975,
     "releasekeeper.py": 4690,
     "chat_groups.py": 4400,
     "phone_view.py": 4200,
-    "record.py": 3700,
+    "record.py": 2900,
     "cli.py": 3300,
     "runs_live.py": 3900,
     "review.py": 3000,

@@ -525,7 +525,7 @@ function showMenu() {
   const show = showLines();
   if (!show) return null;
   const label = show.hidden ? show.hidden + ' hidden' : 'All tickets';
-  return h('details', {className:'menu show-menu wide-only', 'data-key':'show-menu'},
+  return h('details', {className:'menu menu-layer show-menu wide-only', 'data-end':'', 'data-key':'show-menu'},
     h('summary', {className:'btn outline', 'aria-label':'What the list shows: ' + label, 'data-hiding':show.hidden ? 'true' : null, 'data-key':'show-menu-btn'}, iconEl('filter'), h('span', {'data-key':'show-menu-label'}, label), h('span', {className:'chev', 'aria-hidden':'true'})),
     h('div', {className:'menu-pop show-pop', role:'group', 'aria-label':'What the list shows'}, show.lines));
 }
@@ -1037,7 +1037,8 @@ function moveToLane(id, lane, from) {
 function waitChoices(now = new Date()) {
   const at = days => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 9, 0); return d; };
   const monday = (8 - now.getDay()) % 7 || 7;
-  return [['Tomorrow', at(1)], ['Next Monday', at(monday)], ['In a week', at(7)]];
+  // on a Sunday or a Monday two of them are the same moment: offered once
+  return [['Tomorrow', at(1)], ['Next Monday', at(monday)], ['In a week', at(7)]].filter(([, a], i, all) => all.findIndex(([, b]) => +a === +b) === i);
 }
 const utcStamp = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 function askWaitUntil(t, from) {

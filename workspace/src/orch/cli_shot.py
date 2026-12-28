@@ -310,6 +310,7 @@ def page_url(url: str, part: str) -> str:
 
 
 STILL_LOADING = "the page was still loading"
+UNANSWERED = 5  # how often in a row a frame that cannot be asked is asked again
 # Busy in one frame (asked per frame by _busy below). Hidden panels do not affect the picture:
 # their checks may only start when opened (ORCH-2038).
 BUSY_JS = "[...document.querySelectorAll('[aria-busy=\"true\"]')].some(e => !e.closest('[hidden]'))"
@@ -322,18 +323,21 @@ def _frames(tree: dict) -> list[str]:
     return [i for i in ids if i]
 
 
-def _busy(pipe, session: str) -> bool:
+def _busy(pipe, session: str) -> bool | None:
     """Busy anywhere: the page or any iframe in it, at any depth (add-on pages run in an iframe and set
     aria-busy there, ORCH-2021). Each frame is asked through the protocol, never through contentDocument:
     add-on iframes are sandboxed without allow-same-origin and cannot be read from the page (ORCH-2115).
-    Frames in another process are their own attached sessions and are asked the same way."""
+    Frames in another process are their own attached sessions and are asked the same way.
+    None: no frame said it is busy, but one could not be asked (ORCH-6475)."""
     sessions = [session]
+    unknown = False
     for s in sessions:
         sessions += pipe.children.get(s, [])
         try:
             frames = _frames(pipe.call("Page.getFrameTree", session=s).get("frameTree") or {})
         except RuntimeError:
-            continue  # the frame went away meanwhile
+            unknown = True  # the frame went away meanwhile, or did not answer yet
+            continue
         for frame in frames:
             try:
                 ctx = pipe.call(
@@ -345,10 +349,11 @@ def _busy(pipe, session: str) -> bool:
                     session=s,
                 )
             except (RuntimeError, KeyError):
+                unknown = True
                 continue
             if (r.get("result") or {}).get("value"):
                 return True
-    return False
+    return None if unknown else False
 
 
 def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int, scale: float = 1) -> bytes:
@@ -370,7 +375,9 @@ def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int, scale: fl
             {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True},
             session=s,
         )
-        pipe.call("Page.navigate", {"url": url}, session=s)
+        failed = (pipe.call("Page.navigate", {"url": url}, session=s) or {}).get("errorText")
+        if failed and failed != "net::ERR_ABORTED":  # aborted: the page sent the browser on, or a download
+            raise RuntimeError(f"the page did not open: {failed.removeprefix('net::')}")
         # Wait for the load, then until the page has fetched nothing new for a moment (it renders
         # after its own requests), never longer than --wait in all.
         deadline = time.monotonic() + wait
@@ -378,9 +385,16 @@ def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int, scale: fl
         pipe.settle(s, QUIET_SEC, deadline)
         # A page that says it is still loading (aria-busy) is waited for; still busy at the end of --wait:
         # no picture, never one of a loading shape (CI pictures on a slow runner, ORCH-312).
-        while _busy(pipe, s):
+        # A frame that could not be asked is asked again, at most UNANSWERED times in a row.
+        misses = 0
+        while (busy := _busy(pipe, s)) is not False:
             if time.monotonic() >= deadline:
-                raise TimeoutError(STILL_LOADING)
+                if busy:
+                    raise TimeoutError(STILL_LOADING)
+                break
+            misses = misses + 1 if busy is None else 0
+            if misses >= UNANSWERED:
+                break
             time.sleep(0.2)
             pipe.settle(s, QUIET_SEC, min(deadline, time.monotonic() + QUIET_SEC))
         shot = pipe.call("Page.captureScreenshot", {"format": "png"}, session=s, timeout=60)

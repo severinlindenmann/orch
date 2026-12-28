@@ -17,13 +17,16 @@ name: ci
 # and not at all on 3 Dec, so an orch repeat starts it as "ci (nightly)" (`-f nightly=true`) at 02:00 Zurich time
 # (01:00 UTC in winter, the old slot; docs/ci-checks.md). Every check below that asks for the nightly reads "the event is schedule or inputs.nightly", so
 # the run does exactly what the scheduled one did; the route steps read it as a schedule run.
-run-name: ${{ inputs.nightly && 'ci (nightly)' || github.workflow }}
+run-name: ${{ inputs.nightly && 'ci (nightly)' || github.workflow }}${{ inputs.keeper_id && !contains(inputs.keeper_id, '(') && format(' [keeper {0}]', inputs.keeper_id) || '' }}
 on:
   pull_request:
     # draft PRs get no CI run (the gate says "draft"); marking the PR ready starts it
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
+      keeper_id:
+        description: "set by the release keeper: a one-time id that names the run it started (releasestart.py)"
+        default: ""
       windows:
         description: "also run the Windows jobs (pushes to develop, the nightly run and pull requests that change file, process or path code run them by themselves)"
         type: boolean
@@ -139,13 +142,13 @@ jobs:
             e2e: ['workspace/**', 'workspace-addons/**', 'e2e/**', 'install.sh', '.github/workflows/e2e-smoke.yml']
             # the relay path (ORCH-2552): the relay server, the relay client, Chat, messaging, the phone view, the
             # automation that carries every message, and the flows themselves. scripts/ci_light.py W2W is the same list.
-            w2w: ['relay/**', 'workspace/src/orch/builtin/relay/**', 'workspace/src/orch/relay*.py', 'workspace/src/orch/chat*.py', 'workspace/src/orch/cli_chat.py', 'workspace/src/orch/msg*.py', 'workspace/src/orch/phone_*.py', 'workspace/src/orch/people.py', 'workspace/src/orch/cli_people.py', 'workspace/src/orch/ticketchats.py', 'workspace-addons/automation/src/**', 'contracts/relay-api*', 'contracts/message*', 'contracts/phone-api*', 'e2e/scenarios_w2w.py', 'e2e/fixtures/w2w-agent/**', '.github/workflows/e2e-w2w.yml']
+            w2w: ['relay/**', 'workspace/src/orch/builtin/relay/**', 'workspace/src/orch/relay*.py', 'workspace/src/orch/chat*.py', 'workspace/src/orch/cli_chat.py', 'workspace/src/orch/msg*.py', 'workspace/src/orch/phone_*.py', 'workspace/src/orch/people.py', 'workspace/src/orch/cli_people.py', 'workspace/src/orch/ticketchats.py', 'workspace-addons/automation/src/**', 'contracts/relay-api*', 'contracts/message*', 'contracts/phone-api*', 'e2e/scenarios_w2w.py', 'e2e/dash_chat_lines.cjs', 'e2e/fixtures/w2w-agent/**', '.github/workflows/e2e-w2w.yml']
             # the story run's own files and the dashboard's pages (ORCH-5736): with w2w, what MSG-STORY clicks through
             story: ['workspace-addons/dashboard/src/**', 'workspace/src/orch_ui/static/**', 'e2e/scenarios_story.py', 'e2e/story_walk.cjs', 'e2e/fixtures/story-agent/**', '.github/workflows/e2e-story.yml']
             addons: ['workspace-addons/**', 'workspace/**', 'contracts/**', 'e2e/focus_insights*', 'e2e/scenarios_services.py', 'e2e/dash_services_tab.cjs', '.github/workflows/addons.yml']
             # what the browser add-on's network wall reads (ORCH-4971): the add-on, the orch modules it imports itself, the
             # job and the actions it sets itself up with
-            wall: ['workspace-addons/browse/**', 'workspace/src/orch/procs.py', 'workspace/src/orch/tickets.py', 'workspace/src/orch/term.py', 'workspace/src/orch/rulelog.py', 'workspace/src/orch/addons.py', 'workspace/src/orch/errors.py', 'workspace/src/orch/history.py', 'workspace/src/orch/people.py', '.github/workflows/browse-wall.yml', '.github/actions/setup-uv/**', '.github/actions/playwright-chromium/**', '.github/actions/apt-install/**']
+            wall: ['workspace-addons/browse/**', 'workspace/src/orch/procs.py', 'workspace/src/orch/tickets.py', 'workspace/src/orch/term.py', 'workspace/src/orch/rulelog.py', 'workspace/src/orch/addons.py', 'workspace/src/orch/errors.py', 'workspace/src/orch/history.py', 'workspace/src/orch/people.py', 'workspace/src/orch/refusals.py', '.github/workflows/browse-wall.yml', '.github/actions/setup-uv/**', '.github/actions/playwright-chromium/**', '.github/actions/apt-install/**']
             publish: ['publish/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch/templates/**', 'workspace-addons/dashboard/mockup/publish/portal-demo.js', 'workspace/src/orch_ui/static/date.js', '.github/workflows/publish.yml']
             # each server: also the files its program holds from other folders (brand/tests/test_ci_server_files.py)
             relay: ['relay/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch_ui/static/components.css', 'workspace/src/orch_ui/static/widgets.css', 'workspace/src/orch_ui/static/motion.css', 'workspace/src/orch_ui/static/icons.js', 'workspace-addons/dashboard/mockup/relay/portal-demo.js', '.github/workflows/relay.yml']
@@ -534,7 +537,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.brand == 'true' || needs.changes.outputs.queue == 'true' || (github.event_name == 'schedule' || inputs.nightly))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # about 3 minutes; 5 were not enough when the checkout alone took 2:45 on a slow machine (#7025)
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

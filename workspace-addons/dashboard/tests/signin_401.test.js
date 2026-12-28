@@ -24,7 +24,7 @@ function context(answers, {state = null} = {}) {
     clearTimeout:() => {},
     connectionNotice:(c, had, kind) => { c.hidden = false; c.dataset.kind = kind; calls.push('notice:' + kind); },
     slowNote:(key, note) => calls.push('slow:' + key + ':' + (note ? 'on' : 'off')),
-    holdChanges:() => {}, paintUpdated:() => {}, noteBoot:() => {}, accept:next => { ctx.state = next; calls.push('accepted'); },
+    holdChanges:() => {}, paintUpdated:() => {}, noteBoot:() => {}, noteOld:() => false, oldChanged:false, accept:next => { ctx.state = next; calls.push('accepted'); },
   };
   ctx.els = els;
   vm.createContext(ctx);

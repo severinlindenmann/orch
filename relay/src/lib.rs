@@ -17,8 +17,14 @@ pub mod listen;
 pub mod look;
 pub mod mac;
 pub mod macsig;
+pub mod mcpauth;
+pub mod mcpcall;
 pub mod mcpclient;
+pub mod mcpnet;
 pub mod mcpreturn;
+pub mod mcpshared;
+pub mod mcptools;
+pub mod mcpwire;
 pub mod msgsig;
 pub mod msgv2;
 pub mod msgv2_api;
@@ -97,6 +103,10 @@ pub fn purge_run(app: &state::AppState, at: i64, pause: Duration) -> PurgeRun {
         }
         Err(e) => tracing::warn!("purge failed: {e}"),
     }
+    // the log of shared MCP servers, some at a time (mcpcall.rs)
+    while hold(&|c| mcpcall::purge(c, at, store::PURGE_BATCH))
+        .is_ok_and(|n| n == store::PURGE_BATCH)
+    {}
     let _ = hold(&|c| subs::purge(c, at));
     let _ = hold(&|c| subs_seen::purge(c, at));
     let _ = hold(&|c| feed::purge(c));

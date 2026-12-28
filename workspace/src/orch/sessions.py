@@ -26,7 +26,7 @@ import os
 import time
 from pathlib import Path
 
-from orch import adapters, manager, runs, runs_live, sessionmode, termserver, tickets
+from orch import adapters, manager, runs, runs_live, sandbox, sessionmode, termserver, tickets
 from orch.errors import Refused
 
 KINDS = ("empty", "chat", "terminal", "manager")
@@ -511,6 +511,7 @@ def bind(root: Path, kind: str, number: int | None, ticket: str, by: str) -> dic
         if not isinstance(rec.get("pid"), int) or not runs.snapshot(root, rec=rec).alive:
             raise Refused(f"The {name} is still starting. Bind it once it runs.")
         agent = str(rec.get("agent") or adapters.chosen(root))
+        sandbox.check_bind(root, rec, tid, name)  # ORCH-4379
         # one atomic claim: refused (Busy) while another helper works on the ticket
         try:
             claim = runs.claim(

@@ -634,6 +634,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
   in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
   refused and forgotten. The ticket still says why it waits; a person's own start still goes ahead.
+- 2026-12-23 (ORCH-4623 q1, owner picked A): **the relay may hold one team sign-in for a shared MCP server.** The relay
+  admin signs in with a team account and ticks tools and workspaces; no workspace gets the sign-in. No per-person sign-in
+  on the relay. Nothing of it goes on the production relay without the owner's OK. Contract `contracts/mcp-shared.md`.
 - 2026-12-23 (ORCH-5304, owner's answer): **an add-on made in the workspace is the owner's to turn on with any sign-in
   of theirs** (sign-in link, own password, relay), as a "!" line already is (ORCH-4350). An add-on from a git link stays
   the sign-in link's alone. Before, both were, so the owner signed in by relay had no way to say yes again.
@@ -737,3 +740,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-27 (ORCH-6352, owner): **what the person marked as read leaves Needs you, unanswered.** Read all on a workspace
   and Mark as read on a ticket take its entries off the list and out of the red number, on this phone or in this browser
   only. The question stays open everywhere; a new or changed one comes back. Only opening a ticket takes nothing away.
+- 2026-12-27 (ORCH-6421, owner approved draft R on ORCH-6356): **a new ticket needs only the person's words; orch chooses
+  the rest and starts by itself.** orch writes title and tasks, chooses what fits (add-ons bring their own offers),
+  shows it and starts after 10 seconds. The person only takes out or adds. Nothing goes to other people before their yes.

@@ -722,17 +722,63 @@ def stop_tree(pid: int, *, verified: Callable[[], bool]) -> bool:
     return True
 
 
+def _port_free(port: int) -> bool:
+    """One look: is nothing listening on 127.0.0.1:port? Windows refuses a connection to a free port only
+    after 2 s (ORCH-6486: a short probe never saw one), so there the port is taken for a moment instead."""
+    if os.name == "nt":
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                return False
+        return True
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+            return False
+    except ConnectionRefusedError:
+        return True
+    except OSError:
+        return False  # an inconclusive probe does not establish that the port is free
+
+
+def end_on_stop_signal(last: Callable[[], object] | None = None) -> None:
+    """How a server ends on the stop signal (`stop_tree`, `orch stop`): its main thread leaves with
+    SystemExit(0), so its `finally` parts run; `last` is called first. Call it once, in the main thread.
+
+    A handler alone is not enough (ORCH-6498): Linux can hand the signal to a side thread that is just
+    starting a program. Python runs the handler in the main thread only, once that wakes up: a server asleep
+    for an hour kept its port that long, though stop had said "stopped". So a thread wakes the main one."""
+    told = threading.Event()
+
+    def stop(*_):
+        told.set()
+        if last is not None:
+            last()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    if sys.platform == "win32":
+        return  # a stop is TerminateProcess there: no handler runs
+    main = threading.main_thread().ident
+    r, w = os.pipe()  # Python writes the number of every signal here at once, whichever thread it landed on
+    os.set_blocking(w, False)
+    signal.set_wakeup_fd(w, warn_on_full_buffer=False)
+
+    def wake() -> None:
+        while got := os.read(r, 1):
+            while got[0] == signal.SIGTERM and not told.wait(0.2):
+                signal.pthread_kill(main, signal.SIGTERM)
+
+    threading.Thread(target=wake, daemon=True, name="orch-stop-signal").start()
+
+
 def wait_port_free(port: int, timeout: float = 5.0) -> bool:
     """Allow an exiting local server time to release its listening port before starting another."""
     end = time.monotonic() + timeout
     while True:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-                pass
-        except ConnectionRefusedError:
+        if _port_free(port):
             return True
-        except OSError:
-            pass  # an inconclusive probe does not establish that the port is free
         remaining = end - time.monotonic()
         if remaining <= 0:
             return False

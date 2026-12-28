@@ -38,6 +38,18 @@ to change, `!` on the server but not in the file (only reported, never removed).
 "name", "fields"}], "warnings": []}`; refused: `{"ok": false, "refused": "<sentence>"}`.
 A run without `--plan` is refused in version 0.1 (applying comes with the next parts).
 
+## `orch server setup` with flags instead of a file
+
+`--role relay|publish` (once or twice), `--relay-host`, `--publish-host`, `--private-if`, `--apps kiri|none`,
+`--firewall on|off`, `--keep-public-ssh`. The flags stand for a format 1 file with one server, `install: server`, the file store
+and no workspaces, and the same setup runs. A file and flags together are refused, so are flags on a server set up from a
+file, a role that is left out later, and an orch whose list is older than what the server runs.
+
+`releases` comes from `workspace-addons/fleet/src/orch_fleet/releases.json`, shipped with orch:
+`{"schema": "orch.fleet-releases/1", "relay"|"publish"|"kiri": {"version", "sha256": {"x86_64", "aarch64"}}}`, written by
+`scripts/gen_fleet_releases.py` after a release (each program downloaded and checked). `orch.commit` is the commit of the
+orch that runs. A missing or broken list, or an unknown commit, stops the run before anything changes.
+
 ## Files on the server (`/var/lib/orch-fleet`, root only)
 
 Folder 0700, files 0600, owned by root; a link, another owner or group/other rights are refused.
@@ -47,4 +59,7 @@ Folder 0700, files 0600, owned by root; a link, another owner or group/other rig
 - `lock`: one run at a time; a second run is refused at once and names the process of the first.
 - `journal.jsonl`: one line per step: `run`, `at`, `step`, `outcome` (ok, changed, would change, failed, skipped), `line`.
 - `result.json`: how the last run ended: `run`, `ok`, `failed` (steps), `again` (the line to run again), `steps`, `at`.
+- `server.json`: what `server status` shows: install, server, roles, private address, hosts, versions; `"from": "flags"`
+  when it was set up with flags.
+- `server-setup.yaml`: the file the flags stand for (only after a setup with flags); the daily checks read it.
 - `store/`: the items of the file store.

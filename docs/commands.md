@@ -53,7 +53,7 @@ except `hook` need `--json`.
 | `query` | A page of lines, 100 by default, at most 500 (`--kind`, `--from`, `--to`, `--limit`) | Anyone |
 | `counts` | How often skills, tools, keys and helpers were used, over the last 30 days by default (`--days`) | Anyone |
 | `settings` | How long the record is kept and how big it is | Anyone |
-| `delete-detail <ticket>` | Deletes the stored detail of one ticket. The lines and counts stay | Meant for a person |
+| `delete-detail <ticket>` | Deletes the stored detail of one ticket. The lines and counts stay | A person |
 | `hook` | Takes one line from a helper tool while it works | The helper tool |
 
 ```sh

@@ -942,12 +942,13 @@ const OrchBlocks = (() => {
       const plot = el('div', 'chart-plot'), tip = el('div', 'chart-tip'); tip.hidden = true; tip.setAttribute('aria-hidden', 'true');
       labels.forEach((lab, i) => {
         const said = String(lab) + ': ' + series.map(x => x.name + ' ' + val(x, i)).join(', ');
+        const back = n - 1 - i, step = n > 16 ? 3 : n > 9 ? 2 : 1;  // the dates count back from today; a small chart leaves out the spare ones
         const col = el('div', 'chart-col'); col.tabIndex = 0; col.setAttribute('role', 'img'); col.setAttribute('aria-label', said);
         const bars = el('div', 'chart-bars' + (b.stacked ? ' stacked' : ''));
         for (const x of (b.stacked ? [...series].reverse() : series)) {
           const bar = el('span', 'chart-bar c-' + tone(x.tone)); bar.style.height = pct(val(x, i), max); bars.append(bar);
         }
-        col.append(bars, el('span', 'chart-label' + ((n - 1 - i) % (n > 16 ? 3 : n > 9 ? 2 : 1) ? ' quiet' : ''), lab));
+        col.append(bars, el('span', 'chart-label' + (back % step ? ' quiet' : back % (2 * step) ? ' spare' : ''), lab));
         const show = () => {
           tip.replaceChildren(el('strong', '', lab));
           for (const x of series) { const k = el('span', 'chart-key c-' + tone(x.tone)); k.append(el('i', 'chart-sw'), x.name + ': ' + val(x, i)); tip.append(k); }

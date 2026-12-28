@@ -644,6 +644,7 @@ ACT_ARGS = {
     "check.wont_do": {"ticket": TID, "check": "c1"},
     "ticket.model": {"ticket": TID, "model": "opus"},
     "ticket.kind": {"ticket": TID, "kind": "bug"},
+    "ticket.choices": {"ticket": TID, "id": "way.table", "out": True},
     "ticket.order": {"lane": "ready", "tickets": [TID]},
     "check.reopen": {"ticket": TID, "check": "c1"},
     "check.edit": {"ticket": TID, "check": "c1", "text": "x"},
@@ -1356,6 +1357,7 @@ def test_the_real_server_writes_its_request_log_in_one_writer_thread(live, monke
     srv = SERVERS[port]
     assert getattr(srv, "diag_writer", None) and diag._writer["queue"] is not None
     monkeypatch.setattr(diag, "_hider", lambda root: str)  # the test home has no keys to hide
+    monkeypatch.setattr(diag, "_rate", {})  # earlier tests may have used up the minute (#6630)
     seen = []
     real = diag._append
     monkeypatch.setattr(

@@ -451,7 +451,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         for q in new:
             who = people.line_who(names_, q.get("answered_by") or "")
             who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
-            out.append(f"  {q['id']}: {q.get('text') or ''} - {q['answer']} ({who})")
+            out.append(f"  {q['id']}: {q.get('text') or ''} - {tickets.answer_words(q)} ({who})")
         out.append(f"Next step: {nextstep.work_on(t, t['id'], root)}\n")
     out.append(head)
     if t.get("summary"):
@@ -578,7 +578,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         else:
             who = people.line_who(names_, q.get("answered_by") or "")
             who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
-            out.append(f"  Answered {q['id']}: {q['text']} - {q['answer']} ({who})")
+            out.append(f"  Answered {q['id']}: {q['text']} - {tickets.answer_words(q)} ({who})")
     rows = refs.all_refs(root, t)
     if rows:
         kinds = refs.active_kinds(root)
@@ -788,6 +788,14 @@ class _Parser(argparse.ArgumentParser):
         if m:
             usage = self.format_usage().replace("usage: ", "").strip()
             self.exit(2, f"Missing {m.group(1)}. Usage: {usage}\nMore help: {self.prog} --help\n")
+        number = re.match(r"argument ([^:]+): invalid int value: (.+)$", message, re.S)
+        if number:  # a word where a number belongs (ORCH-6531)
+            import ast
+
+            flag = number.group(1)
+            where = f" for {flag}" if flag.startswith("-") else ""
+            wrong = ast.literal_eval(number.group(2))
+            self.exit(2, f'"{wrong}" is not a whole number{where}. Run {self.prog} --help.\n')
         self.exit(2, f"{message}. Run {self.prog} --help.\n")
 
 
@@ -1063,6 +1071,7 @@ def _ticket_parsers(sub, common):
     x.add_argument(
         "--pinned", action="store_true", help="pin it: the person follows it, also after it is closed"
     )
+    x.add_argument("--choose", action="store_true", help=argparse.SUPPRESS)  # New ticket page (ORCH-6421)
     x.add_argument(
         "--bind",
         action="store_true",
@@ -1203,6 +1212,18 @@ def _ticket_parsers(sub, common):
     x.add_argument(
         "--description", help="what it is about, 1 to 3 sentences (shown as the helper's description)"
     )
+    x = t.add_parser("choices", parents=[common], help="what was chosen for a ticket when it was made")
+    x.add_argument("id", nargs="?")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--all", action="store_true", help="everything this workspace can offer a ticket")
+    g.add_argument("--add", metavar="ID", help="a person: use this too")
+    g.add_argument("--take-out", metavar="ID", help="a person: do not use this")
+    g.add_argument(
+        "--ask", nargs=2, metavar=("ID", "TEXT"), help="ask for the yes this one waits for (what is ready)"
+    )
+    g.add_argument("--change", metavar="GUESS", help="a person: this guess is wrong; --to says what is right")
+    g.add_argument("--fill", action="store_true", help=argparse.SUPPRESS)  # the New ticket page
+    x.add_argument("--to", metavar="TEXT", help="with --change: what is right")
     x = t.add_parser(
         "tidy",
         parents=[common],
@@ -1769,8 +1790,9 @@ def _child_warning(root: Path, t: dict) -> list[str]:
     if not kids:
         return []
     names = ", ".join(k["title"] for k in kids)
-    print(f"Warning: {len(kids)} sub-tickets are still open ({names}). Closed anyway.", file=sys.stderr)
-    return [f"{len(kids)} sub-tickets are still open: " + ", ".join(k["id"] for k in kids)]
+    open_now = "1 sub-ticket is still open" if len(kids) == 1 else f"{len(kids)} sub-tickets are still open"
+    print(f"Warning: {open_now} ({names}). Closed anyway.", file=sys.stderr)
+    return [f"{open_now}: " + ", ".join(k["id"] for k in kids)]
 
 
 def _init_guard(cwd: Path) -> None:
@@ -2207,7 +2229,8 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
                 args,
                 history.shown_item(root, t, "questions", q),
                 f"Not asked again: {q['id']} on this ticket is the same question, answered at "
-                f"{q.get('answered_at')}: {q['answer']}\nNext: go on with that answer. If this is a new "
+                f"{q.get('answered_at')}: {tickets.answer_words(q)}\n"
+                "Next: go on with that answer. If this is a new "
                 "case, say in the question what is different.",
             )
             return 0
@@ -2383,6 +2406,23 @@ def run(args: argparse.Namespace) -> None:
     from orch import service_guard
 
     service_guard.command(root, cmd, service_guard.subcommand(args), getattr(args, "by", None))
+    if cmd in ("relay", "publish") and sub:  # ORCH-6421: what waits for the person's yes on a new ticket
+        from orch import choices
+
+        line = [str(w) for w in (sub, getattr(args, "gsub", None), getattr(args, "psub", None)) if w]
+        named = [v for v in vars(args).values() if isinstance(v, str)]
+        choices.hold(root, cmd, [line], by(), _asking_ticket(root), named)
+    own_data = {  # an add-on's own data can start what its command is held back from
+        ("ext", "set"): lambda: [args.addon],
+        ("ext", "unset"): lambda: [args.target.partition(".")[0]],
+        ("ticket", "set"): lambda: [args.field.partition(".")[0]],
+        ("ticket", "new"): lambda: [str(e).partition("=")[0].strip() for e in args.ext or []],
+    }.get((cmd, sub))
+    if own_data and (names := own_data()):
+        from orch import choices
+
+        for name in names:
+            choices.hold(root, name, None, by(), _asking_ticket(root), [str(getattr(args, "id", None) or "")])
     if os.environ.get("ORCH_TICKET"):  # only a run can be the Chat helper (chat.is_helper): skip the import
         from orch import chat
 
@@ -2487,6 +2527,10 @@ def run(args: argparse.Namespace) -> None:
         extra = {k: getattr(args, k) for k in tickets.PREPARE_FIELDS if getattr(args, k)}
         t = tickets.tidy(root, args.id, args.title, by(), fields, args.description, est, extra, args.kind)
         _out(args, t, f'Tidied: "{t["title"]}"')
+    elif cmd == "ticket" and sub == "choices":
+        from orch import cli_ticket
+
+        cli_ticket.choices(args, root, by)
     elif cmd == "ticket" and sub == "found":
         from orch import cli_ticket
 

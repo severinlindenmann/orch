@@ -1,6 +1,7 @@
 """Factory CLI: one JSON result, or a plain refusal with exit 2."""
 
 import argparse
+import contextlib
 import json
 import os
 import signal
@@ -50,7 +51,12 @@ def background(args, root):
         if args.once:
             print(json.dumps({"woken": watch.once(root)}))
             return 0
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        try:
+            from orch.procs import end_on_stop_signal
+        except ImportError:  # no orch in this Python (the add-on's own test env): the plain handler
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        else:
+            end_on_stop_signal()
         print(f"orch factory watcher for {root.name} started", flush=True)
         page = None
         try:
@@ -150,6 +156,14 @@ def _guard_watcher_stop(root: Path) -> None:
         service_guard.require_change(root)
     except errors.Refused as error:
         raise Refused(str(error), "refused") from None
+
+
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
 
 
 def main(argv=None):
@@ -319,6 +333,8 @@ def main(argv=None):
             if disk_full(error):
                 raise
         message = " ".join(str(error).split())
+        if isinstance(error, Refused):
+            _hand(error, parser, argv)
         print(f"Refused: {message}", file=sys.stderr)
         if "--json" in argv:
             print(json.dumps({"error": message, "code": getattr(error, "code", "not_available")}))

@@ -59,6 +59,10 @@ OWN_RULE = {
         "the workspace's one real browser where Services is off (its folder's lock), started when a helper "
         "attaches and waited for until it answers; it ends by itself when idle and no helper holds a key"
     ),
+    ("fleet/src/orch_fleet/pinned.py", "_run_apart"): (
+        "root's one command as a workspace user during server setup, waited for (not detached) with a "
+        "time limit; its own session only so it never gets root's terminal"
+    ),
     ("monitor/src/orch_monitor/remote.py", "run_capped"): (
         "one fixed read-only look at another computer, waited for (not detached), with a time limit that "
         "stops its whole process group (ORCH-5503); Monitor runs one per computer, at most one a minute"

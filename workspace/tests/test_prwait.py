@@ -151,6 +151,22 @@ def test_before_merge_is_asked_right_before_the_merge_and_can_stop_it(monkeypatc
     assert o.ok and o.status == "merged" and len(merges) == 1
 
 
+def test_one_missed_answer_about_the_changes_does_not_drop_a_green_run(monkeypatch):
+    merges = []
+    monkeypatch.setattr(_Green, "take", lambda self, kind, what: True)
+    monkeypatch.setattr(prwait.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        prwait, "_run", lambda argv, t=30: merges.append(argv) or subprocess.CompletedProcess(argv, 0)
+    )
+    answers = [None, []]
+    monkeypatch.setattr(_Green, "landed", lambda self, head, base: answers.pop(0))
+    src = _Green()
+    assert prwait.run_one(src.url, True, src=src).status == "merged" and len(merges) == 1
+    answers = [None] * prwait.READ_TRIES  # GitHub never says: not merged
+    o = prwait.run_one(src.url, True, src=src)
+    assert o.status == "checks passed" and "did not say" in o.line and len(merges) == 1 and not answers
+
+
 def test_a_dropped_connection_is_retried_and_other_errors_are_not(monkeypatch):
     calls = []
 
@@ -885,6 +901,58 @@ def test_a_red_group_whose_rerun_github_refuses_is_red_as_it_ended():
     src.rerun = lambda names, cancelled=False: False
     v = prwait.wait(src, queue=True)
     assert not v.green and not v.retried and "lint FAILURE" in v.why and src.n == 3
+
+
+def _stopped_group(monkeypatch, brand, final=True, after="SUCCESS", other=None):
+    """Group #7019 (27 Dec): brand ended at its time limit, final failed over it, and GitHub called the whole
+    run "cancelled". Run 66 is an older one of the same commit that run 77 replaced."""
+    monkeypatch.setattr(prwait.shutil, "which", lambda name: "/fake/gh")
+    src, reran, clock = prwait.Live(PR), [], [0.0]
+
+    def row(name, state):
+        link = f"https://github.com/{src.repo}/actions/runs/77/job/1"
+        return {**_c(name, state), "link": link}
+
+    def look():
+        src.last = [row("brand", after if reran else brand), row("light", "SUCCESS")]
+        src.last += [row("final", after if reran else "FAILURE")] if final else []
+        src.last += [row("contracts", other)] if other else []
+        return src.last, ""
+
+    def gh(argv, timeout=30):
+        if argv[1:3] == ["run", "rerun"]:
+            reran.append(argv[3])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    ended = {"event": "pull_request", "status": "completed", "conclusion": "cancelled"}
+    monkeypatch.setattr(prwait, "_run", gh)
+    src.look, src.view = look, lambda: {"headRefOid": HEAD}
+    src.head_runs = lambda head: [{**ended, "id": 77}, {**ended, "id": 66}]
+    src.is_draft, src.required = lambda: False, lambda: ["final"] if final else []
+    src.take, src.say = lambda kind, what: True, lambda text: None
+    src.sleep = lambda secs: clock.append(clock.pop() + secs)
+    src.elapsed = lambda: clock[0]
+    return prwait.wait(src, queue=True), reran
+
+
+@pytest.mark.parametrize(("brand", "final"), [("CANCELLED", True), ("TIMED_OUT", True), ("CANCELLED", False)])
+def test_a_group_with_only_a_cancelled_or_timed_out_job_runs_it_once_more(monkeypatch, brand, final):
+    """#7025: no run of the group had "failed", so nothing ran again and its pull request left the queue with
+    nothing to fix. The older, replaced run is left alone."""
+    v, reran = _stopped_group(monkeypatch, brand, final)
+    assert reran == ["77"]
+    assert v.green and v.retried == (["brand", "final"] if final else ["brand"])
+
+
+def test_a_group_with_a_real_failure_beside_the_cancelled_job_is_still_red(monkeypatch):
+    v, reran = _stopped_group(monkeypatch, "CANCELLED", other="FAILURE")
+    assert reran == ["77"]  # its one more try, as for every red group
+    assert not v.green and not v.unknown and "contracts FAILURE" in v.why
+
+
+def test_a_group_cancelled_again_after_its_one_more_try_is_red(monkeypatch):
+    v, reran = _stopped_group(monkeypatch, "CANCELLED", after="CANCELLED")
+    assert reran == ["77"] and not v.green
 
 
 def test_counting_a_retry_never_breaks_the_wait_when_the_orch_folder_is_refused(monkeypatch):

@@ -21,6 +21,7 @@ customer workspaces. `orch fleet apply` makes the server match the file; running
 
     orch fleet apply fleet.yaml --plan              # what would be added, changed or kept; changes nothing (--json)
     sudo orch fleet server setup fleet.yaml         # relay, publish, Kiri, Caddy and the firewall (short: orch server setup)
+    sudo orch fleet server setup --role relay --relay-host relay.example.com --private-if wt0   # the same without a file (below)
     sudo orch fleet apply fleet.yaml                # users, workspaces, add-ons, model keys, registration, dashboards
     sudo orch fleet server confirm                  # keep the last firewall change before its timer puts the old one back
     orch fleet server status                        # what this server was set up with (--json)
@@ -28,6 +29,21 @@ customer workspaces. `orch fleet apply` makes the server match the file; running
     orch fleet check fleet.yaml --server root@<host> --ticket <id>  # from another machine; the report goes on the ticket
 
 Every run again changes only what differs. `--no-agent` on fleet check skips the model key check.
+
+## Relay and publish without a file
+
+`orch fleet server setup` with flags sets up relay, publish or both; no fleet file, versions or checksums to write:
+
+    sudo orch fleet server setup --role relay --role publish --relay-host relay.example.com \
+      --publish-host publish.example.com --private-if wt0
+
+- More flags: `--apps kiri` (apps on publish), `--firewall off`, `--keep-public-ssh`. A file and flags together are refused.
+- The versions and their checksums come from the list that ships with orch. Each download must match that list and the
+  release's own one. When the list is missing, setup says so and stops: nothing is installed.
+- To upgrade, update orch and run the same line again. Name everything the server runs each time; a role left out is refused.
+- Keys stay in a folder on the server. For your own vault, customer workspaces or other settings write a fleet file, with
+  `install: server`, and run setup with it; from then on the file rules and flags are refused.
+- `sudo orch fleet server check` needs no `--file` after a setup with flags.
 
 ## Rules
 

@@ -5,6 +5,7 @@ port proves it knows the nonce (HMAC of a fresh challenge; the nonce itself is n
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -12,6 +13,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -53,12 +55,12 @@ def mac(nonce: str, challenge: str) -> str:
     return hmac.new(nonce.encode(), challenge.encode(), hashlib.sha256).hexdigest()
 
 
-def ident(port: int, challenge: str) -> dict | None:
+def ident(port: int, challenge: str, wait: float = 2.0) -> dict | None:
     """The server's answer to a challenge: {"pid", "mac"} from GET /ready?c=<challenge>, or None. Straight to
     127.0.0.1, never through HTTP_PROXY (ORCH-3703: behind a company proxy the dashboard was never found)."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=2) as r:
+        with opener.open(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=wait) as r:
             data = json.loads(r.read(1024))
     except (OSError, ValueError):
         return None
@@ -76,7 +78,7 @@ FIRST_ANSWER_WAIT = 60.0
 SLOW = "slow"  # the process is the recorded one, but its server gave no answer in time (busy computer)
 
 
-def _check(root: Path, pid: int, port: int, nonce: str, started: str | None) -> bool | str:
+def _check(root: Path, pid: int, port: int, nonce: str, started: str | None, wait: float = 2.0) -> bool | str:
     """True when it is ours (see _is_ours); SLOW when the process is the recorded one (pid, start time, command)
     and the server only gave no answer; else False."""
     if not (valid_pid(pid) and alive(pid) and started and runfiles.proc_start(pid) == started):
@@ -86,7 +88,7 @@ def _check(root: Path, pid: int, port: int, nonce: str, started: str | None) -> 
         if not runfiles.runs_args(cmd, ["-m", "orch_dashboard", "--dir", str(root.resolve()), "serve"]):
             return False
     c = secrets.token_hex(16)
-    got = ident(port, c)
+    got = ident(port, c, wait)
     if got is None:
         return SLOW
     if got.get("pid") != pid or not isinstance(got.get("mac"), str):
@@ -105,10 +107,13 @@ def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -
 
 def _is_ours_patient(root: Path, rec: dict, wait: float | None = None) -> bool | str:
     """_check, asked again while the server only answers slowly (at most `wait` s, default ANSWER_WAIT): a stop
-    never signals a process whose server did not prove the nonce."""
+    never signals a process whose server did not prove the nonce. Each try stays open for the time that is left:
+    a server that builds its first state answered after up to 5 s, and a try dropped after 2 s never heard it
+    (ORCH-6486)."""
     end = time.monotonic() + (ANSWER_WAIT if wait is None else wait)
     while True:
-        got = _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"])
+        left = max(2.0, end - time.monotonic())
+        got = _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"], left)
         if got != SLOW or time.monotonic() >= end:
             return got
         time.sleep(0.25)
@@ -524,19 +529,34 @@ def end_others(root: Path, keep: int | None = None) -> list[int]:
 
     root = root.resolve()
     ended: list[tuple[int, str]] = []
+
+    def same(pid: int, born: str) -> bool:
+        return runfiles.proc_start(pid) == born and _dashboard_of(root, pid)
+
     for pid in workspace_dashboards(root) or []:
         if pid in (keep, os.getpid()):
             continue
         born = runfiles.proc_start(pid)
-        if born and stop_tree(
-            pid,
-            verified=lambda pid=pid, born=born: runfiles.proc_start(pid) == born and _dashboard_of(root, pid),
-        ):
+        if born and stop_tree(pid, verified=lambda pid=pid, born=born: same(pid, born)):
             ended.append((pid, born))
     end = time.monotonic() + EXIT_WAIT  # one deadline for all of them: a pile of 45 never waits minutes
-    for pid, born in ended:
-        _gone(pid, born, max(0.0, end - time.monotonic()))
+    left = [(pid, born) for pid, born in ended if not _gone(pid, born, max(0.0, end - time.monotonic()))]
+    for pid, born in left:
+        # A server has no handler for the stop signal: one that is still there has it blocked for good (a copy that
+        # got stuck, see one_way_to_start) and would keep the port for ever (ORCH-6496)
+        if os.name != "nt" and same(pid, born):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+            _gone(pid, born)
     return [pid for pid, _ in ended]
+
+
+def one_way_to_start() -> None:
+    """The server starts every program the same way (ORCH-6496). On Linux Python picks posix_spawn for some and
+    vfork for others. posix_spawn holds a lock of the C library until the new program runs, and a vfork copy of
+    this process waits for that lock with every signal blocked. A server that was stopped at that moment left the
+    copy waiting for ever, with the server's command line and its port. Python's own switch turns posix_spawn off."""
+    subprocess._USE_POSIX_SPAWN = False
 
 
 SUPERSEDED_EVERY = 30.0  # s between two looks

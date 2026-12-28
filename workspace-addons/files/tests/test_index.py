@@ -505,3 +505,10 @@ def test_no_room_on_the_disk_means_no_new_file(ws, monkeypatch):
     con = index.connect(ws)
     assert con.execute("PRAGMA freelist_count").fetchone()[0] > 0
     con.close()
+
+
+def test_quote_marks_around_words_do_not_hide_a_file(built):
+    plain = [i["path"] for i in index.search(built, "Müller invoiced")["items"]]
+    assert plain == ["Finance/summary.md"]
+    for q in ('"Müller invoiced"', "„Müller invoiced“", "«Müller» invoiced"):
+        assert [i["path"] for i in index.search(built, q)["items"]] == plain, q

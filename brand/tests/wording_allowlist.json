@@ -121,13 +121,13 @@
   "agent": 1,
   "agents": 2
  },
- "workspace/src/orch/record.py": {
+ "workspace/src/orch/record_hook.py": {
+  "agent": 1
+ },
+ "workspace/src/orch/record_schema.py": {
   "agent": 10,
   "agents": 1,
   "proof": 2
- },
- "workspace/src/orch/record_hook.py": {
-  "agent": 1
  },
  "workspace/src/orch/relay_view.py": {
   "stuck": 1

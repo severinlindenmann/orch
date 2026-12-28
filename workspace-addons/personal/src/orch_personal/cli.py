@@ -4,6 +4,7 @@ a next step (R2.7) and refuses with exit 2 and one plain sentence."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import getpass
 import json
@@ -90,6 +91,12 @@ def _fail(args, msg: str) -> int:
 
 
 def _when(iso: str | None) -> str:
+    """In this computer's own time, as the page says it; a time that names no zone is that already."""
+    try:
+        at = datetime.datetime.fromisoformat(iso or "")
+        iso = at.astimezone().isoformat() if at.tzinfo else iso
+    except ValueError:
+        pass
     return (iso or "")[:16].replace("T", " ")
 
 
@@ -833,6 +840,14 @@ def _inbox(root: Path, who: api.Who, args) -> int:
     raise Refused(f"Unknown command {part} {sub}.")
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="orch personal")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
@@ -950,7 +965,7 @@ def main(argv=None) -> int:
     s = p(m, "rules", help="what helpers may do with meetings")
     s.add_argument("--read", choices=store.READ)
     s.add_argument("--write", choices=store.WRITE)
-    for part, noun in (("mail", "mail"), ("messages", "chats")):
+    for part, noun in (("mail", "mails"), ("messages", "chats")):
         x = sub.add_parser(
             part, help=f"{noun} that need you; helpers draft replies, never send"
         ).add_subparsers(dest="sub", required=True)
@@ -1013,4 +1028,5 @@ def main(argv=None) -> int:
     try:
         return run(args)
     except Refused as e:
+        _hand(e, ap, argv)
         return _fail(args, str(e))

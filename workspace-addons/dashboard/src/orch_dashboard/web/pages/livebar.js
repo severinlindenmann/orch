@@ -386,7 +386,8 @@ if (typeof module === 'object' && module.exports) {
     // the wall's Start menu (pages/livewall.js) is drawn again when the pick changes
     const wallPaint = () => { if (typeof liveWallRepaint === 'function') liveWallRepaint(); };
     window.LiveNew = {start: startNew, kinds: LIVEBAR_NEW, startMenu: wallStart, signedOut: liveSignedOut,
-      signIn: () => signInLine('wall-sign-in')};  // ORCH-3732: the wall shows it under its Start, without opening the menu
+      signIn: () => signInLine('wall-sign-in'),  // ORCH-3732: the wall shows it under its Start, without opening the menu
+      signInFor: signInLine};  // ORCH-6547: the Manager page, under its head
     function place() {
       const el = bar.el; if (!el) return;
       const tab = document.getElementById('tabbar');

@@ -65,7 +65,7 @@ click or `orch review tend-releases` with the owner's own gh login.
 
 A read from GitHub that got no answer (a network error, never a refusal) is tried again in the same pass,
 up to 3 times; one that still fails counts as not read, as before, and the pass says so in one line
-(ORCH-6088).
+(ORCH-6088). Starting a release's runs over a lost connection: releasestart.py (ORCH-6485).
 """
 
 from __future__ import annotations
@@ -92,6 +92,7 @@ from orch import (
     mergequeue,
     modelpick,
     redrun,
+    releasestart,
     runs,
     secdelta,
     secreview,
@@ -99,6 +100,7 @@ from orch import (
 )
 from orch.errors import Refused
 from orch.nightlyred import flaws_red, quarantine_red
+from orch.releasestart import NO_ANSWER, REFUSAL, NoAnswer
 
 BY = "agent:release-keeper"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
@@ -412,13 +414,6 @@ class Cfg:
 
 # ORCH-6088: what gh prints when GitHub gave no answer. A number GitHub answered with (401, 403, 404, 422 ...)
 # is a refusal, whatever else the line says. Narrower than ghmerge.NET_ERROR: of the 5xx only 502 to 504.
-NO_ANSWER = re.compile(
-    r"dial tcp|timed out|i/o timeout|tls handshake|connection re(?:set|fused)|broken pipe|no such host"
-    r"|network is unreachable|no route to host|error connecting to|context deadline exceeded|unexpected eof"
-    r"|\bEOF\s*$|(?:HTTP|status code:) 50[234]\b",
-    re.I | re.M,
-)
-REFUSAL = re.compile(r"(?:HTTP|status code:) 4\d\d\b", re.I)
 RETRY_PAUSES = (2, 5, 10)  # seconds before each next try of one read
 # seconds all next tries of one pass may take together, pauses included: a script may run an hour and the next
 # pass comes after 30 minutes, so a GitHub that is away for long never makes a pass run into its time limit
@@ -721,9 +716,11 @@ class World:
         """Before the first write: gh must act as the bot (github.release_bot), never as the owner."""
         if self._bot_checked or not self.cfg.bot:
             return
-        who = self._gh_read(["api", "user", "--jq", ".login"]).stdout.strip()
-        if who != self.cfg.bot:
-            raise Refused(f"gh does not act as the bot {self.cfg.bot} (it is {who or 'nobody'}): no write")
+        r = self._gh_read(["api", "user", "--jq", ".login"])
+        if (who := r.stdout.strip()) != self.cfg.bot:
+            lost = r.returncode != 0 and isinstance(releasestart.failure("", r), NoAnswer)
+            why = f"gh does not act as the bot {self.cfg.bot} (it is {who or 'nobody'}): no write"
+            raise (NoAnswer if lost else Refused)(why)
         self._bot_checked = True
 
     def _gh_read(self, args: list[str], timeout: float = 120) -> subprocess.CompletedProcess:
@@ -1846,7 +1843,7 @@ class World:
                 [self.gh, "workflow", "run", workflow, "--repo", self.cfg.repo, "--ref", ref, *extra]
             )
             if r.returncode != 0:
-                raise Refused(f"dispatch {workflow}: {(r.stderr or r.stdout).strip()[:200]}")
+                raise releasestart.failure(f"dispatch {workflow}", r)
             return started_run(r.stdout or "", self.cfg.repo)
 
         rid = self.act(f"dispatch:{workflow}", go)
@@ -1855,7 +1852,7 @@ class World:
             return rid
         return None
 
-    def start_programs(self, sha: str, ref: str) -> str | None:
+    def start_programs(self, sha: str, ref: str, extra: list[str] | None = None) -> str | None:
         """Starts the build-only run (PROGRAMS) of the server programs on the release's test branch, when this
         workspace deploys servers and the commit has that workflow. A line when it could not be started: the
         tests go on, and only a develop or main run can then give the program."""
@@ -1868,8 +1865,10 @@ class World:
         if not there:
             return None
         try:
-            self.dispatch(PROGRAMS, [], ref)
-        except (Refused, subprocess.TimeoutExpired, OSError) as e:
+            self.dispatch(PROGRAMS, list(extra or ()), ref)
+        except NoAnswer:
+            raise  # releasestart tries again
+        except (Refused, OSError) as e:
             return f"the build of the server programs did not start: {str(e)[:160]}"
         return None
 
@@ -3640,6 +3639,10 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
 
     if rel and rel.get("phase") == "testing":
         since = ts(rel.get("dispatched_at"))
+        if rel.get("to_start") and not (since and now() - since > timedelta(hours=TEST_TIMEOUT_H)):
+            out += releasestart.start(w, st, rel)
+            if releasestart.missing_tests(w, rel):
+                return out
         known = w.known_red()
         states, noted = [], []
         tbr = rel.get("test_branch") or "develop"  # develop: a release dispatched before ORCH-1475
@@ -3654,7 +3657,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     known,
                     tbr,
                     strict=True,
-                    own=rel.get("runs"),
+                    own=releasestart.own_ids(w, wf, rel),
                 )
             except (Refused, subprocess.TimeoutExpired) as e:
                 # GitHub did not answer: say that, never "pending"; the test branch stays (ORCH-3381)
@@ -3758,19 +3761,9 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         rel["test_branch"] = w.test_branch(n, sha)
     except (Refused, subprocess.TimeoutExpired, OSError) as e:
         return out + [f"release {n}: could not make the test branch for {sha[:8]}: {e}; again next pass"]
-    try:
-        started = [w.dispatch(wf, extra, rel["test_branch"]) for wf, extra in w.cfg.workflows]
-    except (Refused, subprocess.TimeoutExpired, OSError):
-        w.drop_test_branch(rel["test_branch"])  # not tracked by any release: never left behind
-        raise
-    if started and all(started):  # gh named every run: only these are judged (else, as before: the newest)
-        rel["runs"] = started
     st["release"] = rel
-    failed = w.start_programs(sha, rel["test_branch"])  # not judged with the tests: it only builds
-    if failed:
-        out.append(f"release {n}: {failed}")
-    names = " and ".join(_wf_name(wf) for wf, _ in w.cfg.workflows)
-    return out + [f"release {n}: {len(un)} pull requests waiting; started {names} on {sha[:8]}"]
+    rel["to_start"] = [wf for wf, _ in w.cfg.workflows] + [PROGRAMS]
+    return out + releasestart.start(w, st, rel)
 
 
 def _other_change(hold: str, fix: dict) -> bool:

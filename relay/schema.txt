@@ -152,6 +152,8 @@ index groups_name
 index mac_counts_at
 index mac_msgs_reply
 index mac_msgs_to
+index mcp_shared_log_at
+index mcp_shared_log_over
 index msg_blob
 index msg_chat
 index msg_from
@@ -218,6 +220,39 @@ mac_sigs.at
 mac_sigs.hash
 mcp.config
 mcp.name
+mcp_shared.client
+mcp_shared.ended_at
+mcp_shared.ends_at
+mcp_shared.is_on
+mcp_shared.label
+mcp_shared.name
+mcp_shared.signin
+mcp_shared.signin_id
+mcp_shared.updated_at
+mcp_shared.url
+mcp_shared_log.args
+mcp_shared_log.at
+mcp_shared_log.call
+mcp_shared_log.code
+mcp_shared_log.count
+mcp_shared_log.ms
+mcp_shared_log.received
+mcp_shared_log.result
+mcp_shared_log.sent
+mcp_shared_log.seq
+mcp_shared_log.server
+mcp_shared_log.tool
+mcp_shared_log.ws
+mcp_shared_look.at
+mcp_shared_look.look
+mcp_shared_look.name
+mcp_shared_look.newer
+mcp_shared_tools.copy
+mcp_shared_tools.name
+mcp_shared_tools.tool
+mcp_shared_ws.at
+mcp_shared_ws.name
+mcp_shared_ws.ws
 messages.acked_at
 messages.blob_id
 messages.chat

@@ -27,6 +27,7 @@ module.exports = {
     await reload();  // the page lists the ticket just made
     const form = page.locator('.new-ticket-page');
     await form.getByPlaceholder(/What should the helper do/).fill('Write the sale newsletter with the new prices');
+    await form.locator('.new-ticket-fold > summary').click();  // ORCH-6421: under More
     const toggle = form.getByRole('button', { name: 'Start after a ticket' });
     await shoot('new-before');
     await toggle.click();
@@ -36,10 +37,10 @@ module.exports = {
     // pick it (the kit's select hides the native one; the demo has newer seeded tickets)
     await block.locator('select').first().evaluate((s, id) => { s.value = id; s.dispatchEvent(new Event('change')); }, other.id);
     must((await block.textContent()).includes(`When ${otherKey} is in Review, open this ticket and press Start now`), 'the block does not say what happens');
-    must(await form.getByRole('button', { name: 'Save and wait' }).isVisible(), 'Save does not say Save and wait');
-    must(!(await form.getByRole('button', { name: 'Start now' }).isVisible()), 'Start now is still offered while the ticket waits');
+    must(await form.getByRole('button', { name: 'Create ticket' }).isVisible(), 'the button is not Create ticket');
+    must((await form.locator('.new-ticket-what').textContent()).includes('It waits for the other ticket.'), 'the line does not say that it waits');
     await shoot('new-start-after');
-    await act('ticket.new', () => form.getByRole('button', { name: 'Save and wait' }).click());
+    await act('ticket.new', () => form.getByRole('button', { name: 'Create ticket' }).click());
     await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 30000 });
     const all = JSON.parse(orch('ticket', 'list', '--all', '--json'));
     const made = all.find(x => x.title === 'Write the sale newsletter with the new prices' || /sale newsletter/.test(x.title || ''));

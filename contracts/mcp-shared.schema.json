@@ -1,0 +1,563 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://orch.severin.io/contracts/mcp-shared.schema.json",
+ "title": "Shared MCP servers through the relay (mcp-shared.md)",
+ "$defs": {
+  "server": {
+   "type": "string",
+   "pattern": "^[a-z0-9_-]{1,64}$"
+  },
+  "tool": {
+   "type": "string",
+   "pattern": "^[A-Za-z0-9_./-]{1,128}$"
+  },
+  "call_id": {
+   "type": "string",
+   "pattern": "^mc_[a-z0-9]{16}$"
+  },
+  "session": {
+   "type": "string",
+   "pattern": "^mcs_[A-Za-z0-9_-]{43}$"
+  },
+  "relay_code": {
+   "enum": [
+    "not_shared",
+    "tool_off",
+    "stopped",
+    "signin_needed",
+    "signin_renewed",
+    "rate_limited",
+    "busy",
+    "call_too_big",
+    "not_logged",
+    "unreachable",
+    "account_refused",
+    "asks_person",
+    "server_error",
+    "answer_too_big",
+    "maybe_done"
+   ]
+  },
+  "code": {
+   "enum": [
+    "not_shared",
+    "tool_off",
+    "stopped",
+    "signin_needed",
+    "signin_renewed",
+    "rate_limited",
+    "busy",
+    "call_too_big",
+    "not_logged",
+    "unreachable",
+    "account_refused",
+    "asks_person",
+    "server_error",
+    "answer_too_big",
+    "maybe_done",
+    "secret_found",
+    "blocked_here",
+    "relay_key",
+    "relay_away"
+   ]
+  },
+  "label": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 64,
+   "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$"
+  },
+  "refresh": {
+   "description": "The field mcp_shared of GET /v1/refresh, as the relay sends it. A reader ignores unknown fields; the names below must never be sent.",
+   "type": "object",
+   "propertyNames": {
+    "$ref": "#/$defs/server"
+   },
+   "additionalProperties": {
+    "type": "object",
+    "required": [
+     "label"
+    ],
+    "properties": {
+     "label": {
+      "$ref": "#/$defs/label"
+     },
+     "url": false,
+     "address": false,
+     "account": false,
+     "token": false,
+     "headers": false,
+     "tools": false,
+     "stopped": false,
+     "signed_in": false,
+     "workspaces": false
+    }
+   }
+  },
+  "id": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "integer"
+    }
+   ]
+  },
+  "request": {
+   "description": "What the door sends to POST /v1/mcp/shared/<server>: header names in lower case, one message.",
+   "type": "object",
+   "required": [
+    "path",
+    "headers",
+    "message"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "path": {
+     "type": "string",
+     "pattern": "^/v1/mcp/shared/[a-z0-9_-]{1,64}$"
+    },
+    "headers": {
+     "type": "object",
+     "required": [
+      "authorization",
+      "x-orch-workspace",
+      "content-type",
+      "accept"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "authorization": {
+       "type": "string",
+       "pattern": "^Bearer [!-~]+$"
+      },
+      "x-orch-workspace": {
+       "type": "string",
+       "pattern": "^ws_[a-z0-9]{10}$"
+      },
+      "x-orch-version": {
+       "type": "string",
+       "maxLength": 60
+      },
+      "content-type": {
+       "const": "application/json"
+      },
+      "content-length": {
+       "type": "string",
+       "pattern": "^[0-9]{1,7}$"
+      },
+      "accept": {
+       "type": "string"
+      },
+      "mcp-protocol-version": {
+       "type": "string",
+       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+      },
+      "mcp-method": {
+       "type": "string"
+      },
+      "mcp-name": {
+       "type": "string"
+      },
+      "mcp-session-id": {
+       "$ref": "#/$defs/session"
+      }
+     },
+     "patternProperties": {
+      "^mcp-param-[!#$%&'*+.^_`|~0-9a-z-]+$": {
+       "type": "string",
+       "pattern": "^[\\u0020-\\u007e]*$"
+      }
+     }
+    },
+    "message": {
+     "type": "object",
+     "required": [
+      "jsonrpc",
+      "method"
+     ],
+     "properties": {
+      "jsonrpc": {
+       "const": "2.0"
+      },
+      "id": {
+       "$ref": "#/$defs/id"
+      },
+      "method": {
+       "type": "string"
+      },
+      "params": {
+       "type": "object"
+      }
+     },
+     "not": {
+      "anyOf": [
+       {
+        "required": [
+         "result"
+        ]
+       },
+       {
+        "required": [
+         "error"
+        ]
+       }
+      ]
+     },
+     "if": {
+      "properties": {
+       "method": {
+        "const": "tools/call"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "id",
+       "params"
+      ],
+      "properties": {
+       "params": {
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string"
+         },
+         "arguments": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "outcome": {
+   "type": "object",
+   "required": [
+    "call",
+    "code"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "call": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/call_id"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "code": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/relay_code"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   }
+  },
+  "answer": {
+   "description": "The relay's JSON-RPC answer to a tools/call: a good result, a tool error of the server, or a refusal in plain words.",
+   "type": "object",
+   "required": [
+    "jsonrpc",
+    "id",
+    "result"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "jsonrpc": {
+     "const": "2.0"
+    },
+    "id": {
+     "$ref": "#/$defs/id"
+    },
+    "result": {
+     "type": "object",
+     "required": [
+      "_meta"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "resultType": {
+       "const": "complete"
+      },
+      "content": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "required": [
+         "type"
+        ]
+       }
+      },
+      "structuredContent": true,
+      "isError": {
+       "type": "boolean"
+      },
+      "_meta": {
+       "type": "object",
+       "required": [
+        "io.severin.orch/mcp-shared"
+       ],
+       "additionalProperties": false,
+       "properties": {
+        "io.severin.orch/mcp-shared": {
+         "$ref": "#/$defs/outcome"
+        }
+       }
+      }
+     },
+     "if": {
+      "properties": {
+       "_meta": {
+        "properties": {
+         "io.severin.orch/mcp-shared": {
+          "properties": {
+           "code": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "content",
+       "isError"
+      ],
+      "properties": {
+       "isError": {
+        "const": true
+       },
+       "content": {
+        "minItems": 1,
+        "maxItems": 1,
+        "items": {
+         "required": [
+          "type",
+          "text"
+         ],
+         "properties": {
+          "type": {
+           "const": "text"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "error_answer": {
+   "description": "The relay's answer to any other request it refuses once the message is read.",
+   "type": "object",
+   "required": [
+    "jsonrpc",
+    "id",
+    "error"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "jsonrpc": {
+     "const": "2.0"
+    },
+    "id": {
+     "$ref": "#/$defs/id"
+    },
+    "error": {
+     "type": "object",
+     "required": [
+      "code",
+      "message",
+      "data"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "code": {
+       "const": 4000
+      },
+      "message": {
+       "type": "string"
+      },
+      "data": {
+       "$ref": "#/$defs/outcome"
+      }
+     }
+    }
+   }
+  },
+  "list_tool": {
+   "type": "object",
+   "required": [
+    "name",
+    "description",
+    "inputSchema"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "$ref": "#/$defs/tool"
+    },
+    "description": {
+     "type": "string"
+    },
+    "inputSchema": {
+     "type": "object"
+    }
+   }
+  },
+  "log_line": {
+   "description": "One line of the relay's log. No contents, no error text.",
+   "type": "object",
+   "required": [
+    "call",
+    "at",
+    "workspace",
+    "server",
+    "tool",
+    "result",
+    "code",
+    "ms",
+    "sent",
+    "received",
+    "args",
+    "count"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "call": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/call_id"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "at": {
+     "type": "string",
+     "format": "date-time",
+     "pattern": "Z$"
+    },
+    "workspace": {
+     "type": "string",
+     "pattern": "^ws_[a-z0-9]{10}$"
+    },
+    "server": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/server"
+      },
+      {
+       "const": "(not shared)"
+      }
+     ]
+    },
+    "tool": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/tool"
+      },
+      {
+       "const": "(not allowed)"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "result": {
+     "enum": [
+      "started",
+      "ok",
+      "error",
+      "refused",
+      "unknown"
+     ]
+    },
+    "code": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/relay_code"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "ms": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "sent": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 1048576
+    },
+    "received": {
+     "type": [
+      "integer",
+      "null"
+     ],
+     "minimum": 0
+    },
+    "args": {
+     "type": [
+      "string",
+      "null"
+     ],
+     "pattern": "^[0-9a-f]{16}$"
+    },
+    "count": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "if": {
+    "properties": {
+     "code": {
+      "const": "rate_limited"
+     }
+    }
+   },
+   "then": {
+    "properties": {
+     "call": {
+      "type": "null"
+     },
+     "tool": {
+      "type": "null"
+     }
+    }
+   },
+   "else": {
+    "properties": {
+     "call": {
+      "type": "string"
+     },
+     "count": {
+      "const": 1
+     }
+    }
+   }
+  }
+ }
+}

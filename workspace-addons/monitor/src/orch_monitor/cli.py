@@ -198,8 +198,10 @@ def computer_line(o: dict) -> str:
 
 
 def cmd_computers(args, root: Path) -> int:
-    doc = api.status(root)
-    others = doc["computers"][1:]
+    seen = {o["name"]: o for o in api.status(root)["computers"][1:]}  # as the loop saw them, at its last look
+    looks, now = remote.saved(root), time.time()
+    # one added since then has its first look saved by `computer add`; one removed since then is left out
+    others = [seen.get(c["name"]) or remote.doc_entry(c, looks.get(c["name"]), [], now) for c in remote.load(root)[0]]
     if not others:
         return emit(
             args,
@@ -1061,11 +1063,14 @@ def cmd_loop(args, root: Path) -> int:
         finally:
             if srv:
                 srv.shutdown()
+                srv.server_close()
             if not updated:
                 service.forget(root, nonce)
         if updated:  # new code installed: the same process (pid, start time, record) runs it from the start
             print(f"orch monitor: new code installed, starting again {api.iso(time.time())}", flush=True)
             sys.stdout.flush()
+            if srv:  # on the same port: orch and the dashboard keep the page's address from the start (ORCH-6527)
+                os.environ["ORCH_PREFERRED_PORT"] = str(srv.server_address[1])
             try:
                 os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
             except OSError as e:
@@ -1191,6 +1196,14 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--" in argv:  # act <verb> --by X --json -- <target>
@@ -1199,7 +1212,8 @@ def main(argv: list[str] | None = None) -> int:
             print("Refused: a target never starts with -.", file=sys.stderr)
             return 2
         argv = argv[:i] + argv[i + 1 :]
-    args = parser().parse_args(argv)
+    ap = parser()
+    args = ap.parse_args(argv)
     try:
         root = Path(args.dir) if args.dir else find_workspace(Path.cwd())
         if args.cmd in (None, "now"):
@@ -1273,11 +1287,13 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_act(args, root)
         raise Refused("Unknown command. See: orch monitor --help")
     except Refused as e:
+        _hand(e, ap, argv)
         if getattr(args, "json", False):
             print(json.dumps({"error": str(e)}))
         print(f"Refused: {e}", file=sys.stderr)
         return 2
     except RuntimeError as e:
+        _hand(e, ap, argv)
         if getattr(args, "json", False):
             print(json.dumps({"error": str(e)}))
         print(f"Refused: {e}", file=sys.stderr)
