@@ -175,7 +175,8 @@ def test_a_command_that_waits_for_typed_text_says_so(ws, run, monkeypatch, argv)
 
     monkeypatch.setattr(sys, "stdin", Typed(io.BytesIO(b"nothing special\n"), encoding="utf-8"))
     monkeypatch.setattr(term, "is_terminal", lambda stream: stream is sys.stdin)
-    assert "then press Enter and Ctrl-D" in run(*argv)[2]
+    end = "Ctrl-Z and Enter" if sys.platform == "win32" else "Ctrl-D"
+    assert f"then press Enter and {end}" in run(*argv)[2]
     monkeypatch.setattr(sys, "stdin", Typed(io.BytesIO(b"nothing special\n"), encoding="utf-8"))
     monkeypatch.setattr(term, "is_terminal", lambda stream: False)
-    assert "Ctrl-D" not in run(*argv)[2]
+    assert "then press Enter" not in run(*argv)[2]
