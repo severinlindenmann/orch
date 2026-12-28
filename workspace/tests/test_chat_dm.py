@@ -121,7 +121,7 @@ def test_record_before_send_plain_call_and_offline_recheck(dm, monkeypatch):
 
 
 def test_the_thread_keeps_which_person_wrote_a_text(dm, monkeypatch, capsys):
-    """ORCH-6586: Anna and Lea of one workspace both stood as "You" for each other. Who wrote it stays here."""
+    """ORCH-6586: Anna and Lea of one workspace both stood as "You" for each other. Who wrote stays here."""
     from orch import cli_chat
 
     root, _ = dm
