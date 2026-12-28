@@ -470,7 +470,7 @@
         const twin = !u.v && count[f.title] > 1 ? ' · ' + dayTime(f) : '';
         const name = u.v ? f.title + ' · version ' + f._v + (older ? ', ' + older + ' older' : '') : f.title + twin;
         u.files.forEach((x, i) => order.push({f: x, name: u.v ? x.title + ' · version ' + x._v + ' of ' + u.files.length + (i ? ' (older)' : '') : x.title + twin}));
-        const card = lazyCard(f, name, f.name, () => openOverlay(order, order.findIndex(o => o.f === f)));
+        const card = lazyCard(f, name, f.name, () => openPdf(f) || openOverlay(order, order.findIndex(o => o.f === f)));
         const wrap = el('div', 'files-card' + (older ? ' files-stack' : '')); wrap.append(card); grid.append(wrap);
       });
       box.append(head, grid); host.append(box);
@@ -481,6 +481,13 @@
       more.onclick = async () => { S.shown += SHOW_STEP; more.disabled = true; await draw(); };
       host.append(more);
     }
+  }
+  // Open on a PDF: its own tab. This page runs in a closed frame, where no browser shows a PDF. Asked for before
+  // anything is waited for, so the browser still counts it as the person's click.
+  function openPdf(f) {
+    if (!f || f.kind !== 'pdf' || f.private || f.size > SERVE_MAX || !f.size) return false;
+    const a = el('a'); a.href = fileUrl('api/file?p=' + encodeURIComponent(f.path)); a.target = '_blank'; a.rel = 'noopener'; a.click();
+    return true;
   }
   async function openOverlay(order, index) {
     const items = await Promise.all(order.map(o => getPreview(o.f).then(got => itemFrom(o.f, got, o.name, o.f.name + ' · ' + o.f.word + ' · ' + sizeText(o.f.size) + ' · ' + when(o.f.changed) + ' · ' + whereWords(o.f)))));
@@ -613,11 +620,11 @@
     drawPos();
     if (S.more && S.at.get(key) > S.rows.length - 40) loadMore();
   }
-  function openBig() {
+  function openBig(e) {
     const r = selRow(); if (!r) return;
     if (r.type === 'folder') return openFolder(r.path);
     const list = fileRows().filter(f => !f.private), at = list.indexOf(r.f);
-    if (at < 0) return;
+    if (at < 0 || (e !== 'address' && openPdf(r.f))) return;  // from the address there is no click: a tab would be blocked
     const from = Math.max(0, at - 10), part = list.slice(from, at + 11);  // the neighbours for ← →, not the whole folder
     openOverlay(part.map(f => ({f, name: f.title})), at - from);
   }
@@ -746,7 +753,7 @@
     await draw();
     if (params.get('pane')) pane(params.get('pane'));
     if (params.get('pick')) { const r = S.rows.find(x => x.type === 'file' && x.f.name === params.get('pick')); if (r) { select(r.key); if (phone()) pane('preview'); } }
-    if (params.get('big')) openBig();
+    if (params.get('big')) openBig('address');
     if (params.get('about')) $('#files-about').open = true;
   }
   // This page is a whole app: the dashboard lets its frame fill the page (no extra margins)
