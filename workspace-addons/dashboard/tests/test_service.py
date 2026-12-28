@@ -1,8 +1,10 @@
+import http.server
 import json
 import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -83,7 +85,7 @@ def test_planted_module_in_the_workspace_is_not_run(ws):
 
 
 def test_start_refuses_when_the_port_answers_with_another_nonce(ws, monkeypatch):
-    monkeypatch.setattr(service, "ident", lambda port, c: {"mac": "0" * 64, "pid": 4242})
+    monkeypatch.setattr(service, "ident", lambda port, c, wait=2: {"mac": "0" * 64, "pid": 4242})
     with pytest.raises(RuntimeError, match="Something else answers"):
         service.start(ws, port=_free_port())
     monkeypatch.undo()
@@ -95,11 +97,11 @@ def test_start_waits_for_a_slow_first_answer(ws, monkeypatch):
     asks again instead of saying something else answers on the port."""
     real, misses = service.ident, []
 
-    def slow(port, c):
+    def slow(port, c, wait=2):
         if len(misses) < 3:
             misses.append(port)
             return None
-        return real(port, c)
+        return real(port, c, wait)
 
     monkeypatch.setattr(service, "ident", slow)
     cur = service.start(ws, port=_free_port())
@@ -115,11 +117,11 @@ def test_start_waits_for_a_server_that_is_silent_for_long(ws, monkeypatch):
     server, not something else on the port."""
     real, began = service.ident, []
 
-    def cold(port, c):
+    def cold(port, c, wait=2):
         began.append(time.monotonic())
         if began[-1] - began[0] < 14:
             return None
-        return real(port, c)
+        return real(port, c, wait)
 
     monkeypatch.setattr(service, "ident", cold)
     cur = service.start(ws, port=_free_port())
@@ -130,8 +132,45 @@ def test_start_waits_for_a_server_that_is_silent_for_long(ws, monkeypatch):
         service.stop(ws)
 
 
+def test_start_keeps_one_try_open_for_a_server_that_answers_late(ws, monkeypatch):
+    """ORCH-6486: a server that builds its first state answered /ready after up to 4.9 s; every try was dropped
+    after 2 s, so the start never heard it until the build ended."""
+    nonce = "a" * 32
+
+    class Late(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            time.sleep(3)  # longer than one short try
+            body = json.dumps({"pid": 4242, "mac": service.mac(nonce, self.path.partition("?c=")[2])})
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Late)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(service.runfiles, "proc_start", lambda pid: "original")
+    monkeypatch.setattr(service, "alive", lambda pid: True)
+    monkeypatch.setattr(service.runfiles, "command", lambda pid: "ignored")
+    monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
+    rec = {"pid": 4242, "port": srv.server_address[1], "nonce": nonce, "started": "original"}
+    try:
+        assert service._is_ours_patient(ws, rec, 8) is True
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_orch_gives_a_start_longer_than_the_start_itself_waits():
+    """ORCH-6486: orch ended the start after 60 s, so the dashboard's own words never showed."""
+    from orch import services
+
+    assert services.START_LIMIT > service.READY_WAIT + service.FIRST_ANSWER_WAIT
+
+
 def test_start_gives_up_when_the_port_never_answers(ws, monkeypatch):
-    monkeypatch.setattr(service, "ident", lambda port, c: None)
+    monkeypatch.setattr(service, "ident", lambda port, c, wait=2: None)
     monkeypatch.setattr(service, "FIRST_ANSWER_WAIT", 0.6)
     t0 = time.time()
     with pytest.raises(RuntimeError, match="did not answer") as e:  # silence is not "something else"
@@ -139,6 +178,37 @@ def test_start_gives_up_when_the_port_never_answers(ws, monkeypatch):
     assert "Something else" not in str(e.value) and time.time() - t0 < 10
     monkeypatch.undo()
     assert service.running(ws) is None and not list(_rundir(ws).glob("ready-*"))
+
+
+def test_a_second_server_never_shares_a_taken_port(ws):
+    """ORCH-6486: on Windows the second bind of 8420 succeeded, and the new workspace's dashboard then read as
+    "something else answers" (red on Windows without it)."""
+    from orch_dashboard.server import make_server
+
+    first = make_server(ws, 0)
+    try:
+        with pytest.raises(OSError):
+            make_server(ws, first.server_address[1]).server_close()
+    finally:
+        first.server_close()
+
+
+def test_the_start_check_is_answered_without_a_look_at_the_sign_in(ws, monkeypatch):
+    """ORCH-6486: /ready read the key folders first, on every try of a starting server."""
+    from orch_dashboard import server
+
+    def looked(self):
+        raise AssertionError("the sign-in was looked up")
+
+    monkeypatch.setenv("ORCH_DASHBOARD_NONCE", "a" * 32)
+    srv = server.make_server(ws, 0)
+    monkeypatch.setattr(server.Handler, "_signed_in", looked)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert service.ident(srv.server_address[1], "ab" * 16)["mac"] == service.mac("a" * 32, "ab" * 16)
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def test_busy_port_falls_back_to_a_free_one(ws, monkeypatch):
@@ -255,7 +325,7 @@ def test_command_line_must_name_exactly_this_folder(ws, kills, monkeypatch):
     monkeypatch.setattr(
         service.runfiles, "command", lambda pid: f"python -P -m orch_dashboard --dir {root}2 serve"
     )
-    monkeypatch.setattr(service, "ident", lambda port, c: {"pid": me, "mac": service.mac("b" * 32, c)})
+    monkeypatch.setattr(service, "ident", lambda port, c, wait=2: {"pid": me, "mac": service.mac("b" * 32, c)})
     assert service.stop(ws) == "not verified" and kills == []
 
 
@@ -271,7 +341,7 @@ def test_windows_stop_checks_record_before_taskkill(ws, monkeypatch, matches):
     monkeypatch.setattr(service, "alive", lambda pid: True)
     monkeypatch.setattr(service.runfiles, "command", lambda pid: "ignored")
     monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
-    monkeypatch.setattr(service, "ident", lambda port, c: {"pid": 4242, "mac": service.mac(rec["nonce"], c)})
+    monkeypatch.setattr(service, "ident", lambda port, c, wait=2: {"pid": 4242, "mac": service.mac(rec["nonce"], c)})
     run = Mock()
     ended = []
     monkeypatch.setattr(procs.sys, "platform", "win32")
@@ -501,7 +571,7 @@ def test_orch_3703_a_slow_answer_keeps_the_record_and_never_signals(ws, kills, m
     monkeypatch.setattr(service, "alive", lambda pid: True)
     monkeypatch.setattr(service.runfiles, "command", lambda pid: "ignored")
     monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
-    monkeypatch.setattr(service, "ident", lambda port, c: None)  # busy: no answer within 2 s
+    monkeypatch.setattr(service, "ident", lambda port, c, wait=2: None)  # busy: no answer within 2 s
     monkeypatch.setattr(service, "ANSWER_WAIT", 0.3)
     monkeypatch.setattr(
         service, "listeners", lambda port: []
@@ -518,7 +588,7 @@ def test_orch_3703_a_slow_answer_keeps_the_record_and_never_signals(ws, kills, m
     assert service.stop(ws) == "not verified" and kills == []  # never signalled without the proof
     assert (service._dir(ws) / "server.json").exists()  # a later stop can still find it
     # once it answers with the proof, it stops
-    monkeypatch.setattr(service, "ident", lambda port, c: {"pid": 4242, "mac": service.mac(rec["nonce"], c)})
+    monkeypatch.setattr(service, "ident", lambda port, c, wait=2: {"pid": 4242, "mac": service.mac(rec["nonce"], c)})
     assert service.stop(ws) == "stopped" and kills == [(4242, 15)]
 
 
@@ -529,7 +599,7 @@ def test_orch_3703_a_wrong_answer_still_drops_the_record(ws, kills, monkeypatch)
     monkeypatch.setattr(service, "alive", lambda pid: True)
     monkeypatch.setattr(service.runfiles, "command", lambda pid: "ignored")
     monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
-    monkeypatch.setattr(service, "ident", lambda port, c: {"pid": 4242, "mac": "0" * 64})
+    monkeypatch.setattr(service, "ident", lambda port, c, wait=2: {"pid": 4242, "mac": "0" * 64})
     assert service.running(ws) is None
     assert not (service._dir(ws) / "server.json").exists()
 

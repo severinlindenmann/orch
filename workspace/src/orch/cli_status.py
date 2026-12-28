@@ -113,11 +113,12 @@ def _service_line(r: dict, w: int = 12, here: bool = False) -> str:
     return f"  {r['addon']:<{w}}" + (url + how if url else f"running (pid {pid})" if pid else "running")
 
 
-def _failed_start_words(names: list[str]) -> str:
-    """The add-ons `orch start` could not start, and what to do other than starting again (ORCH-5109)."""
+def _failed_start_words(names: list[str], why: str) -> str:
+    """The add-ons `orch start` could not start, the first one's own reason (ORCH-6486: an update's log keeps only
+    this line), and what to do other than starting again (ORCH-5109)."""
     off = " or ".join(f"orch addon remove {n}" for n in names)
     return (
-        f"{', '.join(names)} did not start: report it with "
+        f"{', '.join(names)} did not start: {why.rstrip('.')}. Report it with "
         f'orch report problem "{names[0]} does not start", or turn it off here with {off}'
     )
 
@@ -248,6 +249,7 @@ def _services_cmd(args, root: Path) -> None:
         rows = services.start(root, only={one}) if one else services.start(root)
         _warn_rows(rows)
         bad = [r["addon"] for r in rows if r.get("error")]
+        why = next((r["error"] for r in rows if r.get("error")), "")
         launch = _launch_urls(root, rows) if args.print_launch_url else []
         if args.json:
             data = {"workspace": str(root.resolve()), "addons": rows}
@@ -256,7 +258,7 @@ def _services_cmd(args, root: Path) -> None:
             if args.print_launch_url:
                 data["launch"] = [{"addon": a, "url": u} for a, u in launch]
             if bad:
-                data["error"] = _failed_start_words(bad)
+                data["error"] = _failed_start_words(bad, why)
             print(json.dumps(data, indent=2))
         elif not rows:
             # #6608: in a moved folder every add-on is off; say that and the way out
@@ -282,10 +284,10 @@ def _services_cmd(args, root: Path) -> None:
             # a person opens the page: the launch token (URL fragment) lets it start a proof session (H1)
             pagelaunch.open_browser(pagelaunch.launch_url(root, row.get("addon"), url))
         if bad and args.json:  # its one JSON document is printed already, with the error in it
-            print(f"Refused: {_failed_start_words(bad)}", file=sys.stderr)
+            print(f"Refused: {_failed_start_words(bad, why)}", file=sys.stderr)
             args._exit = 2
         elif bad:
-            raise Refused(_failed_start_words(bad))
+            raise Refused(_failed_start_words(bad, why))
     elif args.cmd == "status":
         ws = services.status()
         if (root / ".orch").is_dir():  # this workspace: one row per background add-on, stopped ones too

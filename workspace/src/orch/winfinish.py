@@ -297,9 +297,9 @@ def result(text):
         page_end["bad"] = now_step["n"]  # the step the updating page marks as failed
 
 
-def orch(verb, *args, cwd=None):
+def orch(verb, *args, cwd=None, timeout=120):
     r = subprocess.run([job["py"], "-I", "-P", "-m", "orch", verb, *args], cwd=cwd, capture_output=True,
-                       text=True, encoding="utf-8", errors="replace", timeout=120, creationflags=NO_WINDOW)
+                       text=True, encoding="utf-8", errors="replace", timeout=timeout, creationflags=NO_WINDOW)
     return r
 
 
@@ -321,7 +321,7 @@ def start_services():
     stop_page()
     for ws in stopped:
         try:
-            r = orch("start", "--no-open", cwd=ws)
+            r = orch("start", "--no-open", cwd=ws, timeout=300)  # an add-on alone may take 120 s
             say("started the services in " + ws + " again" if r.returncode == 0
                 else "could not start the services in " + ws + ": " + (r.stderr or r.stdout).strip()[-300:])
         except Exception as e:
