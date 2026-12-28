@@ -64,7 +64,7 @@ TOP_KEYS = frozenset(
     "before_start_required before_answer ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch "
     "home_card ticket_panel commands outside_workspace rule_area starts_waiting reads_record "
-    "read_commands watch manager_task replaces mcp_server".split()
+    "read_commands watch manager_task replaces mcp_server offer".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -1927,8 +1927,16 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
             raise _bad("[merge_queue] needs read and add command arguments")
     _check_setup(m)
     _check_mcp_server(m)
-    _check_run_card(m)
+    from orch import runcard  # [[run_card]] is checked beside what runs it
+
+    if bad := runcard.manifest_problem(m, _text_ok):
+        raise _bad(bad)
     _check_chat_notes(m)
+    if "offer" in m:  # ORCH-6421: what it can do for a new ticket
+        from orch import offers
+
+        if bad := offers.problem(m["offer"]):
+            raise _bad(bad)
     rc = m.get("read_commands")
     if rc is not None and not (
         isinstance(rc, list)
@@ -3000,52 +3008,6 @@ def _check_setup_check(m: dict) -> None:
     m["setup_check"] = rows
 
 
-RUN_CARD_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30}")
-RUN_CARD_SLOT = re.compile(
-    r"\{([a-z][a-z0-9_]{0,15})(?::([A-Za-z0-9][A-Za-z0-9_.-]{0,31}(?:\|[A-Za-z0-9][A-Za-z0-9_.-]{0,31}){0,11}))?\}"
-)
-
-
-def _check_run_card(m: dict) -> None:
-    """[[run_card]] of a manifest: the exact `orch <name> ...` commands a run card may run for the person
-    (runcard.py). `args` words are literal or a slot: {name} (one value) or {name:a|b} (one of these);
-    `changes` (the add-on's words, may name a slot) and optional `undo` (words after orch <name>)."""
-    rc = m.get("run_card", [])
-    if not isinstance(rc, list) or len(rc) > 8:
-        raise _bad("run_card has at most 8 entries")
-    bad = "a [[run_card]] entry needs args (the command after orch <name>), changes and optionally undo"
-    for row in rc:
-        if not isinstance(row, dict) or set(row) - {"args", "changes", "undo"}:
-            raise _bad(bad)
-        args, undo = row.get("args"), row.get("undo", [])
-        if (
-            not isinstance(args, list)
-            or not 1 <= len(args) <= 8
-            or not isinstance(undo, list)
-            or len(undo) > 8
-        ):
-            raise _bad(bad)
-        slots = set()
-        for a in args:
-            if not isinstance(a, str):
-                raise _bad(bad)
-            if (s := RUN_CARD_SLOT.fullmatch(a)) and s.group(1) not in slots:
-                slots.add(s.group(1))
-            elif not RUN_CARD_WORD.fullmatch(a):
-                raise _bad(bad)
-        for a in undo:
-            if not isinstance(a, str) or not (
-                RUN_CARD_WORD.fullmatch(a) or ((s := RUN_CARD_SLOT.fullmatch(a)) and s.group(1) in slots
-                                               and not s.group(2))
-            ):  # fmt: skip
-                raise _bad("a [[run_card]] undo uses plain words and the slots its args name")
-        if not _text_ok(row.get("changes"), 120) or any(
-            n not in slots for n in re.findall(r"\{([^}]*)\}", row["changes"])
-        ):
-            raise _bad("a [[run_card]] changes is one plain sentence that names only its own slots")
-    m["run_card"] = rc
-
-
 # The Chat's own note kinds (orch.session_steps); an add-on's chat_notes never take one of them.
 CORE_NOTE_KINDS = frozenset("refused handover ticket review push sent secret".split())
 NOTE_KIND_RE = re.compile(r"[a-z][a-z-]{1,23}")
@@ -3344,6 +3306,11 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     m = discover().get(name)
     if m is None:
         raise Refused(f"The {name} add-on is turned on here but is not installed. Run: orch addon add {name}")
+    if m.get("offer"):  # ORCH-6421: what waits for the person's yes on a new ticket
+        from orch import choices, tickets
+
+        asking = os.environ.get("ORCH_TICKET") if os.environ.get("ORCH_RUN") else None
+        choices.hold(root, name, lines, tickets.current_actor(), asking)
     env = _child_env(root, name)
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
     cmd = command(m, *argv)

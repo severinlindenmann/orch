@@ -3432,6 +3432,7 @@ function detail(t) {
     t = ticketLastWhole.get(t.id);
   } else if (!t.slim && !snapshot) ticketLastWhole.set(t.id, t);
   ticketLookups.delete(t.id);
+  if (typeof setupShown === 'function' && setupShown(t)) return setupPage(t);  // ORCH-6421: just made, orch sets it up
   if (typeof pinnedOpened === 'function' && t.pinned === true) setTimeout(() => pinnedOpened(t), 0);  // ORCH-6227: looked at now
   const openQuestions = questions(t), selected = ticketSelectedTab(t);
   const run = state.runs?.[t.id], sessions = array(t.sessions);
@@ -3482,6 +3483,7 @@ function detail(t) {
     typeof browsePeekHost === 'function' ? browsePeekHost(t.id, 'ticket') : null,
     typeof screenHost === 'function' ? screenHost(t.id) : null,  // the workspace's one browser, watch or control (ORCH-4536)
     ticketProgressBeside(t, review || planQ ? null : overviewTasksLine(t)),
+    typeof ticketChosen === 'function' ? ticketChosen(t) : null,  // ORCH-6421
     planQ ? null : ticketParts(t, children),
     addonRows(t), typeof ticketAddonPanels === 'function' ? ticketAddonPanels(t) : null, ticketLinks(t),
     // O-07 improved: the Overview ends with the last three and "Open the conversation"

@@ -205,6 +205,21 @@
       "description": "The command after `orch <name>` that orch runs once the add-on is turned on and after every update (a download it needs). A failure never fails the add or the update.",
       "items": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30})$" }
     },
+    "offer": {
+      "type": "array", "maxItems": 6,
+      "description": "What the add-on can do for a new ticket (ORCH-6421, addon-manifest.md Offers for a new ticket). Data only; offered only while the add-on is on.",
+      "items": { "type": "object", "required": ["id", "name", "say", "when", "examples", "tell"], "additionalProperties": false, "dependentRequired": { "holds": ["yes"] }, "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[^<>]*$" },
+        "say": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^<>]*$" },
+        "when": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^<>]*$" },
+        "not_when": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^<>]*$" },
+        "examples": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
+        "words": { "type": "array", "maxItems": 24, "items": { "type": "string", "minLength": 1, "maxLength": 40 } },
+        "tell": { "type": "string", "minLength": 1, "maxLength": 300, "pattern": "^[^<>]*$" },
+        "yes": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^<>]*$" },
+        "holds": { "type": "array", "maxItems": 12, "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,30}( [a-z][a-z0-9-]{0,30}){0,2}$" } } } }
+    },
     "run_card": {
       "type": "array",
       "maxItems": 8,

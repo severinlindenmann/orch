@@ -185,8 +185,8 @@
     },
     {
      "who": "orch",
-     "text": "orch saves it in Backlog",
-     "detail": "Long text gets the first words as a stand-in title."
+     "text": "orch writes the tasks and chooses what fits",
+     "detail": "You take out or add. What goes to other people waits for your yes."
     },
     {
      "who": "you",
@@ -194,13 +194,13 @@
      "decision": true,
      "branch": [
       {
-       "if": "Save ticket",
-       "then": "It stays in Backlog; a helper may prepare it, but no work starts",
+       "if": "You press Wait",
+       "then": "It stays in Backlog until you press Start now",
        "stop": true
       },
       {
-       "if": "Start (a text from the phone starts by itself with Automation on)",
-       "then": "Go on"
+       "if": "You do nothing",
+       "then": "It starts after 10 seconds (a text from the phone: with Automation on)"
       }
      ]
     },
