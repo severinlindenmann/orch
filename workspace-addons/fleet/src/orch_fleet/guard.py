@@ -68,7 +68,12 @@ ADMIN = (8412, 8411, 8410)
 SERVICES = ("orch-relay", "orch-publish")
 APP_NET = "10.213.0.0/16"
 APP_PORTS = "9100-9199"  # publish/src/config.rs: an app's port on 127.0.0.1
-METADATA = {"ip": "169.254.169.254", "ip6": "fd00:ec2::254"}
+# where cloud providers answer with a server's own data, first the common address, then the others (#5887)
+METADATA = {
+    "ip": ("169.254.169.254", "100.100.100.200", "169.254.42.42"),  # most; Alibaba; Scaleway
+    # Amazon; Google; Oracle; Scaleway; OpenStack
+    "ip6": ("fd00:ec2::254", "fd20:ce::254", "fd00:c1::a9fe:a9fe", "fd00:42::42", "fe80::a9fe:a9fe"),
+}
 PRIVATE = "10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16"
 MARK = "0x0f1ee7"  # on root's and publish's own connections to app ports
 
@@ -103,8 +108,8 @@ table inet {TABLE} {{
   chain output {{
     type filter hook output priority -10; policy accept;
     tcp flags & syn == syn jump listen
-    ip daddr {METADATA["ip"]} jump metadata
-    ip6 daddr {METADATA["ip6"]} jump metadata
+    ip daddr {{ {", ".join(METADATA["ip"])} }} jump metadata
+    ip6 daddr {{ {", ".join(METADATA["ip6"])} }} jump metadata
     tcp dport {{ {", ".join(map(str, sorted(ADMIN)))} }} meta skuid != {services} reject with tcp reset
     oifname "lo" tcp dport {CADDY_ADMIN} meta skuid != {caddy} reject with tcp reset
     oifname "lo" tcp dport {{ {", ".join(map(str, KIRI_ROUTER_PORTS))} }} meta skuid != 0 reject with tcp reset
