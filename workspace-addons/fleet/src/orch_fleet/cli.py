@@ -8,6 +8,7 @@ dashboards come with part 2.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import shlex
 import sys
@@ -282,8 +283,17 @@ def _server(args) -> int:
     return 0
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    ap = _parser()
+    args = ap.parse_args(argv)
     try:
         if args.cmd == "apply":
             return _apply(args)
@@ -292,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "check":
             return _check(args)
     except (Refused, store.StoreError) as e:
+        _hand(e, ap, argv)
         if getattr(args, "json", False):
             print(json.dumps({"ok": False, "refused": str(e)}))
         else:

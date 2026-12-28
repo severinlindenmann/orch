@@ -566,6 +566,18 @@ def test_week_strip_comes_first_and_only_with_two_schedules(ws, monkeypatch):
     assert len(blocks(v, "table")[0]["rows"]) == 2
 
 
+def test_no_week_strip_while_automation_is_stopped(ws, monkeypatch):
+    """#6600: every Next time said Paused, and Coming up still listed the times of the whole week."""
+    from orch_automation import service
+
+    _two(ws, monkeypatch)
+    monkeypatch.setattr(service, "running_pid", lambda root, clean=False: None)
+    v = build(ws, T(7))
+    check(v)
+    assert "stopped" in v["notice"] and not blocks(v, "calendar")
+    assert [r["cells"]["next"] for r in blocks(v, "table")[0]["rows"]] == ["Paused", "Paused"]
+
+
 def test_one_schedule_has_no_week_strip(ws, monkeypatch):
     from orch_automation import service
 

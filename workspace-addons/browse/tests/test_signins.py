@@ -73,7 +73,9 @@ def test_a_helper_lists_signins_but_never_forgets_one(ws, capsys, monkeypatch):
 # ------------------------------------------------------------------ the idle close
 
 
-def test_the_browser_stays_open_while_a_person_controls_also_with_their_page_away(ws, folder):  # noqa: F811
+def test_the_browser_stays_open_while_a_person_controls_also_with_their_page_away(ws, folder, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(realbrowser, "mac", lambda: False)  # a Mac's window never closes for being idle
+
     async def go():
         server = shared.Server(ws, folder, service=True)
         closed = []
@@ -98,6 +100,53 @@ def test_the_browser_stays_open_while_a_person_controls_also_with_their_page_awa
         server.used_at = time.monotonic() - 100
         await server.tick(1)
         assert closed == ["nobody used it for a while"]
+
+    asyncio.run(go())
+
+
+# ------------------------------------------------------------------ the network's own IPv6 prefix (#6116)
+
+
+def test_the_networks_prefix_is_read_again_for_a_start_and_while_it_runs(ws, folder, monkeypatch):  # noqa: F811
+    first, second = (shared.netcheck.ipaddress.ip_network(f"2001:db8:{n}::/96") for n in (1, 2))
+    answers = [[first], None, [second], []]
+    monkeypatch.setattr(shared.netcheck, "read_nat64", lambda: answers.pop(0))
+
+    async def go():
+        server = shared.Server(ws, folder, service=True)
+        seen = []
+
+        class Browser:
+            proc, ws_url = None, "ws://x"
+
+            def running(self):
+                return self.proc is not None
+
+            def start(self, *_a):
+                seen.append(list(server.filter.nat64))
+                raise realbrowser.NoBrowser("none here")
+
+            def stop(self):
+                pass
+
+        async def nothing(*_a):
+            pass
+
+        server.browser, server._after_end, server.state = Browser(), nothing, lambda **_k: None
+        try:
+            for _ in range(3):  # the first network, a failed lookup, another network
+                with pytest.raises(realbrowser.NoBrowser):
+                    await server.ensure_browser()
+            assert seen == [[first], [first], [second]]
+            server.browser.proc, server.close_browser = object(), nothing
+            await server.tick(1)
+            assert len(answers) == 1, "read a moment ago"
+            server.nat64_at -= shared.NAT64_SECONDS + 1
+            await server.tick(1)
+            await server.nat64_read
+            assert server.filter.nat64 == [], "this network has none"
+        finally:
+            server.filter.stop()
 
     asyncio.run(go())
 
@@ -137,7 +186,6 @@ def test_no_helper_reaches_the_browser_while_a_site_is_forgotten(ws, folder, con
 
 @real
 def test_forget_takes_one_sites_sign_in_then_all(ws, up, site, monkeypatch):  # noqa: F811
-    monkeypatch.delenv("ORCH_BROWSE_WALLED")
     handler = _Site.do_GET
 
     def signs_in(self):

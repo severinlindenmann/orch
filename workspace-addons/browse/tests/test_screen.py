@@ -180,6 +180,30 @@ def test_a_view_that_ends_never_takes_the_next_caller_with_it(views):
 
 
 @linux
+def test_a_view_cancelled_while_its_program_ends_still_collects_it(views, monkeypatch):
+    """The viewer left and the browser stops at the same moment: the wait was dropped, and the ended program stayed."""
+    started, start = [], asyncio.create_subprocess_exec
+
+    async def noted(*argv, **more):
+        started.append(await start(*argv, **more))
+        return started[-1]
+
+    monkeypatch.setattr(screen.asyncio, "create_subprocess_exec", noted)
+    got, s = ask(views.address, b'{"mode": "watch"}\n')
+    assert got["ok"] is True and s.recv(5) == b"hello"
+
+    async def cancel_again_and_again():
+        (task,) = views.tasks
+        while not task.done():
+            task.cancel()
+            await asyncio.sleep(0)
+        return started[0].returncode
+
+    assert views.call(cancel_again_and_again()) is not None
+    s.close()
+
+
+@linux
 def test_a_fifth_viewer_waits_and_a_place_comes_free(views):
     held = [ask(views.address, b'{"mode": "watch"}\n')[1] for _ in range(screen.MAX_VIEWS)]
     got, _s = ask(views.address, b'{"mode": "watch"}\n')

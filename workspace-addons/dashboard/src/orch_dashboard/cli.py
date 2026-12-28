@@ -88,6 +88,24 @@ def _setup_row(root: Path) -> dict:
     }
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
+def _hand_words(hand, text: str) -> None:
+    """A refusal that is only words: raised and caught, so the count can tell which are orch's own (#6821)."""
+    if hand is None:
+        return
+    try:
+        raise ValueError(text)
+    except ValueError as e:
+        hand(e)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="orch dashboard", description="The dashboard of this workspace: tickets, questions and answers."
@@ -137,13 +155,16 @@ def main(argv: list[str] | None = None) -> int:
         "--with-addons", action="store_true", help="include add-on tabs and ticket rows (left out by default)"
     )
     sn.add_argument("--publish", action="store_true", help="publish it as a private publish app")
-    retired = _retired(sys.argv[1:] if argv is None else argv)
+    retired = _retired(sys.argv[1:] if argv is None else argv, lambda e: _hand(e, ap, argv))
     if retired:
         return retired
     args = ap.parse_args(argv)
+    args.hand = lambda e: _hand(e, ap, argv)
     root = find_workspace(Path(args.dir))
     if root is None:
-        print("No orch workspace here (no .orch/ folder). Run `orch init` first.", file=sys.stderr)
+        text = "No orch workspace here (no .orch/ folder). Run `orch init` first."
+        _hand_words(args.hand, text)
+        print(text, file=sys.stderr)
         return 2
     if args.cmd in ("start", "stop", "restart", "status"):
         return _service(args, root)
@@ -292,6 +313,8 @@ def _remote(args, root: Path) -> int:
         else:
             s = remote.settings(root)
     except remote.Invalid as e:
+        if hand := getattr(args, "hand", None):
+            hand(e)
         print(
             json.dumps({"error": str(e)}) if args.json else f"Refused: {e}",
             file=None if args.json else sys.stderr,
@@ -329,7 +352,7 @@ def _remote(args, root: Path) -> int:
 RETIRED_TEXT = "{} was retired. Sign in with orch login; for another device see orch login --status."
 
 
-def _retired(argv: list[str]) -> int:
+def _retired(argv: list[str], hand=None) -> int:
     """The commands Login 4 retired (ORCH-3034): `orch dashboard token …`, `orch dashboard remote link`,
     `orch dashboard open --print`. They say how to sign in now instead of an unknown-command error. 0: not one of
     them."""
@@ -351,6 +374,7 @@ def _retired(argv: list[str]) -> int:
     else:
         return 0
     text = RETIRED_TEXT.format(cmd)
+    _hand_words(hand, text)
     if "--json" in rest:
         print(json.dumps({"error": "retired", "text": text}))
     else:
@@ -367,6 +391,7 @@ def _open(args, root: Path) -> int:
     from orch import pagelaunch, tickets
 
     def fail(text: str, code: str) -> int:
+        _hand_words(getattr(args, "hand", None), text)
         print(
             json.dumps({"error": code}) if args.json else f"Refused: {text}",
             file=None if args.json else sys.stderr,
@@ -405,6 +430,8 @@ def _service(args, root: Path) -> int:
         try:
             service_guard.require_change(root)
         except Refused as e:
+            if hand := getattr(args, "hand", None):
+                hand(e)
             print(f"Refused: {e}", file=sys.stderr)
             if args.json:
                 print(json.dumps({"error": str(e)}))
@@ -425,6 +452,8 @@ def _service(args, root: Path) -> int:
             service.stop(root)
             cur = service.start(root)
         except (RuntimeError, remote.Invalid) as e:
+            if hand := getattr(args, "hand", None):
+                hand(e)
             print(
                 json.dumps({"error": str(e)}) if args.json else f"Refused: {e}",
                 file=None if args.json else sys.stderr,
@@ -449,6 +478,8 @@ def _service(args, root: Path) -> int:
                 service.keep_port(root, args.port)
             cur = service.start(root)
         except (RuntimeError, remote.Invalid) as e:
+            if hand := getattr(args, "hand", None):
+                hand(e)
             print(
                 json.dumps({"error": str(e)}) if args.json else f"Refused: {e}",
                 file=None if args.json else sys.stderr,

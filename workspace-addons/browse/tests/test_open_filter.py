@@ -39,6 +39,22 @@ def test_metadata_inside_the_networks_own_nat64_prefix(monkeypatch):
     assert f.decide("x.test", 80)[0] is None
 
 
+def _fails(errno):
+    def look(*_a, **_k):
+        raise socket.gaierror(errno, "x")
+
+    return look
+
+
+def test_a_failed_lookup_is_not_the_same_as_no_prefix():
+    assert netcheck.read_nat64(_dns("2001:db8:64::c000:aa")) == [
+        netcheck.ipaddress.ip_network("2001:db8:64::/96")
+    ]
+    assert netcheck.read_nat64(_fails(socket.EAI_NONAME)) == []
+    assert netcheck.read_nat64(_fails(socket.EAI_AGAIN)) is None
+    assert netcheck.nat64_prefixes(_fails(socket.EAI_AGAIN)) == []
+
+
 @pytest.mark.parametrize("host", ["169.254.169.254", "2852039166", "0xa9fea9fe", "0251.0376.0251.0376"])
 def test_metadata_by_address_in_any_spelling(host):
     assert netcheck.resolve_open(host, 80, False)[0] == []

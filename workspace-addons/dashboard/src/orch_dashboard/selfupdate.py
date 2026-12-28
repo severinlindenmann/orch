@@ -24,6 +24,7 @@ _run = subprocess.run  # tests patch this name, never the global subprocess.run 
 PKG = "orch_" + Path(__file__).resolve().parent.name.removeprefix("orch_")
 _HERE = Path(__file__).resolve().parent
 _TTL = 2.0
+_SETTLE, _SETTLE_MOST = 0.25, 3.0  # seconds between two looks that must agree, and the longest wait for that
 _lock = threading.Lock()
 _cache: dict = {"at": -1e9, "stamp": None}
 _state: dict = {"restarting": False, "failed": None, "thread": None}
@@ -51,28 +52,48 @@ def _version() -> str | None:
         return None
 
 
-_code: dict = {"id": None}
-
-
 def _code_id() -> str | None:
-    """The installed code of orch and this add-on. While an install is being written its file list is missing for
-    a moment: then the last answer still counts, so a half-written install never starts a restart."""
+    """The installed code of orch and this add-on."""
     try:
         from orch import addons
 
-        got = addons.code_id(("orch-workspace", PKG.replace("_", "-")))
-    except Exception:  # noqa: BLE001 - no orch to ask (or an older one): the files below still tell
-        got = None
-    if got:
-        _code["id"] = got
-    return _code["id"]
+        return addons.code_id(("orch-workspace", PKG.replace("_", "-")))
+    except Exception:  # noqa: BLE001 - no orch to ask (or an older one): the other parts still tell
+        return None
+
+
+_code: dict = {}  # the last known answer of each part of the stamp
 
 
 def stamp() -> tuple:
-    return (_version(), _sig(_HERE / "server.py"), _sig(_HERE / "web" / "index.html"), _code_id())
+    """What is installed now. While an install is being written (`orch addon add` writes the same files again) each
+    part is missing for a moment: then its last answer still counts, so a half-written install is no update. It was
+    one, and the open page reloaded in the middle of the add: its window with the steps was gone (ORCH-6457)."""
+    now = {
+        "version": _version(),
+        "server": _sig(_HERE / "server.py"),
+        "page": _sig(_HERE / "web" / "index.html"),
+        "id": _code_id(),
+    }
+    _code.update({k: v for k, v in now.items() if v is not None})
+    return tuple(_code.get(k) for k in now)
 
 
 _START = stamp()
+
+
+def _settled() -> tuple:
+    """The stamp once two looks agree. A file list that is just being written reads as another install for some
+    milliseconds (ORCH-6457). Nothing to wait for while the stamp is the one this process started with."""
+    got = stamp()
+    for _ in range(int(_SETTLE_MOST / _SETTLE)):
+        if got == _START:
+            break
+        time.sleep(_SETTLE)
+        was, got = got, stamp()
+        if got == was:
+            break
+    return got
 
 
 def changed(now: float | None = None) -> bool:
@@ -80,7 +101,7 @@ def changed(now: float | None = None) -> bool:
     t = time.monotonic() if now is None else now
     with _lock:
         if t - _cache["at"] >= _TTL:
-            _cache.update(at=t, stamp=stamp())
+            _cache.update(at=t, stamp=_settled())
         return _cache["stamp"] != _START
 
 

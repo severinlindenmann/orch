@@ -151,6 +151,22 @@ def test_before_merge_is_asked_right_before_the_merge_and_can_stop_it(monkeypatc
     assert o.ok and o.status == "merged" and len(merges) == 1
 
 
+def test_one_missed_answer_about_the_changes_does_not_drop_a_green_run(monkeypatch):
+    merges = []
+    monkeypatch.setattr(_Green, "take", lambda self, kind, what: True)
+    monkeypatch.setattr(prwait.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        prwait, "_run", lambda argv, t=30: merges.append(argv) or subprocess.CompletedProcess(argv, 0)
+    )
+    answers = [None, []]
+    monkeypatch.setattr(_Green, "landed", lambda self, head, base: answers.pop(0))
+    src = _Green()
+    assert prwait.run_one(src.url, True, src=src).status == "merged" and len(merges) == 1
+    answers = [None] * prwait.READ_TRIES  # GitHub never says: not merged
+    o = prwait.run_one(src.url, True, src=src)
+    assert o.status == "checks passed" and "did not say" in o.line and len(merges) == 1 and not answers
+
+
 def test_a_dropped_connection_is_retried_and_other_errors_are_not(monkeypatch):
     calls = []
 

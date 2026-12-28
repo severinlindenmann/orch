@@ -77,6 +77,10 @@ test('Home: a question is not cut after "e.g." or "i.e."', () => {
   const q = 'Which file type, e.g. PDF or Word, should the report use?';
   assert.equal(c.shortQuestion(q), q);
   assert.equal(c.shortQuestion('Send it weekly (i.e. on Mondays)? I can also send it daily.'), 'Send it weekly (i.e. on Mondays)?');
+  // ORCH-6418: never the middle of a quote ("Studio and your helper answered ...: "Which colour comes next?")
+  assert.equal(c.shortQuestion('Studio and your helper answered each other without you: "Which colour comes next? (Studio 3)" Go on: a helper reads it.'), 'Studio and your helper answered each other without you');
+  assert.equal(c.shortQuestion('"Blue? Or red?" is what they ask. Which one?'), '"Blue? Or red?"');
+  assert.equal(c.shortQuestion('Use "Blue" for the title? It is shorter.'), 'Use "Blue" for the title?');
   assert.equal(c.shortQuestion('Use the big one. Or the small one?'), 'Use the big one.');  // a real sentence end still cuts
 });
 

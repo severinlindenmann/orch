@@ -136,6 +136,9 @@ In more words:
   your workspace something and has no answer yet, the next line you type is its answer: it lands on that ticket
   and its helper goes on. The conversation says "Added to <ticket>" under the line, with Move to undo it. Two
   waiting tickets are a guess, so the line stays a chat line.
+- **A pure hello stays in Chat** (ORCH-6430). A line that only greets ("Hello", "Guten Morgen") answers nothing,
+  so it never lands on a ticket just because that ticket waits. Any other line goes as above; a hello with a
+  reply link still lands where the question came from.
 - **An answer comes back to where it was asked.** You ask from a ticket: the answer lands on the ticket. You ask
   from Chat, or with `orch relay send --no-ticket`: the answer lands in Chat, under your question ("Answers your
   message"). When a person asked, they read it there; when a helper asked, the Chat helper gets it. It never
@@ -226,7 +229,7 @@ Commands of the host (the ticket's workspace):
 | `orch relay group say <id> "<text>"` | Writes into the group | you or a helper |
 | `orch relay group ask <id> <workspace> <question id>` | Sends a question of the ticket to a member (never a question that asks for a permission) | you or a helper; only you can bring in a new workspace this way |
 | `orch relay group share <id> <file>` | Shares a file with the group | you or a helper; pictures only you |
-| `orch relay group remove <id> <workspace>` | Removes a member | you (helpers are told never to; orch does not block it) |
+| `orch relay group remove <id> <workspace>` | Removes a member | only you |
 
 Commands of a member (you were added). `<host>` is the workspace that owns the ticket:
 
@@ -295,6 +298,8 @@ to Chat.
 A task another workspace hands over (`delegate`, `start`) asks the same way (ORCH-6254): "<workspace> asks this
 workspace to do something", with **Do it** and **Decline**. "Always" is not on it: that is the rule in Settings
 below. A group's task and a phone command keep their own card.
+What they write on that ticket before Do it stands on the same waiting task (ORCH-6417): no second card, no second
+ticket, and it starts nothing. After Do it the helper gets the task and the lines; after Decline they read Declined.
 
 
 Three choices, each a tile that says what happens, nothing preselected. Only a person's answer counts.
@@ -500,6 +505,8 @@ ticket. At most 500 texts a day are taken per link. A workspace that got a new k
 
 The same on the server: `orch-relay admin partners list|invite|accept|confirm|pause|resume|remove|block|log`, and for
 links `partners links <id>`, `partners link <id> <workspace id> both|send|receive`, `partners unlink <id> <link id>`.
+The name partners see for your relay is its address until you set one: `orch-relay admin name set <name>` (`name clear`
+puts the address back). Partners you are connected with see a new name within a day.
 The partner log (who did what, never content) is on the partner's panel and as CSV. Contract:
 `contracts/relay-partners.md`.
 

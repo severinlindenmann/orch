@@ -6,15 +6,18 @@ What it takes, and only that:
   its claim, and never one written to in the last hour.
 - temp files of the ticket index that a killed process left (the writer removes its own otherwise).
 - the details of the activity record, by the record's own settings (insights.keep_days, insights.max_mb).
-  The run files stay: the usage counts are built from them, and folding them into daily counts
-  (contracts/activity.md, Retention) is not built.
+  Never those of a run that still has its claim, nor of the newest run of a ticket that is Working or Waiting.
+- the run files of the record that are as old and that nothing reads any more (contracts/activity.md,
+  Retention): each is folded into the daily counts first, so the usage counts stay the same (#6658).
 
 Tickets and their files are the person's: never touched. `show` only lists big files on tickets closed long
 ago.
 The debug log limits itself (diag.prune). An add-on limits its own data itself.
 
 `soon` starts the pass in the background when the last one is a day old; `orch doctor data` shows,
-`orch doctor data --clean` runs it now. Every part is on its own: one that fails never stops the others.
+`orch doctor data --clean` runs it now, `--clean --dry-run` only says what would go. The background pass
+rests as long as it works. One that is stopped halfway goes on at the next start. Every part is on its own:
+one that fails never stops the others.
 """
 
 from __future__ import annotations
@@ -166,21 +169,57 @@ def _clean_leftovers(root: Path, now: float) -> dict:
     return {"count": n, "freed": freed}
 
 
-def _live(root: Path) -> frozenset[str]:
-    """The runs tickets claim now. A claim that cannot be read raises: then no detail goes in this pass."""
+def _live(root: Path) -> dict[str, str]:
+    """The runs tickets claim now, by ticket. A claim that cannot be read raises: then no detail goes in this
+    pass."""
     folder = runs.run_dir(root) / "tickets"
-    claims = [json.loads(p.read_text(encoding="utf-8")) for p in folder.glob("t_*.json")]
-    return frozenset(str(c["run"]) for c in claims if c.get("run"))
+    claims = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in folder.glob("t_*.json")}
+    return {tid: str(c["run"]) for tid, c in claims.items() if c.get("run")}
 
 
-def _clean_record(root: Path, now: float) -> dict:
+def _held(root: Path, live: dict[str, str]) -> frozenset[str]:
+    """The tickets that are worked on or wait and have no claimed run (that one is their newest, and stays
+    already): the details of their newest run stay."""
+    from orch import tickets
+
+    open_ = (t["id"] for t in tickets.list_all(root) if t.get("status") in ("active", "waiting"))
+    return frozenset(open_) - live.keys()
+
+
+def _rester():
+    """Called between small steps: after 0.2 s of work it rests as long as it worked."""
+    since = time.monotonic()
+
+    def rest():
+        nonlocal since
+        worked = time.monotonic() - since
+        if worked >= 0.2:
+            time.sleep(min(worked, 2.0))
+            since = time.monotonic()
+
+    return rest
+
+
+def _clean_record(root: Path, now: float, **how) -> dict:
     from orch import cli_record
 
-    if not (root / ".orch" / "record" / "detail").is_dir():
+    if not any((root / ".orch" / "record" / part).is_dir() for part in ("detail", "runs")):
         return {"count": 0, "freed": 0}
     when = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    res = cli_record.prune_details(root, when, _live(root))
-    return {"count": len(res["delete_detail"]), "freed": int(res["freed_mb"] * MB)}
+    live = _live(root)
+    res = cli_record.prune_details(root, when, frozenset(live.values()), held=_held(root, live), **how)
+    gone = {*res["delete_detail"], *res["delete_run"]}
+    return {
+        "count": len(gone),
+        "freed": int((res["freed_mb"] + res["runs_mb"]) * MB),
+        "files": res["files"],
+        "details": {
+            "runs": len(res["delete_detail"]),
+            "files": res["files"],
+            "mb": round(res["freed_mb"], 1),
+        },
+        "folded": {"runs": len(res["delete_run"]), "mb": round(res["runs_mb"], 1)},
+    }
 
 
 PARTS = {  # name -> (words, clean)
@@ -339,7 +378,8 @@ def clean(root: Path, now: float | None = None, only_due: bool = False) -> dict 
         parts, failed = {}, []
         for name, (_words, act) in PARTS.items():
             try:
-                r = act(root, now)
+                gentle = {"rest": _rester()} if only_due and name == "record" else {}
+                r = act(root, now, **gentle)
                 parts[name] = {"count": r["count"], "freed_mb": round(r["freed"] / MB, 1)}
             except Exception as e:  # noqa: BLE001 - never stops the other parts
                 failed.append({"part": name, "why": type(e).__name__})
@@ -359,6 +399,37 @@ def clean(root: Path, now: float | None = None, only_due: bool = False) -> dict 
         "data.cleaned", "info", root=root, count=doc["count"], freed_mb=doc["freed_mb"], failed=len(failed)
     )
     return doc
+
+
+def dry_run(root: Path, now: float | None = None) -> dict:
+    """What `clean` would take now, part by part. Removes nothing."""
+    now = time.time() if now is None else now
+    logs = can_go(root, now)
+    out = {"dry_run": True, "logs": {"count": logs["count"], "mb": round(logs["bytes"] / MB, 1)}}
+    try:
+        r = _clean_record(root, now, dry_run=True)
+        nothing = {"runs": 0, "files": 0, "mb": 0.0}
+        out["record"] = r.get("details", nothing) | {"folded": r.get("folded", {"runs": 0, "mb": 0.0})}
+    except Exception as e:  # noqa: BLE001 - as in `clean`: a part that cannot be told never hides the other
+        out["record"] = {"failed": type(e).__name__}
+    return out
+
+
+def dry_run_text(res: dict) -> str:
+    logs, rec = res["logs"], res["record"]
+    out = [
+        "Nothing was removed. The next clean-up would take:",
+        f"  old or too big logs and temp files: {logs['count']} ({logs['mb']} MB)",
+    ]
+    if "failed" in rec:
+        return "\n".join([*out, "  details of old runs: could not be read. Try again later."])
+    out.append(f"  details of old runs: {rec['runs']} runs, {rec['files']} files ({rec['mb']} MB)")
+    if rec["folded"]["runs"]:
+        out.append(
+            f"  activity of old runs on closed tickets: {rec['folded']['runs']} runs "
+            f"({rec['folded']['mb']} MB); the usage counts keep them"
+        )
+    return "\n".join(out)
 
 
 def clean_text(doc: dict | None) -> str:

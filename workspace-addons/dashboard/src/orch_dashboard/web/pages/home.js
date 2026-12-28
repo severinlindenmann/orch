@@ -219,7 +219,13 @@ function listRow(key, title, meta, action, attrs = {}) {
 // A long add-on question (a whole proposal) shows as its first sentence; the full text is in the question card.
 function shortQuestion(text) {
   // "e.g." and "i.e." end no sentence
-  const first = String(text || '').split(/(?<![\s(](?:e\.g|i\.e)\.)(?<=[?.])\s/)[0].trim();
+  const said = String(text || '');
+  let first = said.split(/(?<![\s(](?:e\.g|i\.e)\.)(?<=[?.])\s/)[0].trim();
+  // ORCH-6418: a quote is never cut in its middle: the words before it say what is asked, else the whole quote stays
+  if (first.split('"').length % 2 === 0) {
+    const at = first.lastIndexOf('"'), before = first.slice(0, at).trim().replace(/:$/, ''), end = said.indexOf('"', at + 1);
+    first = before || (end > 0 ? said.slice(0, end + 1).trim() : first);
+  }
   return first.length > 110 ? first.slice(0, 107) + '…' : first;
 }
 // Changes a helper made in its own copy, waiting to be added to the person's files (the signed copies.approve path).

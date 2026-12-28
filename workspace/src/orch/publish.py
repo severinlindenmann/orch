@@ -1993,7 +1993,8 @@ def pack(
 ) -> bytes:
     """tar.gz of the folder. `reach` ("public" | "private") and `auth` override app.toml (None keeps it).
     `name`: the app name, scanned with the paths inside (the contents are not: ORCH-4021).
-    `report` gets "skipped": the secret-looking files left out, as bundle() reports them (ORCH-5479)."""
+    `report` gets "skipped": the secret-looking files left out, as bundle() reports them (ORCH-5479), and
+    each secrets folder, by its name with a `/`."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Publish an app folder inside it.")
     if why := _left_out_place(root, (folder.absolute(), folder.resolve())):  # ORCH-6258: as bundle()
@@ -2003,7 +2004,11 @@ def pack(
     skipped: list[str] = []
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for dirpath, dirs, files in os.walk(folder):
-            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+            for d in dirs:  # ORCH-6478: a secrets/ folder stays here as for a folder share, and is named
+                p = Path(dirpath) / d
+                if d.lower() in SECRET_DIRS and not p.is_symlink() and any(p.iterdir()):
+                    skipped.append(p.relative_to(folder).as_posix() + "/")
+            dirs[:] = sorted(d for d in dirs if not _left_out_dir(d))
             for f in sorted(files):
                 p = Path(dirpath) / f
                 rel = p.relative_to(folder).as_posix()

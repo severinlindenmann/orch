@@ -106,6 +106,36 @@ def test_a_ticket_is_asked_only_for_what_is_new(sent, now, found):
     assert scan.core_finds(TICKET, _with(*now)) is True  # nothing left yet: all of it is read
 
 
+def _ext(**names):
+    return json.dumps(dict(ticket(), ext={"shop": {"login": names}})).encode()
+
+
+@pytest.mark.parametrize("name", ["db_password", "apiToken", "client_secret", "api_key"])
+def test_a_value_under_a_telling_name_of_an_add_on_pauses(name):
+    """#6790: only the text was read, not the name it is stored under."""
+    assert scan.core_finds(TICKET, _ext(**{name: VALUE}))
+    assert scan.core_finds(TICKET, _ext(**{name: ["none", VALUE]}))
+    assert not scan.core_finds(TICKET, _ext(**{name: VALUE}), _ext(**{name: VALUE})), "it left before"
+    assert scan.core_finds(TICKET, _ext(**{name: VALUE + "4"}), _ext(**{name: VALUE}))
+    assert scan.core_finds(TICKET, _ext(**{name: VALUE}), _ext(note=VALUE)), "an old text under a new name"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("key", "ORCH-12"),
+        ("thread_key", "t_abc123"),
+        ("session_id", "0b8f6c1e-5a9e-4f3a-9d55-1c2b7a9e4f10"),
+        ("tokens", "12 k"),
+        ("password", ""),
+        ("api_token", "SHOP_API_TOKEN"),
+        ("token", "<your-token>"),
+    ],
+)
+def test_plain_facts_of_an_add_on_pause_nothing(name, value):
+    assert not scan.core_finds(TICKET, _ext(**{name: value}))
+
+
 def test_nothing_is_asked_while_nothing_leaves(tmp_path):
     root = tmp_path / "w"
     (root / ".orch").mkdir(parents=True)

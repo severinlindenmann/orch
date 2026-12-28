@@ -137,6 +137,28 @@ def test_fallback_starts_on_the_next_account_and_says_which_gateway_it_passed(tw
     assert "127.0.0.1" not in ans["say"]
 
 
+def test_a_short_answer_gets_its_gateway_by_the_same_policy(two, ws, cli):
+    """#5817: a request with `answer` names the gateway or refuses, and holds and writes nothing."""
+    state, asked = two
+    short = {**req(ws), "ticket": "", "answer": True}
+    before = store.load(ws)
+    assert routing.decide(ws, short) == {"go": True}, "no policy: the tool's own sign-in, as before"
+    assert asked == []
+    _policy(cli, "gateway")
+    first = routing.decide(ws, short)
+    assert first["account"] == "Gateway A" and first["keyname"] == before["accounts"][0]["gateway"]["keyname"]
+    state["A"] = False
+    gateway.remember_health(ws, before["accounts"][0]["id"], None)
+    assert routing.decide(ws, short)["account"] == "Gateway B"
+    with store.change(ws) as (accounts, _):
+        accounts[1]["on"] = False
+    no = routing.decide(ws, short)
+    assert no["go"] is False and "Gateway A did not answer" in no["why"] and "127.0.0.1" not in no["why"]
+    assert not routing._held_path(ws).exists(), "nothing waits in line for a short answer"
+    _policy(cli, "fallback")
+    assert routing.decide(ws, short) == {"go": True}
+
+
 def test_direct_never_picks_a_gateway(two, ws, cli):
     _policy(cli, "direct")
     assert "keyname" not in routing.decide(ws, req(ws))

@@ -1985,4 +1985,8 @@ def main(argv=None) -> int:
             return main(["--dir", args.dir, *words, "--json"])
         return run(args)
     except (Refused, CoreRefused) as e:  # core: e.g. the secret check on a card's words (ORCH-3055)
+        with contextlib.suppress(Exception):  # the core counts it with its words and its command (#6821)
+            from orch import refusals
+
+            refusals.hand(e, ap, argv)
         return _fail(args, str(e))

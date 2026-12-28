@@ -21,7 +21,7 @@ BANNED = re.compile(r"(?<![A-Za-z])(signing|signature|signatures|signed|signs|si
 LABEL = "owner-approved"
 ALLOWLIST = Path(__file__).with_name("banned_words_allowlist.txt")
 # "sign in / sign-in / sign out / sign up" is the normal page login (allowed by R4.1), not signing
-LOGIN = re.compile(r"(?<![A-Za-z])sign(?:ed|s)?[ _-]?(?:in|out|up|on)(?![A-Za-z])", re.I)
+LOGIN = re.compile(r"(?<![A-Za-z])sign(?:ed|s)?[ _-]?(?:in|out|up|on)s?(?![A-Za-z])", re.I)
 HUNK = re.compile(r"^@@ -\S+ \+(\d+)")
 
 

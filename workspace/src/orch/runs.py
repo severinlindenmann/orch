@@ -113,7 +113,8 @@ def chat_poke_path(root: Path) -> Path:
 
 def wake_path(root: Path) -> Path:
     """Touched when a person's answer lets a helper start that only the automation's pass starts (Do it on
-    another workspace's request or task, Go on, ORCH-6311): the loop makes that pass now, not a minute later.
+    another workspace's request or task, Go on, ORCH-6311) or a ticket another workspace asked for is finished
+    (its result goes back, ORCH-6418): the loop makes that pass now, not a minute later.
     Only a nudge, as above: the pass decides everything as always, and finds the answer without it too."""
     return run_dir(root) / "wake"
 
@@ -1186,8 +1187,12 @@ def _end_locked(
         _drop_run_files(root, rec["run"])
 
 
-def _say_ended(root: Path, tid: str, rec: dict) -> None:
-    """The second half of an end, after the run lock is released: whoever listens hears it once."""
+def _say_ended(root: Path, tid: str, rec: dict, state: str = "stopped") -> None:
+    """The second half of an end, after the run lock is released: the record gets its last line (`state`:
+    done, failed or stopped), and whoever listens hears it once."""
+    from orch import record_hook
+
+    record_hook.run_end(root, {**rec, "ticket": tid}, state)
     runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec.get("by"))
 
 
@@ -1229,10 +1234,16 @@ def one_ticket(root: Path, tid: str) -> None:
 
 
 def release(
-    root: Path, tid: str, run: str | None = None, keep_if_pending: bool = False, failed: bool = False
+    root: Path,
+    tid: str,
+    run: str | None = None,
+    keep_if_pending: bool = False,
+    failed: bool = False,
+    stopped: bool = False,
 ) -> dict:
     """End a claim. With keep_if_pending the claim stays while input waits (the wrapper runs once more).
-    `failed`: the run ended with an error; its record on the ticket says so (tickets.run_ended)."""
+    `failed`: the run ended with an error; its record on the ticket says so (tickets.run_ended). `stopped`:
+    it was ended from outside, not by itself."""
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or (run and rec["run"] != run):
@@ -1241,7 +1252,7 @@ def release(
         if keep_if_pending and waiting:
             return {"released": False, "pending": True}
         _end_locked(root, tid, rec, sessions=True, failed=failed)
-    _say_ended(root, tid, rec)
+    _say_ended(root, tid, rec, "failed" if failed else "stopped" if stopped else "done")
     from orch import worktrees
 
     worktrees.on_run_ended(root, tid)  # B12: a closed ticket's copy goes once its last run is over
