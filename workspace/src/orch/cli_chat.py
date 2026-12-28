@@ -590,8 +590,8 @@ def _add_dm_parsers(sub, common):
 
 
 def _dm_line(m: dict, root=None, me: str = "") -> str:
-    """One message of a workspace conversation as a line: its words, or the file or task it carried. A text that
-    another person of this workspace wrote starts with their name (ORCH-6586)."""
+    """One message of a workspace conversation as a line: its words, or the file or task it carried. A text
+    that another person of this workspace wrote starts with their name (ORCH-6586)."""
     said = m.get("text") or (m.get("file") or {}).get("name") or (m.get("task") or {}).get("title") or ""
     who = m["by"]
     if who == "you" and isinstance(m.get("who"), str) and m["who"] != me:
