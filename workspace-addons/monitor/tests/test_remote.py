@@ -469,7 +469,7 @@ def test_the_health_chip_says_nothing_without_other_computers_and_not_known_with
 
 def test_a_computer_shows_at_once_and_is_gone_at_once_while_the_loop_runs(ws, monkeypatch, capsys):
     """ORCH-6527: `computers` read the loop's last look only: "no other computer yet. Add one", right after adding one."""
-    root, _ = ws
+    _root, _ = ws
     now = time.time()
     monkeypatch.setattr(
         remote, "probe", lambda c, now_=None: {"name": c["name"], "at": now, "state": "up", "sample": there(now)}

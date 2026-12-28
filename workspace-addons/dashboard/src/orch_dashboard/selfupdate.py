@@ -35,7 +35,9 @@ MARK = "data-orch-restarting"
 # #place Chrome only jumps inside the page, and one that comes while the server is away ends on an error page.
 SCRIPT = (
     "const again=()=>setTimeout(async()=>{try{const r=await fetch('/',{cache:'no-store'});"
-    "if(r.ok&&!(await r.text()).includes('" + MARK + "'))return location.reload()}catch{}again()},1000);again()"
+    "if(r.ok&&!(await r.text()).includes('"
+    + MARK
+    + "'))return location.reload()}catch{}again()},1000);again()"
 ).encode()
 PAGE = (
     b'<!doctype html><html lang="en" ' + MARK.encode() + b'><meta charset="utf-8">'

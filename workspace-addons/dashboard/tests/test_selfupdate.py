@@ -512,7 +512,7 @@ def test_orch_6527_the_restarting_page_comes_back_by_itself(monkeypatch, tmp_pat
     h = H()
     assert selfupdate.answer(h) is True
     code, body, csp = h.sent
-    script = re.search(rb"<script>(.*?)</script>", body, re.S).group(1)
+    script = re.search(rb"<script>(.*?)</script>", body, re.DOTALL).group(1)
     assert code == 200 and b"restarting" in body
     assert "sha256-" + base64.b64encode(hashlib.sha256(script).digest()).decode() in csp
     assert "connect-src 'self'" in csp and "unsafe" not in csp and "frame-ancestors 'self'" in csp
@@ -529,5 +529,5 @@ def test_orch_6527_the_restarting_page_comes_back_by_itself(monkeypatch, tmp_pat
         "globalThis.location = {reload: () => console.log('reloaded after ' + asked)};"
         "globalThis.setTimeout = f => { queueMicrotask(f); };" + script.decode()
     )
-    out = subprocess.run([node, str(run)], capture_output=True, text=True, timeout=30)
+    out = subprocess.run([node, str(run)], check=False, capture_output=True, text=True, timeout=30)
     assert out.stdout.strip() == "reloaded after 4", out.stderr

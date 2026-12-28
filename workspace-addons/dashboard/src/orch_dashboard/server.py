@@ -284,7 +284,7 @@ PLAIN_HOST = re.compile(r"(?:[a-z0-9][a-z0-9.-]*|\[[0-9a-f:]+\])(?::\d{1,5})?")
 
 def proxy_csp(host: str) -> str:
     """PROXY_CSP with the address the browser asked for named as the one place to fetch from. Safari does not match
-    'self' for a fetch from a sandboxed page (ORCH-6527); Chrome and Firefox do, so this opens nothing new there."""
+    'self' for a fetch from a sandboxed page (ORCH-6527); the others do, so this opens nothing new there."""
     host = host.lower()
     if not PLAIN_HOST.fullmatch(host):
         return PROXY_CSP
