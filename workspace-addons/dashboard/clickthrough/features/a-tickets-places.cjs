@@ -55,13 +55,14 @@ module.exports = {
     await shot('places');
 
     // every chip shows as many tickets as it says
-    for (const id of ['built', 'todo', 'quiet', 'backlog']) {
+    for (const id of ['built', 'todo', 'waiting', 'quiet', 'backlog']) {
       const says = await n(id);
       await k('view-chip-' + id).click();
       await page.waitForFunction(x => document.querySelector(`[data-key="view-chip-${x}"]`)?.getAttribute('aria-current') === 'true', id, { timeout: 5000 });
       for (let i = 0; i < 20 && await rows() !== says; i++) await page.waitForTimeout(250);  // the list redraws after the chip
       must(await rows() === says, `the chip ${id} says ${says}, the list shows ${await rows()}`);
       if (id === 'built') must(await k('tree-' + built).count() === 1, 'the Built chip does not show the built ticket');
+      if (id === 'waiting') await shot('waiting', null, [[1280, 800], [390, 844]]);
       if (id === 'quiet') must(await k('tree-' + old).count() === 1, 'the ticket nobody touched for months is not under Quiet for a week');
     }
     // the same number on the Queue tab

@@ -6,7 +6,6 @@ import argparse
 import contextlib
 import json
 import os
-import signal
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -467,16 +466,16 @@ def _run(args, root: Path) -> int:
         print(json.dumps(data) if args.json else text)
 
     if args.cmd == "run":
+        from orch.procs import end_on_stop_signal
 
-        def _stopped(*_):  # ORCH-2740: every end of the loop leaves one line in automation.log
+        def _stopped() -> None:  # ORCH-2740: every end of the loop leaves one line in automation.log
             orchcli.end_waits()  # ORCH-3599: no relay long poll is left behind without its loop
             with contextlib.suppress(OSError, ValueError):
                 print(
                     f"orch automation stopped {datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}: stop signal", flush=True
                 )
-            sys.exit(0)
 
-        signal.signal(signal.SIGTERM, _stopped)
+        end_on_stop_signal(_stopped)
         # ORCH-2556: one automation process per workspace. The loop holds this lock as long as it lives (the
         # system frees it when the process ends, however it ends); a second one stops here, before it
         # records itself or starts anything. A single pass (--once) is no second loop and takes no lock.
@@ -558,12 +557,12 @@ def _run(args, root: Path) -> int:
         print(json.dumps(build(root)))
     elif args.cmd == "act" and args.proof_target:
         try:
-            print(json.dumps(actions.review(root, args.verb, args.target)))
+            print(json.dumps(actions.review(root, args.verb, _target(root, args.target))))
         except actions.Bad as e:
             raise Refused(str(e)) from None
     elif args.cmd == "act":
         try:
-            res = actions.act(root, args.verb, args.target, args.by, args.value)
+            res = actions.act(root, args.verb, _target(root, args.target), args.by, args.value)
         except actions.Bad as e:
             raise Refused(str(e)) from None
         out(res, res["text"])
@@ -765,6 +764,15 @@ def _script(args, root: Path, out) -> int:
         out({"ticket": t["id"], "exit": worst, "scripts": dict(results)}, "\n".join(lines))
         return 0 if worst == 0 else 1
     return 0
+
+
+def _target(root: Path, ref: str) -> str:
+    """The ticket id `act` works on: the pages send the id, a person or a helper may type the ticket's number."""
+    return (
+        ref
+        if ref == actions.WORKSPACE_TARGET or actions.TID.fullmatch(ref)
+        else _role_ticket(root, ref)["id"]
+    )
 
 
 def _role_ticket(root: Path, ref: str) -> dict:

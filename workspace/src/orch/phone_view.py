@@ -265,6 +265,11 @@ def _names_key_file(name: str, text: str, pos: int, end: int) -> bool:
 # - ticket ids (`sessions: ORCH-2700, ORCH-2701`, `session=DM1-12`): capitals, a dash, a number, as orch
 #   writes them. After `:` the list is all the line holds. Not after a password or one-time-code word
 #   (`password: ADMIN-2024`, `otp: AB-123456`).
+# - helper session names after the plural `sessions` (`sessions: t_c62wui, ORCH-12`, ORCH-6514): orch names
+#   a helper session by its ticket's own id, `t_` and exactly six lower-case letters or digits. A walk's step
+#   list goes on with one fixed phrase (`; live (Working) one used: none`, or such names after `used:`). No
+#   free words: `; password: <word>` must stay refused. After `session`, `token` or a password word such a
+#   text keeps the rules of a value.
 # - one letter in a line of arithmetic (`n_seq_tokens = T / B;`, `key = k;`): a key or token is never one
 #   letter. Only when everything after it on the line is operators and operands of at most three characters,
 #   and not after a password word (`pw: x`, `pin = a` stay).
@@ -283,6 +288,12 @@ _PRINTF_END = re.compile(
 _PRINTF_ONLY = re.compile(rf"(?:[ \t(\[,;]*+{_PRINTF_BARE}[)\],.;:!?]*+)*+\s*+")
 _TICKET_ID = r"[A-Z][A-Z0-9]{1,3}+-[1-9][0-9]{0,5}+(?![\w-])"
 _TICKET_IDS = re.compile(rf"{_TICKET_ID}(?:(?:[ \t]*+,[ \t]*+|[ \t]++(?:and[ \t]++)?+){_TICKET_ID})*+[.;]?+")
+_SESSION_ID = r"t_[a-z0-9]{6}(?![\w-])"
+_SESSION_NAME = rf"(?:{_SESSION_ID}|{_TICKET_ID})"
+_SESSION_LIST = rf"{_SESSION_NAME}(?:(?:[ \t]*+,[ \t]*+|[ \t]++(?:and[ \t]++)?+){_SESSION_NAME})*+"
+_SESSION_NAMES = re.compile(
+    rf"{_SESSION_LIST}(?:; live \(Working\) one used: (?:none(?![\w-])|{_SESSION_LIST}))?+[.;]?+"
+)
 _ONE_LETTER = re.compile(
     r"[A-Za-z](?=(?:[ \t]*+[-+*/%<>|&^()=;,][ \t]*+\w{0,3}+)*+[ \t\r]*+(?:\n|\Z))(?![\w])"
 )
@@ -487,6 +498,11 @@ def _no_secret_shape(text: str, head) -> int | None:
             return m.end()
     if password:
         return None
+    if last.casefold() == "sessions" and (m := _SESSION_NAMES.match(text, pos, end)) is not None:
+        if whole and _BLANK.fullmatch(text, m.end(), end) is not None:
+            return m.end()
+        if not colon and m.end() < end and text[m.end()].isspace():
+            return m.end()
     if (m := _TICKET_IDS.match(text, pos, end)) is not None and last not in _CODE_WORDS:
         if whole and _BLANK.fullmatch(text, m.end(), end) is not None:
             return m.end()

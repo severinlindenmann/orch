@@ -3191,7 +3191,7 @@ def _agent_ticket(root: Path) -> str | None:
     name the claim record of that ticket (same run id, a live process); an agent context that cannot be
     tied to one (raw or forged variables, another ticket's run, a dead run) is refused."""
     run, tid = os.environ.get("ORCH_RUN"), os.environ.get("ORCH_TICKET")
-    agent = any(os.environ.get(k) for k in ("ORCH_RUN", "ORCH_TICKET", "ORCH_VIA", "ORCH_AGENT"))
+    agent = any(os.environ.get(k) for k in adapters.HELPER_MARKS)
     if not agent and not tickets.agent_tool():
         return None
     refused = Refused("Only a person or this ticket's running helper can do this.")

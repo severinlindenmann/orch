@@ -37,3 +37,13 @@ test('title, owner, due and task renames show the old and the new text', () => {
 test('a link added to a ticket reads "Added a link", never reference (ORCH-4857)', () => {
   assert.equal(helpers.historyLine(e('Link added: https://example.com', 'x'), []), 'Added a link');
 });
+// ORCH-6543: "You changed the status and superseded_by": the page's own name of a field, not words a person knows.
+test('a line about a changed ticket never shows the internal name of a field', () => {
+  const said = text => helpers.historyView([e(text, '2026-12-28T10:00:00Z')], [], 'human:lume')[0];
+  for (const field of ['title', 'waiting_on', 'superseded_by', 'owner', 'due', 'note', 'done_when', 'summary']) {
+    const v = said('Patched status, ' + field + ' (status open -> dropped)');
+    assert.doesNotMatch(v.sentence + ' ' + v.line, /_/, field);
+  }
+  assert.equal(said('Patched status, superseded_by (status open -> dropped)').sentence, "You changed the status and the ticket that replaces it and moved it to Won't do");
+  assert.equal(said('Patched status, waiting_on (status ready -> waiting)').line, 'Changed the status and what it waits for');
+});

@@ -499,9 +499,9 @@ def _loop(args, root: Path) -> int:
 
     cmd = args.cmd
     if cmd == "run":
-        import signal
+        from orch.procs import end_on_stop_signal
 
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        end_on_stop_signal()
         print(f"orch skills for {root.name} started {model.now()}", flush=True)
         page = server.serve_in_background(root, args.port or service.preferred_port())
         port = page.server_address[1] if page else None
@@ -625,7 +625,7 @@ def main(argv=None) -> int:
     p("list", help="everything helpers get here, with ids")
     p("history", help="who turned on, off, edited, removed, deleted, restored or made what")
     p("bin", help="deleted skills that can be restored")
-    p("needs", help=argparse.SUPPRESS)
+    p("needs")
     s = p("seen", help="mark the new and changed shared skills as seen")
     s.add_argument("--by")
     for name in VERBS:
@@ -665,14 +665,14 @@ def main(argv=None) -> int:
     what = s.add_mutually_exclusive_group()
     what.add_argument("--draft")
     what.add_argument("--done", action="store_true", help="the check is finished, also with nothing to propose")
-    s = p("act", help=argparse.SUPPRESS)
+    s = p("act")
     s.add_argument("verb")
     s.add_argument("target")
     s.add_argument("--by")
     s.add_argument("--value", help=argparse.SUPPRESS)
-    s = p("rules", help=argparse.SUPPRESS)
+    s = p("rules")
     s.add_argument("what", choices=("now", "past"))
-    s = p("run", help=argparse.SUPPRESS)
+    s = p("run")
     s.add_argument("--port", type=int, default=None, help=argparse.SUPPRESS)
     for name in ("start", "stop", "status"):
         p(name)

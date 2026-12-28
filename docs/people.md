@@ -40,6 +40,8 @@ When you add the first other person, helpers here stop getting your personal ski
 Merging, and allowing something for a helper, need both Decide and Start work.
 
 - A new person has Write only.
+- A text from someone without Start work starts no helper. It is kept: a helper already on the ticket reads it,
+  else the next one someone with Start work starts. The phone only says "Got it".
 - The owner has every right and cannot be removed.
 - Once the list is on, a phone that is not tied to a person is refused. So is a cut phone, and the phone of a
   removed person.

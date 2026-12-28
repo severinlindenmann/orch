@@ -236,3 +236,38 @@ def test_an_impossible_port_or_host_says_bad_address(tmp_path, url):
     b.root, b.tid = tmp_path, "t_abc123"
     with pytest.raises(channel.Refusal, match="bad address"):
         asyncio.run(b._go(url))
+
+
+def test_a_whole_page_of_connections_may_wait_and_each_is_checked(monkeypatch, tmp_path):
+    """ORCH-6553: the filter is busy and takes nothing yet; none of 40 waiting connections is lost or let through."""
+    w = World()
+    monkeypatch.setenv("ORCH_HOME_STRICT", "1")
+    monkeypatch.setenv("ORCH_BROWSE_TEST_MAP", w.env_map())
+    f = Filter(lambda: (["site.test"], False), tmp_path / "net.jsonl")
+    monkeypatch.setattr("threading.Thread.start", lambda t: None)  # it listens, and nobody serves
+    port = f.start()
+    monkeypatch.undo()
+    asks = [
+        (b"GET http://site.test/ HTTP/1.1\r\nHost: site.test\r\n" + _auth(f) + b"\r\n", b"HTTP/1.1 200"),
+        (b"GET http://site.test/ HTTP/1.1\r\nHost: site.test\r\n\r\n", b"HTTP/1.1 407"),
+        (b"CONNECT evil.test:443 HTTP/1.1\r\nHost: evil.test\r\n" + _auth(f) + b"\r\n", b"HTTP/1.1 403"),
+        (b"CONNECT site.test:22 HTTP/1.1\r\nHost: site.test\r\n" + _auth(f) + b"\r\n", b"HTTP/1.1 403"),
+    ] * 10
+    waiting = []
+    try:
+        for _ in asks:
+            waiting.append(socket.create_connection(("127.0.0.1", port), timeout=5))
+        f.thread.start()
+        for s, (request, _want) in zip(waiting, asks, strict=True):
+            s.sendall(request)
+        got = [s.recv(12) for s in waiting]
+        assert [g.replace(b"1.0", b"1.1") for g in got] == [want for _request, want in asks]
+        assert len(w.log.of("site")) == 10 and w.log.of("evil") == []
+    finally:
+        for s in waiting:
+            s.close()
+        if f.thread.is_alive():
+            f.stop()
+        else:
+            f.server.server_close()
+        w.stop()

@@ -130,7 +130,11 @@ struct GroupRoomView: View {
                             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { details = false } } }
                     }.presentationDetents([.medium])
                 }
-            } else { Text("This group is not on this phone.").foregroundStyle(Theme.muted) }
+            } else {
+                Text("This group is not on this phone.").foregroundStyle(Theme.muted)
+                    .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .topLeading) { backButton.padding(16) }   // the bar is hidden: the way back is here
+            }
         }.background(Theme.bg).foregroundStyle(Theme.text).navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
             .toolbar(.hidden, for: .navigationBar)
@@ -155,12 +159,16 @@ struct GroupRoomView: View {
     /// gets its real height, so no second jump is needed (e2e P4.8).
     private func scrollToBottom() { position.scrollTo(edge: .bottom) }
 
+    private var backButton: some View {
+        Button { dismiss() } label: {
+            Image(systemName: "chevron.left").dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
+                .background(Theme.surface2, in: Circle())
+        }.accessibilityLabel("Back").accessibilityIdentifier("group-back")
+    }
+
     private func header(_ group: PhoneGroup) -> some View {
         HStack(spacing: 16) {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.left").frame(width: 44, height: 44)
-                    .background(Theme.surface2, in: Circle())
-            }.accessibilityLabel("Back").accessibilityIdentifier("group-back")
+            backButton
             GroupBadges(group: group).padding(.trailing, 10)
             VStack(alignment: .leading, spacing: 6) {
                 Button { members = true } label: {
@@ -178,7 +186,7 @@ struct GroupRoomView: View {
                 }
             }
             Button { members = true } label: {
-                Image(systemName: "info.circle").frame(width: 44, height: 44)
+                Image(systemName: "info.circle").dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
                     .background(Theme.surface2, in: Circle())
             }.accessibilityLabel("Group info")
         }.buttonStyle(PressStyle()).padding(.horizontal, 12).padding(.vertical, 12)
@@ -386,6 +394,7 @@ struct GroupApprovalView: View {
                     if let answer = model.answers[question.id] { Text(answer).themeFont(13).foregroundStyle(Theme.muted) }
                     else if let queued = model.queuedAnswers[question.id] { Text(Self.queuedText(queued)).themeFont(13).foregroundStyle(Theme.muted) }
                     else if !group.closed {
+                        if case .failed(let clientId)? = model.answerStatus(question) { NotSentRetryLine(clientId: clientId) }
                         // Only options with a known meaning get a button (an unknown one must not read "No" and send itself).
                         let options = question.message.body.options.enumerated().compactMap { index, option in
                             Self.approvalLabel(option).map { ApprovalOption(id: "\(index)-\(option)", option: option, label: $0) }

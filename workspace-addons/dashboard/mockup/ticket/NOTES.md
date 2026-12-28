@@ -437,3 +437,29 @@ ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` 
   accept the result without you."
 - 26 Dec 2026 (ORCH-6262): `ticket-request.html`: no Always button; the sender's first line with `Their whole message`
   under it (plain text), and the quiet line to Settings after Do it and on a ticket the rule started.
+
+### ticket-setup.html (ORCH-6421, draft R of ORCH-6356, 27 Dec)
+
+- The ticket right after Create ticket. orch writes title and tasks and chooses what fits; the person only takes out (×,
+  then Undo) or adds (Also possible, More options). `?step=writing|ready|wait|none|unclear`.
+- The bar: Setting it up…, "All set. Starts in 10 seconds.", Waiting, or why it has not started. Start now, Wait (also
+  Escape), Delete ticket; Full page once it does not start by itself. On a phone it stands on the tab bar.
+- What goes to other people says "Shared only after your yes." and stays chosen: only that step waits.
+- "What you get" is an example made of labels only, never facts; no picture for a bug or a question. On a phone it is
+  cut short, with "Show it bigger" / "Show it smaller" under it.
+- A guess ("Assumed", "Not known") is changed with a click. Save makes it "You said", and the helper reads it as the
+  person's words; Escape or Cancel leaves it. Until the start only.
+- On the normal ticket page: what was chosen with Skip this, and what the text only speaks of ("no survey", a quoted
+  mail) as a dashed row, "Your helper leaves this out until you add it.", with Add.
+- The countdown rests while something is open or typed, a reload waits, a closed tab starts nothing.
+
+## Links: the site a link goes to (ORCH-6451, #6853)
+- ticket-prepared.html: a link that does not go to the own site of a known tool names its site after the title ("Price list  shop.example").
+  The title gives way first. A title that starts with the site does not say it twice. Hover and the screen reader get the whole host.
+
+## Stopped halfway, and replaced (ORCH-6585, owner's yes on the list proposals-1-jan, 28 Dec 2026)
+- `ticket-stopped.html`: a helper worked on the ticket and stopped before the tasks were done: "The helper stopped before it was
+  finished." with Continue helper as the filled button (its line: "Press Continue helper to go on. This uses paid helper time"). With a
+  conversation that can go on it stays "Paused" with Continue (ORCH-1696).
+- `ticket-replaced.html`: "Replaced by WS-4 New price list · today 15:41", the name is a link to that ticket.
+- An answer waits 5 seconds with Undo on the ticket page too, as on Home; leaving the page sends it.

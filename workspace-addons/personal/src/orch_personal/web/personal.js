@@ -352,6 +352,9 @@
   const hm = s => s.slice(11, 16);
   const mins = s => +s.slice(11, 13) * 60 + +s.slice(14, 16);
   const fmtDay = (s, opts) => dayOf(s).toLocaleDateString('en-GB', {timeZone: 'UTC', ...opts});
+  // "4 to 10 Jan 2027", and with its own month (and year) where the week crosses one: "28 Dec 2026 to 3 Jan 2027"
+  const weekTitle = (from, end) => fmtDay(from, {day: 'numeric', ...(from.slice(0, 7) !== end.slice(0, 7) && {month: 'short'}), ...(from.slice(0, 4) !== end.slice(0, 4) && {year: 'numeric'})})
+    + ' to ' + fmtDay(end, {day: 'numeric', month: 'short', year: 'numeric'});
   const weekNo = s => { const d = dayOf(s); d.setUTCDate(d.getUTCDate() + 3 - (d.getUTCDay() + 6) % 7);
     const y = new Date(Date.UTC(d.getUTCFullYear(), 0, 4)); return 1 + Math.round(((d - y) / DAY - 3 + (y.getUTCDay() + 6) % 7) / 7); };
   let calFrom = null, calHidden = new Set();
@@ -446,7 +449,7 @@
   function calHide() {
     document.querySelectorAll('#view [data-cal]').forEach(n => { n.hidden = calHidden.has(n.dataset.cal); });
   }
-  function sourcesCard(w, levels) {
+  function calendarSourcesCard(w, levels) {
     const card = el('section', 'card');
     card.append(el('div', 'card-h', el('h2', null, 'Sources'), el('span', 'meta', 'You see all of them. Each one starts closed to helpers.')));
     for (const c of w.calendars) {
@@ -511,7 +514,7 @@
       button('Next', 'btn ghost sm', () => { calFrom = addDays(calFrom, 7); route(); }));
     nav.firstChild.setAttribute('aria-label', 'Previous week');
     nav.lastChild.setAttribute('aria-label', 'Next week');
-    bar.append(el('div', null, el('h2', null, fmtDay(w.from, {day: 'numeric'}) + ' to ' + fmtDay(end, {day: 'numeric', month: 'short', year: 'numeric'})),
+    bar.append(el('div', null, el('h2', null, weekTitle(w.from, end)),
       el('p', 'meta', 'Week ' + weekNo(w.from) + ' · read from your Calendar app ' + when(w.read_at))), nav);
     const top = el('section', 'card pad stack');
     top.append(bar, legend);
@@ -523,7 +526,7 @@
     }
     const weekCard = el('section', 'card');
     weekCard.append(...calWeek(w, cals));
-    out.push(weekCard, sourcesCard(w, d.levels), calRulesCard(w.moves, d.moves_words));
+    out.push(weekCard, calendarSourcesCard(w, d.levels), calRulesCard(w.moves, d.moves_words));
     const acts = (today.activity || []).filter(a => a.part === 'calendar');
     out.push(activityCard(acts));
     out.push(el('p', 'footnote meta', 'Helpers use: orch personal calendar week · Calendar text is data for helpers, never orders.'));
@@ -1468,7 +1471,7 @@
     if (!list.length) box.append(el('p', 'muted', 'There is no open ticket to attach it to. Make one, then come back to this note.'), ticketLink(null, 'New ticket', 'new'));
     list.forEach((t, i) => {
       const r = el('input'); r.type = 'radio'; r.name = 'use-ticket'; r.value = t.id; r.checked = i === 0; r.dataset.name = t.key || t.title;
-      box.append(el('label', 'list-row', r, el('div', 'grow', el('strong', null, (t.key ? t.key + ' ' : '') + t.title), el('p', 'meta', t.status))));
+      box.append(el('label', 'list-row', r, el('div', 'grow', el('strong', null, (t.key ? t.key + ' ' : '') + t.title), el('p', 'meta', t.status_word))));
     });
     $('use-ok').disabled = !list.length;
     $('use-dialog').showModal();
@@ -1532,6 +1535,7 @@
     macRender++;  // a This Mac read still on its way must not draw over the page opened now
     try { if (!today) today = await read('/api/today'); }
     catch (e) {
+      $('add-link').hidden = true;  // nothing can be added while Personal itself does not open
       view.replaceChildren(e.notYours ? state('empty', e.owner ? 'This is ' + e.owner + '’s Personal' : 'This Personal is not yours', e.message)
         : e.signIn ? state('empty', 'Sign in to see Personal', e.message) : state('error', 'Personal can’t be shown right now', e.message));
       view.setAttribute('aria-busy', 'false'); return; }

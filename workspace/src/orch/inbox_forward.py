@@ -196,7 +196,7 @@ def _own_name(root: Path) -> str:
     from orch import config
 
     with contextlib.suppress(Exception):
-        return " ".join(clean_untrusted(str(config.workspace_name(root)), 80).split()) or root.name
+        return " ".join(clean_untrusted(config.workspace_name(root) or "", 80).split()) or root.name
     return root.name
 
 

@@ -31,7 +31,7 @@ def _fetch_tested(r: str, at: str) -> str | None:
     from urllib.request import urlopen
 
     url = f"https://raw.githubusercontent.com/{m[1]}/{m[2]}/{at}/{_TESTED_PATH}"
-    for wait in (2, 4, 8, 16, 32, None):  # as install.ps1: a short outage of the host passes (ORCH-6359)
+    for wait in (2, 4, 8, 16, 32, 64, None):  # as install.ps1: a short outage of the host passes (ORCH-6359)
         try:
             with urlopen(url, timeout=10) as resp:  # noqa: S310 (fixed https host)
                 text = resp.read(512 * 1024).decode("utf-8", "replace")
@@ -83,6 +83,8 @@ def _tested_flags(entries: list[dict]) -> list[str]:
         path = addons.home() / "tested-versions.txt"
         path.parent.mkdir(parents=True, exist_ok=True)
         addons._write_atomic(path, text)
+    if not addons._which_uv():
+        return []  # the install itself says that uv is missing
     if not _uv_holds_versions():
         print("Note: this uv is too old to hold orch's packages at the tested versions. Update uv.")
         return []

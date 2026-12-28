@@ -154,6 +154,21 @@ test('a top-layer menu fits the content viewport beside a reserved desktop scrol
   assert.equal(Number.parseFloat(pop.style.left) + pop.offsetWidth, 1257);
 });
 
+test('a top-layer menu with data-end ends at its button, and starts at it where that leaves the window (ORCH-6492)', () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const source = fs.readFileSync(new URL('../static/components.js', import.meta.url), 'utf8');
+  const pop = {offsetWidth:320, scrollHeight:160, matches:() => true, style:{}, dataset:{}};
+  let at = null;
+  const UI = {};
+  vm.runInNewContext(source.match(/UI.placeMenu=d=>.*?;\n/)[0], {
+    UI, $:sel => sel.includes('summary') ? {getBoundingClientRect:() => at} : pop, layerFloor:() => 800,
+    document:{documentElement:{clientWidth:1280, getBoundingClientRect:() => ({width:1280})}},
+  });
+  const left = (l, r) => { at = {left:l, right:r, top:240, bottom:276}; UI.placeMenu({dataset:{end:''}}); return pop.style.left; };
+  assert.equal(left(1124, 1256), '936px');  // room to its left: both end at 1256
+  assert.equal(left(88, 220), '88px');      // no room there: it would start at -100
+});
+
 test('ORCH-5752: a redraw that takes the marks off gets the roles back, and no second set of listeners', () => {
   const {body, redraw} = load();
   const d = details(pop('menu-pop', {}, 'Rename'));
@@ -195,6 +210,43 @@ test('Escape the page closes an open menu with is taken: neither the menu nor th
   keys.forEach(f => f(e));  // document, capture: before the menu's own handler
   assert.equal(d.open, false);
   assert.equal(e.defaultPrevented, true);
+});
+
+// ORCH-6543: Safari gives a pressed button no keyboard focus; it goes to the page's <main tabindex=-1> around it. The menu
+// took that for leaving and closed between press and release, so no choice in a menu did anything.
+const opened = () => {
+  const {body, redraw, press, keys} = load();
+  const d = details(pop('menu-pop', {}, 'Waiting', 'Move'));
+  const main = new N('main').append(d), other = new N('button');
+  body.append(main, other);
+  redraw();
+  d.open = true;
+  d.listeners.toggle.forEach(f => f());
+  const leave = to => d.listeners.focusout.forEach(f => f({target: d.children[0], relatedTarget: to}));
+  const tab = () => keys.forEach(f => f({key: 'Tab', target: d.children[0], preventDefault() {}, stopImmediatePropagation() {}}));
+  return {d, main, other, press, leave, tab, item: d.children[1].children[0]};
+};
+
+test('a press on a menu item keeps the menu open when the focus goes to the page around it', () => {
+  const m = opened();
+  m.press(m.item);
+  m.leave(m.main);
+  assert.equal(m.d.open, true);
+});
+
+test('the focus leaving with Tab, a press outside or a jump to another place still closes the menu', () => {
+  const byTab = opened();
+  byTab.press(byTab.d.children[0]);
+  byTab.tab();
+  byTab.leave(byTab.main);
+  assert.equal(byTab.d.open, false);
+  const outside = opened();
+  outside.press(outside.other);
+  assert.equal(outside.d.open, false);
+  const jump = opened();
+  jump.press(jump.item);
+  jump.leave(jump.other);
+  assert.equal(jump.d.open, false);
 });
 
 // ORCH-4699: the Manager's three tabs draw into one panel. Pressing the tab that is open already hid it, and nothing

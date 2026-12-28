@@ -842,3 +842,14 @@ def test_a_login_that_never_worked_is_told_apart_from_one_that_stopped(proj, too
 )
 def test_worked_once(prev, state, want):
     assert health.worked_once(prev, state) is want
+
+
+@pytest.mark.parametrize("state", ["works", "renew", "soon", "unchecked"])
+def test_a_label_that_ends_in_its_kind_is_not_said_twice(state):
+    """ORCH-6531: `orch logins` said "The Printer login login works."."""
+    from orch import cli_health
+
+    row = {"label": "Printer login", "kind": "login", "ends_at": None, "stops": [], "state": state,
+           "chosen": False, "name": "printer"}  # fmt: skip
+    assert "The Printer login " in cli_health.line(row) and "login login" not in cli_health.line(row)
+    assert "The GitHub login " in cli_health.line({**row, "label": "GitHub"})

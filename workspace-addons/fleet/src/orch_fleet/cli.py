@@ -14,7 +14,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import firewall, runstate, store
+from . import firewall, runstate, setupflags, store
 from . import plan as planmod
 from .fleetfile import Refused, load
 
@@ -54,13 +54,18 @@ def _parser() -> argparse.ArgumentParser:
     sv = sub.add_parser("server", help="relay and publish on this server (run as root)")
     ssub = sv.add_subparsers(dest="server_cmd", required=True)
     su = ssub.add_parser(
-        "setup", help="set up relay, publish, Kiri and Caddy from the server part of the file"
+        "setup", help="set up relay, publish, Kiri and Caddy from flags or from the server part of a file"
     )
-    su.add_argument("file", help="the fleet file (fleet.yaml)")
+    su.add_argument(
+        "file", nargs="?", help="the fleet file (fleet.yaml); or the flags below instead of a file"
+    )
+    setupflags.add_arguments(su)
     su.add_argument("--json", action="store_true", help="machine-readable output")
     ck = ssub.add_parser("check", help="check that apps, the admin ports and users are kept apart")
     ck.add_argument("kind", nargs="?", default="all", choices=["all", "isolation", "admin", "users"])
-    ck.add_argument("--file", required=True, help="the fleet file this server was set up from")
+    ck.add_argument(
+        "--file", help="the fleet file this server was set up from (not needed after setup with flags)"
+    )
     ck.add_argument("--json", action="store_true", help="machine-readable output")
     ssub.add_parser("confirm", help="keep the last firewall change (stops the timer that would put it back)")
     st = ssub.add_parser("status", help="what this server was set up with")
@@ -222,13 +227,32 @@ def _after_run(st, steps, last: bool = True) -> None:
             steps("bootstrap file", "changed", "deleted: " + ", ".join(gone))
 
 
+def _setup_input(args):
+    """What to set up, from the file or the flags (never both), and the line that runs it again."""
+    from . import serversetup
+
+    flags = setupflags.given(args)
+    if args.file:
+        if flags:
+            raise Refused(f"Give a fleet file or flags, not both: the file already says what {', '.join(flags)} "
+                          "would say.")  # fmt: skip
+        return load(Path(args.file), _secret_check), f"orch fleet server setup {args.file}"
+    if not flags:
+        raise Refused("Say what to set up: a fleet file (orch server setup <fleet.yaml>), or flags: "
+                      + setupflags.HOWTO)  # fmt: skip
+    sysm = serversetup.RealSystem()
+    return setupflags.build(args, sysm, _secret_check, serversetup.status), setupflags.command(args)
+
+
 def _server(args) -> int:
     from . import serversetup
 
     if args.server_cmd == "check":
         from . import checks, firewall
 
-        ff = load(Path(args.file), _secret_check)
+        if not args.file and serversetup.status().get("from") != "flags":
+            raise Refused("Name the fleet file this server was set up from: --file <fleet.yaml>")
+        ff = load(Path(args.file or setupflags.saved_file()), _secret_check)
         sysm = serversetup.RealSystem()
         kinds = list(checks.KINDS) if args.kind == "all" else [args.kind]
         found = checks.run(ff, sysm, firewall.if_addr(sysm, ff.server["private_if"]), kinds)
@@ -253,12 +277,15 @@ def _server(args) -> int:
         if args.json:
             print(json.dumps(info, indent=1))
         elif not info["set_up"]:
-            print("This server is not set up yet. Run: orch fleet server setup <fleet.yaml>")
+            print("This server is not set up yet. Run: orch fleet server setup <fleet.yaml>, or with flags: "
+                  + setupflags.HOWTO)  # fmt: skip
         else:
             print(f"Install {info['install']}, server {info['server']}: " + ", ".join(
                 f"{r} {info['versions'][r]} at https://{info['hosts'][r]}" for r in info["roles"]))  # fmt: skip
         return 0
-    ff = load(Path(args.file), _secret_check)
+    ff, again = _setup_input(args)
+    if serversetup.RealSystem().euid() != 0:  # before the state folder, which only root may make (ORCH-6542)
+        raise Refused("orch server setup changes the whole server: run it as root (sudo).")
     with runstate.lock():
         journal = runstate.Journal()
         steps = serversetup.Steps(journal, out=None if args.json else print)
@@ -269,7 +296,7 @@ def _server(args) -> int:
         except (Refused, store.StoreError) as e:
             # the refusal is the failed step: without it result.json said ok (end-to-end walk, ORCH-4486)
             journal.step("server setup", "failed", str(e)[:300])
-            journal.finish(f"Fix it, then run again: orch fleet server setup {args.file}")
+            journal.finish(f"Fix it, then run again: {again}")
             if args.json:
                 print(json.dumps({"ok": False, "refused": str(e), "steps": steps.lines}))
                 return 2

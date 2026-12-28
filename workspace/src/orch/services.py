@@ -347,6 +347,9 @@ def _default_signals() -> None:
             signal.signal(getattr(signal, sig), signal.SIG_DFL)
 
 
+# s an add-on's `start` may take: longer than its own waits (dashboard: 30 s for its port, 60 s for the first
+# answer), so a slow start works, or the add-on says itself why not (ORCH-6486: ended after 60 s before)
+START_LIMIT = 120
 RESTART_ENV = "ORCH_SERVICE_RESTART"  # set to "1" on the stop of a restart: the add-on comes straight back
 
 
@@ -375,11 +378,12 @@ def _call(
     if sub == "start":
         # under launchd / systemd, so what it starts never belongs to the terminal (ORCH-3317)
         try:
-            r = detach.run(argv, root, env, 60)
+            r = detach.run(argv, root, env, START_LIMIT)
         except detach.TimedOut:
-            return {"error": f"'{name} {sub}' did not answer within 60 seconds."}
+            return {"error": f"'{name} {sub}' did not answer within {START_LIMIT} seconds."}
         if r is not None:
             return _answer(r.returncode, r.stdout, r.stderr, sub)
+    limit = START_LIMIT if sub == "start" else 60
     try:
         r = subprocess.run(
             argv,
@@ -389,12 +393,12 @@ def _call(
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=60,
+            timeout=limit,
             stdin=subprocess.DEVNULL,
             **({"preexec_fn": _default_signals} if os.name != "nt" else {}),
         )
     except subprocess.TimeoutExpired:
-        return {"error": f"'{name} {sub}' did not answer within 60 seconds."}
+        return {"error": f"'{name} {sub}' did not answer within {limit} seconds."}
     return _answer(r.returncode, r.stdout, r.stderr, sub)
 
 

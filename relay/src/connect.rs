@@ -41,6 +41,8 @@ pub fn relink(c: &Connection, id: &str, new_hash: &str) -> rusqlite::Result<bool
     )?;
     c.execute("DELETE FROM sign_key_change WHERE ws=?1", [id])?;
     c.execute("DELETE FROM connect_codes WHERE workspace=?1", [id])?;
+    // a workspace linked again gets no shared MCP server by itself (contracts/mcp-shared.md section 9)
+    crate::mcpshared::forget_ws(c, id)?;
     Ok(n > 0)
 }
 
@@ -174,6 +176,7 @@ pub async fn redeem(
         }
     }
     c.commit()?;
+    crate::mcpcall::look_again(&app, &db);
     Ok(private(
         StatusCode::OK,
         json!({"workspace": id, "name": name}),

@@ -195,7 +195,7 @@ function chatDmRow(c) {
   const said = chatPreview(last?.text) || clean(last?.file?.name || last?.task?.title || '');
   return h('button', {type:'button', className:'chat-list-row', 'data-chat-action':'select-dm', 'data-id':c.ws, 'data-key':'row-' + c.ws,
     'aria-current':chatUi.open === c.ws ? 'true' : null}, chatAvatar(c),
-    h('span', {className:'chat-row-text'}, chatText('strong', '', c.name), chatText('small', 'chat-row-preview', (last?.by === 'you' ? 'You: ' : '') + said)),
+    h('span', {className:'chat-row-text'}, chatText('strong', '', c.name), chatText('small', 'chat-row-preview', (last?.by === 'you' ? chatDmWho(last).name + ': ' : '') + said)),
     h('span', {className:'chat-row-time'}, chatWhen(last?.shown_at || last?.at || c.last_at), unread ? h('span', {className:'count', 'aria-label':unread + ' unread'}, unread) : null));
 }
 const chatGroupTime = g => Date.parse(g.last_at || g.finished || g.started) || 0;
@@ -809,7 +809,7 @@ function chatComposer(g) {
   // ORCH-3060: an unsure item never scrolls away: one chip above the box jumps to its card
   const needs = g ? 0 : chatNeedsYou(chatConversation());
   const chip = needs ? h('button', {type:'button', className:'chip attn', 'data-chat-action':'jump-unsure', 'data-key':'needs-you'}, needs + ' needs you ↓') : null;
-  return h('div', {className:'chat-composer-area', 'data-key':'composer-' + id}, chip, menu, banner,
+  return h('div', {className:'chat-composer-area', 'data-toast-clear':banner ? 'box' : null, 'data-key':'composer-' + id}, chip, menu, banner,
     typeof serverSigninNotices === 'function' ? serverSigninNotices(g || {id:state?.general?.id}, {chat:true}) : null, g ? null : chatAboveBox(g),
     chatBox(id, {label:g ? 'Message the group' : 'Message your helper', attach:!g, max:g ? 2000 : 20000, blocked:!!blocked}),
     g ? chatText('p', 'chat-context', "Everyone in this group sees what you write here. Members see the group's messages from when they joined, not the rest of the " + chatHost(g) + ' ticket.') : null);
@@ -817,7 +817,7 @@ function chatComposer(g) {
 // The box host: the composer fills it after drawing. Without the kit (a shared copy, tests) a plain form does the same.
 function chatBox(id, o) {
   if (window.UI?.composer && typeof mounts === 'object') return h('div', {className:'chat-box-host' + (o.layout === 'row' ? ' composer-pill' : ''), 'data-chat-box':id, 'data-key':'chat-box-' + id + (o.blocked ? '-blocked' : ''),
-    'data-label':o.label, 'data-attach':o.attach ? 'yes' : 'no', 'data-max':String(o.max || 2000), 'data-blocked':o.blocked ? 'yes' : 'no', 'data-layout':o.layout || null});
+    'data-toast-clear':'box', 'data-label':o.label, 'data-attach':o.attach ? 'yes' : 'no', 'data-max':String(o.max || 2000), 'data-blocked':o.blocked ? 'yes' : 'no', 'data-layout':o.layout || null});
   const draft = chatUi.drafts[id] || '', sending = chatUi.sending.has(id);
   return h('form', {className:'chat-compose', 'data-key':'form-' + id},
     h('textarea', {rows:1, maxLength:o.max || 2000, className:'chat-draft', 'data-key':'draft-' + id, 'data-chat-input':'draft', 'data-thread':id, 'aria-label':o.label, placeholder:o.label}, draft),
@@ -1382,9 +1382,11 @@ function chatDmSelect(ws) {
   chatFocus('[data-key="chat-title"]'); chatDmMarkRead(ws);
 }
 // Who wrote a line of a workspace conversation (O-26): you, the other workspace, this workspace's helper, or this
-// workspace when an older line of the sent log does not say who.
+// workspace when an older line of the sent log does not say who. ORCH-6586: a text another person of this workspace
+// wrote says their name.
 function chatDmWho(m, title) {
-  if (m.by === 'you' || m.by === 'person') return {mine:true, name:'You', helper:false};
+  const H = window.DashHelpers, wrote = m.by === 'you' && typeof m.who === 'string' && H?.historyWho && !snapshot ? clean(H.historyWho(m.who, state?.me, state)) : '';
+  if (m.by === 'you' || m.by === 'person') return {mine:true, name:wrote && wrote !== clean(state?.me) ? wrote : 'You', helper:false};  // signed in under an own name: me is that name
   if (m.by === 'helper') return {mine:true, name:CHAT_HELPER, helper:true};
   if (m.by === 'workspace') return {mine:true, name:chatWorkspace(), helper:true};
   // ORCH-2458: their text says who wrote it (wrote: person | helper); a person's long text stays as written.
@@ -1420,7 +1422,7 @@ function chatDmLine(m, prev, c, title, last, byId) {
   const grouped = before && before.name === who.name && Math.abs((Date.parse(at) || 0) - (Date.parse(prev.shown_at || prev.at) || 0)) < CHAT_GROUP_MS;
   const typed = m.by === 'you', status = m.status && typeof m.status.label === 'string' ? m.status : null, warn = status?.tone === 'warn';
   // ORCH-5122: a warning under a message can be a sentence ("Not sent: <why>"): it wraps beside its dot, not under it.
-  const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, c?.gone ? 'Not sent.' : 'Not sent. Check the connection.', c?.gone ? null : chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
+  const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, c?.gone ? 'Not sent.' : m.error ? 'Not sent: ' + clean(m.error) : 'Not sent. Check the connection.', c?.gone ? null : chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
     : typed && m.state !== 'delivered' && !(warn && status.label === 'Not sent yet') ? h('p', {className:'msg-state chat-delivery'}, 'Sending…')
     : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, warn ? h('span', {className:'grow'}, clean(status.label)) : clean(status.label),
       status.label === 'Answered' ? fragment(' · ', chatDmAnswerLink(chatUi.open, m)) : null)
@@ -1433,7 +1435,7 @@ function chatDmLine(m, prev, c, title, last, byId) {
       chatText('strong', '', m.task.title), m.task.note ? chatText('p', '', m.task.note) : null)),
     status && (warn || status.label !== 'Sent') ? chatText('span', warn ? 'badge needs' : 'badge', status.label) : null) : null;
   return h('article', {className:'thread-line chat-message' + (who.mine ? ' chat-out' : '') + (grouped ? ' cont' : ''), 'data-key':key},
-    who.mine ? chatAvatar(who.helper ? 'Helper' : 'You', who.helper) : chatAvatar(c || title),
+    who.mine ? chatAvatar(who.helper ? 'Helper' : who.name, who.helper) : chatAvatar(c || title),
     h('div', {className:'thread-line-body'}, grouped ? null : h('div', {className:'thread-line-head'}, who.name, chatText('span', 'meta', at ? time(at) : '')),
       typeof m.text === 'string' && m.text ? chatBody(m.text, {helper:who.helper, who:who.name, when:at ? time(at) : '', key, cut:m.cut, status:who.mine ? status : null, note:m.note, detail:m.detail}) : null,
       m.file ? chatDmFile(m, who.mine) : null,
@@ -1496,7 +1498,10 @@ const chatSendWithoutDm = chatSend;
 chatSend = async function () {
   if (!chatDmId(chatUi.open)) return chatSendWithoutDm();
   const text = (chatUi.drafts[chatUi.open] || '').trim();
-  if (text) await chatDmSend(text);
+  // ORCH-6537: the box emptied at Send. A text that is not taken (another one is still going out: Try again, or a chat
+  // you left and came back to) goes back into it; it was dropped and the box said nothing.
+  if (chatUi.sending.has(chatUi.open)) return {ok:false, text:'Still sending the last message. Send this one in a moment.'};
+  if (text && await chatDmSend(text) === false) return {ok:false, text:''};
   return {ok:true, text:''};
 };
 function chatDmClientId() {
@@ -1511,7 +1516,7 @@ function chatDmClientId() {
 }
 async function chatDmSend(text, retryId) {
   const ws = chatUi.open;
-  if (snapshot || !chatDmContact(ws)?.can?.chat || chatUi.sending.has(ws) || !text || text.length > 2000) return;
+  if (snapshot || !chatDmContact(ws)?.can?.chat || chatUi.sending.has(ws) || !text || text.length > 2000) return false;
   const pending = chatDm.pending.get(ws) || [];
   const stored = chatObjects(chatDm.threads.get(ws)?.messages).find(m => m.id === retryId);
   const previous = !stored && pending.find(m => m.id === retryId);

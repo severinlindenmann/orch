@@ -394,6 +394,13 @@ function liveHereEnd(job, hm, count = 1) {
   return {st:'failed', line:'Ran at ' + at + (job.exit != null ? ' \u00b7 exit ' + job.exit : ''),
     why:(count > 1 ? 'One of them did not work, so the ones after it did not run' : 'It did not work') + (last ? ': ' + last : '.') + (last && !/[.!?]$/.test(last) ? '.' : '') + ' The helper is told how it ended and answers here.'};
 }
+// ORCH-6475 (#5798): a page the helper serves is on an address of the workspace's computer. Open from anywhere else,
+// its row has no link (it would open the viewer's own 127.0.0.1), only the address and where it runs.
+function liveServedRow(url, origin) {
+  if (globalThis.OrchPlaces?.isLocal(origin) === true) return {kind:'preview', href:url};
+  return {kind:'preview', href:'', name:url.replace(/^https?:\/\//, '').replace(/\/$/, ''), meta:'Runs on the workspace\'s computer'};
+}
+
 // --- the page ---
 let liveViews = null;
 const liveChatSent = new Map();  // messages sent from this page, per session, until the page reloads
@@ -831,7 +838,7 @@ function liveTalkOut(tid, out) {
       if (shown) it.name = shown;
       (it.type === 'picture' ? pics : it.type === 'page' ? pages : cards).push(it);
     } else if (o.kind === 'pr' && typeof resultsLinkItem === 'function' && /^https:\/\//.test(String(o.url))) cards.push(resultsLinkItem(String(o.url), liveTalkRef(tid, o.url)));
-    else if (/^https?:\/\//.test(String(o.url || ''))) rows.push({kind:o.kind === 'preview' ? 'preview' : o.kind === 'pr' ? 'pr' : 'link', href:String(o.url)});
+    else if (/^https?:\/\//.test(String(o.url || ''))) rows.push(o.kind === 'preview' ? liveServedRow(String(o.url), globalThis.location?.origin) : {kind:o.kind === 'pr' ? 'pr' : 'link', href:String(o.url)});
   }
   const box = h('div', {className:'live-talk-out stack-sm', role:'group', 'aria-label':'What came out'});
   const grouped = UI.compare ? livePicGroups(pics) : {sets:[], rest:pics};
@@ -1250,6 +1257,10 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     if (!b) return;
     const id = b.dataset.session, view = b.dataset.liveView === 'term' ? 'term' : 'chat';
     liveViewSet(id, view);
+    if (typeof liveHistOpen === 'object' && liveHistOpen.delete(id)) {  // History was open: Chat and Terminal lead back out of it
+      liveHistRepaint('.live-pane[data-session="' + id.replace(/["\\]/g, '') + '"] .live-view [data-live-view="' + view + '"]');
+      return;
+    }
     const pane = b.closest('.live-pane');
     pane?.querySelectorAll('.live-view [data-live-view]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.liveView === view)));  // only the Chat / Terminal switch is pressed (ORCH-1360)
     if (typeof liveLayerFill === 'function') liveLayerFill();  // shows the view in place: no repaint, the keyboard stays

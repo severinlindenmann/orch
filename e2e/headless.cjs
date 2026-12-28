@@ -26,8 +26,10 @@ function withArgs(opts = {}) {
   return { ...opts, args: [...ARGS, ...own] };
 }
 
+// The two options are Chromium's: WebKit (Safari's engine) and Firefox never ask the keychain and refuse them.
 function launch(browserType, opts) {
-  return browserType.launch(withArgs(opts));
+  const other = typeof browserType.name === 'function' && browserType.name() !== 'chromium';
+  return browserType.launch(other ? opts : withArgs(opts));
 }
 
 module.exports = { ARGS, withArgs, launch };

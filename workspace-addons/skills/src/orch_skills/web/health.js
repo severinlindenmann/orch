@@ -4,7 +4,7 @@
 // A helper wrote the titles, words and files: always text nodes. window.SkillsHealth({ask, say, h, P, embedded, onUsage})
 // gives {node, load}; onUsage(on) says whether the page with the counts is on here.
 'use strict';
-window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
+window.SkillsHealth = ({ask, say, h, P, embedded, onUsage, looksOnly = () => false}) => {
   const STATE = {
     proposed: ['Not tested', ''], tested: ['Tested', ' working'], accepted: ['Accepted', ' done'],
     rolled_back: ['Undone', ' paused'], stale: ['Out of date', ' attn'], sent_to_admin: ['Sent to your admin', ''],
@@ -47,11 +47,11 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
     else if (done) say(done);
     await load(true);
   }
-  const button = (text, cls, onclick) => h('button', {type: 'button', className: 'btn ' + cls, disabled: !!busy, text, onclick});
+  const button = (text, cls, onclick) => h('button', {type: 'button', 'data-owner-act': '', className: 'btn ' + cls, disabled: !!busy, text, onclick});
 
   function weekly() {
     const off = view.weekly === 'unavailable';
-    const box = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Every Monday 07:00', disabled: off || !!busy});
+    const box = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Every Monday 07:00', disabled: off || !!busy || looksOnly()});
     box.checked = view.weekly === 'on';
     box.addEventListener('change', () => click('Saving…', 'health-weekly', box.checked ? 'on' : 'off', box.checked ? 'It runs every Monday at 07:00.' : 'It no longer runs by itself.'));
     const row = h('label', {className: 'row check-row'}, box, h('span', {text: 'Every Monday 07:00'}), off ? h('span', {className: 'meta', text: 'Needs Automation'}) : null);
@@ -64,7 +64,7 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
       h('div', {className: 'grow'}, h('h2', {id: 'health-h', text: 'Health check'}), h('p', {className: 'meta', role: 'status', text: busy || lastLine()})),
       weekly(),
       ticket && embedded ? h('a', {className: 'btn ghost sm', href: '/#ticket/' + encodeURIComponent(ticket), target: '_top', text: 'See the ticket'}) : null,
-      h('button', {type: 'button', className: 'btn outline', disabled: !!busy || view.running, text: view.running ? 'Checking…' : stopped() ? 'Run it again' : 'Run a health check',
+      h('button', {type: 'button', className: 'btn outline', 'data-owner-act': '', disabled: !!busy || view.running, text: view.running ? 'Checking…' : stopped() ? 'Run it again' : 'Run a health check',
         onclick: () => click('Starting…', 'health-start', 'health', 'A health check starts. It takes about 10 minutes.')}));
   }
 
@@ -129,5 +129,5 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
     onUsage(!!(view && view.usage));
     if (view && view.available && view.running) timer = setTimeout(load, LOOK_AGAIN, true);
   }
-  return {node, load};
+  return {node, load, again: () => { if (view) draw(); }};
 };

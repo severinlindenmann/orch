@@ -31,6 +31,7 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import json
+import os
 import re
 import secrets
 from pathlib import Path
@@ -393,13 +394,18 @@ def _take_started(w, sec: dict, window: str) -> None:
 def _may_record(root: Path, n: int, e: dict) -> None:
     """A person or the review helper of pull request #n. Not a sub-ticket of the review ticket: any helper can
     put its own ticket under another one, so that would let any helper clear a finding (ORCH-789)."""
-    from orch import worktrees
+    from orch import adapters, worktrees
 
     nobody = (
         "Only the security review helper of this pull request or a person records its verdict or its fix. "
         'Ask the person with a run card: orch ask <ticket> "<which fix, in plain words>" '
         f'--run "orch review security {n} fixed-by <fix pull request>".'
     )
+    if seen := adapters.helper_mark(os.environ):  # #5731: a terminal opened from a session inherits it
+        nobody += (
+            f" Are you the person? This terminal belongs to a helper session ({seen} is set): "
+            "open a new terminal window and run it there."
+        )
     try:
         me = worktrees._agent_ticket(root)
     except Refused:

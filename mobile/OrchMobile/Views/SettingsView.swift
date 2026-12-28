@@ -61,6 +61,35 @@ enum WorkspaceAlias {
     static func clear() { UserDefaults.standard.removeObject(forKey: "workspaceAlias") }
 }
 
+/// ORCH-4240: TestFlight builds only. Sends the smoothness report by itself after a freeze, to one of the person's own
+/// workspaces; off until they turn it on.
+struct FreezeReportSettings: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(FreezeReports.toKey) private var to = ""
+    var body: some View {
+        let choices = model.workspaceSummaries.map { (id: $0.id, name: WorkspaceAlias.name(for: $0.workspace)) }
+        let name = choices.first { $0.id == to }?.name
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Send it after a freeze", isOn: Binding(get: { name != nil }, set: { to = $0 ? (choices.first?.id ?? "") : "" }))
+                .themeFont(17).tint(Theme.brand).disabled(choices.isEmpty).accessibilityIdentifier("freeze-reports")
+            // the place is named also with one workspace, where there is nothing to pick
+            Text("At most once a day, to the Inbox of \(name ?? choices.first?.name ?? "a workspace"), through your relay.")
+                .themeFont(13).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if name != nil, choices.count > 1 {
+                // a menu, as in Voice settings: the navigationLink style is plain text outside a List and cannot be tapped
+                HStack {
+                    Text("Workspace").themeFont(17)
+                    Spacer(minLength: 8)
+                    Picker("Workspace", selection: $to) {
+                        ForEach(choices, id: \.id) { Text($0.name).tag($0.id).accessibilityIdentifier("freeze-to-\($0.id)") }
+                    }.pickerStyle(.menu).tint(Theme.muted).labelsHidden().accessibilityIdentifier("freeze-reports-workspace")
+                }.frame(minHeight: 44).accessibilityElement(children: .combine)
+            }
+        }.padding(16).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+    }
+}
+
 struct SettingsView: View {
     @AppStorage("workspaceAliasRevision") private var aliasRevision = 0
     @Environment(AppModel.self) private var model
@@ -139,23 +168,27 @@ struct SettingsView: View {
                     }
                     if PerfLog.enabled {
                         section("Test build") {
-                            if let perfReport {
-                                ShareLink(item: perfReport) {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: "gauge.with.dots.needle.33percent").themeFont(20)
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text("Share smoothness report").themeFont(17)
-                                            Text("Where this phone stuttered or froze. No message text.").themeFont(13).foregroundStyle(Theme.muted)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                        }
-                                        Spacer()
-                                    }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
-                                }.buttonStyle(PressStyle()).accessibilityIdentifier("share-smoothness-report")
-                            } else {
-                                HStack { ProgressView(); Text("Preparing the smoothness report…").themeFont(15).foregroundStyle(Theme.muted) }
-                                    .padding(16).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                            }
-                        }.task { perfReport = await PerfLog.shared.exportFile() }
+                            VStack(spacing: 0) {
+                                if let perfReport {
+                                    ShareLink(item: perfReport) {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "gauge.with.dots.needle.33percent").themeFont(20)
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text("Share smoothness report").themeFont(17)
+                                                Text("Where this phone stuttered or froze. No message text.").themeFont(13).foregroundStyle(Theme.muted)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                            Spacer()
+                                        }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
+                                    }.buttonStyle(PressStyle()).accessibilityIdentifier("share-smoothness-report")
+                                } else {
+                                    HStack { ProgressView(); Text("Preparing the smoothness report…").themeFont(15).foregroundStyle(Theme.muted) }
+                                        .padding(16).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                                }
+                                ShellDivider().padding(.leading, 16)
+                                FreezeReportSettings()
+                            }.task { perfReport = await PerfLog.shared.exportFile() }
+                        }
                     }
                     Button { confirmSignOut = true } label: {
                         Text("Sign out").themeFont(17).foregroundStyle(Theme.danger).padding(.horizontal, 12)
@@ -189,7 +222,7 @@ struct SettingsView: View {
             .sheet(isPresented: $addWorkspace) { AddWorkspaceView().presentationDetents([.medium, .large]) }
     }
     private func icon(_ symbol: String) -> some View {
-        Image(systemName: symbol).themeFont(20).foregroundStyle(Theme.muted).frame(width: 28).accessibilityHidden(true)
+        Image(systemName: symbol).themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.muted).frame(width: 28).accessibilityHidden(true)
     }
     /// One line of Settings: what it is, how it stands, and what is at its end.
     private func row<End: View>(_ symbol: String, _ title: String, _ line: String, @ViewBuilder end: () -> End) -> some View {
@@ -311,7 +344,7 @@ struct WorkspaceSettingsView: View {
                         MuteChoices { changeMute($0) }
                     } label: {
                         HStack {
-                            Text("Notifications").foregroundStyle(Theme.text)
+                            Text("Notifications").foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7)
                             Spacer()
                             Text(value).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
                             Image(systemName: "chevron.up.chevron.down").themeFont(13).foregroundStyle(Theme.muted).accessibilityHidden(true)
@@ -412,10 +445,12 @@ struct VoiceSettingsView: View {
     }
     /// A Settings row: label left, value and menu right.
     private func row<Control: View>(_ label: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack {
-            Text(label).themeFont(17)
-            Spacer(minLength: 8)
-            control().pickerStyle(.menu).tint(Theme.muted).labelsHidden()
+        let menu = control().pickerStyle(.menu).tint(Theme.muted).labelsHidden().fixedSize()
+        // The menu does not say how tall it is once its words wrap: it stood over the rows below. It keeps one line.
+        return ViewThatFits(in: .horizontal) {
+            HStack { Text(label).themeFont(17); Spacer(minLength: 8); menu }
+            VStack(alignment: .leading, spacing: 4) { Text(label).themeFont(17); menu.dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.horizontal, 16).frame(minHeight: 52).accessibilityElement(children: .combine)
     }
     /// ORCH-3434: the switch or menu changes on the tap; only a "no" from the server takes it back (with Try again).

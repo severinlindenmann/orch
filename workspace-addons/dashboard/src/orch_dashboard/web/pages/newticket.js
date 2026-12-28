@@ -5,7 +5,7 @@ const EMPTY_TICKET = 'Describe what needs doing before you continue.';
 // opened (orch's ATTACH_REFUSED: programs, installers, Office files with macros) is refused.
 const ticketFileTypes = {text:/\.(txt|md|csv|tsv|json|log|yml|yaml|toml|ini)$/i, image:/\.(png|jpg|jpeg|gif|webp)$/i,
   document:/\.(pdf|docx|xlsx|pptx|odt|ods|odp|rtf)$/i};
-const TICKET_FILE_RUNS = /\.(exe|msi|msix|com|scr|bat|cmd|dll|sys|cpl|pif|vbs|vbe|wsf|wsh|hta|lnk|jar|apk|app|dmg|pkg|reg|url|scf|command|jse|wsc|msp|appx|appxbundle|msixbundle|appref-ms|settingcontent-ms|desktop|diagcab|iqy|slk|ws|pyw|terminal|workflow|scpt|ade|adp|mde|accde|chm|msc|jnlp|gadget|inf|library-ms|search-ms|doc|dot|docm|dotm|xls|xlt|xlsm|xltm|xlsb|xlam|ppt|pot|pps|pptm|potm|ppsm|ppam|xla|xlm|xlw|xll|wll|ppa|sldm)$/i;
+const TICKET_FILE_RUNS = /\.(exe|msi|msix|com|scr|bat|cmd|dll|sys|cpl|pif|vbs|vbe|wsf|wsh|hta|lnk|jar|apk|app|dmg|pkg|reg|url|scf|command|jse|wsc|msp|appx|appxbundle|msixbundle|appref-ms|settingcontent-ms|desktop|diagcab|iqy|slk|ws|pyw|terminal|workflow|scpt|ade|adp|mde|accde|chm|msc|jnlp|gadget|inf|library-ms|search-ms|doc|dot|docm|dotm|xls|xlt|xlsm|xltm|xlsb|xlam|ppt|pot|pps|pptm|potm|ppsm|ppam|xla|xlm|xlw|xll|wll|ppa|sldm|webloc|inetloc|fileloc|website|rdp|tool|application|xbap|pyz|pyzw|mst|mobileconfig|mdb|accdb)$/i;
 function ticketFileType(name) {
   return Object.keys(ticketFileTypes).find(type => ticketFileTypes[type].test(name)) || (/^[^.].*\.[a-z0-9_-]{1,16}$/i.test(name) ? 'file' : '');
 }
@@ -81,7 +81,8 @@ function ticketFileChip(file, remove, label = file.name) {
 // typed first line was clipped: a sentence, not a title).
 // typed: all the text in the box (for the title); short: what stays in the box (the note); long: the text kept as note.md.
 // ORCH-185: what was typed in New ticket survives Cancel, Esc, the backdrop and Back; the next New ticket brings it
-// back (with a Discard link) until the ticket is made. Pictures and files are not kept, only the text.
+// back (with a Discard link) until the ticket is made. Pictures and files are not kept, only the text and the names of the
+// files: the page asks to add these again (ORCH-6585).
 // ORCH-4802: the text is also kept in this tab's sessionStorage, so a reload (orch reloads after an update) keeps it.
 const TICKET_DRAFT_AT = 'orch.draft.newticket';
 function ticketDraftStore(draft) {
@@ -241,6 +242,7 @@ function ticketForm(t, {host = null} = {}) {
   let planBox = null, planLabel = null, reviewBox = null, pinBox = null;
   const reviewDefault = !(typeof state !== 'undefined' && state && state.settings?.auto_reviewer_on === true);
   let pastedText = '', files = [], reading = Promise.resolve(), closed = false;
+  let addStep = null, partsRow = null;  // Split into parts, and the row under More it sits in (one button, ORCH-6421)
   let updateAttachments = () => {}, grow = () => {}, readInto = null;
   const steps = [];  // ORCH-14: an epic. Each entry becomes its own ticket inside the new one, with its own text and files
   const updateValidity = () => {
@@ -254,12 +256,17 @@ function ticketForm(t, {host = null} = {}) {
   // ORCH-3022 (owner picked draft A): a refusal for one password or token carries "Keep it as a key and save".
   // keepName is the name sent with the next press; secretSeen keeps the refused text out of the unsent draft.
   let keepName = '', secretSeen = false, offer = null;
+  // The files of an unsent draft that must be added again, by name; one that was added again leaves the line (sayLost)
+  let lostFiles = [], sayLost = () => {};
+  const fileNames = () => [...files.map(file => file.name), ...steps.flatMap((step, i) => step.files.map(file => file.name + ' (part ' + (i + 1) + ')'))];
   const unsent = () => {
-    const draft = {text:inputs.text.value, pasted:pastedText, done:inputs.done_when?.value || '', steps:steps.map(step => step.input.value)};
-    const has = draft.text.trim() || draft.pasted || draft.done.trim() || draft.steps.some(x => x.trim());
+    const names = fileNames();
+    const draft = {text:inputs.text.value, pasted:pastedText, done:inputs.done_when?.value || '', steps:steps.map(step => step.input.value), files:[...lostFiles.filter(x => !names.includes(x)), ...names]};
+    const has = draft.text.trim() || draft.pasted || draft.done.trim() || draft.steps.some(x => x.trim()) || draft.files.length;
     return !sent && !secretSeen && has ? draft : null;  // a refused password is never kept for later
   };
   const keepDraft = () => { if (!t && !closed) ticketDraftStore(unsent()); };
+  const filesChanged = () => { sayLost(); keepDraft(); };
   d.addEventListener('input', keepDraft);
   d.addEventListener('paste', () => setTimeout(keepDraft, 0));  // a long paste goes to the text kept as a file, with no input event
   d.addEventListener('close', () => {
@@ -299,7 +306,7 @@ function ticketForm(t, {host = null} = {}) {
         if (file.url) URL.revokeObjectURL(file.url);
         updateAttachments();
       }));
-      help.hidden = !pastedText; updateValidity();
+      help.hidden = !pastedText; updateValidity(); filesChanged();
     };
     // Reads picked, dropped or pasted files into a list (the ticket's own or a part's), one after the other: the
     // submit waits for `reading`, so nothing is sent half read.
@@ -357,14 +364,15 @@ function ticketForm(t, {host = null} = {}) {
       stepHelp.hidden = !steps.length;
       addStep.textContent = steps.length ? '＋ Add another part' : '＋ Split into parts';
       // the first press sits beside Add files; once there are parts, "Add another part" follows the last one
-      if (steps.length) stepFoot.append(addStep); else attach.after(addStep);  // Start after a ticket stays last in the row
+      if (steps.length) stepFoot.append(addStep); else if (partsRow) partsRow.prepend(addStep); else attach.after(addStep);  // Start after a ticket stays last in the row
+      if (partsRow) sayWhat();
     };
     const newStep = () => {
       const step = {files:[]}, box = el('div', 'new-ticket-step'), top = el('div', 'new-ticket-step-row');
       step.head = el('span', 'meta new-ticket-step-name');
       step.remove = button('Remove', 'btn ghost sm', () => {
         for (const file of step.files) if (file.url) URL.revokeObjectURL(file.url);
-        steps.splice(steps.indexOf(step), 1); box.remove(); renumber();
+        steps.splice(steps.indexOf(step), 1); box.remove(); renumber(); filesChanged();
       });
       const text = el('textarea', 'input'); text.name = 'step'; text.rows = 1; text.maxLength = 500000;
       text.placeholder = 'What needs doing in this part?';
@@ -373,11 +381,14 @@ function ticketForm(t, {host = null} = {}) {
       top.append(step.head, text, step.attach, step.remove);
       const stepError = el('p', 'bad new-ticket-file-error'); stepError.setAttribute('role', 'alert');
       const stepChips = el('ul', 'new-ticket-files'); stepChips.setAttribute('aria-label', 'Files for this part');
-      const draw = () => stepChips.replaceChildren(...step.files.map(file => ticketFileChip(file, () => {
-        step.files.splice(step.files.indexOf(file), 1);
-        if (file.url) URL.revokeObjectURL(file.url);
-        draw();
-      })));
+      const draw = () => {
+        stepChips.replaceChildren(...step.files.map(file => ticketFileChip(file, () => {
+          step.files.splice(step.files.indexOf(file), 1);
+          if (file.url) URL.revokeObjectURL(file.url);
+          draw();
+        })));
+        filesChanged();
+      };
       const add = incoming => readInto(incoming, step.files, stepError, draw);
       stepPicker.addEventListener('change', () => { add(Array.from(stepPicker.files)); stepPicker.value = ''; });
       box.addEventListener('drop', event => {  // a drop on a part is that part's, not the epic's
@@ -396,7 +407,7 @@ function ticketForm(t, {host = null} = {}) {
       return step;
     };
     d.newStep = newStep;
-    const addStep = button('', 'btn outline sm new-ticket-add-step', newStep);
+    addStep = button('', 'btn outline sm new-ticket-add-step', newStep);
     fileBar.append(chips, attach);
     fields.append(status, fileBar, picker, fileError, hint, help, stepHelp, stepList, stepFoot); updateAttachments(); renumber();
     // Helper (owner, 25 Nov): only the helpers this workspace really has, by name only (no "good at" lines). Several:
@@ -490,10 +501,13 @@ function ticketForm(t, {host = null} = {}) {
   const error = el('p', 'bad'); error.setAttribute('role', 'alert');
   const reload = button('Reload ticket', 'outline sm', async () => { await refresh(); await window.orch.close(d); const latest = ticketOf(t?.id); if (latest) ticketForm(latest); });
   reload.hidden = true;
-  const submit = el('button', 'btn primary', t ? 'Save changes' : 'Save ticket'); submit.type = 'submit';
+  // ORCH-6421 (draft R of ORCH-6356): on the page, with a helper, there is one button. Create ticket makes the ticket and
+  // orch sets it up (pages/ticketsetup.js); everything else is folded under More. With no helper it only saves.
+  const one = onPage && !noHelper;
+  const submit = el('button', 'btn primary', t ? 'Save changes' : one ? 'Create ticket' : 'Save ticket'); submit.type = 'submit';
   // ORCH-1852: Save ticket is the main button (and Enter with Cmd or Ctrl); Start now is the explicit, outlined
   // choice beside it, offered only when this workspace has a helper. Nothing starts a helper without that press.
-  const startBtn = t || noHelper ? null : button('Start now', 'outline new-ticket-save-btn', () => { if (!created) startAfter = true; form.requestSubmit(); });
+  const startBtn = t || noHelper || one ? null : button('Start now', 'outline new-ticket-save-btn', () => { if (!created) startAfter = true; form.requestSubmit(); });
   let startAfter = false, startOff = false;  // startOff: the picked helper tool is not signed in (ORCH-3732)
   let go = null, startCell = null;
   if (!t) {
@@ -505,7 +519,17 @@ function ticketForm(t, {host = null} = {}) {
     const saveLine = el('p', 'meta new-ticket-what'), startLine = el('p', 'meta new-ticket-what'), startFix = el('span', 'start-fix');
     startFix.hidden = true;
     saveLine.setAttribute('role', 'status');
+    const sayOne = () => {
+      const logins = typeof state !== 'undefined' ? state?.logins : null, H = window.DashHelpers, sw = startWhen?.value();
+      const off = H?.helperStartReason ? H.helperStartReason(logins, helperChoice()) : '', item = off ? H.helperSignedOut(logins, helperChoice()) : null;
+      saveLine.textContent = sw ? (sw.now ? 'Your helper begins at once. This uses paid helper time.' : 'It waits for the other ticket. Costs nothing now.')
+        : steps.length ? 'Makes the ticket and its parts. Nothing starts yet.'
+        : off ? off + ' The ticket is kept as you wrote it.' : 'orch sets it up and starts it. You can change, stop or delete it there.';
+      const fix = off && item && typeof signInAction === 'function' ? signInAction(item, 'new-ticket-sign-in') : null;
+      startFix.replaceChildren(...(fix ? [fix] : [])); startFix.hidden = !fix;
+    };
     sayWhat = () => {
+      if (one) { sayOne(); return; }
       if (!startBtn) return;
       const who = whoName();
       // ORCH-3411: what one preparation costs, so Save is not a hidden spend (owner 8 Dec, option A); ORCH-3743: said
@@ -535,7 +559,7 @@ function ticketForm(t, {host = null} = {}) {
       submit.textContent = !sw ? 'Save ticket' : sw.now ? 'Save and start' : 'Save and wait';
       if (sw) saveLine.textContent = sw.now ? who + ' begins at once. This uses paid helper time.' : 'Costs nothing now. When it starts it uses paid helper time.';
     };
-    if (!startBtn) {
+    if (!startBtn && !one) {
       const bad = typeof state !== 'undefined' && state?.settings?.file_problem;
       if (bad) saveLine.textContent = clean(bad.text) + ' ' + clean(bad.fix) + ' Until then a ticket cannot be saved.';  // ORCH-5110
       else {
@@ -547,12 +571,13 @@ function ticketForm(t, {host = null} = {}) {
     submit.addEventListener('click', () => { if (!created) startAfter = false; });  // a retry keeps the first choice
     submit.className = 'btn primary new-ticket-save-btn';
     const saveCell = el('div', 'new-ticket-choice'); saveCell.append(submit, saveLine);
+    if (one) saveCell.append(startFix, el('p', 'meta new-ticket-keys', 'Ctrl or ⌘ + Enter: Create ticket.'));
     const buttons = el('div', 'new-ticket-buttons'); buttons.append(saveCell);
     if (startBtn) { startCell = el('div', 'new-ticket-choice'); startCell.append(startBtn, startLine, startFix, planLabel); buttons.append(startCell); }
     actions.className = 'actions new-ticket-cancel'; buttons.append(actions);
     go = el('div', 'new-ticket-go'); go.append(error, buttons);
     sayWhat();
-    newTicketSay = () => { if (startBtn.isConnected) sayWhat(); else newTicketSay = null; };  // a sign-in that ends turns Start now on
+    newTicketSay = () => { if ((startBtn || submit).isConnected) sayWhat(); else newTicketSay = null; };  // a sign-in that ends turns Start now on
   } else actions.append(submit);
   const startNow = async (quiet = false) => {
     // Save ticket prepares the ticket in the background (ORCH-738): no word on screen when it cannot
@@ -569,7 +594,14 @@ function ticketForm(t, {host = null} = {}) {
   };
   if (t) form.append(fields, error, reload, actions);
   else {
-    form.append(fields, ...(spaceBox ? [spaceBox] : []), ...(helperBox ? [helperBox] : []), go, more, reload);
+    if (one) {  // the page is as simple as its first line: the text, its files, one button; the rest is one press away
+      const fold = el('details', 'new-ticket-fold'), row = el('div', 'new-ticket-file-bar'), after = fields.querySelector?.('.new-ticket-start-when');
+      const block = fields.querySelector?.('.start-when');
+      row.append(addStep, ...(after ? [after] : []));
+      partsRow = row;
+      fold.append(el('summary', '', 'More'), row, ...(block ? [block] : []), ...(spaceBox ? [spaceBox] : []), ...(helperBox ? [helperBox] : []), more);
+      form.append(fields, go, fold, reload); form.className += ' one';
+    } else form.append(fields, ...(spaceBox ? [spaceBox] : []), ...(helperBox ? [helperBox] : []), go, more, reload);
     if (spaceBox) { form.className += ' has-space'; window.UI?.select?.enhance?.(spacePick); }
     if (!helperBox) form.className += ' no-helper';  // the optional settings take the whole right column
   }
@@ -634,7 +666,7 @@ function ticketForm(t, {host = null} = {}) {
     box.scrollIntoView?.({block:'nearest'}); keep.focus();
   };
   // Cmd+Enter (Ctrl+Enter) saves from any field, like the Save button.
-  form.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented) { event.preventDefault(); if (!created) startAfter = false; form.requestSubmit(); } });
+  form.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented) { event.preventDefault(); if (event.repeat) return; if (!created) startAfter = false; form.requestSubmit(); } });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const hadFocus = !!document.activeElement && form.contains(document.activeElement);  // ORCH-4802
@@ -648,11 +680,12 @@ function ticketForm(t, {host = null} = {}) {
     submit.disabled = true; error.textContent = ''; reload.hidden = true;
     // At once: the button that was pressed says what is happening (the helper start can take a while).
     const busy = startAfter && startBtn && !startBtn.hidden && !startCell?.hidden ? startBtn : submit, busyText = busy.textContent;
-    busy.textContent = t || !startAfter ? 'Saving…' : 'Starting…'; busy.setAttribute('aria-busy', 'true'); if (startBtn) startBtn.disabled = true;
+    const choose = one && !created && !sw && !steps_().length;  // orch chooses and shows it on the ticket's own page
+    busy.textContent = choose ? 'Creating…' : t || !startAfter ? 'Saving…' : 'Starting…'; busy.setAttribute('aria-busy', 'true'); if (startBtn) startBtn.disabled = true;
     const idle = () => { launch?.fail(); launch = null; form.hidden = false; heads().forEach(n => { n.hidden = false; }); busy.textContent = busyText; busy.removeAttribute?.('aria-busy'); busy.ariaBusy = null; if (startBtn) startBtn.disabled = creationUnresolved || startOff; };
     togetherDone = false; epicProblems = [];
     // On the page the form steps aside for the starting moment at once (ORCH-1037); a refusal brings it back.
-    if (onPage && window.UI?.launch) {
+    if (onPage && !choose && window.UI?.launch) {
       const labels = [...(keepName ? ['Keeping the key ' + keepName] : []), 'Creating the ' + (steps_().length ? 'tickets' : 'ticket'), ...(startAfter ? ['Starting your helper'] : []), 'Opening it'];
       launch = window.UI.launch({title:startAfter ? 'Starting…' : 'Saving…', sub:ticketTextTitle(inputs.text.value || pastedText || files[0]?.name || '', 80), steps:labels});
       launchAt = Date.now(); form.hidden = true; heads().forEach(n => { n.hidden = true; }); d.append(launch.el);
@@ -686,7 +719,7 @@ function ticketForm(t, {host = null} = {}) {
         const previous = new Set(tickets().map(t => t.id));
         const planFirst = (startAfter || !startBtn) && !!planBox?.checked;
         const epic = epicMade = steps.some(step => ticketStepArgs(step.input.value, step.files, 'x'));
-        const args = {...base, ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(pinBox?.checked ? {pinned:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...(sw && !sw.now ? {start_when:{ref:sw.ref, on:sw.on}} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]])), ...(spacePick?.value ? {space:spacePick.value} : {})};
+        const args = {...base, ...(choose ? {choose:true} : {}), ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(pinBox?.checked ? {pinned:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...(sw && !sw.now ? {start_when:{ref:sw.ref, on:sw.on}} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]])), ...(spacePick?.value ? {space:spacePick.value} : {})};
         // ORCH-185: the epic and its tickets go in ONE request (all checked before anything is made) when they fit; a
         // bigger set (many pictures) still goes one ticket at a time, as before.
         const filled = epic ? steps.filter(step => ticketStepArgs(step.input.value, step.files, 'x')) : [];
@@ -744,6 +777,11 @@ function ticketForm(t, {host = null} = {}) {
         const byOrch = !Array.isArray(created.history) || created.history.some(x => /^Added to the space .* by orch$/.test(x?.text || ''));
         const sp = spacePick?.value === 'auto' && created.space && byOrch ? array(state?.spaces).find(x => x && x.id === created.space) : null;
         ticketSpaceAdded = sp ? {id:created.id, space:sp.id, name:sp.name, icon:sp.icon || ''} : null;
+        if (choose && typeof setupBegin === 'function') {
+          setupBegin(created.id);
+          if (!closed) { newTicketFrom = ''; location.hash = href(created.id); } else window.orch.toast('Ticket created', 'ok');
+          return;
+        }
         if (onPage) { await launchInto(created); return; }
         window.orch.toast(waitSent ? (state?.starts_waits === false ? 'Saved. It waits until ' : 'Saved. It starts by itself when ') + waitSent.label + '.' : startAfter ? (epicMade ? 'Ticket and its parts created' : 'Ticket created') : 'Saved. The ' + (epicMade ? 'ticket and its parts are' : 'ticket is') + ' open; start it when you are ready.', 'ok');
         window.orch.close(d);
@@ -773,13 +811,22 @@ function ticketForm(t, {host = null} = {}) {
   });
   if (!t && ticketDraft) {
     const draft = ticketDraft;
+    lostFiles = Array.isArray(draft.files) ? draft.files : [];
     inputs.text.value = draft.text; pastedText = draft.pasted; inputs.done_when.value = draft.done;
     const back = [];
     for (const text of draft.steps) { const step = d.newStep?.(); if (step) { step.input.value = text; back.push(step); } }
     updateAttachments(); updateValidity(); grow();
-    const note = el('p', 'meta new-ticket-draft', 'Your unsent text from before is back. ');
-    note.append(button('Discard', 'new-ticket-link', () => {
-      ticketDraft = null; ticketDraftStore(null); inputs.text.value = ''; inputs.done_when.value = ''; pastedText = ''; updateAttachments(); updateValidity(); grow(); note.remove();
+    const note = el('p', 'meta new-ticket-draft'), words = el('span');
+    sayLost = () => {
+      const names = fileNames(), lost = lostFiles.filter(x => !names.includes(x)), text = draft.text.trim() || draft.pasted || draft.done.trim() || draft.steps.some(x => x.trim());
+      note.hidden = !lost.length && !text;
+      if (!lost.length) { words.replaceChildren(el('span', '', 'Your unsent text from before is back. ')); return; }
+      words.replaceChildren(el('span', '', (text ? 'Your text is back. ' : '') + 'Please add ' + (lost.length === 1 ? 'this file' : 'these files') + ' again: '),
+        el('strong', '', lost.slice(0, 5).join(', ')), el('span', '', lost.length > 5 ? ' and ' + (lost.length - 5) + ' more ' : ' '));
+    };
+    sayLost();
+    note.append(words, button('Discard', 'new-ticket-link', () => {
+      lostFiles = []; ticketDraft = null; ticketDraftStore(null); inputs.text.value = ''; inputs.done_when.value = ''; pastedText = ''; updateAttachments(); updateValidity(); grow(); note.remove();
       for (const step of back) if (step.box.isConnected) step.remove.click();  // the parts that came back with it (ORCH-5239)
     }));
     fields.prepend(note);

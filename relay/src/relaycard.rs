@@ -384,18 +384,23 @@ pub fn plain_name(s: &str) -> bool {
     use unicode_general_category::GeneralCategory as G;
     unicode_normalization::is_nfc(s)
         && s.chars().all(|c| {
-            !matches!(
-                unicode_general_category::get_general_category(c),
-                G::Control
-                    | G::Format
-                    | G::PrivateUse
-                    | G::Surrogate
-                    | G::LineSeparator
-                    | G::ParagraphSeparator
-            ) && !(c != ' '
-                && unicode_general_category::get_general_category(c) == G::SpaceSeparator)
-                && !invisible(c)
+            !(c != ' ' && unicode_general_category::get_general_category(c) == G::SpaceSeparator)
+                && !unseen(c)
         })
+}
+
+/// A character that shows nothing, or nothing anybody could know.
+pub(crate) fn unseen(c: char) -> bool {
+    use unicode_general_category::GeneralCategory as G;
+    matches!(
+        unicode_general_category::get_general_category(c),
+        G::Control
+            | G::Format
+            | G::PrivateUse
+            | G::Surrogate
+            | G::LineSeparator
+            | G::ParagraphSeparator
+    ) || invisible(c)
 }
 
 /// Code points that show nothing although their category is a letter, mark or symbol (fillers, variation

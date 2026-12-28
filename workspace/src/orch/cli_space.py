@@ -374,7 +374,7 @@ def _reports_text(res: dict) -> str:
             t = c["ticket"] or {}
             tail = f'  (answer: orch answer {t.get("key") or t.get("id")} {q["id"]} "<answer>")'
         elif q:
-            tail = f"  (answered: {q['answer']})"
+            tail = f"  (answered: {q['said']})"
         out.append(f"{(c.get('at') or '')[:16]}  {c['text']}{tail}")
     return "\n".join(out)
 
@@ -396,7 +396,9 @@ def _work(args, root: Path, cmd: str, by: str) -> bool:
         return _run_now(args, root, by)
     if cmd == "unrun":
         r = spaces_work.take_out(root, args.space, args.item, by)
-        _out(args, {"ok": True, **r}, "Taken out of Run now: " + ", ".join(r["taken"]))
+        said = ["Taken out of Run now: " + ", ".join(r["taken"])]
+        said += [f"{k} still waits {words} and starts later" for k, words in r["waits"].items()]
+        _out(args, {"ok": True, **r}, "\n".join(said))
         return True
     if cmd == "hold":
         import os

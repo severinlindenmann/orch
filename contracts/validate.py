@@ -6,7 +6,7 @@ chat-groups.schema.json and the host rules in cg_rules), and the transcription A
 against transcription-api.schema.json, the relay's reading of each answer, the result-key HKDF). Every examples/<kind>/ folder needs at least one valid-* and one invalid-* file.
 
 Run: uv run --python ">=3.11" --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py [<kind> ...]
-With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone, reach, phone-find) only those draft-02 checks run.
+With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone, reach, phone-find, mcp-shared) only those draft-02 checks run.
 """
 import base64
 import hashlib
@@ -3129,7 +3129,17 @@ def kind_reach():
     _core_clean("reach")
 
 
+def kind_mcp_shared():
+    import validate_mcp_shared  # its own file: a second reading of a whole route (ORCH-5189)
+
+    for folder, name in (("refresh", "refresh"), ("request", "request"), ("answer", "answer"), ("log", "log_line")):
+        check = _w("mcp-shared", name)
+        _examples(f"mcp-shared-{folder}", lambda d, check=check: _msgs(check, d))
+    validate_mcp_shared.check(_vec("mcp-shared-v1.json"), HERE, lambda n: _w("mcp-shared", n), _expect, fails.append)
+
+
 KINDS = {
+    "mcp-shared": kind_mcp_shared,
     "reach": kind_reach,
     "review-card": kind_review_card,
     "activity": kind_activity,

@@ -264,9 +264,12 @@ def clicked(root: Path, url: str, seen: str | None, head: str | None) -> tuple[d
     return change(root, go)
 
 
-def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, **extra) -> tuple[dict, bool]:
+def add(
+    root: Path, url: str, ticket: str | None, by: str, first: bool = False, move: bool = False, **extra
+) -> tuple[dict, bool]:
     """Put a pull request at the end of the line. Already waiting or running: that entry, not a second one.
     first: it fixes the red base branch; it goes ahead of every waiting entry not marked first.
+    move: somebody named the ticket, so an entry already in line goes to it and keeps its place (#5784).
     extra: what was seen at add time (base, login)."""
     repo, number = parse_url(url)
     url = f"https://github.com/{repo}/pull/{number}"
@@ -275,7 +278,7 @@ def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, 
         old = find(rows, url)
         if old and old.get("state") not in FINISHED:
             old.pop("leave", None)  # asked out while its group ran, then wanted again: it stays
-            if ticket and not old.get("ticket"):
+            if ticket and (move or not old.get("ticket")):
                 old["ticket"] = ticket
             if first and not old.get("first"):
                 old["first"] = True
@@ -333,12 +336,13 @@ def remove(root: Path, url: str, by: str) -> bool:
     return change(root, go)
 
 
-def set_state(root: Path, url: str, state: str, why: str, **extra) -> dict | None:
-    """Change the newest entry of url that is not finished. Returns a copy of it, or None."""
+def set_state(root: Path, url: str, state: str, why: str, entry: str | None = None, **extra) -> dict | None:
+    """Change the newest entry of url that is not finished. Returns a copy of it, or None. entry: only the entry
+    with this id; one taken out and added again meanwhile is another one (#6339)."""
 
     def go(rows):
         row = find(rows, url)
-        if row is None or row.get("state") in FINISHED:
+        if row is None or row.get("state") in FINISHED or (entry and row.get("id") != entry):
             return None
         row.update(state=state, why=why, **extra)
         if state in FINISHED:

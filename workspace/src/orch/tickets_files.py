@@ -162,7 +162,13 @@ def _attach_file(
             hint=f"orch ticket attach <ticket> --name {name} < {shlex.quote(str(given))}\n"
             "Then give the path it prints with --file.",
         )
-    if rel is None or ".." in rel.parts:
+    if rel is None:  # ORCH-6532: no command reads it from there, but the way on is always named
+        raise Refused(
+            outside,
+            hint="A file you made for this ticket goes in the folder `orch ticket artifacts-dir <ticket>` "
+            "prints.\nThen give that path with --file.",
+        )
+    if ".." in rel.parts:
         raise inside
     cur = src_base
     for part in rel.parts:
@@ -447,8 +453,9 @@ ATTACH_ORIGINALS = {
 # CSP) or hands it out as a download. The Inbox does the same for what a person puts on a ticket and for the
 # person's own drops (ORCH-4692, inbox_place.any_type). Files that run when a person opens them
 # (double-click) stay out: programs, installers, scripts Windows runs by itself, shortcuts, Office files with
-# macros. What is put on a ticket from outside with no person's click keeps the short lists above (a
-# workspace's request may also bring a zip and text that is not UTF-8: relay._attach_request_file, ORCH-4967).
+# macros. A disk image (iso, img, vhd) may be attached: opening it only shows its files (ORCH-6495). What is
+# put on a ticket from outside with no person's click keeps the short lists above (a workspace's request may
+# also bring a zip and text that is not UTF-8: relay._attach_request_file, ORCH-4967).
 ATTACH_REFUSED = frozenset(
     {
         *("exe", "msi", "msix", "com", "scr", "bat", "cmd", "dll", "sys", "cpl", "pif", "vbs", "vbe", "wsf"),
@@ -459,6 +466,9 @@ ATTACH_REFUSED = frozenset(
         *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
         *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "xla", "xlm", "xlw", "xll", "wll", "ppa"),
         *("sldm",),
+        *("webloc", "inetloc", "fileloc", "website", "rdp", "tool", "application", "xbap"),
+        *("pyz", "pyzw", "mst"),
+        *("mobileconfig", "mdb", "accdb"),
     }
 )
 ATTACH_MAX = 25 * 1024 * 1024  # one attached file: the one limit (dashboard and Focus use it too)

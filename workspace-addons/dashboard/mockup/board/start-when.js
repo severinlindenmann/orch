@@ -14,7 +14,7 @@ const EVENTS={review:'is in Review',done:'is Done'};
 const find=k=>TICKETS.find(t=>t.key===k)||TICKETS[0];
 const helper=()=>'your helper';  // ORCH-3743: never the tool's name
 const byHand=P.get('auto')==='off';  // ORCH-5105: ?auto=off, nothing here starts it by itself
-const saveBtn=$('#save-btn'),saveLine=$('[data-save-line]');let savedLine=saveLine.textContent,on=false;
+const saveLine=$('[data-save-line]');let savedLine=saveLine.textContent,on=false;
 function setURL(k,v){const u=new URL(location.href);if(v==null)u.searchParams.delete(k);else u.searchParams.set(k,v);try{history.replaceState(null,'',u)}catch{}}
 const already=(t,e)=>e==='review'?t.status==='Review':false;
 
@@ -30,18 +30,17 @@ row.append(l1,l2);
 const line=mk('p','meta start-when-line');line.setAttribute('role','status');
 box.append(head,row,line);
 const btn=mk('button','btn outline sm','＋ Start after a ticket');btn.type='button';btn.setAttribute('aria-expanded','false');btn.setAttribute('aria-controls','start-when');
-$('#epic-add').after(btn);$('.new-ticket-file-hint').after(box);
+$('#epic-add').after(btn);$('#more-bar').after(box);
 
 function say(){
   const t=find(sel.value),e=ev.value,who=helper(),now=already(t,e);
   line.className='meta start-when-line'+(now?' warn':'');
   line.textContent=now?t.key+' is already in Review: '+who+' starts as soon as you save.':t.key+' is '+t.status+' now. This ticket waits'+(byHand?'. When '+t.key+' '+EVENTS[e]+', open this ticket and press Start now.':'; '+who+' starts when '+t.key+' '+EVENTS[e]+' and gets its summary and results.');
-  if(on){saveBtn.textContent=now?'Save and start':'Save and wait';saveLine.textContent=now?'Your helper begins at once. This uses paid helper time.':'Costs nothing now. When it starts it uses paid helper time.'}
+  if(on){saveLine.textContent=now?'Your helper begins at once. This uses paid helper time.':'It waits for the other ticket. Costs nothing now.'}
 }
 function use(yes){
   on=yes;box.hidden=!yes;btn.hidden=yes;btn.setAttribute('aria-expanded',String(yes));
-  const cell=$('[data-start-cell]');if(cell&&document.body.dataset.helper!=='none')cell.hidden=yes;
-  if(yes){[sel,ev].forEach(x=>window.UI?.select?.enhance?.(x));say()}else{saveBtn.textContent='Save ticket';saveLine.textContent=savedLine}
+  if(yes){[sel,ev].forEach(x=>window.UI?.select?.enhance?.(x));say()}else{saveLine.textContent=savedLine}
   setURL('after',yes?sel.value:null);
 }
 btn.onclick=()=>{use(true);sel.focus()};rm.onclick=()=>{use(false);btn.focus()};

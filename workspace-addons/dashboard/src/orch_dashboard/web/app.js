@@ -387,6 +387,7 @@ const navMoreOpen = () => navRead(NAV_MORE) === 'open';
 // (place = "settings") wait under More (D2 A: nothing is hidden for good).
 const menuPages = () => addons().filter(a => a.dashboard && a.dashboard.panel !== 'phone');
 let lastOk = 0, lastFetch = 0;
+let stateOldAt = 0, oldChanged = false;  // noteOld: since when the copy misses changes (0: it does not); changed: not drawn yet
 function paintUpdated() {
   const node = document.getElementById('updated');
   if (!node) return;
@@ -394,8 +395,10 @@ function paintUpdated() {
   const down = banner && banner.hidden === false && banner.dataset.kind !== 'slow';
   // unreachable or failing: the real time of the last good answer, never a fresh-looking "just now"; in the one date and
   // time format of every page ("today 15:34", ORCH-3780: not the browser's "03:35 PM")
-  const at = new Date(lastOk), when = window.UI?.stamp ? window.UI.stamp(at) : at.toTimeString().slice(0, 5);
-  const text = !lastOk ? '' : down ? ' · Last updated ' + when : ' · ' + window.DashHelpers.updatedText(lastOk, Date.now());
+  // ORCH-6431: the same for a page that misses changes for a while (noteOld)
+  const old = typeof stateOldAt === 'undefined' ? 0 : stateOldAt;
+  const at = new Date(old || lastOk), when = window.UI?.stamp ? window.UI.stamp(at) : at.toTimeString().slice(0, 5);
+  const text = !lastOk ? '' : down || old ? ' · Last updated ' + when : ' · ' + window.DashHelpers.updatedText(lastOk, Date.now());
   if (node.textContent !== text) node.textContent = text;
 }
 // ORCH-3004 (4 Dec look): the page name in the top bar stays a whole word. When it is cut (beside an open side panel, on a
@@ -645,7 +648,9 @@ globalThis.addEventListener?.('message', e => {
 // loaded, and when the window crosses the phone width. A yes or no only, to this page's own frames.
 const windowWide = () => !!globalThis.matchMedia?.('(min-width: 721px)').matches;
 function postWindowWide(win) {
-  try { win?.postMessage({type:'orch.window', wide:windowWide()}, '*'); } catch (_) { /* the page was left */ }  // the frame's origin is opaque (sandboxed)
+  // ORCH-6586: owner false: the add-on page says who can change it, in place of buttons that would only refuse
+  const owner = typeof ownerOnly !== 'object' || !ownerOnly.may;
+  try { win?.postMessage({type:'orch.window', wide:windowWide(), owner}, '*'); } catch (_) { /* the page was left */ }  // the frame's origin is opaque (sandboxed)
 }
 const embedFrames = () => [...(globalThis.document?.querySelectorAll?.('iframe.embed') || [])];
 globalThis.addEventListener?.('message', e => {
@@ -896,9 +901,10 @@ function render(arrived = new Set()) {
     if (!mounts.has(host)) {
       const t = ticketOf(host.dataset.ticket), q = array(t?.questions).find(q => q.id === host.dataset.question);
       // ORCH-2140 W3: on the ticket page the question already stands above its card, so the card is the plain one
-      // ORCH-3902: Home's Needs you row is the compact card (its choices at the row's end, 5 s Undo, never at once)
+      // ORCH-3902: Home's Needs you row is the compact card (its choices at the row's end). Every answer waits 5 s with Undo,
+      // on the ticket page too (ORCH-6585): once a helper read it, an answer cannot be taken back
       const compact = host.dataset.compact === '1';
-      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:!compact, kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended})), ...requestCard(q)},
+      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended})), ...requestCard(q)},
         {plain:!!host.closest('.ticket-page .next-question, .ticket-page .ticket-question'), compact, fill:host.dataset.fill === '1', row:compact ? host.closest('[data-need-row]') : undefined});
     }
   });
@@ -1116,7 +1122,7 @@ async function act(op, args, opts = {}) {
         const text = window.DashHelpers.answerText(res.status, await res.text()); queued = op === 'run.start' && /waits in line/i.test(text);
         const keepKey = res.headers?.get?.('X-Orch-Keep-Key') || '';  // ORCH-3022: the name Keep it as a key offers
         const keepPart = Number.parseInt(res.headers?.get?.('X-Orch-Keep-Part') ?? '', 10);  // ORCH-4312: which part of an epic
-        return {ok:false, status:res.status, text, queued, ...heldOf(op, res), ...(keepKey ? {keepKey} : {}), ...(keepKey && keepPart >= 0 ? {keepPart} : {})};
+        return {ok:false, status:res.status, text, queued, ...(res.headers?.get?.('X-Orch-Decided') === '1' ? {decided:true} : {}), ...heldOf(op, res), ...(keepKey ? {keepKey} : {}), ...(keepKey && keepPart >= 0 ? {keepPart} : {})};
       }
       next = await actAnswer(await res.json(), held);
     } catch (err) {
@@ -1229,6 +1235,15 @@ async function actAnswer(next, held = state) {
 // A notice that comes while a fetch or a change is under way is kept, never dropped: that fetch may have read the
 // tickets before the change (load_state reads tickets first, run status last), so one more fetch follows it.
 let refreshAgain = false;
+// ORCH-6431: since when the copy this page shows misses changes (0: it holds them all). Said from STATE_OLD_MS on: a
+// normal build takes a few seconds and is no news.
+const STATE_OLD_MS = 30000;
+function noteOld(res) {
+  const ms = Number(res.headers?.get?.('X-State-Behind-Ms')) || 0, was = stateOldAt;
+  // the same moment as before, but for the time the answer took on its way: the words stay still
+  stateOldAt = ms < STATE_OLD_MS ? 0 : was && Math.abs(Date.now() - ms - was) < 5000 ? was : Date.now() - ms;
+  return stateOldAt !== was;
+}
 let wantFull = false;  // the last delta did not fit the state held: ask for the whole state once
 // ORCH-3569: no sign-in (an ended or old session, a restart that did not keep it): the sign-in opens at once, whatever
 // words the 401 carries (session.js knows only the server's own), never the loading shapes and "Still loading".
@@ -1276,6 +1291,7 @@ async function refresh() {
     if (res.headers?.get?.('X-Orch-Updated') === '1') { location.reload(); return; }
     if (!res.ok) { failKind = 'error'; throw new Error('Could not load the workspace.'); }
     noteBoot(res);
+    if (noteOld(res)) oldChanged = true;
     let next = await res.json();
     if (next.delta) {  // only what changed since the revision held (ORCH-517); a delta that does not fit: the whole state
       const merged = window.DashHelpers.applyStateDelta(base, next);
@@ -1287,6 +1303,7 @@ async function refresh() {
       connection.hidden = true;
       lastOk = Date.now();
       paintUpdated();
+      if (oldChanged) { oldChanged = false; render(); }
       return;
     }
     if (writing || version !== mutation) { refreshAgain = true; return; }
@@ -1295,7 +1312,8 @@ async function refresh() {
     paintUpdated();
     // rev is the server's hash of the whole state (every ticket field, runs, needs ...); without one, always take it.
     window.DiagTrail?.install(window).state(state?.rev, next.rev, res.headers.get('X-State-Age-Ms'));  // client vs server revision, cache age
-    if (!state || !next.rev || next.rev !== state.rev) { if (saving.size) savedOver = true; accept(next); }
+    if (!state || !next.rev || next.rev !== state.rev) { if (saving.size) savedOver = true; oldChanged = false; accept(next); }
+    else if (oldChanged) { oldChanged = false; render(); }
   } catch (_) {
     connectionNotice(connection, !!state, failKind);
   } finally {

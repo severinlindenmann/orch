@@ -54,6 +54,11 @@ pub fn router(app: AppState) -> Router {
             "/v1/mcp/returns/:hash",
             get(crate::mcpreturn::fetch).delete(crate::mcpreturn::remove),
         )
+        // shared MCP servers (mcp-shared.md): the name is read from the address as it was sent
+        .route(
+            "/v1/mcp/shared/*server",
+            axum::routing::any(crate::mcpcall::route),
+        )
         .merge(crate::partners::router(app.clone()))
         .merge(app_routes())
         .route("/app/frame", get(app_frame))

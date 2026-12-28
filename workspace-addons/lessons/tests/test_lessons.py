@@ -52,7 +52,7 @@ def test_edit_rm_and_act(cli, ws):
     )
     assert "Second wording." in agents(ws) and "First lesson" not in agents(ws)
     code, r = jrun(cli, "rm", lid)
-    assert r["removed"] == lid
+    assert r["removed"] == lid and r["undo"] == {"verb": "restore", "target": lid}
     assert not extra(ws).exists() and "Second wording" not in agents(ws)
     code, err = jrun(cli, "rm", lid)
     assert code == 2 and "No lesson" in err["error"]
@@ -184,6 +184,22 @@ def test_view_validates(cli, ws):
     # D4 (owner, 26 Nov): the helper fills this page, so the empty page is the one sentence, with no step
     assert empty["blocks"][0]["empty"]["text"].endswith("Nothing to do for you.")
     assert "link" not in empty["blocks"][0]["empty"]
+
+
+def test_a_deleted_lesson_comes_back_as_it_was_with_the_undo_its_answer_names(cli, ws):
+    """ORCH-6585: Delete is one click on the page; its message has Undo."""
+    _, a = jrun(cli, "add", "Ask Lea before the shop opens.", "--by", "agent:claude")
+    lid = a["lesson"]["id"]
+    code, raw, _ = cli("act", "rm", "--by", "human:anna", "--json", "--", lid)
+    out = json.loads(raw)
+    assert code == 0 and out["next"].startswith("Lesson deleted. ") and store.load(ws)["lessons"] == []
+    assert "Ask Lea" not in agents(ws)  # no helper reads it
+    back = out["undo"]
+    code, raw, _ = cli("act", back["verb"], "--by", "human:anna", "--json", "--", back["target"])
+    assert code == 0 and json.loads(raw)["next"].startswith("Back in the list.")
+    row = store.load(ws)["lessons"][0]
+    assert (row["id"], row["text"], row["by"], row["at"]) == (lid, "Ask Lea before the shop opens.", "agent:claude", a["lesson"]["at"])  # fmt: skip
+    assert "Ask Lea" in agents(ws)
 
 
 def test_actor_defaults(cli, ws, monkeypatch):

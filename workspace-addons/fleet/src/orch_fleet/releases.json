@@ -1,0 +1,24 @@
+{
+ "schema": "orch.fleet-releases/1",
+ "relay": {
+  "version": "0.4.0",
+  "sha256": {
+   "x86_64": "0b004d030512dd5c301b4fc634c0433db196178fc320c8de43749f54993f7540",
+   "aarch64": "f9106226b1c2923644f7f6c68dd7e8edf02b1a3d88bf13ed1ab4876987f7affb"
+  }
+ },
+ "publish": {
+  "version": "0.3.3",
+  "sha256": {
+   "x86_64": "ebda24696e5cbdc23f0b6db5630d3ebab89aae315512b2069253b93c61217b54",
+   "aarch64": "177aa8f20eab928ea51ea05ed63d5253a6615e1f5158a6086efb49f4cca094b6"
+  }
+ },
+ "kiri": {
+  "version": "0.3.3",
+  "sha256": {
+   "x86_64": "23bdd6d4e34f242d5cd859cefcb69045cc95ef37a195ede23a06ab7b575b50ba",
+   "aarch64": "a3e14f1714e9c9fcaaa03f8404e032fc8945441c6c6e746d72a5d4ec79a1491d"
+  }
+ }
+}

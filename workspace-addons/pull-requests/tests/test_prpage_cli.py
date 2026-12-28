@@ -145,3 +145,12 @@ def test_help_leaves_hidden_watch_out(capsys):
     out = capsys.readouterr().out
     assert "==SUPPRESS==" not in out
     assert "    watch" not in out
+
+
+def test_poll_counts_one_as_one(prws, capsys, monkeypatch):
+    """It said "Read 1 repositories" (full test, 28 Dec)."""
+    got = {"repos": ["acme/app"], "refreshed": ["t_aaaaa1"], "errors": {}}
+    monkeypatch.setattr(poll, "once", lambda root: got)
+    assert main(prws, capsys, monkeypatch, "poll")[1].strip() == "Read 1 repository; 1 ticket updated."
+    got.update(repos=[], refreshed=[])
+    assert main(prws, capsys, monkeypatch, "poll")[1].strip() == "Read 0 repositories; 0 tickets updated."

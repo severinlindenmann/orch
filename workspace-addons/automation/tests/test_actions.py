@@ -467,3 +467,13 @@ def test_review_refuses_plainly_when_there_is_nothing_to_allow(ws):
         review(ws, "allow-script", "t_rec00001")
     with pytest.raises(Bad, match="runs no script"):
         act(ws, "allow-script", "t_rec00001", value="0" * 64)
+
+
+def test_act_takes_the_ticket_number_a_person_sees(ws, capsys):
+    """The skill says `orch automation act run -- <ticket>`; it refused DM1-12 (full test, 28 Dec), `repeat` takes it."""
+    add_ticket(ws, "t_rec00001", key="DM1-12", ext={"automation": {"recurring": True, "cron": "0 8 * * *"}})
+    assert main(["--dir", str(ws), "act", "off", "--json", "--", "dm1-12"]) == 0
+    assert json.loads(capsys.readouterr().out)["ticket"] == "t_rec00001"
+    assert ext(ws, "t_rec00001")["paused"] is True
+    assert main(["--dir", str(ws), "act", "off", "--json", "--", "DM1-99"]) == 2
+    assert "There is no ticket DM1-99." in json.loads(capsys.readouterr().out)["error"]
