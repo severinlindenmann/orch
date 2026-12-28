@@ -2723,7 +2723,6 @@ def test_discard_is_the_persons_answer_discard():
 
 
 def test_answer_argv_has_no_marker_and_parses_in_the_real_cli():
-    pytest.importorskip("cryptography")  # the real CLI imports it
     from orch import cli
 
     digest = "a" * 64
@@ -2742,7 +2741,6 @@ def test_answer_argv_has_no_marker_and_parses_in_the_real_cli():
 
 def test_check_edit_argv_puts_the_text_last_and_parses_in_the_real_cli():
     """ORCH-3378: `orch check edit <t> <c> [text]` ends in an optional text, which Python 3.11 refuses after a flag."""
-    pytest.importorskip("cryptography")  # the real CLI imports it
     from orch import cli
 
     for text, marker in (("Rename the step", False), ("-x then y", True)):
@@ -2763,8 +2761,6 @@ def test_a_shell_line_from_the_page_comes_last_and_parses_in_the_real_cli(op, su
         assert argv[:2] == ["run", sub]
         assert argv[argv.index("t_abcdef") :] == ["t_abcdef", *(["--"] if marker else []), text]
         built.append((argv, text))
-    # The order above is checked everywhere; this add-on's own test env has no cryptography.
-    pytest.importorskip("cryptography")  # the real CLI imports it
     from orch import cli
 
     for argv, text in built:
