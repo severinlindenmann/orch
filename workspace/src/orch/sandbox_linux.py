@@ -683,7 +683,7 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     out += ["--ro-bind", str(tmp / "n"), DOOR]
     out += [*view.args(), *view.link_args()]
     out += ["--remount-ro", "/", "--chdir", str(work), "--"]
-    ways = json.dumps({"port": port, "local": list(r.local_ports())})
+    ways = json.dumps({"port": port, "local": r.local_names()})
     out += [os.path.realpath(sys.executable), "-I", "-S", str(Path(__file__).resolve()), ways, *argv]
     return out, env
 
@@ -801,9 +801,9 @@ def _inside(ways: dict, argv: list[str]) -> int:
 
     try:
         servers = [(socket.create_server(("127.0.0.1", ways["port"]), backlog=64), b"")]
-        for p in ways["local"]:
-            ask = f"CONNECT 127.0.0.1:{p} HTTP/1.1\r\n\r\n".encode()
-            servers.append((socket.create_server(("127.0.0.1", p), backlog=64), ask))
+        for p, name in ways["local"].items():
+            ask = f"CONNECT {name}:{p} HTTP/1.1\r\n\r\n".encode()
+            servers.append((socket.create_server(("127.0.0.1", int(p)), backlog=64), ask))
         _no_typing_into_the_terminal()
         if os.fork() == 0:
             try:

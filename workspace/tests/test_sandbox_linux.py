@@ -466,6 +466,9 @@ def test_the_network_goes_to_allowed_addresses_only(box, place):
     try:
         yes = run(box(network="list", hosts=[f"127.0.0.1:{port}"]), py, "-c", ask, url)
         assert yes.stdout == "hi\n", yes  # a listed server of this computer, without the proxy
+        named = box(network="list", hosts=[f"localhost:{port}"])
+        for u in (url, url.replace("127.0.0.1", "localhost")):
+            assert run(named, py, "-c", ask, u).stdout == "hi\n", u
         assert run(box(network="off"), py, "-c", ask, url).stdout.startswith("no:")
         assert run(box(network="open"), py, "-c", ask, url).stdout.startswith("no:")
         refused = run(box(network="list"), py, "-c", ask, "http://other.example/")

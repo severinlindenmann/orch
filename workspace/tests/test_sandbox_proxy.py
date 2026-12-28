@@ -96,6 +96,14 @@ def test_off_allows_only_the_ai_service_and_list_adds_the_persons_addresses():
     assert sp.rules("no-such-tool", {"network": "off", "hosts": []}, {}).hosts == frozenset()
 
 
+def test_a_port_of_this_computer_is_asked_for_by_the_name_the_person_listed():
+    hosts = ("localhost:4000", "127.0.0.1:4000", "127.0.0.1:4001", "[::1]:4002", "a.example:4003")
+    r = sp.rules("none", {"network": "list", "hosts": hosts}, {})
+    assert r.local_names() == {4000: "localhost", 4001: "127.0.0.1", 4002: "[::1]"}
+    assert r.local_ports() == (4000, 4001, 4002)
+    assert all(r.allows(h, p) for p, h in r.local_names().items())
+
+
 def test_a_model_gateway_takes_the_place_of_the_ai_service():
     env = {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4000/v1"}
     r = sp.rules("claude", {"network": "off", "hosts": []}, env)
