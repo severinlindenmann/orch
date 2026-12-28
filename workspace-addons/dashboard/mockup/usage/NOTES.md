@@ -10,3 +10,4 @@
 - After "Move here" saved an order that Usage would change by itself, a message stands under "How helpers get an account"
   (ORCH-6599): `<div class="banner info"><p class="grow">Usage orders subscriptions by itself.</p><button
   type="button" class="btn outline sm">Keep my order</button></div>`. A press answers "Your order stays." with Undo.
+- Removing an account says "<name> removed" with Undo for a moment (ORCH-6585); Undo brings it back with its rule and amount.

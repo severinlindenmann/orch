@@ -512,6 +512,8 @@ function loginAction(item, key, quiet = false) {
   if (snapshot) return null;
   const own = typeof renewButton === 'function' ? renewButton(item, {key, quiet}) : null;
   if (own || quiet) return own || null;
+  const ask = typeof renewAsk === 'function' ? renewAsk(item, key) : null;
+  if (ask) return ask;
   const reach = item.state === 'unreachable';
   const control = button(reach ? 'Try again' : 'Check again', 'outline sm', () => checkLogins(item, key));  // one filled button per view
   control.dataset.key = key + '-check';
@@ -544,7 +546,7 @@ function loginStoppedRow(item) {
   // ORCH-3732: a helper tool never signed in says the one sentence of every page (DashHelpers.SIGN_IN_WHY) with Sign in
   const why = never && item.helper ? [n ? 'Helpers stopped on ' + n + (n === 1 ? ' ticket.' : ' tickets.') : '', window.DashHelpers.SIGN_IN_WHY].filter(Boolean).join(' ')
     : n ? 'Helpers stopped on ' + n + (n === 1 ? ' ticket' : ' tickets') + (noNew ? ' and start no new work.' : '.') : noNew ? 'Helpers start no new work.' : '';
-  const own = snapshot || typeof renewButton !== 'function' ? null : never && typeof signInAction === 'function' ? signInAction(item, key) : renewButton(item, {key});
+  const own = snapshot || typeof renewButton !== 'function' ? null : never && typeof signInAction === 'function' ? signInAction(item, key) : renewButton(item, {key}) || (typeof renewAsk === 'function' ? renewAsk(item, key) : null);
   const action = snapshot ? null : own || (item.state === 'renew' ? h('a', {className:'btn outline sm', href:'#settings/agent', 'data-key':key + '-sign-in'}, 'Sign in') : loginAction(item, key));
   // ORCH-3743 (R7.5): a helper tool's row says "Your helper", the same words as New ticket, Chat and Live
   const tool = item.helper && item.helper === item.name && !item.approve;  // the helper tool's own sign-in

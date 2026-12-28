@@ -127,10 +127,10 @@
       ownRevision();
     });
   }
-  function say(text, kind) {
+  function say(text, kind, undo) {
     const live = $('local-feedback');
     live.textContent = text;
-    if (window.UI?.toast) window.UI.toast(text, null, kind);
+    if (window.UI?.toast) window.UI.toast(text, undo || null, kind);
   }
   // one click that stays its own (add, remove, check, Switch by itself, a warning's button)
   async function act(verb, target, control) {
@@ -141,7 +141,8 @@
     const r = await ask({type: 'orch.act', verb, target}, 30000);
     busy = false;
     const what = WHAT[verb] ? WHAT[verb](target) : 'Change';
-    if (r.ok) say(r.answer?.changed === false ? what + ': already like that.' : what + ' saved');
+    if (r.ok && verb === 'remove' && r.answer?.changed !== false) say(what, null, () => act('restore', target));  // ORCH-6585
+    else if (r.ok) say(r.answer?.changed === false ? what + ': already like that.' : verb === 'restore' ? what : what + ' saved');
     else say(r.error || 'That could not be saved. Nothing was changed.', 'error');
     await load(true);
     ownRevision();
@@ -948,6 +949,7 @@
       h('p', {className: 'grow'}, words, rest, st.full ? ' · ' + fullWords(st.full) : time ? ' · ' + time : ''));
   }
 
+  const looksOnly = () => document.documentElement.dataset.notOwner !== undefined;  // ORCH-6586: this person is not the owner
   // ORCH-4912 (owner picked A): the one box above the accounts, picked by onebox.pick; the page only draws it
   const BOX_DO = {
     'sign-in': b => h('a', {className: 'btn outline sm', href: '/#sign-in', target: '_top', text: b.words}),
@@ -965,6 +967,8 @@
     seen: b => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(b.value || '') ? boxButton(b, e => act('seen', 'runs-out:' + b.value, e.currentTarget)) : null,
   };
   const boxButton = (b, onclick) => h('button', {className: 'btn outline sm', type: 'button', 'data-box-do': b.do, text: b.words, onclick});
+  // ORCH-6586: only the owner can renew this: everybody else reads who to ask, in place of the button
+  const askOwner = b => h('span', {className: 'meta', text: b.words === 'Sign in' ? 'Ask the owner to sign in.' : 'Ask the owner to sign in again.'});
   const STANDS = new Set(['sign-in', 'all-full', 'unread', 'waiting', 'switch-failed']);
   function oneBox(b) {
     let title = b.title, text = b.text;
@@ -976,7 +980,7 @@
     const go = b.button && (embedded || b.button.do !== 'sign-in') && BOX_DO[b.button.do];
     return h('div', {className: 'banner ' + (b.tone === 'error' ? 'error' : 'attn'), role: 'status', 'data-box': b.kind},
       title ? h('div', {className: 'grow'}, h('h3', {text: title}), h('p', {text})) : h('p', {className: 'grow', text}),
-      go ? go(b.button) : null);
+      go ? (looksOnly() && b.button.do === 'sign-in' ? askOwner : go)(b.button) : null);
   }
 
   function overview(m) {
@@ -1320,13 +1324,13 @@
   function draw(m) {
     const auto = $('auto'), autoNote = $('auto-note');
     auto.checked = !!m.switching;
-    auto.disabled = !embedded || !m.switcher || m.one_account;
+    auto.disabled = !embedded || looksOnly() || !m.switcher || m.one_account;
     // one account: the empty card below says why switching is off; no second sentence up here
     // ORCH-3740: the page opens with the status line; why switching is off is said next to the subscriptions
     autoNote.hidden = true;
     autoNote.textContent = '';
     const edit = $('edit');
-    edit.hidden = editing;
+    edit.hidden = editing || looksOnly();
     edit.disabled = !embedded || !m.accounts.length || null;
     const parts = [];
     // ORCH-943: another workspace on this computer switches the accounts; this one follows it, or a person takes over
@@ -1358,6 +1362,15 @@
       parts.unshift(h('p', {className: 'meta', text: 'Open Usage from the dashboard to change it.'}));
       // showing more history lines changes nothing, so it stays a button here too
       for (const el of parts) el.querySelectorAll?.('input,select,button:not([data-reveal])').forEach(c => { c.disabled = true; });
+    }
+    if (looksOnly()) {
+      // ORCH-6586: a person who is not the owner: the sentence on top says who can; a choice shows what is set, the
+      // buttons that would only refuse are not there
+      for (const el of parts) {
+        el.querySelectorAll?.('input,select,.segmented button').forEach(c => { c.disabled = true; });
+        el.querySelectorAll?.('button:not([data-reveal]):not(.segmented button)').forEach(b => { b.dataset.ownerAct = ''; });
+        if (el.matches?.('.usage-grp') && !el.querySelector('.usage-tile')) el.dataset.ownerAct = '';  // Add an account: only buttons
+      }
     }
     const active = document.activeElement, keepF = active?.dataset?.f, keep = active?.getAttribute('aria-label');
     $('loaded').classList.toggle('usage-edit', editing);
@@ -1394,6 +1407,7 @@
     }
   }
 
+  addEventListener('orch:owner', () => { if (model) draw(model); });
   $('auto').addEventListener('change', e => act('switching', e.currentTarget.checked ? 'on' : 'off', e.currentTarget));
   const pen = ic('pencil', 14);
   if (pen) $('edit').prepend(pen, ' ');

@@ -25,6 +25,9 @@
   let tab = TABS.some(t => t[0] === params.get('tab')) ? params.get('tab') : 'skills';
   let filter = FILTERS.includes(params.get('show')) ? params.get('show') : 'all', query = '';
 
+  // ORCH-6586: a person who may only look: a switch shows on or off and cannot be pressed (the kit hides [data-owner-act])
+  const looksOnly = () => document.documentElement.dataset.notOwner !== undefined;
+
   function h(tag, props, ...kids) {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(props || {})) {
@@ -185,7 +188,7 @@
   // the row's one action: the panel opens on how to fix it (Turn off is there too)
   const fixButton = it => h('button', {className: 'btn outline sm', type: 'button', text: 'Show how to fix', 'aria-label': 'Show how to fix ' + plain(it.name),
     onclick: e => { e.stopPropagation(); open(it, true); }});
-  const signInButton = (it, before) => h('button', {className: 'btn outline sm', type: 'button', text: it.sign_in === 'again' ? 'Sign in again' : 'Sign in',
+  const signInButton = (it, before) => h('button', {className: 'btn outline sm', type: 'button', 'data-owner-act': '', text: it.sign_in === 'again' ? 'Sign in again' : 'Sign in',
     'aria-label': (it.sign_in === 'again' ? 'Sign in again to ' : 'Sign in to ') + plain(it.name), onclick: e => { e.stopPropagation(); before?.(); signIn(it); }});
   const stateCell = it => (it.sign_in ? h('div', {className: 'row'}, badge(it), signInButton(it))
     : needs(it) ? h('div', {className: 'row'}, badge(it), fixButton(it)) : null);
@@ -197,7 +200,7 @@
   const appWord = it => (!it.apps.on ? 'Asks first' : (it.apps.new || []).length ? 'Asks for a new address' : 'Without asking');
   function appCell(it) {
     if (!it.apps) return h('td', {className: 'app-cell'}, h('span', {className: 'meta'}, 'No apps', h('span', {className: 'app-word', text: ' in Chat'})));
-    const s = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Show apps from ' + plain(it.name) + ' in Chat without asking'});
+    const s = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Show apps from ' + plain(it.name) + ' in Chat without asking', disabled: looksOnly()});
     s.checked = it.apps.on;
     s.addEventListener('click', () => turnApps(it, s.checked, s));
     return h('td', {className: 'app-cell', onclick: e => e.stopPropagation()}, h('label', {className: 'app-sw'}, s,
@@ -215,7 +218,7 @@
     if (needs(it)) return null;  // ORCH-1692: a skill that needs a look never shows a green switch; Turn off is in its panel
     if (it.manage_in) return h('span', {className: 'chip outline', title: 'Turn it on or off in ' + it.manage_in, text: 'Manage in ' + it.manage_in});
     if (!it.can_off) return it.locked && it.on && it.kind === 'skill' ? h('span', {className: 'chip outline', title: it.locked, text: 'Always on'}) : null;
-    const s = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': (it.on ? 'Turn off ' : 'Turn on ') + plain(it.name)});
+    const s = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': (it.on ? 'Turn off ' : 'Turn on ') + plain(it.name), disabled: looksOnly()});
     s.checked = it.on;
     s.addEventListener('click', e => { e.stopPropagation(); turn(it, s.checked, s); });
     return s;
@@ -247,7 +250,7 @@
         h('button', {className: 'btn', type: 'button', 'aria-pressed': String(filter === k), text: t, onclick: () => { filter = k; draw(); }})));
     const search = h('input', {className: 'input', type: 'search', placeholder: 'Find by name or words', 'aria-label': 'Find', value: query});
     search.addEventListener('input', () => { query = search.value.toLowerCase(); $('list').replaceWith(drawList()); });
-    const make = tab === 'skills' ? h('button', {className: 'btn outline', type: 'button', text: 'New skill', onclick: newSkill}) : null;
+    const make = tab === 'skills' ? h('button', {className: 'btn outline', type: 'button', 'data-owner-act': '', text: 'New skill', onclick: newSkill}) : null;
     const used = tab === 'skills' && usageOn && embedded ? h('a', {className: 'btn ghost', href: '/#addon/usage#work', target: '_top', text: 'See how often each is used'}) : null;
     return h('div', {className: 'list-tools'}, tab === 'bin' ? null : seg, search, used, make);
   }
@@ -283,7 +286,7 @@
         h('td', {'data-label': 'From', text: WHERE[b.where] || ''}),
         h('td', {'data-label': 'Deleted', text: when(b.at) + (b.by ? ' · ' + b.by : '')}),
         h('td', {className: 'cell-actions'}, h('div', {className: 'stack'},
-          h('div', {className: 'row'}, h('button', {className: 'btn outline sm', type: 'button', text: 'Restore', disabled: !b.can_restore,
+          h('div', {className: 'row'}, h('button', {className: 'btn outline sm', type: 'button', 'data-owner-act': '', text: 'Restore', disabled: !b.can_restore,
             'aria-describedby': b.why ? 'why-' + b.id : null, 'aria-label': 'Restore ' + b.name, onclick: e => restore(b, e.currentTarget)})),
           b.why ? h('p', {className: 'meta', id: 'why-' + b.id, text: b.why + '.'}) : null)))))));
   }
@@ -294,7 +297,7 @@
       if (query) return emptyList({title: 'Nothing matches “' + query + '”', text: 'Try another name or word.', action: {label: 'Clear search', onClick: clearSearch}});
       if (filter !== 'all') return emptyList({title: filter === 'needs' ? 'Nothing needs a look' : filter === 'on' ? 'Nothing is on' : 'Nothing is off',
         text: 'The whole list is under All.', action: {label: 'Show all', onClick: () => { filter = 'all'; draw(); }}});
-      return emptyList(NONE[tab]);
+      return emptyList(tab === 'skills' && looksOnly() ? {...NONE.skills, action: null} : NONE[tab]);
     }
     // O-29 (owner 28 Nov): in a page area under 900 px (beside the Focus panel) the From column moves under the name as
     // grey text, State keeps its full width and the description gets two lines instead of ending in "…" after a few
@@ -372,10 +375,10 @@
         ...Object.entries(f).filter(([k]) => !FIELDS.some(x => x[0] === k))]),
       h('div', {className: 'row'},
         it.sign_in ? signInButton(it, () => d.close()) : null,
-        it.edit ? h('button', {className: 'btn primary', type: 'button', text: 'Edit', onclick: () => edit(it, d)}) : null,
-        it.can_off ? h('button', {className: 'btn outline', type: 'button', text: it.on ? 'Turn off' : 'Turn on',
+        it.edit ? h('button', {className: 'btn primary', type: 'button', 'data-owner-act': '', text: 'Edit', onclick: () => edit(it, d)}) : null,
+        it.can_off ? h('button', {className: 'btn outline', type: 'button', 'data-owner-act': '', text: it.on ? 'Turn off' : 'Turn on',
           onclick: e => { d.close(); turn(it, !it.on, e.currentTarget); }}) : null,
-        (it.actions || []).map(v => h('button', {className: v === 'remove' ? 'btn danger' : 'btn outline', type: 'button', text: ACT[v],
+        (it.actions || []).map(v => h('button', {className: v === 'remove' ? 'btn danger' : 'btn outline', type: 'button', 'data-owner-act': '', text: ACT[v],
           onclick: e => { d.close(); other(it, v, e.currentTarget); }}))),
       (it.actions || []).includes('check') && it.check_hint ? h('p', {className: 'meta', text: it.check_hint + '.' + checked()}) : null,
       it.manage_in ? h('p', {className: 'meta', text: 'Manage in ' + it.manage_in + ': it is turned on or off there, not here.'}) : null,
@@ -385,7 +388,7 @@
       !it.edit && it.edit_why ? h('p', {className: 'meta', text: 'Edit: ' + it.edit_why + '.'}) : null,
       needs(it) && looks(it).some(l => l.detail && l.detail !== l.say) ? h('details', {},
         h('summary', {text: 'Details'}), looks(it).map(l => h('p', {className: 'meta', text: l.detail}))) : null,
-      it.can_delete ? h('section', {className: 'stack', 'aria-label': 'Delete'},  // apart from Turn off: the one destructive action, last
+      it.can_delete ? h('section', {className: 'stack', 'aria-label': 'Delete', 'data-owner-act': ''},  // apart from Turn off: the one destructive action, last
         h('p', {className: 'eyebrow', text: 'Delete'}),
         h('p', {className: 'meta', text: it.where === 'mine'
           ? 'Delete takes it away from every workspace on this computer. A copy stays in the Bin; you can restore it.'
@@ -547,7 +550,7 @@
 
   // The Health check card (health.js) on the Skills tab; the Usage page counts how often each skill is used
   let usageOn = false;
-  const health = window.SkillsHealth({ask: askDashboard, say, h, P, embedded, onUsage: on => { if (on !== usageOn) { usageOn = on; if (model) draw(); } }});
+  const health = window.SkillsHealth({ask: askDashboard, say, h, P, embedded, looksOnly, onUsage: on => { if (on !== usageOn) { usageOn = on; if (model) draw(); } }});
   function draw() {
     try {  // the dashboard's sandboxed frame may refuse; its own history state (the frame channel) is kept
       const u = new URL(location.href);
@@ -586,6 +589,7 @@
   $('retry').addEventListener('click', () => { show('loading'); load(true); });
   // the list is drawn again only when the room crosses into or out of the narrow form (never on every resize step)
   addEventListener('resize', () => { if (model && tab !== 'bin' && formNow() !== drawnForm && $('list')) $('list').replaceWith(drawList()); });
+  addEventListener('orch:owner', () => { if (model) draw(); health.again(); });
   load();
   health.load();
 })();
