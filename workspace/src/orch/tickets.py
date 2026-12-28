@@ -1433,8 +1433,10 @@ def create(
     space: str | None = None,
     pinned: bool = False,
     found_on: str | None = None,
+    choose: bool = False,
 ) -> dict:
-    """`found_on` (ORCH-5931): the ticket whose helper made this one on the side (worklimits.finding_of).
+    """`choose` (ORCH-6421): a person's New ticket page asked orch to choose what fits (choices.py).
+    `found_on` (ORCH-5931): the ticket whose helper made this one on the side (worklimits.finding_of).
     `space` (ORCH-4222): the space it goes in (an id or a name); a sub-ticket is always in its parent's
     space, so it inherits that one and a different one is refused.
     `ready` (ORCH-4073): made Ready (To do) in the same write, so the dispatcher starts it when its own
@@ -1526,6 +1528,10 @@ def create(
         ticket["request"] = {"note": ticket["note"]}
     if ext:  # add-on data in the same write as the ticket (no half-made ticket)
         ticket["ext"] = ext
+    if choose:
+        from orch import choices
+
+        choices.begin(ticket)
     if waiting_on is not None:
         from orch import startwhen
 
@@ -2262,3 +2268,6 @@ from orch.tickets_steps import (  # noqa: E402, F401
     wont_do_from_yes,
     wont_do_yes,
 )
+
+# for choices.py (ORCH-6421): what other modules use has a public name
+next_step_id, put_kind, artifact_names = _next_step_id, _put_kind, _artifact_names

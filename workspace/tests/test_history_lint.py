@@ -92,6 +92,10 @@ PERSON_OK = {
         "standing_answer",
     ): "reads history.shown_ticket (its first line): an unproven name is no person (ORCH-4722)",
     (
+        "workspace/src/orch/choices.py",
+        "yes_given",
+    ): "only together with history.answer_proven: a synced or forged yes opens nothing (ORCH-6421)",
+    (
         "workspace/src/orch/tickets_status.py",
         "_promise_hint",
     ): "reads history.shown_ticket: an unproven name is no person; only words a refusal (ORCH-6471)",

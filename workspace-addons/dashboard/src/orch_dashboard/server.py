@@ -2094,6 +2094,18 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if (
+            path == "/api/choices"
+        ):  # ORCH-6421: what this workspace can offer a ticket (More options, read only)
+            from orch import offers
+
+            try:
+                rows = offers.available(self.root)
+            except Exception as error:  # noqa: BLE001 - the page says it could not be read, with Try again
+                self._act_log(f"choices: {type(error).__name__}")
+                return self._send(503, b"The list could not be read.", "text/plain")
+            d = [{k: o[k] for k in ("id", "name", "say", "yes") if o.get(k)} for o in rows]
+            return self._send(200, json.dumps(d).encode(), "application/json", {"Cache-Control": "no-store"})
         if path == "/api/triage":  # ORCH-4983: the Triage menu's numbers before the click (read only)
             from orch import triagerules
 
@@ -2462,7 +2474,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|manager|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|settings-spare|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|pinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|browsesignins|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|ticketsetup|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|manager|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|settings-spare|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|pinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|browsesignins|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
