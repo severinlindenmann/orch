@@ -45,7 +45,9 @@ When you see `New input on orch ticket <id>` or `Your task for orch ticket <id> 
 See what a run is doing with `orch run status <id>`; a person can send you a message with `orch run send <id> "<text>"`.
 New information for a running or idle helper always goes with `orch run send <id> "<text>"`; `orch run start <id> --text` is only the first brief of a new start.
 
-Prepare (Save ticket, `orch run start <id> --prepare`): orch skips it with no helper when every field is filled, the ticket was prepared already, a helper made the sub-ticket, `workflow.prepare_on_save` is off or the daily limit (`workflow.prepare_daily_limit`) is reached. A prepare helper never changes the status (`orch ticket status`, `orch wait` are refused); its one question keeps the ticket in Backlog.
+Prepare (a ticket saved without a start, `orch run start <id> --prepare`): orch skips it with no helper when every field is filled, the ticket was prepared already, a helper made the sub-ticket, `workflow.prepare_on_save` is off or the daily limit (`workflow.prepare_daily_limit`) is reached. A prepare helper never changes the status (`orch ticket status`, `orch wait` are refused); its one question keeps the ticket in Backlog.
+
+A ticket the person made with Create ticket carries what orch chose for it: `orch ticket choices <id>`. Its tasks are a first plan, change them where they do not fit. Prepare what needs a yes, then ask with `orch ticket choices <id> --ask <what> "<what is ready and who gets it>"`; that command stays shut until the person says Yes.
 
 **A long text or files came with the ticket**
 
