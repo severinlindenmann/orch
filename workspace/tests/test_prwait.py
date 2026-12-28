@@ -887,6 +887,58 @@ def test_a_red_group_whose_rerun_github_refuses_is_red_as_it_ended():
     assert not v.green and not v.retried and "lint FAILURE" in v.why and src.n == 3
 
 
+def _stopped_group(monkeypatch, brand, gate=True, after="SUCCESS", other=None):
+    """Group #7019 (27 Dec): brand ended at its time limit, gate failed over it, and GitHub called the whole
+    run "cancelled". Run 66 is an older one of the same commit that run 77 replaced."""
+    monkeypatch.setattr(prwait.shutil, "which", lambda name: "/fake/gh")
+    src, reran, clock = prwait.Live(PR), [], [0.0]
+
+    def row(name, state):
+        link = f"https://github.com/{src.repo}/actions/runs/77/job/1"
+        return {**_c(name, state), "link": link}
+
+    def look():
+        src.last = [row("brand", after if reran else brand), row("light", "SUCCESS")]
+        src.last += [row("gate", after if reran else "FAILURE")] if gate else []
+        src.last += [row("contracts", other)] if other else []
+        return src.last, ""
+
+    def gh(argv, timeout=30):
+        if argv[1:3] == ["run", "rerun"]:
+            reran.append(argv[3])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    ended = {"event": "pull_request", "status": "completed", "conclusion": "cancelled"}
+    monkeypatch.setattr(prwait, "_run", gh)
+    src.look, src.view = look, lambda: {"headRefOid": HEAD}
+    src.head_runs = lambda head: [{**ended, "id": 77}, {**ended, "id": 66}]
+    src.is_draft, src.required = lambda: False, lambda: ["gate"] if gate else []
+    src.take, src.say = lambda kind, what: True, lambda text: None
+    src.sleep = lambda secs: clock.append(clock.pop() + secs)
+    src.elapsed = lambda: clock[0]
+    return prwait.wait(src, queue=True), reran
+
+
+@pytest.mark.parametrize(("brand", "gate"), [("CANCELLED", True), ("TIMED_OUT", True), ("CANCELLED", False)])
+def test_a_group_with_only_a_cancelled_or_timed_out_job_runs_it_once_more(monkeypatch, brand, gate):
+    """#7025: no run of the group had "failed", so nothing ran again and its pull request left the queue with
+    nothing to fix. The older, replaced run is left alone."""
+    v, reran = _stopped_group(monkeypatch, brand, gate)
+    assert reran == ["77"]
+    assert v.green and v.retried == (["brand", "gate"] if gate else ["brand"])
+
+
+def test_a_group_with_a_real_failure_beside_the_cancelled_job_is_still_red(monkeypatch):
+    v, reran = _stopped_group(monkeypatch, "CANCELLED", other="FAILURE")
+    assert reran == ["77"]  # its one more try, as for every red group
+    assert not v.green and not v.unknown and "contracts FAILURE" in v.why
+
+
+def test_a_group_cancelled_again_after_its_one_more_try_is_red(monkeypatch):
+    v, reran = _stopped_group(monkeypatch, "CANCELLED", after="CANCELLED")
+    assert reran == ["77"] and not v.green
+
+
 def test_counting_a_retry_never_breaks_the_wait_when_the_orch_folder_is_refused(monkeypatch):
     """ORCH-1118: a refused orch folder (Refused, not OSError) made the queue's one re-run break the wait."""
     from orch import addons, checkretry
