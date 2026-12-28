@@ -722,6 +722,26 @@ def stop_tree(pid: int, *, verified: Callable[[], bool]) -> bool:
     return True
 
 
+def _port_free(port: int) -> bool:
+    """One look: is nothing listening on 127.0.0.1:port? Windows refuses a connection to a free port only
+    after 2 s (ORCH-6486: a short probe never saw one), so there the port is taken for a moment instead."""
+    if os.name == "nt":
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                return False
+        return True
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+            return False
+    except ConnectionRefusedError:
+        return True
+    except OSError:
+        return False  # an inconclusive probe does not establish that the port is free
+
+
 def end_on_stop_signal(last: Callable[[], object] | None = None) -> None:
     """How a server ends on the stop signal (`stop_tree`, `orch stop`): its main thread leaves with
     SystemExit(0), so its `finally` parts run; `last` is called first. Call it once, in the main thread.
@@ -757,13 +777,8 @@ def wait_port_free(port: int, timeout: float = 5.0) -> bool:
     """Allow an exiting local server time to release its listening port before starting another."""
     end = time.monotonic() + timeout
     while True:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-                pass
-        except ConnectionRefusedError:
+        if _port_free(port):
             return True
-        except OSError:
-            pass  # an inconclusive probe does not establish that the port is free
         remaining = end - time.monotonic()
         if remaining <= 0:
             return False
