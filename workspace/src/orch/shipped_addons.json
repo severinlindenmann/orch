@@ -620,6 +620,10 @@
        "is it running, and where?"
       ],
       [
+       "orch dashboard health",
+       "which part was slow in the last minutes"
+      ],
+      [
        "orch dashboard snapshot",
        "a read-only copy as one file"
       ]
@@ -638,7 +642,18 @@
    }
   ],
   "gitignore": [],
-  "home_card": [],
+  "home_card": [
+   {
+    "args": [
+     "health",
+     "--json"
+    ],
+    "optional": true,
+    "refresh": 60,
+    "size": "wide",
+    "title": "Health"
+   }
+  ],
   "leave": false,
   "manager_task": [],
   "name": "dashboard",
@@ -647,7 +662,8 @@
   "read_commands": [
    "status",
    "setup-check",
-   "remote status"
+   "remote status",
+   "health"
   ],
   "reads_record": false,
   "recommended": true,

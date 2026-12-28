@@ -2293,6 +2293,10 @@ window.DOCS_SAMPLE = {
       "is it running, and where?"
      ],
      [
+      "orch dashboard health",
+      "which part was slow in the last minutes"
+     ],
+     [
       "orch dashboard snapshot",
       "a read-only copy as one file"
      ]

@@ -639,7 +639,7 @@ def test_the_first_page_after_a_start_gets_the_last_runs_copy_while_the_warm_bui
         t0 = time.monotonic()
         early, age = cache.get()
         assert time.monotonic() - t0 < 1.0
-        assert early["rev"] == "old" and _titles(early) == {"From the last run"}
+        assert early["late"][0]["since"] and _titles(early) == {"From the last run"}
         assert "now" in early and 0 <= age < 60
         release.set()
         t.join(10)
@@ -657,7 +657,7 @@ def test_the_first_page_after_a_start_gets_the_last_runs_copy_while_the_warm_bui
         cache.close()
 
 
-def test_a_copy_from_other_code_or_too_old_is_never_served(ws, monkeypatch):
+def test_a_copy_from_other_code_is_never_read_without_orch_and_one_too_old_never(ws, monkeypatch):
     """After `orch update` the page may read the state differently; a copy older than a day misleads more than a
     short wait. Either way the first page waits for the build, as before."""
     state_cache.write_saved(ws, {"tickets": [], "rev": "old"})

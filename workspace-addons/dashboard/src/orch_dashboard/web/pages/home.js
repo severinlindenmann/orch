@@ -896,9 +896,20 @@ function slowNote(key, note) {
 // Two places, one note: the top bar (computer), a small pill in the corner over the page (phone: no top bar there).
 function paintSlowNote() {
   const hash = typeof location === 'object' ? location.hash || '#home' : '';
-  const note = slowNotes.get('state') || slowNotes.get('page:' + hash) || null;
+  const note = slowNotes.get('state') || slowNotes.get('page:' + hash) || slowNotes.get('late') || null;
   for (const id of ['slow-note', 'slow-note-phone']) paintSlowBox(document.getElementById(id), note);
 }
+// ORCH-6428: what this copy still misses (state.late). A part that takes too long shows what it said last; after a
+// restart or a quiet time the page shows the copy of before at once. The note says so until the new copy is here.
+function lateNote(late) {
+  const list = array(late), whole = list.find(p => p.part === 'all'), at = v => window.UI?.stamp ? window.UI.stamp(new Date(v)) : new Date(v).toTimeString().slice(0, 5);
+  if (whole) return {word:'Loading new changes', title:'The page is from ' + at(whole.since) + '. What changed since shows here by itself.'};
+  if (!list.length) return null;
+  const names = [...new Set(list.map(p => clean(p.words)))], since = list.map(p => p.since).filter(Boolean).sort()[0];
+  return {word:'Still loading: ' + names[0] + (names.length > 1 ? ' and ' + (names.length - 1) + ' more' : ''),
+    title:(names.length > 1 ? names.join(', ') + '. ' : '') + (since ? 'What you see there is from ' + at(since) + '. ' : '') + 'The rest of the page is up to date.'};
+}
+globalThis.window?.addEventListener?.('orch:state', e => slowNote('late', snapshot ? null : lateNote(e.detail?.late)));
 function paintSlowBox(box, note) {
   if (!box) return;
   const sig = note ? note.word + '|' + note.title + '|' + !!note.again : '';
