@@ -154,6 +154,8 @@ def test_a_failed_start_names_a_next_step_other_than_start(svc, proj, run):
     code, out, err = run("start")
     assert code == 2 and "did not start: port is busy" in out
     assert "see above" not in err
+    # ORCH-6486: the reason is in the refusal too: an update's log keeps only that line
+    assert "hello did not start: port is busy" in err
     assert "orch report problem" in err and "orch addon remove hello" in err
 
 
