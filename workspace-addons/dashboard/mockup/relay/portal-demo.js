@@ -57,6 +57,7 @@
    if(path==='/workspaces')value={items:state.workspaces};
    else if(path==='/old-browser-links')value={count:0,url:'https://relay.example/app',ends:null,ended:true};
    else if(path==='/history')value={items:[]};
+   else if(path==='/relay-card')value={state:'ready',name:state.relay_name||'relay.example',origin:'https://relay.example',fingerprint:code('2MXA'),relay_id:'rl_ours000000',card_served:true};
    else if(path==='/partners')value={items:state.partners,invites:[],blocks:[],our_code:code('2MXA')};
    else if(path.startsWith('/partners/'))value=state.partners.find(p=>p.id===path.split('/')[2])||null;
    else if(path==='/version')value=state.version||{version:'0.2.0',commit:'1a2b3c4d',latest:'0.3.0',newer:true,checked_at:1796400000,command:'sudo /opt/orch/bin/orch-server-update relay'};
@@ -89,6 +90,7 @@
   else if(method==='PATCH'&&path.startsWith('/phones/')){value=state.phones.find(p=>p.id===path.split('/').pop());if(value)Object.assign(value,body)}
   else if(method==='PATCH'&&path.startsWith('/workspaces/')){value=state.workspaces.find(w=>w.id===path.split('/').pop());if(value)Object.assign(value,body)}
   else if(method==='PATCH'&&path.startsWith('/groups/')){value=state.groups.find(g=>g.id===path.split('/').pop());if(value){const before={...value.defaults};Object.assign(value,body,{defaults:{...value.defaults,...body.defaults}});for(const [k,on] of Object.entries(body.defaults||{}))if(on&&!before[k])for(const w of state.workspaces.filter(w=>w.group===value.id)){const a=state.shared.assign[w.id]??={credentials:[],mcp:[],skills:[]};a[k]=[...new Set([...(a[k]||[]),...state.shared[k].map(i=>i.name||i).filter(n=>n!=='orch-transcription')])]}}}
+  else if(method==='PUT'&&path==='/relay-card'){state.relay_name=body.name;value={state:'ready',name:body.name||'relay.example'}}
   else if(method==='PUT'&&path==='/problems/readers'){state.readers=body.workspaces;value={readers:state.readers}}
   else if(method==='PATCH'&&path==='/problems/pb_demo'){Object.assign(state.problems[0],body);value=state.problems[0]}
   else if(method==='PUT'&&path.startsWith('/shared/assign/')){state.shared.assign[path.split('/').pop()]=body;value={added:[],missing:[]}}

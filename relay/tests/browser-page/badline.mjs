@@ -23,7 +23,7 @@ const freePort = () => new Promise((ok) => { const s = net.createServer(); s.lis
 // ---- the line between the browser and the relay ----
 // mode: ok | refuse (no connection) | silent (taken, never answered) | lose-answer (the relay did it, the browser never hears)
 function badLine(port, target) {
-  const line = { mode: 'ok', only: null, delay: 0, breaks: 0, broken: 0, streams: new Set() };
+  const line = { mode: 'ok', only: null, delay: 0, breaks: 0, broken: 0, hold: null, streams: new Set() };
   let seed = 7;
   const chance = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }; // the same every run
   const server = http.createServer((q, r) => {
@@ -33,7 +33,8 @@ function badLine(port, target) {
     const how = !hit ? 'ok' : line.breaks && chance() < line.breaks ? (chance() < 0.5 ? 'refuse' : 'lose-answer') : line.mode;
     if (how === 'refuse') return cut();
     if (how === 'silent') { q.resume(); return; }
-    setTimeout(() => {
+    setTimeout(async () => {
+      if (hit) await line.hold; // a held call waits here until the test lets it go
       const up = http.request({ ...target, method: q.method, path: q.url, headers: q.headers }, (a) => {
         if (how === 'lose-answer') { a.resume(); a.on('end', cut); return; }
         r.writeHead(a.statusCode, a.headers); r.flushHeaders();
@@ -118,11 +119,12 @@ try {
   must((await shown('Off')).length === 0 && await page.locator('[data-older]').isVisible(), 'older ones are behind Earlier messages');
   const pane = page.locator('#b-thread .b-scroll'), top = () => pane.evaluate((el) => el.scrollTop);
   must(await until(async () => (await top()) > 1000), 'the chat opens at its end');
-  Object.assign(line, { delay: 1500, only: '/v1/phone/messages' });
+  // the answer is held until the pictures are taken: a busy computer cannot miss the loading line (ORCH-6460)
+  let release; Object.assign(line, { hold: new Promise((ok) => { release = ok; }), only: '/v1/phone/messages' });
   await pane.evaluate((el) => { el.scrollTop = 0; });
-  must(await until(async () => (await page.locator('[data-older]').innerText()) === 'Loading earlier messages…', 1400), 'the row says that it loads');
+  must(await until(async () => (await page.locator('[data-older]').innerText()) === 'Loading earlier messages…'), 'the row says that it loads');
   for (const [w, h] of [[1920, 1080], [1280, 800], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await pane.evaluate((el) => { el.scrollTop = 0; }); await page.screenshot({ path: OUT + `/badline-2b-loading-${w}.png` }); }
-  Object.assign(line, { delay: 0, only: null });
+  release(); Object.assign(line, { hold: null, only: null });
   must(await until(async () => (await shown('Off')).join('|') === off.join('|')), 'scrolling up brings the older ones back, in order');
   const flood = await shown('Flood'); must(flood.length === 130 && flood[0] === 'Flood 1' && flood[129] === 'Flood 130', 'and nothing between is missing or out of order');
   must((await top()) > 300, 'what the person was reading stays in view');

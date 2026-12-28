@@ -499,9 +499,9 @@ def _loop(args, root: Path) -> int:
 
     cmd = args.cmd
     if cmd == "run":
-        import signal
+        from orch.procs import end_on_stop_signal
 
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        end_on_stop_signal()
         print(f"orch skills for {root.name} started {model.now()}", flush=True)
         page = server.serve_in_background(root, args.port or service.preferred_port())
         port = page.server_address[1] if page else None

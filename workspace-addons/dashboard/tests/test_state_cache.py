@@ -949,3 +949,133 @@ def test_a_copy_written_after_an_update_by_the_old_code_is_never_served(ws, monk
     monkeypatch.setattr(state_cache, "_code_mark", lambda: "the new install")  # the files changed under it
     state_cache.write_saved(ws, {"tickets": [], "rev": "old"})
     assert state_cache.read_saved(ws) is None
+
+
+# ORCH-6431: Review follows every answer, whatever a slow page build holds
+
+
+ASKED = "t_7k3f9q"
+
+
+def _card_state(rev, answered):
+    """A copy with one question's card; `answered`: as a build reads it once the question has its answer."""
+    q = {"id": "q1", "text": "Which?", "answer": "A" if answered else None}
+    cards = [] if answered else [{"id": f"core:q:{ASKED}:q1", "ticket": ASKED}]
+    return {
+        "tickets": [{"id": ASKED, "status": "active", "questions": [q]}],
+        "review": {"cards": cards},
+        "rev": rev,
+    }
+
+
+def _write_question(ws, answer):
+    path = ws / ".orch" / "tickets" / f"{ASKED}.json"
+    t = json.loads(path.read_text())
+    t["questions"] = [{"id": "q1", "text": "Which?", "answer": answer}]
+    path.write_text(json.dumps(t))
+
+
+@pytest.fixture
+def one_card(ws, monkeypatch):
+    _write_question(ws, None)
+
+    def again(root, orch_bin, state, tids):
+        return (_card_state(str(state["rev"]) + "+", True) if ASKED in tids else state), set()
+
+    monkeypatch.setattr(state_cache, "patch_tickets", again)
+    return ws
+
+
+def _cards(cache):
+    return len(cache.state["review"]["cards"])
+
+
+@pytest.mark.parametrize("way", ["background", "fresh", "invalidate"])
+def test_a_copy_read_before_an_answer_never_brings_the_card_back(one_card, monkeypatch, way):
+    cache = state_cache.StateCache(one_card, None)
+    cache.state = _card_state("held", True)
+
+    def build(*a, **kw):  # it read the files, then the person answered, then its copy is stored
+        old = _card_state("built", False)
+        _write_question(one_card, "A")
+        return old
+
+    monkeypatch.setattr(state_cache, "load_state", build)
+    if way == "background":
+        cache._store_build(cache.gen, *cache._build())
+    elif way == "fresh":
+        cache.fresh()
+    else:
+        cache.invalidate(build())
+    assert cache.state["rev"].startswith("built") and _cards(cache) == 0
+
+
+def test_answers_elsewhere_leave_the_copy_one_after_the_other_without_a_build(one_card):
+    """After one quick copy (sig None) the next change waited for the whole build."""
+    cache = state_cache.StateCache(one_card, None)
+    cache.kick = lambda *a, **kw: None
+    cache.state, cache.sig = _card_state("held", False), None
+    cache._changed(ASKED)
+    assert _cards(cache) == 1  # still open: nothing to do
+    _write_question(one_card, "A")
+    cache._changed(ASKED)
+    assert _cards(cache) == 0
+
+
+def test_the_last_runs_copy_shows_no_card_answered_since(one_card, monkeypatch):
+    state_cache.write_saved(one_card, _card_state("old", False))
+    _write_question(one_card, "A")
+    seen = {}
+
+    def build(root, **kw):
+        seen["saved"] = cache.saved["state"]
+        return _card_state("new", True)
+
+    monkeypatch.setattr(state_cache, "load_state", build)
+    cache = state_cache.StateCache(one_card, "orch")
+    cache.expect_saved()
+    cache.warm()
+    assert seen["saved"]["review"]["cards"] == []
+
+
+def test_the_watcher_sees_an_answered_card_between_two_looks_at_every_file(one_card):
+    from orch_dashboard.events import Revisions
+
+    told, revs = [], Revisions(one_card)
+    revs.cards, revs.on_cards, revs.clients = (lambda: [ASKED]), told.extend, 1
+    revs._cards_moved()
+    threading.Timer(0.3, _write_question, (one_card, "A")).start()
+    began = time.monotonic()
+    revs._pause(2.0)  # the rest a big workspace takes
+    assert ASKED in told and time.monotonic() - began >= 1.9
+
+
+def test_the_copy_says_how_long_it_misses_a_change(one_card):
+    cache = state_cache.StateCache(one_card, None)
+    cache.state = _card_state("held", True)
+    assert cache.behind() == 0
+    began = time.monotonic()
+    time.sleep(0.05)
+    cache._fell_behind()
+    cache._store(_card_state("a", True), "s", began)  # a build that began before the change
+    assert cache.behind() > 0
+    cache._store(_card_state("b", True), "s", time.monotonic())
+    assert cache.behind() == 0
+    cache._fell_behind()
+    cache.invalidate(_card_state("c", True), "look")
+    assert cache.behind() == 0
+
+
+def test_a_card_look_that_failed_is_tried_again(one_card):
+    from orch_dashboard.events import Revisions
+
+    told, revs = [], Revisions(one_card)
+
+    def once_broken(tids):
+        told.append(list(tids))
+        if len(told) == 1:
+            raise OSError("cannot read it just now")
+
+    revs.cards, revs.on_cards, revs.clients = (lambda: [ASKED]), once_broken, 1
+    revs._pause(1.2)
+    assert told == [[ASKED], [ASKED]]

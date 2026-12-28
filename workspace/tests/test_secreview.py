@@ -2,6 +2,7 @@
 what leaves this computer get a security review by themselves, and no release is cut without every OK."""
 
 import json
+import os
 
 import pytest
 
@@ -853,6 +854,28 @@ def test_another_helper_may_not_link_a_fix_even_from_a_sub_ticket(tmp_path, monk
         secreview.verdict(root, 2, "ok", "fine", "agent:claude", H2[:7])
     monkeypatch.setattr(worktrees, "_agent_ticket", lambda r: "t_sec2")
     assert secreview.link_fix(root, 2, 3, "agent:claude")["fixed_by"] == 3
+
+
+@pytest.mark.parametrize("name", ["ORCH_RUN", "ORCH_TICKET", "ORCH_VIA", "ORCH_AGENT", "CLAUDECODE"])
+def test_a_refused_person_reads_which_variable_and_what_to_do(tmp_path, monkeypatch, name):
+    """#5731: a terminal opened from a helper's session inherits its variables. Still refused, whatever --by
+    says; the words name the variable, never its value, and the way out."""
+    from orch import adapters, tickets
+
+    root = tmp_path / "ws"
+    (root / ".orch").mkdir(parents=True)
+    _keeper_state(root, entry(sha=H2))
+    monkeypatch.setattr(tickets, "log", lambda *a, **k: {})
+    while seen := adapters.helper_mark(os.environ):  # the test run may itself be a helper's
+        monkeypatch.delenv(seen)
+    secreview.verdict(root, 2, "problems", "race", "human:owner", H2[:7])
+    monkeypatch.setenv(name, "inherited-value")
+    with pytest.raises(Refused, match=rf"\({name} is set\): open a new terminal window") as no:
+        secreview.link_fix(root, 2, 3, "human:owner")
+    assert "inherited-value" not in str(no.value)
+    assert "fixed_by" not in secreview.read_verdicts(root)["2"]
+    monkeypatch.delenv(name)
+    assert secreview.link_fix(root, 2, 3, "human:owner")["fixed_by"] == 3
 
 
 # ---------------------------------------------------------------- reading the release from git

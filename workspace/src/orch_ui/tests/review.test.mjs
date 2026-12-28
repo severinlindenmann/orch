@@ -1155,3 +1155,33 @@ test('ORCH-5197, ORCH-4902: the list of results stands with the results, after w
   assert.equal(host.all(n => n.dataset.show === 'deck')[0].lastChild.textContent, '7');
   page.destroy();
 });
+
+// ORCH-6431: the page follows every click and every change
+test('ORCH-6431: a card decided elsewhere is settled, never released back into the counts', async () => {
+  const gone = [], back = [];
+  const api = {...fakeApi([[card('a'), card('b')]], async () => ({ok: false, error: {code: 'decided', message: 'You answered it on your phone.'}})), settled: it => gone.push(it.id), release: it => back.push(it.id)};
+  const {decks, toasts} = await mount(api);
+  decks[0].o.onDecide(decks[0].items[0], 'ok', null);
+  await flush(); await flush();
+  assert.deepEqual([gone, back], [['a'], []]);
+  assert.match(toasts[0].m, /on your phone/);
+});
+test('ORCH-6431: an answer that waits for Undo while its card left the list is sent at once, so the page says who was first', async () => {
+  const sent = [];
+  const api = fakeApi([[card('core:q:a'), card('core:q:b')], [card('core:q:b')]], async b => { sent.push(b.id); return {ok: false, error: {code: 'decided', message: 'Answered on the phone.'}}; });
+  const {decks, toasts, page} = await mount(api, {hold: 60000});
+  const d = decks[0], it = d.items[0];
+  d.answers[it.id] = {verdict: 'ok', item: it}; d.index = 1; d.o.onDecide(it, 'ok', null);
+  assert.deepEqual(sent, []);
+  page.tick(); await flush(); await flush();
+  assert.deepEqual(sent, ['core:q:a']);
+  assert.match(toasts[0].m, /Answered on the phone/);
+  page.destroy();
+});
+test('ORCH-6431: the card on screen was answered elsewhere: the one after it comes, not the first of the list', async () => {
+  const {decks, page} = await mount(fakeApi([[card('a'), card('b'), card('c')], [card('a'), card('c')]]));
+  decks[0].index = 1;
+  page.tick(); await flush();
+  assert.equal(decks[1].items[decks[1].o.start].id, 'c');
+  page.destroy();
+});
