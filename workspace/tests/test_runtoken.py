@@ -404,7 +404,7 @@ json.dump({
 
 
 def _start_helper(proj, own, other, monkeypatch):
-    script, out = proj.parent / f"{proj.name}-helper.py", proj.parent / f"{proj.name}-out.json"
+    script, out = proj / "helper.py", proj / "helper-out.json"  # in the workspace: all a limited helper has
     script.write_text(HELPER, encoding="utf-8")
     words = " ".join(shlex.quote(str(x)) for x in (sys.executable, script, out, own, other))
     config.add_agent(proj, "fake", f"{words} {{prompt}}", approve=True)

@@ -1,6 +1,5 @@
 """ORCH-4379: the helper sandbox setting (off, on, required per workspace, narrowed per ticket), the start
-line every run start says, the refusal under `required`, and the escape tests (every engine: not limited
-yet)."""
+line every run start says, the refusal under `required`, and the escape tests without an engine."""
 
 from __future__ import annotations
 
@@ -26,6 +25,13 @@ from orch.errors import Refused
 
 H = ("--by", "agent:helper")
 P = ("--by", "human:owner")
+
+
+@pytest.fixture
+def no_engine(monkeypatch):
+    """A system whose engine is not built yet; the engines have tests of their own."""
+    monkeypatch.setattr(sandbox, "ENGINES", {k: {**e, "limits": False} for k, e in sandbox.ENGINES.items()})
+    monkeypatch.setattr(sandboxrun, "engine_module", lambda platform=None: None)
 
 
 def test_default_is_off_and_says_so(proj):
@@ -65,7 +71,7 @@ def test_a_helper_may_only_make_it_stricter(proj, run):
     assert run("config", "set", "sandbox.mode", "off", *P)[0] == 0
 
 
-def test_a_helper_cannot_lock_every_start_with_required(proj, run, new_ticket):
+def test_a_helper_cannot_lock_every_start_with_required(proj, run, new_ticket, no_engine):
     """`required` is stricter, but with no engine it stops every start: only a person sets it."""
     a = new_ticket()
     for extra in ((), ("--ticket", a)):
@@ -173,7 +179,7 @@ def test_a_running_session_is_not_bound_to_a_stricter_ticket(proj, new_ticket):
     runtoken.end(rec)
 
 
-def test_a_run_takes_no_further_turn_once_required_cannot_be_kept(proj, new_ticket):
+def test_a_run_takes_no_further_turn_once_required_cannot_be_kept(proj, new_ticket, no_engine):
     a = new_ticket()
     assert sandbox.may_go_on(proj, a)
     sandbox.set_value(proj, "sandbox.mode", "required", True)
@@ -241,7 +247,7 @@ def test_required_holds_for_a_helper_on_a_spare_computer(proj, new_ticket):
     assert "Not limited: this helper works on a spare" in sandbox.start_line(proj, a, elsewhere=True)
 
 
-def test_the_start_line_says_what_is_limited_and_that_it_is_not_yet(proj, new_ticket):
+def test_the_start_line_says_what_is_limited_and_that_it_is_not_yet(proj, new_ticket, no_engine):
     a = new_ticket()
     sandbox.set_value(proj, "sandbox.mode", "on", True)
     sandbox.set_value(proj, "sandbox.network", "list", True)
@@ -256,12 +262,13 @@ def test_the_start_line_says_what_is_limited_and_that_it_is_not_yet(proj, new_ti
     assert "Sandbox on (narrowed for this ticket)" in sandbox.start_line(proj, a)
 
 
-def test_every_engine_says_not_limited_yet():
+def test_only_a_built_engine_says_it_limits():
     for p in ("darwin", "linux", "win32"):
-        assert sandbox.engine(p)["limits"] is False
+        e = sandbox.engine(p)
+        assert not e["limits"] or sandboxrun.engine_module(p) is not None, p
 
 
-def test_required_refuses_the_start(proj, new_ticket):
+def test_required_refuses_the_start(proj, new_ticket, no_engine):
     a = new_ticket()
     sandbox.set_value(proj, "sandbox.mode", "required", True)
     with pytest.raises(Exception) as e:
@@ -304,7 +311,7 @@ def test_off_changes_nothing_at_a_start(proj, run, new_ticket, fake_start):
     assert code == 0 and "sandbox" not in out
 
 
-def test_the_start_line_goes_on_the_run_and_the_ticket(proj, run, new_ticket, fake_start):
+def test_the_start_line_goes_on_the_run_and_the_ticket(proj, run, new_ticket, fake_start, no_engine):
     a = new_ticket()
     sandbox.set_value(proj, "sandbox.mode", "on", True)
     r, rec = _started(proj, a)
@@ -327,7 +334,7 @@ def test_the_setting_rules_table_lists_the_sandbox(proj):
     assert rows["sandbox.mode"]["value"] == "off" and rows["sandbox.mode"]["rule"] == settingrules.STRICTER
 
 
-def test_escape_tests_show_this_engine_as_not_limited_yet(proj):
+def test_escape_tests_show_this_engine_as_not_limited_yet(proj, no_engine):
     """Runs on every system of CI; the report goes into the job summary there."""
     report = sandboxescape.run()
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
