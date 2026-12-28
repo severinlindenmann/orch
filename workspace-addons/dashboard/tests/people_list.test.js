@@ -85,3 +85,23 @@ test('a login with an umlaut: lines under today\'s and the earlier spelling are 
   assert.strictEqual(H.personName('human:anna', st), 'anna');
   assert.strictEqual(H.isOwnLine('human:j_rg', {login: 'jürg', me: 'human:jürg'}), false);  // no earlier spelling
 });
+
+// ORCH-6531: the name stayed in the field after "Added Max.", and pressing again was refused as a double
+test('Add person empties the field once the person is added, and keeps the name when it was refused', async () => {
+  const fs = require('node:fs'), vm = require('node:vm'), path = require('node:path');
+  const source = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
+  const start = source.indexOf('async function peopleAction(');
+  assert.ok(start > 0);
+  const field = {value: ' Max ', focus() {}}, said = [];
+  let answer = {ok: false};
+  const ctx = {state: {settings: {people_list: {revision: 1, people: []}}}, array: v => v || [], render() {},
+    document: {querySelector: q => (q.includes('settings-people-name') ? field : null)}, settingsSend: async () => answer,
+    window: {orch: {toast: t => said.push(t)}}, peopleRenaming: null, peopleRemoving: null, peopleCutting: null};
+  vm.runInNewContext(source.slice(start, source.indexOf('async function peopleRight(')) + ';this.run = peopleAction;', ctx);
+  await ctx.run('people-add', {dataset: {}});
+  assert.strictEqual(field.value, ' Max ');
+  answer = {ok: true};
+  await ctx.run('people-add', {dataset: {}});
+  assert.deepStrictEqual(said, ['Added Max.']);
+  assert.strictEqual(field.value, '');
+});

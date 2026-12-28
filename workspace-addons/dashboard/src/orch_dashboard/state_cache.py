@@ -615,7 +615,9 @@ class StateCache:
                 mark = hashlib.sha1(repr(record).encode()).hexdigest()[:8]
                 out["rev"] = f"{out.get('rev', state.get('rev', ''))}-a{mark}"
         if state.get("start_line"):  # why the line does not move changes with the load, not with a file
-            line = self.parts.build(state).now("line_now", start_line, self.root, default=state["start_line"])
+            line = self.parts.build(state).now(
+                "line_now", start_line, self.root, default=state["start_line"], place=False
+            )
             if line != state["start_line"]:
                 out["start_line"] = line
                 out["rev"] = f"{out.get('rev', '')}-l{hashlib.sha1(repr(line).encode()).hexdigest()[:8]}"

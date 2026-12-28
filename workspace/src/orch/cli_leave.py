@@ -478,16 +478,17 @@ def login_checks(root: Path) -> list[dict]:
         if it.get("helper") and not it.get("chosen"):
             continue  # ORCH-4891: as dashboard Home, only the helper chosen here; nobody misses the others
         label = it.get("label") or it.get("name")
+        named = label if str(label).lower().endswith(f" {kind}") else f"{label} {kind}"
         if st == "renew" and health.never_signed_in(it):  # ORCH-4159: it never worked here, nothing "stopped"
             fact = f"{label} is not signed in yet, so helpers on it cannot start."
             if it.get("chosen"):
                 fact += " No new work starts until you sign in."
         elif st == "renew":
-            fact = f"The {label} {kind} no longer works, so helpers on it stop."
+            fact = f"The {named} no longer works, so helpers on it stop."
             if it.get("chosen"):
                 fact += " No new work starts until it is renewed."
         else:
-            fact = f"The {label} {kind} did not answer, so orch cannot tell whether it works."
+            fact = f"The {named} did not answer, so orch cannot tell whether it works."
         rows.append(_row(f"login {it.get('name')}", False, fact, _login_fix(root, it)))
     return rows
 

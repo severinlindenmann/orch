@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -1011,10 +1012,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             path == "/" + APP_MANIFEST
         ):  # ORCH-4388: a browser fetches it without the sign-in cookie; no data in it
             return True
-        # ORCH-6518: before the sign-in look, which reads the key folder and imports more of orch: beside the first
-        # build on a fresh Windows PC a /ready answer was caught waiting in it.
         if local and path == "/ready" and self.nonce:
-            return True  # orch's start/stop check: answered only with a proof of the start secret, no data
+            # orch's start/stop check: answered only with a proof of the start secret, no data. Before the
+            # sign-in: that look reads the key folders and imports more of orch, and a starting server is asked
+            # again and again (ORCH-6518: beside the first build on a fresh Windows PC an answer waited in it)
+            return True
         if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
             return True
         if (
@@ -4095,6 +4097,15 @@ def _signin_answer(extra) -> dict:
 
 
 class _Server(BurstAccept, ThreadingHTTPServer):
+    # Windows: SO_REUSEADDR lets a second program bind a port that is in use (ORCH-6486: two dashboards on
+    # 8420, the newer one never reached); the port is taken exclusively
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     def server_close(self):
         looks = getattr(self, "stop_looks", None)
         if looks is not None:  # ORCH-6267: the background looks end with their server

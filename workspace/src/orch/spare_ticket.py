@@ -31,7 +31,19 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from orch import adapters, keystart, keystore, procs, runs, safegit, secretscan, spare, tickets, worktrees
+from orch import (
+    adapters,
+    keystart,
+    keystore,
+    procs,
+    runs,
+    safegit,
+    sandbox,
+    secretscan,
+    spare,
+    tickets,
+    worktrees,
+)
 from orch.errors import Refused
 
 BY = "agent:spare"
@@ -332,12 +344,14 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
     except Refused:  # none found here; the command says what runs there (R1.5)
         agent = "generic"
     was = tickets.load(root, tid).get("status")
+    sandbox.check_start(root, tid, elsewhere=True)  # ORCH-4379: `required` holds for this start too
     rec, _ = runs.claim_routed(root, tid, BY, agent, "oneshot", pid=os.getpid())
     got: dict = {}
     looked = False  # what came back was looked at; until then no helper may start in that folder
     try:
         # it works elsewhere: it takes none of the helper places here (runs_live.oneshot_alive)
         runs.set_process(root, tid, rec["run"], os.getpid(), spare=True)
+        sandbox.say_started(root, tid, rec["run"], elsewhere=True)
         folder = own_copy(root, tid, job.project)
         if job.base:
             from_base(folder, job.base)

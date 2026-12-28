@@ -36,6 +36,17 @@ async function load(hash, store, answer) {
   return calls;
 }
 
+test('Copy of the recovery codes says Copied', async () => {
+  let press; const button = el(); button.addEventListener = (_, fn) => { press = fn; };
+  const document = { querySelector: (q) => (q === '[data-copy]' ? button : el()), querySelectorAll: () => [], createElement: () => el() };
+  vm.runInNewContext(SRC, { document, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} }, fetch: async () => { throw new Error('offline'); },
+    location: { hash: '#ss_token1', pathname: '/signin/setup' }, history: { replaceState() {} }, navigator: { clipboard: { writeText: async () => {} } }, crypto: globalThis.crypto, console });
+  // like a browser: the event forgets its button once the handler has given up its turn
+  const event = { currentTarget: button }, done = press(event); event.currentTarget = null;
+  await done;
+  assert.strictEqual(button.textContent, 'Copied');
+});
+
 const OK = { status: 200, body: { name: 'Anna', qr: 'data:', key: 'ABCD', relay: 'Relay' } };
 
 test('a reload without the # part still starts the setup with the kept token', async () => {

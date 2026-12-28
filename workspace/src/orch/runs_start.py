@@ -30,6 +30,7 @@ from orch import (
     launchenv,
     people,
     procs,
+    sandbox,
     sessionmode,
     startrule,
     tickets,
@@ -78,6 +79,8 @@ def plan(
     sid = None if fresh else tickets.sessions_for(root, tid, ticket, name, runs.host())
     cold_note = None
     folder = runs.workdir_for(root, runs.read(root, tid), tid)
+    if a["from_settings"] and (why := config.agent_copy_refused(root, name, folder)):  # ORCH-6495
+        raise runs.Refused(why)
     subscription = (runs.read(root, tid) or {}).get("subscription") if not prepare else None
     if sid:
         from orch import acctrun
@@ -554,6 +557,7 @@ def start(
     may = startrule.ask("start", None, sender=lambda: people.start_allowed(root, tid, by))
     if not may:
         raise runs.Refused(f"No helper started: {may.why}. Someone who may start work can start it.")
+    sandbox.check_start(root, tid)  # ORCH-4379: `required`, and this computer cannot limit helpers
     # R8.6: paused, or over the daily cap, for an automatic start; counted below once it really began (#1293)
     brake.check_start(root, tid, by, count=False)
     if by in runs_live.MANAGED:
@@ -762,6 +766,7 @@ def start(
         if gone:
             r["holder_ended"] = gone  # ORCH-3412: the page says it next to "The helper starts"
         if not r.get("pending"):
+            r.update(sandbox.say_started(root, tid, r["run"]))
             note_model()
             tell_began(r["run"])
         brake.count_start(root, tid, by)
@@ -893,6 +898,7 @@ def start(
         "run": rec["run"],
         "log": log_rel,
         "notes": notes,
+        **sandbox.say_started(root, tid, rec["run"]),
         **({"holder_ended": gone} if gone else {}),
     }
 
@@ -1641,7 +1647,7 @@ def _wrap(
         # the same way (eleven error lines in one run)
         drain = (
             turns <= runs.MAX_DRAIN_TURNS and not flags.get("hung") and brake.paused(root) is None
-            and not rec.get("prepare") and not crashed
+            and not rec.get("prepare") and not crashed and sandbox.may_go_on(root, tid)
             and not (rc == 127 and out.startswith(runs.NOT_STARTED))
         )  # fmt: skip
         if runs.release(root, tid, run, keep_if_pending=drain, failed=why is not None)["released"]:

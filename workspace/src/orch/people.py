@@ -795,6 +795,11 @@ def cut(root: Path, phone: str, *, expect: int | None = None, by: str | None = N
 
     def cut_it(doc):
         d = _device(doc, phone)
+        if d is None and paired_now(root, phone):  # paired, but nobody's yet: it can be removed all the same
+            d = {"id": phone, "kind": paired_kind(root, phone), "person": None, "cut_at": None}
+            if relay_name := _relay_phone_name(root, phone):
+                d["name"] = relay_name
+            doc.setdefault("devices", []).append(d)
         if d is None:
             raise Refused("That phone is not in the list.")
         if d.get("cut_at"):
