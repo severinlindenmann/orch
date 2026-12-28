@@ -591,6 +591,41 @@ test('ORCH-3735: a ticket with a task done or in progress never says Not started
   assert.equal(text(keyed(fresh, 'ticket-sentence')), 'Not started. Your helper begins when you press Start helper.');
 });
 
+test('ORCH-6585: a helper that stopped halfway is named, with Continue helper, never Not started', () => {
+  const todo = {id:'c1', text:'Ask the printer'}, runs = [{id:'r_abc123', agent:'claude', started:'2026-11-14T10:00:00Z', ended:'2026-11-14T10:01:00Z', minutes:1}];
+  const page = (patch, c = ctx({state:{runs:{}}})) => { const all = nodes(c.detail({...base, status:'ready', sessions:[], checklist:[todo], runs, ...patch})); return {
+    line:text(keyed(all, 'ticket-sentence')), cost:text(keyed(all, 'ticket-start-cost')), start:text(keyed(all, 'ticket-start')), pill:text(all.find(n => /^status-/.test(n.attrs?.['data-key'] || '')))}; };
+  for (const patch of [{}, {status:'open'}, {checklist:[]}, {checklist:[{id:'c0', text:'Read it', done:true}, todo]}, {runs:[{id:'r_abc123', agent:'claude', started:'2026-11-14T10:00:00Z'}]}]) {
+    const p = page(patch);
+    assert.equal(p.line, 'The helper stopped before it was finished.');
+    assert.equal(p.cost, 'Press Continue helper to go on. This uses paid helper time');
+    assert.match(p.start, /Continue helper/);
+    assert.doesNotMatch(p.pill, /Not started/);
+  }
+  // nothing ran, every task is done, or the run only prepared the ticket: as before
+  for (const patch of [{runs:[]}, {runs, prepare:{state:'prepared', at:'2026-11-14T10:01:00Z', run:'r_abc123'}}, {checklist:[{...todo, done:true}]}]) {
+    const p = page(patch);
+    assert.doesNotMatch(p.line, /stopped/);
+    assert.match(p.start, /Start helper/);
+    assert.equal(p.cost, 'A start uses paid helper time');
+  }
+  assert.doesNotMatch(page({}, ctx({state:{runs:{t_one:{running:true}}}})).line, /stopped/);
+});
+
+test('ORCH-6585: a replaced ticket names the ticket that replaces it, with a link; one that is not here is read once', () => {
+  const old = {...base, status:'dropped', superseded_by:'t_new', history:[{at:'2026-11-14T11:05:00Z', by:'human:Anna', text:'Status open -> dropped'}]};
+  const read = [], fullMissing = new Set(), here = {t_new:{id:'t_new', key:'STU-174', title:'New price list'}};
+  const line = (t, more) => { const all = nodes(ctx({state:{runs:{}}, fullMissing, loadFullTicket:id => read.push(id), ticketOf:() => undefined, ...more}).detail(t)); return {text:text(keyed(all, 'ticket-sentence')), link:keyed(all, 'ticket-replaced-by')}; };
+  const known = line(old, {ticketOf:id => here[id]});
+  assert.match(known.text, /^Replaced by STU-174 New price list · \S/);
+  assert.equal(known.link.attrs.href, '#ticket/t_new'); assert.equal(text(known.link), 'STU-174 New price list');
+  assert.deepEqual(read, []);
+  const away = line(old);
+  assert.match(away.text, /^Replaced by another ticket/); assert.equal(away.link.attrs.href, '#ticket/t_new'); assert.deepEqual(read, ['t_new']);
+  fullMissing.add('t_new'); line(old); assert.equal(read.length, 1, 'never asked again and again');
+  assert.doesNotMatch(line({...old, superseded_by:null}).text, /Replaced/);
+});
+
 test("ORCH-3735: Won't do and Done tickets show Reopen, never Start helper or the paid-time line", () => {
   for (const status of ['dropped', 'done']) {
     for (const sessions of [[], [{id:'s'}]]) {

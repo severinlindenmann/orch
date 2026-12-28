@@ -193,7 +193,7 @@ def test_an_empty_new_list_starts_with_the_starter_lessons_once(cli, ws):
     validator(VIEW).validate(page)
     assert all(b["type"] != "footnote" for b in page["blocks"])  # orch's own lessons are not "new"
     for r in rows:
-        store.remove(ws, r["id"])
+        store.remove(ws, r["id"], "human:anna")
     asked(cli)
     assert store.load(ws)["lessons"] == []
 

@@ -246,6 +246,8 @@ UI.ticketState=(t,helper)=>{t=t||{};
  if(t.status==='waiting'&&!(t.waiting_on&&t.waiting_on.kind==='question'))return {pill:'todo',word:'Waiting',helper:null};
  if(helper&&HELPER_WORD[helper.state])return helper.state==='working'?{pill:'working',word:'Working',helper:null}:{pill:HELPER_PILL[helper.state],word:((helper.state==='idle'||helper.state==='stuck')&&/^Quiet\b/.test(helper.word||''))||(helper.state==='you'&&helper.word===OK_WORD)?helper.word:HELPER_WORD[helper.state],helper};
  if(helper)return {pill:'working',word:'Working',helper:null};
+ // closed because another ticket replaces it: the word of the list, the board and the Move to menu (ORCH-6543)
+ if(t.status==='dropped'&&t.superseded_by)return {pill:'todo',word:'Superseded',helper:null};
  return {pill:'todo',word:TICKET_WORD[t.status]||'To do',helper:null}};
 UI.ticketPill=s=>{s=s||{};if(s.helper)return UI.helperPill(s.helper.state,s.word);const p=el('span','pill'+(['working','needs','done'].includes(s.pill)?' '+s.pill:''));p.dataset.state=s.pill||'';p.append(UI.statusIcon(s.pill),document.createTextNode(s.word||''));return p};
 UI.helperList=(rows,o)=>{o=o||{};rows=rows||[];const box=el('section','card helper-list');if(o.dataKey)box.dataset.key=o.dataKey;
@@ -544,6 +546,8 @@ UI.docBox=(p,hTag)=>{p=p||{};const d=el('div','doc');const st=p.status;
 UI.ideasWord=(sorted,total)=>{const k=(sorted&&sorted.keep||[]).length,no=(sorted&&sorted.no||[]).length,l=Math.max(0,(total||0)-k-no);return k+' kept, '+no+' no'+(l?', '+l+' for later':'')};
 /* ORCH-4983: the same for a card whose lines have their own answers ("3 answered, 1 left as it is") */
 UI.picksWord=(picks,total)=>{const n=Object.keys(picks||{}).length,l=Math.max(0,(total||0)-n);return n+' answered'+(l?', '+l+' left as '+(l===1?'it is':'they are'):'')};
+/* ORCH-6592: and for a card answered by picking ("Rot", "Use B with changes"), '' when nothing was picked */
+UI.pickedWord=(it,note)=>{if(!note||!note.picked)return '';const own=Array.isArray(it.answers)?it.answers.filter(x=>x&&x.label&&x.picked):[];if(own.length)return (own.find(x=>x.picked===note.picked)||{}).label||note.picked;return (it.oneTap===true&&!note.changes?note.picked:'Use '+note.picked)+(note.changes?' with changes':'')};
 UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const t=document.createElement('template');t.innerHTML=window.icon?window.icon(n,z||20):'';return t.content};
  let idx=o.start||0,overlay=null,overlayBack=null,cur=null,busy=false,pairSide=0,showing=false;const canCompare=o.compare!==false;/* O-06 (owner, 28 Nov): o.compare:false is a deck with no Compare: no button, no ticks, no pair */
  let ticked=canCompare?(o.ticked||[]).slice(0,2):[],picking=canCompare&&!!o.picking;const done=[],ans={},pins={},drafts={},later=new Set(o.later||[]),picked=Object.assign({},o.picked);
@@ -623,7 +627,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
     one line of a phone, else it says "this answer" (the option itself stands whole on the card, marked as picked) */
  const pickName=s=>String(s).length>24?'this answer':String(s);
  const okWord=it=>{if(isIdeas(it)){const s=ideaSort(it);return !s.any||!s.left?'Save':'Save, '+s.left+(it.ideaWords?' not answered':' left for later')}if(isLive(it))return 'Put it live';if(!isOpt(it))return it.okLabel||'Looks good';const p=picked[it.id];return p?'Use '+pickName(p):'Pick one'};
- const ansWord=a=>!a?'':isList(a.item)&&a.verdict==='ok'?'Closed '+a.item.rows.length+' tickets':a.verdict==='ok'&&a.note&&a.note.picks?UI.picksWord(a.note.picks,(a.item.ideas||[]).length):a.verdict==='ok'&&a.note&&a.note.ideas?UI.ideasWord(a.note.ideas,(a.item.ideas||[]).length):a.verdict==='ok'&&ownAnswers(a.item)&&a.note?((ownAnswers(a.item).find(x=>x.picked===a.note.picked)||{}).label||a.note.picked):a.verdict==='ok'?(a.note&&a.note.picked?(a.item.oneTap===true&&!a.note.changes?a.note.picked:'Use '+a.note.picked)+(a.note.changes?' with changes':''):(isLive(a.item)?'Put it live':a.item.okLabel||'Looks good')):a.verdict==='discard'?'Discarded':a.verdict==='no'?noWord(a.item):a.verdict==='talk'?(a.item.kind==='choice'?'Answered in your words':a.item.kind==='check'?'Keep working':'Sent back for changes'):'Later';
+ const ansWord=a=>!a?'':isList(a.item)&&a.verdict==='ok'?'Closed '+a.item.rows.length+' tickets':a.verdict==='ok'&&a.note&&a.note.picks?UI.picksWord(a.note.picks,(a.item.ideas||[]).length):a.verdict==='ok'&&a.note&&a.note.ideas?UI.ideasWord(a.note.ideas,(a.item.ideas||[]).length):a.verdict==='ok'?(UI.pickedWord(a.item,a.note)||(isLive(a.item)?'Put it live':a.item.okLabel||'Looks good')):a.verdict==='discard'?'Discarded':a.verdict==='no'?noWord(a.item):a.verdict==='talk'?(a.item.kind==='choice'?'Answered in your words':a.item.kind==='check'?'Keep working':'Sent back for changes'):'Later';
  /* previews */
  const hasPreview=it=>{const p=it&&it.preview;if(!p||typeof p!=='object'||!p.type)return false;if(p.type==='doc')return !!(p.heading||p.headline||p.chart||p.flow||p.diff||(p.chips||[]).length||p.progress||(p.paras||[]).length||(p.steps||[]).length);return true};
  const frame=(src,title)=>{const fr=el('iframe');fr.src=src;fr.title=title;fr.setAttribute('sandbox','');fr.tabIndex=-1;fr.loading='lazy';fr.classList.add('loading');let timer;

@@ -245,15 +245,10 @@ def _hand_over(root: Path, tid: str, by: str, cid: str, item: dict, agent: str) 
 def _spawn_start(root: Path, tid: str, by: str, cid: str, agent: str) -> int:
     """`python -I -P -m orch.runcontinue` (no code from the workspace folder), its own session, no input or
     output of ours; the environment is the caller's, so the helper gets what a start here would give it."""
-    extra = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
-        if os.name == "nt"
-        else {"start_new_session": True}
-    )
     return subprocess.Popen(
         [sys.executable, "-I", "-P", "-m", "orch.runcontinue", str(root), tid, cid, agent, by],
-        cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        close_fds=True, **extra,
+        cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        **procs.background_popen_kwargs(),
     ).pid  # fmt: skip
 
 

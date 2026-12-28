@@ -973,7 +973,9 @@ def run_uv(args: list[str]) -> None:
     uv = _which_uv()
     if not uv:
         raise Refused("uv is not installed. Run the orch install script first.")
-    r = subprocess.run([uv, *args], text=True, capture_output=True)
+    # compiled while installing, not at the first start (ORCH-6518); the person's setting wins
+    env = {"UV_COMPILE_BYTECODE": "1", **os.environ}
+    r = subprocess.run([uv, *args], env=env, text=True, capture_output=True)
     if r.returncode != 0:
         raise Refused(f"uv failed: {(r.stderr or r.stdout).strip()[-600:]}")
 
@@ -1239,6 +1241,8 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
         raise Refused("orch is still updating. Try again in a moment.")
     first = _tool_args(entries)
     listed = _registry_bytes()
+    # which of orch and its add-ons start now: the new ones must too (ORCH-6576)
+    before = winfinish.starts_now(plan["env"], home()) if plan else None
     _warm_uv_cache(first, plan)  # the slow download, while orch still answers (ORCH-3398)
     with contextlib.ExitStack() as stack:
         try:
@@ -1258,10 +1262,13 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
             try:
                 kept = winfinish.backup_tool(plan["env"], _receipt_bins(plan["env"]))
             except OSError as e:
+                if winfinish.full_disk(str(e)):
+                    raise Refused(winfinish.plain_reason(str(e), True)) from e
                 raise Refused(
                     "Could not keep a copy of orch before the update, so nothing was changed. "
                     "Try again later."
                 ) from e
+        gone, problem = set(), None
         try:
             try:
                 run_uv(first)
@@ -1271,15 +1278,25 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
                     raise
                 rest = [x for x in entries if x["name"] not in gone]
                 run_uv(_tool_args(rest))  # once more without them; a second failure is a real one
-                _drop_gone(gone)
                 entries = rest
-        except Exception as e:
+            if kept:  # the old orch goes only when the new one starts
+                problem = winfinish.start_problem(before, winfinish.starts_now(plan["env"], home(), kept))
+        except BaseException as e:
             restored = winfinish.restore_tool(kept) if kept else plan is None
+            if not isinstance(e, Exception):  # stopped (Ctrl-C): the old orch is back, the stop goes on
+                raise
             detail = str(e)
             if detail:
                 print(detail, file=sys.stderr)  # uv's own words stay in the terminal / update log
             raise Refused(winfinish.plain_reason(detail, restored)) from e
+        if problem:
+            words, detail = problem
+            restored = winfinish.restore_tool(kept)
+            print(detail, file=sys.stderr)  # its own words stay in the terminal / update log
+            raise Refused(winfinish.no_start_reason(words, restored)) from winfinish.NoStart(detail)
         winfinish.discard_backup(kept)
+        if gone:
+            _drop_gone(gone)
     if plan and ((plan["env"] / "bin").exists() or (plan["env"] / "Scripts").exists()):
         orch_home.write_install_record(plan["env"], plan["kind"])
     return entries
@@ -1389,18 +1406,13 @@ def _restart_later(root: Path, start=(), job: str | None = None, only: set[str] 
         argv.append(f"--job={job}")
     if only is not None:
         argv.append("--only=" + ",".join(sorted(only)))
-    kw: dict = {"start_new_session": True}
-    if sys.platform == "win32":
-        kw = {"creationflags": 0x00000008 | 0x00000200}  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     try:
         subprocess.Popen(  # noqa: S603
             argv,
             cwd=str(root),
-            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            close_fds=True,
-            **kw,
+            **procs.background_popen_kwargs(),
         )
     except OSError:
         lines = _restart_updated(root, only=only) + _start_added(root, start)

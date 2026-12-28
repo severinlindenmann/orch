@@ -1,6 +1,7 @@
 // The Documentation page (ORCH-735): the book icon next to Settings opens #docs; #docs/<page> is one page and
 // #docs/g-<group> the overview at that group. The pages and this workspace's live facts come from GET /api/docs
 // (docspage.py); the master's UI.docs (kit/docs.js, docs.css) draws them. Classic script: shares app.js's scope.
+'use strict';
 let docsData = null, docsAt = 0;
 const DOCS_KEEP = 30000;  // ms the pages are kept between two moves inside the Documentation page
 

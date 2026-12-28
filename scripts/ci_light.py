@@ -21,12 +21,14 @@ sample leaves out every file that ran whole before it (ORCH-4872).
 The group set (--group, ORCH-1177): the before-merge checks of a merge queue group, run on this computer in a clean
 copy of the group commit (the queue's local check, ORCH-1123/1124). Every text check, brand wording, contracts,
 ruff check and format check of the workspace and of every add-on CI checks, the whole-tree rule tests and the
-workspace tests that read the changed code (or a 1/4 sample; --all-tests: every not-slow one), then the suites of the
+workspace tests that are changed or name a changed file (--all-tests: every not-slow one), then the suites of the
 add-ons the group touched; at most WORKERS test workers. The brand tests and the smokes run next to the others; a
 "step times:" line says how long the longest steps took. The rest runs after the merge (ORCH-1120). It stops at the
 first red and ends with one line: "local check: PASS (...)" or "local check: FAIL at <step> (...)"; exit 0 green,
-1 red, 2 a smoke still running past its limit (TIMEOUT line: GitHub checks the group). The failed step's name
-goes to the file named by ORCH_CHECK_FAILED when that is set.
+1 red, 2 GitHub checks the group: it changes what only GitHub can check, workspace code or a contract (which tests
+that can break cannot be told, ORCH-6563), or a smoke still runs past its limit (TIMEOUT line). The failed step's name
+goes to the file named by ORCH_CHECK_FAILED when that is set. A step red only in single tests runs those once more, one
+after the other (second_try, ORCH-6597): green then goes on, and the last line and ORCH_CHECK_AGAIN name them.
 
 Usage: python3 scripts/ci_light.py --base origin/develop --plan   prints the steps as JSON, runs nothing
        python3 scripts/ci_light.py --base origin/develop          runs the steps in order, stops at the first red
@@ -48,6 +50,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -156,6 +159,11 @@ GITHUB_ONLY = re.compile(
     r"|workspace/src/orch_ui/static/((tokens|components|widgets|motion)\.css|icons\.js)$"
     r"|workspace/src/orch/templates/|workspace-addons/dashboard/mockup/relay/portal-demo\.js$|" + W2W + "|" + SERVER_CONTRACTS + ")"
 )
+# What no picker can bound (ORCH-6563): most workspace tests drive the command line and import none of the code they
+# break (pull request 7139: tickets_files.py broke test_refusals.py, the group passed on a sample, develop turned red).
+# So a group that changes anything under workspace/ but test files, or a contract, is checked on GitHub, which runs
+# every test. Not with --all-tests, which runs the whole not-slow suite here.
+UNPICKABLE = re.compile(r"^(contracts/|workspace/(?!tests/test_[^/]+\.py$))")
 GITHUB_ONLY_EXIT = 2  # the local check's code for broken: the group is checked on GitHub as before
 # Focus or Usage, or a script the page smoke itself runs (group 2409 of 21 Nov: red in e2e/focus_d/ on GitHub),
 # or the dashboard's own code: Focus is served by the dashboard (its Chat, sessions, live panes), and group 2718 of
@@ -550,7 +558,12 @@ def github_only(files: list[str]) -> list[str]:
     return [f for f in files if GITHUB_ONLY.match(f)]
 
 
-def tell_queue(files: list[str]) -> None:
+def handed_pattern(all_tests: bool = False) -> str:
+    """The paths whose groups this check hands to GitHub."""
+    return GITHUB_ONLY.pattern if all_tests else f"{GITHUB_ONLY.pattern}|{UNPICKABLE.pattern}"
+
+
+def tell_queue(files: list[str], all_tests: bool = False) -> None:
     """Tell the merge queue (file ORCH_CHECK_GITHUB_ONLY, when it set one) which paths only GitHub can check and
     which files of this group are the reason, so it keeps such pull requests in groups of their own: a phone or
     server change held up to nine others at GitHub (ORCH-1124, 25 Dec: 8 of 8 groups). Extra: never fails."""
@@ -558,7 +571,7 @@ def tell_queue(files: list[str]) -> None:
     if not out:
         return
     try:
-        Path(out).write_text(json.dumps({"pattern": GITHUB_ONLY.pattern, "files": files}), encoding="utf-8")
+        Path(out).write_text(json.dumps({"pattern": handed_pattern(all_tests), "files": files}), encoding="utf-8")
     except OSError as e:
         print(f"local check: the paths only GitHub checks were not written ({e})", flush=True)
 
@@ -609,6 +622,7 @@ def group_plan(
             "cwd": ".",
             "cmd": BRAND_RUN.format(min(BRAND_WORKERS, WORKERS)),
             "background": True,
+            "again": BRAND_RUN.format(0).removesuffix(" brand/tests"),
         },
         {
             "name": "contracts",
@@ -641,6 +655,7 @@ def group_plan(
                 "name": "workspace: tests (not slow)",
                 "cwd": "workspace",
                 "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow"',
+                "again": AGAIN,
             }
         )
     else:
@@ -658,7 +673,7 @@ def group_plan(
                 "node --check src/orch_dashboard/web/app.js && node --check src/orch_dashboard/web/blocks.js"
                 " && node --test tests/*.test.js ../../workspace/src/orch_ui/tests/*.test.mjs && " + cmd
             )
-        steps.append({"name": f"add-on {name}: tests", "cwd": f"workspace-addons/{name}", "cmd": cmd})
+        steps.append({"name": f"add-on {name}: tests", "cwd": f"workspace-addons/{name}", "cmd": cmd, "again": AGAIN})
     if any(E2E_SMOKE.match(f) for f in files):
         steps.append(dict(E2E_SMOKE_STEP))
     if any(GROUP_PAGE_SMOKE.match(f) for f in files):
@@ -666,46 +681,62 @@ def group_plan(
     return steps
 
 
+def with_users(files: list[str], texts: dict[str, str]) -> list[str]:
+    """The changed workspace test files and, over as many steps as it takes, the test files that import one of them."""
+    want = {m.group(1).removesuffix(".py") for f in files if (m := TEST_FILE.match(f))}
+    more = set(want)
+    while more:
+        rx = re.compile(rf"^\s*(?:from|import)\s+(?:{'|'.join(map(re.escape, sorted(more)))})\b", re.MULTILINE)
+        more = {n.removesuffix(".py") for n, text in texts.items() if rx.search(text)} - want
+        want |= more
+    return sorted(f"{n}.py" for n in want if f"{n}.py" in texts)
+
+
+def naming(files: list[str], texts: dict[str, str]) -> set[str]:
+    """The workspace test files that name what changed outside workspace/: they read it as a file, so no import says
+    so (ORCH-6563). An add-on: every test that reads workspace-addons/. Else the file's name, and a script's module."""
+    words: set[str] = set()
+    for f in files:
+        if f.startswith(("workspace/", "contracts/")):
+            continue
+        if f.startswith("workspace-addons/"):
+            words.add("workspace-addons")
+            continue
+        p = Path(f)
+        words.add(p.name)
+        if p.suffix == ".py" and "_" in p.stem:
+            words.add(p.stem)
+    if not words:
+        return set()
+    rx = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, sorted(words)))})(?![\w])")
+    return {n for n, text in texts.items() if rx.search(text)}
+
+
 def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
     """The workspace tests of the group set (ORCH-1123): every not-slow workspace test took 12-21 min here, no faster
-    than GitHub (ORCH-1180), so before the merge only what the group can break runs, the rest after it:
-    the rule tests over the whole tree (always, about 15 s), then the test files that read the changed code, or the
-    1/BROAD_PARTS hash sample when the change is broad (what all tests share, an unknown module, contracts, or more
-    than one part) next to the group's own changed test files. A group that changes nothing under workspace/ or
-    contracts/ runs the rule tests only."""
+    than GitHub (ORCH-1180), so before the merge only what can be told runs here: the rule tests over the whole tree
+    (always, about 15 s), then the test files the group changed, those that use them and those that name a changed
+    file outside workspace/ (naming). A group that changes workspace code or a contract never gets this far: GitHub
+    checks it (UNPICKABLE, ORCH-6563)."""
     rules = rule_tests(texts)
     steps = [
         {
             "name": "workspace: rule tests over the whole tree",
             "cwd": "workspace",
             "cmd": f"uv run pytest -q -n {WORKERS} " + " ".join(shlex.quote(f"tests/{t}") for t in rules),
+            "again": AGAIN,
         }
     ]
-    core = [f for f in files if f.startswith("workspace/")]
-    broad = any(f.startswith("contracts/") for f in files)
-    tests: list[str] = []
-    if core and not broad:
-        tests, broad = pick_tests(core, texts)
-    if broad:
-        tests = own_tests(core, texts)
     whole = {r.split("::")[0] for r in rules if "::" not in r}
-    tests = [t for t in tests if t not in whole]
+    tests = sorted({*with_users(files, texts), *naming(files, texts)} - whole)
     if tests:
-        what = "this group changed" if broad else "that read the changed code"
         steps.append(
             {
-                "name": f"workspace: {'the ' if broad else ''}{len(tests)} test file(s) {what}",
+                "name": f"workspace: {len(tests)} test file(s) this group changed or that read a changed file",
                 "cwd": "workspace",
                 "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" '
                 + " ".join(shlex.quote(f"tests/{t}") for t in tests),
-            }
-        )
-    if broad:
-        steps.append(
-            {
-                "name": f"workspace: test sample (part 1/{BROAD_PARTS}; the rest runs after the merge)",
-                "cwd": "workspace",
-                "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" --part 1/{BROAD_PARTS}' + left_out(rules + tests),
+                "again": AGAIN,
             }
         )
     return steps
@@ -715,6 +746,34 @@ def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
 # the check's own limit is 15). The e2e smoke takes about 2 min; groups 2579 and 2582 of 22 Nov hit this limit on
 # this Mac while the same smoke on the same commit passed here in 108 s later and on GitHub: not a red of the group.
 BACKGROUND_SECS = 10 * 60
+
+
+# A step with "again" (the pytest command without its files) is watched by scripts/pytest_again: when only single tests
+# failed, they run once more, one after the other (ORCH-6597). On 28 Dec three different tests of two groups were red
+# once each at load 23 to 35 and none of them was the group's fault.
+AGAIN = "uv run pytest -q -n 0"
+AGAIN_DIR = ROOT / "scripts" / "pytest_again"
+AGAIN_SECS = 3 * 60  # a second try still running then proves nothing: red
+
+
+def _read_again(path: Path) -> dict:
+    try:
+        got = json.loads(path.read_text(encoding="utf-8"))
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def failed_tests(code: int | str, path: Path) -> list[str]:
+    """The tests a red step can run once more; [] when it is red for anything else too."""
+    got = _read_again(path) if code == 1 else {}
+    return list(got.get("failed") or []) if got.get("only_tests") else []
+
+
+def passed_now(code: int | None, path: Path, tests: list[str]) -> bool:
+    """The second try ended green and every one of the tests ran and passed (one that was skipped did not)."""
+    got = _read_again(path) if code == 0 else {}
+    return bool(got.get("only_tests")) and not got.get("failed") and set(tests) <= set(got.get("passed") or [])
 
 
 def _kill(p: subprocess.Popen) -> None:
@@ -749,11 +808,15 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
     """Run the steps in order; stop at the first red. Last line: PASS or FAIL. 0 green, 1 red, 2 a smoke past its limit.
     A step with background=True starts before the others and runs next to them; its output is printed when it ends.
     Every step runs in a process group of its own, so a red anywhere (or the check being stopped) stops everything
-    still running, servers and browsers included. A background step running BACKGROUND_SECS is red."""
+    still running, servers and browsers included. A background step running BACKGROUND_SECS is red.
+    A step with "again" that is red only in single tests runs those once more (second_try); one that runs next to the
+    others does so when the step in front has ended, never beside it."""
     start, n = time.monotonic(), len(steps)
     order = {id(s): i for i, s in enumerate(steps, 1)}
     back: list[list] = []  # [step, process, log, started]
     running: list[subprocess.Popen] = []
+    notes = Path(tempfile.mkdtemp(prefix="orch-again-"))  # what scripts/pytest_again wrote, one file per step
+    twice: dict[str, list[str]] = {"green": [], "red": []}  # tests that failed first: how their second try ended
     took_s: dict[str, float] = {}  # step name -> seconds; a step next to the others: when it was first seen ended
 
     def times() -> None:
@@ -763,10 +826,59 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
             out("step times: " + ", ".join(f"{name} {secs:.0f} s" for name, secs in most))
 
     def spawn(s: dict, **kw) -> subprocess.Popen:
-        p = subprocess.Popen(s["cmd"], shell=True, cwd=ROOT / s["cwd"], env=env, stdin=subprocess.DEVNULL,
+        cmd, e = s["cmd"], env
+        if s.get("again"):
+            note(s).unlink(missing_ok=True)
+            path = os.pathsep.join(x for x in (str(AGAIN_DIR), env.get("PYTHONPATH")) if x)
+            e = {**env, "ORCH_AGAIN_FILE": str(note(s)), "PYTHONPATH": path}
+            # its warnings (hundreds of lines about temp folders) pushed the failed tests out of the kept output
+            cmd += " -p orch_again --disable-warnings"
+        p = subprocess.Popen(cmd, shell=True, cwd=ROOT / s["cwd"], env=e, stdin=subprocess.DEVNULL,
                              start_new_session=True, **kw)  # fmt: skip
         running.append(p)
         return p
+
+    def note(s: dict) -> Path:
+        return notes / f"{order[id(s)]}.json"
+
+    def second_try(s: dict, code: int | str) -> bool:
+        """The step is red only in single tests and all of them pass when they run once more, alone."""
+        tests = failed_tests(code, note(s)) if s.get("again") else []
+        if not tests:
+            return False
+        full = [t if s["cwd"] == "." else f"{s['cwd']}/{t}" for t in tests]
+        out(f"== {s['name']}: {len(tests)} test(s) failed, once more one after the other: {', '.join(full)}")
+        cmd = f"{s['again']} -x " + " ".join(shlex.quote(t) for t in tests)
+        once = {**s, "cmd": cmd}
+        order[id(once)] = order[id(s)]
+        began, p = time.monotonic(), spawn(once)
+        try:
+            got = p.wait(timeout=AGAIN_SECS)
+        except subprocess.TimeoutExpired:
+            _kill(p)
+            got = None
+            out(f"(the second try still ran after {AGAIN_SECS} s)")
+        took_s[f"{s['name']} (second try)"] = time.monotonic() - began
+        ok = passed_now(got, note(once), tests)
+        twice["green" if ok else "red"] += full
+        if env.get("ORCH_CHECK_AGAIN"):
+            try:
+                Path(env["ORCH_CHECK_AGAIN"]).write_text(json.dumps(twice), encoding="utf-8")
+            except OSError as e:
+                out(f"(could not write ORCH_CHECK_AGAIN: {e})")
+        out(f"{s['name']}: " + ("passed on the second try" if ok else "red on the second try too"))
+        return ok
+
+    def settle() -> int | None:
+        """The steps next to the others that ended red in single tests: their second try. An exit code when red."""
+        for b in list(back):
+            if b[1].poll() and failed_tests(b[1].poll(), note(b[0])):
+                code = ended(b)
+                if not second_try(b[0], code):
+                    return red(b[0], code)
+                back.remove(b)
+                b[2].close()
+        return None
 
     def red(s: dict, code: int | str) -> int:
         times()
@@ -837,25 +949,30 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
                     if done is not None:
                         took_s.setdefault(b[0]["name"], time.monotonic() - b[3])
                     late = done is None and time.monotonic() - b[3] > BACKGROUND_SECS
+                    if done and failed_tests(done, note(b[0])):
+                        continue  # single tests: tried once more when this step has ended (settle)
                     if done is not None and done != 0 or late:
                         _kill(p)
                         return red(b[0], ended(b))
             took_s[s["name"]] = time.monotonic() - began
-            if p.returncode != 0:
+            if p.returncode != 0 and not second_try(s, p.returncode):
                 return red(s, p.returncode)
+            if (code := settle()) is not None:
+                return code
         while back:  # all of them, not the first in line: a red one is told at once and under its own name
             for b in list(back):
                 code = ended(b)
                 if code is None:
                     continue
-                if code != 0:
+                if code != 0 and not second_try(b[0], code):
                     return red(b[0], code)
                 back.remove(b)
                 b[2].close()
             if back:
                 time.sleep(1)
         times()
-        out(f"local check: PASS ({n} steps, {time.monotonic() - start:.0f} s)")
+        more = f"; passed on the second try: {', '.join(twice['green'])}" if twice["green"] else ""
+        out(f"local check: PASS ({n} steps, {time.monotonic() - start:.0f} s){more}")
         return 0
     finally:
         for p in running:  # an error, a stop or a red: no step of this check outlives it
@@ -865,6 +982,7 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
                 b[2].close()
             except OSError:
                 pass
+        shutil.rmtree(notes, ignore_errors=True)
         if old is not None:
             signal.signal(signal.SIGTERM, old)
 
@@ -896,7 +1014,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--parts", action="store_true", help="print the names of the jobs the steps run in, run nothing")
     ap.add_argument("--part", choices=("all", *PARTS), default="all", help="only the steps of this job")
     a = ap.parse_args(argv)
-    if a.group and not a.plan and (code := hand_to_github(a.base)) is not None:
+    if a.group and not a.plan and (code := hand_to_github(a.base, a.all_tests)) is not None:
         return code  # before the test slot: such a group waited up to 6.7 minutes for one to run nothing
     slot = None if a.plan or a.parts else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
     try:
@@ -928,17 +1046,19 @@ def host_slot(first: bool = False):
         return None
 
 
-def hand_to_github(base: str) -> int | None:
+def hand_to_github(base: str, all_tests: bool = False) -> int | None:
     """GITHUB_ONLY_EXIT when this group can only be checked on GitHub (the queue is told why), else None."""
     files = changed(base)
     only = github_only(files)
-    tell_queue(only)
+    if not all_tests:
+        only = [f for f in files if f in only or UNPICKABLE.match(f)]
+    tell_queue(only, all_tests)
     if only:  # first: nothing else is read or run for a group GitHub checks
         print(f"local check: GitHub only: the group changes {', '.join(only[:3])}", flush=True)
         return GITHUB_ONLY_EXIT
     win = windows_parts(base)
     if win:
-        tell_queue(windows_files(win))
+        tell_queue(windows_files(win), all_tests)
         print(f"local check: GitHub only: the group runs the Windows parts ({win[0]})", flush=True)
         return GITHUB_ONLY_EXIT
     return None

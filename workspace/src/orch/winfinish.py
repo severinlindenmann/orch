@@ -28,7 +28,18 @@ import time
 from pathlib import Path
 
 from orch import keepold
-from orch.keepold import STILL_OLD, backup_tool, discard_backup, plain_reason, restore_tool  # noqa: F401
+from orch.keepold import (  # noqa: F401
+    NO_START,
+    STILL_OLD,
+    backup_tool,
+    discard_backup,
+    full_disk,
+    no_start_reason,
+    plain_reason,
+    restore_tool,
+    start_problem,
+    starts,
+)
 from orch_entry import marker_path, stand_in_source, step_path, updating
 
 # The finisher. Kept free of orch imports: it runs while orch's own files are being replaced.
@@ -413,6 +424,7 @@ def wait_free():
         time.sleep(0.5)
 
 
+started_before = []  # what starts() said about the old orch, asked once, before the first try (ORCH-6576)
 left_over = []  # a copy of the old orch that could not be put back yet: the next try keeps it (ORCH-3628)
 
 
@@ -481,6 +493,14 @@ def reinstall_once(last):
                % (job["wait"], ", ".join(busy_paths)))
         return 1
     busy()
+    if job.get("py") and job.get("backup") and not started_before:
+        try:
+            started_before.append(starts(job["py"], os.path.dirname(job["pending"]), busy))
+        except OSError as e:  # no room for the check's own folder: nothing is replaced yet
+            say("could not check how orch starts: " + str(e)[:300])
+            result("fail: " + plain_reason(str(e), True))
+            return 1
+        busy()
     kept = None
     if left_over:  # never copy a half-replaced orch over the good copy
         kept = left_over.pop()
@@ -497,6 +517,7 @@ def reinstall_once(last):
     try:
         env = dict(os.environ)
         env.update(job.get("env") or {})  # e.g. UV_TOOL_DIR pinned to where the person installed orch
+        env.setdefault("UV_COMPILE_BYTECODE", "1")  # as addons.run_uv (ORCH-6518)
         r = subprocess.run(job["uv"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=job["uv_timeout"], env=env, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
@@ -507,8 +528,29 @@ def reinstall_once(last):
         return 1
     busy()
     if r.returncode == 0:
-        discard_backup(kept)
-        return None
+        problem = None
+        if kept and started_before:  # the old orch goes only when the new one starts (ORCH-6576)
+            try:
+                after = starts(job["py"], os.path.dirname(job["pending"]), busy)
+                problem = start_problem(started_before[0], after)
+            except OSError as e:  # not checked is not passed: the old orch comes back
+                say("could not check that the new orch starts: " + str(e)[:300])
+                restored = put_back(kept)
+                if not restored:
+                    stand_in()
+                result("fail: " + plain_reason(str(e), restored))
+                return 1
+            busy()
+        if problem is None:
+            discard_backup(kept)
+            return None
+        say("the new orch does not start: " + problem[1])
+        restored = put_back(kept)
+        if not restored:
+            stand_in()
+        say("the old orch was put back" if restored else "the old orch could NOT be put back")
+        result("fail: " + no_start_reason(problem[0], restored))
+        return 1
     detail = (r.stderr or r.stdout).strip()[-1500:]
     say("uv failed: " + detail)
     restored = put_back(kept)
@@ -640,8 +682,23 @@ PENDING_MAX_AGE = 600  # seconds without a sign of life: the finisher has died
 UV_TIMEOUT = 480  # below PENDING_MAX_AGE: the mark is refreshed right before uv starts
 
 
+class NoStart(Exception):
+    """The installed orch does not start; its text is what it printed."""
+
+
 class Busy(RuntimeError):
     """Another finisher is still at work."""
+
+
+def starts_now(env: Path, home: Path, kept: dict | None = None) -> dict:
+    """keepold.starts() of the orch in this tool folder (ORCH-6576)."""
+    from orch.errors import Refused
+
+    try:
+        py = env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        return starts(py, home, lambda: keepold.still_at_work(kept))
+    except OSError as e:  # no room for the check's own folder: a full disk
+        raise Refused(plain_reason(str(e), True)) from e
 
 
 def needed() -> bool:
@@ -694,6 +751,24 @@ def fail_reason_since(home: Path, offset: object) -> str:
         more = f" Reason: {last}." if last else ""
         return "The background update failed; nothing more was changed." + more + " Run it again."
     return default
+
+
+def last_failure(home: Path, hours: float = 24) -> str:
+    """Why the newest change that finished in the background failed; "" when it worked, or is long ago."""
+    from datetime import datetime, timedelta
+
+    try:
+        data = log_path(home).read_bytes()[-1_000_000:]
+        at = data.rfind(b" RESULT ")
+        stamp = data[max(0, at - 19) : max(0, at)].decode("ascii", "replace")
+        if not data[at:].startswith(b" RESULT fail:"):
+            return ""
+        if datetime.now() - datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S") > timedelta(hours=hours):
+            return ""
+        offset = log_path(home).stat().st_size - len(data) + at
+    except (OSError, ValueError):
+        return ""
+    return fail_reason_since(home, offset)
 
 
 def log_path(home: Path) -> Path:
@@ -888,12 +963,13 @@ def replacing(home: Path, why: str = ""):
         raise Busy("orch is still updating, try again in a moment.")
     mark.write_text(str(os.getpid()), encoding="utf-8")
     result = "fail: package reinstall"
-    detail = ""
+    detail, what = "", "uv failed"
     try:
         yield
         result = "ok: package reinstall"
     except BaseException as e:  # the reason goes into finish.log (a detached update has no terminal)
         cause = e.__cause__ or e
+        what = "the new orch does not start" if isinstance(cause, NoStart) else "uv failed"
         detail = " ".join(str(cause).split()).removeprefix("uv failed: ")[-1500:]
         result = "fail: package reinstall: " + " ".join(str(e).split())[:300]
         raise
@@ -902,7 +978,7 @@ def replacing(home: Path, why: str = ""):
             stamp = time.strftime("%Y-%m-%d %H:%M:%S")
             with log_path(home).open("a", encoding="utf-8-sig") as log:  # BOM on a new log, like the finisher
                 if detail:
-                    log.write(f"{stamp} uv failed: {detail}\n")
+                    log.write(f"{stamp} {what}: {detail}\n")
                 cause = " ".join(why.split())[:300]
                 # dated: a report counts updates per hour
                 log.write(f"{stamp} RESULT {result}" + (f" ({cause})" if cause else "") + "\n")

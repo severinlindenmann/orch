@@ -222,7 +222,7 @@ struct SettingsView: View {
             .sheet(isPresented: $addWorkspace) { AddWorkspaceView().presentationDetents([.medium, .large]) }
     }
     private func icon(_ symbol: String) -> some View {
-        Image(systemName: symbol).themeFont(20).foregroundStyle(Theme.muted).frame(width: 28).accessibilityHidden(true)
+        Image(systemName: symbol).themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.muted).frame(width: 28).accessibilityHidden(true)
     }
     /// One line of Settings: what it is, how it stands, and what is at its end.
     private func row<End: View>(_ symbol: String, _ title: String, _ line: String, @ViewBuilder end: () -> End) -> some View {
@@ -344,7 +344,7 @@ struct WorkspaceSettingsView: View {
                         MuteChoices { changeMute($0) }
                     } label: {
                         HStack {
-                            Text("Notifications").foregroundStyle(Theme.text)
+                            Text("Notifications").foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7)
                             Spacer()
                             Text(value).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
                             Image(systemName: "chevron.up.chevron.down").themeFont(13).foregroundStyle(Theme.muted).accessibilityHidden(true)
@@ -445,10 +445,12 @@ struct VoiceSettingsView: View {
     }
     /// A Settings row: label left, value and menu right.
     private func row<Control: View>(_ label: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack {
-            Text(label).themeFont(17)
-            Spacer(minLength: 8)
-            control().pickerStyle(.menu).tint(Theme.muted).labelsHidden()
+        let menu = control().pickerStyle(.menu).tint(Theme.muted).labelsHidden().fixedSize()
+        // The menu does not say how tall it is once its words wrap: it stood over the rows below. It keeps one line.
+        return ViewThatFits(in: .horizontal) {
+            HStack { Text(label).themeFont(17); Spacer(minLength: 8); menu }
+            VStack(alignment: .leading, spacing: 4) { Text(label).themeFont(17); menu.dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.horizontal, 16).frame(minHeight: 52).accessibilityElement(children: .combine)
     }
     /// ORCH-3434: the switch or menu changes on the tap; only a "no" from the server takes it back (with Try again).

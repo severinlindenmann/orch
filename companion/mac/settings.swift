@@ -36,6 +36,15 @@ func settingsRow(_ title: String, note: NSTextField? = nil, lead: NSView? = nil,
     return row
 }
 
+/// Two or more controls of one row, held together at its right edge. A stack keeps a hugging priority of its own:
+/// without it a short name left the buttons in the middle of the row (ORCH-6558).
+func settingsControls(_ views: [NSView]) -> NSStackView {
+    let s = NSStackView(views: views)
+    s.spacing = 8
+    s.setHuggingPriority(.required, for: .horizontal)
+    return s
+}
+
 /// A field row: a fixed label on the left, the field filling the rest (Address, Key).
 func settingsFieldRow(_ label: String, _ field: NSView, _ extra: NSView? = nil) -> NSView {
     let l = NSTextField(labelWithString: label)
@@ -365,7 +374,7 @@ final class SettingsWindow: NSObject {
             let remove = NSButton(title: "Remove", target: self, action: #selector(ruleRemoved(_:)))
             remove.tag = i
             remove.setAccessibilityLabel("Remove the rule for “\(r.title)”")
-            let controls = NSStackView(views: [pop, remove]); controls.spacing = 8
+            let controls = settingsControls([pop, remove])
             // the menu names the workspace; the note says which ticket
             let ticket = r.ticket.map { "On \($0)" } ?? (r.newTicket ? "A new ticket each time" : "No ticket")
             rows.append(settingsRow(r.title, note: settingsNote(ticket, width: settingsWidth - 330), control: controls))
@@ -428,6 +437,16 @@ func cardDefault(saved: String?, offered: [String]) -> String {
 
 func settingsSelftest() -> Int {
     var failed = 0
+    let menu = NSPopUpButton(frame: .zero, pullsDown: false), last = NSButton(title: "Remove", target: nil, action: nil)
+    menu.addItem(withTitle: "Kundenprojekte Zü…")
+    menu.widthAnchor.constraint(equalToConstant: 170).isActive = true
+    let short = settingsRow("Weekly sync", note: settingsNote("A new ticket each time", width: settingsWidth - 330), control: settingsControls([menu, last]))
+    let box = SettingsBox()
+    box.set([short])
+    box.widthAnchor.constraint(equalToConstant: settingsWidth - 48).isActive = true
+    box.layoutSubtreeIfNeeded()
+    let gap = short.bounds.maxX - last.convert(last.bounds, to: short).maxX
+    if gap > 24 { failed += 1; print("FAIL a row's buttons end \(gap) before its right edge") }
     func check(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAIL \(what)") } }
     check(serviceLine(own: nil, serviceFrom: "Pilatus", problem: nil).detail.contains("Pilatus"), "service named by workspace")
     check(serviceLine(own: nil, serviceFrom: nil, problem: nil) == (nil, "Not set up yet", "Recordings stay on this Mac until a transcription service is set up."), "no service: kept")

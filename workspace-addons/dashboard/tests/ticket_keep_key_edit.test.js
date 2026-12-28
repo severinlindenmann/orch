@@ -36,7 +36,7 @@ function setup(answers) {
     changeError:r => r.text, ownerChoices() {},
     actRetry:async (op, args) => { const a = args(); acts.push([op, a]); return answers.shift(); },
     act:async (op, a) => { acts.push([op, a]); return answers.shift(); },
-    window:{orch:{toast:(...x) => toasts.push(x)}, innerHeight:800, DashHelpers:{scrubText:x => x}},
+    window:{addEventListener() {}, removeEventListener() {}, orch:{toast:(...x) => toasts.push(x)}, innerHeight:800, DashHelpers:{scrubText:x => x}},
   });
   // saveField (the real one) sits just above this block in ticket.js
   vm.runInContext(src.slice(src.indexOf('async function saveField'), src.indexOf('// ORCH-4312: a text refused')) + block, c);
@@ -89,5 +89,5 @@ test('Cancel keeps the old text; a refusal without a name is an error toast as b
   const plain = setup([{ok:false, status:422, text:'The ticket has two secrets, so nothing was saved.'}]);
   await plain.enter(TYPED);
   assert.equal(plain.toasts[0][0], 'The ticket has two secrets, so nothing was saved.');
-  assert.equal(plain.locks.size, 0);
+  assert.equal(plain.host.children[0].value, TYPED, 'the box stays open to take them out (ORCH-6592)');
 });

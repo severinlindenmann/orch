@@ -1001,6 +1001,8 @@ test('ORCH-158: the shared ticket word for a new ticket is Backlog, not To do', 
   assert.equal(ticketState({status:'open'}).word, 'Backlog');
   assert.equal(ticketState({status:'ready'}).word, 'To do');
   assert.equal(ticketState({status:'dropped'}).word, "Won't do");
+  assert.equal(ticketState({status:'dropped', superseded_by:'t_other'}).word, 'Superseded', 'the word of the list, the board and the menu (ORCH-6543)');
+  assert.equal(ticketState({status:'ready', superseded_by:'t_other'}).word, 'To do');
 });
 test('ORCH-576: add-ons show ONE icon on a tile, the most important fact first, with a count and every fact behind it', () => {
   const items = [{id:'a', key:'PIL-1', title:'Ship it', status:'active',

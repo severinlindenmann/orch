@@ -180,20 +180,26 @@ def test_pages_are_told_only_when_the_new_copy_is_ready(ws, monkeypatch):
         real_publish(rev)
 
     monkeypatch.setattr(revisions, "publish", publish)
+    # The watcher rests a multiple of what one look took: on a busy computer a change made just after the first
+    # look was seen only after more than 5 s (red clock job on develop 34115a6b). This test is about the order,
+    # not the speed: the shortest rest, and a long limit that only a broken watcher reaches.
+    monkeypatch.setattr(events, "REST_FACTOR", 0)
+    monkeypatch.setattr(events, "QUIET_FACTOR", 0)
     assert revisions.join()
     try:
         f = ws / ".orch" / "tickets" / "t_7k3f9q.json"
         t = json.loads(f.read_text())
         t["title"] = "Changed on disk"
         f.write_text(json.dumps(t))
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while not told and time.monotonic() < deadline:
             time.sleep(0.02)
     finally:
         revisions.leave()
         revisions.close()
         cache.close()
-    assert told and all(told), "the stream spoke before the copy held the change"
+    assert told, "the stream never spoke about the change"
+    assert all(told), "the stream spoke before the copy held the change"
 
 
 def test_fresh_flag_always_rebuilds(server, counted):

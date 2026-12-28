@@ -73,6 +73,7 @@ async fn run(allow_root: bool) -> Result<(), String> {
     orch_relay::subs_push::spawn(app.clone());
     orch_relay::idle::spawn(app.clone());
     orch_relay::mcpshared::spawn(app.clone());
+    orch_relay::mcptools::spawn(app.clone());
     orch_relay::fed::spawn(app.clone()); // ORCH-3385: pushes texts to partner relays
     tracing::info!("public on {pub_addr}, admin on {admin_addr}");
     orch_relay::serve(pl, al, app, async {

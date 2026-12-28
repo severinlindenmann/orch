@@ -103,6 +103,7 @@ def test_a_refused_setup_says_not_ok_in_the_result_marker(state_dir, monkeypatch
     monkeypatch.setattr(cli, "load", lambda path, check: _ff())
     monkeypatch.setattr(store, "open_store", lambda spec: object())
     monkeypatch.setattr(serversetup, "setup", refused)
+    monkeypatch.setattr(serversetup.RealSystem, "euid", lambda self: 0)
     assert cli.main(["server", "setup", str(tmp_path / "fleet.yaml")]) == 2
     d = json.loads((runstate.state_dir() / "result.json").read_text())
     assert d["ok"] is False and d["failed"] == ["server setup"]

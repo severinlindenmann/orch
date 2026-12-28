@@ -764,6 +764,38 @@ def _kit_problem(b: dict) -> str | None:
     return None
 
 
+COLUMN_KEY = re.compile(r"[a-z_][a-z0-9_]{0,31}")  # as the page reads it (addon-view.schema.json)
+COLUMN_TYPES = ("text", "number", "duration", "date", "tone")
+
+
+def _said(d: object, key: str) -> bool:
+    return isinstance(d, dict) and isinstance(d.get(key), str) and bool(d[key])
+
+
+def _table_problem(b: dict) -> str | None:
+    """What the page refuses in a table, in words for the helper who writes it (ORCH-6592)."""
+    cols, rows = b.get("columns"), b.get("rows")
+    if not isinstance(cols, list) or not 1 <= len(cols) <= 6:
+        return "needs 1 to 6 columns"
+    for c in cols:
+        if not (
+            isinstance(c, dict)
+            and isinstance(c.get("key"), str)
+            and COLUMN_KEY.fullmatch(c["key"])
+            and isinstance(c.get("label"), str)
+            and c.get("type") in COLUMN_TYPES
+        ):
+            return (
+                'a column is {"key": "price", "label": "Price", "type": "number"}, '
+                f"type one of {', '.join(COLUMN_TYPES)}"
+            )
+    if not isinstance(rows, list) or len(rows) > 100:
+        return "needs rows, at most 100"
+    if not all(isinstance(r, dict) and isinstance(r.get("cells"), dict) for r in rows):
+        return 'a row is {"cells": {"price": 4.5}}, one value per column key'
+    return None
+
+
 def _look_problem(v: dict, files: dict[str, bytes] | None) -> str | None:
     """layout, accent, own page, own pieces and their data."""
     for k, known in (("layout", LAYOUTS), ("accent", ACCENTS)):
@@ -850,14 +882,26 @@ def _view_check(
                     False,
                     f"block {i + 1} (chart) needs labels and 1 to 3 series with one number per label",
                 )
-        if t == "list" and not isinstance(b.get("items"), list):
-            return False, f"block {i + 1} (list) needs items"
+        if t == "table" and (problem := _table_problem(b)):
+            return False, f"block {i + 1} (table): {problem}"
+        if t in ("list", "chips") and not isinstance(b.get("items"), list):
+            return False, f"block {i + 1} ({t}) needs items"
+        if t == "list" and not _said(b, "title"):
+            return False, f"block {i + 1} (list) needs a title"
+        if t == "list" and not all(_said(x, "title") for x in b["items"]):
+            return False, f"block {i + 1} (list): every item needs a title"
+        if t == "chips" and not all(_said(x, "label") for x in b["items"]):
+            return False, f"block {i + 1} (chips): every chip needs a label"
         if t == "stat" and not isinstance(b.get("label"), str):
             return False, f"block {i + 1} (stat) needs a label"
+        if t == "stat" and not (_said(b, "value") or _number(b.get("value"))):
+            return False, f"block {i + 1} (stat) needs a value: a number or text"
         if t == "stat" and len(str(b.get("value", ""))) > 60:
             return False, f"block {i + 1} (stat): the value is over 60 characters; put the rest in text"
         if re.search(r"<[A-Za-z!/]", json.dumps(b)):
             return False, f"block {i + 1} holds HTML: views are plain text"
+        if re.search(r"[<>]", json.dumps(b)):
+            return False, f'block {i + 1} holds < or >, which the page refuses: write "under" or "over"'
     problem = _look_problem(v, files)
     return problem is None, problem
 
