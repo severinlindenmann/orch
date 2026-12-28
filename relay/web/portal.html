@@ -651,10 +651,10 @@ async function config(v){
  const lines=text=>String(text||'').split(/\n+/).filter(x=>x.trim()).map(x=>el('p',{},x));
  const inputsBox=x=>el('pre',{class:'copy-box'},JSON.stringify(x.inputSchema||{},null,1));
  const rowText=i=>String((i.ticked_as||i).description||'').replace(/\s+/g,' ').trim(),ROW_MAX=160;
- // What a row cannot show: a long description, or texts in what a helper fills in. A helper reads those too, so such a
- // tool is turned on where all of it stands.
- const plainInputs=(v,key)=>typeof v==='string'?key==='type'||key==='$schema'||key==='required'&&/^[\w.-]{1,40}$/.test(v):!v||typeof v!=='object'||(Array.isArray(v)?v.every(x=>plainInputs(x,key)):Object.entries(v).every(([k,x])=>/^[$\w.-]{1,40}$/.test(k)&&plainInputs(x,k)));
- const rowHides=i=>rowText(i).length>ROW_MAX||!plainInputs(i.inputSchema||{});
+ // What a row cannot show: a long description, or anything a helper fills in. A helper reads every word of the inputs
+ // too, so only a tool without any is turned on from its row; the others where all of their text stands.
+ const NO_INPUTS=['{}','{"type":"object"}','{"type":"object","properties":{}}','{"properties":{},"type":"object"}'];
+ const rowHides=i=>rowText(i).length>ROW_MAX||!NO_INPUTS.includes(JSON.stringify(i.inputSchema||{}));
  function toolSheet(t,i){const now=i.ticked_as||i;let d;d=sheet(i.name,i.title?el('p',{class:'muted'},i.title):null,...(now.description?lines(now.description):[el('p',{class:'muted'},'The service gives no description.')]),el('p',{class:'meta muted'},i.state==='gone'?'The service no longer has this tool.':i.state==='changed'?'Helpers get this text. The service has a newer one: press Look to compare.':teamSays(i)),el('h3',{},'What a helper fills in'),inputsBox(now),
    i.ticked?null:i.cannot?el('p',{class:'meta'},i.cannot):el('div',{class:'actions'},el('button',{type:'button',class:'primary',onclick:async()=>{await orch.close(d);teamTurn(t,i,true)}},'Turn on')))}
  function toolRow(t,i){const text=rowText(i),short=text.length>ROW_MAX?text.slice(0,ROW_MAX).trimEnd()+'…':text;
