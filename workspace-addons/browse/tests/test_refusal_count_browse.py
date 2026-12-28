@@ -1,12 +1,18 @@
 """A repeated-refusal report names the refused command (#6821)."""
 
 import json
+from pathlib import Path
 
-from orch import refusals
 from orch_browse.cli import main
+
+# Browse does not install the core: its tests read it from the source tree, as test_all_sites.py does
+CORE = Path(__file__).resolve().parents[3] / "workspace" / "src"
 
 
 def test_a_refusal_goes_to_the_count_with_its_words_and_command(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(CORE))
+    from orch import refusals
+
     left = tmp_path / "refusal"
     left.touch()
     monkeypatch.setenv(refusals.HAND, str(left))
