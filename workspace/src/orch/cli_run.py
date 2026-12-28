@@ -1032,6 +1032,8 @@ def dispatch(args, root: Path) -> bool:
             return True
         for note in r["notes"]:
             print(note, file=sys.stderr)
+        if r.get("sandbox") and not args.json:  # in --json it is the "sandbox" field
+            print(r["sandbox"], file=sys.stderr)
         _out(args, r, _started_line(r, runs_live.ref(root, tid)))
     return True
 
