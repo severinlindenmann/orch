@@ -379,7 +379,7 @@ def test_the_projects_own_hooks_folder_is_locked_and_no_link_on_path_is_followed
     assert r.returncode != 0 and "ead-only" in r.stderr, r
     assert sh(box(), f"cat '{home}/.ssh/id'", env={"PATH": path}).returncode != 0
     assert sh(box(), "mv .husky .husky2").returncode != 0
-    (ws / ".github").mkdir()
+    (ws / ".github").mkdir(exist_ok=True)  # the helpers above hold the name
     r = sh(box(), "echo x > .github/ci.yml && ! echo x > .github/hooks/a.json && ! mv .github b && echo ok")
     assert r.stdout == "ok\n", r
     git(ws, "config", "--replace-all", "core.hooksPath", ".git/mine")
@@ -387,6 +387,31 @@ def test_the_projects_own_hooks_folder_is_locked_and_no_link_on_path_is_followed
     git(ws, "config", "core.hooksPath", ".")
     with pytest.raises(OSError, match="names .* a folder the helper must be able to change"):
         box().wrap(["true"], dict(os.environ))
+
+
+@boxed
+def test_a_github_folder_the_helper_makes_holds_no_hooks(box, place):
+    ws = place[1]
+    b = box()
+    r = sh(
+        b, "mkdir -p n/hooks && mv n .github; ! mkdir .github/hooks/x && ! mv .github b && ! rm -r .github"
+    )
+    assert r.returncode == 0, r
+    b.end()
+    assert not (ws / ".github").exists() and git(ws, "status", "--porcelain") == ""  # the held name is gone
+    assert sh(b := box(), "mkdir -p .github/workflows && echo x > .github/workflows/ci.yml").returncode == 0
+    b.end()
+    assert [p.name for p in (ws / ".github").iterdir()] == ["workflows"]
+
+
+@boxed
+def test_settings_an_included_file_names_are_closed_too(box, place):
+    ws = place[1]
+    (ws / "own" / "x").mkdir(parents=True)
+    (ws / "own" / "x" / "a.inc").write_text("[include]\n path = ../../deep/b.inc\n", encoding="utf-8")
+    git(ws, "config", "include.path", "../own/x/a.inc")
+    for script in ("echo x > own/x/a.inc", "mkdir -p deep && echo x > deep/b.inc"):
+        assert sh(box(), script).returncode != 0, script
 
 
 @boxed

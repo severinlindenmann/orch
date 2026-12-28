@@ -21,9 +21,9 @@ Where the system does not let bubblewrap work, `wrap` refuses in one sentence wi
 Known limits: mounts open the ticket store for every ticket, not only the run's own (orch's commands hold to
 their ticket: runtoken); a file that is replaced outside while a helper runs
 (.git/config) loses its read-only mount for that run; SIGTERM ends the helper at once, without its two
-seconds; a .github folder the helper makes itself can hold hooks of an agent tool; a git project the helper
-makes, or one more than one folder down (a submodule too), has the settings it gave: orch's own git calls
-ignore those (safegit), a person's do not."""
+seconds; a git project the helper makes has the settings it gave: orch's own git calls ignore those (safegit),
+a person's do not; the names in LOCKED are closed at the top of a project and of the folder the helper works
+in, not in a folder further down (macOS closes them everywhere)."""
 
 from __future__ import annotations
 
@@ -63,7 +63,6 @@ LOCKED = (
     ".mcp.json",
     ".vscode",
 )  # in the folder the helper works in, with the agent tools' own (_locked)
-GIT_OPEN = ("objects", "refs", "logs")  # of a git folder: what every commit writes
 # Of .orch; everything else in it is read only, and of .orch/run nothing else is there: other runs' start
 # files (env-, prompt-, hooks-, mcp-) lie beside it. Mounts open folders, not single tickets.
 STORE_OPEN = ("tickets", "diag", "run/tickets", "run/pending", "run/locks")
@@ -210,7 +209,7 @@ class _Held:
     def _clean_up(self) -> None:
         with contextlib.suppress(BlockingIOError):
             self._fcntl.flock(self.f, self._fcntl.LOCK_EX | self._fcntl.LOCK_NB)
-            for name in self._list():
+            for name in reversed(self._list()):  # what lies in a held folder first
                 p = self.folder / name
                 with contextlib.suppress(OSError):
                     if p.is_dir() and not p.is_symlink():
@@ -415,38 +414,15 @@ def _project(view: _View, p: Path, st: dict, base: Path, copy: Path | None) -> N
 
 
 def _named_in_settings(view: _View, g: Path, top: Path, work: Path, held: _Held, git: _Held | None) -> None:
-    """The project's own hooks folder (core.hooksPath) and further settings files (include.path), when git's
-    settings name one in an open folder: its first folder, since a deeper one could be given away. `git`:
-    the names held in the git folder, None when that is only to read."""
-    from orch import safegit
+    """What git's settings name in an open folder (sandbox_later) stays closed. `git`: the names held in the
+    git folder, None when that is only to read."""
+    from orch import sandbox_later
 
-    if not (g / "HEAD").is_file() or not safegit.git_on_path():
-        return  # no project to git, or no git: nobody follows them here
-    ask = r"^(core\.hookspath|include\.path|includeif\..*\.path)$"  # in every settings file git would read
-    argv = ["config", "--null", "--get-regexp", ask]
-    rc, out, err = safegit.run(argv, top, 15, read_only=True, strip=False, root=work)
-    if rc not in (0, 1):  # 1: none
-        raise OSError(
-            f"No helper started: git cannot read the settings of {top} ({err.strip()[:160]}). "
-            "Put that right, then start the ticket again."
-        )
-    for entry in out.split("\0"):
-        key, _, value = entry.partition("\n")
-        if not value:
-            continue
-        named = os.path.normpath((top if key == "core.hookspath" else g) / os.path.expanduser(value))
-        for p in {Path(named), Path(os.path.realpath(named))}:  # also where links lead to
-            inside = p.relative_to(g).parts if p.is_relative_to(g) else None
-            if inside is None and p != work and p.is_relative_to(work):
-                _hold(view, held, p.relative_to(work).parts[0])
-            elif inside and inside[0] not in GIT_OPEN:
-                if git is not None:
-                    _hold(view, git, inside[0])
-            elif inside is not None or p == work:
-                raise OSError(
-                    f"No helper started: git's setting {key} names {p}, a folder the helper must be able to "
-                    "change. Point it at a folder of its own, then start the ticket again."
-                )
+    for base, name in sandbox_later.named_in_settings(g, top, work):
+        if base == work:
+            _hold(view, held, name)
+        elif git is not None:
+            _hold(view, git, name)
 
 
 def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
@@ -466,10 +442,12 @@ def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
         own_names = _git_folder(view, g, st, base)
         _named_in_settings(view, g, top, work, names, own_names)
         return
+    from orch import sandbox_later
+
     own, common = _copys_notes(view, g, top)
     view.read(common)
     _named_in_settings(view, common, top, work, names, None)
-    for name in GIT_OPEN:
+    for name in sandbox_later.GIT_OPEN:
         if (common / name).is_symlink():
             view.lock(common / name)
         if (common / name).is_dir():
@@ -520,12 +498,16 @@ def _hold_all(view: _View, held: _Held, st: dict, base: Path) -> None:
     free = (
         [] if _has_git(held.folder) else [".git", "HEAD"]
     )  # HEAD: git takes such a folder for a project too
-    if (held.folder / ".github").is_symlink():
-        view.lock(held.folder / ".github")  # says why it cannot be: opening it would open where it leads
-    if (held.folder / ".github").is_dir():  # an agent tool's hooks lie in it; the rest is work
-        view.write(held.folder / ".github")  # a mount of its own: it cannot be renamed
-        st["held"].append(deep := _Held(base, held.folder / ".github"))
-        _hold(view, deep, "hooks")
+    p = held.folder / ".github"  # an agent tool's hooks lie in it; the rest is work
+    if p.is_symlink():
+        view.lock(p)  # says why it cannot be: opening it would open where it leads
+    if not p.exists():
+        held.take(".github")  # else the helper could make it with hooks in it
+    if p.is_dir():
+        view.write(p)  # a mount of its own: it cannot be renamed
+        _hold(view, held, ".github/hooks")
+    else:
+        view.lock(p)
     for name in (*_locked(), *free):
         _hold(view, held, name)
 

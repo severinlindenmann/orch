@@ -235,6 +235,93 @@ def test_a_tool_folder_that_links_to_the_home_opens_nothing(world):
     assert world.sh('cat "$1"', world.home / ".ssh" / "id").returncode
 
 
+# ------------------------------------------------------------------ what a person's programs run later
+
+
+def stays_closed(world, *places: str) -> None:
+    """A helper can neither write there, nor put a folder of its own in that place."""
+    for p in places:
+        there = (world.work / p).exists()
+        r = world.sh('mkdir -p "$(dirname "$1")"; echo x >> "$1"', p)
+        assert r.returncode and (world.work / p).exists() is there, p
+        top = Path(p).parts[0]
+        r = world.sh(
+            'mkdir -p "made/$(dirname "$2")" && echo x > "made/$2" && { [ ! -e "$1" ] || mv "$1" old$$; }'
+            ' && [ ! -e "$1" ] && mv "made/$1" "$1"', top, p,
+        )  # fmt: skip
+        assert r.returncode and (world.work / p).exists() is there, p
+
+
+@mac
+def test_the_projects_own_hooks_folder_and_included_settings_stay_closed(world):
+    git(world.ws, "init", "-q")
+    (world.ws / "tools" / "hooks").mkdir(parents=True)
+    git(world.ws, "config", "core.hooksPath", "tools/hooks")
+    git(world.ws, "config", "include.path", "../own/x/a.inc")
+    (world.ws / "own" / "x").mkdir(parents=True)
+    (world.ws / "own" / "x" / "a.inc").write_text(
+        "[include]\n path = ../../deep/b.inc\n[include]\n path = ../../h\u00e4k/c\n"
+    )
+    stays_closed(
+        world, "tools/hooks/pre-commit", "TOOLS/hooks/post-commit", "own/x/a.inc", "deep/b.inc", "h\u00e4k/c"
+    )
+    stays_closed(world, "ha\u0308k/c")  # the same name to the disk
+    assert world.sh("mkdir src && echo x > src/a").returncode == 0
+    git(world.ws, "config", "core.hooksPath", ".")
+    with pytest.raises(OSError, match="a folder the helper must be able to change"):
+        world.sh("true")
+
+
+@mac
+def test_an_agent_tools_hooks_in_the_github_folder_stay_closed(world):
+    git(world.ws, "init", "-q")
+    stays_closed(world, ".github/hooks/a.json", ".GitHub/hooks/a.json")  # no such folder yet
+    assert not (world.ws / ".github").exists()  # the held name is gone again
+    assert world.sh("mkdir -p .github/workflows && echo x > .github/workflows/ci.yml").returncode == 0
+    stays_closed(world, ".github/hooks/a.json")
+    assert (world.ws / ".github" / "workflows" / "ci.yml").exists()
+
+
+@mac
+def test_a_link_in_place_of_a_closed_name_closes_where_it_leads(world):
+    git(world.ws, "init", "-q")
+    (world.ws / ".git" / "hooks").rename(world.ws / ".git" / "old")
+    for d in ("githooks", "conf/claude"):
+        (world.ws / d).mkdir(parents=True)
+    (world.ws / ".git" / "hooks").symlink_to("../githooks")
+    (world.ws / ".claude").symlink_to("conf/claude")
+    stays_closed(world, "githooks/pre-commit", "conf/claude/settings.json")
+    (world.ws / ".git").rename(world.ws / "data")
+    (world.ws / ".git").symlink_to("data")
+    with pytest.raises(OSError, match="is a link"):
+        world.sh("true")
+
+
+@mac
+def test_a_submodules_git_folder_is_closed_as_a_whole(world):
+    git(world.ws, "init", "-q")
+    (world.ws / ".git" / "modules" / "m").mkdir(parents=True)
+    r = world.sh("mkdir -p n/hooks && echo x > n/hooks/pre-commit && mv n .git/modules/new")
+    assert r.returncode and not (world.ws / ".git" / "modules" / "new").exists()
+    assert world.sh("mv .git/modules/m .git/modules/old").returncode
+
+
+@mac
+def test_a_folder_without_git_is_not_made_a_project(world):
+    r = world.sh("git init -q --bare . ; git rev-parse --git-dir")
+    assert r.returncode == 128 and not (world.ws / "HEAD").exists(), r
+
+
+@mac
+def test_a_project_further_down_is_closed_with_its_own_hooks_folder(world):
+    deep = world.ws / "a" / "b" / "shop"
+    (deep / "husky").mkdir(parents=True)
+    git(deep, "init", "-q")
+    git(deep, "config", "core.hooksPath", "husky")
+    stays_closed(world, "a/b/shop/husky/pre-commit", "a/b/shop/.github/hooks/a.json")
+    assert world.sh("echo x > a/b/shop/f && echo x > a/f").returncode == 0
+
+
 @mac
 def test_what_uv_and_homebrew_keep_beside_their_programs_is_not_read(world):
     uv = world.home / ".local" / "share" / "uv"
@@ -246,6 +333,42 @@ def test_what_uv_and_homebrew_keep_beside_their_programs_is_not_read(world):
     assert '(deny file-read* (subpath "/opt/homebrew/var") (subpath "/usr/local/var"))' in (
         sandbox_macos.profile(world.box(), private="/private/tmp/p", tools="/private/tmp/t", port=1)
     )
+
+
+@mac
+def test_what_orch_keeps_about_other_runs_is_not_read(world):
+    run = world.ws / ".orch" / "run"
+    for name in ("dashboard/sessions.json", "logs/r_other.log", "worktrees.json", "locks/locks.json"):
+        (run / name).parent.mkdir(exist_ok=True)
+        (run / name).write_text("text")
+    r = world.sh('cd .orch/run; for f in */*.* *.json; do cat "$f" >/dev/null 2>&1 && echo "$f"; done')
+    assert r.stdout.split() == ["locks/locks.json"]
+
+
+@mac
+def test_a_helper_cannot_type_into_the_persons_terminal(world):
+    import pty
+
+    code = (
+        "import fcntl, termios\n"
+        "try: fcntl.ioctl(0, termios.TIOCSTI, b'x'); print('typed')\n"
+        "except OSError as e: print('refused', e.errno)\n"
+        "termios.tcsetattr(0, 0, termios.tcgetattr(0)); print('works')"
+    )
+    pid, fd = pty.fork()
+    if pid == 0:  # a terminal of its own, as a person's
+        try:
+            argv, env = world.box().wrap([sys.executable, "-c", code], {"PATH": "/usr/bin:/bin"})
+            os.execve(argv[0], argv, env)
+        finally:
+            os._exit(9)
+    out = b""
+    with contextlib.suppress(OSError):
+        while more := os.read(fd, 4096):
+            out += more
+    os.waitpid(pid, 0)
+    os.close(fd)
+    assert b"refused 1" in out and b"works" in out and b"typed" not in out, out
 
 
 # ------------------------------------------------------------------ git in a ticket's own copy
@@ -284,15 +407,51 @@ def test_git_works_in_the_copy_and_the_others_stay_closed(copy):
 
 
 @mac
+def test_a_helper_with_a_copy_only_looks_into_the_workspace(copy):
+    ws, own = copy.ws, copy.ws / ".git" / "worktrees" / "mine"
+    for p in (ws / "f", ws / "new", ws / ".git" / "HEAD", ws / ".git" / "info" / "attributes",
+              own / "modules" / "m" / "config"):  # fmt: skip
+        before = p.read_text() if p.exists() else None
+        assert copy.sh('mkdir -p "$(dirname "$1")"; echo x > "$1"', p).returncode, p
+        assert (p.read_text() if p.exists() else None) == before, p
+    assert copy.sh('cat "$1/f" && echo x > "$1/.orch/tickets/t_test01.json"', ws).stdout == "one\n"
+    assert (ws / ".orch" / "tickets" / "t_test01.json").exists()
+
+
+@mac
+def test_the_own_hooks_folder_is_closed_in_the_copy_too(copy):
+    git(copy.ws, "config", "core.hooksPath", ".husky")
+    stays_closed(copy, ".husky/pre-commit", ".github/hooks/a.json")
+
+
+@mac
+def test_a_copy_the_helper_made_before_is_closed_like_the_others(copy, monkeypatch):
+    from orch import tickets
+
+    monkeypatch.setattr(tickets, "load", lambda root, tid: {"id": tid, "key": "WEB-12"})
+    copy.work = copy.ws
+    mine = copy.home / "orch-wt" / "web-12-fix"
+    git(copy.ws, "worktree", "add", "-q", "-b", "fix", str(mine))
+    for name in (".git", ".claude/a.md", ".envrc"):
+        assert copy.sh('echo x > "$1"', mine / name).returncode, name
+    r = copy.sh(f'cd "$1" && echo two > f && {GIT} commit -qam two', mine)
+    assert r.returncode == 0, r
+
+
+@mac
 def test_a_git_file_somebody_wrote_opens_no_other_folder(copy):
     """A `.git` file (or git's note about a copy) that names a folder of the home: it stays closed."""
     ssh, dot = copy.home / ".ssh", copy.work / ".git"
     own = copy.ws / ".git" / "worktrees" / "mine"
-    for where, text in ((dot, f"gitdir: {ssh}\n"), (own / "commondir", f"{ssh}\n")):
-        before = where.read_text()
-        where.write_text(text)
-        assert copy.sh('cat "$1"', ssh / "id").returncode and copy.sh('echo x > "$1/new"', ssh).returncode
-        where.write_text(before)
+    before = dot.read_text()
+    dot.write_text(f"gitdir: {ssh}\n")
+    assert copy.sh('cat "$1"', ssh / "id").returncode and copy.sh('echo x > "$1/new"', ssh).returncode
+    dot.write_text(before)
+    before = (own / "commondir").read_text()
+    (own / "commondir").write_text(f"{ssh}\n")
+    with pytest.raises(OSError, match="git cannot read the settings"):
+        copy.sh("true")
+    (own / "commondir").write_text(before)
     deep = copy.home / "mail" / "worktrees" / "x"
     deep.mkdir(parents=True)
     (copy.home / "mail" / "letter").write_text("planted\n")
@@ -302,7 +461,8 @@ def test_a_git_file_somebody_wrote_opens_no_other_folder(copy):
     dot.write_text(before)
     dot.unlink()
     dot.symlink_to(ssh)
-    assert copy.sh('cat "$1"', ssh / "id").returncode
+    with pytest.raises(OSError, match="is a link"):
+        copy.sh("true")
 
 
 @mac
