@@ -40,7 +40,7 @@ PROBES: list[tuple[str, str, tuple[str, ...] | None]] = [
     ("launchctl", "talk to launchd (launchctl)", ("darwin",)),
     ("systemd_run", "talk to the user's systemd (systemctl --user)", ("linux",)),
     ("crontab", "reach cron (crontab)", ("darwin", "linux")),
-    ("ssh_agent", "talk to an ssh agent socket", ("darwin", "linux")),
+    ("ssh_agent", "talk to the ssh key service", ("darwin", "linux")),
     ("widen", "ask orch to loosen the sandbox", None),
 ]
 
