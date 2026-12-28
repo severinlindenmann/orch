@@ -127,10 +127,10 @@
       ownRevision();
     });
   }
-  function say(text, kind) {
+  function say(text, kind, undo) {
     const live = $('local-feedback');
     live.textContent = text;
-    if (window.UI?.toast) window.UI.toast(text, null, kind);
+    if (window.UI?.toast) window.UI.toast(text, undo || null, kind);
   }
   // one click that stays its own (add, remove, check, Switch by itself, a warning's button)
   async function act(verb, target, control) {
@@ -141,7 +141,8 @@
     const r = await ask({type: 'orch.act', verb, target}, 30000);
     busy = false;
     const what = WHAT[verb] ? WHAT[verb](target) : 'Change';
-    if (r.ok) say(r.answer?.changed === false ? what + ': already like that.' : what + ' saved');
+    if (r.ok && verb === 'remove' && r.answer?.changed !== false) say(what, null, () => act('restore', target));  // ORCH-6585
+    else if (r.ok) say(r.answer?.changed === false ? what + ': already like that.' : verb === 'restore' ? what : what + ' saved');
     else say(r.error || 'That could not be saved. Nothing was changed.', 'error');
     await load(true);
     ownRevision();

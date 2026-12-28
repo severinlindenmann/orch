@@ -25,7 +25,7 @@ function check(){const n=text.value.trim().length;save.disabled=n===0||n>200;hin
 text.addEventListener('input',check);
 document.addEventListener('click',e=>{
  const ed=e.target.closest('[data-edit-lesson]');if(ed){current=ed.closest('[data-lesson]');text.value=current.querySelector('.li-title').textContent;check();dlg.showModal();text.focus();return}
- const del=e.target.closest('[data-delete-lesson]');if(del){del.closest('[data-lesson]').remove();const n=document.querySelectorAll('.loaded-view [data-lesson]').length;document.getElementById('lessons-count').textContent=n;if(!n)document.documentElement.classList.add('is-empty');announce('Deleted in this preview')}
+ const del=e.target.closest('[data-delete-lesson]');if(del){const row=del.closest('[data-lesson]'),list=row.parentNode,next=row.nextSibling,count=()=>{const n=document.querySelectorAll('.loaded-view [data-lesson]').length;document.getElementById('lessons-count').textContent=n;document.documentElement.classList.toggle('is-empty',!n)};row.remove();count();if(window.UI&&UI.toast)UI.toast('Lesson deleted',()=>{list.insertBefore(row,next);count()})}
  if(e.target.closest('[data-lesson-cancel]'))dlg.close();
 });
 document.getElementById('edit-lesson-form').addEventListener('submit',e=>{e.preventDefault();if(save.disabled)return;if(current)current.querySelector('.li-title').textContent=text.value.trim();dlg.close();announce('Saved in this preview')});

@@ -50,7 +50,7 @@ function pinnedNow(t) {
     return task?.text ? 'Working on: ' + cutLine(taskTitle(task), 140) : 'A helper works on it.';
   }
   if (lane === 'blocked') return H.waitWords(t, tickets(), localStamp, state?.starts_waits) || 'It waits.';
-  return H.changesAsked(t) ? 'Changes asked, not started yet.' : ticketIsPaused(t) ? 'Paused.' : 'Not started yet.';
+  return H.changesAsked(t) ? 'Changes asked, not started yet.' : ticketIsPaused(t) ? 'Paused.' : ticketHelperStopped(t) ? 'The helper stopped before it was finished.' : 'Not started yet.';
 }
 const pinnedSteps = t => { const p = window.DashHelpers.progressOf(state?.counts, t); return p.total ? p : null; };
 const pinnedStepsWords = p => p.finished + ' of ' + p.total + ' done';

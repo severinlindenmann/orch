@@ -899,9 +899,10 @@ function render(arrived = new Set()) {
     if (!mounts.has(host)) {
       const t = ticketOf(host.dataset.ticket), q = array(t?.questions).find(q => q.id === host.dataset.question);
       // ORCH-2140 W3: on the ticket page the question already stands above its card, so the card is the plain one
-      // ORCH-3902: Home's Needs you row is the compact card (its choices at the row's end, 5 s Undo, never at once)
+      // ORCH-3902: Home's Needs you row is the compact card (its choices at the row's end). Every answer waits 5 s with Undo,
+      // on the ticket page too (ORCH-6585): once a helper read it, an answer cannot be taken back
       const compact = host.dataset.compact === '1';
-      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:!compact, kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended})), ...requestCard(q)},
+      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended})), ...requestCard(q)},
         {plain:!!host.closest('.ticket-page .next-question, .ticket-page .ticket-question'), compact, fill:host.dataset.fill === '1', row:compact ? host.closest('[data-need-row]') : undefined});
     }
   });

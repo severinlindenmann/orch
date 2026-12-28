@@ -132,14 +132,19 @@ test('a move just made is drawn by its new status until the core has looked', ()
   c.shown = t => ({...t, status:'active'});
   assert.equal(c.ticketGroupOf(LIST[1]), 'active');
 });
-test('a chip shows its tickets: only Waiting keeps its folded lines', () => {
+test('a chip shows its tickets, Waiting too; a click still folds a line (ORCH-6585)', () => {
   const look = {...HELD, counts:{needs_you:{tickets:['3']}}}, quiet = [...LIST.slice(0, 9), {...LIST[9], quiet_week:true}];
   let c = ctx(LIST, look, '#tickets?view=needs-you');
   assert.ok(byKey(c.ticketTable(c.filteredTickets()), 'tree-3'));
   c = ctx(quiet, HELD, '#tickets?view=quiet');
   assert.ok(byKey(c.ticketTable(c.filteredTickets()), 'tree-10'));
   c = ctx(LIST, HELD, '#tickets?view=waiting');
-  assert.ok(!byKey(c.ticketTable(c.filteredTickets()), 'tree-10'));
+  const table = c.ticketTable(c.filteredTickets());
+  assert.ok(['tree-8', 'tree-9', 'tree-10'].every(k => byKey(table, k)), 'every ticket the chip counts is in sight');
+  c.phoneList(c.filteredTickets());
+  assert.deepEqual(c.groups.find(g => g.title === 'Waiting').parts.map(p => p.folded), [false, false], 'the phone too');
+  byKey(table, 'part-toggle-wait:computer').listeners.click();
+  assert.ok(!byKey(c.ticketTable(c.filteredTickets()), 'tree-10'), 'a click folds it');
 });
 test('Built, as the Queue tab counts it: not with a helper on it, not when a person sent it back, also when orch put it in line', () => {
   const at = state => ctx(LIST, {...HELD, ...state}).ticketGroupOf(LIST[1]);
