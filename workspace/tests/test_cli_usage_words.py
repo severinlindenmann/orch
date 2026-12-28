@@ -132,3 +132,51 @@ def test_status_still_answers_with_such_a_settings_file(ws, run, line):
 def test_a_settings_file_with_real_sections_still_reads(ws, run):
     (ws / ".orch" / "config.toml").write_text('[workspace]\ncode = "TP"\n\n[agents]\n', encoding="utf-8")
     assert run("ticket", "list")[0] == 0
+
+
+def test_a_word_where_a_number_belongs_is_said_in_plain_words(ws, capsys):
+    """ORCH-6531: it said "argument pr: invalid int value: 'abc'"."""
+    code, err = usage(capsys, "review", "security", "abc", "ok", "fine")
+    assert code == 2
+    assert err == '"abc" is not a whole number. Run orch review security --help.\n'
+    err = usage(capsys, "ticket", "patch", "TP-1", "{}", "--if-revision", "it's")[1]
+    assert err == '"it\'s" is not a whole number for --if-revision. Run orch ticket patch --help.\n'
+
+
+def test_a_call_file_that_is_not_there_is_said_in_plain_words(ws, run):
+    """ORCH-6531: it said "[Errno 2] No such file or directory"."""
+    code, _out, err = run("chat", "points", "no-such.json")
+    assert code == 2 and "Errno" not in err
+    assert "There is no file no-such.json." in err
+    (ws / "bad.json").write_text("not json", encoding="utf-8")
+    err = run("chat", "points", "bad.json")[2]
+    assert "bad.json is not valid JSON" in err
+
+
+def test_the_daily_card_names_its_next_step_once(ws, run):
+    """ORCH-6531: the last line of `orch chat daily` stood there twice."""
+    assert run("inbox", "drop", "--text", "Call the caterer")[0] == 0
+    out = run("chat", "daily")[1]
+    assert out.count("Next: ") == 1 and "orch chat sorted" in out
+
+
+@pytest.mark.parametrize(
+    "argv", [("secret", "scan"), ("secret", "add", "mailkey", "--type", "token", "--by", "human:owner")]
+)
+def test_a_command_that_waits_for_typed_text_says_so(ws, run, monkeypatch, argv):
+    """ORCH-6531: at a terminal both stood still without a word."""
+    import io
+    import sys
+
+    from orch import term
+
+    class Typed(io.TextIOWrapper):
+        pass
+
+    monkeypatch.setattr(sys, "stdin", Typed(io.BytesIO(b"nothing special\n"), encoding="utf-8"))
+    monkeypatch.setattr(term, "is_terminal", lambda stream: stream is sys.stdin)
+    end = "Ctrl-Z and Enter" if sys.platform == "win32" else "Ctrl-D"
+    assert f"then press Enter and {end}" in run(*argv)[2]
+    monkeypatch.setattr(sys, "stdin", Typed(io.BytesIO(b"nothing special\n"), encoding="utf-8"))
+    monkeypatch.setattr(term, "is_terminal", lambda stream: False)
+    assert "then press Enter" not in run(*argv)[2]

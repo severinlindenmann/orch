@@ -58,6 +58,13 @@ tests of the iOS app run in CI only (only in a workspace that holds an iPhone ap
 `.xcworkspace` folder, or a CI workflow that runs `xcodebuild`, up to three folders deep), and orch refuses a helper's command that starts an iOS Simulator or an Xcode
 build (`xcodebuild`, `xcrun simctl boot`, the Simulator app) with the name of the CI workflow to use instead. Only
 a person changes the setting. It reads the command as text: a script that runs `xcodebuild` is not seen.
+The helper sandbox (off by default; being built, ORCH-4110) limits which files and addresses a helper reaches:
+`orch config set sandbox.mode on` (`required` refuses a start this computer cannot limit), `sandbox.network
+off|list|open`, and `sandbox.hosts a.example,b.example` for `list`. It is kept in the orch home, not in the workspace.
+A ticket can only narrow it: `orch config set sandbox.network off --ticket <id>` (`workspace` follows the workspace
+again). A helper may make it stricter; only a person loosens it, in a terminal of their own. While it is on, every start
+says what it limits, and "Not limited yet" until the part for that system is built; `python -m orch.sandboxescape` shows
+which ways out are open on this computer.
 Any number of helpers may work at once. To allow fewer, run `orch config set workspace.live_max 3`
 (2 to 20; `none` is no limit again; while a number is set, Settings > Limits shows it too): the next start waits in line
 until one is finished.

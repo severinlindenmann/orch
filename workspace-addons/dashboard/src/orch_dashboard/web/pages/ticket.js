@@ -1877,7 +1877,9 @@ const TALK_REFUSED = ['exe', 'msi', 'msix', 'com', 'scr', 'bat', 'cmd', 'dll', '
   'settingcontent-ms', 'desktop', 'diagcab', 'iqy', 'slk', 'ws', 'pyw', 'terminal',
   'workflow', 'scpt', 'ade', 'adp', 'mde', 'accde',
   'doc', 'dot', 'docm', 'dotm', 'xls', 'xlt', 'xlsm', 'xltm', 'xlsb', 'xlam', 'ppt', 'pot', 'pps', 'pptm', 'potm',
-  'ppsm', 'ppam', 'xla', 'xlm', 'xlw', 'xll', 'wll', 'ppa', 'sldm'];
+  'ppsm', 'ppam', 'xla', 'xlm', 'xlw', 'xll', 'wll', 'ppa', 'sldm',
+  'webloc', 'inetloc', 'fileloc', 'website', 'rdp', 'tool', 'application', 'xbap', 'pyz', 'pyzw', 'mst',
+  'mobileconfig', 'mdb', 'accdb'];
 const TALK_AUDIO = /\.(webm|ogg|m4a|mp3|wav)$/i;
 const TALK_FILE_MAX = 25 * 1024 * 1024, TALK_FILES = 10;
 // The one feedback box (ORCH-422): words, a pasted screenshot, a dropped or picked file and a voice note, on Send back,

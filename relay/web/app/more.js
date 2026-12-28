@@ -93,16 +93,19 @@
     for (const l of g.lines) {
       // quiet = helpers among themselves. The host marks its copy of a person's text quiet too, but a person's words
       // stay: without this my own text went away as soon as the host had it (ORCH-5399)
-      if (l.quiet && !l.task && l.sender !== 'you' && l.sender !== 'other') continue;
+      if (l.quiet && !l.task && !l.files && l.sender !== 'you' && l.sender !== 'other') continue;
       if (l.event) { const t = R.groupEventText(l.event, g.hostName, g.names[l.event.ws] || 'Workspace', null); if (t) items.push(`<p class="sys-line">${esc(t)}</p>`); continue; }
       if (l.task) items.push(`<p class="sys-line">${esc((g.names[l.task.ws] || 'Workspace') + ': ' + (l.task.title ? l.task.title + ' · ' : '') + R.taskLabel(l.task.status, g.names[l.task.ws] || 'Workspace'))}</p>`);
-      if (!l.text) continue;
+      // the host's copy of my text has only its words: my own one knows its files and place (ORCH-6537)
+      const own = l.sender === 'you' && l.origin ? D.messages.find((it) => it.message.id === l.origin) : null, sent = (own && own.message.body) || {};
+      const files = sentFiles(l.files ? l.files.map((f) => ({ ...f, mime: f.mime || picMime(f.name) })) : sent.attachments || []) + (sent.location ? locationChip(sent.location) : '');
+      if (!l.text && !files) continue;
       const mine = l.sender === 'you', ws = l.sender.split(':')[1];
       const who = mine ? '' : l.sender === 'other' ? SOMEONE : (g.names[ws] || 'Workspace');
-      items.push(`<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${who ? `<span class="msg-from">${esc(who)}</span>` : ''}<span class="thread-line-text">${rich(l.text)}</span><div class="x-foot"><span class="msg-time">${esc(when(l.at))}</span></div></div></div>`);
+      items.push(`<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${who ? `<span class="msg-from">${esc(who)}</span>` : ''}${l.text ? `<span class="thread-line-text">${rich(l.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot"><span class="msg-time">${esc(when(l.at))}</span></div></div></div>`);
     }
     // own texts the host has not echoed yet: its copy names the text it came from (the words may differ, ORCH-5399)
-    for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === g.host && m.ticket === g.ticket && !g.lines.some((l) => (l.origin ? l.origin === m.id : l.sender === 'you' && l.text === (m.body && m.body.text)))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', delivered: it.delivered_at, id: m.id })); }
+    for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === g.host && m.ticket === g.ticket && !(m.body && m.body.load) && !g.lines.some((l) => (l.origin ? l.origin === m.id : l.sender === 'you' && l.text === (m.body && m.body.text)))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id })); }
     // texts on their way from here (ORCH-5839, ORCH-5462), shown as in every other chat until the relay's list or the host's copy has them
     for (const o of outLines(g.host, g.ticket)) if (!D.messages.some((it) => it.message.id === o.id) && !g.lines.some((l) => (l.origin ? l.origin === o.id : l.sender === 'you' && l.text === o.text))) items.push(bubble(o));
     const mute = groupMuted(g), reply = R.groupReplyTo(g);

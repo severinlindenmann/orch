@@ -24,7 +24,10 @@ TIE_TICKET = "ORCH-5371"
 
 
 def _tickets(f: Fan, ws: str, words: str) -> list[str]:
-    return [t["id"] for t in f.n.tickets(ws) if words in json.dumps(t, ensure_ascii=False)]
+    """The tickets a text became. orch's own triage card quotes the titles of tickets that look alike, as these
+    texts do: it is no second ticket of the text (ORCH-6537)."""
+    return [t["id"] for t in f.n.tickets(ws) if words in json.dumps(t, ensure_ascii=False)
+            and not any(q.get("asked_by") == "agent:triage" for q in t.get("questions") or [])]
 
 
 class _SlowClock:
