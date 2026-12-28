@@ -1,5 +1,5 @@
 // ORCH-2742: New ticket takes a PDF (the wish: "only text files and pictures" refused it). The PDF is picked, its
-// chip shows PDF, Save ticket keeps it byte for byte with the ticket as a file that came with the request; a program
+// chip shows PDF, Create ticket keeps it byte for byte with the ticket as a file that came with the request; a program
 // file is still refused in place with plain words. ORCH-3941: a web page report is kept the same way (any type but
 // one that runs when opened).
 const fs = require('node:fs');
@@ -35,7 +35,7 @@ module.exports = {
     const pageChip = form.locator('.new-ticket-file', { hasText: 'baseline-report.html' });
     await pageChip.waitFor({ timeout: 10000 });
     must((await pageChip.locator('.new-ticket-file-kind').textContent()) === 'HTML', 'the web page chip does not say HTML');
-    await act('ticket.new', () => form.getByRole('button', { name: 'Save ticket' }).click());
+    await act('ticket.new', () => form.getByRole('button', { name: 'Create ticket' }).click());
     await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 30000 });
     await reload();
     const all = JSON.parse(orch('ticket', 'list', '--all', '--json'));

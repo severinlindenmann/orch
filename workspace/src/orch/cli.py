@@ -1063,6 +1063,7 @@ def _ticket_parsers(sub, common):
     x.add_argument(
         "--pinned", action="store_true", help="pin it: the person follows it, also after it is closed"
     )
+    x.add_argument("--choose", action="store_true", help=argparse.SUPPRESS)  # New ticket page (ORCH-6421)
     x.add_argument(
         "--bind",
         action="store_true",
@@ -1203,6 +1204,18 @@ def _ticket_parsers(sub, common):
     x.add_argument(
         "--description", help="what it is about, 1 to 3 sentences (shown as the helper's description)"
     )
+    x = t.add_parser("choices", parents=[common], help="what was chosen for a ticket when it was made")
+    x.add_argument("id", nargs="?")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--all", action="store_true", help="everything this workspace can offer a ticket")
+    g.add_argument("--add", metavar="ID", help="a person: use this too")
+    g.add_argument("--take-out", metavar="ID", help="a person: do not use this")
+    g.add_argument(
+        "--ask", nargs=2, metavar=("ID", "TEXT"), help="ask for the yes this one waits for (what is ready)"
+    )
+    g.add_argument("--change", metavar="GUESS", help="a person: this guess is wrong; --to says what is right")
+    g.add_argument("--fill", action="store_true", help=argparse.SUPPRESS)  # the New ticket page
+    x.add_argument("--to", metavar="TEXT", help="with --change: what is right")
     x = t.add_parser(
         "tidy",
         parents=[common],
@@ -2383,6 +2396,23 @@ def run(args: argparse.Namespace) -> None:
     from orch import service_guard
 
     service_guard.command(root, cmd, service_guard.subcommand(args), getattr(args, "by", None))
+    if cmd in ("relay", "publish") and sub:  # ORCH-6421: what waits for the person's yes on a new ticket
+        from orch import choices
+
+        line = [str(w) for w in (sub, getattr(args, "gsub", None), getattr(args, "psub", None)) if w]
+        named = [v for v in vars(args).values() if isinstance(v, str)]
+        choices.hold(root, cmd, [line], by(), _asking_ticket(root), named)
+    own_data = {  # an add-on's own data can start what its command is held back from
+        ("ext", "set"): lambda: [args.addon],
+        ("ext", "unset"): lambda: [args.target.partition(".")[0]],
+        ("ticket", "set"): lambda: [args.field.partition(".")[0]],
+        ("ticket", "new"): lambda: [str(e).partition("=")[0].strip() for e in args.ext or []],
+    }.get((cmd, sub))
+    if own_data and (names := own_data()):
+        from orch import choices
+
+        for name in names:
+            choices.hold(root, name, None, by(), _asking_ticket(root), [str(getattr(args, "id", None) or "")])
     if os.environ.get("ORCH_TICKET"):  # only a run can be the Chat helper (chat.is_helper): skip the import
         from orch import chat
 
@@ -2487,6 +2517,10 @@ def run(args: argparse.Namespace) -> None:
         extra = {k: getattr(args, k) for k in tickets.PREPARE_FIELDS if getattr(args, k)}
         t = tickets.tidy(root, args.id, args.title, by(), fields, args.description, est, extra, args.kind)
         _out(args, t, f'Tidied: "{t["title"]}"')
+    elif cmd == "ticket" and sub == "choices":
+        from orch import cli_ticket
+
+        cli_ticket.choices(args, root, by)
     elif cmd == "ticket" and sub == "found":
         from orch import cli_ticket
 

@@ -350,7 +350,7 @@ def parse(text: str, short: list[dict]) -> tuple[dict | None, int, str] | None:
     return None if t is None else (t, score, why)
 
 
-def _run(argv: list[str], env: dict | None = None) -> str:
+def _run(argv: list[str], env: dict | None = None, timeout: float = TIMEOUT) -> str:
     """Run the answer command in an empty temporary folder: the tool reads no project settings or hooks.
     The environment says no agent is running (a helper's own session must not count it as its own); env:
     the one of a model gateway (_run_through)."""
@@ -366,7 +366,7 @@ def _run(argv: list[str], env: dict | None = None) -> str:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=TIMEOUT,
+            timeout=timeout,
             check=False,
         )
     if res.returncode != 0:
@@ -374,7 +374,7 @@ def _run(argv: list[str], env: dict | None = None) -> str:
     return res.stdout[:ANSWER_MAX]
 
 
-def _run_through(root: Path, name: str, argv: list[str], credit: dict) -> str:
+def _run_through(root: Path, name: str, argv: list[str], credit: dict, **limit) -> str:
     """_run through a model gateway, as a helper's turn goes (keystart): the key's use is recorded, the
     address and token are in this one process's environment only, and its spend counts on the gateway's
     account."""
@@ -384,7 +384,7 @@ def _run_through(root: Path, name: str, argv: list[str], credit: dict) -> str:
     hand = keystart.handoff(root, "", "", name, credit, adapters.human_environ(os.environ), argv[0])
     try:
         keystart.write_spend(root, row, "", credit, None)  # unknown until the tool says it
-        out = keystart.redact(_run(argv, hand.env), hand.secret)
+        out = keystart.redact(_run(argv, hand.env, **limit), hand.secret)
         spent = keystart.turn_spend(name, out, root, credit)
         keystart.write_spend(root, row, "", credit, spent["usd"], spent["tokens"])
         return out
@@ -393,7 +393,9 @@ def _run_through(root: Path, name: str, argv: list[str], credit: dict) -> str:
         hand.forget()
 
 
-def ask(root: Path, text: str, model: str | None = None) -> tuple[str, float | None]:
+def ask(
+    root: Path, text: str, model: str | None = None, timeout: float | None = None
+) -> tuple[str, float | None]:
     """(answer, dollars or None) from the workspace's agent on its small model (or `model`), no tools. The one
     place every short answer goes through; its sign-in is decided as for a helper start
     (startask.for_answer)."""
@@ -405,8 +407,9 @@ def ask(root: Path, text: str, model: str | None = None) -> tuple[str, float | N
             "cannot guess tickets with it. Turn guessing off: orch config set workflow.sort off"
         )
     argv, fmt = got
+    limit = {"timeout": timeout} if timeout else {}
     credit = startask.for_answer(root, name)
-    out = _run(argv) if credit is None else _run_through(root, name, argv, credit)
+    out = _run(argv, **limit) if credit is None else _run_through(root, name, argv, credit, **limit)
     if fmt == "text":
         return out, None
     try:
