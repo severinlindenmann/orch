@@ -1,6 +1,6 @@
 /* ORCH-4520: the Queue tab of the Tickets page, as the product draws it (pages/queue.js; owner approved draft B3 on
    ORCH-4507). Made-up data from queue-data.js; every switch, number and menu item only moves this page and says what
-   it did in a toast with Undo. ?state=loaded|loading|empty|error|stopped|here picks the page state (Preview pill).
+   it did in a toast with Undo. ?state=loaded|loading|empty|error|stopped|here|byhand picks the page state (Preview pill).
    ORCH-4982 (owner picked A on ORCH-4962): every open ticket has one place, long lists are short.
    Kit: .queue-*, .chain*, .num-step (widgets.css). */
 (() => {
@@ -15,6 +15,7 @@
   const TICKET = '../ticket/ticket-working.html', QUESTION = '../ticket/ticket-question.html';
   let M = JSON.parse(JSON.stringify({ s: D.settings, running: D.running, line: D.line, after: D.after, timed: D.timed, skipped: D.skipped, built: D.built, waits: D.waits }));
   if (state === 'empty') { M.running = []; M.line = []; M.after = []; M.timed = []; M.skipped = []; M.built = []; M.waits = []; M.s.auto = false; }
+  const byHand = state === 'byhand';  // #6484: no add-on here starts a waiting ticket: no word promises a start
   let here = state === 'here';  // ORCH-5821: the switch came turned on with the files, nobody turned it on here
   let idle = state === 'stopped';  // ORCH-5761: the switch is on, but Automation does not run here
   const ui = { chain: null, open: {} };
@@ -54,7 +55,7 @@
   }
   function tree(k, P) {
     const c = kids(k); if (!c.length) return '';
-    return `<ul class="chain-tree" aria-label="Starts after ${esc(name(k))}">${c.map(a => `<li><div class="chain-row"><div class="chain-main">${link(a.key)}<span class="chain-sub"><span class="chip outline">${a.when === 'done' ? 'when Done' : 'when in Review'}</span>${P[a.key].at != null ? `<span class="queue-st">starts in about ${dur(P[a.key].at)}</span>` : ''}</span></div>${menu(a.key, 'after')}</div>${tree(a.key, P)}</li>`).join('')}</ul>`;
+    return `<ul class="chain-tree" aria-label="${byHand ? 'Waits for' : 'Starts after'} ${esc(name(k))}">${c.map(a => `<li><div class="chain-row"><div class="chain-main">${link(a.key)}<span class="chain-sub"><span class="chip outline">${a.when === 'done' ? 'when Done' : 'when in Review'}</span>${!byHand && P[a.key].at != null ? `<span class="queue-st">starts in about ${dur(P[a.key].at)}</span>` : ''}</span></div>${menu(a.key, 'after')}</div>${tree(a.key, P)}</li>`).join('')}</ul>`;
   }
   const chain = (k, html, P, num) => `<div class="chain${kids(k).length ? ' has-kids' : ''}${num ? ' is-num' : ''}${ui.chain === k ? ' is-on' : ''}" data-chain="${k}" role="listitem">${html}${tree(k, P)}</div>`;
   function card(id, title, n, follow, rows, tail, warn) {
@@ -120,7 +121,7 @@
     if (state === 'error') { root.innerHTML = '<div class="card" id="queue-err"></div>'; document.getElementById('queue-err').append(UI.state({ kind: 'error', title: 'The queue did not load', text: 'Your tickets and helpers are not touched. Load it again.', action: { label: 'Load again', onClick: () => { location.search = '?state=loaded'; } } })); return; }
     const empty = isEmpty();
     root.innerHTML = (empty ? '' : `<p class="queue-say" role="status">${headline()}</p>`)
-      + (M.after.length ? '<p class="meta muted queue-legend"><span aria-hidden="true">↳</span> starts by itself when the ticket above is in Review or Done</p>' : '')
+      + (M.after.length ? '<p class="meta muted queue-legend"><span aria-hidden="true">↳</span> ' + (byHand ? 'waits until the ticket above is in Review or Done. Nothing starts it by itself here.' : 'starts by itself when the ticket above is in Review or Done') + '</p>' : '')
       + settings()
       + (idle ? '<div class="banner page-notice attn" role="status"><p class="grow"><strong>Nothing starts by itself until Automation runs.</strong> It is stopped here.</p><button type="button" class="btn primary sm" data-act="auto-start">Start Automation</button></div>' : '')
       + (here ? '<div class="banner page-notice attn" role="status"><p class="grow"><strong>Nothing starts by itself on this computer until you turn it on here.</strong> It came turned on with this workspace.</p><button type="button" class="btn outline sm" data-act="here-on">Turn on here</button></div>' : '')
@@ -163,13 +164,13 @@
     const can = M.running.map(r => r.key).concat(M.line.map(x => x.key)).filter(x => !no.has(x));
     const pick = (label, on, attrs) => `<button type="button" class="menu-item" role="menuitemradio" aria-checked="${on}" ${attrs}>${label}<span class="grow"></span>${on ? ic('check') : ''}</button>`;
     const box = document.createElement('div'); box.className = 'queue-sheet';
-    box.innerHTML = `<p class="muted">${esc(q(k))} starts by itself after the ticket you pick here.</p><div class="queue-wait" role="group" aria-label="Start after">${pick('Nothing: it waits in line', !a, `data-act="nowait" data-key="${k}"`)}${can.map(c => pick(esc(name(c)), !!a && a.on === c, `data-act="wait" data-arg="${c}" data-key="${k}"`)).join('')}</div>`
-      + (a ? `<p><strong>Start when that ticket</strong></p><div class="segmented" role="group" aria-label="Start when that ticket">${[['review', 'is in Review'], ['done', 'is Done']].map(([w, l]) => `<button type="button" class="btn" aria-pressed="${a.when === w}" data-act="rewhen" data-arg="${w}" data-key="${k}">${l}</button>`).join('')}</div>` : '');
+    box.innerHTML = `<p class="muted">${esc(q(k))} ${byHand ? 'waits for the ticket you pick here. Nothing starts it by itself here.' : 'starts by itself after the ticket you pick here.'}</p><div class="queue-wait" role="group" aria-label="${byHand ? 'Wait for' : 'Start after'}">${pick('Nothing: it waits in line', !a, `data-act="nowait" data-key="${k}"`)}${can.map(c => pick(esc(name(c)), !!a && a.on === c, `data-act="wait" data-arg="${c}" data-key="${k}"`)).join('')}</div>`
+      + (a ? `<p><strong>${byHand ? 'Wait until that ticket' : 'Start when that ticket'}</strong></p><div class="segmented" role="group" aria-label="${byHand ? 'Wait until that ticket' : 'Start when that ticket'}">${[['review', 'is in Review'], ['done', 'is Done']].map(([w, l]) => `<button type="button" class="btn" aria-pressed="${a.when === w}" data-act="rewhen" data-arg="${w}" data-key="${k}">${l}</button>`).join('')}</div>` : '');
     UI.sheet('Change what it waits for', box);
   }
   function openInfo() {
     const box = document.createElement('div'); box.className = 'queue-sheet';
-    box.innerHTML = '<p>Each helper that gets free takes one ticket, the next To do ticket in this order:</p><ol><li>A ticket you started yourself</li><li>High priority first, low priority last</li><li>Work that belongs to a run</li><li>The nearest due date</li><li>The oldest ticket</li></ol><p class="muted">A ticket that waits for another one starts by itself when that ticket is in Review or Done.</p><p class="muted">It never starts a ticket that waits for your answer, that a person holds, whose helper you stopped, that has its own schedule or that is in Backlog.</p><p class="muted">How many helpers: Helpers working at once, fewer while the week’s budget goes too fast, and never more than the helper limit. Your own Start always goes, up to the helper limit.</p>';
+    box.innerHTML = '<p>Each helper that gets free takes one ticket, the next To do ticket in this order:</p><ol><li>A ticket you started yourself</li><li>High priority first, low priority last</li><li>Work that belongs to a run</li><li>The nearest due date</li><li>The oldest ticket</li></ol><p class="muted">A ticket that waits for another one ' + (byHand ? 'waits until that ticket is in Review or Done. Nothing starts it by itself here.' : 'starts by itself when that ticket is in Review or Done.') + '</p><p class="muted">It never starts a ticket that waits for your answer, that a person holds, whose helper you stopped, that has its own schedule or that is in Backlog.</p><p class="muted">How many helpers: Helpers working at once, fewer while the week’s budget goes too fast, and never more than the helper limit. Your own Start always goes, up to the helper limit.</p>';
     UI.sheet('How orch picks the next ticket', box);
   }
 
