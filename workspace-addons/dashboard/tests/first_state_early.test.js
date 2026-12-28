@@ -25,7 +25,7 @@ function appContext(early) {
     fetch:url => { calls.push('fetch:' + url); return Promise.resolve(ok('r-late')); },
     setTimeout:() => 1, clearTimeout:() => {},
     connectionNotice:() => calls.push('notice'), slowNote:() => {},
-    holdChanges:() => {}, paintUpdated:() => {}, noteBoot:() => {}, accept:next => { ctx.state = next; calls.push('accepted:' + next.rev); },
+    holdChanges:() => {}, paintUpdated:() => {}, noteBoot:() => {}, noteOld:() => false, oldChanged:false, accept:next => { ctx.state = next; calls.push('accepted:' + next.rev); },
   };
   vm.createContext(ctx);
   vm.runInContext(part + '\nthis.refresh = refresh;', ctx);

@@ -20,7 +20,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import state_delta
-from .data import addon_record, catch_up, load_paused, load_state, patch_ticket, patch_tickets, start_line
+from .data import (
+    addon_record,
+    card_tickets,
+    catch_up,
+    closed_cards,
+    load_paused,
+    load_state,
+    patch_ticket,
+    patch_tickets,
+    start_line,
+)
 
 MAX_AGE = 2.0  # without a revision watcher the copy is this old at most
 # with a watcher: a poll that changed nothing costs no process; time-based values refresh this often
@@ -261,12 +271,19 @@ class StateCache:
         self.saved_read = threading.Event()  # set once warm() has looked for the copy
         self.saving = False  # one writer of SAVED at a time
         self.saved_at: float | None = None  # when this run last wrote SAVED (monotonic)
+        # ORCH-6431: when the first and the last change came that no stored full build holds (behind())
+        self.behind_since: float | None = None
+        self.behind_last = 0.0
         if revisions is not None:
             revisions.on_change = self._changed
             revisions.idle = self.idle
+            revisions.cards = lambda: card_tickets(self.state)
+            revisions.on_cards = self.follow_cards
 
     def _changed(self, tid):
         """Publish a single changed ticket and its run without waiting for unrelated workspace reads."""
+        self._fell_behind()
+        self._show_waiting(tid)
         with self.lock:
             # At most one quick copy between full builds: frequent run writes must not keep
             # advancing gen and discarding the build that refreshes the rest of the page.
@@ -279,8 +296,6 @@ class StateCache:
                 patched = patch_ticket(self.root, self.orch_bin, state, tid)
                 if patched is not None:
                     self._store(patched, None, gen=gen)
-            elif self.idle():
-                self._show_waiting(tid)
             self._catch_up()
         finally:
             self.kick()  # refresh the rest too, including simultaneous changes outside this ticket
@@ -297,15 +312,49 @@ class StateCache:
     def _show_waiting(self, tid):
         """ORCH-5935: somebody can watch Review for hours without a click. What newly waits for them does not wait
         for the idle budget's build: those tickets are read into the copy at once. It happens once per question or
-        result, so helpers that only write to their tickets still cost nothing here."""
-        named = [tid] if tid else getattr(self.revisions, "changed_tickets", ())
+        result, so helpers that only write to their tickets still cost nothing here. ORCH-6431: the same for what
+        was decided elsewhere, and not only while idle: after one quick copy the next change waited for the whole
+        build, minutes on a slow one."""
+        named = [tid] if tid else list(getattr(self.revisions, "changed_tickets", ()))
         with self.lock:
             state = self.state
         if state is None:
             return
         tids = [i for i in named if _newly_waits(self.root, state, i)]
+        self.follow_cards(named, tids)
+
+    def follow_cards(self, named, more=()):
+        """Read into the copy those of these tickets whose card is decided by now, and `more`."""
+        with self.lock:
+            state = self.state
+        if state is None:
+            return
+        tids = list(dict.fromkeys([*more, *closed_cards(self.root, state, list(named))]))
         if tids:
             self._read_in(lambda held: patch_tickets(self.root, self.orch_bin, held, tids)[0])
+
+    def _settled(self, state):
+        """A copy read from files a while ago, before it is stored or served: a card decided meanwhile is read again,
+        so an old copy never brings it back (ORCH-6431)."""
+        try:
+            tids = closed_cards(self.root, state)
+            return patch_tickets(self.root, self.orch_bin, state, tids)[0] if tids else state
+        except Exception:  # noqa: BLE001 - the copy as it was read; the next build says
+            return state
+
+    def _fell_behind(self):
+        with self.lock:
+            self.behind_last = time.monotonic()
+            if self.behind_since is None:
+                self.behind_since = self.behind_last
+
+    def behind(self) -> float:
+        """Seconds since the first change that is not all in the served copy (0: it holds everything). While the last
+        run's copy is served: its age."""
+        with self.lock:
+            if self.state is None:
+                return max(0.0, time.time() - self.saved["at"]) if self.saved else 0.0
+            return 0.0 if self.behind_since is None else time.monotonic() - self.behind_since
 
     def _read_in(self, change):
         """Put `change(copy)` into the copy, and into a full build that runs now (_store_build)."""
@@ -372,11 +421,15 @@ class StateCache:
     def _store(self, state, sig, began=None, addons=None, gen=None):
         with self.lock:
             if gen is not None and gen != self.gen:
-                return
+                return False
             self.gen += 1
             self.state, self.at, self.sig = state, time.monotonic(), sig
             if began is not None:
                 self.built_began = began
+                # what came after this build began reading is still missing
+                self.behind_since = (
+                    None if self.behind_last <= began else max(began, self.behind_since or began)
+                )
                 self.built_files = self.looks.get(sig) or {}
                 self.saved = None  # a build of this run: the last run's copy is never served again
             gen = self.gen
@@ -385,6 +438,7 @@ class StateCache:
             self._save_soon(state, addons)
         if self.revisions is not None and hasattr(self.revisions, "publish"):
             self.revisions.publish(f"s{gen}-{sig or ''}")  # the pages fetch now, and get this copy
+        return True
 
     def expect_saved(self):
         """Before the server answers its first request (server.warm): warm() looks for the last run's copy, so a
@@ -397,6 +451,8 @@ class StateCache:
         try:
             if self.orch_bin is not None and self.state is None:
                 saved = read_saved(self.root, self.orch_bin)
+                if saved is not None:
+                    saved["state"] = self._settled(saved["state"])
                 with self.lock:
                     if self.state is None:
                         self.saved = saved
@@ -567,7 +623,7 @@ class StateCache:
         if self.state is None:
             with self.first:
                 if self.state is None:
-                    self._store(*self._build())
+                    self._store_whole(*self._build())
             with self.lock:  # this build is the one a request after a rest waits for
                 if self.rest_since == since:
                     self.rest_since = None
@@ -616,7 +672,7 @@ class StateCache:
                 done = self.at >= began and self.sig == look
             if not done:
                 try:
-                    self._store(*self._build())
+                    self._store_whole(*self._build())
                 except Exception:  # keep the old copy; the caller still gets an answer
                     if self.state is None:
                         raise
@@ -733,6 +789,19 @@ class StateCache:
                     self.tried_began = began  # a request waiting after a rest goes on, also when this failed
                     self.stored.notify_all()
 
+    def _store_whole(self, state, sig, began, addons=None):
+        """Store a full read that replaces whatever is held (the first build, or one a request waited for). Not
+        under `patching`: a click holds that lock while it waits for the first copy."""
+        for _ in range(5):
+            with self.lock:
+                # before the look at the tickets: a quick copy stored since makes it look again
+                gen = self.gen
+            state = self._settled(state)
+            if self._store(state, sig, began, addons, gen=gen):
+                return state
+        self._store(state, sig, began, addons)
+        return state
+
     def _store_build(self, gen, state, sig, began, addons=None):
         """Store a full build. Clicks answered while it ran are put into it (ORCH-5740: it was thrown away, and while
         somebody clicked on, no build ever landed); any other newer copy still wins."""
@@ -746,7 +815,7 @@ class StateCache:
                     if state is None:  # cannot be read just now: the next build (it is due) has it
                         return
                 gen += moved
-            self._store(state, sig, began, addons, gen=gen)
+            self._store(self._settled(state), sig, began, addons, gen=gen)
 
     @contextlib.contextmanager
     def clicking(self):
@@ -865,6 +934,7 @@ class StateCache:
     def quick(self, state: dict):
         """A click's answer (the last copy with the clicked ticket read again) is served at once, and a full build
         follows in the background: it replaces this copy, and the pages are told when it is stored."""
+        self._fell_behind()
         self._store(dict(state), None)  # stored as changed: it counts as old until the build has run
         self._print(state)  # the page takes this revision from the click's answer: its next poll gets a delta
         with (
@@ -883,8 +953,10 @@ class StateCache:
         cannot overwrite it with older data. A shallow copy: the caller may add its own keys to its dict. `look`:
         the fingerprint taken before `state` was read (ORCH-3709: one taken after counted a change made during the
         read as included); without it the copy counts as changed, so a build follows."""
-        self._store(dict(state), look)
-        self._print(state)
+        self._print(self._store_whole(dict(state), look, None))
+        if look is not None:  # a whole read of files as they are now: nothing is missing
+            with self.lock:
+                self.behind_since = None
 
     def close(self):
         with self.lock:

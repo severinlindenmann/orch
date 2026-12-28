@@ -224,7 +224,14 @@ def test_a_build_keeps_the_click_that_was_answered_while_it_ran(monkeypatch):
     assert running.wait(5)
     stored = []
     real = cache._store
-    monkeypatch.setattr(cache, "_store", lambda state, *a, **k: real(state, *a, **k) or stored.append(state))
+
+    def store(state, *a, **k):
+        done = real(state, *a, **k)
+        if done:  # a copy that came too late is not stored
+            stored.append(state)
+        return done
+
+    monkeypatch.setattr(cache, "_store", store)
     with cache.clicking():
         cache.patch(lambda held: {**held, "clicked": True})
         go.set()
