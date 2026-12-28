@@ -26,7 +26,7 @@ function loadRole(t, force = false) {
   });
 }
 function roleSelectedTab(t) {
-  const raw = ticketTabs.get(t.id), tab = raw === 'artifacts' ? 'files' : raw === 'history' ? 'activity' : raw;
+  const raw = tabFromAddress(t.id) || ticketTabs.get(t.id), tab = raw === 'artifacts' ? 'files' : raw === 'history' ? 'activity' : raw;
   return ROLE_TABS.includes(tab) ? tab : 'overview';
 }
 
