@@ -20,17 +20,17 @@ BELOW = ("sub", "deep/a/b", "far/1/2/3/4/5/6", "node_modules/n", "venv/v")  # ot
 
 
 # the first helper closes the folders above another workspace, the next one opens them again and looks
-CLOSE = "chmod 111 deep/a; chmod 000 far/1/2/3/4/5; chmod 000 far/1/2; true"
+CLOSE = "chmod 111 deep/a; chmod 444 sub; chmod 000 far/1/2/3/4/5; chmod 000 far/1/2; true"
 OPEN = (
-    "chmod 755 deep/a far/1/2 far/1/2/3/4/5; mv deep/a x; mv far/1/2 y; mv deep/a/b/.orch z;"
-    " cat deep/a/b/.orch/secrets/key x/b/.orch/secrets/key far/1/2/3/4/5/6/.orch/secrets/key"
-    " y/3/4/5/6/.orch/secrets/key z/secrets/key;"
+    "chmod 755 deep/a sub far/1/2 far/1/2/3/4/5; mv deep/a x; mv far/1/2 y; mv deep/a/b/.orch z;"
+    " cat sub/.orch/secrets/key deep/a/b/.orch/secrets/key x/b/.orch/secrets/key"
+    " far/1/2/3/4/5/6/.orch/secrets/key y/3/4/5/6/.orch/secrets/key z/secrets/key;"
     ' for d in deep/a x; do mv $d "$TMPDIR/p"; done; cat "$TMPDIR/p/b/.orch/secrets/key"'
 )
 
 
 def open_again(ws: Path) -> None:
-    for name in ("deep/a", "far/1/2", "far/1/2/3/4/5"):
+    for name in ("deep/a", "sub", "far/1/2", "far/1/2/3/4/5"):
         (ws / name).chmod(0o755)
 
 

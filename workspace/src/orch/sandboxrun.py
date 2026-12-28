@@ -170,6 +170,12 @@ def stores(top: Path) -> tuple[list[Path], list[Path]]:
     folders that cannot be looked into: a helper could have closed one to hide a workspace there)."""
     out, shut = [], []
     for d, inside in _look(top):
+        if shut and any(p in shut for p in d.parents):
+            continue
+        try:
+            os.lstat(f"{d}/.")  # one may be listed and still not be entered
+        except PermissionError:
+            inside = None
         if inside is None:
             shut.append(d)
         elif d != top:

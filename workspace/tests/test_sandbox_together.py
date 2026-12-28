@@ -605,3 +605,15 @@ def test_orch_commands_work_inside_with_the_private_parts_closed(proj, new_ticke
     script = "; ".join(f'ORCH {c} >o 2>&1 || {{ echo "== {c}"; tail -3 o; }}' for c in reads)
     out, _ = inside(proj, tid, script)
     assert out == "", out
+
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root looks into every folder")
+@pytest.mark.parametrize("mode", [0o000, 0o111, 0o444])
+def test_a_folder_orch_cannot_look_into_is_named_once(tmp_path, mode):
+    (tmp_path / "a" / "b" / ".orch").mkdir(parents=True)
+    (tmp_path / "c" / ".orch").mkdir(parents=True)
+    (tmp_path / "a").chmod(mode)
+    try:
+        assert sandboxrun.stores(tmp_path) == ([tmp_path / "c" / ".orch"], [tmp_path / "a"])
+    finally:
+        (tmp_path / "a").chmod(0o755)
