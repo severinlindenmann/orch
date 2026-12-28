@@ -740,6 +740,8 @@ def list_text(rows: list[dict], line: list[dict] | None = None) -> str:
 
 
 LOG_TAIL_BYTES = 64 * 1024  # how much of a one-step run's log is read for its last lines
+# Windows: a virus scanner or a sync program holds a new file for a moment; how long log_tail waits for it
+LOG_HELD_WAITS = (0.05, 0.1, 0.2)
 
 
 def log_tail(root: Path, rec: dict, lines: int = SCREEN_LINES) -> list[str]:
@@ -755,14 +757,20 @@ def log_tail(root: Path, rec: dict, lines: int = SCREEN_LINES) -> list[str]:
     with contextlib.suppress(OSError, ValueError):
         if not path.resolve().is_relative_to((root / ".orch" / "run" / "logs").resolve()):
             return []
-    try:
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            start = max(0, f.tell() - LOG_TAIL_BYTES)
-            f.seek(start)
-            data = f.read()
-    except OSError:
-        return []
+    for wait in (*LOG_HELD_WAITS, None):
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                start = max(0, f.tell() - LOG_TAIL_BYTES)
+                f.seek(start)
+                data = f.read()
+            break
+        except PermissionError:  # another program holds it for a moment: that is not "no log"
+            if wait is None:
+                return []
+            time.sleep(wait)
+        except OSError:
+            return []
     raw = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if start:
         raw = raw[1:]  # the first line was cut by the read
