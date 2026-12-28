@@ -28,6 +28,10 @@ jobs:
     runs-on: ubuntu-latest
     # 11 min measured with a cold build of both servers (24 Dec), about 6 with the build from the cache; by hand 5 stories
     timeout-minutes: ${{ inputs.times && 60 || 30 }}
+    # ORCH-6504: the same build settings as e2e-w2w.yml, or its cache (the settings are part of the key) is not found
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-uv
