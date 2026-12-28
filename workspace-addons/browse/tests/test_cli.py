@@ -550,3 +550,10 @@ def test_remove_of_a_site_that_is_not_on_that_list_does_not_say_removed(ws, caps
     assert code == 0 and first.startswith("Removed: sbb.ch.") and "example.com" not in first
     assert second.startswith("Not removed: example.com is on the list for every ticket")
     assert paths.load_ticket_sites(ws, "t_abc123") == ["docs.python.org"]
+
+
+@pytest.mark.parametrize("cmd", ["open", "sites", "ask-site", "locked"])
+def test_help_after_a_command_is_the_help(cmd, capsys):
+    """ORCH-6542: `orch browse sites --help` answered "Which ticket?"."""
+    assert cli.main([cmd, "--help"]) == 0
+    assert "orch browse ask-site <site>" in capsys.readouterr().out

@@ -50,6 +50,9 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .btn.icon.xs{width:24px}
 .btn:disabled,.btn[aria-disabled=true],.input:disabled{color:var(--disabled-text);background:var(--disabled-bg);border-color:var(--disabled-border);cursor:default;pointer-events:none}
 .input{min-width:0;max-width:100%;width:100%;min-height:36px;padding:8px 12px;background:var(--bg);border:1px solid var(--input);border-radius:var(--radius);font-size:14px}
+/* ORCH-6586: Safari draws a select its own way: half as high as the field beside it, whatever its padding. Without the
+   browser's own look every browser gives it the size of a field; the arrow is drawn here (two strokes, one colour). */
+select:not([multiple]):not([size]){-webkit-appearance:none;appearance:none;padding-right:32px;text-overflow:ellipsis;background-image:linear-gradient(45deg,transparent 42%,var(--text-muted) 42% 58%,transparent 58%),linear-gradient(-45deg,transparent 42%,var(--text-muted) 42% 58%,transparent 58%);background-position:right 17px center,right 12px center;background-size:5px 5px;background-repeat:no-repeat}
 .input::placeholder{color:var(--text-muted)}
 textarea.input{resize:vertical;min-height:88px}
 .chip,.badge{display:inline-flex;gap:4px;align-items:center;border:1px solid var(--border-strong);border-radius:999px;padding:2px 8px;font-size:12px;font-weight:500;color:var(--text-muted)}

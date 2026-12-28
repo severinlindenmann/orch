@@ -33,6 +33,27 @@ test('DM renders safe text, delivery states, read-only permissions and workspace
   vm.runInContext('chatDm.contacts[0].can.chat = false', c);
   assert.doesNotMatch(JSON.stringify(c.chatDmThread()), /textarea/);
 });
+test('ORCH-6586: a text another person of this workspace wrote says their name, your own says You', () => {
+  const c = context({state:{me:'human:pw.p_bbbbbbbbbbbb', login:'lume', people:{}}});
+  c.window.DashHelpers = require('../src/orch_dashboard/web/helpers.js');
+  c.window.DashHelpers.setPersonNames({'pw.p_aaaaaaaaaaaa':'Anna', 'pw.p_bbbbbbbbbbbb':'Lea'});
+  try {
+    const who = m => c.chatDmWho(m, 'Printshop');
+    assert.deepEqual({...who({by:'you', who:'human:pw.p_aaaaaaaaaaaa'})}, {mine:true, name:'Anna', helper:false});
+    assert.equal(who({by:'you', who:'human:pw.p_bbbbbbbbbbbb'}).name, 'You');
+    c.state.me = 'Lea';  // a browser signed in as a person: the page knows the name, not the id (people.js)
+    assert.equal(who({by:'you', who:'human:pw.p_bbbbbbbbbbbb'}).name, 'You');
+    assert.equal(who({by:'you', who:'human:lume'}).name, 'Lume', 'the owner of the computer is not Lea');
+    assert.equal(who({by:'you'}).name, 'You', 'an older text does not say who');
+    vm.runInContext(`chatDm.threads.set('${WS}', {messages:[{id:'1',by:'you',who:'human:pw.p_aaaaaaaaaaaa',at:'2026-12-28T14:03:00Z',text:'We need 200 flyers',state:'delivered'},
+      {id:'2',by:'you',who:'human:pw.p_bbbbbbbbbbbb',at:'2026-12-28T14:04:00Z',text:'On thick paper',state:'delivered'}]});`, c);
+    vm.runInContext(`chatDm.threads.get('${WS}').messages.reverse()`, c);
+    assert.match(JSON.stringify(c.chatDmRow(vm.runInContext('chatDm.contacts[0]', c))), /Anna: We need/, 'the list says the same name');
+    vm.runInContext(`chatDm.threads.get('${WS}').messages.reverse()`, c);
+    const view = JSON.stringify(c.chatDmThread());
+    assert.ok(view.indexOf('"Anna"') < view.indexOf('We need 200 flyers') && view.indexOf('"You"') > view.indexOf('We need 200 flyers'), 'two heads, not one group');
+  } finally { c.window.DashHelpers.setPersonNames({}); }
+});
 test('send is optimistic and preserves drafts across thread switches', async () => {
   const c = context(); let finish;
   c.window.orchAct = op => op === 'chat.sync_ws' ? Promise.resolve({ok:true}) : new Promise(resolve => {finish = resolve;});

@@ -319,3 +319,19 @@ chat.
 **Settings**, at the end under "Test build" (only in TestFlight builds, so not drawn in the mockup): below "Share smoothness
 report" the switch **Send it after a freeze**, off until the person turns it on, with "At most once a day, to the Inbox of
 Marketing, through your relay." On, with more than one workspace, a line **Workspace** picks which one.
+
+## 28 Dec Small faults of the full test (ORCH-6552)
+
+Nothing new on a page; what was wrong now follows what the mockup already says.
+- **Search:** a ticket shows the same unread number as in its workspace, and its line starts "Today", not "today".
+- **A new ticket that still starts** says "Getting started…" once in its row. Its info button comes with the ticket (before,
+  it opened General chat's info).
+- **Numbered lists** go on after a line in between (1., 2., 3.), they no longer start at 1 again.
+- **Groups:** an answer the server did not take says "Not sent · Try again" on the card, as in every other chat. A group that
+  is not on this phone has the round back button.
+- **Older messages:** "Finished groups" stands on the same ground as the days.
+- **Largest letters:** the letter stays inside its badge, slim rows of Workspaces and "Muted until …" are there in full, the
+  caption of an Inbox tile stops growing before a word breaks.
+  The icons in round buttons and at the start of a row stop growing with their button. Settings, Voice: a menu keeps its
+  words on one line, under its name when both do not fit. New ticket by voice scrolls, so Edit shows the words.
+- **Result viewer:** Cancel takes the pins off a PDF too. "Details" is as large as a finger.

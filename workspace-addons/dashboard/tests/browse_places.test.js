@@ -181,6 +181,9 @@ test('O-21: the allowed sites show where each comes from, with a count', () => {
   const remove = find(card, n => n.props?.['data-browse-act'] === 'remove' && n.props['data-site'] === 'docs.python.org');
   assert.equal(remove.props['data-scope'], 'ticket'); assert.equal(remove.props['data-ticket'], 't_abc123');
   assert.equal(remove.props['aria-label'], 'Remove docs.python.org');
+  // ORCH-6542: on the phone the chip took the whole row: the site stood one letter per line and Remove was cut off
+  const acts = find(card, n => n.props?.className === 'row-acts' && find(n, x => x === remove));
+  assert.ok(acts && find(acts, n => n.tag === 'chip'), 'chip and Remove are one group, which goes under the site on a phone');
   assert.doesNotMatch(text, /is stored as/); assert.match(text, /Only a person changes the list/);
   assert.ok(!find(card, n => n.props?.['data-browse-field'] === 'query'), 'three sites need no search field');
 });

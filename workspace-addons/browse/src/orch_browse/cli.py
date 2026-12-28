@@ -751,7 +751,7 @@ def _words(options: argparse.ArgumentParser) -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or argv[0] in ("-h", "--help", "help"):
+    if not argv or argv[0] in ("-h", "--help", "help") or (len(argv) == 2 and argv[1] in ("-h", "--help")):
         print(USAGE)
         return 0
     if (

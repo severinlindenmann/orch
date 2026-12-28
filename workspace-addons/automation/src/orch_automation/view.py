@@ -635,6 +635,15 @@ def _sources(tickets: list[dict], ls: dict, running: bool) -> list[dict]:
 RUNS_READ = 200  # the newest run lines the page reads in full
 
 
+def _unlisted(root: Path, tid: str) -> str:
+    """A run's ticket that is in no list, by the page it belongs to: Automation starts the helpers that answer in Chat
+    and in Manager, on their own hidden tickets. A bare id would show as an empty cell."""
+    t = orchcli.call(root, "ticket", "show", tid, by=False)
+    if not isinstance(t, dict) or t.get("id") != tid:
+        return "A deleted ticket"
+    return "Manager" if t.get("manager") is True else "Chat"
+
+
 def _runs(root: Path) -> list[dict]:
     """The newest RUNS_READ run lines, oldest first, and before them the newest older line of every ticket (of
     each of its scripts, for a group): a repeat every 5 minutes fills RUNS_READ lines in hours, and a daily
@@ -749,7 +758,15 @@ def build(root: Path, now: datetime | None = None) -> dict:
     now = now or datetime.now(UTC)
     tickets = orchcli.tickets(root)
     by_id = {t["id"]: t for t in tickets}
-    title = lambda tid: _name(by_id[tid]) if tid in by_id else clean(tid)
+    unlisted: dict[str, str] = {}
+
+    def title(tid: str) -> str:
+        if tid in by_id:
+            return _name(by_id[tid])
+        if tid not in unlisted:
+            unlisted[tid] = _unlisted(root, tid)
+        return unlisted[tid]
+
     ws = zone(workspace_tz(root))
     events = _events(tickets, now, now + timedelta(days=7), ws)
     runs = _runs(root)

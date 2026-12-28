@@ -587,6 +587,10 @@ def test_new_with_bad_ext_makes_no_ticket(proj, run, bad):
         ("Asked q1 on c2, waiting", "Asked q1 on c2, waiting"),
         ("Answered q1: Yes please", "Answered a question: Yes please"),
         ("Edited due, owner", "Changed the due date and owner"),
+        (
+            "Patched status, superseded_by (status open -> dropped)",
+            "Changed the status and ticket that replaces it (now Won't do)",
+        ),
         ("Edited title", "Changed the title"),
         ("Edited note, summary, due", "Changed the note, summary and due date"),
         ("Patched owner, status (status open -> active)", "Changed the owner and status (now Working)"),

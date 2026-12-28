@@ -29,6 +29,11 @@ function page(tickets, extra = {}) {
 const t = (id, status, more = {}) => ({id, title:'Ticket ' + id, status, pinned:true, pin_seen:AT(10), updated_at:AT(0), checklist:[], history:[], ...more});
 const news = (m, line, by = 'agent:x') => ({at:AT(m), by, text:line});
 
+test('ORCH-6585: a pinned ticket whose helper stopped halfway says so, not Not started', () => {
+  const story = stopped => page([t('a', 'ready')], {ticketHelperStopped:() => stopped}).pinnedNow(t('a', 'ready'));
+  assert.equal(story(true), 'The helper stopped before it was finished.');
+  assert.equal(story(false), 'Not started yet.');
+});
 test('nothing pinned: no card on Home; the tab says how a ticket gets in', () => {
   const c = page([t('a', 'open', {pinned:undefined})]);
   assert.equal(c.pinnedHome(), null);

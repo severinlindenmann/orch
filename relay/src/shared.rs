@@ -130,6 +130,7 @@ pub fn snapshot(c: &Connection, key: &Key, me: &str) -> rusqlite::Result<Value> 
     creds.extend(crate::gateways::for_ws(c, key, me)?);
     Ok(
         json!({"version": store::version(c), "skills": skills, "mcp": mcp, "credentials": creds,
+        "mcp_shared": crate::mcpshared::for_ws(c, me)?,
         "workspaces": store::directory(c, key, me)?, "serves": crate::feed::serves(c)?}),
     )
 }

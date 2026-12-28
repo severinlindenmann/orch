@@ -595,6 +595,7 @@ async fn new_token(
             return Err(not_found("No such workspace."));
         }
         tx.commit()?;
+        crate::mcpcall::look_again(&app, &db);
     }
     let described: bool = app.db.lock().unwrap().query_row(
         "SELECT description_by='admin' AND description<>'' FROM workspaces WHERE id=?1",
@@ -692,6 +693,7 @@ async fn del_ws(
     let (_, files) = crate::wipe::run(&tx, crate::wipe::Scope::Workspace(&id))?;
     store::bump_and_hint(&tx, &app.key, &rel)?;
     tx.commit()?;
+    crate::mcpcall::look_again(&app, &c);
     drop(c);
     files.remove(&app.cfg.data_dir);
     app.notify.notify_waiters();

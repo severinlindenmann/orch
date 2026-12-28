@@ -1282,6 +1282,9 @@ function ticketTasksPanel(t) {
   canAdd ? addTaskRow(t, 'tasks') : null];
 }
 // "+ Add task": one line, Enter adds it (orch check add). The draft is kept while the page refreshes.
+// ORCH-6547: Enter takes the words at once and frees the box; tasks typed while one is still being saved wait in line,
+// so each stays its own task and the order stays.
+let addTaskLine = Promise.resolve(), addTaskWaits = 0;
 function addTaskRow(t, scope) {
   if (snapshot) return null;
   const key = 'add-task-' + scope + '-' + t.id;
@@ -1295,19 +1298,26 @@ function addTaskRow(t, scope) {
   form.append(input, send);
   input.addEventListener('focusin', () => locks.add(key));
   input.addEventListener('blur', () => { if (!input.value.trim()) locks.delete(key); });
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    const text = input.value.trim();
-    if (send.disabled) return;
-    if (!text) { window.orch.toast('Type the task first.', 'error'); input.focus(); return; }
-    send.disabled = true;
+  const add = async text => {
     const result = await act('check.add', {ticket:t.id, text});
-    send.disabled = false;
-    if (!result.ok) { window.orch.toast(result.text, 'error'); return; }
-    // the next task typed while this one was on its way stays in the box
-    if (input.value.trim() === text) { input.value = ''; locks.delete(key); }
+    if (!result.ok) {  // refused: the words come back, in front of what was typed since
+      input.value = [text, input.value].filter(Boolean).join(' ');
+      locks.add(key);
+      window.orch.toast(result.text, 'error');
+      return;
+    }
+    if (!input.value.trim() && addTaskWaits === 1) locks.delete(key);  // nothing typed since, no other in line
     render();
     window.orch.toast('Added: ' + (text.length > 40 ? text.slice(0, 40) + '…' : text), 'ok');
+  };
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text && addTaskWaits) return;  // a double click is no empty task
+    if (!text) { window.orch.toast('Type the task first.', 'error'); input.focus(); return; }
+    input.value = '';
+    addTaskLine = (addTaskWaits++ ? addTaskLine.then(() => add(text)) : add(text)).catch(() => {}).then(() => { addTaskWaits--; });
+    return addTaskLine;
   });
   return form;
 }
@@ -2349,7 +2359,15 @@ function ticketPaused(t, run) {
   return ['open', 'ready'].includes(t.status) && !run?.running && array(t.sessions).length > 0;
 }
 // The word of the one Start button on this page (pages/start.js): the sentence names the button it means (ORCH-1696).
-const ticketStartWord = t => array(t.sessions).length ? 'Continue' : 'Start helper';
+const ticketStartWord = t => array(t.sessions).length ? 'Continue' : ticketHelperStopped(t) ? 'Continue helper' : 'Start helper';
+// ORCH-6585: a helper worked on it (its run is on record), kept no session to go back to, and left tasks open: it stopped,
+// the ticket is not "Not started". A run that only prepared the ticket is no work on it.
+function ticketHelperStopped(t) {
+  if (array(t.sessions).length || !['open', 'ready'].includes(t.status)) return false;
+  const tasks = array(t.checklist), prepared = Date.parse(t.prepare?.at) || 0;
+  if (tasks.length && tasks.every(c => c.done || c.wont_do)) return false;
+  return array(t.runs).some(r => r && r.id && r.id !== t.prepare?.run && Date.parse(r.started) > prepared);
+}
 // ---- The ticket page: header (actions, title, one state line, stepper), tabs Overview / Tasks / Files / Activity, Properties.
 const openChanges = t => array(t.checklist).filter(c => !c.done && !c.wont_do && changeTask(c.text, c.origin));
 // One strip at the top of the ticket in every state: one status pill, one sentence, one main action (no stepper).
@@ -2406,6 +2424,8 @@ function ticketStripModel(t, run, fresh) {
     return m('The helper is finished. Your turn: look at the result.' + (why ? ' ' + why : ''));
   }
   if (t.bring_back?.state === 'waiting') return m('Helper has changes waiting for you.');
+  // ORCH-6585: the line under it says how to go on (ticketStartCost)
+  if (fresh && ticketHelperStopped(t) && !window.DashHelpers.changesAsked(t)) return m('The helper stopped before it was finished.');
   const prep = ticketPrepare(t);
   if (prep) {
     const said = {waiting:'In line to be prepared.' + (startOff ? '' : ' Start still works.'), preparing:'Preparing: reading the links and filling in the ticket.',
@@ -2994,9 +3014,18 @@ if (typeof window === 'object' && window.addEventListener) window.addEventListen
   const a = typeof ticketSpaceAdded === 'object' ? ticketSpaceAdded : null;
   if (a?.seen && (location.hash || '').split('?')[0] !== a.seen) ticketSpaceAdded = null;
 });
+// ORCH-6585: a replaced ticket leads to the one that replaces it. One that is not in the live list (finished long ago) is
+// read once, as the ticket page reads it; until then, or when it cannot be read, the link says "another ticket".
+function ticketReplacedBy(t) {
+  const ref = String(t.superseded_by), other = ticketOf(ref), at = ticketMovedBy(t, 'dropped')?.at;
+  if (!other && !snapshot && !fullMissing.has(ref)) loadFullTicket(ref);
+  const words = other ? [window.DashHelpers.ticketKey(other), clean(other.title || '')].filter(Boolean).join(' ') : 'another ticket';
+  return ['Replaced by ', !other && snapshot ? words : h('a', {href:href(other?.id || ref), 'data-key':'ticket-replaced-by'}, words), at ? ' · ' + time(at) : ''];
+}
 // W-028: "Your turn: look at the result." in the header is a link that jumps to Looks good / Send back under the result.
 const YOUR_TURN = 'Your turn: look at the result.';
 function ticketTurnSentence(t, m) {
+  if (t.status === 'dropped' && t.superseded_by) return ticketReplacedBy(t);
   const text = String(m.sentence || ''), at = text.indexOf(YOUR_TURN);
   if (snapshot || t.status !== 'review' || at < 0) return ticketPrepareSentence(m);
   const jump = h('a', {className:'link-quiet', href:href(t.id), 'data-key':'ticket-turn-jump'}, YOUR_TURN);
@@ -3055,14 +3084,15 @@ function ticketStatePill(t, m, icon) {
 }
 // The cost of the start, one quiet line under the sentence (ORCH-415), read with the start button.
 function ticketStartCost(t) {
-  const m = modelChoice(t);
-  return h('p', {className:'t-meta', 'data-key':'ticket-start-cost', id:'start-cost-' + t.id}, window.DashHelpers.startCostWords(t, m ? MODEL_NAMES[m.name] : ''));
+  const m = modelChoice(t), words = window.DashHelpers.startCostWords(t, m ? MODEL_NAMES[m.name] : '');
+  return h('p', {className:'t-meta', 'data-key':'ticket-start-cost', id:'start-cost-' + t.id}, ticketHelperStopped(t) ? 'Press ' + ticketStartWord(t) + ' to go on. ' + words.replace(/^A start uses/, 'This uses') : words);
 }
 // ORCH-1663 (click-through finding 18): Start helper here opens the session in the live pane, as Watch live does;
 // not asked through liveFocusButton: right after the start the ticket has no run yet, so it offered nothing (re-test).
 // One start button (owner, ORCH-1466): the cheaper model is picked in the caret's Start choice (Fresh start: Model).
 function ticketStartPick(t, next = false) {
   const opts = {started:x => { if (typeof liveFocusOn === 'function' && liveFocusOn() && window.LiveLayer?.open) window.LiveLayer.open(x.id, true); }};
+  if (ticketHelperStopped(t)) opts.label = ticketStartWord(t);
   opts.style = next ? 'primary' : 'outline';  // the start's button class: filled when it is the next step (ORCH-3735)
   const host = startHost(t, 'ticket-start', opts);
   host?.querySelector?.('[data-start="main"]')?.setAttribute('aria-describedby', 'start-cost-' + t.id);  // the cost line under the title
@@ -3850,7 +3880,7 @@ function requestCard(q) {
   const info = requestInfo(q);
   if (!info) return {};
   const notes = info.notes || {}, answer = q.kind === 'relay:answer';
-  return {tiles:true, oneTap:false,
+  return {tiles:true,
     ...(answer ? {change:{prefix:'Send this:\n', text:requestWords(q)}} : {}),
     options:array(q.options).filter(o => o !== 'Always start theirs').map(o => ({text:o, note:clean(notes[o] || ''), primary:answer && o === 'Send'}))};
 }

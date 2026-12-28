@@ -120,6 +120,23 @@ def test_record_before_send_plain_call_and_offline_recheck(dm, monkeypatch):
     assert chat.dm_send(root, WS, "accepted")["state"] == "delivered"
 
 
+def test_the_thread_keeps_which_person_wrote_a_text(dm, monkeypatch, capsys):
+    """ORCH-6586: Anna and Lea of one workspace both stood as "You" for each other. Who wrote stays here."""
+    from orch import cli_chat
+
+    root, _ = dm
+    sent = []
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: sent.append((a, k)) or {"id": MID, "sent": True})
+    chat.dm_send(root, WS, "from Anna", by="human:Anna")
+    chat.dm_send(root, WS, "from Lea", by="human:Lea")
+    messages = chat.dm_thread(root, WS)["messages"]
+    assert [(m["by"], m["who"]) for m in messages] == [("you", "human:Anna"), ("you", "human:Lea")]
+    assert "Anna" not in repr(sent[0][1]) and sent[0][0][1:] == (WS, "from Anna")  # nothing of it leaves
+    lines = [cli_chat._dm_line(m, root, "human:Lea") for m in messages]
+    assert lines == ["Anna: from Anna", "you: from Lea"]
+    assert cli_chat._dm_line({"by": "you", "text": "an older one"}, root, "human:Lea") == "you: an older one"
+
+
 def test_a_queued_message_the_relay_refuses_later_shows_as_failed(dm, monkeypatch):
     """R3.1: queued while the relay was away, then refused when the outbox went out: Chat says "Not sent."
     with the relay's reason instead of "Sending…" for ever."""

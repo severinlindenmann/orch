@@ -1257,6 +1257,10 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
     if (!b) return;
     const id = b.dataset.session, view = b.dataset.liveView === 'term' ? 'term' : 'chat';
     liveViewSet(id, view);
+    if (typeof liveHistOpen === 'object' && liveHistOpen.delete(id)) {  // History was open: Chat and Terminal lead back out of it
+      liveHistRepaint('.live-pane[data-session="' + id.replace(/["\\]/g, '') + '"] .live-view [data-live-view="' + view + '"]');
+      return;
+    }
     const pane = b.closest('.live-pane');
     pane?.querySelectorAll('.live-view [data-live-view]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.liveView === view)));  // only the Chat / Terminal switch is pressed (ORCH-1360)
     if (typeof liveLayerFill === 'function') liveLayerFill();  // shows the view in place: no repaint, the keyboard stays

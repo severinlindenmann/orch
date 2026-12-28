@@ -112,6 +112,7 @@ def test_open_tickets_survive_hand_edited_files(server, ws):
     assert code == 200, body
     rows = {r["id"]: r for r in json.loads(body)["tickets"]}
     assert set(rows) == {"t_abc123", "t_num00001", "t_lst00001"}
+    assert rows["t_num00001"]["status_word"] == "Backlog"  # the word the board uses, not the one in the file
     assert rows["t_num00001"]["title"] == "5" and all(isinstance(r["updated"], str) for r in rows.values())
 
 
