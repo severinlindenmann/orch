@@ -395,9 +395,12 @@ struct ConversationView: View {
                                     Task { await model.setMute(resolved.workspace, mute) }
                                 }
                             }
-                            NavigationLink(value: ChatRoute.info(workspace: resolved.workspace, ticket: resolved.ticket)) {
-                                headerIcon("info.circle")
-                            }.buttonStyle(.plain).accessibilityLabel(isGeneral ? "Chat info" : "Ticket info").accessibilityIdentifier("chat-info")
+                            // a ticket that only starts has no info yet: the button opened General chat's
+                            if isGeneral || resolved.ticket != nil {
+                                NavigationLink(value: ChatRoute.info(workspace: resolved.workspace, ticket: resolved.ticket)) {
+                                    headerIcon("info.circle")
+                                }.buttonStyle(.plain).accessibilityLabel(isGeneral ? "Chat info" : "Ticket info").accessibilityIdentifier("chat-info")
+                            }
                         }
                         // Keep each button its own element (otherwise the group reads as one 132 pt element named "chat-history").
                         .accessibilityElement(children: .contain)
