@@ -2,6 +2,7 @@
 took 15 s, was started a second time, and the dashboard did not load for minutes. Here one part after the other hangs
 for good and the page still loads, with that part's last value, and says which part still loads."""
 
+import contextlib
 import json
 import threading
 import time
@@ -47,6 +48,21 @@ def hang(monkeypatch):
 
 def _cache(ws):
     return state_cache.StateCache(ws, None)
+
+
+@contextlib.contextmanager
+def _warming(cache, go):
+    """The server's warm build in its own thread. It has ended when the test ends: left running, it reads with the
+    next test's stand-ins and its commands count as that test's (ORCH-6538)."""
+    warm = threading.Thread(target=cache.warm, daemon=True)
+    warm.start()
+    try:
+        yield
+    finally:
+        go.set()
+        warm.join(30)
+        cache.close()
+    assert not warm.is_alive(), "the warm build did not end"
 
 
 def _in_time(fn, seconds=ANSWER):
@@ -266,14 +282,10 @@ def test_after_an_update_or_an_addon_change_the_last_page_shows_at_once(ws, monk
     )
     cache = state_cache.StateCache(ws, "/no/such/orch")
     cache.expect_saved()
-    threading.Thread(target=cache.warm, daemon=True).start()
-    try:
+    with _warming(cache, go):
         state, _age = _in_time(cache.get, 3.0)
         assert [t["title"] for t in state["tickets"]] == ["Before"]
         assert state["late"][0]["part"] == "all" and state["rev"] != "old"
-    finally:
-        go.set()
-        cache.close()
 
 
 def test_a_copy_kept_because_the_tickets_are_late_is_not_a_full_build(ws, hang, quick_limits, monkeypatch):
@@ -369,10 +381,6 @@ def test_the_last_copy_shows_at_once_and_without_decided_cards_when_a_ticket_rea
     )
     cache = state_cache.StateCache(ws, "/no/such/orch")
     cache.expect_saved()
-    threading.Thread(target=cache.warm, daemon=True).start()
-    try:
+    with _warming(cache, go):
         state, _age = _in_time(cache.get, 4.0)
         assert state["review"]["cards"] == cards[1:]
-    finally:
-        go.set()
-        cache.close()
