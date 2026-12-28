@@ -66,6 +66,7 @@ kbd{display:inline-grid;place-items:center;min-width:24px;padding:2px 4px;border
    (.truncate has min-width:0), and the table cell that holds it (.title-cell) takes the room the other columns leave,
    not its text's width. The full title goes in the title attribute; the ticket itself shows it whole. */
 td.title-cell,th.title-cell{width:100%;max-width:0}
+.title-cell>.ticket-line{display:flex;align-items:center;gap:var(--s2)}  /* an inline link cannot be cut: Safari ran it over the next columns */
 .title-cell>*{min-width:0}
 .card-row,.list-row{min-width:0}  /* a row link in a card shrinks to the card, so its cut title gets the … and its state stays in view */
 .title-cell .truncate~*{flex:none;white-space:nowrap}  /* the chips beside it (Epic, Prepared) stay whole */
@@ -202,6 +203,8 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 /* ORCH-3904: the phone keeps its slim top bar, so the slow note stays there; the corner pill copy is never shown */
 .slow-float,.slow-float:not([hidden]){display:none}
 .topbar-slow-word,.topbar-slow>.btn{display:inline-flex;align-items:center;gap:6px;color:var(--text-muted);font-weight:400;white-space:nowrap}.topbar-slow>.btn:hover{color:var(--text)}
+/* the note never pushes the buttons of a phone's top bar into a second line: a long word ends with an ellipsis */
+@media(max-width:899px){.topbar-slow{max-width:calc(100vw - 248px)}.topbar-slow-word,.topbar-slow>.btn{min-width:0;max-width:100%}.topbar-slow .dot{flex:none}.topbar-slow-word>span:last-child,.topbar-slow>.btn>span:last-child{overflow:hidden;text-overflow:ellipsis}}
 .topbar>.topbar-chip:not([hidden])~.topbar-wait,.topbar>.topbar-chip:not([hidden])~.topbar-actions{margin-left:0}
 /* One row on a wide screen (persona test F1): the title area gives way (cut with …) before the bar wraps to two rows */
 @media(min-width:900px){.topbar{flex-wrap:nowrap}.topbar>*{flex-shrink:0}.topbar>.breadcrumb{flex-shrink:1;min-width:0}}
@@ -834,6 +837,9 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
 .fingerprint{display:inline-grid;grid-template-columns:repeat(4,auto);justify-content:start;gap:var(--space-0) var(--s2);font-family:var(--font-mono);font-size:var(--fs-2);line-height:1.4;font-variant-numeric:tabular-nums;letter-spacing:.04em;color:var(--text);user-select:all}
 .fingerprint>span{white-space:nowrap}
 .fingerprint.lg{gap:var(--s1) var(--s3);font-size:var(--fs-4);padding:var(--s3) var(--s4);border-radius:var(--radius);background:var(--bg)}
+.trust-ask,.trust-own{container-type:inline-size}
+@container (max-width:290px){.fingerprint.lg{gap:var(--s1) var(--s2);padding-inline:var(--s2)}}  /* a narrow card: still two rows of four, nothing cut */
+@container (max-width:249px){.fingerprint.lg{font-size:var(--fs-3)}}
 .fingerprint.sm{font-size:12px;color:var(--text-muted)}
 .trust-layout,.trust-layout.blk-above{display:grid;margin-top:0;grid-template-columns:minmax(0,1fr) var(--panel-width);grid-template-areas:"asks own" "others own";gap:var(--s4) var(--s5);align-items:start}
 .trust-layout>*{min-width:0}
@@ -841,7 +847,7 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
 .trust-own{grid-area:own;display:grid;gap:var(--s3);justify-items:start;padding:var(--card-padding)}
 .trust-others{grid-area:others}
 .trust-layout:not(:has(.trust-asks)),.trust-layout.blk-above:not(:has(.trust-asks)){grid-template-areas:"others own"}
-.trust-ask{display:grid;gap:var(--s3);justify-items:start;padding:var(--card-padding);border-left:var(--s1) solid var(--border-strong)}
+.trust-ask{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3);justify-items:start;padding:var(--card-padding);border-left:var(--s1) solid var(--border-strong)}
 .trust-ask[data-tone=warn]{border-left-color:var(--warning)}
 .trust-ask[data-tone=bad]{border-left-color:var(--danger)}
 .trust-ask>p{max-width:var(--reading-width)}

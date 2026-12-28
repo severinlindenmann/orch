@@ -566,7 +566,8 @@ def flow_d(e):
 
 @scenario("MSG-E", local_only=True)
 def flow_e(e):
-    """E. People: two people in Fernscout, Lea with a phone and a tablet, Max with a phone. Lea's text is
+    """E. People: two people in Fernscout, Lea with a phone and a tablet, Max with a phone. Lea may only write:
+    her text starts no helper. Once she may start work, the waiting text is
     answered to the person (every device of the workspace, D3), with her question (ORCH-2551: the helper's one way to answer in Chat,
     orch chat reply); a question on a task from Management is refused from Lea (she may only write) and
     counts from Max (he may decide); the task then finishes and its result goes back to Management."""
@@ -590,6 +591,9 @@ def flow_e(e):
 
     check(send(e, lea, i[F], text="E1 Lea here: how many plants are checked?", general=True).status == 201, "Lea's text")
     n.tick(F)
+    check(not any("E1 Lea here" in ln for ln in n.log(F, "prompt")), "Lea may only write, but a helper started")
+    e.person(F, "people", "rights", "Lea", "write,start")
+    n.tick(F)
     check(any(x.startswith("Answer from Fernscout") and "E1 Lea here" in x for x in texts(lea)),
           f"Lea did not get the answer on her phone: {texts(lea)[:5]}")
     # D3 (message-standard.md §12.1): the answer goes once, to the person: every device of the workspace has it
@@ -601,6 +605,7 @@ def flow_e(e):
     check(any(x.startswith('You asked: "E1 Lea here') and "Answer from Fernscout" in x for x in texts(tab)),
           f"Lea's tablet did not get the answer with her question: {texts(tab)[:5]}")
 
+    e.person(F, "people", "rights", "Lea", "write")
     t = e.orchj(M, "ticket", "new", "E: plant report")["id"]
     mid, ft = _hand_over(n, t, "E write the plant report", "Write it")
     fid = ft["id"]

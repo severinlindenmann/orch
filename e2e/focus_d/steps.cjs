@@ -2809,6 +2809,33 @@ async function ended(page, dash) {
 // and a pane closes (one session at a time on a phone), the layer goes back to the bar, a tile is pinned, and a tile
 // opens again for the picture. Step 23: each change moves, only transform and opacity, at most 240 ms, layout shift at
 // most 0.1. Step 24 (reduced motion): nothing moves, every change is still there at once, the last lines still update.
+// "At once" counts the pictures the page draws between the click and the change, not milliseconds of the test's clock
+// (ORCH-6540): a busy computer draws each picture later, and 400 ms then ran out with the change already there. A
+// change that waits for a timer or a move is still late: 6 pictures are 100 ms on a free computer. Every change of the
+// tour is in the first picture, also with the browser slowed down 12 times.
+const AT_ONCE_FRAMES = 6;
+/** In the page: counts drawn pictures and notes how many there were from the last click or key until `sel` is there. */
+async function atOnceWatch(page) {
+  await page.evaluate(() => {
+    if (window.__once) return;
+    const once = window.__once = { frame: 0, from: 0, sel: null, took: null };
+    for (const type of ['click', 'keydown']) window.addEventListener(type, () => { once.from = once.frame; once.took = null; }, true);
+    const tick = () => {
+      once.frame += 1;
+      if (once.sel && once.took === null && document.querySelector(once.sel)) once.took = once.frame - once.from;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+/** Does `act` and waits for `sel`; throws when the change came later than at once. Returns the pictures it took. */
+async function atOnce(page, sel, act) {
+  await page.evaluate(s => { Object.assign(window.__once, { sel: s, took: null, from: window.__once.frame }); }, sel);
+  await act();
+  const took = await page.waitForFunction(() => window.__once.took, null, { timeout: 5000 }).then(h => h.jsonValue());
+  if (took > AT_ONCE_FRAMES) throw new Error(`the change comes ${took} pictures after the click, not at once (at most ${AT_ONCE_FRAMES})`);
+  return took;
+}
 const MOTION_OK = new Set(['transform', 'opacity', 'transformOrigin', 'offset', 'computedOffset', 'easing', 'composite']);
 async function motionWatch(page) {
   await page.evaluate(() => {
@@ -2845,9 +2872,9 @@ async function motionQuiet(page) {
 }
 async function motionTour(page, dash, width, reduce) {
   const phone = width <= 720, moved = [];
-  const step = async (label, act, want) => {
+  const step = async (label, act, want, shows) => {
     const at = await motionNow(page);
-    await act().catch(async e => {
+    await (reduce && shows ? atOnce(page, shows, act) : act()).catch(async e => {
       const dock = await page.evaluate(() => { const d = document.getElementById('live-dock'); return d ? `the layer is ${d.dataset.mode}, ${d.querySelectorAll('.live-pane').length} panes` : 'no layer'; }).catch(() => '');
       throw new Error(`${label}: ${e.message.split('\n')[0]} (${dock})`);
     });
@@ -2889,30 +2916,31 @@ async function motionTour(page, dash, width, reduce) {
   await page.waitForSelector('#live-dock[data-mode="bar"]', { timeout: 10000 });
   await motionWatch(page);
   if (reduce) {
+    await atOnceWatch(page);
     const peek = `${tileOf('t_bar232')} [data-wall-peek]`, n = await page.textContent(peek);
     await page.waitForFunction(([sel, was]) => (document.querySelector(sel)?.textContent || '') !== was, [peek, n], { timeout: 10000 })
       .catch(() => { throw new Error('with reduced motion the last lines on the tile stop updating'); });
   }
-  // the timing of each step: a change with reduced motion is there at once (no waiting for a move)
-  const quick = reduce ? 400 : 5000;
+  // the last argument of a step is what shows its change: with reduced motion it is there at once (atOnce)
+  const opened = id => `#live-dock:is([data-mode="bottom"], [data-mode="right"]) ${pane(id)}`;
   await step('zoom a tile into the layer', async () => {
     await page.click(`${tileOf('t_bar232')} [data-wall-open]`);
-    await page.waitForSelector(`#live-dock:is([data-mode="bottom"], [data-mode="right"]) ${pane('t_bar232')}`, { timeout: quick });
-  }, 'live-pane');
+    await page.waitForSelector(opened('t_bar232'), { timeout: 5000 });
+  }, 'live-pane', opened('t_bar232'));
   await step('full screen', async () => {
     await full('t_bar232');
-    await page.waitForSelector(`#live-dock[data-mode="full"] ${pane('t_bar232')}`, { timeout: quick });
-  }, 'live-panel');
+    await page.waitForSelector(`#live-dock[data-mode="full"] ${pane('t_bar232')}`, { timeout: 5000 });
+  }, 'live-panel', `#live-dock[data-mode="full"] ${pane('t_bar232')}`);
   await step('leave full screen', async () => {
     await page.keyboard.press('Escape');
-    await page.waitForSelector(`#live-dock:is([data-mode="bottom"], [data-mode="right"]) ${pane('t_bar232')}`, { timeout: quick });
-  }, 'live-panel');
+    await page.waitForSelector(opened('t_bar232'), { timeout: 5000 });
+  }, 'live-panel', opened('t_bar232'));
   if (phone) {
     // one session at a time: Open beside takes the pane, the new one grows out of its tile
     await step('open another session from the wall', async () => {
       await page.click(`${tileOf('t_bar235')} [data-wall-beside]`);
-      await page.waitForSelector('#live-dock ' + pane('t_bar235'), { timeout: quick });
-    }, 'live-pane');
+      await page.waitForSelector('#live-dock ' + pane('t_bar235'), { timeout: 5000 });
+    }, 'live-pane', '#live-dock ' + pane('t_bar235'));
   } else {
     await step('add a pane beside', async () => {
       await page.click(`${tileOf('t_bar235')} [data-wall-beside]`);
@@ -2922,8 +2950,8 @@ async function motionTour(page, dash, width, reduce) {
       await page.click(`${tileOf('t_bar240')} [data-wall-beside]`);
       // up to four panes show at once, whatever the room (ORCH-2200), at the bottom and on the right alike
       await count(3);
-      await page.waitForSelector('#live-dock ' + pane('t_bar240'), { timeout: quick });
-    }, 'live-pane');
+      await page.waitForSelector('#live-dock ' + pane('t_bar240'), { timeout: 5000 });
+    }, 'live-pane', '#live-dock ' + pane('t_bar240'));
     await step('close a pane', async () => {
       await page.click(inPane('t_bar240', 'live-close'));
       await count(2);
@@ -2932,18 +2960,18 @@ async function motionTour(page, dash, width, reduce) {
   await step('back to the bar', async () => {
     await page.focus(`#live-dock .live-pane [data-key="live-close"]`);
     await page.keyboard.press('Escape');
-    await page.waitForSelector('#live-dock[data-mode="bar"]', { timeout: quick });
-  }, 'live-panel');
+    await page.waitForSelector('#live-dock[data-mode="bar"]', { timeout: 5000 });
+  }, 'live-panel', '#live-dock[data-mode="bar"]');
   if (await page.$('#live-dock .live-panel:not([data-leaving])')) throw new Error('the panel is still there after it closed');
   await step('pin a session', async () => {
     await page.click(`${tileOf('t_bar235')} [data-wall-pin]`);
-    await page.waitForSelector(`[data-band="pin"] [data-tile="t_bar235"]`, { timeout: quick });
-  }, 'wall-tile');
+    await page.waitForSelector(`[data-band="pin"] [data-tile="t_bar235"]`, { timeout: 5000 });
+  }, 'wall-tile', '[data-band="pin"] [data-tile="t_bar235"]');
   // the picture: the session open in the layer again, after the move ended
   await step('zoom again for the picture', async () => {
     await page.click(`${tileOf('t_bar232')} [data-wall-open]`);
-    await page.waitForSelector(`#live-dock:is([data-mode="bottom"], [data-mode="right"]) ${pane('t_bar232')}`, { timeout: quick });
-  }, 'live-pane');
+    await page.waitForSelector(opened('t_bar232'), { timeout: 5000 });
+  }, 'live-pane', opened('t_bar232'));
   await motionQuiet(page);
   if (!reduce) {
     const long = moved.filter(m => m.ms > 240);
@@ -3436,4 +3464,4 @@ const STEPS = [
   },
 ];
 
-module.exports = { STEPS, AREAS, SIZES, WIDGETS, noSideways, mainHasText, liveBarState, barIsOneRow, liveFocus, toastCovers };
+module.exports = { STEPS, AREAS, SIZES, WIDGETS, noSideways, mainHasText, liveBarState, barIsOneRow, liveFocus, toastCovers, atOnceWatch, atOnce };

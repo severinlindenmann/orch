@@ -165,13 +165,6 @@ def _person(i: dict) -> bool:
     return (i.get("wake") or {}).get("kind") in (None, QUEUED, "phone_text")
 
 
-def _new_phone_text(i: dict) -> bool:
-    """Words the relay's phone path stored with the phone's id, never a helper's line somebody marked so."""
-    mine = (i.get("wake") or {}).get("kind") == "phone_text" and bool(i.get("phone"))
-    author = runs._human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone"))  # noqa: SLF001
-    return mine and author and i.get("human") in (True, None)
-
-
 def points(i: dict) -> bool:
     """orch's own line that only points to a note on the ticket: no message anybody wrote, so no list and no
     count shows it."""
@@ -184,9 +177,6 @@ def _entries(root: Path, tid: str) -> list[dict]:
     if not unread:
         return []
     human = {i["id"] for i in runs.human_waiting(root, tid)}
-    # a text that just came from a phone has its own line in the rule (phone_text). As before ORCH-6255 that
-    # line does not look at the person's right to start work; the one for words that wait longer does
-    human |= {i["id"] for i in unread if _new_phone_text(i)}
     human -= set(runs_live.stop_held(root, tid, sorted(human)))  # a person's Stop: no start for them
     return [i for i in unread if i["id"] in human or not _person(i)]
 

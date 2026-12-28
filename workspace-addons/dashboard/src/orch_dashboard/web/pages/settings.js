@@ -386,7 +386,11 @@ async function peopleAction(action, control) {
     const name = value('settings-people-name');
     if (!name) { document.querySelector('[data-key="settings-people-name"]')?.focus(); return; }
     const r = await settingsSend('people.add', {name, rights:['write'], revision}, 'people');
-    if (r.ok) { window.orch.toast('Added ' + name + '.', 'ok'); document.querySelector('[data-key="settings-people-name"]')?.focus(); }
+    if (r.ok) {
+      window.orch.toast('Added ' + name + '.', 'ok');
+      const field = document.querySelector('[data-key="settings-people-name"]');
+      if (field) { field.value = ''; field.focus(); }
+    }
   } else if (action === 'people-rename' && person) { peopleRenaming = person.id; peopleRemoving = null; render(); document.querySelector('[data-key="settings-people-rename-name"]')?.select();
   } else if (action === 'people-rename-cancel') { peopleRenaming = null; render();
   } else if (action === 'people-rename-save' && person) {
@@ -523,7 +527,7 @@ function copiesCard(settings) {
   const mode = copiesModeOf(settings), on = mode !== 'off', busy = settingsBusy.has('copies');
   const disk = settings.copies_disk, off = snapshot || busy, noCopies = settings.copies_possible === false;
   const cap = h('select', {className:'input copies-max', 'aria-label':'Most copies at the same time', 'data-key':'settings-copies-max', disabled:off},
-    [1, 2, 3, 4, 5, 6, 8, 10, 20].map(n => h('option', {value:String(n)}, String(n))));
+    [...new Set([1, 2, 3, 4, 5, 6, 8, 10, 20, settings.copies_max || 3])].sort((a, b) => a - b).map(n => h('option', {value:String(n)}, String(n))));
   cap.value = String(settings.copies_max || 3);
   const setup = copySetupEditing && !snapshot
     ? h('div', {className:'copies-setup-edit'}, h('input', {type:'text', className:'input copies-setup', maxLength:500, value:settings.copy_setup || '', placeholder:'For example: install the packages', 'aria-label':'Get each working copy ready with', 'data-key':'settings-copy-setup', disabled:busy}),
@@ -1647,7 +1651,7 @@ function openAgentForm(control) {
   locks.add('settings-add-slot');
   const input = (tag, attrs = {}) => Object.assign(el(tag, 'input'), attrs);
   const nameIn = input('input', {type:'text', placeholder:'Name, e.g. report-tool', maxLength:32});
-  const cmdIn = input('input', {type:'text', placeholder:'report-tool --task {task}'});
+  const cmdIn = input('input', {type:'text', placeholder:'report-tool --task {prompt}'});
   const via = input('select');
   via.append(new Option('The task goes in as an argument', 'arg'), new Option('The task goes in on stdin', 'stdin'));
   const err = el('p', 'bad'); err.setAttribute('role', 'alert');

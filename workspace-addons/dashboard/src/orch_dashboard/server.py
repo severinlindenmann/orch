@@ -10,11 +10,12 @@ import json
 import os
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
 from collections.abc import Callable
-from functools import partial
+from functools import partial, wraps
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -51,6 +52,7 @@ from .data import (
     patch_settings,
 )
 from .events import Revisions
+from .parts import Waiting
 from .state_cache import StateCache
 from .views import ViewPuller
 
@@ -734,6 +736,20 @@ BROWSE_SCREEN = {
 }
 
 
+def _timed(answer):
+    """Health names a page answer that takes too long, or never comes (parts.Waiting, ORCH-6428)."""
+
+    @wraps(answer)
+    def timed(self):
+        waiting = getattr(getattr(self, "server", None), "waiting", None)
+        if waiting is None:
+            return answer(self)
+        with waiting.on(self.path.partition("?")[0]):
+            return answer(self)
+
+    return timed
+
+
 class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     timeout = 10  # a short body must not hold a thread (and a connection idle this long is closed)
     # ORCH-3907: a connection carries more than one request. Over the private network every new connection to
@@ -996,10 +1012,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             path == "/" + APP_MANIFEST
         ):  # ORCH-4388: a browser fetches it without the sign-in cookie; no data in it
             return True
+        if local and path == "/ready" and self.nonce:
+            # orch's start/stop check: answered only with a proof of the start secret, no data. Before the
+            # sign-in: that look reads the key folders, and a starting server is asked again and again
+            return True
         if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
             return True
-        if local and path == "/ready" and self.nonce:
-            return True  # orch's start/stop check: answered only with a proof of the start secret, no data
         if (
             path == "/signin/door"
         ):  # ORCH-3035: only whether the password door is on (no data), for the login screen
@@ -1631,6 +1649,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").strip().lower()
         return origin.lower() in (f"http://{host}", f"https://{host}")
 
+    @_timed
     def do_GET(self):
         self._t_in = time.perf_counter()  # the speed chip's ping says how long this request was in here
         self._trace()
@@ -3788,7 +3807,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             state = self.server.state_cache.patch_click(tid)
         if state is None:
             look = self.server.state_cache.look()  # before the read: a change during it makes the copy stale
-            state = load_state(self.root, orch_bin=self.orch_bin, fresh=True, with_settings=True)
+            state = load_state(
+                self.root,
+                orch_bin=self.orch_bin,
+                fresh=True,
+                with_settings=True,
+                parts=self.server.state_cache.parts_now(fresh=True),
+            )
             self.server.state_cache.invalidate(state, look)  # before the reply's own keys are added
         self._send_state(state, reply)
 
@@ -4071,6 +4096,15 @@ def _signin_answer(extra) -> dict:
 
 
 class _Server(BurstAccept, ThreadingHTTPServer):
+    # Windows: SO_REUSEADDR lets a second program bind a port that is in use (ORCH-6486: two dashboards on
+    # 8420, the newer one never reached); the port is taken exclusively
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     def server_close(self):
         looks = getattr(self, "stop_looks", None)
         if looks is not None:  # ORCH-6267: the background looks end with their server
@@ -4193,6 +4227,7 @@ def make_server(
     srv.frame_passes = framepass.FramePasses()
     srv.revisions = Revisions(root)
     srv.state_cache = StateCache(root, orch_bin, srv.revisions)
+    srv.waiting = Waiting(srv.state_cache.note_slow)
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
     srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
@@ -4210,7 +4245,7 @@ def make_server(
             other.page_port = srv.page_port
             other.frame_passes = srv.frame_passes
             other.revisions, other.state_cache = srv.revisions, srv.state_cache
-            other.act_ids = srv.act_ids
+            other.act_ids, other.waiting = srv.act_ids, srv.waiting
             srv.remote_servers.append(other)
     srv.remote_server = srv.remote_servers[0] if srv.remote_servers else None
     if orch_bin == actions.SELF:  # the real server: the automatic update looks once a minute (off by default)

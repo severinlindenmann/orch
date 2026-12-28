@@ -55,3 +55,12 @@ def test_another_failure_points_at_the_logs(tmp_path):
     assert r.returncode == 1
     assert "see archive.log and export.log in" in r.stderr
     assert "no profile" not in r.stderr
+
+
+def test_every_release_carries_the_feel_check_after_its_own_words(tmp_path):
+    _run(tmp_path, "error: something else\n")
+    (notes,) = tmp_path.glob("tf-*/what-to-test.txt")
+    text = notes.read_text()
+    assert text.startswith("new\n\nFeel check")
+    assert "Swipe back" in text and "voice memo" in text
+    assert len(text) < 4000  # App Store Connect's limit for "What to test"

@@ -54,7 +54,7 @@ def commands(ws: Path) -> list[tuple[str, list[str]]]:
         ("ticket list --all", ["ticket", "list", "--all"]),
         ("ticket show", ["ticket", "show", pick]),
         ("ticket new", ["ticket", "new", "Measure the new ticket time"]),
-        ("ticket status", ["ticket", "status", pick, "waiting"]),
+        ("ticket status", ["ticket", "status", pick, "active"]),
         ("ticket status back", ["ticket", "status", pick, "open"]),
         ("needs", ["needs"]),
         ("counts", ["counts"]),

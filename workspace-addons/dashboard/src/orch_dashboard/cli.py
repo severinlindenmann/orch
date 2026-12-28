@@ -19,6 +19,11 @@ from .server import DEFAULT_PORT, make_server, warm
 from .snapshot import publish_snapshot, write_snapshot
 
 
+def _taken(e: OSError) -> bool:
+    """The port is in use. Windows says it with its own numbers (in use, or held exclusively)."""
+    return e.errno == errno.EADDRINUSE or getattr(e, "winerror", None) in (10013, 10048)
+
+
 def _bind_again(root: Path, port: int, wait: float = 15.0, listen=None):
     """A fixed port that is busy right after a self-update restart: the old process is the same pid and has
     closed its listener at exec, but a short-lived client socket of the machine may hold the number (the
@@ -29,7 +34,7 @@ def _bind_again(root: Path, port: int, wait: float = 15.0, listen=None):
         try:
             return make_server(root, port, orch_bin=_orch_bin(), remote=listen)
         except OSError as e:
-            if e.errno != errno.EADDRINUSE or time.monotonic() >= end:
+            if not _taken(e) or time.monotonic() >= end:
                 raise
         time.sleep(0.1)
 
@@ -147,6 +152,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "setup-check", help="can your other devices open the dashboard? (for orch doctor workspace)"
     )
+    he = sub.add_parser("health", help="what held the page up lately: the Health card on Home")
+    he.add_argument("--json", action="store_true")
     sn = sub.add_parser("snapshot", help="write a static read-only HTML snapshot")
     sn.add_argument("--out", default="dashboard-snapshot.html")
     sn.add_argument(
@@ -170,6 +177,12 @@ def main(argv: list[str] | None = None) -> int:
         return _open(args, root)
     if args.cmd == "setup-check":
         print(json.dumps(_setup_row(root)))
+        return 0
+    if args.cmd == "health":
+        from .parts import health_doc, read_note
+
+        rows = [f"Slow: {r['words']}, {r['seconds']:.0f} s" for r in read_note(root)]
+        print(json.dumps(health_doc(root)) if args.json else "\n".join(rows) or "The page is not slow.")
         return 0
     if args.cmd == "remote":
         return _remote(args, root)
@@ -196,14 +209,14 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as e:
             if getattr(args, "auto_port", False):
                 srv = _bind_fallback(root, listen)  # another workspace has 8420
-            elif e.errno == errno.EADDRINUSE:
+            elif _taken(e):
                 srv = _bind_again(
                     root, port, listen=listen
                 )  # a self-update restart keeps its port (see _bind_again)
             else:
                 raise
     except OSError as e:
-        if e.errno != errno.EADDRINUSE:
+        if not _taken(e):
             raise
         print(
             f"Port {port} is taken by another program. Start the dashboard in the background with "

@@ -16,6 +16,10 @@ replay: `vectors/mcp-return-v1.json`.
   4.4), and several MCP servers of one sign-in server (Google) share one address.
 - `<workspace>`: the relay's workspace id (`ws_` and 10 of `a-z0-9`). Each workspace is its own client: a consent given
   to one is never used by another, and the answer's address says where it goes.
+- `team` in the place of `<workspace>`: the relay admin's own sign-in to a shared MCP server (ORCH-5190,
+  `mcp-shared.md`). Its own return address and client, so a consent given there is never a workspace's. The answer is
+  parked in the same way and fetched by the admin's page, never by a workspace; the description is a 404 while the
+  relay has no such server.
 - Anything else in these places is a 404. The base comes from the server's own settings, never from the request's Host.
 - The relay only fills in the form; it never says whether a workspace exists.
 

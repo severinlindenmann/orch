@@ -213,3 +213,14 @@ test('ORCH-3732: #sign-in lands on Home with the keyboard on Sign in; it never s
   vm.runInContext('signInRoute()', c);
   assert.equal(rendered, 1, 'once per #sign-in');
 });
+
+test('ORCH-6531: a sign-in that failed still has Cancel beside Try again', async () => {
+  const {c, dialogs} = context(() => ({state:'failed'}), b => b.op === 'logins.renew' ? 400 : 200);
+  c.renewButton({name:'claude', label:'Claude Code', renew:true}).click();
+  await flush();
+  const buttons = n => n.tag === 'button' ? [n] : n.children.flatMap(k => typeof k === 'object' ? buttons(k) : []);
+  const row = buttons(dialogs[0]);
+  assert.deepEqual(row.map(b => b.textContent), ['Cancel', 'Try again']);
+  row[0].click();
+  assert.equal(dialogs[0].open, false);
+});
