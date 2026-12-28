@@ -1978,7 +1978,8 @@ def dm_conversation(root: Path, ws: str, by: str | None = None) -> dict:
         known = mine.get(e["id"]) or sent.get(e["id"])
         if known is None and e.get("by") == "person":
             known = next(
-                (m for m in going if m.get("text") == e.get("text") and str(m.get("at")) <= str(e["at"])), None
+                (m for m in going if m.get("text") == e.get("text") and str(m.get("at")) <= str(e["at"])),
+                None,
             )
             if known is not None:
                 going.remove(known)

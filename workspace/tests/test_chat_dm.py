@@ -553,7 +553,9 @@ def test_a_stopped_text_says_why_on_the_command_line(dm, monkeypatch, capsys):
     root, _ = dm
 
     def stopped(*a, **k):
-        raise Refused("The message has a GitHub token in its text, so nothing was sent. Remove it and send again.")
+        raise Refused(
+            "The message has a GitHub token in its text, so nothing was sent. Remove it and send again."
+        )
 
     monkeypatch.setattr(relay, "send_text", stopped)
     cli_chat.dispatch(cli.build_parser(show_all=True).parse_args(["chat", "send", WS, "the key"]), root)
@@ -1047,8 +1049,8 @@ def test_the_conversation_adds_what_the_relay_records_to_the_stored_thread(dm, m
 
 
 def test_a_text_on_its_way_stands_once_in_the_conversation(dm, monkeypatch):
-    """ORCH-6537: while a send runs (some seconds when the relay is away, for good when it was stopped half way) the
-    stored line does not know its relay id yet: the relay's record of it is the same text, not a second one."""
+    """ORCH-6537: while a send runs (some seconds when the relay is away, for good when it was stopped half
+    way) the stored line does not know its relay id yet: the relay's record is the same text, not a second."""
     from orch import relay_view
 
     root, _ = dm
