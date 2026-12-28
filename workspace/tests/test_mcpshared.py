@@ -265,6 +265,9 @@ def test_a_secret_never_leaves(door, relay, where):
         {"api_key": ["q8Zr2Lm5Vx7Kp1Wd"]},
         {"password": 48151623421},
         {"password": {"value": "Tr0ub4dor&3xQz9"}},
+        {"page_token": {"password": "Tr0ub4dor&3xQz9"}},
+        {"token": {"password": "Tr0ub4dor&3xQz9"}},
+        {"password": {"next_token": "Tr0ub4dor&3xQz9"}},
     ],
 )
 def test_a_password_known_only_by_its_name_never_leaves(door, relay, args):

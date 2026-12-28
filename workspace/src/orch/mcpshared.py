@@ -175,19 +175,24 @@ def headers(helper: dict, msg: dict) -> dict:
     return out
 
 
+def _secret_name(name: str) -> bool:
+    from orch import secretscan
+
+    return secretscan._strong_name(name) and not PAGING.search(name)
+
+
 def _named(v, name: str = ""):
     """`name: value` for every text or number under a name that only ever holds a secret (password,
     client_secret), however deep: such a value is often known by its name alone. The token that asks for
     the next page of a list is none."""
-    from orch import secretscan
-
     if isinstance(v, dict):
         for k, x in v.items():
-            yield from _named(x, name if secretscan._strong_name(name) else str(k))
+            # a secret's name holds for what is under it, unless the inner name is one itself
+            yield from _named(x, name if _secret_name(name) and not _secret_name(str(k)) else str(k))
     elif isinstance(v, list):
         for x in v:
             yield from _named(x, name)
-    elif type(v) in (str, int) and secretscan._strong_name(name) and not PAGING.search(name):
+    elif type(v) in (str, int) and _secret_name(name):
         yield f"{name}: {v}"
 
 
