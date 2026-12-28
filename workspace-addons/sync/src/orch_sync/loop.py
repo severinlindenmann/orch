@@ -193,6 +193,8 @@ class Loop:
 
     def run_forever(self, once=False, wait=None):
         """Passes until the loop ends; returns why (one line for loop.log)."""
+        from . import step
+
         wait = wait or self.sleep
         while True:
             if why := self.ended():
@@ -211,7 +213,8 @@ class Loop:
             self.safe_copy()
             secs = self.delay(result, settings)
             try:
-                changes = {"last_error": error, "next_run": iso(self.clock() + secs)}
+                busy = isinstance(result, dict) and result.get("last_error") == step.BUSY  # for `orch sync now`
+                changes = {"last_error": error, "busy": busy, "next_run": iso(self.clock() + secs)}
                 if tokens:
                     old = service.read(self.root, INFO).get("answered")
                     old = old if isinstance(old, list) else []
