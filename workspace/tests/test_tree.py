@@ -113,3 +113,10 @@ def test_history_lines_have_no_internal_words():
         ("Edited done_when, note", "Changed the Done when line and note"),
     ]:
         assert tickets.history_line(raw, cl) == want
+
+
+def test_one_open_sub_ticket_is_said_as_one(proj, run):
+    """ORCH-6531: it said "1 sub-tickets are still open"."""
+    p = mk(run, "Close")
+    mk(run, "VAT", "--parent", p)
+    assert "Warning: 1 sub-ticket is still open (VAT)." in run("ticket", "status", p, "done")[2]

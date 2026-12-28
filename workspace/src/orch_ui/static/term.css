@@ -9,7 +9,8 @@
 .term-bar{display:flex;align-items:center;justify-content:flex-end;gap:var(--s2);min-height:var(--s7);padding:var(--s1);border-bottom:1px solid var(--border)}
 .term-say{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .term[data-typing=on] .term-say{color:var(--text)}
-.term-tools{display:inline-flex;align-items:center;gap:var(--s1);flex:none;min-width:0}
+.term-tools{display:inline-flex;align-items:center;gap:var(--s1);flex:0 1 auto;min-width:0}
+.term-tools>.btn{flex:none}
 .term-kbd[aria-pressed=true]{background:var(--brand-soft);color:var(--brand)}
 .term-copy{gap:var(--s1)}
 .term-state[hidden],.term-screen[hidden],.term-bar[hidden],.term-tools [hidden],.term .btn[hidden]{display:none}

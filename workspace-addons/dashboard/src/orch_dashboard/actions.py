@@ -66,6 +66,9 @@ ATTACH_REFUSED = frozenset(
         *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
         *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "xla", "xlm", "xlw", "xll", "wll", "ppa"),
         *("sldm",),
+        *("webloc", "inetloc", "fileloc", "website", "rdp", "tool", "application", "xbap"),
+        *("pyz", "pyzw", "mst"),
+        *("mobileconfig", "mdb", "accdb"),
     }
 )
 ATTACH_TYPE = re.compile(r"[a-z0-9_-]{1,16}")

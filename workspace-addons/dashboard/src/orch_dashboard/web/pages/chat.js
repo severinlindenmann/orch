@@ -1420,7 +1420,7 @@ function chatDmLine(m, prev, c, title, last, byId) {
   const grouped = before && before.name === who.name && Math.abs((Date.parse(at) || 0) - (Date.parse(prev.shown_at || prev.at) || 0)) < CHAT_GROUP_MS;
   const typed = m.by === 'you', status = m.status && typeof m.status.label === 'string' ? m.status : null, warn = status?.tone === 'warn';
   // ORCH-5122: a warning under a message can be a sentence ("Not sent: <why>"): it wraps beside its dot, not under it.
-  const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, c?.gone ? 'Not sent.' : 'Not sent. Check the connection.', c?.gone ? null : chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
+  const state = typed && m.state === 'failed' ? h('p', {className:'msg-state failed chat-delivery'}, c?.gone ? 'Not sent.' : m.error ? 'Not sent: ' + clean(m.error) : 'Not sent. Check the connection.', c?.gone ? null : chatButton('Try again', 'retry-send', {className:'btn outline sm', 'data-id':m.id}))
     : typed && m.state !== 'delivered' && !(warn && status.label === 'Not sent yet') ? h('p', {className:'msg-state chat-delivery'}, 'Sending…')
     : who.mine && status && !m.task && (warn || last || !['Sent', 'Delivered'].includes(status.label)) ? h('p', {className:'msg-state chat-delivery' + (warn ? ' saved' : '')}, warn ? h('span', {className:'grow'}, clean(status.label)) : clean(status.label),
       status.label === 'Answered' ? fragment(' · ', chatDmAnswerLink(chatUi.open, m)) : null)
@@ -1496,7 +1496,10 @@ const chatSendWithoutDm = chatSend;
 chatSend = async function () {
   if (!chatDmId(chatUi.open)) return chatSendWithoutDm();
   const text = (chatUi.drafts[chatUi.open] || '').trim();
-  if (text) await chatDmSend(text);
+  // ORCH-6537: the box emptied at Send. A text that is not taken (another one is still going out: Try again, or a chat
+  // you left and came back to) goes back into it; it was dropped and the box said nothing.
+  if (chatUi.sending.has(chatUi.open)) return {ok:false, text:'Still sending the last message. Send this one in a moment.'};
+  if (text && await chatDmSend(text) === false) return {ok:false, text:''};
   return {ok:true, text:''};
 };
 function chatDmClientId() {
@@ -1511,7 +1514,7 @@ function chatDmClientId() {
 }
 async function chatDmSend(text, retryId) {
   const ws = chatUi.open;
-  if (snapshot || !chatDmContact(ws)?.can?.chat || chatUi.sending.has(ws) || !text || text.length > 2000) return;
+  if (snapshot || !chatDmContact(ws)?.can?.chat || chatUi.sending.has(ws) || !text || text.length > 2000) return false;
   const pending = chatDm.pending.get(ws) || [];
   const stored = chatObjects(chatDm.threads.get(ws)?.messages).find(m => m.id === retryId);
   const previous = !stored && pending.find(m => m.id === retryId);

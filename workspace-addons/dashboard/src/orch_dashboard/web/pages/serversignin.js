@@ -43,8 +43,7 @@ function serverSignin(item, {done} = {}) {
   };
   const failed = text => {
     step = 'failed'; ended = true; stop();
-    renewFailed(body, actions, text || SIGNIN_ASLEEP, () => begin(false));
-    actions.prepend(cancel);
+    renewFailed(body, actions, text || SIGNIN_ASLEEP, () => begin(false), cancel);
   };
   // ORCH-5830: the sign-in page can be another company's, so its host is said before the person signs in there
   const at = () => host ? [h('p', {className:'meta'}, 'You sign in at ', h('strong', {}, host), '.')] : [];

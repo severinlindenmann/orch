@@ -18,8 +18,8 @@ function fakeEl() {
     setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, toggleAttribute(k, on) { this.attrs[k] = !!on; },
     hasAttribute(k) { return !!this.attrs[k]; }, focus() {}, dispatchEvent() {}, querySelector() { return null; }, querySelectorAll() { return []; }};
 }
-function load() {
-  const ctx = {window:{UI:{}}, document:{createElement:() => fakeEl(), addEventListener() {}}, TextEncoder, btoa, setTimeout, clearTimeout, Date, Event:class {}};
+function load(more = {}) {
+  const ctx = {...more, window:{UI:{}}, document:{createElement:() => fakeEl(), addEventListener() {}}, TextEncoder, btoa, setTimeout, clearTimeout, Date, Event:class {}};
   ctx.UI = ctx.window.UI;
   vm.createContext(ctx); vm.runInContext(SRC, ctx);
   return ctx.UI;
@@ -199,4 +199,20 @@ test('ORCH-4802: while a box without optimistic sending is on its way, a second 
   assert.equal(mount(UI, {draftKey:'drop:t_3'}).field.value, '', 'no second send');
   done({ok:true}); await tick(); await tick();
   assert.equal(s.getItem('orch.draft.drop:t_3'), null);
+});
+
+test('ORCH-6537: a one-row box is as high as its hint where the browser leaves the hint cut off (Safari)', () => {
+  const looks = [];
+  const UI = load({getComputedStyle:() => ({paddingBottom:'9px'}), ResizeObserver:class { constructor(fn) { this.fn = fn; } observe(el) { looks.push([this.fn, el]); } }});
+  const box = mount(UI, {layout:'row', label:'Message your helper about this ticket'});
+  const [[look, field]] = looks;
+  assert.equal(field, box.field);
+  Object.assign(field, {offsetHeight:40, clientHeight:38, scrollHeight:49});  // measured in WebKit at 390
+  look();
+  assert.equal(field.style.minHeight, '60px', 'both lines of the hint and the room under them');
+  box.type('Yes');
+  assert.equal(field.style.minHeight, '', 'with words the box follows the words');
+  box.type(''); Object.assign(field, {offsetHeight:60, clientHeight:58, scrollHeight:58});  // Chrome grows by itself
+  look();
+  assert.equal(field.style.minHeight, '');
 });
