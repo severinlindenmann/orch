@@ -55,12 +55,13 @@ _SYSTEM_FILES = (
 )  # fmt: skip
 # tool folders in the person's home: read only, none holds a sign-in
 _TOOLS = (
-    ".local/bin", ".local/share/uv", ".local/share/pnpm", ".cargo/bin",
+    ".local/bin", ".local/share/uv/python", ".local/share/uv/tools", ".local/share/pnpm", ".cargo/bin",
     ".rustup", ".nvm/versions", ".volta/bin", ".volta/tools", ".bun/bin", ".bun/install/global",
     ".npm-global", ".pyenv/shims", ".pyenv/versions", ".pyenv/libexec", ".pyenv/bin", ".rbenv/shims",
     ".rbenv/versions", ".fnm/node-versions", ".local/share/fnm", ".local/share/mise/installs", ".deno/bin",
     "go/bin", "go/pkg/mod", "Library/pnpm",
 )  # fmt: skip
+_DATA = ("/opt/homebrew/var", "/usr/local/var")  # Homebrew's: databases and logs of the person's services
 _SERVICES = (
     "com.apple.system.opendirectoryd.libinfo", "com.apple.system.opendirectoryd.membership",
     "com.apple.bsd.dirhelper", "com.apple.system.notification_center",
@@ -397,6 +398,7 @@ def profile(
         "(allow mach-lookup " + " ".join(f"(global-name {_q(s)})" for s in services) + ")",
         # reading
         f"(allow file-read* {_sub(_SYSTEM)} {_lit(_SYSTEM_FILES)})",
+        f"(deny file-read* {_sub(_DATA)})",
         '(allow file-read* (regex #"^/private/var/folders/[^/]+/[^/]+/T/xcrun_db"))',
         f"(allow file-read-metadata {up})",
         f"(allow file-read* {_sub(reads)})",

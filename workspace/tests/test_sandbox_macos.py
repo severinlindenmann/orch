@@ -235,6 +235,19 @@ def test_a_tool_folder_that_links_to_the_home_opens_nothing(world):
     assert world.sh('cat "$1"', world.home / ".ssh" / "id").returncode
 
 
+@mac
+def test_what_uv_and_homebrew_keep_beside_their_programs_is_not_read(world):
+    uv = world.home / ".local" / "share" / "uv"
+    for d in ("python", "tools", "credentials"):
+        (uv / d).mkdir(parents=True)
+        (uv / d / "f").write_text("text")
+    r = world.sh('for d in python tools credentials; do cat "$1/$d/f" && echo " $d"; done', uv)
+    assert r.stdout == "text python\ntext tools\n"
+    assert '(deny file-read* (subpath "/opt/homebrew/var") (subpath "/usr/local/var"))' in (
+        sandbox_macos.profile(world.box(), private="/private/tmp/p", tools="/private/tmp/t", port=1)
+    )
+
+
 # ------------------------------------------------------------------ git in a ticket's own copy
 
 
