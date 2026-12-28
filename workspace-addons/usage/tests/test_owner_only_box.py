@@ -1,4 +1,4 @@
-"""ORCH-6586: only the owner signs the helper in. Everybody else reads who to ask, not a Renew that would refuse."""
+"""ORCH-6586: only the owner can renew the helper. Everybody else reads who to ask, not a Renew that would refuse."""
 
 import json
 import shutil

@@ -101,7 +101,7 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 
 ## restarting.html — orch is restarting (ORCH-6586, owner's yes of 28 Dec)
 
-- The few seconds after an update while the dashboard restarts itself: the orch sign and name, one title, one sentence.
+- The few seconds after an update while the dashboard restarts itself: the orch mark and name, one title, one sentence.
 - Product: `workspace/src/orch_ui/static/restarting.html`. `orch_dashboard/selfupdate.py` sends it in one piece (look
   and script inside), because no file can be asked for while the server is away.
 - No new components: `.door`, `.brand`.

@@ -942,7 +942,7 @@
     seen: b => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(b.value || '') ? boxButton(b, e => act('seen', 'runs-out:' + b.value, e.currentTarget)) : null,
   };
   const boxButton = (b, onclick) => h('button', {className: 'btn outline sm', type: 'button', 'data-box-do': b.do, text: b.words, onclick});
-  // ORCH-6586: only the owner signs the helper in: everybody else reads who to ask, in place of the button
+  // ORCH-6586: only the owner can renew this: everybody else reads who to ask, in place of the button
   const askOwner = b => h('span', {className: 'meta', text: b.words === 'Sign in' ? 'Ask the owner to sign in.' : 'Ask the owner to sign in again.'});
   const STANDS = new Set(['sign-in', 'all-full', 'unread', 'waiting', 'switch-failed']);
   function oneBox(b) {
