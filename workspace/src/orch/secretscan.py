@@ -1086,6 +1086,37 @@ def _judge_bare_label(tail: str, before: str, code: bool | str, test: bool) -> b
     return _judge(words + tail, hit, start, code, words + tail[: hit.start()], test)
 
 
+# ORCH-6478 (#6351): JavaScript that hands one key on: `key:t.key || ''`, `dataKey: row.key,`,
+# `const key = t => window.Helpers?.ticketKey?.(t) || '';`. The value is a chain of plain names that ends in a
+# key's name, with nothing or an empty text as its fallback: a reference, never the key itself.
+_JS_NAME = r"[A-Za-z_$][A-Za-z_$]{0,39}+"
+_KEY_COPY = re.compile(
+    r"(?<![\w.$-])([A-Za-z_$][\w$]{0,39}+)[ \t]*+(?::|=(?![=>]))[ \t]*+"
+    rf"(?:(?:{_JS_NAME}|\([ \t]*+{_JS_NAME}[ \t]*+\))[ \t]*+=>[ \t]*+)?+"
+    rf"({_JS_NAME}(?:\??\.{_JS_NAME}){{1,6}}+)(?:(?:\?\.)?+\((?:{_JS_NAME})?+\))?+"
+    r"(?:[ \t]*+(?:\|\||\?\?)[ \t]*+(?:''|\"\"|``|null\b|undefined\b))?+(?=[ \t]*+[,;)}])"
+)
+
+
+def _key_copy(m) -> bool:
+    """Is a _KEY_COPY match a reference? A name that only ever holds a secret (apiKey, token, password:
+    _strong_name) and a chain that looks random keep the usual rule."""
+    from orch import phone_view
+
+    name, chain = m.group(1), m.group(2)
+    return (
+        phone_view.secret_name(name)
+        and not _strong_name(name)
+        and phone_view.secret_name(re.split(r"\??\.", chain)[-1])
+        and _LETTER_RUN.search(chain) is None
+    )
+
+
+def _without_key_copies(line: str) -> str:
+    """The line with each reference blanked out (same length, so columns stay), for the strict rule."""
+    return _KEY_COPY.sub(lambda m: " " * len(m.group(0)) if _key_copy(m) else m.group(0), line)
+
+
 def _judge_annotated(t: str, hit, start: int, code: bool | str, before: str, test: bool) -> bool:
     """ORCH-6478: `api_token: str = "x"` in a text, judged as `api_token = "x"`: the type is no value, the one
     after the `=` is. False when no type stands there (or the value is none): the usual rule goes on."""
@@ -1114,6 +1145,8 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
     if code is not True and (rest := _after_quoted_label(t, start, before)) is not None:
         return _judge_bare_label(t[len(before) : start] + rest, before, code, test)
+    if code is not True and (m := _KEY_COPY.match(t, len(before))) is not None and _key_copy(m):
+        return False  # key: t.key || '': a reference
     if code is not True and sep == ":" and _judge_annotated(t, hit, start, code, before, test):
         return True
     if name.casefold() == "pass" and sep == ":":
@@ -1660,6 +1693,8 @@ def find(
         hit = scrubbed.get((raw, as_code))
         if hit is None:
             forms = (raw, phone_view._clean_full(raw), unicodedata.normalize("NFKC", raw))
+            if not (code or shape):
+                forms = tuple(_without_key_copies(f) for f in forms)
             if code or shape:  # smtps://user:pass@host in a comment: a placeholder password (ORCH-2573)
                 forms = tuple(
                     _URL_RX.sub(lambda m, f=f: "" if _url_placeholder(f, m) else m.group(0), f) for f in forms
@@ -1922,6 +1957,7 @@ def place(text: str, hit: dict, *, code: bool = False, shape: bool = True, test:
         elif kind == "secret-value":
             from orch import phone_view
 
+            raw = raw if code or shape else _without_key_copies(raw)
             at = _kv_value_at(raw, code, test) if (code or shape) else None
             if at is not None and at >= 0:
                 col = at
