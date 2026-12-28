@@ -30,7 +30,7 @@ async function run(status, body = null, errBody = null) {
     AbortSignal: {timeout: () => undefined}, Node: Object, window: {}, decodeURIComponent});
   vm.runInContext(SRC, ctx);
   await new Promise(r => setTimeout(r, 20));
-  return body ? ids : ids.view.text;
+  return body || errBody && errBody.whole ? ids : ids.view.text;
 }
 
 for (const status of [401, 403]) {
@@ -72,4 +72,10 @@ test('home with nothing added keeps the heading link: the first-note card points
   const ids = await run(200, {can_add: ['notes'], parts: [], needs_you: [], activity: [], ways: []});
   assert.equal(ids['add-link'].hidden, false);
   assert.ok(!texts(ids.view).includes('Add a part'));
+});
+
+// ORCH-6558: on a Personal that is not yours the button led to the same refusal again
+test('no Add a part on a Personal that is not yours', async () => {
+  const ids = await run(403, null, {error: 'Only Sev can open Personal here.', owner: 'Sev', whole: true});
+  assert.equal(ids['add-link'].hidden, true);
 });

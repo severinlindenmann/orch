@@ -1535,6 +1535,7 @@
     macRender++;  // a This Mac read still on its way must not draw over the page opened now
     try { if (!today) today = await read('/api/today'); }
     catch (e) {
+      $('add-link').hidden = true;  // nothing can be added while Personal itself does not open
       view.replaceChildren(e.notYours ? state('empty', e.owner ? 'This is ' + e.owner + '’s Personal' : 'This Personal is not yours', e.message)
         : e.signIn ? state('empty', 'Sign in to see Personal', e.message) : state('error', 'Personal can’t be shown right now', e.message));
       view.setAttribute('aria-busy', 'false'); return; }
