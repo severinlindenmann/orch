@@ -3162,6 +3162,24 @@
    }
   },
   {
+   "name": "number-beyond-64-bits",
+   "path": "/v1/mcp/shared/crm",
+   "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"add_note\",\"arguments\":{\"text\":18446744073709551616}}}",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25"
+   },
+   "expect": {
+    "status": 400,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32602
+     }
+    }
+   }
+  },
+  {
    "name": "header-number-by-value",
    "path": "/v1/mcp/shared/crm",
    "headers": {
@@ -4212,6 +4230,35 @@
    }
   },
   {
+   "name": "answer-number-beyond-64-bits",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":\"<relay>\",\"result\":{\"resultType\":\"complete\",\"content\":[],\"structuredContent\":{\"order\":18446744073709551616,\"most\":18446744073709551615}}}"
+   },
+   "expect": {
+    "log": "ok",
+    "result": {
+     "content": [],
+     "structuredContent": {
+      "order": "18446744073709551616",
+      "most": 18446744073709551615
+     },
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": null
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
    "name": "limit-answer-values",
    "kind": "newer",
    "hidden": [
@@ -5062,6 +5109,9 @@
      "do": "sign in"
     },
     {
+     "do": "tick tools"
+    },
+    {
      "do": "call",
      "ws": "ws_aaaaaaaaaa"
     }
@@ -5070,7 +5120,7 @@
     "passed",
     "maybe_done",
     "not_shared",
-    "signin_needed",
+    "tool_off",
     "passed"
    ]
   }
