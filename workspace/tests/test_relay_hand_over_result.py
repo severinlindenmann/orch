@@ -614,9 +614,9 @@ def test_a_waiting_line_in_a_ticket_file_is_never_taken_as_words(proj, run, rel)
 def test_a_ticket_still_names_a_workspace_the_admin_removed(proj, run, rel):
     """ORCH-6617: "Sent to other workspaces" named it by its raw id once it was gone from the relay."""
     connect(run, rel)
-    tid = json.loads(run("ticket", "new", "Old signs", "--json")[1])["id"]
+    tid = json.loads(run("ticket", "new", "Old boards", "--json")[1])["id"]
     assert (
-        run("relay", "delegate", "Reports", "Store the signs", "--text", "Please.", "--ticket", tid)[0] == 0
+        run("relay", "delegate", "Reports", "Store the boards", "--text", "Please.", "--ticket", tid)[0] == 0
     )
     rel.snapshot["workspaces"]["workspaces"] = []
     assert run("relay", "refresh")[0] == 0
