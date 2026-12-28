@@ -243,6 +243,16 @@ def test_a_persons_put_starts_the_helper_once_when_allowed(proj, starts, calm):
     assert len(starts) == 1  # one item wakes a ticket at most once
 
 
+def test_an_item_on_a_kept_open_ticket_still_starts_its_helper(proj, starts, calm):
+    """#5826 holds only the dispatcher's own picks: an item a person puts there is the work."""
+    _dispatcher_on(proj)
+    tid = _ticket(proj, "Usage rules", kept_open=True)
+    assert dispatcher.candidates(proj) == []
+    _item(proj, "m_place00000000021", "csv")
+    r = inbox_place.put(proj, "m_place00000000021", tid, how="person", by="human:tester")
+    assert r["started"] == "started" and starts == [(tid, dispatcher.BY)]
+
+
 def test_a_ticket_named_in_the_senders_own_field_starts_it(proj, starts, calm):
     _dispatcher_on(proj)
     tid = _ticket(proj, "Export")
