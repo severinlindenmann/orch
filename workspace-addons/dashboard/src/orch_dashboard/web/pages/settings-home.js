@@ -25,7 +25,7 @@ const SH_PAGES = {
   agent:['Your helper', 'Which program does the work and what it needs.'],
   rules:['What helpers may do', 'What a helper does without asking, and when it asks you first.'],
   limits:['Limits', 'Every cap in one place: helpers, money, this computer.'],
-  computers:['Spare computers', 'Other computers of yours that take waiting build work.'],
+  computers:['Computers', 'Other computers of yours that take waiting build work.'],
   safety:['Safety rules', 'What no helper may ever touch, whatever else you allow.'],
   notify:['Notifications', 'What your phone is told about, and quiet hours.'],
   copies:['Working copies', 'Several helpers at once, each in its own copy of your folder.'],

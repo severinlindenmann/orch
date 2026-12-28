@@ -577,3 +577,39 @@ async fn a_removed_computer_is_out_at_once_and_the_log_stays() {
         401
     );
 }
+
+#[tokio::test]
+async fn the_switch_there_is_shown_to_its_workspace_with_the_time_of_the_change() {
+    let t = start().await;
+    let a = Side::new(&t, "Pilatus").await;
+    let c = joined(&t, &a).await;
+    let path = "/v1/reach/computer/switch";
+    let shown = || async {
+        let (_, v) = t.call(&a.w, "GET", "/v1/reach/computers", None).await;
+        v["items"][0]["switch"].clone()
+    };
+    assert_eq!(shown().await, Value::Null, "nothing told yet");
+    assert_eq!(
+        c.call(&t, "PUT", path, Some(json!({"on": true}))).await.0,
+        200
+    );
+    assert_eq!(shown().await["on"], true);
+    // the same again keeps the time, a change moves it
+    let age = "UPDATE reach_computers SET switched_at=switched_at-600";
+    t.app.db.lock().unwrap().execute(age, []).unwrap();
+    let old = shown().await["since"].clone();
+    c.call(&t, "PUT", path, Some(json!({"on": true}))).await;
+    assert_eq!(shown().await["since"], old);
+    c.call(&t, "PUT", path, Some(json!({"on": false}))).await;
+    let off = shown().await;
+    assert_eq!(off["on"], false);
+    assert_ne!(off["since"], old);
+    for wrong in [json!({}), json!({"on": "yes"})] {
+        assert_eq!(c.call(&t, "PUT", path, Some(wrong)).await.0, 422);
+    }
+    // only the computer itself says it
+    assert_eq!(
+        t.call(&a.w, "PUT", path, Some(json!({"on": true}))).await.0,
+        401
+    );
+}

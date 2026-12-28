@@ -30,7 +30,7 @@ A workspace call carries the workspace's token as always. A computer's call carr
 
 | Workspace | |
 |---|---|
-| `GET /v1/reach/computers` | its reach computers: `{items: [{id, name, sign_key, seal, added_at, last_seen, online}]}` |
+| `GET /v1/reach/computers` | its reach computers: `{items: [{id, name, sign_key, seal, added_at, last_seen, online, switch}]}`. `switch` is `{on, since}`, or `null` before the computer told it (§2.1) |
 | `PUT /v1/reach/seal-key {envelope}` | its seal key's statement (`msgsig.md`), for its reach computers only |
 | `POST /v1/reach/requests {envelope}` | a `reach` request, or its step of the key check. `201` queued, `200` the same bytes again, `409 replayed` other bytes with this id |
 | `GET /v1/reach/results?wait=0..30` | results and key check steps until acked, and the relay's hints `{relay: true, reply_to, status: "not_delivered"}` |
@@ -42,6 +42,7 @@ A workspace call carries the workspace's token as always. A computer's call carr
 |---|---|
 | `GET place` | its workspace: id, name, sign key, seal key statement. It checks both; the relay's word is never enough |
 | `PUT seal-key`, `POST blobs`, `GET blobs/{id}` | as above |
+| `PUT switch {on: true \| false}` | whether network reach is on there (§2.1). `422` for anything else |
 | `GET requests?wait=0..30` | what its workspace sent and nobody took, while `expires_ms` is not past |
 | `POST ack {id}` | it has the request and it is not handed out again. `410` when it ran out before |
 | `POST results {envelope}` | a `reach_result`, or its step of the key check. One result per request, else `409 no_request` |
@@ -51,6 +52,13 @@ The relay admin sees every reach computer and the whole log at `GET /admin/api/r
 Limits: commands count like a Mac's requests (30 a minute and 300 a day per computer); a `reach.end` never uses that up.
 A computer's step of the key check has at most 1 KB; 20 a minute are taken and 20 may wait for the workspace, else `429`.
 The log is kept for 400 days, longer than a written ok can last.
+
+### 2.1 The switch, only to show it (ORCH-5235)
+
+The computer tells the relay when its switch goes on or off, or its end date passes. `since` is the relay's time of the
+last change it was told. A workspace shows both to its people and decides nothing by them: nobody signed them for the
+workspace, and only the computer's own check (`reach.md` §5) counts. A side that does not know `switch` ignores it, and
+an older relay answers the route with `404`, which the computer passes over.
 
 ## 3. The key check
 

@@ -504,3 +504,89 @@ def test_a_state_file_that_cannot_be_read_stops_everything(world):
     (ws.folder(world.root) / "state.json").write_text("{broken", encoding="utf-8")
     with pytest.raises(Refused, match="cannot be read"):
         ws.allow(world.root, world.ticket(), None, 7, "Anna")
+
+
+def _seen(world):
+    return cli._status(world.root)["customers"][0]
+
+
+def test_the_page_sees_the_switch_there_and_shows_it_only(world):
+    c, tid = world.customer(), world.ticket()
+    assert _seen(world)["switch"]["on"] is False  # told with the code check, before the person switched it on
+    world.there(c)
+    s = _seen(world)
+    assert (s["switch"]["on"], s["computer"], s["answers"]) == (True, "server", True)
+    c.turn_off()
+    world.there(c)
+    assert _seen(world)["switch"] == {"on": False, "since": "2027-01-02T00:00:00Z"}
+    # a relay that says "off" while it is on stops nothing, and one that says "on" opens nothing
+    ws.allow(world.root, tid, None, 7, "Anna")
+    next(iter(world.fake.computers.values()))["switch"] = {"on": True, "since": None}
+    assert world.run(c, tid)[1]["reason"] == "off"
+
+
+def test_the_switch_goes_off_with_the_end_date_and_is_told_once(world, monkeypatch):
+    c = world.customer()
+    way, told = link.Relay.of(c), []
+    real = way.call
+    monkeypatch.setattr(
+        way,
+        "call",
+        lambda m, p, b=None, t=45: (told.append(b) if "switch" in p else None, real(m, p, b, t))[1],
+    )
+    link.keep_up(c, way)
+    link.keep_up(c, way)
+    later = c.clock() + 61 * DAY
+    c.clock = lambda: later
+    link.keep_up(c, way)
+    assert told == [{"on": True}, {"on": False}]
+
+
+def test_a_relay_without_the_switch_route_is_passed_over(world, monkeypatch):
+    c = world.customer()
+    next(iter(world.fake.computers.values())).pop("switch")
+    way = link.Relay.of(c)
+    real = way.call
+
+    def call(method, path, body=None, timeout=45):
+        if path.endswith("/switch"):
+            e = Refused("not there")
+            e.status = 404
+            raise e
+        return real(method, path, body, timeout)
+
+    monkeypatch.setattr(way, "call", call)
+    link.keep_up(c, way)
+    assert _seen(world)["switch"] is None and _seen(world)["checked"]
+
+
+def test_status_names_the_ticket_the_ok_and_the_code_that_waits(world):
+    world.customer()
+    tid = world.ticket()
+    ws.allow(world.root, tid, None, 7, "Anna")
+    s = cli._status(world.root)
+    key = tickets.load(world.root, tid).get("key") or tid
+    assert (s["allowed"][0]["key"], s["allowed"][0]["title"]) == (key, "Check the stock export")
+    assert (s["customers"][0]["ok_name"], s["customers"][0]["code_a"]) == ("ok von Muster.pdf", None)
+    p = ws.ok_file(world.root, "Muster AG")
+    assert p.read_bytes() == b"We agree."
+    with ws._state(world.root) as st:
+        st["rounds"] = {"kr_x": {"customer": "Muster AG", "a": "123456", "at_ms": ws.now_ms()}}
+    assert cli._status(world.root)["customers"][0]["code_a"] == "123456"
+    tickets.ticket_path(world.root, tid).unlink()
+    assert cli._status(world.root)["customers"]  # a deleted ticket does not break the page
+
+
+def test_status_without_the_relay_says_so_and_shows_what_was_known(world, capsys):
+    world.there(world.customer())
+    assert cli._status(world.root)["away"] is None
+    world.fake.offline = True
+    s = cli._status(world.root)
+    assert "can't be reached" in s["away"] and s["customers"][0]["customer"] == "Muster AG"
+    assert cli.main(["--dir", str(world.root), "status"]) == 0
+    assert "what was known before" in capsys.readouterr().out
+
+
+def test_status_asks_no_relay_before_a_customer_was_added(world):
+    world.fake.offline = True
+    assert cli._status(world.root) == {"customers": [], "allowed": [], "commands": [], "away": None}

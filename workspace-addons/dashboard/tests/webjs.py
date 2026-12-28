@@ -12,6 +12,7 @@ PAGES = (
     "settings-home",
     "settings-limits",
     "settings-spare",
+    "settings-reach",
     "settings-recorded",
     "addon-add",
     "chat",

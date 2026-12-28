@@ -193,6 +193,7 @@ def seed() -> dict:
         "skills",
         "usage",
         "monitor",
+        "network-reach",
     ]
     addons.registry_path().write_text(
         json.dumps([{"name": n, "source": "built-in", "version": "0.1.0"} for n in names])
@@ -385,7 +386,34 @@ def standin_relay() -> fakes.Fake:
     return f
 
 
+def standin_reach(f: fakes.Fake) -> None:
+    """The relay's routes for a computer in a customer's network (ORCH-5235), as the add-on's own tests play them. The
+    click-through plays the computer itself; its calls name it as ?device=."""
+    sys.path.insert(0, str(ROOT / "workspace-addons" / "network-reach" / "tests"))
+    import relaykit
+    from orch.errors import Refused
+
+    kit = relaykit.FakeRelay(fakes.WS, b"")
+
+    def play(method):
+        def answer(m, q, body):
+            kit.key_of(WS)
+            device = (q.get("device") or [None])[0]
+            if device in kit.computers:
+                kit.computers[device]["last_seen"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            try:
+                return 200, kit.handle(method, m.group(0), json.loads(body or b"null"), device)
+            except Refused as e:
+                return e.status or 500, {"error": "refused", "message": str(e)}
+
+        return answer
+
+    for method in ("GET", "POST", "PUT", "DELETE"):
+        f.route(method, r"/v1/reach/.*", play(method))
+
+
 PUBLISH, RELAY = standin_publish(), standin_relay()
+standin_reach(RELAY)
 
 
 def standin_mcp() -> str:
