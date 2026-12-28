@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from orch import brake, ghlimit, prwait, tickets
+from orch import addons, brake, ghlimit, prwait, tickets
 from orch import unblock as ub
 from orch.errors import Refused
 
@@ -211,9 +211,10 @@ def test_merge_limit_full_reports_with_next_place(proj, role, linked, room):
     assert [h for h in history(proj, role) if "waiting for the merge limit" in h] == notes  # no repeat
 
 
-def test_workflow_file_asks_the_owner_once(proj, role, linked):
+@pytest.mark.parametrize("ci", [".github/workflows/ci.yml", ".github/actions/setup-uv/action.yml"])
+def test_workflow_file_asks_the_owner_once(proj, role, linked, ci):
     ub.set_merge(proj, "on")
-    gh = FakeGH({PR: view()}, files={PR: [".github/workflows/ci.yml", "README.md"]})
+    gh = FakeGH({PR: view()}, files={PR: [ci, "README.md"]})
     _, res = two_passes(proj, gh)
     assert gh.merged == [] and res["asked"]
     qs = tickets.load(proj, linked)["questions"]
@@ -560,3 +561,53 @@ def test_run_one_counts_a_merge_by_someone_else_as_merged(monkeypatch):
     monkeypatch.setattr(ghlimit, "give_back", lambda kind, what: True)
     o = prwait.run_one(PR, True, src=Src())
     assert o.ok and o.status == "merged" and "meanwhile" in o.line
+
+
+# ---------------------------------------------------------------- the merge queue is the way in (ORCH-6343)
+
+
+def in_queue(proj, *rows):
+    qdir = proj / ".orch" / "addons" / "pull-requests"
+    qdir.mkdir(parents=True, exist_ok=True)
+    (qdir / "queue.json").write_text(json.dumps({"entries": list(rows)}))
+
+
+@pytest.mark.parametrize("state", ["waiting", "running", "out", None])
+@pytest.mark.parametrize("holders", [[], None])
+def test_a_workflow_file_never_asks_to_merge_past_the_queue(proj, role, linked, queue_on, state, holders):
+    """#6900 was taken out of the queue for eleven minutes to be put back: the card came in between."""
+    in_queue(proj, *([{"url": PR, "state": state}] if state else []))
+    gh = FakeGH({PR: view()}, files=WORKFLOW, holders={PR: holders})
+    two_passes(proj, gh)
+    ub.run(proj, now=LATER + 600, gh=gh)
+    assert questions(proj, linked) == [] and gh.merged == []
+    said = [h for h in history(proj, linked) if "nothing merged it" in h]
+    out_of_line = state in ("out", None) and holders == []  # in doubt nothing is said
+    assert len(said) == out_of_line
+    assert not said or f"orch pull-requests queue add {PR} --ticket" in said[0]
+
+
+def test_the_queue_is_the_next_step_also_while_the_merge_limit_is_full(proj, role, linked, queue_on, room):
+    ub.set_merge(proj, "on")
+    room[0].update(used=30, next_in_secs=720)
+    _, res = two_passes(proj, FakeGH({PR: view()}, files=WORKFLOW))
+    assert res["reported"] and not res["limit"]
+
+
+@pytest.mark.parametrize("state", ["waiting", "running"])
+def test_an_open_card_goes_away_once_the_queue_holds_it(proj, role, linked, queue_on, monkeypatch, state):
+    gh = FakeGH({PR: view()}, files=WORKFLOW)
+    with monkeypatch.context() as m:
+        m.setattr(addons, "active", lambda root: {})  # asked before this workspace had a queue
+        two_passes(proj, gh)
+    assert [q["answer"] for q in questions(proj, linked)] == [None]
+    in_queue(proj, {"url": PR, "state": state})
+    res = ub.run(proj, now=LATER + 600, gh=gh)
+    (q,) = questions(proj, linked)
+    assert "merge queue" in q["taken_back"]["reason"] and res["closed"] == ["#12"]
+
+
+def test_a_base_branch_without_a_queue_still_asks(proj, role, linked, queue_on):
+    ub.set_bases(proj, "develop,next")
+    two_passes(proj, FakeGH({PR: view(base="next")}, files=WORKFLOW))
+    assert len(questions(proj, linked)) == 1

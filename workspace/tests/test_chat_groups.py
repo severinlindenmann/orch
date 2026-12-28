@@ -421,6 +421,20 @@ def task_msg(frm, gid, host, d, status, kind, **kw):
     )
 
 
+def test_the_busy_notice_is_a_message_a_member_accepts(proj, run, rel, grp, monkeypatch):
+    """The host tells one member "Finance is busy, try again in a minute" (chat-groups.md, limits). It goes
+    to that member only, so it has no group.seq; the member's own check then refused it as "a group-wide host
+    message needs group.seq" and the person never saw why their messages stopped arriving."""
+    monkeypatch.setattr(cg, "_now_epoch", lambda: 5000.0)
+    host, gid, d = grp
+    for i in range(cg.RATE["msgs_per_min"] + 1):
+        inbox(run, rel, group_msg(HOME, gid, host, MEMBERS, {"text": f"m{i}"}, id=mid(f"busy{i}")))
+    notice = [m for m in rel.sent if m["to"] == HOME and cg.BUSY in str(m["body"].get("text"))]
+    assert len(notice) == 1 and "seq" not in notice[0]["body"]["group"]
+    assert contract_errors(notice[0]) == []
+    all_contract_clean(rel)
+
+
 def test_task_status_moves_forward_only_and_only_for_own_delegates(proj, run, rel, grp):
     host, gid, d = grp
     inbox(run, rel, task_msg(HOME, gid, host, d, "queued", "ack"))
@@ -687,6 +701,39 @@ def test_a_question_a_helper_handed_on_stays_open_for_the_person(proj, run, rel,
     assert q["answer"] == "No" and q["answered_by"] == "human:me"
 
 
+@pytest.mark.parametrize("sub", ["add", "remove"])
+def test_a_name_alone_changes_nobody_in_a_chat(proj, run, rel, host, monkeypatch, person_grant, sub):
+    """Issue 6850: a person is one at a terminal outside a helper run, or on the signed-in page."""
+    if sub == "remove":
+        assert run("relay", "group", "add", host, HOME)[0] == 0  # at a terminal
+    was = cg._is_member(proj, host, HOME)
+    change = ("relay", "group", sub, host, HOME, "--by", "human:me")
+    monkeypatch.setattr(tickets, "attended", lambda: False)
+    code, _, err = run(*change)
+    assert code == 2 and f"A helper cannot {sub} a workspace" in err
+    monkeypatch.setattr(tickets, "attended", lambda: True)
+    monkeypatch.setenv("ORCH_TICKET", host)  # a terminal inside a helper run is no proof
+    assert run(*change)[0] == 2
+    monkeypatch.delenv("ORCH_TICKET")
+    monkeypatch.setattr(tickets, "attended", lambda: False)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    person_grant(proj)
+    assert run(*change)[0] == 2, "a helper stays a helper"
+    monkeypatch.delenv("CLAUDECODE")
+    assert cg._is_member(proj, host, HOME) == was
+    person_grant(proj)  # the click on the page
+    code, _, err = run(*change)
+    assert code == 0, err
+    assert cg._is_member(proj, host, HOME) != was
+    assert run(*change)[0] == 2, "the grant was used up"
+
+
+def test_a_person_at_their_own_terminal_adds_and_removes(proj, run, rel, host):
+    for sub, there in (("add", True), ("remove", False)):
+        assert run("relay", "group", sub, host, HOME)[0] == 0
+        assert cg._is_member(proj, host, HOME) is there
+
+
 def test_a_helper_never_removes_a_group_member(proj, run, rel, host, monkeypatch):
     """ORCH-5171: like add, remove is the person's step (the other workspace loses the chat)."""
     assert run("relay", "group", "add", host, HOME)[0] == 0
@@ -812,7 +859,8 @@ def test_ticket_card_is_resent_when_it_changes(proj, run, rel, host):
         and c[1]["body"]["shared_ticket"]["rev"] == 2
         and len(c[1]["body"]["shared_ticket"]["checklist"]) == 2
     )
-    assert "ghp_" not in json.dumps(c[1]) and "seq" not in c[1]["body"]["group"]
+    # the body only: the random letters beside it can hold these four by chance (release 108)
+    assert "ghp_" not in json.dumps(c[1]["body"]) and "seq" not in c[1]["body"]["group"]
     for m in c:
         assert contract_errors(m) == []
     # never the history or other fields
@@ -2366,6 +2414,27 @@ def test_a_failed_group_delegate_leaves_nobody_in_the_group(proj, run, rel, host
     assert st["hosted"]["grp_" + host]["members"][HOME]["left_at"]  # rolled back
 
 
+def test_a_group_delegate_counts_and_stops_like_a_plain_one(proj, run, rel, host, monkeypatch):
+    from orch import relay_space
+
+    assert run("relay", "group", "add", host, "Home")[0] == 0  # the person brought them in
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for n, sends in ((1, True), (3, False)):
+        tickets.apply_op(
+            proj,
+            host,
+            lambda t, n=n: relay_space.count(t.setdefault("ext", {}).setdefault("relay", {}), HOME, n),
+            by=tickets.SYSTEM,
+        )
+        before = len(rel.sent)
+        code, _, err = run("relay", "delegate", "Home", "Task", "--text", "x", "--ticket", host, "--group")
+        if sends:
+            d = sent(rel, type="delegate")[-1]
+            assert code == 0 and d["body"]["group"] and d["body"]["hops"] == n + 1, err
+        else:
+            assert code == 2 and "waits for your person" in err and len(rel.sent) == before
+
+
 def test_one_pushed_approval_per_delegate_and_member_fields_are_shape_checked(proj, run, rel, grp):
     host, gid, d = grp
     qm = mid("homeq2")
@@ -2493,6 +2562,81 @@ def test_a_huge_jump_when_first_seen_and_group_wide_without_seq(proj, run, rel, 
     # a group-wide host message without seq is refused outright (and would change no state)
     noseq = from_host("text", {"text": "no number"}, id=mid("nos"))
     assert "needs group.seq" in inbox(run, rel, noseq)[0]["note"]
+
+
+def test_a_host_note_for_this_member_alone_needs_no_seq_and_is_shown(proj, run, rel, member):
+    inbox(run, rel, from_host("text", {"text": "first"}, seq=1, id=mid("hn1")))
+    note = from_host(
+        "text",
+        {"text": "Finance is busy, try again in a minute", "update": {"kind": "note"}},
+        id=mid("hn-busy"),
+    )
+    out = inbox(run, rel, note)
+    assert not out[0]["note"].startswith("dropped"), out[0]["note"]
+    j = _joined(proj)
+    shown = [x for x in j["log"] if x["id"] == note["id"]]
+    assert shown and shown[0]["text"].startswith("Finance is busy") and not shown[0].get("late")
+    assert j["seq_max"] == 1 and j["next_seq"] == 2  # it changes no order state
+    # only the host's own quiet note: a member's text passed on, or a loud text, still needs its number
+    passed_on = from_host(
+        "text",
+        {
+            "text": "x",
+            "by": WS,
+            "update": {"kind": "note"},
+            "origin": {"id": mid("o1"), "from": WS, "at": "2026-11-08T10:03:00Z"},
+        },
+        id=mid("hn-origin"),
+    )
+    assert "needs group.seq" in inbox(run, rel, passed_on)[0]["note"]
+    loud = from_host("text", {"text": "loud"}, id=mid("hn-loud"))
+    assert "needs group.seq" in inbox(run, rel, loud)[0]["note"]
+    for_the_person = from_host(
+        "text", {"text": "x", "update": {"kind": "note"}, "to_person": True}, id=mid("hn-person")
+    )
+    assert "needs group.seq" in inbox(run, rel, for_the_person)[0]["note"]
+
+
+def test_a_group_task_result_leaves_only_after_the_members_person_accepted_it(proj, run, rel, member):
+    """chat-groups.md 3.4: at Review the member sends only "Ready for review in <name>", no agent summary and
+    no files; the result goes at Done. The plain hand-over path (relay-api.md: Review or Done) did not know
+    group tasks and sent "Finished: ..." with the summary as soon as the ticket reached Review."""
+    d = from_host("delegate", {"title": "Find the letter", "text": "Send the PDF"}, id=mid("dlg-leak"))
+    inbox(run, rel, d)
+    allow_t = next(
+        t for t in tickets.list_all(proj) if t["questions"] and t["questions"][0].get("kind") == "relay:allow"
+    )
+    run("answer", allow_t["id"], allow_t["questions"][0]["id"], "once", "--via", "phone")
+    run("relay", "inbox")
+    run("relay", "done", d["id"])
+    run("relay", "inbox")
+    t = next(t for t in tickets.list_all(proj) if t["ext"]["relay"].get("group_task"))
+    tickets.set_status(proj, t["id"], "active", "human:test")
+    run("relay", "inbox")
+
+    def draft(tk):
+        tk["summary"] = "DRAFT-NOT-ACCEPTED the letter says 412"
+
+    tickets.apply_op(proj, t["id"], draft, by="agent:test")
+    rel.sent.clear()
+    tickets.set_status(proj, t["id"], "review", "agent:test")
+    run("relay", "inbox")
+    run("relay", "inbox")
+    at_review = sent(rel, to=FIN)
+    assert [m for m in at_review if str(m["body"].get("text", "")).startswith("Ready for review in ")]
+    assert not [m for m in at_review if "DRAFT-NOT-ACCEPTED" in json.dumps(m)], at_review
+    assert not [m for m in at_review if (m["body"].get("update") or {}).get("kind") == "result"]
+    rel.sent.clear()
+    tickets.set_status(proj, t["id"], "done", "human:test")
+    run("relay", "inbox")
+    run("relay", "inbox")
+    results = [m for m in sent(rel, to=FIN) if (m["body"].get("update") or {}).get("kind") == "result"]
+    # accepted: the group's own "done" and the hand-over's "Finished: ..." each go once, with the summary
+    plain = [m for m in results if "group" not in m["body"]]
+    in_group = [m for m in results if m["body"].get("task")]
+    assert len(plain) == 1 and plain[0]["body"]["text"].startswith("Finished: Find the letter")
+    assert len(in_group) == 1 and in_group[0]["body"]["task"]["status"] == "done"
+    assert all("DRAFT-NOT-ACCEPTED" in m["body"]["text"] for m in results) and len(results) == 2
 
 
 @pytest.mark.parametrize("folder", ["SECRETS", "Secrets", "secrets.", "secrets "])
@@ -2824,11 +2968,8 @@ def test_ordinary_allow_answers_with_the_old_words_still_work(proj, run, rel, wo
              "created_at": "2026-11-08T10:03:00Z", "body": {"title": f"Plain {n}", "text": "x"}}  # fmt: skip
         inbox(run, rel, d)
         t = next(t for t in tickets.list_all(proj) if t["questions"] and f"Plain {n}" in t["title"])
-        assert t["questions"][0]["options"] == [
-            "Allow this task",
-            "Always allow tasks from Finance",
-            "Decline",
-        ]  # New questions use RP4 words; old answers remain valid.
+        # ORCH-6254: the card says Do it or Decline, as a request's does; old answers remain valid.
+        assert t["questions"][0]["options"] == ["Do it", "Decline"]
         rel.sent.clear()
         run("answer", t["id"], "q1", word, "--via", "cli")
         relay_mod.apply_allow_answers(proj)

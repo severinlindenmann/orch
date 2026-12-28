@@ -4,11 +4,12 @@ import Foundation
 // answers in the feed, as Load on open does (AppModel+Load.swift). A hit joins the list the moment it comes.
 
 extension AppModel {
-    /// Asks the computers for `query`. Cancelled when the person types on or leaves; what came until then stays.
-    func findOnComputers(_ query: String, again: Bool = false, now: Date = Date(), wait limit: Duration = TicketFind.wait) async {
+    /// Asks the computers for `query`; `withHidden`: also those hidden on this phone (the Tickets page, ORCH-6353). Cancelled when the person types on or leaves; what came until then stays.
+    func findOnComputers(_ query: String, again: Bool = false, withHidden: Bool = false, now: Date = Date(), wait limit: Duration = TicketFind.wait) async {
         guard let words = TicketFindRules.words(query) else { ticketFind = nil; return }
-        if !again, let f = ticketFind, f.words == words, f.asking.isEmpty, now.timeIntervalSince(f.startedAt) < TicketFind.again { return }
-        var f = TicketFindRules.start(words, workspaces: shownWorkspaces.map(current), now: now)
+        if !again, let f = ticketFind, f.words == words, f.asking.isEmpty, f.withHidden || !withHidden || hiddenHere.hidden.isEmpty, now.timeIntervalSince(f.startedAt) < TicketFind.again { return }
+        var f = TicketFindRules.start(words, workspaces: (withHidden ? workspaces : shownWorkspaces).map(current), now: now)
+        f.withHidden = withHidden
         if let had = ticketFind, had.words == words { f.hits = had.hits }   // asked again: the hits stay on the screen
         ticketFind = f
         // Time is up: who has not answered is named. Left before that (a ticket opened, typed on): nobody was silent, and
@@ -57,9 +58,9 @@ extension AppModel {
     }
 
     /// The hits for what is typed now, without the ones the phone's own results show.
-    func foundElsewhere(_ query: String, shown: ChatSearchResult) -> [FoundTicket] {
+    func foundElsewhere(_ query: String, shown: ChatSearchResult, withHidden: Bool = false) -> [FoundTicket] {
         guard let f = ticketFind, f.words == TicketFindRules.words(query) else { return [] }
-        let known = Set(shownWorkspaces.map(\.id))
+        let known = Set((withHidden ? workspaces : shownWorkspaces).map(\.id))
         let mine = Set(shown.chats.map { $0.ticket.workspace + "|" + ($0.ticket.ticket ?? "") })
         return TicketFindRules.new(f.hits.filter { known.contains($0.workspace) }, shown: mine, erased: chatData.erased)
     }

@@ -143,7 +143,7 @@ def _went(item: dict) -> str:
     return st
 
 
-def _hand_over(n: Net, ticket: str, title: str, *checks: str, word: str = "Allow this task") -> tuple[str, dict]:
+def _hand_over(n: Net, ticket: str, title: str, *checks: str, word: str = "Do it") -> tuple[str, dict]:
     """Management's helper hands a task to Fernscout from `ticket`; Fernscout's person allows it when asked;
     Fernscout's helper works it. Returns (hand-over message id, Fernscout's ticket)."""
     e, i = n.e, n.ids
@@ -435,7 +435,7 @@ def flow_c(e):
             and x["status"] == "waiting"]
     if card:  # no Always yet: the person sees exactly one card with the three choices
         q = card[0]["questions"][0]
-        check(len(card) == 1 and q["options"] == ["Allow this task", "Always allow tasks from Management", "Decline"],
+        check(len(card) == 1 and q["options"] == ["Do it", "Decline"],
               f"the allow card: {q.get('options')}")
         check("C0 probe" in q["text"] and "Management" in q["text"], f"the card does not say what is asked: {q['text']!r}")
         e.person(F, "answer", card[0]["id"], "q1", "Decline")
@@ -691,7 +691,7 @@ def flow_f(e):
             check(rc == 0, f"Fernscout's pass with a dead helper: {(err or out)[-200:]}")
             wait_for(lambda: not list((e.ws(F) / ".orch/run/tickets").glob("*.json")), 60, 0.3)
             if step == 0:
-                _allow(n, "Allow this task")
+                _allow(n, "Do it")
         ft = _copy(n, mid)
         check(ft["status"] == "waiting" and (ft.get("waiting_on") or {}).get("start") is True,
               f"Fernscout's ticket does not say its helper could not start: {ft['status']} {ft.get('waiting_on')}")
@@ -751,6 +751,13 @@ def flow_g(e):
     f.write_text("# List\n\n- fern\n- moss\n")
     m2 = e.orchj(M, "relay", "send", i[F], "G2 the list", "--file", str(f), "--ticket", t, by="agent:e2e")["id"]
     n.tick(F)
+    n.tick(M)
+    # ORCH-6254: question, answer, file, answer, and no person said a word: the second answer waits for them
+    held = [q for q in n.ticket(M, t).get("questions") or [] if q.get("kind") == "relay:loop" and q.get("answer") is None]
+    check(len(held) == 1 and held[0]["options"] == ["Go on", "Stop here"], f"the talk does not wait for Management's person: {held}")
+    rc, _, err = e.orch(M, "relay", "send", i[F], "G2b one more", "--ticket", t, by="agent:e2e", ok=False)
+    check(rc != 0 and "waits for your person" in err, f"a helper went on past the card: {rc} {err[-200:]}")
+    e.person(M, "answer", t, held[0]["id"], "Go on")
     n.tick(M)
     m3, ft = _hand_over(n, t, "G3 sort the list", "Sort it")
     n.tick(F)
@@ -1156,7 +1163,8 @@ def flow_chat_ui(e):
         made = {ws: sorted(t["title"] for t in n.tickets(ws) if t["id"] in _real(n, ws) - at[ws]) for ws in (P, F)}
         check(not made[P] and not made[F], f"typed lines made tickets: {made}")
         check(not _request_cards(n, P) and not _request_cards(n, F), "typed lines made a New request card")
-        check(all(len(n.log(ws, "prompt")) == runs[ws] for ws in (P, F)), "a typed line started a helper")
+        ran = {ws: [ln[-600:] for ln in n.log(ws, "prompt")[runs[ws]:]] for ws in (P, F)}
+        check(not ran[P] and not ran[F], f"a typed line started a helper: {ran}")  # the end says what it was for
         check("New request" not in a["home"] and "New request" not in b["home"], "Home shows a New request card")
         theirs = [ln for ln in b["lines"] if ln["text"] in (lines[0], lines[2])]
         check(all("Chat" in ln["sorted"] and "Move" in ln["sorted"] for ln in theirs),

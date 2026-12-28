@@ -45,8 +45,8 @@ branch, in line order:
   count) runs its failed jobs again ONCE before it is split: the queue waits until its other checks ended, reruns
   the failed jobs and waits for the checks again. Red again, it is split as above.
 - a change to CI or to the queue itself (settings.alone_paths) runs alone in its own group: its green run is the
-  proof before it counts. One a person merges (a Merge card, or a CI workflow change GitHub holds for the
-  code owner) is only checked: on green its head gets the mark and the person merges it with the Merge card,
+  proof before it counts. One a person merges (a Merge card, or a change to a CI workflow or action GitHub holds for
+  the code owner) is only checked: on green its head gets the mark and the person merges it with the Merge card,
   made on its ticket also when the ticket is Done (it opens again as Waiting). When a person already answered
   Merge on its card for that very commit (their own pull request, whose review GitHub never takes from its
   author, ORCH-1118), the queue approves that commit with its own login and merges the pull request itself. A lone one takes a scheduled turn,
@@ -1907,12 +1907,12 @@ class Runner:
             return self._not_followed(repo, url, base, sha, inside, o)
         if o.ok and o.status == "merged":
             for e in inside:
-                v = self._merged(e["url"])
+                if _state(self.root, e["url"]) == MERGED:  # written down when the merge happened
+                    continue
+                v = self.record_merged(e, url)
                 if v is not None and v.get("state") == "MERGED":
-                    self.finish(
-                        e, MERGED, f"Merged {e['url']} with the group {url} on green checks.", "merged"
-                    )
-                elif v is not None and v.get("headRefOid") != e["head"]:
+                    continue
+                if v is not None and v.get("headRefOid") != e["head"]:
                     store.back_to_front(
                         self.root, [e["url"]], "it got a new commit while the group was checked; waits again"
                     )
@@ -2088,6 +2088,12 @@ class Runner:
                     got.append(_Trouble(url, e))
                 finally:
                     me.done.set()
+                if me.merged:  # written down now: the caller is busy until the group on top has ended
+                    try:
+                        for e in inside:
+                            self.record_merged(e, url)
+                    except Exception as x:  # noqa: BLE001 - the caller records what is left
+                        self.log(f"The merge of {url} is written down later ({x.__class__.__name__}).")
 
             t = threading.Thread(target=wait, name=f"merge-queue {url}", daemon=True)
             t.start()
@@ -2426,6 +2432,14 @@ class Runner:
                 return v
             self.sleep(5)
         return last
+
+    def record_merged(self, e: dict, url: str) -> dict | None:
+        """A member of the merged group `url` leaves the queue as merged, once GitHub marked it so. What was
+        seen of it is returned."""
+        v = self._merged(e["url"])
+        if v is not None and v.get("state") == "MERGED":
+            self.finish(e, MERGED, f"Merged {e['url']} with the group {url} on green checks.", "merged")
+        return v
 
     def tidy_when_idle(self) -> None:
         """tidy() now only when nothing waits in line. Each close and delete takes a place of the write limit, and
@@ -2818,11 +2832,12 @@ OWNERS_FILES = ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS")  # where 
 
 
 def owner_change(v: dict) -> bool:
-    """The pull request changes a CI workflow or the code owners file (or its file list could not be read whole,
-    so one could be among them): GitHub holds it for the code owner, so a person merges it (ORCH-305) and the
-    queue only checks it. In one with more files than gh lists, a changed action asks a person too, as it did
-    when every such pull request went to a person (ORCH-6186)."""
-    from orch.ghmerge import WORKFLOW_DIR, is_action
+    """The pull request changes a CI workflow, an action in .github/actions/ (ORCH-5187) or the code owners file
+    (or its file list could not be read whole, so one could be among them): GitHub holds it for the code owner,
+    so a person merges it (ORCH-305) and the queue only checks it. In one with more files than gh lists, an
+    action in another folder asks a person too, as it did when every such pull request went to a person
+    (ORCH-6186)."""
+    from orch.ghmerge import ACTIONS_DIR, WORKFLOW_DIR, is_action
 
     from .github import FILES_SHOWN, files_cut
 
@@ -2834,7 +2849,8 @@ def owner_change(v: dict) -> bool:
         return True
     if len(files) >= FILES_SHOWN and any(is_action(p) for p in changed):
         return True
-    return any(p.startswith(WORKFLOW_DIR) or p in OWNERS_FILES for p in changed)  # the folder is code-owned
+    owned = (WORKFLOW_DIR, ACTIONS_DIR)  # the folders .github/CODEOWNERS names
+    return any(p.startswith(owned) or p in OWNERS_FILES for p in changed)
 
 
 def changed_paths(files: list) -> list[str] | None:

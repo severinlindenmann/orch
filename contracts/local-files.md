@@ -74,7 +74,9 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
                                   passed_on|inbox|delivered, where?, at, from}}, "asked": {"<ticket>/<workspace>":
                                   {message, question, at}}}; the newest 500 of each
     tickets/<ticket id>.json      the claim of the one agent run on that ticket (run.schema.json); <ticket id>.lock = O_EXCL lock file
-    pending/<ticket id>.jsonl     input waiting for a busy run, one line each (run-pending.schema.json)
+    pending/<ticket id>.jsonl     the one list of what a helper still has to read, one line each (run-pending.schema.json).
+                                  ORCH-6255: `wake` on a line says a helper must be started for it, and what became of that
+                                  (`orch.toread`, `orch run to-read`); the automation keeps no list of its own
     logs/<ticket id>-<run>.log    output of a oneshot run
     logs/<run>-start.log          what the terminal of a live start that died at once showed last (private, redacted)
     terminal-server.json          {current, older}: numbers of this folder's tmux servers; only after tmux was updated under a running one
@@ -332,7 +334,7 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    ORCH-4711: a ticket made from a workspace's plain message keeps `ext.relay.asks`: `[{from, message, result_sent?,
    results?, told?}]` (at most 10): the message its result answers, the id of the result sent, how many went, and a
    digest of the words and files told last. Each row of
-   `.orch/run/relay/pickups.json` keeps `rule`, the reason it landed there (inbox_sorted reasons, `put` for a move).
+   `.orch/run/relay/pickups.json` (where each message landed; what waits is in `run/pending`) keeps `rule`, the reason it landed there (inbox_sorted reasons, `put` for a move).
 4. `start` with key K runs the ticket whose `ext.relay.start_key` is K **and** `ext.relay.from` is the sender, while it is open/active/waiting; if there is none, a new ticket is made with that key.
 5. `answer` → written into the ticket's question (`via: relay` or `phone`); `refresh-hint` → the workspace runs the refresh by itself (inbox pull and Relay tab); `orch relay refresh` still works by hand.
 
@@ -587,8 +589,12 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   of a call; a received id that cannot be looked up, or a mark `outside` without `outside_by`, so also one set before 27 Dec 2026, is not clean),
   `workflow.dispatcher` on, room on the ticket and the computer, at most 10 starts per space and day. What only lacks
   room is asked again, all of it, by each pass for 7 days; such a start never stands in the line for a free place. An older orch reads the level as `sort`.
-- **`hops`** (`body.hops`, additive): how often a workspace message was passed on by itself. A result sent back
-  carries the ticket's count plus one; a new request with 2 or more waits in the Inbox and no rule takes it.
+- **`hops`** (`body.hops`, additive): how often a workspace message was passed on by itself. A helper's text, file
+  or handed-over task and an automatic result carry one more than what they answer (ORCH-6254); more than 2 waits for
+  a person: no helper starts, no space rule takes it, and the pickup's `hold` names the question (`relay:loop`). `ext.relay.chain` `{<workspace id>: {n, at}}` is the last count a ticket got from each
+  and the sent log keeps the count of each sent message (`hops`). A said `0` (ORCH-6416): a person of the sender
+  let the talk go on (Go on, or their own words on the ticket), so the receiver starts at 0 too; left out, a reply
+  counts one more than the message it answers. It frees no talk that already waits at the receiver.
 - **Sorting by itself:** drops get guesses like Chat items (`computer` drops may reach any open ticket; a mail,
   webhook or tool too, ORCH-4499). `workflow.sort_on` takes `computer` too. How sure a guess must be is per source:
   `orch config set workflow.sort_sure "80, phone:70"` (default 80 for every source, 50 to 100; only a person lowers

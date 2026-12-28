@@ -8,12 +8,15 @@ enum NeedsYouRules {
     static let resultsTitle = "Results to check"
     static let empty = "Nothing needs you."
     static let openResult = "Open the result"
+    static let openFull = "Open in full"
+    static let notSent = "Your Accept was not sent. Try again."
 
     /// One card that holds up work: the chat it is in and the chat's own item (the card is drawn from it).
     struct Hold: Equatable, Identifiable {
         let conversation: ConversationID
         let item: ConvItem
         var id: String { item.id }
+        var kind: String { item.command != nil || item.question?.isAllow == true ? "Permission" : "Question" }
         /// The Space its ticket is in (ORCH-4228).
         var space: SpaceRef? { item.space }
     }
@@ -95,8 +98,11 @@ enum NeedsYouRules {
 }
 
 extension AppModel {
-    /// Everything that waits for the person, from every workspace.
-    var needsYou: NeedsYouRules.List {
+    /// What the list and its red number show: what waits for the person and was not marked as read here (ORCH-6352).
+    var needsYou: NeedsYouRules.List { needsSplit.left }
+    var needsSplit: (left: NeedsYouRules.List, read: NeedsYouRules.List) { NeedsYouRules.split(needsOpen, read: needsRead) }
+    /// Everything that waits for the person, from every workspace, read or not.
+    var needsOpen: NeedsYouRules.List {
         let known = Set(workspaces.map(\.id)), shown = Set(shownWorkspaces.map(\.id))
         let requests = Array(v2.requests.values)
         let answered = Set(v2Accepted.keys)

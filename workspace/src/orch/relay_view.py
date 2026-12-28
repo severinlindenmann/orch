@@ -193,6 +193,8 @@ def record_sent(root: Path, msg: dict) -> None:
     if isinstance(upd, dict) and isinstance(upd.get("kind"), str):
         entry["update"] = upd["kind"][:20]  # an automatic status note, not something a person wrote
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
+    if body.get("hops"):
+        entry["hops"] = body["hops"]  # ORCH-6254: an answer to it counts on from here
     if (
         msg["type"] in ("text", "file")
         and str(msg["to"]).startswith("ws_")
@@ -379,6 +381,28 @@ def link_sent(root: Path, mid: str, ticket: str) -> dict | None:
         lines[i] = json.dumps(e)
         net.write_atomic(path, ("\n".join(lines) + "\n").encode("utf-8"), True)
         return e
+
+
+def not_received(root: Path, t: dict) -> str | None:
+    """ORCH-6418: this ticket waits on another workspace by its name, and the newest message it sent there has
+    no receipt and no answer yet: when it was sent (the reader counts how long, as no file changes when a
+    minute is over). That workspace may be off or out of reach. From files here, no network."""
+    w = t.get("waiting_on")
+    ref = str(w.get("ref") or "").strip() if isinstance(w, dict) and w.get("kind") == "external" else ""
+    if t.get("status") != "waiting" or not ref:
+        return None
+    names: dict[str, bool] = {}
+    for e in reversed(_sent(root)):
+        if e.get("ticket") != t["id"] or e.get("update") or not e["to"].startswith("ws_"):
+            continue
+        if e["to"] not in names:
+            names[e["to"]] = relay._shown_name(root, e["to"], "").casefold() == ref.casefold()
+        if names[e["to"]]:
+            heard = relay.receipts(root)
+            if e["id"] in heard["got"] or e["id"] in heard["request"]:
+                return None
+            return None if relay._answered(root, e, relay.pickups(root)) else str(e.get("at") or "") or None
+    return None
 
 
 def _sent(root: Path, short: bool = False) -> list[dict]:

@@ -49,7 +49,7 @@ const REPO = path.resolve(__dirname, '..', '..', '..');
 let SIZE = { width: 1280, height: 900 };
 /** Add-ons of this checkout the demo home has installed (off until a click-through turns one on, see server.py):
  *  every orch the run starts sees the same ones. */
-const ADDONS = ['focus', 'lessons', 'pull-requests', 'factory', 'sync', 'automation', 'browse', 'insights', 'skills', 'usage', 'monitor'];
+const ADDONS = ['focus', 'lessons', 'pull-requests', 'factory', 'sync', 'automation', 'browse', 'skills', 'usage', 'monitor'];
 const UV_RUN = ['uv', 'run', '-q', '--project', path.join(REPO, 'workspace'),
   ...ADDONS.flatMap(n => ['--with-editable', path.join(REPO, 'workspace-addons', n)])];
 /** `python -I -c AT_TERMINAL <orch words>`: orch with a terminal as its input, as a person types it. An unattended
@@ -361,6 +361,20 @@ function tools(page, srv, rec, shots = null) {
     async open(hash = '#home') { await page.goto(`${srv.base}/${hash}`); await settle(); await openMore(); },
     /** reload the page and wait until it is drawn again: what is shown now came from the files, not the page's memory */
     async reload() { await page.reload(); await settle(); await openMore(); },
+    /** reload, and the answer the page got from the address `at` ('/session/me') on the way. The `secs` for it begin
+     *  when the reload has ended: a waitForResponse started before the reload ran out in a slow one, with nobody
+     *  waiting for it yet (issue 6242) */
+    async reloadFor(at, secs = 15) {
+      let got = null;
+      const see = r => { if (new URL(r.url()).pathname === at) got = r; };
+      page.on('response', see);
+      try {
+        await t.reload();
+        for (const end = Date.now() + secs * 1000; !got && Date.now() < end;) await page.waitForTimeout(50);
+      } finally { page.off('response', see); }
+      if (!got) throw new Error(`the page did not ask ${at} in a reload`);
+      return got;
+    },
     /** wait until the page has drawn the current address (after a click that changed it) */
     settle,
     /** on a ticket's page: wait until the page holds the ticket as its server has it now, before a change that follows
@@ -883,7 +897,7 @@ async function main() {
   const where = spareMac.place({ big, asked: o.spareMac });
   if (where === 'left') return spareMac.left();
   if (where === 'there') return spare.send(o.words, o.out, { big });
-  if (!spareMac.onSpareMac()) return browse(all, picked, o, started);
+  if (!spareMac.onSpareMac()) { spareMac.gitIfNone(); return browse(all, picked, o, started); }
   const pictures = spare.prepare();
   if (!o.out) return browse(all, picked, o, started);   // inside the light check: nobody asked for pictures
   o.out = pictures;

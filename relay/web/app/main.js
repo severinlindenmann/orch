@@ -8,7 +8,7 @@
   Object.defineProperty(V, 'mentions', { get: () => (drafts[convoNow()] = drafts[convoNow()] || { text: '', mentions: [] }).mentions });
 
   function go(kind, id) {
-    if (kind !== V.kind || (id || null) !== V.id) { V.newsOff = null; stopRec(true); }
+    if (kind !== V.kind || (id || null) !== V.id) { V.newsOff = null; V.walk = null; stopRec(true); }
     V.kind = kind; V.id = id || null; V.gen += 1;
     if (kind === 'ticket') { loadPage(tById(id)); D.thread = []; render(); loadThread().then(render).catch((x) => { if (x instanceof Cut) cut(); }); return; }
     if (kind === 'settings') loadSettings();
@@ -160,6 +160,7 @@
     if (d.tab) return setTab(d.tab);
     if (d.go) { $$('details[open]').forEach((x) => { x.open = false; }); if (d.go === 'settings' && matchMedia('(max-width:720px)').matches) return setTab('settings'); return go(d.go); }
     if (d.openChat) return go('chat', d.openChat);
+    if (d.nextClose !== undefined) { V.walk = null; return render(); }
     if (d.openTicket) { if (V.tab === 'settings') V.tab = 'tickets'; return go('ticket', d.openTicket); }
     if (d.back !== undefined) { V.kind = null; V.picked0 = true; stopRec(true); return render(); }
     if (d.v2Answer || d.v2Decide) {
@@ -239,6 +240,10 @@
       endSession('left');
     }
   });
+  // nothing is drawn while a button is pressed (feed.js redraw)
+  document.addEventListener('pointerdown', pressStart, true);
+  document.addEventListener('pointerup', pressEnd, true);
+  document.addEventListener('pointercancel', pressEnd, true);
   // an open More… stays open while new items redraw the page
   document.addEventListener('toggle', (e) => { const det = e.target; if (!det.matches || !det.matches('[data-more]')) return; if (det.open) F.moreOpen = det.dataset.more; else if (F.moreOpen === det.dataset.more) F.moreOpen = null; }, true);
   document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text], [data-new] [name=text]')) draftKeep(); if (e.target.matches('[data-comment]')) e.target.removeAttribute('aria-invalid'); });

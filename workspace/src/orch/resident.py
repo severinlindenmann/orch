@@ -71,6 +71,8 @@ POLLS = (
     ("doctor", "soon"),
     ("skill", "review-due"),
     ("run", "own-passes", "--from"),
+    ("run", "to-read", "--relay"),
+    ("run", "to-read", "--json"),
 )
 _SELF = ["-I", "-P", "-m", "orch.resident"]
 _serving = False  # this process is the resident: it asks its own workers

@@ -17,7 +17,7 @@ import pytest
 import svc_guard
 import workspace_guard
 
-from orch import adapters, addons, cli, winfinish
+from orch import adapters, addons, addons_tested, cli, winfinish
 
 # never the real claude/codex/copilot, from collection on (a real copilot unpacks ~350 MB into a test's home)
 agent_guard.hide_process_wide()
@@ -211,9 +211,12 @@ def _no_source_catalog(monkeypatch):
     """orch update asks the source which add-ons the new orch ships (addons._fetch_source_catalog, a network
     read for a GitHub source): never from a test. None = unknown, the running orch's own catalog is used."""
     monkeypatch.setattr(addons, "_fetch_source_catalog", lambda r, at: None)
+    monkeypatch.setattr(addons_tested, "_fetch_tested", lambda r, at: None)  # the same
     addons._source_catalog_cache.clear()
+    addons_tested._tested_cache.clear()
     yield
     addons._source_catalog_cache.clear()
+    addons_tested._tested_cache.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -489,32 +492,7 @@ def proj(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def install_collector(tmp_path, monkeypatch):
-    """Expose the shipped collector package and its entry point without changing the test interpreter."""
-    import tomllib
-
-    folder = CONTRACTS.parent / "workspace-addons" / "insights"
-    metadata = tomllib.loads((folder / "pyproject.toml").read_text())["project"]
-    [(name, package)] = metadata["entry-points"]["orch.addons"].items()
-
-    def install(root):
-        site = tmp_path / "provider"
-        info = site / f"{package}-{metadata['version']}.dist-info"
-        info.mkdir(parents=True)
-        (info / "entry_points.txt").write_text(f"[orch.addons]\n{name} = {package}\n")
-        for path in (folder / "src", site):
-            monkeypatch.syspath_prepend(str(path))
-        addons._save_registry([{"name": name, "source": "built-in", "version": metadata["version"]}])
-        addons._save_active(root, {name: {}})
-        addons.record_consent(root, name)
-        return os.pathsep.join((str(site), str(folder / "src")))
-
-    return install
-
-
-@pytest.fixture
-def collect_claude(proj, install_collector):
-    install_collector(proj)
+def collect_claude(proj):
     module = adapters.collector("claude", proj)
     assert module is not None
     return module

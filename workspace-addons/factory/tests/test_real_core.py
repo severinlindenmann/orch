@@ -30,7 +30,7 @@ def real_orch(tmp_path, monkeypatch):
         "from orch import addons\n"
         "addons.real_home = lambda: Path(os.environ['HOME'])\n"
         f"manifest = addons.parse_manifest(Path({str(package / 'orch-addon.toml')!r}))\n"
-        "addons.active = lambda root: {'factory': {}}\n"
+        "addons.active = lambda root: {'factory': {}, 'relay': {}}\n"
         "addons.active_manifests = lambda root: {'factory': manifest}\n"
         "from orch.cli import main\nraise SystemExit(main())\n"
     )
@@ -186,3 +186,61 @@ def test_a_file_from_the_mac_is_no_order_text(ws):
     for row in rows:
         _cmd, held, refused, *code = row.split()
         assert held == refused and (held == "False" or code == ["2"]), row
+
+
+HAND_ON = """
+import json, os, sys
+from pathlib import Path
+from orch import addons, home, tickets
+addons.real_home = lambda: Path(os.environ["HOME"])
+home.install_kind = lambda: "normal"
+from orch_factory import orchcli
+from orch_factory.store import Refused
+tickets.attended = lambda: sys.argv[2] == "terminal"
+person = orchcli.person_here(sys.argv[1], sys.argv[4])
+try:
+    orchcli.call(sys.argv[1], "relay", "group", "add", sys.argv[3], "ws_design0001", write=True, by=sys.argv[4],
+                 person=person)
+    said = ""
+except Refused as error:
+    said = str(error)
+print(json.dumps({"person": person, "said": said}))
+"""
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "where, by, helper, person",
+    [
+        ("terminal", "human:anna", "", True),
+        ("script", "human:anna", "", False),
+        ("terminal", "human:anna", "1", False),
+        ("terminal", "agent:claude", "", False),
+    ],
+)
+def test_real_core_takes_the_persons_proof_factory_hands_on(
+    ws, real_orch, monkeypatch, where, by, helper, person
+):
+    """ORCH-6481: the command factory starts has no terminal. A person's proof reaches the real core all the same (it
+    then only misses the relay connection); without one it is a helper's call."""
+    # As a normal install in the test's own fake HOME: a source-tree run hands out no proof for a workspace outside
+    # .orch-test, so the person's case could never pass.
+    main = "from orch.cli import main\n"
+    real_orch.write_text(
+        real_orch.read_text().replace(
+            main, "from orch import home\nhome.install_kind = lambda: 'normal'\n" + main
+        )
+    )
+    monkeypatch.setenv("ORCH_HOME", str(Path(os.environ["HOME"]) / ".orch-tool"))
+    tid = commands.orchcli.call(ws, "ticket", "new", "Ask Design", write=True)["id"]
+    monkeypatch.setenv("PYTHONPATH", f"{REPO / 'workspace/src'}:{REPO / 'workspace-addons/factory/src'}")
+    if helper:
+        monkeypatch.setenv("CLAUDECODE", helper)
+    out = subprocess.run(
+        [str(PYTHON), "-c", HAND_ON, str(ws), where, tid, by],
+        capture_output=True, text=True, timeout=60, check=False,
+    )  # fmt: skip
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    assert got["person"] is person and got["said"]
+    assert ("A helper cannot add a workspace" in got["said"]) is not person, got

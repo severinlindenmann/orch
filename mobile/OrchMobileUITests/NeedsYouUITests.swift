@@ -50,6 +50,8 @@ final class NeedsYouUITests: XCTestCase {
         let app = launch(["-open", "workspace:ws_reports001"])
         XCTAssertTrue(app.buttons["start-dashboard-ws_reports001"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["general-ws_reports001"].exists, "the chats sit under it")
+        XCTAssertLessThan(app.buttons["start-dashboard-ws_reports001"].frame.maxY, app.buttons["general-ws_reports001"].frame.minY + 1,
+                          "above General chat, never between two chats (ORCH-6216)")
         snap(app, "needs-4-pinned-row")
     }
 
@@ -57,5 +59,55 @@ final class NeedsYouUITests: XCTestCase {
         let app = launch(["-mockEmpty", "YES"])
         XCTAssertTrue(app.staticTexts["needs-empty"].waitForExistence(timeout: 15))
         snap(app, "needs-3-empty")
+    }
+
+    /// ORCH-6361: a result is accepted on its card (with Undo), Next goes from one question to the next, and the empty
+    /// list says what is going on.
+    func testTheWholeWalk() {
+        let app = launch(["-mockReview", "YES", "-mockWalk", "YES"])
+        let accept = app.buttons["needs-accept-m_review000000001"], open = app.buttons["needs-open-m_q2friday00000002"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        let why = app.descendants(matching: .any)["question-because"].firstMatch
+        XCTAssertTrue(why.waitForExistence(timeout: 5)); XCTAssertTrue(why.label.hasPrefix("Suggested: TIMESTAMP. The old files"), why.label)
+        snap(app, "walk-5-reason")
+        app.revealWhole(accept)
+        XCTAssertTrue(accept.waitForExistence(timeout: 15), "the picture is on the card, so it can be accepted")
+        snap(app, "walk-1-result")
+        accept.tap()
+        let undo = app.buttons["undo-m_review000000001"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 3)); undo.tap()
+        XCTAssertTrue(accept.waitForExistence(timeout: 5), "taken back")
+        app.buttons["needs-preview-a_f15f15f15f16"].tap()
+        XCTAssertTrue(app.buttons["artifact-close"].firstMatch.waitForExistence(timeout: 10) || app.buttons["Close"].firstMatch.exists)
+        snap(app, "walk-1-full")
+        (app.buttons["artifact-close"].exists ? app.buttons["artifact-close"] : app.buttons["Close"]).firstMatch.tap()
+        XCTAssertTrue(accept.waitForExistence(timeout: 5)); accept.tap()
+        XCTAssertTrue(undo.waitForExistence(timeout: 3))
+        snap(app, "walk-1-undo")
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 15), "sent after its 5 seconds, and the card leaves")
+        XCTAssertFalse(accept.exists)
+
+        for _ in 0..<3 where !(open.exists && open.isHittable) { app.swipeDown() }
+        open.tap()
+        let yes = app.buttons["request-option-yes"]
+        XCTAssertTrue(yes.waitForExistence(timeout: 10)); yes.tap()
+        let next = app.buttons["next-bar-next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 15), "the next one that needs the person")
+        XCTAssertTrue(app.descendants(matching: .any)["next-bar-words"].firstMatch.label.contains("1 more needs you"))
+        snap(app, "walk-2-next")
+        next.tap()
+        let date = app.buttons["request-option-timestamp"]
+        XCTAssertTrue(date.waitForExistence(timeout: 10), "Next opened the other question")
+        app.revealWhole(date, margin: 120); date.tap()
+        XCTAssertTrue(date.waitForNonExistence(timeout: 15))
+        XCTAssertFalse(next.waitForExistence(timeout: 3), "nothing is left: no bar")
+        app.buttons["chat-back"].tap()
+        XCTAssertTrue(app.staticTexts["needs-empty"].waitForExistence(timeout: 10), "one Back returns to the list")
+        let working = app.buttons["idle-t_walkwork1"]
+        XCTAssertTrue(working.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["idle-t_walkdone1"].exists)
+        snap(app, "walk-3-nothing")
+        working.tap()
+        XCTAssertTrue(app.buttons["chat-back"].waitForExistence(timeout: 10), "a tap opens the ticket")
     }
 }

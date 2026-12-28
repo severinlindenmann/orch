@@ -1002,8 +1002,16 @@ _TRIPLE = re.compile(r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})""")
 # three or more words of letters only, with the marks of a sentence: what a docstring holds, never a key
 _PLAIN_WORDS = re.compile(r"(?:\(?+[^\W\d_]++(?:[-'’][^\W\d_]++)*+[).,;:!?]*+(?:\s++|\Z)){3,}+")
 # a name, its separator and three quotes that open a block at the end of the line: the value is below
+# ORCH-6478: the type between a name and its `=` (`str`, `Optional[str]`, `str | None`)
+_ANNOTATION = (
+    r"(?:[A-Za-z_]\w{0,30}+\.)?+(?i:str|string|bytes|any|final|optional|union|annotated|classvar|secretstr"
+    r"|secretbytes|literalstring)\b(?:\[[^=\n]{0,80}?\])?+(?:[ \t]*+\|[ \t]*+[\w.]{1,40}+){0,4}+"
+    r"[ \t]*+=(?![=>])"
+)
+_ANNOTATED = re.compile(_ANNOTATION + r"[ \t]*+")
+_CODE_REFERENCE = re.compile(r"[A-Za-z_][\w.]*+[(\[]|[A-Za-z_]++(?:\.[A-Za-z_]++)++(?=[\s,;)#]|\Z)")
 _TRIPLE_OPEN = re.compile(
-    r"""(?<![\w.-])([\w.-]++)["'`\]]*+\s*+(?:=>|:=|[?+]?=|:)\s*+"""
+    r"""(?<![\w.-])([\w.-]++)["'`\]]*+\s*+(?:=>|:=|[?+]?=|:\s*+""" + _ANNOTATION + r"""|:)\s*+"""
     r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})[ \t\r\\]*+\Z"""
 )
 
@@ -1078,6 +1086,56 @@ def _judge_bare_label(tail: str, before: str, code: bool | str, test: bool) -> b
     return _judge(words + tail, hit, start, code, words + tail[: hit.start()], test)
 
 
+# ORCH-6478 (#6351): JavaScript that hands one key on: `key:t.key || ''`, `dataKey: row.key,`,
+# `const key = t => window.Helpers?.ticketKey?.(t) || '';`. The value is a chain of plain names that ends in a
+# key's name, with nothing or an empty text as its fallback: a reference, never the key itself.
+_JS_NAME = r"[A-Za-z_$][A-Za-z_$]{0,39}+"
+_KEY_COPY = re.compile(
+    r"(?<![\w.$-])([A-Za-z_$][\w$]{0,39}+)[ \t]*+(?::|=(?![=>]))[ \t]*+"
+    rf"(?:(?:{_JS_NAME}|\([ \t]*+{_JS_NAME}[ \t]*+\))[ \t]*+=>[ \t]*+)?+"
+    rf"({_JS_NAME}(?:\??\.{_JS_NAME}){{1,6}}+)(?:(?:\?\.)?+\((?:{_JS_NAME})?+\))?+"
+    r"(?:[ \t]*+(?:\|\||\?\?)[ \t]*+(?:''|\"\"|``|null\b|undefined\b))?+(?=[ \t]*+[,;)}])"
+)
+
+
+def _key_copy(m) -> bool:
+    """Is a _KEY_COPY match a reference? A name that only ever holds a secret (apiKey, token, password:
+    _strong_name) and a chain that looks random keep the usual rule."""
+    from orch import phone_view
+
+    name, chain = m.group(1), m.group(2)
+    return (
+        phone_view.secret_name(name)
+        and not _strong_name(name)
+        and phone_view.secret_name(re.split(r"\??\.", chain)[-1])
+        and _LETTER_RUN.search(chain) is None
+    )
+
+
+def _without_key_copies(line: str) -> str:
+    """The line with each reference blanked out (same length, so columns stay), for the strict rule."""
+    return _KEY_COPY.sub(lambda m: " " * len(m.group(0)) if _key_copy(m) else m.group(0), line)
+
+
+def _judge_annotated(t: str, hit, start: int, code: bool | str, before: str, test: bool) -> bool:
+    """ORCH-6478: `api_token: str = "x"` in a text, judged as `api_token = "x"`: the type is no value, the one
+    after the `=` is. False when no type stands there (or the value is none): the usual rule goes on."""
+    from orch import phone_view
+
+    typed = _ANNOTATED.match(t, start)
+    if typed is None:
+        return False
+    value = t[typed.end() :]
+    if _CODE_REFERENCE.match(value) is not None:  # os.environ["X"], field(default="x"), settings.token: code
+        return _literal(value, name=hit.group(1), test=test, lenient=True)
+    tail = f"{hit.group(1)} = {value}"
+    bare = next(phone_view._SECRET_KV._hits(tail), None)
+    if bare is None:
+        return False
+    at = len(before) + bare.end() - len(bare.group(3))
+    return _judge(before + tail, bare, at, code, before, test)
+
+
 def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bool = False) -> bool:
     """Is one `name: value` hit of the line t (the value at t[start:]) a secret? before: the line up to the
     secret name. test: the line is in a test file (is_test)."""
@@ -1087,6 +1145,10 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
     if code is not True and (rest := _after_quoted_label(t, start, before)) is not None:
         return _judge_bare_label(t[len(before) : start] + rest, before, code, test)
+    if code is not True and (m := _KEY_COPY.match(t, len(before))) is not None and _key_copy(m):
+        return False  # key: t.key || '': a reference
+    if code is not True and sep == ":" and _judge_annotated(t, hit, start, code, before, test):
+        return True
     if name.casefold() == "pass" and sep == ":":
         # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens. ORCH-2559: `pass:` or
         # `Pass:` that starts its line is the short form of password, a label as `password:` is, and its
@@ -1631,6 +1693,8 @@ def find(
         hit = scrubbed.get((raw, as_code))
         if hit is None:
             forms = (raw, phone_view._clean_full(raw), unicodedata.normalize("NFKC", raw))
+            if not (code or shape):
+                forms = tuple(_without_key_copies(f) for f in forms)
             if code or shape:  # smtps://user:pass@host in a comment: a placeholder password (ORCH-2573)
                 forms = tuple(
                     _URL_RX.sub(lambda m, f=f: "" if _url_placeholder(f, m) else m.group(0), f) for f in forms
@@ -1788,7 +1852,8 @@ def find_in_diff(diff: str, root: Path | None = None, *, whole: bool = False) ->
     as a file scan reads its file (is_code, is_markup, is_style by the name): in code, pages, style sheets and
     docs only the added and removed lines, in every other file (.env, YAML, JSON, shell) the unchanged ones
     too. The code of a test file (is_test) is left out: its passwords are made up. The attributes of a page's
-    tags are read as code, as in a .vue file. A hunk is as long as its header says, so an added line that
+    tags are read as code, as in a .vue file. The line of the file git shows behind a hunk's second @@ is
+    read as the file's code too. A hunk is as long as its header says, so an added line that
     looks like a header stays a line of its file. Every other line (headers, commit marks, anything
     unreadable) is read as text.
 
@@ -1840,6 +1905,8 @@ def find_in_diff(diff: str, root: Path | None = None, *, whole: bool = False) ->
         if m is None or not in_diff:
             continue
         olds, news = (int(g) if g is not None else 1 for g in m.groups())
+        if is_code(name):  # what git writes behind the second @@ is a line of the file too (ORCH-6457)
+            scan([rest.pop()], name, cut=m.end())
         before: list[int] = []  # the file's old text
         after: list[int] = []  # and its new one
         while i < len(lines) and (olds > 0 or news > 0) and lines[i][:1] in ("+", "-", " ", "\\"):
@@ -1890,6 +1957,7 @@ def place(text: str, hit: dict, *, code: bool = False, shape: bool = True, test:
         elif kind == "secret-value":
             from orch import phone_view
 
+            raw = raw if code or shape else _without_key_copies(raw)
             at = _kv_value_at(raw, code, test) if (code or shape) else None
             if at is not None and at >= 0:
                 col = at

@@ -10,6 +10,15 @@ from fakes import WS
 PEER = "ws_reports001"
 
 
+@pytest.fixture(autouse=True)
+def no_retry_pauses(monkeypatch):
+    """A stopped fake relay costs 1+2+4 s of real retry pauses per request: about a minute in this file, in a
+    clock check that runs close to its time limit (ORCH-6364). Same number of tries, no pause."""
+    from orch import net
+
+    monkeypatch.setattr(net, "RETRY_DELAYS", (0,) * len(net.RETRY_DELAYS))
+
+
 @pytest.fixture
 def ghome(proj, monkeypatch):
     """A usable guarded orch home for the proj workspace (the real pairing rules are tested in
@@ -2151,19 +2160,16 @@ def test_allow_question_once_applied_once(proj, run, rel):
     t = _allow_ticket_of(run)
     assert len(_tickets(run)) == 1 and t["status"] == "waiting"
     q = t["questions"][0]
+    assert q["kind"] == "relay:allow" and q["options"] == ["Do it", "Decline"]
     assert (
-        q["kind"] == "relay:allow" and q["options"][0] == "Allow this task" and q["options"][2] == "Decline"
-    )
-    assert q["options"][1].startswith("Always allow tasks from ")
-    assert (
-        q["text"].startswith("Task from ")
+        q["text"].startswith("New request from ")
         and "Add rate limit" in q["text"]
-        and "If you allow it" in q["text"]
+        and "Do it: A helper here does the work" in q["text"]
     )
     assert q["action"]["message"] == mid and q["action"]["peer"] == PEER
     assert relay.allowed(proj, msg(mid, "delegate", {"title": "Add rate limit"})) is None
     # answered on the dashboard; the next relay command applies it once
-    run("answer", t["id"], q["id"], "Allow this task", "--via", "dashboard", "--by", "human:Marco")
+    run("answer", t["id"], q["id"], "Do it", "--via", "dashboard", "--by", "human:Marco")
     run("relay", "inbox")
     run("relay", "inbox")
     run("relay", "outbox")
@@ -2578,7 +2584,7 @@ def test_delegate_allowed_by_cli_is_one_ticket(proj, run, rel):
     assert a["ticket"] == b["ticket"] == q_ticket and len(_tickets(run)) == 1
     t = json.loads(run("ticket", "show", q_ticket, "--json")[1])
     assert t["title"] == f"From {PEER}: Add rate limit" and t["status"] == "active"
-    assert t["questions"][0]["answer"] == "Allow this task"
+    assert t["questions"][0]["answer"] == "Do it"
     assert [c["text"] for c in t["checklist"]] == [f"From {PEER}: Code"]
     assert t["ext"]["relay"]["message"] == mid and t["ext"]["relay"]["from"] == PEER
 
@@ -3094,7 +3100,7 @@ def test_a_sync_free_workspace_keeps_applying_with_duplicate_question_ids(proj, 
     assert not history.sync_enabled(proj)
     import pathlib
 
-    src = pathlib.Path(relay.__file__).read_text()
+    src = pathlib.Path(relay.__file__).with_name("relay_inbox.py").read_text()
     assert "if synced and len(ids) != len(set(ids)):" in src
 
 
@@ -3644,6 +3650,40 @@ def test_a_question_tells_the_phone_the_decision_first_lines_only_with_the_switc
     assert {k: sent[2][k] for k in new_keys & set(sent[2])} == {"decision_first": True}  # the flag-only shape
 
 
+def test_a_question_tells_the_phone_why_an_answer_is_suggested(proj, monkeypatch):
+    """ORCH-6361, contracts/vectors/question-because-v1.json: the helper's reason goes next to the recommended
+    option, one line, hidden and cut like the title; without a reason the body is as before."""
+    from conftest import CONTRACTS, ensure_keys
+
+    from orch import addons, config, relay, tickets
+
+    vec = json.loads((CONTRACTS / "vectors" / "question-because-v1.json").read_text(encoding="utf-8"))
+    want = {v["name"]: v["message"]["body"] for v in vec["valid"]}
+    addons.workspace_id(proj, create=True)
+    ensure_keys(proj)
+    config.set_decision_first(proj, False)
+    sent = []
+    monkeypatch.setattr(
+        relay, "_message", lambda root, to, type_, body, tid, **kw: sent.append(body) or {"id": "m_q1"}
+    )
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: None)
+    full = want["with-a-reason"]
+    tid = tickets.create(proj, full["title"], "human:tester")["id"]
+    tickets.ask(
+        proj, tid, full["text"], full["options"], full["recommended"], "agent:claude",
+        because=full["because"].replace(" DATE ", "  DATE\n"),
+    )  # fmt: skip
+    q = tickets.load(proj, tid)["questions"][0]
+    t = tickets.load(proj, tid)
+    relay.send_question(proj, t, q)
+    relay.send_question(proj, t, {**q, "because": None})
+    relay.send_question(proj, t, {**q, "recommended": None})
+    relay.send_question(proj, t, {**q, "because": "x" * 5000})  # cannot be shown safely: left out
+    assert sent[0] == full
+    assert sent[1] == want["no-reason-no-line"]
+    assert "because" not in sent[2] and "because" not in sent[3]
+
+
 def test_allow_words_rp4(proj, run, rel):
     """RP4 A: three buttons that say what they do; the sender's words are on the card; old words count."""
     from orch import relay
@@ -3666,8 +3706,9 @@ def test_allow_words_rp4(proj, run, rel):
     run("relay", "inbox")
     by_msg = {t["ext"]["relay"]["allow_message"]: t for t in _tickets(run) if t.get("ext", {}).get("relay")}
     q = by_msg[mid]["questions"][0]
-    assert '"PDF, valid from 1 Jan."' in q["text"]
-    run("answer", by_msg[mid]["id"], "q1", q["options"][1], "--via", "dashboard", "--by", "human:Marco")
+    assert '"Price list: PDF, valid from 1 Jan."' in q["text"] and q["options"] == ["Do it", "Decline"]
+    always = "Always allow tasks from Marketing"  # not on the card any more (Settings > Relay); still counts
+    run("answer", by_msg[mid]["id"], "q1", always, "--via", "dashboard", "--by", "human:Marco")
     run("answer", by_msg[deny]["id"], "q1", "Decline", "--via", "dashboard", "--by", "human:Marco")
     run("relay", "inbox")
     run("relay", "outbox")
@@ -3771,7 +3812,7 @@ def test_ticket_made_for_a_workspace_request_stays_open_to_it(proj, run, rel):
     ticket); once the person says Work on it, that workspace's messages from the same ticket of theirs come
     straight to this ticket (also after Done, which opens it again) and wake its helper. Another workspace
     sending the same ticket id reaches nothing of it; a dropped ticket takes no more."""
-    from orch import relay, runs, tickets
+    from orch import relay, runs, tickets, toread
 
     connect(run, rel)
     rel.inbox.append(
@@ -3789,7 +3830,7 @@ def test_ticket_made_for_a_workspace_request_stays_open_to_it(proj, run, rel):
     relay.apply_request_answers(proj)
     assert {r["ticket"] for r in relay.pickups(proj, waiting=True)} == {tid}
     for r in relay.pickups(proj, waiting=True):
-        relay.pickup_started(proj, r["id"], "r_test0001")
+        toread.pickup_started(proj, r["id"], "r_test0001")
     tickets.apply_op(proj, tid, lambda tk: tk.update(status="done"), by=tickets.SYSTEM)
 
     rel.inbox.append(msg("m_week000000000049", "text", {"text": "And KW49 please"}, ticket="t_weekly01"))
@@ -3973,7 +4014,7 @@ def test_unreadable_pickups_are_never_saved_over(proj, run, rel, monkeypatch):
     """ORCH-3981: pickups.json read as {} on a sharing violation, and the next edit wrote one entry over the
     whole list, so waiting peer texts were lost. Now pickup_started refuses, a peer text stays unseen and is
     passed on once the file can be read again, and every entry is kept."""
-    from orch import relay
+    from orch import relay, toread
 
     connect(run, rel)
     rel.inbox.append(msg("m_text000000003981", "text", {"text": "First"}))
@@ -3992,7 +4033,7 @@ def test_unreadable_pickups_are_never_saved_over(proj, run, rel, monkeypatch):
     run("relay", "inbox")
     assert [r["id"] for r in relay.pickups(proj)] == ["m_text000000003981", "m_text000000003982"]
     assert "m_text000000003982" in relay.seen(proj)
-    assert relay.pickup_started(proj, "m_text000000003981", "r_abc123")
+    assert toread.pickup_started(proj, "m_text000000003981", "r_abc123")
 
 
 def test_unreadable_phone_state_is_never_saved_over(proj, monkeypatch):

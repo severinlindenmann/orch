@@ -38,6 +38,9 @@ DONE = ("finished", "failed")
 STEP_STATES = ("waiting", "running", "done", "failed", "skipped")
 
 BUSY = "orch is already adding add-ons. You can add more when this is done."
+BUSY_ELSEWHERE = (
+    "orch is already adding add-ons in the workspace {}. You can add more here when that is done."
+)
 UPDATING = "orch is being updated. You can add add-ons when this is done."
 STOPPED_UNCHANGED = "The add-on install stopped unexpectedly. Nothing was changed."
 STOPPED_CHANGED = "It stopped unexpectedly. Check the add-on list."
@@ -263,6 +266,14 @@ def _current(now: float | None = None) -> dict | None:
     return job
 
 
+def _busy(job: dict, root: Path) -> str:
+    """ORCH-6418: one add at a time on this computer: when it runs in another workspace, say which one."""
+    there = str(job.get("workspace") or "")
+    if not there or there == str(Path(root).resolve()):
+        return BUSY
+    return BUSY_ELSEWHERE.format(Path(there).name)
+
+
 def _shown(job: dict, root: Path | None) -> dict:
     out = {k: v for k, v in job.items() if k not in ("registry", "finish_offset", "at")}
     if root is not None:
@@ -307,7 +318,7 @@ def launch(root: Path, names, orch_bin: str, env: dict) -> dict:
     with _locked():
         cur = _current()
         if cur and cur.get("state") in LIVE:
-            raise Refused(BUSY)
+            raise Refused(_busy(cur, root))
         if _update_running():
             raise Refused(UPDATING)
         job = _new(root, names, 0)
@@ -364,7 +375,7 @@ def attach(root: Path, names) -> dict:
             _CURRENT["id"] = want
             return cur
         if cur and cur.get("state") in LIVE:
-            raise Refused(BUSY)
+            raise Refused(_busy(cur, root))
         if _update_running():
             raise Refused(UPDATING)
         job = _new(root, list(names), os.getpid())

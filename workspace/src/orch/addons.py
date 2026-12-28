@@ -61,10 +61,10 @@ TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page ticket_links "
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
-    "before_start_required ticket_text "
+    "before_start_required before_answer ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch "
-    "home_card ticket_panel commands outside_workspace rule_area starts_waiting "
-    "read_commands watch manager_task".split()
+    "home_card ticket_panel commands outside_workspace rule_area starts_waiting reads_record "
+    "read_commands watch manager_task replaces mcp_server".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -145,8 +145,10 @@ def tier_of(name: str) -> dict:
 # Add-ons orch shipped once and took away (owner: Sheets 14 Dec, ORCH-4130; Context 22 Dec, ORCH-4745).
 # A workspace that still lists one loses it on update (_retire_removed): its skill and its block in the
 # instruction files go and it leaves the workspace's add-on list. The person's own files (the sheets/ folder)
-# and the add-on's folder under .orch/addons (Context's saved items) stay as they are, out of git.
-REMOVED_ADDONS = ("context", "sheets")
+# and the add-on's folder under .orch/addons (Context's saved items) stay as they are, out of git. One whose
+# parts went into other add-ons (Insights, ORCH-4795) is named in their manifests (`[replaces.<name>]`,
+# addonmoved.py).
+REMOVED_ADDONS = ("context", "insights", "sheets")
 
 
 # ---------------------------------------------------------------- sources
@@ -1028,6 +1030,7 @@ def _tool_args(entries: list[dict]) -> list[str]:
         *_same_python(),
         spec("workspace"),
     ]
+    used = []
     for e in entries:
         if e.get("env") is not None or e.get("own") is not None:
             continue  # from a link: its own environment (ORCH-4320); made here: orch's Python (ORCH-4321)
@@ -1038,8 +1041,11 @@ def _tool_args(entries: list[dict]) -> list[str]:
                 f"Note: add-on {n} was left out: {why}. Remove it: orch addon uninstall {n}", file=sys.stderr
             )
             continue
+        used.append(e)
         args += ["--with", _entry_spec(e)]
-    return args
+    from orch import addons_tested
+
+    return [*args, *addons_tested._tested_flags(used)]
 
 
 def _receipt_bins(env: Path) -> list[str]:
@@ -1798,6 +1804,30 @@ def _check_rule_area(m: dict) -> None:
             raise _bad(f'rule_area {key} is the command after orch <name>, e.g. ["rules", "now"]')
 
 
+def _check_replaces(m: dict) -> None:
+    """[replaces.<old name>] (ORCH-4795): this add-on took over a part of one that left orch. commands = the
+    old commands it answers for one release; title and text = the Home row of a workspace that had only the
+    old one."""
+    r = m.get("replaces")
+    if r is None:
+        return
+    if not isinstance(r, dict) or not r or not all(NAME_RE.match(n) for n in r):
+        raise _bad("[replaces.<name>] names an add-on that left orch")
+    for spec in r.values():
+        if not isinstance(spec, dict) or set(spec) - {"commands", "title", "text"}:
+            raise _bad("[replaces.<name>] has commands, title and text")
+        cmds = spec.setdefault("commands", [])
+        if (
+            not isinstance(cmds, list)
+            or len(cmds) > 8
+            or not all(isinstance(c, str) and re.fullmatch(r"[a-z][a-z-]{0,20}", c) for c in cmds)
+        ):
+            raise _bad("[replaces.<name>] commands is a short list of command words")
+        for key, n in (("title", 60), ("text", 200)):
+            if key in spec and not _text_ok(spec[key], n):
+                raise _bad(f"[replaces.<name>] {key} is at most {n} plain characters")
+
+
 def parse_manifest(file: Path, core: bool = False) -> dict:
     """Validate orch-addon.toml (addon-manifest.schema.json) and the paths it names. Never runs add-on code.
     Returns the manifest plus `dir` (its folder). Refused when anything is off."""
@@ -1881,6 +1911,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         d["order"] = order
     _check_about(m)
     _check_rule_area(m)
+    _check_replaces(m)
     _check_permissions(m)
     _check_places(m)
     _check_machine_words(m)
@@ -1895,6 +1926,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         if not isinstance(q, dict) or set(q) != {"read", "add"} or not all(map(_args_ok, q.values())):
             raise _bad("[merge_queue] needs read and add command arguments")
     _check_setup(m)
+    _check_mcp_server(m)
     _check_run_card(m)
     _check_chat_notes(m)
     rc = m.get("read_commands")
@@ -1929,6 +1961,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         "checks_own_stop",
         "before_start",
         "starts_waiting",
+        "reads_record",
         "ticket_text",
     ):
         if not isinstance(m.setdefault(key, False), bool):
@@ -1937,6 +1970,10 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         key = m["before_start_required"]
         if not m["before_start"] or not isinstance(key, str) or not SWITCH_RE.fullmatch(key):
             raise _bad("before_start_required names one of its own settings and needs before_start = true")
+    if "before_answer" in m:
+        key = m["before_answer"]
+        if not m["before_start"] or not isinstance(key, str) or not SWITCH_RE.fullmatch(key):
+            raise _bad("before_answer names one of its own settings and needs before_start = true")
     gi = m.setdefault("gitignore", [])
     ok_gi = (
         isinstance(gi, list)
@@ -2720,6 +2757,26 @@ def still_on(root: Path, name: str) -> bool:
     return name in active(root) or list_problem(root) is not None
 
 
+def _check_mcp_server(m: dict) -> None:
+    """[mcp_server] (ORCH-4535): one program server of the add-on's own that every helper run gets."""
+    s = m.get("mcp_server")
+    if s is None:
+        return
+    if not (
+        isinstance(s, dict)
+        and not set(s) - {"name", "args", "platforms", "needs", "blocked_tools"}
+        and isinstance(s.get("name"), str)
+        and re.fullmatch(r"orch-[a-z0-9-]{1,30}", s["name"])
+        and _args_ok(s.get("args"))
+        and all(
+            isinstance(s.get(k, []), list)
+            and all(isinstance(x, str) and re.fullmatch(r"[a-z0-9_-]{1,30}", x) for x in s.get(k, []))
+            for k in ("platforms", "needs", "blocked_tools")
+        )
+    ):
+        raise _bad("[mcp_server] has a name starting with orch-, args, and only known keys next to them")
+
+
 def active(root: Path) -> dict[str, dict]:
     """The switch: listed in .orch/addons.json AND turned on by the user on this machine (consent record)."""
     return {k: v for k, v in listed(root).items() if consented(root, k)}
@@ -2755,10 +2812,7 @@ def not_on_message(root: Path, name: str) -> str:
 
         state, old = orch_home.binding_check(root)
         if state == "moved":
-            return (
-                f"This folder was moved here from {old}, so its add-ons are off. Turn them on again: run "
-                f"{orch_home.MOVE_HERE} yourself in a terminal in this folder."
-            )
+            return orch_home.moved_words(old)
         if state == "copy":
             return (
                 f"This folder is a copy of {old}, so {name} is off here. Work in {old}, or turn it on here "
@@ -3294,7 +3348,12 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
     cmd = command(m, *argv)
     if any(line[0] in ("start", "restart") for line in lines):
-        return _start_detached(root, name, cmd, env)
+        code = _start_detached(root, name, cmd, env)
+        if code == 0 and m.get("background"):
+            from orch import services
+
+            services.note_started(root, name)  # in the list of what runs, as after `orch start` (#6761)
+        return code
     # the verb too is read behind options (`act --json on`)
     verbs = [v[0] for line in lines if line[0] == "act" for v in service_guard.addon_lines(line[1:])]
     for verb in verbs:
@@ -3853,6 +3912,9 @@ def _activate(root: Path, name: str) -> None:
     prev = a.get(name, {})
     a[name] = {"version": m["version"], "activated_at": prev.get("activated_at") or _now()}
     _save_active(root, a)
+    from orch import addonmoved
+
+    addonmoved.turned_on(root, name)
     skillrender.refresh_skills(root)
     for line in run_setup(root, [name]):
         _say(line)
@@ -4075,17 +4137,20 @@ def _retire_removed(root: Path) -> list[str]:
     """Turn off, in this workspace, every add-on of REMOVED_ADDONS it still lists (ORCH-4130). Nothing of the
     person's is deleted: their files and the add-on's folder under .orch/addons stay (that folder may hold the
     keys of a shared link; orch keeps .orch/addons out of git). Lines for the person."""
+    from orch import addonmoved
+
     a = listed(root)
     gone = [n for n in REMOVED_ADDONS if n in a and n not in discover()]
     lines: list[str] = []
+    here = set(active(root)) if gone else set()  # turned on by this person on this computer
     for n in gone:
         _remove_skill_folders(root, n)
         skills.remove_block(root, n, addon=True)
         del a[n]
         drop_consent(root, n)
-        lines.append(
+        lines += addonmoved.retired(root, n, here) or [
             f"The {n} add-on is no longer part of orch and was turned off here. Your files stay as they are."
-        )
+        ]
         apps = _shared_apps(root, n)
         if apps:
             lines.append(

@@ -11,11 +11,11 @@ final class PushTapUITests: XCTestCase {
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedNotify", "YES"]
         app.launch()
         let allow = app.buttons["Allow notifications"]
-        XCTAssertTrue(allow.waitForExistence(timeout: 15))
+        XCTAssertTrue(allow.waitToTap(timeout: 15))
         allow.tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let ok = springboard.buttons["Allow"]
-        if ok.waitForExistence(timeout: 5) { ok.tap() }
+        if ok.waitToTap(timeout: 5) { ok.tap() }
         XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitForExistence(timeout: 15))
     }
 

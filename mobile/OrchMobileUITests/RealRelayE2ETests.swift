@@ -391,13 +391,14 @@ final class RealRelayE2ETests: XCTestCase {
         """)
         let app = launch()
         el(app, "settings-button").tap()
-        must(app, el(app, "settings-ws-\(ws)"), "workspace row in Settings"); shot("100-settings")
+        must(app, el(app, "settings-workspaces"), "Workspaces line in Settings"); shot("100-settings"); el(app, "settings-workspaces").tap()
+        must(app, el(app, "settings-ws-\(ws)"), "workspace row in Workspaces")
         el(app, "settings-ws-\(ws)").tap()
         must(app, el(app, "workspace-notifications"), "notifications row"); el(app, "workspace-notifications").tap()
         must(app, app.buttons["Until I unmute"], "mute options"); app.buttons["Until I unmute"].tap(); sleep(2); shot("101-muted")
         el(app, "workspace-notifications").tap(); must(app, app.buttons["Unmute"], "unmute"); app.buttons["Unmute"].tap(); sleep(2)
-        back(app)
-        el(app, "add-workspace").tap()
+        back(app); must(app, el(app, "settings-ws-\(ws)"), "back on Workspaces"); back(app)
+        must(app, el(app, "add-workspace"), "back on Settings"); el(app, "add-workspace").tap()
         must(app, app.buttons["invite-paste"], "invite-paste"); app.buttons["invite-paste"].tap()
         let f = app.textFields["invite-field"]
         must(app, f, "invite field"); f.tap(); f.typeText(link)
@@ -407,6 +408,7 @@ final class RealRelayE2ETests: XCTestCase {
         if add.waitForExistence(timeout: 10) { add.tap() }
         let homeId = host("out = ids['Home']")
         back(app)
+        must(app, el(app, "settings-workspaces"), "Workspaces line"); el(app, "settings-workspaces").tap()
         must(app, el(app, "settings-ws-\(homeId)"), "Home added", timeout: 30); shot("103-home-added")
         el(app, "settings-ws-\(homeId)").tap()
         must(app, el(app, "remove-workspace"), "remove"); el(app, "remove-workspace").tap()
@@ -670,6 +672,7 @@ final class RealRelayE2ETests: XCTestCase {
     private func setMute(_ app: XCUIApplication, _ choice: String) {
         chats(app)
         must(app, el(app, "settings-button"), "Settings", timeout: 10); el(app, "settings-button").tap()
+        must(app, el(app, "settings-workspaces"), "Workspaces line", timeout: 10); el(app, "settings-workspaces").tap()
         must(app, el(app, "settings-ws-\(ws)"), "workspace settings", timeout: 10); el(app, "settings-ws-\(ws)").tap()
         must(app, el(app, "mute-\(choice)"), "mute \(choice)", timeout: 10); el(app, "mute-\(choice)").tap()
         chats(app)

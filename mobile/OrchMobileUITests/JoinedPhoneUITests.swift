@@ -26,9 +26,12 @@ import XCTest
     func testALongGeneralChatIsReachedToItsFirstDay() {
         let app = launch(["-mockGeneralLong", "YES", "-open", "general:\(ws)"])
         XCTAssertTrue(el(app, "composer-field").waitForExistence(timeout: 20))
-        let list = el(app, "conversation-view"), oldest = text(app, "of day 10 is saved")
-        for _ in 0..<60 where !(oldest.exists && oldest.isHittable) { list.swipeDown(velocity: .fast) }
-        XCTAssertTrue(oldest.isHittable, "the first day is reached")
+        // (the chat's very first message: a swipe on a busy Mac can go past a later one, which then lies below the screen for good)
+        let list = el(app, "conversation-view")
+        let oldest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'I can answer your phone'"))
+        func atTheTop() -> Bool { oldest.allElementsBoundByIndex.contains { $0.isHittable } }
+        for _ in 0..<60 where !atTheTop() { list.swipeDown(velocity: .fast) }
+        XCTAssertTrue(atTheTop(), "the first day is reached")
         XCTAssertTrue(el(app, "jump-latest").exists, "growing never jumped to the end")
         shot(app, "joined-long-general-first-day")
         el(app, "jump-latest").tap()
@@ -45,12 +48,12 @@ import XCTest
         let days = el(app, "auto-archive-days")
         XCTAssertTrue(days.waitForExistence(timeout: 5)); app.revealWhole(days, margin: 100); days.tap()
         let three = el(app, "auto-archive-3")
-        XCTAssertTrue(three.waitForExistence(timeout: 5)); three.tap()
+        XCTAssertTrue(three.waitToTap(timeout: 5)); three.tap()
         app.terminate()
 
         app = launch([], reset: false)
         let search = app.textFields["chat-search"]
-        XCTAssertTrue(search.waitForExistence(timeout: 20)); search.tap(); search.typeText("step 6 of day 10")
+        XCTAssertTrue(search.waitToTap(timeout: 20)); search.tap(); search.typeText("step 6 of day 10")
         let hit = app.buttons.matching(NSPredicate(format: "label CONTAINS 'step 6 of day 10'")).firstMatch
         XCTAssertTrue(hit.waitForExistence(timeout: 10)); shot(app, "joined-search-archived"); hit.tap()
         XCTAssertTrue(app.buttons["Back to chat"].firstMatch.waitForExistence(timeout: 10), "its day, to read")
@@ -59,9 +62,9 @@ import XCTest
 
         app = launch(["-open", "general:\(ws)"], reset: false)
         let clock = el(app, "chat-history")
-        XCTAssertTrue(clock.waitForExistence(timeout: 20)); clock.tap()
+        XCTAssertTrue(clock.waitToTap(timeout: 20)); clock.tap()
         let day = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'history-day-'"))
-        XCTAssertTrue(day.firstMatch.waitForExistence(timeout: 10)); day.firstMatch.tap()
+        XCTAssertTrue(day.firstMatch.waitToTap(timeout: 10)); day.firstMatch.tap()
         let chip = app.buttons["chip-PIL-12"].firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 10)); app.revealWhole(chip); shot(app, "joined-old-day-link"); chip.tap()
         // in front: the ticket's own button can be tapped, and the day behind it can not

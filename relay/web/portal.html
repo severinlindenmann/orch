@@ -364,7 +364,11 @@ async function rules(v){
   cols:[['From','title-cell'],['To'],['Messages and files','cell-toggle'],['Give tasks','cell-toggle'],['Start work','cell-toggle']],id:x=>x.from+' '+x.to,open:id=>{const [a,b]=id.split(' ');edgeSheet(a,b)},
   load:s=>{if(!groupById(s.group))s.group='';drawGroupNote(s.group);const t=s.q.toLowerCase(),base=lines().filter(x=>(!s.group||inGroup(s.group,x.from)&&inGroup(s.group,x.to))&&(!s.ws||x.from===s.ws||x.to===s.ws)&&(!t||(name(x.from)+' '+name(x.to)).toLowerCase().includes(t))).sort((a,b)=>byName(nm(a.from),nm(b.from))||byName(nm(a.to),nm(b.to)));return localPage(base,RULE_FILTERS.map(([k])=>[k,FN[k]]),s)},
   cells:x=>[el('strong',{},name(x.from)),'→ '+name(x.to),ruleSwitch(x,'mf'),ruleSwitch(x,'delegate'),ruleSwitch(x,'start')],
-  none:()=>workspaces.length>1?empty('No links yet','Two workspaces work together only when you allow it.',button('Add link',()=>edgeSheet(),'primary')):empty('Add at least two workspaces','Permissions are set for each direction.',el('a',{class:'button primary',href:'#add'},'Add workspace'))});
+  none:()=>workspaces.length>1?noLinks():empty('Add at least two workspaces','Permissions are set for each direction.',el('a',{class:'button primary',href:'#add'},'Add workspace'))});
+ function noLinks(){const open=groupList.map(g=>({g,n:workspaces.filter(w=>w.group===g.id).length})).filter(x=>x.g.talk&&x.n>1);
+  const add=button('Add link',()=>edgeSheet(),'primary');
+  if(!open.length)return empty('No links yet','Two workspaces work together only when you allow it.',add);
+  return empty('No single links yet',el('span',{},'Members of a group can already write to each other: ',open.map((x,i)=>[i?', ':'',el('a',{href:'#groups?open='+enc(x.g.id)},x.g.name),' ('+x.n+' workspaces)']).flat(),'. A link adds tasks and Start work.'),add)}
  function drawGroupNote(gid){const g=groupById(gid);groupNote.hidden=!g;if(!g)return;
   groupNote.replaceChildren(g.talk?g.name+' lets all its members message each other. These links add tasks and Start work.':g.name+' does not let all its members message each other. Only these links with Messages and files on may.',' ',el('a',{href:'#groups?open='+enc(g.id)},'Change it under Groups'))}
  await lv.draw();if(v!==epoch)return;

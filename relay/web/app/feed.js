@@ -39,7 +39,7 @@
       // the newest full page and the newest light one, in any order of arrival (ORCH-5602)
       const k = wsOfItem(m) + '/' + tidOf(m), t = F.tview.get(k) || {}, slot = s.ticket_view.light === true ? 'light' : 'full', rev = s.rev || 0;
       if (t[slot] && rev < t[slot].rev) return;
-      t[slot] = { rev, view: slot === 'full' && t.full ? R.keepFiles(t.full.view, s.ticket_view) : s.ticket_view };
+      t[slot] = { rev, listAt: s.ticket_view.files_total !== undefined ? s.at || m.created_at : (t[slot] || {}).listAt, view: slot === 'full' && t.full ? R.keepFiles(t.full.view, s.ticket_view) : s.ticket_view };
       if (s.ticket_view.run && rev >= (t.ranRev || 0)) { t.ran = s.ticket_view.run.id; t.ranRev = rev; } // a Stop of an earlier run is over (ORCH-5928)
       t.view = t.full ? (t.light && t.light.rev > t.full.rev ? R.ticketView(t.full.view, t.light.view) : t.full.view) : t.light.view;
       F.tview.set(k, t);
@@ -129,7 +129,14 @@
   }
   function setConn(c, wait) { F.conn = c; F.retryAt = wait ? Date.now() + wait : 0; connRender(); }
   let drawSoon = null;
-  const redraw = () => { if (!drawSoon) drawSoon = setTimeout(() => { drawSoon = null; if (DEV && D.loaded && document.body.dataset.state === 'app') { mergeV2Tickets(); render(); } }, 60); };
+  // A press (mouse button or finger down) is a click only when it ends on the element it began on: a new item that drew
+  // the page in between swallowed it (issue 5907). The drawing waits for the end of the press, at most PRESS_MOST; the
+  // click of a finger comes a moment after its pointerup. main.js listens.
+  const PRESS_MOST = 2000;
+  let press = 0;
+  const pressStart = () => { press = Date.now(); };
+  const pressEnd = () => { const p = press; setTimeout(() => { if (press === p) press = 0; }, 50); };
+  const redraw = () => { if (!drawSoon) drawSoon = setTimeout(() => { drawSoon = null; if (press && Date.now() - press < PRESS_MOST) return redraw(); if (DEV && D.loaded && document.body.dataset.state === 'app') { mergeV2Tickets(); render(); } }, 60); };
   // One catch-up at a time: a second caller waits for the one already running. Each page is drawn as it comes
   // (ORCH-3341: a feed of 11 585 items took 40 s to read, and the list stayed empty that long).
   function feedCatchUp() {
@@ -280,6 +287,7 @@
     try {
       await api('POST', '/v1/feed/messages', await signedBody(msg));
       delete F.pend[pk];
+      walked(wsOfItem(m), tidOf(m));
     } catch (x) {
       if (x instanceof Cut) return cut();
       if (x.status === 409 && x.body && x.body.settled) { delete F.pend[pk]; const s = x.body.settled; toast((m.kind === 'command' ? 'Already decided: ' : 'Already answered: ') + stateLabel({ value: s.value, where: s.where }) + '.', true); }

@@ -53,7 +53,7 @@ final class DraftAUITests: XCTestCase {
     func testAtPickerListsTheChatsWorkspaces() {
         let app = launch(["-mockTeamChat", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
         let field = app.textViews["composer-field"].exists ? app.textViews["composer-field"] : app.textFields["composer-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertTrue(field.waitToTap(timeout: 15))
         field.tap(); field.typeText("@")
         XCTAssertTrue(app.descendants(matching: .any)["mention-picker"].waitForExistence(timeout: 5))
         app.buttons["mention-ws_sales00001"].tap()
@@ -84,7 +84,7 @@ final class DraftAUITests: XCTestCase {
         app.buttons["room-ws_pilatus001"].tap(); XCTAssertTrue(app.buttons["general-ws_pilatus001"].waitForExistence(timeout: 10)); try snap(app, "02-workspace-chats")
         app.terminate()
         app = launch(); let search = app.textFields["chat-search"]
-        XCTAssertTrue(search.waitForExistence(timeout: 15)); search.tap(); search.typeText("Q3"); try snap(app, "03-search")
+        XCTAssertTrue(search.waitToTap(timeout: 15)); search.tap(); search.typeText("Q3"); try snap(app, "03-search")
         app.terminate()
         app = launch(["-mockLong", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
         let details = app.buttons["details-m_longreport000001"]
@@ -101,7 +101,7 @@ final class DraftAUITests: XCTestCase {
         app.terminate()
         app = launch(["-mockTeamChat", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
         let field = app.textViews["composer-field"].exists ? app.textViews["composer-field"] : app.textFields["composer-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 15)); field.tap(); field.typeText("@")
+        XCTAssertTrue(field.waitToTap(timeout: 15)); field.tap(); field.typeText("@")
         XCTAssertTrue(app.descendants(matching: .any)["mention-picker"].waitForExistence(timeout: 5)); try snap(app, "10-at-picker-keyboard")
         app.terminate()
         app = launch(["-mockTeamChat", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q", "-openInfo", "YES"])
@@ -112,8 +112,8 @@ final class DraftAUITests: XCTestCase {
         XCTAssertTrue(app.buttons["info-media"].waitForExistence(timeout: 15)); app.buttons["info-media"].tap(); sleep(1); try snap(app, "13-media-links-files")
         app.terminate()
         app = launch()
-        XCTAssertTrue(app.buttons["new-chat"].waitForExistence(timeout: 15)); app.buttons["new-chat"].tap()
-        if app.buttons["nt-type"].waitForExistence(timeout: 10) { app.buttons["nt-type"].tap() }
+        XCTAssertTrue(app.buttons["new-chat"].waitToTap(timeout: 15)); app.buttons["new-chat"].tap()
+        if app.buttons["nt-type"].waitToTap(timeout: 10) { app.buttons["nt-type"].tap() }
         sleep(1); try snap(app, "14-new-chat-type-keyboard")
         app.terminate()
         // ORCH-5922: the pinned pages and the dashboard sit on their workspace's screen

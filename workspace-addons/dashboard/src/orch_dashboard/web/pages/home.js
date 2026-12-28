@@ -24,9 +24,29 @@ function switchHereRow(row, key) {
 }
 // A row of the quiet list at the foot of Home (O-01 D): something to know that is neither blocked work nor a card of
 // the Review page: an add-on's own row with its buttons, a notice, a wait that is late.
+// ORCH-4795: an add-on that became part of another one which is not on here: turn that one on, or never be asked again
+function movedRow(row, key) {
+  const to = row.turn_on, busy = locks.has(key);
+  const later = button('Not now', 'quiet sm', async () => {
+    if (changeUnavailable() || locks.has(key)) return;
+    locks.add(key); render();
+    try {
+      const result = await act('addon.dismiss', {name:to.old});
+      window.orch.toast(result.ok ? 'You can turn it on later in Settings › Add-ons.' : changeError(result), result.ok ? 'ok' : 'error');
+    } finally { locks.delete(key); render(); }
+  });
+  // the one window that adds an add-on: what it does, one Yes, then its steps (it may have to be installed first)
+  const on = button('Turn on ' + to.label, 'outline sm', () => { if (!changeUnavailable()) addonCatalog(null, to.name, true); });
+  later.dataset.key = key + '-later'; on.dataset.key = key + '-on';
+  later.disabled = on.disabled = busy;
+  return h('div', {className:'card-row home-need need-acts', 'data-key':key, 'data-need-row':row.id},
+    h('div', {className:'grow'}, h('p', {}, h('strong', {}, clean(row.title))), h('p', {className:'meta'}, clean(row.text))),
+    h('div', {className:'acts'}, later, on));
+}
 function noteRow(row) {
   const key = 'need-' + row.id;
   if (row.kind === 'switch:not-here') return switchHereRow(row, key);  // ORCH-5821
+  if (!snapshot && row.source === 'core' && row.turn_on) return movedRow(row, key);
   if (needActs(row).length) return needActionsRow(row, key);
   if (!row.ticket && array(row.answer?.options).length) return needNoticeRow(row, key);
   const t = ticketOf(row.ticket), source = !t && row.source ? addonName(row.source) : '', when = typeof age === 'function' ? age(row.since) : '';
@@ -199,7 +219,13 @@ function listRow(key, title, meta, action, attrs = {}) {
 // A long add-on question (a whole proposal) shows as its first sentence; the full text is in the question card.
 function shortQuestion(text) {
   // "e.g." and "i.e." end no sentence
-  const first = String(text || '').split(/(?<![\s(](?:e\.g|i\.e)\.)(?<=[?.])\s/)[0].trim();
+  const said = String(text || '');
+  let first = said.split(/(?<![\s(](?:e\.g|i\.e)\.)(?<=[?.])\s/)[0].trim();
+  // ORCH-6418: a quote is never cut in its middle: the words before it say what is asked, else the whole quote stays
+  if (first.split('"').length % 2 === 0) {
+    const at = first.lastIndexOf('"'), before = first.slice(0, at).trim().replace(/:$/, ''), end = said.indexOf('"', at + 1);
+    first = before || (end > 0 ? said.slice(0, end + 1).trim() : first);
+  }
   return first.length > 110 ? first.slice(0, 107) + '…' : first;
 }
 // Changes a helper made in its own copy, waiting to be added to the person's files (the signed copies.approve path).

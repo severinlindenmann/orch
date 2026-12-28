@@ -79,6 +79,9 @@ def add_parsers(sub, common) -> None:
     x.add_argument("target", help="an address (http://...) or an HTML file")
     x.add_argument("--width", default=",".join(map(str, DEFAULT_WIDTHS)), metavar="W[,W...]")
     x.add_argument("--height", type=int, metavar="PX", help="default 800 (1080 at 1920, 844 under 500 wide)")
+    x.add_argument(
+        "--scale", default="1", metavar="N", help="picture pixels per page pixel, 1 to 4 (print pages)"
+    )
     x.add_argument("--out", default=".", metavar="FOLDER", help="folder for the pictures")
     x.add_argument("--name", default="shot", help="start of each file name")
     x.add_argument("--wait", type=int, default=8, metavar="SEC", help="longest wait for the page to settle")
@@ -119,6 +122,16 @@ def parse_widths(text: str) -> list[int]:
     if not w or any(not 200 <= n <= 4000 for n in w):
         raise Refused("Widths must be between 200 and 4000.")
     return w
+
+
+def parse_scale(text: str) -> float:
+    try:
+        n = float(text)
+    except ValueError:
+        n = 0.0
+    if not 1 <= n <= 4:  # also refuses "nan"
+        raise Refused("The scale must be a number from 1 to 4, like 2 or 3.125.")
+    return n
 
 
 def target_url(target: str) -> str:
@@ -297,6 +310,7 @@ def page_url(url: str, part: str) -> str:
 
 
 STILL_LOADING = "the page was still loading"
+UNANSWERED = 5  # how often in a row a frame that cannot be asked is asked again
 # Busy in one frame (asked per frame by _busy below). Hidden panels do not affect the picture:
 # their checks may only start when opened (ORCH-2038).
 BUSY_JS = "[...document.querySelectorAll('[aria-busy=\"true\"]')].some(e => !e.closest('[hidden]'))"
@@ -309,18 +323,21 @@ def _frames(tree: dict) -> list[str]:
     return [i for i in ids if i]
 
 
-def _busy(pipe, session: str) -> bool:
+def _busy(pipe, session: str) -> bool | None:
     """Busy anywhere: the page or any iframe in it, at any depth (add-on pages run in an iframe and set
     aria-busy there, ORCH-2021). Each frame is asked through the protocol, never through contentDocument:
     add-on iframes are sandboxed without allow-same-origin and cannot be read from the page (ORCH-2115).
-    Frames in another process are their own attached sessions and are asked the same way."""
+    Frames in another process are their own attached sessions and are asked the same way.
+    None: no frame said it is busy, but one could not be asked (ORCH-6475)."""
     sessions = [session]
+    unknown = False
     for s in sessions:
         sessions += pipe.children.get(s, [])
         try:
             frames = _frames(pipe.call("Page.getFrameTree", session=s).get("frameTree") or {})
         except RuntimeError:
-            continue  # the frame went away meanwhile
+            unknown = True  # the frame went away meanwhile, or did not answer yet
+            continue
         for frame in frames:
             try:
                 ctx = pipe.call(
@@ -332,13 +349,14 @@ def _busy(pipe, session: str) -> bool:
                     session=s,
                 )
             except (RuntimeError, KeyError):
+                unknown = True
                 continue
             if (r.get("result") or {}).get("value"):
                 return True
-    return False
+    return None if unknown else False
 
 
-def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int) -> bytes:
+def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int, scale: float = 1) -> bytes:
     """One picture in a fresh tab. The viewport is set through the protocol, not the window: new
     headless Chrome never makes a window narrower than 500, so a 390 window was laid out 500 wide
     and cut at the right (ORCH-219)."""
@@ -348,7 +366,7 @@ def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int) -> bytes:
         pipe.call("Page.enable", session=s)
         pipe.call(
             "Emulation.setDeviceMetricsOverride",
-            {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False},
+            {"width": width, "height": height, "deviceScaleFactor": scale, "mobile": False},
             session=s,
         )
         pipe.call("Network.enable", session=s)
@@ -365,9 +383,16 @@ def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int) -> bytes:
         pipe.settle(s, QUIET_SEC, deadline)
         # A page that says it is still loading (aria-busy) is waited for; still busy at the end of --wait:
         # no picture, never one of a loading shape (CI pictures on a slow runner, ORCH-312).
-        while _busy(pipe, s):
+        # A frame that could not be asked is asked again, at most UNANSWERED times in a row.
+        misses = 0
+        while (busy := _busy(pipe, s)) is not False:
             if time.monotonic() >= deadline:
-                raise TimeoutError(STILL_LOADING)
+                if busy:
+                    raise TimeoutError(STILL_LOADING)
+                break
+            misses = misses + 1 if busy is None else 0
+            if misses >= UNANSWERED:
+                break
             time.sleep(0.2)
             pipe.settle(s, QUIET_SEC, min(deadline, time.monotonic() + QUIET_SEC))
         shot = pipe.call("Page.captureScreenshot", {"format": "png"}, session=s, timeout=60)
@@ -449,6 +474,7 @@ def shoot(
     height: int | None,
     wait: int,
     pages: list[tuple[str, str]] | None = None,
+    scale: float = 1,
 ) -> list[Path]:
     url = target_url(target)
     browser = find_browser()
@@ -464,7 +490,7 @@ def shoot(
         proc, pipe = _launch(cmd)
         if pages and "#launch=" in url:  # sign in once; the cookie carries every page after it
             try:
-                capture(pipe, url, widths[0], _height(widths[0], height), wait)
+                capture(pipe, url, widths[0], _height(widths[0], height), wait, scale)
             except (TimeoutError, EOFError, RuntimeError, KeyError, ValueError) as e:
                 raise Refused(f"The sign-in link did not open ({e}).") from None
         shown = _no_token(url)
@@ -479,7 +505,7 @@ def shoot(
                 where = page_url(shown, part) if pname else shown
                 try:
                     try:
-                        data = capture(pipe, page, w, _height(w, height), wait)
+                        data = capture(pipe, page, w, _height(w, height), wait, scale)
                     except (TimeoutError, EOFError, BrokenPipeError) as e:
                         # A loaded machine can leave a browser stuck (a call unanswered, CI, ORCH-796) or
                         # end it mid-picture (a Windows VM, ORCH-4176). A stuck browser stays stuck, so a
@@ -498,7 +524,7 @@ def shoot(
                             if not gone:
                                 raise
                             proc, pipe = _launch(cmd)
-                        data = capture(pipe, page, w, _height(w, height), wait)
+                        data = capture(pipe, page, w, _height(w, height), wait, scale)
                 except (TimeoutError, EOFError, OSError, RuntimeError, KeyError, ValueError) as e:
                     hint = ""
                     if str(e) == STILL_LOADING and "#launch=" not in url and url.startswith("http"):
@@ -577,6 +603,7 @@ def dispatch(args, root: Path) -> bool:
         args.height,
         args.wait,
         parse_pages(getattr(args, "page", None)),
+        parse_scale(args.scale),
     )
     if getattr(args, "json", False):
         print(json.dumps({"files": [str(f) for f in files]}))

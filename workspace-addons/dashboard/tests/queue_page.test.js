@@ -133,6 +133,26 @@ test('another ticket to wait for replaces only the wait shown: the other waits s
   assert.deepEqual(await change(after('b', 'run', {more:0}), {waitTo:'K-new'}), [{ticket:'t_b', on:'K-new', event:'review'}]);
   assert.deepEqual(await change(after('b', 'new', {more:1}), {waitTo:'K-new'}), [], 'the ticket it waits for already: nothing is sent, nothing is cleared');
 });
+// #6484: with no add-on on that starts waiting tickets (state.starts_waits, ORCH-5105) no words here promise a start
+function words(starts_waits, row = after('b', 'run')) {
+  const kid = (tag, attrs = {}, ...kids) => Object.assign(h(tag, attrs, ...kids), {append(...n) { this.children.push(...n); }, addEventListener() {}}), sheets = [];
+  const c = {h:kid, snapshot:false, state:{starts_waits, runs:[]}, fragment:(...k) => kid('fragment', {}, k), iconEl:() => null, href:id => '#ticket/' + id, addons:() => [],
+    dialog:() => { const d = kid('dialog'); sheets.push(d); return {d}; }, window:{DashHelpers:helpers, orch:{open() {}, close() {}, toast() {}}, matchMedia:() => ({matches:false})}};
+  vm.createContext(c); vm.runInContext(fs.readFileSync(path.join(WEB, 'pages/queue.js'), 'utf8'), c);
+  vm.runInContext('queueFollow = () => {}; queueSettings = () => null; qUi.data = ' + JSON.stringify({running:[t('run')], line:[], after:[row]}), c);
+  const legend = text(nodes(c.queuePage()).find(n => n.attrs['data-key'] === 'queue-legend')).trim();
+  c.queueHow(); c.queueWait(row.id);
+  return {legend, sheets:sheets.map(text).join(' ')};
+}
+test('no word on the Queue page promises a start that nothing here makes', () => {
+  const off = words(false), on = words(true);
+  assert.match(off.legend, /waits until the ticket above is in Review or Done\. Nothing starts it by itself here\.$/);
+  assert.doesNotMatch(off.legend + off.sheets, /starts by itself|Start when that ticket/);
+  assert.match(off.sheets, /“Ticket b” waits for the ticket you pick here\./);
+  assert.match(on.legend, /starts by itself when the ticket above is in Review or Done$/);
+  assert.match(on.sheets, /“Ticket b” starts by itself after the ticket you pick here\./);
+  assert.match(words(false, after('b', 'x', {on:null, on_key:'WEB-9', workspace:'ws_o'})).legend, /starts by itself/, 'another workspace starts it on arrival');
+});
 test('Move to To do on a followed ticket the state does not list yet sends the revision the Queue read (ORCH-5740)', async () => {
   const sent = [];
   const c = {h, snapshot:false, window:{DashHelpers:helpers}, ticketOf:() => null, actRetry:async (op, args) => { sent.push([op, args()]); return {ok:true}; }};

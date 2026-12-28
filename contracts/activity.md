@@ -1,7 +1,7 @@
 # The record: `orch.activity/1`
 
 orch records once what agents do: every step, the skill, built-in tool, connection (MCP) and key it used, every helper and
-job, and how it ended. Focus shows it live, the ticket page keeps it, Insights counts it. Every view reads it the same way:
+job, and how it ended. Focus shows it live, the ticket page keeps it, Usage counts it. Every view reads it the same way:
 through `orch record … --json` (add-ons never read the files).
 
 Schema: `activity.schema.json` (one event, plus `$defs/detail_file`). Examples: `examples/activity/`, `examples/activity-detail/`.
@@ -38,12 +38,12 @@ The core names no agent tool here: tool-specific mapping lives in the collectors
   outbox-usage/<YYYY-MM-DD>.json      daily counts waiting for the relay (usage-counts.md)
 ```
 
-Inside the workspace (not the orch home): if the workspace folder syncs to a cloud drive, the records sync too; Insights
+Inside the workspace (not the orch home): if the workspace folder syncs to a cloud drive, the records sync too; Settings
 settings says so. Folders are 0700, files 0600 (POSIX). The record never follows a symlink (`.orch/record` or any part of it
 being a symlink → the writer refuses).
 
 **Recording since.** `meta.json` `since` is set when the first event is written. Nothing is migrated from the old Focus step
-log; Insights shows "Recording since Mon 16 Nov 2026".
+log; Settings shows "Recording since Mon 16 Nov 2026".
 
 ## Ids
 
@@ -229,15 +229,25 @@ keeps) and `files_normalise` (producer normalisation).
 record (default record 90 / 2048; human-proof.md, Settings), so a file value alone never keeps more; a file value is
 snapped down to the list with a floor of 30 / 512, so a file edit alone never makes pruning delete nearly everything. Raising either needs an
 `insights.settings` proof bound to the new value (target `insights.keep_days=365`); lowering does not, and deletes nothing at once (the next pruning applies it).
-**Built so far (ORCH-5937):** once a day (`orch doctor data --clean`, datalimits.py) only the detail folders go, by age and
-by size (`apply_retention(details_only=True)`). No writer records `done` yet, so a run also counts as over when its last line is a day
-old and no ticket claims it. The fold into `counts/<day>.json` is not built, so run files stay and the counts are whole.
-The full rule, once the fold exists: pruning runs when a run ends and once a day:
+**What runs (ORCH-5937, #6658):** once a day (`orch doctor data --clean`, datalimits.py,
+`apply_retention(details_only=True, may_go=…)`):
+- the detail folders go by age and by size. The newest run of a ticket that is Working or Waiting keeps its details. The runs
+  are counted one by one only when all of `detail/` is over `max_mb`.
+- the run file (and `jobs/<run>/`) of a run that ended more than `keep_days` ago goes too, folded into `counts/<day>.json`
+  first. By age alone, never for size, and only when nothing reads it any more: the run was read without any problem, its
+  one ticket is done, dropped or gone, it has no `key.use` line (the ticket page lists those), and no add-on with
+  `reads_record` in its manifest has data on the ticket. Every other run file stays.
+
+When a run ends, orch writes `run.state` with `done`, `failed` or `stopped` (`via: core`) into its run file, if it has one. A
+run without that line (an older orch, a computer that went off) counts as over when its last line is a day old and no ticket
+claims it. The background pass rests as long as it works, and one that was stopped goes on at the next start.
+`orch doctor data --clean --dry-run` says what would go (#6752).
+The order:
 1. Before anything is deleted, the run is folded into `counts/<day>.json` (counts never depend on detail).
    Fold must be idempotent per run: retention may fold again after a run was skipped.
 2. Runs that ended more than `keep_days` ago lose their detail folder and their run file (and `jobs/<run>/`).
 3. While the record is over `max_mb`: delete the detail folder of the oldest ended run, then (when no detail is left) the
-   oldest ended run file. A running run is never pruned.
+   oldest ended run file (the daily pass leaves run files out of this step). A running run is never pruned.
 4. Counts are kept until "Delete all records". "Delete detail for this ticket" (`orch record delete-detail <ticket>`, a
    person only: `record.delete_detail` proof, invariant H1) deletes the detail files that ticket's own lines point at and sets nothing else; events then show "details not available".
 A run that is not ok or has pending lines is skipped; other runs proceed.

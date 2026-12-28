@@ -35,6 +35,8 @@ Admin commands:
   cleanup [--dry-run]                remove history (messages, files, problem reports, log lines) of workspaces
                                      that no longer exist; take a backup of relay.db first
   keys show                          show this relay's code (partners compare it on a call) and its address
+  name set <name>                    the name partners see for this relay (your company, for example)
+  name clear                         partners see its address again
   keys new --confirm-lost            make new relay keys after the old ones were lost (only then); every
                                      partner must connect again and compare the new code
   partners list                      list partner relays, open invites and blocked codes
@@ -94,6 +96,8 @@ pub enum AdminWhat {
     GroupsTalk(String, String, bool),
     Cleanup,
     KeysShow,
+    /// the relay's name; None = its address again
+    Name(Option<String>),
     KeysNew,
     /// `partners …` (ORCH-3384): the words after `partners`.
     Partners(Partners),
@@ -181,6 +185,9 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
         }
         ["cleanup"] => AdminWhat::Cleanup,
         ["keys", "show"] => AdminWhat::KeysShow,
+        ["name", "set", name @ ..] if !name.is_empty() => AdminWhat::Name(Some(name.join(" "))),
+        ["name", "clear"] => AdminWhat::Name(None),
+        ["name", ..] => return Err("name needs set <name>, or clear.".into()),
         ["keys", "new"] if a.confirm_lost => AdminWhat::KeysNew,
         ["keys", "new"] => {
             return Err("keys new makes new relay keys and every partner must connect again. It is only for keys that are lost: add --confirm-lost.".into())
@@ -242,6 +249,7 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
             AdminWhat::WorkspacesList
                 | AdminWhat::GroupsList
                 | AdminWhat::KeysShow
+                | AdminWhat::Name(_)
                 | AdminWhat::KeysNew
                 | AdminWhat::Partners(_)
         )
@@ -622,6 +630,19 @@ async fn run_with(c: &Client, a: Admin) -> Result<String, String> {
             let (_, v) = c.call(Method::GET, "/admin/api/relay-card").await?;
             out.push_str(&keys_text(&v));
         }
+        AdminWhat::Name(name) => {
+            let (_, v) = c
+                .call_with(
+                    Method::PUT,
+                    "/admin/api/relay-card",
+                    Some(serde_json::json!({ "name": name })),
+                )
+                .await?;
+            out.push_str(&format!(
+                "Partners see this relay as: {}\nPartners you are connected with see it within a day.\n",
+                v["name"].as_str().unwrap_or("")
+            ));
+        }
         AdminWhat::KeysNew => {
             let (_, v) = c
                 .call_with(
@@ -886,6 +907,9 @@ mod tests {
             &["admin", "workspaces", "remove"],
             &["admin", "workspaces", "list", "--dry-run"],
             &["admin", "keys", "new"],
+            &["admin", "name"],
+            &["admin", "name", "set"],
+            &["admin", "name", "clear", "--dry-run"],
             &["admin", "keys", "show", "--confirm-lost"],
             &["admin", "keys", "show", "--dry-run"],
             &["admin", "partners", "accept"],

@@ -67,10 +67,11 @@ enum TicketTabRules {
 }
 
 extension AppModel {
-    func recentTickets(_ limit: Int = TicketTabRules.recentStep) -> [Ticket] {
+    /// `keep`: the page's filter, tried before the limit counts.
+    func recentTickets(_ limit: Int = TicketTabRules.recentStep, keep: (Ticket) -> Bool = { _ in true }) -> [Ticket] {
         // straight from the tickets (ORCH-6217): the chat rows also count what is unread in every chat, which no line here says
         let data = chatData, known = Set(shownWorkspaces.map(\.id))   // not those hidden on this phone (ORCH-6215)
-        return TicketTabRules.recentTickets(data.tickets.filter { known.contains($0.workspace) }, pins: shownPins, erased: data.erased, limit: limit)
+        return TicketTabRules.recentTickets(data.tickets.filter { known.contains($0.workspace) && keep($0) }, pins: shownPins, erased: data.erased, limit: limit)
     }
 
     func isPinned(_ workspaceId: String, _ ticketId: String) -> Bool {

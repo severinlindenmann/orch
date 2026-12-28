@@ -1191,6 +1191,14 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if "--" in argv:  # act <verb> --by X --json -- <target>
@@ -1199,7 +1207,8 @@ def main(argv: list[str] | None = None) -> int:
             print("Refused: a target never starts with -.", file=sys.stderr)
             return 2
         argv = argv[:i] + argv[i + 1 :]
-    args = parser().parse_args(argv)
+    ap = parser()
+    args = ap.parse_args(argv)
     try:
         root = Path(args.dir) if args.dir else find_workspace(Path.cwd())
         if args.cmd in (None, "now"):
@@ -1273,11 +1282,13 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_act(args, root)
         raise Refused("Unknown command. See: orch monitor --help")
     except Refused as e:
+        _hand(e, ap, argv)
         if getattr(args, "json", False):
             print(json.dumps({"error": str(e)}))
         print(f"Refused: {e}", file=sys.stderr)
         return 2
     except RuntimeError as e:
+        _hand(e, ap, argv)
         if getattr(args, "json", False):
             print(json.dumps({"error": str(e)}))
         print(f"Refused: {e}", file=sys.stderr)

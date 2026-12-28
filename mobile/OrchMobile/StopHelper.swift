@@ -29,11 +29,14 @@ enum StopRules {
         return run != nil ? .working : nil
     }
 
-    static func pill(_ s: Show) -> String {
-        switch s { case .working, .again: "Working"; case .stopping, .waiting: "Stopping…"; case .stopped: "Stopped" }
+    /// `away`: the computer is not reachable, so nobody knows that it works; the button stays, a Stop waits for it (ORCH-6362).
+    static func pill(_ s: Show, away: Bool = false) -> String {
+        if away, s == .working || s == .again { return "Stop" }
+        return switch s { case .working, .again: "Working"; case .stopping, .waiting: "Stopping…"; case .stopped: "Stopped" }
     }
-    static func title(_ s: Show, at: String?) -> String {
-        switch s {
+    static func title(_ s: Show, at: String?, away: Bool = false) -> String {
+        if away, s == .working { return TicketStepWords.notReachable }
+        return switch s {
         case .working: "The helper is working"
         case .stopping: "Stopping…"
         case .waiting: "Will stop when the computer is back."

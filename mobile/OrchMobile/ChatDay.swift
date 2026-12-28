@@ -54,10 +54,10 @@ enum ChatDay {
         return formatter.string(from: date)
     }
 
-    /// One search rule for Older messages: the trimmed query, case-insensitive; an empty query matches everything.
+    /// One search rule for Older messages: every word, in any order (SearchWords); an empty query matches everything.
     static func matches(_ text: String, _ q: String) -> Bool {
-        let query = q.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty || text.localizedCaseInsensitiveContains(query)
+        let words = SearchWords(q)
+        return words.isEmpty || words.match(text)
     }
 
     /// Keep whole days so opening a search result retains its surrounding conversation.

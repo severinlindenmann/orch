@@ -586,7 +586,7 @@ function pageRoute() {
   if (hash === '#addons' && !snapshot && typeof window.DashAddons === 'object') return {kind:'addons', hash:'#addons'};
   if (hash === '#new') { if (!snapshot) return {kind:'new', hash:'#new'}; history.replaceState(null, '', '#home'); return {kind:'home', hash:'#home'}; }
   // #settings is the Settings home (layout M, ORCH-4149); #settings/<page> opens that page (r.hash stays #settings).
-  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|limits|safety|notify|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
+  const settingsHash = /^#settings(?:\/(general|signin|people|agent|helper|phone|contacts|inbox|rules|limits|computers|safety|notify|copies|problems|about|addons(?:\/[a-z][a-z0-9-]{1,31})?))?$/.exec(hash);
   if (settingsHash && !snapshot && state?.settings) { const [named, addon] = (settingsHash[1] || 'home').split('/'), tab = {helper:'agent', contacts:'phone'}[named] || named; return {kind:'settings', hash:'#settings', tab, addon:addon || null}; }
   // the Documentation page (book icon next to Settings, pages/docs.js): #docs, #docs/<page>, #docs/g-<group>
   const docsHash = /^#docs(?:\/([a-z][a-z0-9-]{1,41}))?$/.exec(hash);
@@ -608,6 +608,11 @@ function pageRoute() {
     // proposal): it goes to the frame as the page's own hash.
     const own = /^#addon\/([a-z][a-z0-9-]{1,31})(?:\/([A-Za-z0-9_./-]*))?(?:#([A-Za-z0-9_/-]*))?$/.exec(hash);
     if (own && !(own[2] || '').startsWith('/') && !(own[2] || '').includes('..') && addons().some(a => a.name === own[1] && a.page)) return {kind:'page', id:own[1], path:own[2] || '', ...(own[3] ? {inner:own[3]} : {}), hash};
+    // ORCH-4795: Insights is the Work part of Usage now. An old link opens it; with Usage off, its place in Settings.
+    if (/^#addon\/insights(?:[/#]|$)/.test(hash) && !addons().some(a => a.name === 'insights')) {
+      if (addons().some(a => a.name === 'usage' && a.page)) return {kind:'page', id:'usage', path:'', inner:'work', hash:'#addon/usage#work'};
+      if (!snapshot && state?.settings) return {kind:'settings', hash:'#settings', tab:'addons', addon:'usage'};
+    }
     if (hash.startsWith('#addon/')) {
       const id = decodeURIComponent(hash.slice(7));
       if (addons().some(a => a.name === id && a.dashboard)) return {kind:'addon', id, hash};

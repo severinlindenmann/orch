@@ -290,7 +290,7 @@ def ask(root: Path, t: dict, w: dict, why: str, other: str, by: str) -> bool:
 
 def _wait_again(root: Path, tid: str, by: str) -> bool:
     """ORCH-4850: the wait the question was about is gone and nothing starts now, so the ticket waits on its
-    other waits at once, not only after a run (tickets._keep_waits_after_question). False: it has none."""
+    other waits at once, not only after a run (tickets_questions.py does it). False: it has none."""
     from orch import tickets
 
     def op(ticket):

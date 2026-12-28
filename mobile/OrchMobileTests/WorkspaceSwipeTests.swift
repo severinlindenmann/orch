@@ -5,7 +5,7 @@ import XCTest
 @MainActor
 final class WorkspaceSwipeTests: XCTestCase {
     private let pilatus = "ws_pilatus001", reports = "ws_reports001"
-    private static let kept = [HiddenWorkspaces.defaultsKey, AppModel.readAllKey, ReadMarks.key, "v2ReadSent", "workspaceAlias"]
+    private static let kept = [HiddenWorkspaces.defaultsKey, AppModel.readAllKey, NeedsRead.defaultsKey, ReadMarks.key, "v2ReadSent", "workspaceAlias"]
     private var dir = URL(fileURLWithPath: "/")
 
     override func setUp() async throws {

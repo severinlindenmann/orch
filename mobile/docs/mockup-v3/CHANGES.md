@@ -256,3 +256,60 @@ Read (a helper has it); "is working…" shows only while a helper has it.
   workspace confirms, then "<workspace> is working…" (the dashboard said "is thinking…").
 - **+** works while answering in own words: up to 10 pictures or files stand above the box, each with a remove button. They go
   first; the answer names them ("See pot.jpg") and leaves only when they have arrived.
+
+## 27 Dec Reading empties Needs you (ORCH-6352)
+
+**Read all** on a workspace, and the new **Mark as read** on a ticket (under its entry on Needs you, and in the long press
+of its row), take its entries off Needs you and out of the red number. Nothing is answered: the question stands in the
+ticket with its buttons, and on the computer. Undo brings them back. A new or changed question comes back by itself.
+At the end of Needs you one quiet line, "2 read, still open", shows them again. Only opening a ticket takes nothing away.
+
+## 27 Dec A filter on Tickets that stays (ORCH-6353)
+
+On top of Tickets: **All, Active, Needs you**, and a menu with the workspaces (one, several or all). The last choice is
+there after a restart; there is no setting for it. Active leaves out Done and Won't do. When the filter leaves nothing,
+the page says which filter hides how many tickets, with **Show all tickets**. The search looks through every ticket,
+also in a workspace hidden on this phone, and says so on the row ("hidden on this phone").
+
+## 27 Dec What you answered to a result stays in the chat (ORCH-6358)
+
+- **Accept** leaves one quiet line in the ticket's chat: "✓ You accepted this · 09:35". **Ask for changes** leaves your
+  words as your own message. Both are there after a restart, and never twice. Only what this phone answered is shown.
+- **The top of the ticket** says "✓ Accepted" right after Accept, until the computer answers (ORCH-6383). The web app too.
+- **Search** goes by words: "customer bern" finds "Reply to the customer in Bern". Every word must be there, in any order;
+  capitals and accents do not matter. It is the computers' rule.
+- **Largest letters:** "Workspaces" gets smaller instead of breaking; the workspaces on New ticket stand one under the other
+  when a word of a name does not fit.
+- **A question in a chat** ends in one row, as on Needs you: Write your own, Discard, the date. One under the other only
+  when the letters are too large.
+- **Settings:** every heading in sentence case ("Preferences").
+- The relay web app keeps the same line and message in the ticket chat (`relay/web-app/ticket-accepted.html`).
+
+## 27 Dec Needs you as one walk (ORCH-6361)
+
+- **Accept on the card:** a result that is one picture or one page stands on its card (`#/needs?one`), large enough to
+  check. A tap opens it in full. **Accept** goes out after 5 seconds; Undo takes it back until then, also when the app is
+  closed meanwhile. A page longer than the card, or one with more pages, says **Open in full** first. Several files, a PDF
+  or a web link keep **Open the result**.
+- **On to the next:** after an answer in a chat a bar above the message box names the next one that needs you. **Next**
+  opens it, the X closes the bar.
+- **Nothing needs you** (`#/needs?nothing`): what is worked on now with its step, and what was finished today, three of each
+  at most. "Computer not reachable" stands in place of the step. When there is nothing at all, only the one line.
+- **Why an answer is suggested:** "Suggested: TIMESTAMP. The old files carry a time of day." No reason, no line.
+- The relay web app has the same (`relay/web-app/needs-result.html`, `ticket-next.html`, `needs-nothing.html`), without the
+  5 seconds of Undo: closing the browser tab would lose the answer.
+
+## 27 Dec A computer that is not reachable, the head of a ticket, the Inbox bar, short Settings (ORCH-6362, the owner's picks of ORCH-6354)
+- **Tickets:** a working ticket says its step, "Working · step 2 of 4: Read the export file". Its computer is not reachable: "Computer not reachable" in amber instead. Other tickets as before.
+- **In the ticket:** "Computer not reachable · Home" under the title, and above the message box "Not reachable since 05:57. It reads your text when it is back." The banner is gone. A finished ticket keeps "Done". While it is not reachable nothing says Working: the button top right reads **Stop**, and Chat info and the chats of the workspace say "Computer not reachable" too.
+- **The title** of a ticket takes two lines. The row "In this chat …" with **Add** comes only when a second workspace takes part; **Add to this chat** is always in Chat info.
+- **Files and links · 7** stands in the row with the steps and opens everything of the ticket, newest first (the screen Media, links and files, first tab **All**). Nothing shared: no button. No steps: the row has only this button.
+- **Inbox:** with items picked, only the bar at the bottom has buttons, and it names the ticket: "2 picked, for PIL-412 Kitchen offer Meier". New ticket and Delete are behind its "…".
+- **Settings** fits on one screen: "9 workspaces" / "8 online · Home not reachable" opens the list, **Security** opens Accepted workspaces only and the fingerprint.
+- The relay web app: the same in its list and ticket (`relay/web-app/ticket-not-reachable.html`), Add as an icon in the head, and the workspaces of Settings behind one line.
+
+## 27 Dec Dashboard and pinned pages above the chats (ORCH-6216, owner: "feels a bit out of place")
+
+On a workspace's screen the row with Dashboard and the pinned pages stands right under the header, above General chat,
+as the mockup already draws it. It never stands between General chat and the other chats. General chat stays the first
+chat.

@@ -158,6 +158,8 @@ def rfc6052_v4(ip: ipaddress.IPv6Address, plen: int) -> ipaddress.IPv4Address:
 def blocked_ip(ip: IP, local_nets: Iterable[NET] = (), nat64: Iterable[NET] = ()) -> str | None:
     """Why the browser may not connect to this address, in plain words; None when it may."""
     local_nets = tuple(local_nets)
+    if ip in METADATA:  # some are public addresses (168.63.129.16), so the ranges below do not hold them
+        return f"{ip} is a cloud metadata address"
     if isinstance(ip, ipaddress.IPv6Address):
         for inner in embedded_v4(ip, nat64):
             why = blocked_ip(inner, local_nets, ())
@@ -210,7 +212,9 @@ def norm_site(site: str) -> str:
     return s
 
 
+ALL = "*"  # alone in a list it is the switch "All sites" (ORCH-6376), never a site: norm_site refuses it
 _SPLIT = re.compile(r"[\s,;]+")
+_BULLET = re.compile(r"^\s*\*\s+(?=[^\s,;])")  # "* sbb.ch" on a line: a list copied with its bullets
 PASTE_MAX = 20000  # entries looked at in one pasted list
 
 
@@ -218,14 +222,19 @@ def norm_many(entries) -> dict:
     """A pasted list as it would be stored (O-21): entries split at spaces, commas, semicolons and line ends,
     each through norm_site, so "*.20min.ch", "https://www.20min.ch/zuerich" and "20min.ch." read as written
     here: {"sites": the names, each once, in the order given; "changed": [{"entry", "site"}] where the stored
-    name differs from what was typed; "refused": [{"entry", "why"}]; "repeats": how many said a name again}."""
+    name differs from what was typed; "refused": [{"entry", "why"}]; "repeats": how many said a name again; "all":
+    an entry is "*" alone, the switch "All sites" ("*.example.com" is that one site, and a "*" in front of a name on
+    its line is a bullet)}."""
     if isinstance(entries, str):
-        entries = _SPLIT.split(entries)
-    out: dict = {"sites": [], "changed": [], "refused": [], "repeats": 0}
+        entries = _SPLIT.split("\n".join(_BULLET.sub("", line) for line in entries.splitlines()))
+    out: dict = {"sites": [], "changed": [], "refused": [], "repeats": 0, "all": False}
     seen: set[str] = set()
     for raw in list(entries)[:PASTE_MAX]:
         entry = raw.strip() if isinstance(raw, str) else ""
         if not entry:
+            continue
+        if entry == ALL:
+            out["all"] = True
             continue
         try:
             site = norm_site(entry)
@@ -252,8 +261,9 @@ def site_allowed(host: str, sites: Iterable[str]) -> bool:
     return any(h == s or h.endswith("." + s) for s in sites)
 
 
-def check_target(host: str, port: int, sites: Iterable[str]) -> str | None:
-    """The checks that need no lookup, in order. None = go on and look the name up."""
+def check_target(host: str, port: int, sites: Iterable[str], every: bool = False) -> str | None:
+    """The checks that need no lookup, in order. None = go on and look the name up. every: "All sites" is on, so
+    the list is not asked; every other check stays."""
     if port not in ALLOWED_PORTS:
         return f"port {port} is not a web port"
     why = blocked_name(host)
@@ -261,7 +271,7 @@ def check_target(host: str, port: int, sites: Iterable[str]) -> str | None:
         return why
     if literal_ip(host) is not None:
         return "the browser opens sites by name only, not by address"
-    if not site_allowed(host, sites):
+    if every is not True and not site_allowed(host, sites):
         return f"{host.lower().rstrip('.')} is not on the site list (this ticket's or the workspace's)"
     return None
 
@@ -296,14 +306,28 @@ def resolve_checked(
     return (v4 or addrs)[0], "allowed"
 
 
+# what a lookup says when the name has no IPv6 address: the network has no prefix of its own
+_NO_ADDRESS = frozenset(
+    getattr(socket, n) for n in ("EAI_NONAME", "EAI_NODATA", "EAI_ADDRFAMILY") if hasattr(socket, n)
+)
+
+
 def nat64_prefixes(getaddrinfo=socket.getaddrinfo) -> list[NET]:
-    """The network's own NAT64 prefixes (RFC 7050: the AAAA answers for ipv4only.arpa). The prefix length is
-    found from where the well-known 192.0.0.170/171 sits in the answer (RFC 6052: 32 to 96 bits)."""
+    """The network's own NAT64 prefixes, [] also when they could not be read (read_nat64 tells the two apart)."""
+    return read_nat64(getaddrinfo) or []
+
+
+def read_nat64(getaddrinfo=socket.getaddrinfo) -> list[NET] | None:
+    """The network's own NAT64 prefixes (RFC 7050: the AAAA answers for ipv4only.arpa); [] when it has none, None
+    when the lookup failed. The prefix length is found from where the well-known 192.0.0.170/171 sits in the
+    answer (RFC 6052: 32 to 96 bits)."""
     out: list[NET] = []
     try:
         infos = getaddrinfo("ipv4only.arpa", 80, family=socket.AF_INET6, type=socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        return out if e.errno in _NO_ADDRESS else None
     except (OSError, UnicodeError):
-        return out
+        return None
     known = {ipaddress.IPv4Address("192.0.0.170"), ipaddress.IPv4Address("192.0.0.171")}
     for *_, sa in infos:
         try:

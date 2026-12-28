@@ -1,12 +1,14 @@
 """One real Chromium for the whole workspace (ORCH-4534, concept ORCH-4531 option A): its folder, its screen, how it
-starts and how it ends. Linux for now; the Mac waits for ORCH-4533.
+starts and how it ends. Linux and macOS.
 
 - Started as a plain program, never by Playwright: automation switches, `--remote-debugging-port=0` and a debugging
   pipe all make a site see an automated browser and refuse it (spike ORCH-4533). orch picks a free port on 127.0.0.1;
   only the door (door.py) knows it.
 - Its folder is in the person's own orch folder, never in the workspace: `<orch home>/browse/<workspace id>/` (0700),
   so a synced or copied workspace carries no sign-in.
-- It draws on a screen of its own (Xvfb: a free display number it picks itself, no network, its own access cookie).
+- On Linux it draws on a screen of its own (Xvfb: a free display number it picks itself, no network, its own access
+  cookie). On a Mac it is a window on the person's screen: it starts with none, and the door opens it minimised, the
+  one way that leaves the person's own program in front (spike ORCH-4533).
 - `--restore-last-session` keeps logins that have no end date (session cookies) over a close and a crash.
 - It is always asked to close first; a kill can lose the last half minute of cookies.
 """
@@ -72,8 +74,13 @@ class NoBrowser(Exception):
     """The browser cannot start here; the text says what to do."""
 
 
+def mac() -> bool:
+    """The browser is a window on the person's own screen here."""
+    return sys.platform == "darwin"
+
+
 def supported() -> bool:
-    return sys.platform == "linux"
+    return sys.platform == "linux" or mac()
 
 
 def child_env(**more: str) -> dict[str, str]:
@@ -98,6 +105,8 @@ def _is_snap(path: str) -> bool:
 
 
 def system_browser() -> str | None:
+    if mac():  # only the downloaded browser was tested there, and never the person's own Chrome
+        return None
     for name in ("chromium", "chromium-browser"):
         p = shutil.which(name)
         if p and not _is_snap(p):
@@ -119,7 +128,12 @@ def downloaded_browser() -> str | None:
         _, sep, where = line.partition("Install location:")
         folder = Path(where.strip())
         if sep and folder.name.startswith("chromium-") and (folder / "INSTALLATION_COMPLETE").is_file():
-            return next((str(p) for p in sorted(folder.glob("chrome-linux*/chrome"))), None)
+            program = (
+                "chrome-mac*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+                if mac()
+                else "chrome-linux*/chrome"
+            )
+            return next((str(p) for p in sorted(folder.glob(program))), None)
     return None
 
 
@@ -134,10 +148,23 @@ def find_browser() -> str:
 # ------------------------------------------------------------------ processes of an earlier run
 
 
-def _procs_with(word: str, skip: str = "") -> list[int]:
-    """This user's processes that have exactly this word in their command line (Linux). Never a stored pid: a pid
-    can belong to another program by now."""
+def _ps(*args: str) -> list[str]:
+    """macOS has no /proc. Its own ps, with a UTF-8 locale so that a folder with an umlaut reads as it is."""
+    r = subprocess.run(
+        ["/bin/ps", "-ww", *args], check=False, capture_output=True, env={"LC_ALL": "en_US.UTF-8"}, timeout=10
+    )
+    return os.fsdecode(r.stdout).splitlines()
+
+
+def _processes() -> list[tuple[int, bytes]]:
+    """(pid, command line) of this user's processes."""
     out = []
+    if mac():
+        for row in _ps("-x", "-U", str(os.getuid()), "-o", "pid=,command="):
+            pid, _, line = row.strip().partition(" ")
+            if pid.isdigit():
+                out.append((int(pid), os.fsencode(line.strip())))
+        return out
     for p in Path("/proc").glob("[0-9]*"):
         try:
             if p.stat().st_uid != os.getuid():
@@ -145,16 +172,41 @@ def _procs_with(word: str, skip: str = "") -> list[int]:
             words = (p / "cmdline").read_bytes().split(b"\0")
         except OSError:
             continue
+        out.append((int(p.name), b" ".join(words)))
+    return out
+
+
+def command_words(pid: object) -> set[str] | None:
+    """The words of the command of the process with that number; None when there is no such process. Linux keeps them
+    apart, so an argument with a space in it stays one word; a Mac's ps only has the whole line."""
+    if not isinstance(pid, int):
+        return None
+    if mac():
+        return next((set(os.fsdecode(line).split()) for p, line in _processes() if p == pid), None)
+    try:
+        return {os.fsdecode(w) for w in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")}
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+
+
+def _procs_with(word: str, skip: str = "") -> list[int]:
+    """This user's processes that have exactly this word in their command line. Never a stored pid: a pid can belong
+    to another program by now."""
+    out = []
+    for pid, args in _processes():
         # Chromium rewrites its command line with spaces, so a word may sit inside one long string
-        line = b" " + b" ".join(words) + b" "
+        line = b" " + args + b" "
         if b" " + os.fsencode(word) + b" " in line and not (skip and os.fsencode(skip) in line):
-            out.append(int(p.name))
+            out.append(pid)
     return out
 
 
 def _alive(pid: int) -> bool:
     with contextlib.suppress(OSError, ChildProcessError):
         os.waitpid(pid, os.WNOHANG)
+    if mac():
+        state = "".join(_ps("-o", "stat=", "-p", str(pid))).strip()
+        return bool(state) and not state.startswith("Z")
     try:
         return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] != "Z"
     except (OSError, IndexError):
@@ -198,7 +250,7 @@ class Browser:
 
     @property
     def headless(self) -> bool:
-        return self.proc is not None and not self.display
+        return self.proc is not None and not self.display and not mac()
 
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -234,7 +286,7 @@ class Browser:
 
     def _start_screen(self) -> None:
         self.display = ""
-        if not shutil.which("Xvfb"):
+        if mac() or not shutil.which("Xvfb"):
             return
         # an access cookie of its own: without one any user of this computer could look at the screen
         cookie, name = secrets.token_bytes(16), b"MIT-MAGIC-COOKIE-1"
@@ -304,13 +356,15 @@ class Browser:
             "--proxy-bypass-list=<-loopback>",  # this computer's own addresses go through the filter too
             *FLAGS,
         ]
+        if mac():  # any window at start takes the front from the person's program (spike ORCH-4533)
+            return [*out, "--no-startup-window"]
         if not self.display:
             out.append("--headless=new")  # no screen: the last resort, some sites refuse it
         return [*out, "about:blank"]
 
     def start(self, proxy_port: int, log: Path, program: str | None = None) -> None:
         if not supported():
-            raise NoBrowser("The real browser works on Linux for now. Use orch browse open here.")
+            raise NoBrowser("The real browser works on Linux and macOS. Use orch browse open here.")
         if os.getuid() == 0:
             raise NoBrowser("The real browser does not run as root. Run orch as a normal user.")
         program = program or find_browser()

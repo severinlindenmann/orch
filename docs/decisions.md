@@ -3,6 +3,16 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-27 (ORCH-6405, owner picked words A on q1): **a Merge click approves a change only when its card said so.**
+  Where GitHub may want the person's review, the card says "Your click also approves this exact version on GitHub."
+  (a CI workflow card keeps its own sentence). A card without these words adds no review; GitHub then refuses and
+  the reason goes back to the helper.
+- 2026-12-27 (ORCH-6376; owner on ORCH-4531, 18 Dec: "right now full access"): **a person can let the browser open every
+  site** with one switch, All sites; the list is kept and counts again when it is off. Only a person turns it on, a helper asks
+  with one card. This is for the walled browser (macOS and Windows), which still only reads and keeps this computer, the
+  local network and cloud metadata addresses closed; Linux's shared browser (ORCH-4535) opens every site anyway.
+- 2026-12-27 (ORCH-5187, owner answer on q1): **the actions the CI workflows run are protected like the workflows.**
+  Every pull request that changes a file in `.github/actions/` waits for the owner's Merge click.
 - 2026-12-27 (ORCH-6224, owner approved questions 1 and 3 on ORCH-6222): **a space set to Sort and start starts helpers
   by itself, for clean mail too.** Off by default, only a person turns it on per space. Only what the Gatekeeper found
   clean (or a person's own item) starts one, at most 10 a day per space, and only while Start tickets by themselves is
@@ -116,6 +126,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   a person at a terminal chooses the sign-in and its account (`python -m orch.spare use`), kept in the orch home and
   never in `.orch/config.toml`. The session there works without asking, whatever the workspace's permission mode is;
   the person says yes to that in the same step (`workspace/src/orch/spare_auto.py`).
+- 2026-12-27 (ORCH-6409): **spare computers are set up on the dashboard, Settings > Spare computers**, not with a
+  new orch command. Only the signed-in owner; adding a computer, choosing the sign-in and switching on take the
+  one-time person grant, so a helper stays refused. Off keeps the chosen sign-in.
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
@@ -596,6 +609,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   quiet minutes. A helper that only waits for GitHub, the merge queue or a review does not count in
   `workspace.auto_max`. The load hold ends when the 1-minute load is back under the limit, and Monitor's overload
   rule clears at 0.8 per core instead of 0.5. A start on a closed ticket is refused in plain words, never put in line.
+- 2026-12-22 (ORCH-4795, owner pick A on ORCH-4746): **Insights is the Work tab of Usage.** Usage has two tabs: Accounts
+  (opens first) and Work, read only when it is opened. The health check is on Skills; recording, sharing and deleting a
+  ticket's details are in Settings, This workspace, and belong to orch itself (the `insights.*` settings keep their names
+  and values). Insights ends as an add-on. A workspace that had only Insights gets one row on Home; orch never turns
+  Usage on by itself.
 - 2026-12-22 (ORCH-4652, part of ORCH-4528, owner): **the dispatcher may fill Ready from Backlog, off by default.** With
   `workflow.ready_low` set (0 = off) and fewer tickets than that ready to start, one pass moves up to
   `workflow.ready_fill` (default 8) from Backlog to Ready. It skips a person's ticket, titles that start with later,
@@ -646,6 +664,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-27 (ORCH-6430, owner): **only a pure hello stays in Chat.** A greeting and nothing else never lands on
+  the ticket that waits for that workspace; every other line goes as before. A program decides, no model.
 - 2026-12-25 (ORCH-4698, concept ORCH-4685): **the seven parts of the owner's script are tasks of the Manager, and
   none is built or run twice.** Account question, hung git, To do runs low, the watchdog, and from add-ons
   (`[[manager_task]]`) the Health card, the daily summary and the account order. Each has its own level. A job that had
@@ -699,6 +719,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   "Always on" means a text starts the helper at once, not that a helper runs while nobody writes.
 - 2026-12-26 (ORCH-6217, owner): **Tickets on the phone stands by day, and a round New ticket button is at the thumb.**
   The new chat opens in the Tickets tab, where it was started.
+- 2026-12-27 (ORCH-6254, owner approved build step 2 of ORCH-6226): **a phone's share onto a ticket starts its helper
+  as a text does; a handed-over task asks the same card as a request; a talk between two workspaces that went on by
+  itself more than twice waits for a person.**
 - 2026-12-26 (ORCH-6261, owner picked draft A on ORCH-6257): **a request from another workspace is Do it, Answer
   only or Decline.** An answer leaves only after the person's Send, and orch refuses a helper's own send for such a
   request. Decline sends "Not taken on" and replaces Discard on this card. The sender cannot mark, preselect or
@@ -711,3 +734,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-26 (ORCH-6227, owner picked draft D4): **a ticket can be pinned** when it is made or opened, to follow it. Home
   shows only what is new on pinned tickets; the tab Pinned of Tickets keeps all of them, also closed ones with what came
   out, until they are unpinned. A pin never changes how a ticket runs or "I review the result".
+- 2026-12-18 (ORCH-4531 q2, owner; built as ORCH-4538): **the browser has full access by default, and locked mode is a
+  switch per workspace.** On gives each ticket a fresh browser that only reads listed sites and turns the shared one off,
+  with its logins kept. Only a person switches it.
+- 2026-12-27 (ORCH-6352, owner): **what the person marked as read leaves Needs you, unanswered.** Read all on a workspace
+  and Mark as read on a ticket take its entries off the list and out of the red number, on this phone or in this browser
+  only. The question stays open everywhere; a new or changed one comes back. Only opening a ticket takes nothing away.

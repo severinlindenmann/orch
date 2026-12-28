@@ -53,7 +53,7 @@ except `hook` need `--json`.
 | `query` | A page of lines, 100 by default, at most 500 (`--kind`, `--from`, `--to`, `--limit`) | Anyone |
 | `counts` | How often skills, tools, keys and helpers were used, over the last 30 days by default (`--days`) | Anyone |
 | `settings` | How long the record is kept and how big it is | Anyone |
-| `delete-detail <ticket>` | Deletes the stored detail of one ticket. The lines and counts stay | Meant for a person |
+| `delete-detail <ticket>` | Deletes the stored detail of one ticket. The lines and counts stay | A person |
 | `hook` | Takes one line from a helper tool while it works | The helper tool |
 
 ```sh
@@ -107,6 +107,7 @@ no subcommands. A helper usually runs it, then adds the pictures to a Task as Ev
 |---|---|
 | `--width 1280,390` | One picture per width, from 200 to 4000. Default: 1280, 1920 and 390 |
 | `--height` | Picture height. Default: 800 (1080 from width 1900, 844 under 500) |
+| `--scale <1-4>` | Picture pixels per page pixel, for print pages: width 552 at scale 3.125 gives a picture 1725 wide. Default: 1 |
 | `--out <folder>`, `--name <start>` | Where the pictures go (default: this folder) and how their names start (default: `shot`) |
 | `--wait <seconds>` | Longest wait for the page to settle. Default: 8 |
 | `--page <names>` | Several pages of one site or HTML file in one run, each after its `#` |

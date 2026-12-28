@@ -29,6 +29,8 @@ RUN = "r_8k2m01"
 DETAIL = {"input": "hello", "output": "world"}
 LINK = "reparse" if os.name == "nt" else "link"  # Windows sees a symlink as a reparse point first
 CORE = {
+    "_tree_size",  # ORCH-6427: sizes by listing and lstat through _walk, nothing opened
+    "_written_before",  # #6658: which run files are old, by listing and lstat through _walk
     "_identity",  # ORCH-634: fstat of an fd the core opened (the long-running reader's memory)
     "_quick",  # ORCH-634: lstat through _path_info of a run file and its pending folder
     "_quick_dirs",  # ORCH-634: lstat through _path_info of the folders a run file is reached through
@@ -272,6 +274,8 @@ ERROR_BOUNDARIES = {
     "run_lines",
     "_pending_count",
     "apply_retention",
+    "_with_detail",  # #6752: no detail folder at all is no error; anything else goes up to apply_retention
+    "_detail_fits",  # #6752: cannot be told from the listing: every run is counted, which reports it
     "drain_spooled",  # ORCH-3657: one run's problem is reported (_report) and the next run goes on
     "read_detail",
     "_commit",
@@ -321,7 +325,8 @@ from orch.collect_execjson import _hash, detail_name
 from orch.errors import Refused
 from orch.hider import Hider, NoHiderError
 from orch.phone_view import redact
-from orch.record_files import MAX_INPUT, file_ok""".splitlines()
+from orch.record_files import MAX_INPUT, file_ok
+from orch.record_schema import SCHEMA as _SCHEMA""".splitlines()
 )
 SAFE_EXCEPTIONS = {
     "ValueError",
@@ -869,6 +874,92 @@ def test_a_quiet_run_without_an_end_loses_its_details_unless_a_ticket_claims_it(
     assert claimed["delete_detail"] == [] and claimed["status"] == "ok" and detail.exists()
     assert prune(line["at"])["delete_detail"] == [] and detail.exists()  # it may still be running
     assert prune("2030-01-01T00:00:00Z")["delete_detail"] == [line["run"]] and not detail.exists()
+
+
+def _runs_with_detail(writer, *runs, **changes):
+    """One ended run each, a day apart, with one detail file: {run: line}."""
+    out = {}
+    for n, run in enumerate(runs, 1):
+        at = f"2020-01-{n:02}T00:00:00Z"
+        out[run] = writer.append(event(run=run, at=at, **changes), detail=DETAIL)
+    return out
+
+
+def _details(ws, lines):
+    return [run for run, line in lines.items() if (ws / ".orch" / "record" / line["detail"]).exists()]
+
+
+def _prune(ws, now="2030-01-01T00:00:00Z", keep=90, most=2048, **how):
+    return record.apply_retention(ws, now, keep, most, lambda run, events: None, details_only=True, **how)
+
+
+def test_a_record_under_its_size_opens_no_young_detail_file(store, monkeypatch):
+    """The daily pass opened every one of 288,000 files (over 3 minutes) to remove nothing (#6752)."""
+    ws, writer = store
+    lines = _runs_with_detail(writer, "r_aaaaa1", "r_aaaaa2", "r_aaaaa3")
+    opened, real = [], record._open
+
+    def look(ws_, rel, mode, **kw):
+        if rel[0] == "detail":
+            opened.append(rel)
+        return real(ws_, rel, mode, **kw)
+
+    monkeypatch.setattr(record, "_open", look)
+    assert _prune(ws, now="2020-01-20T00:00:00Z")["delete_detail"] == []
+    assert opened == [] and _details(ws, lines) == list(lines)
+
+
+def test_over_its_size_the_oldest_details_still_go_first(store):
+    ws, writer = store
+    lines = _runs_with_detail(writer, "r_aaaaa2", "r_aaaaa1")
+    size = (ws / ".orch" / "record" / lines["r_aaaaa1"]["detail"]).stat().st_size
+    result = _prune(ws, now="2020-01-20T00:00:00Z", most=1.5 * size / 1024**2)
+    assert result["delete_detail"] == ["r_aaaaa2"] and _details(ws, lines) == ["r_aaaaa1"]
+
+
+def test_the_newest_run_of_a_held_ticket_keeps_its_details(store):
+    ws, writer = store
+    lines = _runs_with_detail(writer, "r_aaaaa1", "r_aaaaa2")
+    held = frozenset({lines["r_aaaaa1"]["ticket"]})
+    assert _prune(ws, held=held)["delete_detail"] == ["r_aaaaa1"]
+    assert _details(ws, lines) == ["r_aaaaa2"]
+    assert _prune(ws)["delete_detail"] == ["r_aaaaa2"]  # the ticket is closed
+
+
+def test_a_dry_run_says_what_goes_and_removes_nothing(store):
+    ws, writer = store
+    lines = _runs_with_detail(writer, "r_aaaaa1", "r_aaaaa2")
+    said = _prune(ws, dry_run=True)
+    assert _details(ws, lines) == ["r_aaaaa1", "r_aaaaa2"]
+    done = _prune(ws)
+    keys = ("delete_detail", "files", "freed_mb")
+    assert [said[k] for k in keys] == [done[k] for k in keys]
+    assert done["files"] == 2 and done["freed_mb"] > 0 and _details(ws, lines) == []
+    with pytest.raises(ValueError):
+        record.apply_retention(ws, "2030-01-01T00:00:00Z", 90, 2048, lambda r, e: None, dry_run=True)
+
+
+def test_a_pass_stopped_halfway_goes_on_the_next_time(store, monkeypatch):
+    ws, writer = store
+    lines = _runs_with_detail(writer, "r_aaaaa1", "r_aaaaa2", "r_aaaaa3")
+    real, calls = record._rmtree, []
+
+    def stopped(ws_, rel):
+        calls.append(rel)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        real(ws_, rel)
+
+    monkeypatch.setattr(record, "_rmtree", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        _prune(ws)
+    assert _details(ws, lines) == ["r_aaaaa2", "r_aaaaa3"]
+    monkeypatch.setattr(record, "_rmtree", real)
+    # stopped between the last file and its folder: the empty folder goes too
+    (ws / ".orch" / "record" / lines["r_aaaaa2"]["detail"]).unlink()
+    assert _prune(ws)["delete_detail"] == ["r_aaaaa3"]
+    assert os.listdir(ws / ".orch" / "record" / "detail") == []
+    assert record.list_runs(ws).value == sorted(lines)  # the run files stay: the counts come from them
 
 
 def test_details_only_never_counts_the_run_files_it_keeps(store, monkeypatch):

@@ -3,14 +3,14 @@ name = "orch-usage"
 version = "0.1.0"
 description = "Usage: every account the helpers spend on, where it stops, its order and a history of every change."
 requires-python = ">=3.11"
-dependencies = ["tzdata>=2024.1; sys_platform == 'win32'"]
+dependencies = ["jsonschema>=4", "tzdata>=2024.1; sys_platform == 'win32'"]
 
 # Module only: orch finds orch-addon.toml next to it (find_spec) and never imports it.
 [project.entry-points."orch.addons"]
 usage = "orch_usage"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6"]
+dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "jsonschema>=4"]
 
 [build-system]
 requires = ["hatchling"]

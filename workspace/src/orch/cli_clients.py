@@ -21,6 +21,7 @@ from orch import (
     templates,
     term,
     tickets,
+    toread,
     webhookcheck,
     webhooklog,
 )
@@ -594,6 +595,13 @@ def _as_person(args) -> str | None:
     return who if who.startswith("human:") else None
 
 
+def _proven_person(args) -> str | None:
+    """As _as_person, for who may be in a chat: the name counts only with the proof run_relay took."""
+    from orch import relayask
+
+    return _as_person(args) if relayask.by_person() else None
+
+
 def _file_sha(root: Path, path: str) -> str:
     """The content hash of a file a person is about to share (the proof's target binds the content)."""
     import hashlib
@@ -636,7 +644,7 @@ def run_group(args, root: Path, out) -> None:
         out(args, r, _said_line(r))
     elif sub == "add":
         cg.refuse_task_of_other_chat(root, tid)
-        who = _as_person(args)
+        who = _proven_person(args)
         if who is None:  # a helper only asks; the person's Add adds (ask-add)
             raise Refused(
                 "A helper cannot add a workspace. Ask the person: "
@@ -648,7 +656,7 @@ def run_group(args, root: Path, out) -> None:
         r = cg.ask_to_add(root, tid, ws, by)
         out(args, r, f"Asked the person to add {r['name']} ({r['question']}). Only their Add adds it.")
     elif sub == "remove":
-        if _as_person(args) is None:  # like add: the other workspace loses the chat, a person's step
+        if _proven_person(args) is None:  # like add: the other workspace loses the chat, a person's step
             raise Refused(
                 "A helper cannot remove a workspace from a chat. Ask the person to remove it in the chat, "
                 f"or to run: orch relay group remove {args.ticket} {args.workspace}"
@@ -1273,13 +1281,12 @@ def _run_signin(args, root: Path, out) -> None:
 def _proven(args, root: Path) -> str:
     """Who sends (ORCH-6261): the person only at a terminal outside a run, or with the one-time grant of
     the page's signed-in session; a name in --by alone is no proof, so such a call counts as a helper's."""
-    from orch import ownerpick, renew
+    from orch import ownerpick
 
-    who, granted = tickets.acting_by(args), False
-    if args.sub in ("send", "reason", "group"):  # the page's own sends; other commands take their own grant
-        granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
-    at_terminal = tickets.attended() and not any(os.environ.get(k) for k in renew.RUN_MARKS)
-    return who if who.startswith("agent:") or granted or at_terminal else "agent:unknown"
+    who = tickets.acting_by(args)
+    # the page's own sends; other commands take their own grant
+    proven = ownerpick.person_here(root, who, args.sub in ("send", "reason", "group"))
+    return who if who.startswith("agent:") or proven else "agent:unknown"
 
 
 def run_relay(args, root: Path, out) -> None:
@@ -1542,7 +1549,7 @@ def _run_relay(args, root: Path, out) -> None:
     elif sub == "pickups" and args.started:
         if not args.run and not args.not_started:
             raise Refused("Say which run took it (--run <id>) or why none could (--not-started <why>).")
-        r = relay.pickup_started(root, args.started, args.run, args.not_started)
+        r = toread.pickup_started(root, args.started, args.run, args.not_started)
         out(args, r, f"Recorded for {args.started}.")
     elif sub == "pickups":
         with contextlib.suppress(Refused, OSError):
@@ -1595,7 +1602,8 @@ def _run_relay(args, root: Path, out) -> None:
             out(args, r, f"{args.id} is on {r['key']} already.")
         else:
             who = relay.name_of(root, r["from"])
-            txt = f"Moved {args.id} to {r['key']}: its helper gets it. "
+            got = "it waits there for your person" if r.get("waits") else "its helper gets it"
+            txt = f"Moved {args.id} to {r['key']}: {got}. "
             txt += f"The next reply from {who} lands there too."
             if r["linked"]:
                 txt += f" The question it answers ({r['linked']}) is for {r['key']} now."

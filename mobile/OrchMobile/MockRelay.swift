@@ -52,10 +52,18 @@ actor MockRelay: RelayAPI {
     private var reviewResultOverride: String?
     func setReviewResult(_ r: String?) { reviewResultOverride = r }
     func setAutoDeliver(_ v: Bool) { autoDeliver = v }
+    /// The result of the walk gets another picture (or another file) while it waits for the person.
+    func changeWalkResult(_ view: TicketSnapshot) {
+        updateLog.append(TicketUpdate(id: "m_walkchange" + String(updateLog.count), workspace: Self.pilatus, workspaceName: "Pilatus Workspace", ticket: Self.reviewTicketId,
+                                      kind: "result", title: view.title, text: "A new version.", replyTo: nil, at: Self.now(), key: "DT-2", ticketView: view))
+    }
     func setOffline(_ v: Bool) { offline = v }
-    /// Test hook (ORCH-5517): a settings change equal to this one is slow and then refused; every other one is saved.
-    private var slowRefusedSettings: SettingsPatch?
-    func refuseSettingsSlowly(_ p: SettingsPatch?) { slowRefusedSettings = p }
+    /// Test hooks (ORCH-5517, #6358): settings changes equal to one of these are slow, and then refused or saved; every
+    /// other one is saved at once. The same for a refused Mute all.
+    private var slowRefusedSettings: [SettingsPatch] = [], slowSavedSettings: [SettingsPatch] = [], slowRefusedMuteAll = false
+    func refuseSettingsSlowly(_ p: SettingsPatch...) { slowRefusedSettings = p }
+    func saveSettingsSlowly(_ p: SettingsPatch...) { slowSavedSettings = p }
+    func refuseMuteAllSlowly() { slowRefusedMuteAll = true }
     func setSpeechMode(_ m: SpeechMode) { speechMode = m }
     private(set) var speechRequests: [(id: String, lang: String?)] = []
     private var answered: [String: String] = [:]
@@ -119,7 +127,12 @@ actor MockRelay: RelayAPI {
             all.append(Self.reviewQuestion)
             updateLog.append(TicketUpdate(id: "m_reviewupdate001", workspace: Self.pilatus, workspaceName: "Pilatus Workspace",
                 ticket: Self.reviewTicketId, kind: "result", title: Self.reviewView.title, text: "Your fish test page is ready.", replyTo: nil,
-                at: Self.now(), key: "DT-2", ticketView: Self.reviewView))
+                at: Self.now(), key: "DT-2", ticketView: UserDefaults.standard.bool(forKey: "mockWalk") ? WalkMock.view() : Self.reviewView))
+        }
+        // ORCH-6361: with -mockReview the result is one picture; one ticket at work, one finished today, a reason under a question
+        if UserDefaults.standard.bool(forKey: "mockWalk") {
+            updateLog += WalkMock.updates(at: Self.now())
+            if let i = all.firstIndex(where: { $0.id == "m_q1date0ts0000001" }) { all[i] = WalkMock.withReason(all[i]) }
         }
         #if DEBUG
         // #465: an agent's result still awaits the person's verdict. Opt-in keeps other fixture counts unchanged.
@@ -210,7 +223,7 @@ actor MockRelay: RelayAPI {
                 let m = q.message
                 guard let ticket = m.ticket else { continue }
                 v2Log.append(MockV2.ticketRequest(m.id, ticket: ticket, question: m.body.text, options: m.body.options,
-                                                  at: m.createdAt, recommended: m.body.recommended, questionId: m.body.questionId,
+                                                  at: m.createdAt, recommended: m.body.recommended, because: m.body.because, questionId: m.body.questionId,
                                                   from: m.from, workspaceName: q.workspaceName))
                 // `-mockSigningKey YES`: signed like the other requests, so it waits for Accept too
                 if UserDefaults.standard.bool(forKey: "mockSigningKey"), let last = v2Log.indices.last { v2Log[last] = MockV2.signed(v2Log[last]) }
@@ -747,10 +760,12 @@ actor MockRelay: RelayAPI {
         func open(_ ws: String) -> Int { all.filter { !$0.isReview && !$0.isMakeTicket && $0.message.from == ws && answered[$0.id] == nil }.count }
         var list = [
             Workspace(id: Self.pilatus, name: "Pilatus Workspace", description: "Data pipelines for the Pilatus client",
-                      tags: ["client", "data", "ingestion"], online: true, lastSeen: "2026-11-04T10:41:00Z", openQuestions: open(Self.pilatus),
+                      tags: ["client", "data", "ingestion"], online: true, lastSeen: Self.now(), openQuestions: open(Self.pilatus),
                       icon: "wallet", color: "amber"),
             Workspace(id: Self.reports, name: "Reports", description: "Weekly and monthly reporting",
-                      tags: ["reports", "scheduler"], online: true, lastSeen: "2026-11-04T10:50:00Z", openQuestions: open(Self.reports),
+                      tags: ["reports", "scheduler"], online: true,
+                      // the demo of the search on the computers names one that is off
+                      lastSeen: UserDefaults.standard.bool(forKey: "mockFind") ? "2026-11-04T10:50:00Z" : Self.now(), openQuestions: open(Self.reports),
                       can: WorkspaceCan(chat: true, tasks: false, files: false)),
         ]
         // ORCH-2846: the admin lets Pilatus and Reports talk with each other; Home (when listed) with nobody.
@@ -1275,6 +1290,10 @@ actor MockRelay: RelayAPI {
     }
     func muteAll(_ mute: Mute) async throws -> PhoneSettings {
         try await check()
+        if slowRefusedMuteAll {
+            try? await Task.sleep(for: latency * 3)
+            throw Self.invalid("mute")
+        }
         phoneSettings.muteAllUntil = mute.wire
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "mockPersistMuteAll") {
@@ -1317,10 +1336,11 @@ actor MockRelay: RelayAPI {
     func updateSettings(_ p: SettingsPatch) async throws -> PhoneSettings {
         try await check()
         guard p.isValid else { throw Self.invalid("settings") }
-        if p == slowRefusedSettings {
+        if slowRefusedSettings.contains(p) {
             try? await Task.sleep(for: latency * 3)
             throw Self.invalid("settings")
         }
+        if slowSavedSettings.contains(p) { try? await Task.sleep(for: latency * 6) }
         if let v = p.speak { phoneSettings.speak = v }
         if let v = p.swissGerman { phoneSettings.swissGerman = v }
         if let v = p.ttsCapUsd { phoneSettings.ttsCapUsd = v }
@@ -1367,6 +1387,7 @@ actor MockRelay: RelayAPI {
         try await check()
         if let b = MockReviewStack.blobs[id] { return b.data }
         if let d = uploads[id] { return d }   // a photo sent in this run shows as sent
+        if let d = WalkMock.picture(id) { return d }
         guard id == "b_chart" || (UserDefaults.standard.bool(forKey: "mockGroups") && id == "b_0123456789abcdef") else { throw RelayError.api(status: 404, code: "not_found", message: "Image not found.") }
         let r = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 140))
         return r.pngData { c in
@@ -1379,6 +1400,55 @@ actor MockRelay: RelayAPI {
     }
 }
 
+
+/// The walk through Needs you (ORCH-6361): a result that is one picture, a ticket at work and one finished today.
+enum WalkMock {
+    static let picture = "b_walkpicture001", other = "b_walkpicture002", tall = "b_walkpicture003"
+    static let workingTicket = "t_walkwork1", doneTicket = "t_walkdone1"
+    static let because = "The old files carry a time of day; DATE would lose it."
+
+    static func view(blob: String = picture, rev: String = "r1") -> TicketSnapshot {
+        var view = TicketSnapshot(title: "Test HTML page about fish", status: "review", summary: "Your fish test page is ready.",
+                       checklist: ["Create page", "Add fish facts", "Review page"].map { .init(text: $0, done: true) }, running: false,
+                       attachments: [.init(kind: "image", title: "Fish facts", blobId: blob, name: "fish.png", size: 40_000, artifactId: "a_f15f15f15f16", rev: rev)])
+        view.filesTotal = 1
+        return view
+    }
+    static func updates(at: String) -> [TicketUpdate] {
+        let steps: [TicketSnapshot.Task] = [.init(text: "Find the files", done: true), .init(text: "Read the export file"), .init(text: "Compare the totals"), .init(text: "Write the summary")]
+        return [TicketUpdate(id: "m_walkupdate0001", workspace: MockRelay.reports, workspaceName: "Reports", ticket: workingTicket, kind: "working",
+                             title: "Monthly totals for November", text: "Reading the export file.", replyTo: nil, at: at, key: "RGS-4",
+                             ticketView: TicketSnapshot(title: "Monthly totals for November", status: "active", checklist: steps, running: true, started: true)),
+                TicketUpdate(id: "m_walkupdate0002", workspace: MockRelay.pilatus, workspaceName: "Pilatus Workspace", ticket: doneTicket, kind: "result",
+                             title: "Sort the supplier list", text: "The list is sorted.", replyTo: nil, at: at, key: "PIL-12",
+                             ticketView: TicketSnapshot(title: "Sort the supplier list", status: "done", running: false))]
+    }
+    static func withReason(_ q: Question) -> Question {
+        let m = q.message
+        var body = m.body; body.because = because
+        return Question(message: QuestionMessage(schema: m.schema, id: m.id, from: m.from, to: m.to, type: m.type, createdAt: m.createdAt, ticket: m.ticket,
+                                                 body: body, key: m.key), workspaceName: q.workspaceName)
+    }
+    /// A drawn page about fish; `tall` is longer than a card.
+    static func picture(_ id: String) -> Data? {
+        guard [picture, other, tall].contains(id) else { return nil }
+        let size = CGSize(width: 600, height: id == tall ? 1500 : 560), ink = UIColor(red: 0.1, green: 0.16, blue: 0.2, alpha: 1)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 2
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { c in
+            UIColor(red: 0.95, green: 0.97, blue: 0.98, alpha: 1).setFill(); c.fill(CGRect(origin: .zero, size: size))
+            func say(_ text: String, _ y: CGFloat, _ font: UIFont) {
+                NSString(string: text).draw(in: CGRect(x: 40, y: y, width: 520, height: 200), withAttributes: [.font: font, .foregroundColor: ink])
+            }
+            say(id == other ? "Birds" : "Fish", 36, .systemFont(ofSize: 56, weight: .bold))
+            say("Fish live in water and breathe with gills. There are more than 34,000 known kinds, from the reef to the deep sea.", 120, .systemFont(ofSize: 26))
+            UIColor(red: 0.18, green: 0.55, blue: 0.68, alpha: 1).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 150, y: 290, width: 260, height: 130)).fill()
+            let tail = UIBezierPath(); tail.move(to: CGPoint(x: 390, y: 355)); tail.addLine(to: CGPoint(x: 480, y: 300)); tail.addLine(to: CGPoint(x: 480, y: 410)); tail.close(); tail.fill()
+            UIColor.white.setFill(); UIBezierPath(ovalIn: CGRect(x: 190, y: 330, width: 22, height: 22)).fill()
+            say("Most fish are covered with scales.", 470, .systemFont(ofSize: 26))
+        }
+    }
+}
 
 /// The v2 sample data of the mock (ORCH-2600): one command card waiting in Pilatus, one Always of Reports. Cards are dated
 /// now: a chat shows today's lines and keeps earlier days behind "Earlier" (ChatDay).
@@ -1476,7 +1546,7 @@ enum MockV2 {
     }
     static func ticketRequest(_ id: String, ticket: String, question: String, options: [String], freeText: Bool = true,
                               previews: [String: String] = [:], expiresAt: String? = nil, at: String = V2.now(),
-                              recommended: String? = nil, questionId: String = "q7", from: String = MockRelay.pilatus,
+                              recommended: String? = nil, because: String? = nil, questionId: String = "q7", from: String = MockRelay.pilatus,
                               workspaceName: String = "Pilatus Workspace") -> PhoneItem {
         var request: [String: JSONValue] = [
             "question_id": .string(questionId), "respondents": .array([.string("human:owner")]),
@@ -1489,6 +1559,7 @@ enum MockV2 {
         if let expiresAt { request["expires_at"] = .string(expiresAt) }
         var body: [String: JSONValue] = ["question_id": .string(questionId)]
         if !previews.isEmpty { body["previews"] = .object(previews.mapValues(JSONValue.string)) }
+        if let because { body["because"] = .string(because) }
         return PhoneItem(message: .object([
             "schema": .string(V2.schema), "id": .string(id), "from": .string(from), "to": .string("person"),
             "chat": .string(V2.chatId(workspace: from, ticket: ticket)), "created_at": .string(at), "kind": .string("request"),

@@ -32,6 +32,8 @@ import hmac
 import json
 import os
 import re
+import shutil
+import sys
 import tomllib
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -302,12 +304,14 @@ def off_here(root: Path) -> set[str]:
 
 def set_off(root: Path, name: str, off: bool) -> bool:
     """Turn one server of orch's list off (or on again) for every helper tool here. True when it changed."""
-    rec = _record(root)
-    now = off_here(root)
-    if (name in now) == off:
-        return False
-    rec["off"] = sorted(now | {name} if off else now - {name})
-    _write_record(root, rec)
+    if (name in off_here(root)) == off:
+        return False  # nothing to change: no write, no key folder made for it
+    with _record_lock(root):  # read and write as one step: an OK given at the same moment stays
+        rec, now = _record(root), off_here(root)
+        if (name in now) == off:
+            return False
+        rec["off"] = sorted(now | {name} if off else now - {name})
+        _write_record(root, rec)
     return True
 
 
@@ -325,6 +329,28 @@ def denied_here(root: Path, name: str) -> bool:
         if isinstance(got, list) and spec["entry"].replace("{server_id}", name) in got:
             return True
     return False
+
+
+def addon_servers(root: Path) -> dict[str, dict]:
+    """The servers of active add-ons (`[mcp_server]`, ORCH-4535): orch's own code, so no OK is asked. Left out
+    where the add-on says it cannot run (another system, a needed program that is not installed)."""
+    from orch import addons
+
+    out: dict[str, dict] = {}
+    try:
+        found = sorted(addons.active_manifests(root).items())
+    except Exception:  # noqa: BLE001 - an add-on list that cannot be read hides no other server
+        return out
+    for _name, m in found:
+        s = m.get("mcp_server")
+        if not s or (s.get("platforms") and sys.platform not in s["platforms"]):
+            continue
+        if any(not shutil.which(x) for x in s.get("needs") or []):
+            continue
+        out[s["name"]] = {"command": sys.executable, "args": ["-P", "-m", m["run"], *s["args"]]}
+        if s.get("blocked_tools"):
+            out[s["name"]]["blocked_tools"] = list(s["blocked_tools"])
+    return out
 
 
 def entries(root: Path) -> list[dict]:
@@ -376,6 +402,19 @@ def entries(root: Path) -> list[dict]:
             else:
                 e["server"] = got
             out.append(e)
+    taken = {e["name"] for e in out}
+    for name, got in addon_servers(root).items():
+        e = {"name": name, "source": "addon", "state": "on", "why": None, "server": got}
+        e["version"] = version(got)
+        if blocked(got):
+            e["blocked_tools"] = blocked(got)
+        if name in taken:
+            e.update(
+                state="shadowed", why="a server of this list has the name; that one is used", server=None
+            )
+        elif name in off or denied_here(root, name):
+            e.update(state="off", why=OFF_WHY)
+        out.append(e)
     on = [e for e in out if e["state"] == "on"]
     for e in on[MAX_SERVERS:]:
         e.update(state="waits", why=f"more than {MAX_SERVERS} servers", server=None)

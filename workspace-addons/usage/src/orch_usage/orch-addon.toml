@@ -3,7 +3,7 @@ schema = "orch.addon/1"
 orch_api = 1
 name = "usage"
 version = "0.1.0"
-description = "Every account the helpers spend on, where it stops, its order and a history of every change."
+description = "The accounts your helpers use, where each one stops, and what the helpers did with them."
 docs = "docs.json"                         # its pages on the Documentation page (contracts/docs-pages.md)
 run = "orch_usage"
 skill = "skills/orch-usage"
@@ -14,6 +14,7 @@ read_commands = ["status", "needs", "history", "rules now", "rules past"]
 background = true
 before_start = true
 before_start_required = "only_keys"          # while on, a start waits when Usage does not answer (ORCH-5454)
+before_answer = "gateway_policy"             # while set, a short answer asks Usage for its gateway first (ORCH-6478)
 needs = true                                # orch usage needs --json: the warnings, once each; which rule wins
 # The Chat shows Usage's "No room" line when a helper asked for room and got none
 chat_notes = [{ args = ["ask"], kind = "usage", take = "line", line = "No room" }]
@@ -21,7 +22,7 @@ chat_notes = [{ args = ["ask"], kind = "usage", take = "line", line = "No room" 
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
 [about]
 group = "safe"
-can = "See what each account spent, and set its limits"
+can = "See what each account spent and what helpers did, and set limits"
 until = "No limits on what helpers spend"
 turn_on = "person"
 
@@ -43,6 +44,12 @@ off = ["pace", "off"]
 [[setup_check]]
 label = "Usage"
 args = ["setup-check", "--json"]
+
+# ORCH-4795: the numbers of Insights are the Work part of this page now (addonmoved.py)
+[replaces.insights]
+commands = ["week"]                         # orch insights week -> orch usage week, for one release
+title = "Insights is now part of Usage."
+text = "Turn on Usage to see your numbers again. It sets no limits and switches no accounts until you say so."
 
 [rule_area]
 id = "spending"

@@ -59,6 +59,7 @@ GOOD = {
 TODAY = {
     "put": (SENDER, AUTO, TAKES, LINE),
     "share": (SENDER, AUTO, TAKES, LINE),
+    "phone_share": (SENDER,),
     "space": (SENDER, CLEAN, AUTO, TAKES, LINE, DAY),
     "lead": (SENDER, CLEAN, AUTO, TAKES, LINE, DAY),
     "phone_ticket": (STATUS, SENDER),
@@ -86,7 +87,7 @@ TODAY = {
     "manager": (SENDER, LINE),
     "start": (SENDER,),
 }
-NOTHING = ("guess", "agent", "point", "outside", "peer_thanks", "peer_closing")
+NOTHING = ("guess", "agent", "point", "outside", "peer_thanks", "peer_closing", "peer_looped")
 SAYS_NO = {
     SENDER: {"sender": (False, "not you")},
     AUTO: {"auto": False},
@@ -161,7 +162,7 @@ ASKS = {
     ("workspace/src/orch/runs_start.py", "start"): ("start", ("start",)),
     ("workspace/src/orch/inbox_place.py", "put"): (
         "may_start",
-        ("point", "share", "put", "guess", "agent"),
+        ("point", "share", "phone_share", "put", "guess", "agent"),
     ),
     ("workspace/src/orch/inbox_start.py", "_begin"): ("ask", ("space", "lead")),
     ("workspace/src/orch/runs_live.py", "_start_for_answer"): ("pass_answer", ("answer",)),
@@ -180,22 +181,22 @@ ASKS |= {
         ("held_starts", "held_starts", ("hold_over",)),
         ("close_paused", "close_paused", ("pause_over",)),
         ("act_on_answers", "act_on_answers", ("try_again",)),
-        ("phone_tickets", "phone_tickets", ("phone_ticket",)),
-        ("_queued_locked", "_queued_one", ("queued",)),
         ("tick_ticket", "tick_ticket", ("wait_over", "repeat")),
         ("report_tickets", "report_tickets", ("report",)),
-        ("peer_pickups", "peer_pickups", ("peer_text",)),
-        ("released_webhooks", "released_webhooks", ("webhook_released",)),
-        ("_handle", "_handle", ("peer_task", "relay_answer", "phone_text")),
-        ("_wake_for_calls", "_webhook_calls", ("webhook",)),
     )
 }
+# ORCH-6255: one pass starts the helpers for all that waits on the one list; it asks each entry's own kind
+READPASS = "workspace-addons/automation/src/orch_automation/readpass.py"
+LIST_KINDS = ("phone_ticket", "phone_text", "queued", "peer_text", "peer_task", "relay_answer")
+ASKS[(READPASS, "_one")] = ("_may", (*LIST_KINDS, "webhook", "webhook_released"))
 # kinds asked where it is decided that nothing starts, or before the start is queued
 ALSO = {
     ("workspace/src/orch/inbox_drop.py", "put"): ("outside",),
     ("workspace/src/orch/runs.py", "human_waiting"): ("waiting_text",),
-    ("workspace/src/orch/relay.py", "_request_ticket"): ("peer_request",),
+    ("workspace/src/orch/relay_peers.py", "_request_ticket"): ("peer_request",),
     ("workspace/src/orch/inbox_chat.py", "_answer_for_a_wait"): ("peer_moved",),
+    (LOOP, "Scheduler._handle"): ("peer_task", "relay_answer"),  # before it goes on the list
+    (LOOP, "Scheduler._webhook_calls"): ("webhook",),
 }
 # not something that came in: a person pressed it, orch goes on with its own work, or it is the way to the
 # start itself. All of them meet the kind "start" and the brake, the cap and the limits in runs.start.
@@ -228,7 +229,7 @@ REST = {
     "workspace/src/orch/triage.py": {"start": PRESSED},
     "workspace/src/orch/walkcall.py": {"start_helper": OWN},
     "workspace/src/orch/watchdog.py": {"_start": OWN},
-    "workspace-addons/insights/src/orch_insights/checkup_core.py": {"start": PRESSED},
+    "workspace-addons/skills/src/orch_skills/checkup_core.py": {"start": PRESSED},
     "workspace-addons/dashboard/src/orch_dashboard/actions.py": {
         "_run_start": PRESSED,
         "_session_reopen": PRESSED,
@@ -324,9 +325,14 @@ def test_the_places_named_really_ask_the_rule(tree):
 
 def test_no_kind_is_left_that_nobody_asks():
     named = {k for _, kinds in ASKS.values() for k in kinds} | {k for kinds in ALSO.values() for k in kinds}
-    assert set(startrule.RULES) - named == {"peer_thanks", "peer_closing"}  # relay.py takes their reason
+    assert set(startrule.RULES) - named == {
+        "peer_thanks",
+        "peer_closing",
+        "peer_looped",
+    }  # relay.py takes their reason
     assert relay.THANKS_WHY == startrule.RULES["peer_thanks"].never
     assert relay.CLOSING_WHY == startrule.RULES["peer_closing"].never
+    assert relay.LOOP_WHY == startrule.RULES["peer_looped"].never
 
 
 # ---------------------------------------------------------------- each core path, with its kind switched off
@@ -372,7 +378,7 @@ def test_an_inbox_item(proj, started, block, off, way):
     config.set_dispatcher(proj, True, ME)
     tid = _ticket(proj)
     if off:
-        block(way)
+        block("phone_share" if way == "share" else way)
     if way == "put":
         batch = inbox_drop.drop(proj, [], text="paint it green", by=ME)["batch"]
         r = inbox_drop.put(proj, [batch], tid, how="person", by=ME)
@@ -384,7 +390,11 @@ def test_an_inbox_item(proj, started, block, off, way):
             "body": {"drop": True, "text": "paint it green"},
         }
         r = inbox_drop.from_phone(proj, msg, "Ada", lambda a: b"", by="human:phone")["put"]
-    assert started == ([] if off else [tid])
+        # ORCH-6254: queued as the person's words; the automation starts the helper, as for a phone text
+        assert len(runs.human_waiting(proj, tid)) == (0 if off else 1) and started == []
+        assert r["started"] == ("" if off else "queued")
+    if way == "put":
+        assert started == ([] if off else [tid])
     assert r.get("why_not") == ("switched off by the test" if off else None)
 
 

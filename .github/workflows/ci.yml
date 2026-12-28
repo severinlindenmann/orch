@@ -63,31 +63,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      contracts: ${{ steps.f.outputs.contracts }}
-      workspace: ${{ steps.f.outputs.workspace }}
+      contracts: ${{ !contains(steps.tested.outputs.tested, ',contracts,') && steps.f.outputs.contracts || '' }}
+      workspace: ${{ !contains(steps.tested.outputs.tested, ',workspace,') && steps.f.outputs.workspace || '' }}
       smoke: ${{ steps.f.outputs.smoke }}
       e2e: ${{ steps.f.outputs.e2e }}
-      w2w: ${{ steps.f.outputs.w2w }}
-      story: ${{ steps.f.outputs.story }}
-      addons: ${{ steps.f.outputs.addons }}
-      wall: ${{ steps.f.outputs.wall }}
-      publish: ${{ steps.f.outputs.publish }}
-      relay: ${{ steps.f.outputs.relay }}
-      transcription: ${{ steps.f.outputs.transcription }}
-      mobile: ${{ steps.f.outputs.mobile }}
-      brand: ${{ steps.f.outputs.brand }}
+      w2w: ${{ !contains(steps.tested.outputs.tested, ',w2w,') && steps.f.outputs.w2w || '' }}
+      story: ${{ contains(steps.tested.outputs.tested, ',w2w,') && steps.f.outputs.w2w == 'true' && 'true' || steps.f.outputs.story }}
+      addons: ${{ !contains(steps.tested.outputs.tested, ',addons,') && steps.f.outputs.addons || '' }}
+      wall: ${{ !contains(steps.tested.outputs.tested, ',wall,') && steps.f.outputs.wall || '' }}
+      publish: ${{ !contains(steps.tested.outputs.tested, ',publish,') && steps.f.outputs.publish || '' }}
+      relay: ${{ !contains(steps.tested.outputs.tested, ',relay,') && steps.f.outputs.relay || '' }}
+      transcription: ${{ !contains(steps.tested.outputs.tested, ',transcription,') && steps.f.outputs.transcription || '' }}
+      mobile: ${{ !contains(steps.tested.outputs.tested, ',mobile,') && steps.f.outputs.mobile || '' }}
+      brand: ${{ !contains(steps.tested.outputs.tested, ',brand,') && steps.f.outputs.brand || '' }}
       dashshots: ${{ steps.f.outputs.dashshots }}
       perf: ${{ steps.f.outputs.perf }}
-      clock: ${{ steps.f.outputs.clock }}
+      clock: ${{ !contains(steps.tested.outputs.tested, ',clock,') && steps.f.outputs.clock || '' }}
       oscode: ${{ steps.os.outputs.oscode }}
       # ORCH-545: light = a pull request into develop on its own (one light job, ~5 min); queue = a merge queue
       # group (orch-queue/...: the full suite once, whatever files it touches); proven = a push to develop with the
       # files of a green queue group (no suite again). docs/ci-checks.md.
       light: ${{ steps.place.outputs.light }}
+      light_parts: ${{ steps.parts.outputs.parts || '["all"]' }}  # the light jobs: one, or several for a big change (ORCH-4872)
       queue: ${{ steps.place.outputs.queue }}
       wintests: ${{ steps.win.outputs.wintests }}
       winpick: ${{ steps.pick.outputs.winpick }}
       proven: ${{ steps.proven.outputs.proven }}
+      tested: ${{ steps.tested.outputs.tested }}
     permissions:
       contents: read
       actions: read  # ci_proven.py reads the queue group's ci run
@@ -113,6 +115,18 @@ jobs:
           fi
           echo "changes since: ${sha:-default}"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      # A suite the release keeper's test run already ran green on these very files is not run again on the release
+      # pull request (ORCH-6232, scripts/ci_proven.py --release): its output below then says "nothing changed". Per
+      # suite: every job and every part of it green. Any doubt (other files, main moved, a red, missing, skipped,
+      # nightly or old run, GitHub did not answer) = it runs. The CLI smoke, the e2e smoke, the story run and the
+      # dashboard pictures always run.
+      - id: tested
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "tested=$(python3 scripts/ci_proven.py --release --head "$HEAD_SHA" --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY")" >> "$GITHUB_OUTPUT"
       - id: f
         if: github.event_name != 'schedule' && !inputs.nightly
         uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad  # v3.0.4
@@ -131,7 +145,7 @@ jobs:
             addons: ['workspace-addons/**', 'workspace/**', 'contracts/**', 'e2e/focus_insights*', 'e2e/scenarios_services.py', 'e2e/dash_services_tab.cjs', '.github/workflows/addons.yml']
             # what the browser add-on's network wall reads (ORCH-4971): the add-on, the orch modules it imports itself, the
             # job and the actions it sets itself up with
-            wall: ['workspace-addons/browse/**', 'workspace/src/orch/procs.py', 'workspace/src/orch/tickets.py', 'workspace/src/orch/term.py', 'workspace/src/orch/rulelog.py', 'workspace/src/orch/addons.py', 'workspace/src/orch/errors.py', '.github/workflows/browse-wall.yml', '.github/actions/setup-uv/**', '.github/actions/playwright-chromium/**', '.github/actions/apt-install/**']
+            wall: ['workspace-addons/browse/**', 'workspace/src/orch/procs.py', 'workspace/src/orch/tickets.py', 'workspace/src/orch/term.py', 'workspace/src/orch/rulelog.py', 'workspace/src/orch/addons.py', 'workspace/src/orch/errors.py', 'workspace/src/orch/history.py', 'workspace/src/orch/people.py', 'workspace/src/orch/refusals.py', '.github/workflows/browse-wall.yml', '.github/actions/setup-uv/**', '.github/actions/playwright-chromium/**', '.github/actions/apt-install/**']
             publish: ['publish/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch/templates/**', 'workspace-addons/dashboard/mockup/publish/portal-demo.js', 'workspace/src/orch_ui/static/date.js', '.github/workflows/publish.yml']
             # each server: also the files its program holds from other folders (brand/tests/test_ci_server_files.py)
             relay: ['relay/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch_ui/static/components.css', 'workspace/src/orch_ui/static/widgets.css', 'workspace/src/orch_ui/static/motion.css', 'workspace/src/orch_ui/static/icons.js', 'workspace-addons/dashboard/mockup/relay/portal-demo.js', '.github/workflows/relay.yml']
@@ -163,11 +177,19 @@ jobs:
           echo "light=$light queue=$queue"
           echo "light=$light" >> "$GITHUB_OUTPUT"
           echo "queue=$queue" >> "$GITHUB_OUTPUT"
+      - id: parts
+        if: steps.place.outputs.light == 'true'
+        env:
+          BASE: origin/${{ github.base_ref }}
+        # two lines: inside the echo a crash of the script would leave the step green (ORCH-5140)
+        run: |
+          parts="$(python3 scripts/ci_light.py --base "$BASE" --parts)"
+          echo "parts=$parts" >> "$GITHUB_OUTPUT"
       # A queue group (or a pull request into main) that changes file, process or path code also runs the Windows
       # parts (ORCH-315, ORCH-1118 q7); a light pull request into develop never does, so it is not asked. Not while
       # Windows is known red: then they run after the merge and nightly only (--pr, docs/ci-checks.md, ORCH-453).
       - id: os
-        if: github.event_name == 'pull_request' && steps.place.outputs.light != 'true'
+        if: github.event_name == 'pull_request' && steps.place.outputs.light != 'true' && !contains(steps.tested.outputs.tested, ',workspace,')
         env:
           BASE: origin/${{ github.base_ref }}
         # two lines: inside the echo a crash of the script left the step green with an empty answer, and the group
@@ -194,7 +216,9 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "proven=$(python3 scripts/ci_proven.py --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY")" >> "$GITHUB_OUTPUT"
+          # the filtered suites this push would run: the group run must have run them too
+          TOUCHED: ${{ steps.f.outputs.wall == 'true' && 'wall' || '' }} ${{ steps.f.outputs.publish == 'true' && 'publish' || '' }} ${{ steps.f.outputs.relay == 'true' && 'relay' || '' }} ${{ steps.f.outputs.transcription == 'true' && 'transcription' || '' }}
+        run: echo "proven=$(python3 scripts/ci_proven.py --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --touched "$TOUCHED")" >> "$GITHUB_OUTPUT"
       # A known-red system with no owner or end date, or past its end date: a warning on the run, never a red check.
       - name: known red has an owner and an end date (docs/ci-checks.md)
         run: python3 scripts/ci_known_red.py --warn
@@ -311,10 +335,16 @@ jobs:
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}"
   # The light set of a pull request into develop on its own: words, style, ruff, the workspace tests that read the
   # changed code and the suites of the changed add-ons, one job (scripts/ci_light.py, ORCH-556). The rest runs once
-  # in its merge queue group; the Focus and Insights page smoke too (addons.yml page-smoke, ORCH-1118 q6).
+  # in its merge queue group; the Focus and Usage page smoke too (addons.yml page-smoke, ORCH-1118 q6).
   light:
     needs: changes
     if: needs.changes.outputs.light == 'true'
+    # several jobs side by side only when a broad core change also touches the dashboard (ORCH-4872)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.changes.outputs.light_parts) }}
+    name: light${{ matrix.part != 'all' && format(' ({0})', matrix.part) || '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45  # owner 21 Nov (ORCH-1187, #2319): bundles touching the core, the dashboard and add-ons need 9-11 min; owner 27 Nov: the train PR lints the whole diff, so 30 min; 26 Dec: a train of 146 took 26 min, then over 30, so 45
     steps:
@@ -331,7 +361,7 @@ jobs:
         with:
           node-version: 20
       - run: pip install pytest
-      - run: python3 scripts/ci_light.py --base "origin/${{ github.base_ref }}"
+      - run: python3 scripts/ci_light.py --base "origin/${{ github.base_ref }}" --part "${{ matrix.part }}"
   # The new and changed test files of a pull request into develop, once on Windows (ORCH-4807): a test that fails only
   # there was first seen in the merge queue group and stopped everyone in it. One job, only those files
   # (scripts/ci_windows_tests.py), never the whole Windows suite; the queue waits for the final check, which needs it.
@@ -441,7 +471,7 @@ jobs:
   # main always run it, whatever files changed: that catches a break through anything the filter does not name.
   browse-wall:
     needs: changes
-    if: (github.event_name == 'schedule' || inputs.nightly) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (needs.changes.outputs.wall == 'true' && needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true')
+    if: (github.event_name == 'schedule' || inputs.nightly) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main' && !contains(needs.changes.outputs.tested, ',wall,')) || (needs.changes.outputs.wall == 'true' && needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true')
     uses: ./.github/workflows/browse-wall.yml
   # publish, relay and transcription: in the queue group (by path), not on a light pull request (ORCH-1118 q6)
   publish:
@@ -465,10 +495,19 @@ jobs:
     # change the phone app run the smoke set, every push to develop that changes it and the nightly run the full
     # suite (a green group no longer proves the phone app, so it runs on develop even then), and so do release pull
     # requests into main, where it still counts before the merge.
-    needs: [changes, route]
+    # Only `changes`, never `route` (its answer is not used here): the sooner a push's suite asks for its turn, the
+    # less often an older push's suite gets there after a newer one's (ORCH-6346).
+    needs: changes
     # Always on GitHub's Mac, whatever the route says (owner 23 Nov, ORCH-1125 trial): on this Mac's runner the suite
     # did not finish in 75 minutes (GitHub: 45-48) and held the one runner and the xcodebuild lock for helpers.
     if: ${{ !cancelled() && needs.changes.result == 'success' && ((github.event_name == 'schedule' || inputs.nightly) || (needs.changes.outputs.mobile == 'true' && needs.changes.outputs.queue != 'true')) }}
+    # After a merge only the newest full suite waits (ORCH-6346): the running one ends, and a newer push to develop
+    # replaces the one waiting behind it, so a phone fault is pinned to a few merges. The nightly, a release pull
+    # request, the smoke set and a re-run keep a group of their own. A replaced call is cancelled without a step: the
+    # gate below and the release keeper (releasekeeper.replaced_jobs) do not count it as red.
+    concurrency:
+      group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && github.run_attempt == 1 && 'ci-mobile-develop' || format('ci-mobile-{0}', github.run_id) }}
+      cancel-in-progress: false
     uses: ./.github/workflows/mobile.yml
     with:
       runs_on: '"macos-latest"'
@@ -544,8 +583,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   nightlies:
-    # The ci nightly starts the other nightlies that have no cron (ORCH-3909): quarantine, perf and w2w-phone, as
-    # "<workflow> (nightly)". Their own orch scripts (quarantine-nightly, perf-nightly, w2w-phone-nightly) were never
+    # The ci nightly starts the other nightlies that have no cron (ORCH-3909): quarantine, perf, w2w-phone and
+    # known-flaws (ORCH-6325), as "<workflow> (nightly)". Their own orch scripts (quarantine-nightly, perf-nightly, w2w-phone-nightly) were never
     # allowed on the orch computer, so from 9 Dec nothing started them; the ci-nightly script is allowed and runs at
     # 01:00 UTC. GITHUB_TOKEN may start workflow_dispatch runs. Never fails, not in gate.
     if: inputs.nightly && github.ref == 'refs/heads/develop'
@@ -555,7 +594,7 @@ jobs:
       actions: write  # gh workflow run
     steps:
       - run: |
-          for w in quarantine.yml perf.yml w2w-phone.yml; do
+          for w in quarantine.yml perf.yml w2w-phone.yml known-flaws.yml; do
             if gh workflow run "$w" --repo "$GITHUB_REPOSITORY" --ref develop -f nightly=true; then
               echo "started $w (nightly)" | tee -a "$GITHUB_STEP_SUMMARY"
             else
@@ -569,6 +608,8 @@ jobs:
     needs: [changes, light, windows-tests, contracts, workspace, cli-smoke, e2e-smoke, e2e-w2w, addons, browse-wall, publish, relay, transcription, mobile, clock, real-parts, brand, dash-shots, perf]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read  # this run's own jobs: was a cancelled phone suite replaced (ORCH-6346)
     steps:
       - name: draft PRs are not tested
         if: github.event.pull_request.draft == true
@@ -580,11 +621,39 @@ jobs:
           exit 1
       - name: every called job passed or was skipped
         if: github.event.pull_request.draft != true
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           echo '${{ toJSON(needs) }}' > needs.json
           python3 - <<'PY'
-          import json, sys
+          import json, os, subprocess, sys
           bad = {k: v["result"] for k, v in json.load(open("needs.json")).items() if v["result"] not in ("success", "skipped")}
+
+
+          def replaced():
+              # ORCH-6346: on a push to develop another push replaces the waiting phone suite. Its jobs are then
+              # cancelled without one step. Which push came first does not matter: an older one that arrives late
+              # replaces too. Anything else, a failed read too, stays bad.
+              env = os.environ
+              if env["GITHUB_EVENT_NAME"] != "push" or env["GITHUB_REF"] != "refs/heads/develop":
+                  return False
+
+              run = f"repos/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+              url = f"{run}/attempts/{env['GITHUB_RUN_ATTEMPT']}/jobs?per_page=100"
+              jq = ".jobs[] | {name, conclusion, steps: (.steps | length)}"
+              try:
+                  cmd = ["gh", "api", url, "--paginate", "--jq", jq]
+                  pages = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+              except (OSError, subprocess.CalledProcessError) as e:
+                  print("could not read whether the phone suite was replaced:", e)
+                  return False
+              phone = [j for j in map(json.loads, pages.splitlines()) if j["name"].split(" / ")[0] == "mobile"]
+              return bool(phone) and all(j["conclusion"] == "cancelled" and not j["steps"] for j in phone)
+
+
+          if bad.get("mobile") == "cancelled" and replaced():
+              print("mobile: another push to develop took the phone suite's turn (ORCH-6346)")
+              del bad["mobile"]
           print("bad:", bad) if bad else print("gate: ok")
           sys.exit(1 if bad else 0)
           PY

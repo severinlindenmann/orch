@@ -57,7 +57,7 @@ server reads to know orch with this relay's return address (`mcp-return.md`). No
 `GET /v1/refresh`: `mcp-shared.md`.
 
 **Relay partners** (relay to relay, ORCH-3383 on): the relay's own keys, its card at `GET /.well-known/orch-relay`
-(public, no sign-in) and the admin routes `GET /admin/api/relay-card` and `POST /admin/api/relay-keys/new` are in
+(public, no sign-in) and the admin routes `GET`/`PUT /admin/api/relay-card` and `POST /admin/api/relay-keys/new` are in
 `relay-partners.md`.
 
 ## Workspace API
@@ -99,7 +99,8 @@ before (folded when long); an older receiver ignores the field. Example body: `{
 ORCH-5124 (additive, no new field): a receiver also reads `via: "dashboard"` on a
 text with no `ticket` and no `reply_to` as "a person typed this in Chat" and keeps it a line of the conversation
 (no ticket, no card, no helper, no `Passed on` receipt; `Read` follows as usual), or passes it to the one ticket
-of its own that waits for an answer from the sender (as a reply link to that ticket's question would). It never
+of its own that waits for an answer from the sender (as a reply link to that ticket's question would). A text
+that only greets is never passed to a waiting ticket that way (ORCH-6430): it stays a line. It never
 makes a new ticket, a card or a right: the only work it can continue is a ticket that itself asked the sender. A sender sets `dashboard` only for words a person wrote (the dashboard's Chat,
 `orch chat send`, a person's own `orch relay send`); a text without the field, or with `helper`, is handled as
 before on every receiver.
@@ -150,14 +151,15 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
 
 No new route: an optional `body.request_state` on ordinary `text` messages from the workspace that received a request,
 each with `reply_to` = the asking message. Values: `waiting` (on the `Passed on to` receipt: their person has not
-said yes), `working` (on that receipt when it started by a standing allow, else one more receipt, `Working on it`,
-`body.general: true`), `answered` (on the answer their person released), `done` (on the result), `declined` (on the
+said yes), `accepted` (ORCH-6311: said yes, by the person or by a standing allow, and no helper has read it yet; on that
+receipt when a standing allow said it, else one more receipt with the text `Delivered`, `body.general: true`),
+`working` (a helper has read it: one more receipt, `Working on it`, `body.general: true`), `answered` (on the answer their person released), `done` (on the result; for a text that joined a handed-over task, ORCH-6417, on one more receipt with the text `Done`, `body.general: true`, when that task is finished), `declined` (on the
 text `Not taken on`, optionally followed by `Reason: <line>`; a plain text, so an older workspace reads it as their
 answer). The receiver of a state takes it only from the workspace it sent that message to, only these words, and
-never goes back from answered, done or declined to working. It is data (R3.2): it changes what the asking ticket
+never goes back from answered, done or declined to working or accepted, nor from working to accepted. It is data (R3.2): it changes what the asking ticket
 says, nothing else. Unknown to an older orch: ignored.
 
-`body.request_card` on a `question` to the phones (ORCH-6261): `{title, said?, more?, first?, whole?, cut?, notes: {option: what it does}}`, for
+`body.request_card` on a `question` to the phones (ORCH-6261; since ORCH-6254 also a handed-over task, options `Do it`, `Decline`, and the question where a talk waits, `Go on`, `Stop here`): `{title, said?, more?, first?, whole?, cut?, notes: {option: what it does}}`, for
 another workspace's request (options `Do it`, `Answer only`, `Decline`) and for the answer that
 waits for Send (options `Send`, `Decline`; `notes.Send` marks it). A v2 request carries it in `body.request_card`. A
 phone app draws tiles from it; an app that does not know it shows the options as buttons. `first` and `whole` (ORCH-6262,
@@ -659,6 +661,10 @@ opening its card in its ticket chat; the relay starts the push of such a questio
 WEB-12 · <the question>"). A name the relay finds not clean (empty, over 80 characters, a control character) is left
 out of the push. Absent when the ticket is in no Space; an older phone ignores it. ORCH-4228 (Spaces on the phone)
 replaces the row later.
+A question with a recommended option may carry `because` (ORCH-6361): why the helper suggests it (`orch ask --recommend
+--because`), one line, at most 200 characters, hidden and cut like the title. The phone and the web app show "Suggested:
+<option>. <reason>" under the question. Without a reason, or without `recommended`, there is no such line. The v2
+request carries it as `body.because`. An older phone ignores it (vectors/question-because-v1.json).
 With `[workflow] decision_first` on in the sending workspace (ORCH-2187, Focused review F) a question to the phones
 also carries `decision_first: true` and, when the helper gave them (`orch ask --if-wait --fact`), `if_wait` (one line,
 at most 200 characters) and `facts` (1 to 4 lines of at most 200 characters). The phone then draws the card as the

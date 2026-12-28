@@ -38,9 +38,10 @@ BASELINE = {
     "restart": 4.2,
     "warm": 0.12,
 }  # ratios measured 6.8-7.7, 3.7-4.15, 0.10-0.11 (6 runs)
-# seconds at 10,000 tickets, the bar of every test run: 2-4x the slowest shared CI run seen (first 6.1 s, restart
-# 4.7 s, warm 0.04 s), far under the minutes of 9 Dec.
-CEILING = {"first": 20.0, "restart": 15.0, "warm": 1.0}
+# seconds at 10,000 tickets, the bar of every test run: about 2.5x the slowest shared CI run seen (27 Dec, 4 cores
+# next to other test workers: first 17.6 s, restart 15.4 s at a read yardstick of 0.39 s; warm 0.06 s), far under
+# the minutes of 9 Dec.
+CEILING = {"first": 45.0, "restart": 40.0, "warm": 1.0}
 STRICT = os.environ.get("ORCH_STATE_SCALE_STRICT") == "1"
 FLOOR = (
     0.25  # seconds: an answer faster than this always passes, so scheduler noise cannot fail a fast answer

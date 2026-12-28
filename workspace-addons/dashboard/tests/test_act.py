@@ -1850,6 +1850,36 @@ def test_copies_set_builds_one_config_set_argv_and_refuses_odd_values():
             build_argv("copies.set", bad)
 
 
+def test_what_helpers_did_and_the_moved_row_build_their_one_command():
+    """ORCH-4795: the Insights settings, a ticket's details and Home's Not now go through the dashboard now."""
+    from orch_dashboard.actions import BadRequest, build_argv
+
+    for key, ok, bad in (
+        ("insights.keep_days", ("30", "90", "365"), ("7", 30, "")),
+        ("insights.max_mb", ("512", "1024", "2048", "4096"), ("1", "9999")),
+        ("insights.share_counts", ("on", "off"), ("true", True)),
+        ("insights.share_names", ("on", "off"), ("--by", None)),
+    ):
+        for v in ok:
+            argv = build_argv("setting.set", {"key": key, "value": v})
+            assert argv[:3] == ["config", "set", key] and argv[-1] == v
+        for v in bad:
+            with pytest.raises(BadRequest):
+                build_argv("setting.set", {"key": key, "value": v})
+    argv = build_argv("record.delete", {"ticket": "t_abc123"})
+    assert argv[:3] == ["record", "delete-detail", "t_abc123"]
+    assert build_argv("addon.dismiss", {"name": "insights"})[:3] == ["addon", "dismiss", "insights"]
+    for op, bad in (
+        ("record.delete", {"ticket": "--all"}),
+        ("record.delete", {}),
+        ("record.delete", {"ticket": "t_abc123", "by": "x"}),
+        ("addon.dismiss", {"name": "../x"}),
+        ("addon.dismiss", {"name": "--json"}),
+    ):
+        with pytest.raises(BadRequest):
+            build_argv(op, bad)
+
+
 def test_live_set_builds_the_helpers_at_once_argv_and_refuses_odd_values():
     """ORCH-16: Settings > Limits > Never more than: null = no limit, 2 to 20 a number."""
     from orch_dashboard.actions import BadRequest, build_argv
@@ -2693,7 +2723,6 @@ def test_discard_is_the_persons_answer_discard():
 
 
 def test_answer_argv_has_no_marker_and_parses_in_the_real_cli():
-    pytest.importorskip("cryptography")  # the real CLI imports it
     from orch import cli
 
     digest = "a" * 64
@@ -2712,7 +2741,6 @@ def test_answer_argv_has_no_marker_and_parses_in_the_real_cli():
 
 def test_check_edit_argv_puts_the_text_last_and_parses_in_the_real_cli():
     """ORCH-3378: `orch check edit <t> <c> [text]` ends in an optional text, which Python 3.11 refuses after a flag."""
-    pytest.importorskip("cryptography")  # the real CLI imports it
     from orch import cli
 
     for text, marker in (("Rename the step", False), ("-x then y", True)):
@@ -2733,8 +2761,6 @@ def test_a_shell_line_from_the_page_comes_last_and_parses_in_the_real_cli(op, su
         assert argv[:2] == ["run", sub]
         assert argv[argv.index("t_abcdef") :] == ["t_abcdef", *(["--"] if marker else []), text]
         built.append((argv, text))
-    # The order above is checked everywhere; this add-on's own test env has no cryptography.
-    pytest.importorskip("cryptography")  # the real CLI imports it
     from orch import cli
 
     for argv, text in built:

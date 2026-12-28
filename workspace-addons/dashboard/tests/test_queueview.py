@@ -147,6 +147,9 @@ def test_a_waiting_ticket_joins_when_the_one_it_follows_is_in_review():
     after = out["after"][0]
     assert after["at"] == 30  # its ticket's helper is free then and it goes ahead of the normal picks
     assert out["line"][0].get("at") is None
+    # #6484: with nothing here that starts a waiting ticket it has no time, and the pick takes the free place
+    out = queueview.build({**f, "starts_waits": False})
+    assert out["after"][0].get("at") is None and out["line"][0]["at"] == 30
 
 
 def test_the_ticket_a_waiting_one_follows_has_its_name_never_an_id():
@@ -281,10 +284,31 @@ def test_picks_wait_while_nothing_here_starts_them():
     assert row["off"] == "here" and row.get("at") is None
 
 
+def test_a_kept_open_ticket_with_no_task_left_is_not_in_the_queue(ws):
+    """#5826: the dispatcher does not start it, and it is no work that waits for anything either."""
+    from orch import tickets as core
+
+    kept, plain = (core.create(ws, x, by="human:Test") for x in ("Usage rules", "Write the text"))
+    for t in (kept, plain):
+        core.set_status(ws, t["id"], "ready", "human:Test")
+    core.set_kept_open(ws, kept["id"], True, "human:Test")
+    q = queueview.build(queueview.gather(ws))
+    shown = json.dumps(q)
+    assert kept["id"] not in shown and plain["id"] in shown
+
+
 def test_gather_says_whether_something_here_starts_tickets(ws):
     from orch import ownpasses
 
     assert queueview.gather(ws)["settings"]["runs"] is ownpasses.runs_here(ws) is False
+
+
+def test_gather_says_whether_a_waiting_ticket_is_started_here(ws, monkeypatch):
+    from orch import startwhen
+
+    assert queueview.gather(ws)["starts_waits"] is False
+    monkeypatch.setattr(startwhen, "starts_waits", lambda root: True)
+    assert queueview.gather(ws)["starts_waits"] is True
 
 
 def test_gather_says_when_the_switch_only_came_with_the_files(ws):

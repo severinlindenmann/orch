@@ -1,8 +1,10 @@
 # Jobs: `orch.job/1`
 
-Long work in any tool (an export, a training run, a scraper, a deploy) reports what it does with `orch job …`, by writing
-lines to `$ORCH_EVENTS`, or by running through the generic wrapper `orch job run -- <command>`. Focus shows jobs of a session,
-the ticket's Work tab keeps them with their results.
+Long work in any tool (an export, a training run, a scraper, a deploy) reports what it does with `orch job …`. Focus shows
+jobs of a session, the ticket's Work tab keeps them with their results.
+
+**Not built yet** (`orch job run` answers so): the generic wrapper `orch job run -- <command>`, the file `$ORCH_EVENTS` and
+jobs outside an agent run. Nothing sets `ORCH_EVENTS` today. What this page says about them is the plan for that step.
 
 Schema: `job-event.schema.json` (stored line; `$defs/input` = what a program may write). Examples: `examples/job-event/`
 (each file is one job's stream), `examples/job-input/`. Vectors: `vectors/jobs-v1.json` (state changes, binding, caps, lost,
@@ -36,9 +38,10 @@ running --(orch only)--> lost                              (final)
 - Steps: `waiting → running → done | failed | skipped`; `waiting → done|failed|skipped` is fine; a finished step cannot go
   back (`step_finished`). A new step id may appear at any time while running.
 - `progress`: `done` ≤ `total` when `total` is set (else refused `invalid`); a later `done` may go down (a retry).
-- **lost** (written by orch, `by: orch`): while running, when no event came for `quiet_minutes` (default 10, from `start`, at
-  most 240), when the reporting process is gone (pid with its recorded start time, `orch job run` only), or when the run
-  ended. Checked on every event of the run and by the run's watcher once a minute. A late event after `lost` is refused `ended`.
+- **lost**: while running, when no event came for `quiet_minutes` (default 10, from `start`, at most 240). No watcher runs:
+  `list` and `show` work it out when they read (`state: lost`, nothing is written), and the job's next event makes orch store
+  the `lost` line (`by: orch`) and is refused `ended`, as is every later one. Planned with `orch job run`: also lost when the
+  reporting process is gone (pid with its recorded start time) or the run ended (vectors `process gone`, `run ended`).
 
 ## Caps
 
@@ -51,8 +54,8 @@ running --(orch only)--> lost                              (final)
 | `log` text | 500 characters | cut, not refused |
 | `progress` stored | 1 per second per job | later ones in the same second replace it (only the last is kept) |
 
-Refusals never stop the program: `orch job …` exits 2 with plain words (`Refused: this job has already ended.`), lines from
-`$ORCH_EVENTS` are dropped and counted.
+Refusals never stop the program: `orch job …` exits 2 with plain words (`Refused: this job has already ended.`); lines from
+`$ORCH_EVENTS` (planned) are dropped and counted.
 
 ## Commands (`orch job …`, all `--json`)
 
@@ -72,7 +75,7 @@ The job id comes from `--job <id>` or `ORCH_JOB`. Output: the stored event (`--j
 | `orch job done\|fail [--summary "<s>"] [--exit N]` | `end` with `status: ok` / `failed` (shorthand) |
 | `orch job result --table '<blocks table>'` | the same as `table` (a job's result is a blocks table) |
 | `orch job list [--run R] [--ticket T]`, `orch job show <job>` | read back (below) |
-| `orch job run [--title "<t>"] [--ticket T] -- <command…>` | generic wrapper (below) |
+| `orch job run [--title "<t>"] [--ticket T] -- <command…>` | generic wrapper (below); not built yet |
 
 Writing needs a live run: `ORCH_RUN` + `ORCH_TICKET` must name a live claim and the caller must sit inside that claim's
 process tree (the proof of `orch record hook`), else refused `not_active` (nothing stored); without a run `no_run`; without a
@@ -96,7 +99,7 @@ progress, reported_by:"job"}]}`; a stream that cannot be read is an explicit row
 `tampered` / `not_available` / `not_found`. Streams changed outside orch (a line that is not this job's, out of order, a
 link) are `tampered`.
 
-## `$ORCH_EVENTS` and `orch job run`
+## `$ORCH_EVENTS` and `orch job run` (planned, not built yet)
 
 `orch job run -- <command>` writes `start` (title = `--title` or the command's base name, `command`, `pid`), runs the
 command (no shell), and sets for it `ORCH_JOB=<job>` and `ORCH_EVENTS=<path>` (`.orch/run/jobs/<job>.events`, a new 0600

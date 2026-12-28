@@ -46,9 +46,11 @@ import XCTest
         for _ in 0..<8 where !(older.exists && older.isHittable) { list.swipeDown() }
         XCTAssertTrue(older.isHittable, "yesterday is reached by scrolling")
         // and what is above the first 60 joins without a tap
-        let oldest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'of day 10 is saved'")).firstMatch
-        for _ in 0..<40 where !(oldest.exists && oldest.isHittable) { list.swipeDown() }
-        XCTAssertTrue(oldest.isHittable, "the first day is reached too")
+        // (the chat's very first message: a swipe on a busy Mac can go past a later one, which then lies below the screen for good)
+        let oldest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'I can answer your phone'"))
+        func atTheTop() -> Bool { oldest.allElementsBoundByIndex.contains { $0.isHittable } }
+        for _ in 0..<40 where !atTheTop() { list.swipeDown() }
+        XCTAssertTrue(atTheTop(), "the first day is reached too")
         XCTAssertTrue(el(app, "jump-latest").exists, "still scrolled up: growing never jumped to the end")
     }
 
@@ -60,11 +62,11 @@ import XCTest
         let days = el(app, "auto-archive-days")
         XCTAssertTrue(days.waitForExistence(timeout: 5)); app.revealWhole(days, margin: 100); days.tap()
         let three = el(app, "auto-archive-3")
-        XCTAssertTrue(three.waitForExistence(timeout: 5)); three.tap()
+        XCTAssertTrue(three.waitToTap(timeout: 5)); three.tap()
         app.terminate()   // the setting stays; the next start keeps what is on the phone
         app = launch(["-openChat", "ws_pilatus001"], reset: false)
         let general = app.buttons[row]
-        XCTAssertTrue(general.waitForExistence(timeout: 20), "the chat itself stays"); general.tap()
+        XCTAssertTrue(general.waitToTap(timeout: 20), "the chat itself stays"); general.tap()
         let list = el(app, "conversation-view")
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let archive = el(app, "older-archive")

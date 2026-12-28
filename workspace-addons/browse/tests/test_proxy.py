@@ -27,7 +27,7 @@ def test_needs_this_runs_password(monkeypatch, tmp_path):
     w = World()
     monkeypatch.setenv("ORCH_HOME_STRICT", "1")
     monkeypatch.setenv("ORCH_BROWSE_TEST_MAP", w.env_map())
-    f = Filter(lambda: ["site.test"], tmp_path / "net.jsonl")
+    f = Filter(lambda: (["site.test"], False), tmp_path / "net.jsonl")
     port = f.start()
     try:
         got = _ask(port, b"GET http://site.test/ HTTP/1.1\r\nHost: site.test\r\n\r\n")
@@ -61,7 +61,7 @@ def test_damaged_site_list_allows_nothing(tmp_path):
 def test_test_map_is_off_outside_a_strict_test_home(monkeypatch):
     monkeypatch.setenv("ORCH_BROWSE_TEST_MAP", "site.test=127.0.0.1:1")
     monkeypatch.delenv("ORCH_HOME_STRICT", raising=False)
-    f = Filter(lambda: ["site.test"])
+    f = Filter(lambda: (["site.test"], False))
     assert f.mapped == {}
     to, _why = f.decide("site.test", 80)
     assert to is None
@@ -94,7 +94,7 @@ def test_one_checked_request_per_plain_connection(monkeypatch):
     w = World()
     monkeypatch.setenv("ORCH_HOME_STRICT", "1")
     monkeypatch.setenv("ORCH_BROWSE_TEST_MAP", w.env_map())
-    f = Filter(lambda: ["site.test"])
+    f = Filter(lambda: (["site.test"], False))
     port = f.start()
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
@@ -126,7 +126,7 @@ def test_one_checked_request_per_plain_connection(monkeypatch):
 def _start(monkeypatch, mapping: str = ""):
     monkeypatch.setenv("ORCH_HOME_STRICT", "1")
     monkeypatch.setenv("ORCH_BROWSE_TEST_MAP", mapping)
-    f = Filter(lambda: ["site.test", "down.test"])
+    f = Filter(lambda: (["site.test", "down.test"], False))
     return f, f.start()
 
 
@@ -169,7 +169,7 @@ def test_a_listed_site_that_does_not_answer_is_a_502_and_logged(monkeypatch, tmp
     monkeypatch.setenv("ORCH_BROWSE_TEST_MAP", f"down.test=127.0.0.1:{closed}")
     log = tmp_path / "Netz Protokoll ä" / "net.jsonl"
     log.parent.mkdir()
-    f = Filter(lambda: ["down.test"], log)
+    f = Filter(lambda: (["down.test"], False), log)
     port = f.start()
     try:
         got = _ask(port, b"CONNECT down.test:443 HTTP/1.1\r\n" + _auth(f) + b"\r\n")

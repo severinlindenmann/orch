@@ -212,3 +212,33 @@ def test_a_value_behind_a_lambda_is_found_in_a_text(text):
 )
 def test_a_lambda_that_calls_or_names_something_stays_code(text):
     assert not secretscan.find(text, shape=True)
+
+
+def _diff(name: str, behind: str) -> str:
+    return (
+        f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n"
+        f"@@ -88,1 +88,2 @@ {behind}\n const a=1\n+const b=2\n"
+    )
+
+
+@pytest.mark.parametrize("whole", [True, False])
+def test_the_line_of_code_behind_a_hunk_header_is_read_as_code(whole):
+    """ORCH-6457 (#7013): git cuts that line at 80 characters. Read as text, `keys=[...` was a password."""
+    line = "const waitsLine=(group,cards)=>{const keys=[...new Set((cards||[]).map(c=>c.key)"
+    assert secretscan.find_in_diff(_diff("static/review.js", line), whole=whole) == []
+
+
+@pytest.mark.parametrize("whole", [True, False])
+@pytest.mark.parametrize(
+    ("name", "behind"),
+    [
+        ("review.js", "const password='" + PW + "'"),
+        ("review.js", "const keys=['" + "aB3dE5" + "fG7hJ9kL2m'"),
+        ("review.js", "const token='" + PW),  # cut before its closing quote
+        ("review.js", "say('ghp_" + "a1B2" * 9 + "')"),
+        (".env", "PASSWORD=" + PW),
+        ("notes.md", "password: " + PW),
+    ],
+)
+def test_a_secret_behind_a_hunk_header_is_still_found(name, behind, whole):
+    assert [f["line"] for f in secretscan.find_in_diff(_diff(name, behind), whole=whole)] == [4]

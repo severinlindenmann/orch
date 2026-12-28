@@ -24,7 +24,7 @@ from pathlib import Path
 
 from orch import runfiles
 
-from . import people
+from . import people, spareops
 from .data import forget_static, publish_connected, publish_limit_mb, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
@@ -956,6 +956,11 @@ SETTING_CHOICES = {
     "workflow.dispatcher": ("on", "off"),
     "workflow.sort": ("suggest", "off"),
     "diag.report_tickets": ("on", "off"),
+    # This workspace > What helpers did (ORCH-4795): the values of orch.config RETENTION_ALLOWED and the two switches
+    "insights.keep_days": ("30", "90", "365"),
+    "insights.max_mb": ("512", "1024", "2048", "4096"),
+    "insights.share_counts": ("on", "off"),
+    "insights.share_names": ("on", "off"),
     # Your helper > Model for each kind of work: "auto" = orch picks from the ticket's text
     **{f"notify.{k}": ("on", "off") for k in ("questions", "budget", "logins")},
     **{
@@ -997,6 +1002,13 @@ def _setting_set(a):
     else:
         raise BadRequest("This setting cannot be changed here.")
     return ["config", "set", key], [], [v]
+
+
+def _record_delete(a):
+    """This workspace > What helpers did (ORCH-4795): delete what one ticket's helpers did, step by step; the ticket
+    and the counts stay. `orch record delete-detail <ticket>`, a person's own decision."""
+    _only(a, ("ticket",))
+    return ["record", "delete-detail", _tid(a.get("ticket"))], [], []
 
 
 ASK_WHEN_LINES, ASK_WHEN_LINE = 30, 200
@@ -2435,6 +2447,15 @@ def _addon_set(a):
     return (["addon", "add", name], ["--yes"], []) if a["on"] else (["addon", "remove", name], [], [])
 
 
+def _addon_dismiss(a):
+    """Home's row about an add-on that became part of another one (ORCH-4795), Not now: it never comes back."""
+    _only(a, ("name",))
+    name = a.get("name")
+    if not (isinstance(name, str) and ADDON.fullmatch(name)):
+        raise BadRequest("That is not an add-on.")
+    return ["addon", "dismiss", name], [], []
+
+
 def _addon_uninstall(a):
     """Uninstall an add-on: `orch addon uninstall <name>` (the same CLI path as the terminal)."""
     _only(a, ("name",))
@@ -3177,6 +3198,7 @@ OPS = {
     "workspace.propose": _workspace_propose,
     "addon.set": _addon_set,
     "addon.uninstall": _addon_uninstall,
+    "addon.dismiss": _addon_dismiss,
     "share.set": _share_set,
     "private.move": _private_move,
     "private.allow": _private_allow,
@@ -3214,6 +3236,7 @@ OPS = {
     "review.undo": _review_undo,
     "live.set": _live_set,
     "setting.set": _setting_set,
+    "record.delete": _record_delete,
     "askwhen.set": _ask_when_set,
     "askwhen.reset": _ask_when_reset,
     "diag.set": _diag_set,
@@ -3429,8 +3452,15 @@ def owner_only_why(op) -> str:
 # ORCH-4350: this request is the workspace's owner on their own password or remote sign-in (tokenlogin.is_owner,
 # from the session record on the server, never the request). Set by the server per request; the core's own walls
 # (BROWSER_ENV) open only for the OWNER_SIGNIN_OPS (a "!" line, Run once, Run in terminal on a card and the plain terminal's typing switch
-# that Run in terminal turns on first), nothing else that is the owner's alone (people list, web apps).
-OWNER_SIGNIN_OPS = LOCAL_RUN_OPS | {"terminal-typing.set"}
+# that Run in terminal turns on first) and MANAGER_OPS, nothing else that is the owner's alone (people list, web apps).
+# #7023: what the core takes from the owner only on the Manager page (managerrights.owner_only)
+MANAGER_OPS = frozenset(
+    {
+        *("manager.may", "manager.always", "manager.limit", "manager.alone"),
+        *("manager.add", "manager.remove", "manager.setup"),
+    }
+)
+OWNER_SIGNIN_OPS = LOCAL_RUN_OPS | MANAGER_OPS | {"terminal-typing.set"}
 # ORCH-4621: a hash of the session of this request's browser: an MCP sign-in is confirmed where it was started
 REQUEST_SESSION: contextvars.ContextVar[str] = contextvars.ContextVar("orch_request_session", default="")
 REQUEST_OWNER: contextvars.ContextVar[bool] = contextvars.ContextVar("orch_request_owner", default=False)
@@ -4005,6 +4035,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return inbox_drop(root, orch_bin, args, session)
     if op == "space.todo" and isinstance(args, dict) and args.get("files"):
         return space_todo(root, orch_bin, args, session)
+    if op in ("spare.add", "spare.remove", "spare.use", "spare.on", "spare.off"):  # ORCH-6409
+        return spare_op(root, orch_bin, op, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)
         return login_input(root, orch_bin, op, args, session)
     if op == "app.env.set":  # an app's password or key (ORCH-2590): the value on stdin only
@@ -4152,7 +4184,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         target, _ = addon_review_target(root, orch_bin, argv, args["addon"])
         if target != args.get("seen"):
             raise BadRequest("This changed after you opened it. Nothing was changed; open it again.")
-    env, fds = _person_env(root, orch_bin, op, session)
+    act = (args["addon"], args["verb"]) if op == "addon.act" else None
+    env, fds = _person_env(root, orch_bin, op, session, act)
     text_in = save_input(args) if op == "addon.act" else new_ticket_input(op, args)
     if text_in is not None:
         argv_ok([text_in])
@@ -4519,19 +4552,29 @@ PERSON_GRANT_OPS = frozenset(
         "request.reason",  # ORCH-6261: the reason of a Decline goes to another workspace in the person's name
         "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too
         "contact.give_always",  # ORCH-4462: and so is giving one
+        *spareops.GRANT_OPS,  # ORCH-6409: a spare computer and the sign-in it gets are a person's choice
     }
 )
 # a signed-in answer may pick a draft, and a signed-in Done may finish a ticket that carries one (ORCH-582)
 # ORCH-6261: and a signed-in person writes about a request a helper may not answer
+# ORCH-6481: and only a person says who is in a chat
 DRAFT_GRANT_OPS = frozenset(
-    {"answer", "review.answer", "ticket.patch", "message.send", "group.say", "group.share", *MOBILE_REPLY_OPS}
+    {
+        *("answer", "review.answer", "ticket.patch", "message.send", *MOBILE_REPLY_OPS),
+        *("group.say", "group.share", "group.add", "group.remove"),
+        "record.delete",  # what it deletes does not come back
+    }
 )
+# ORCH-6481: an add-on's button whose command adds a workspace to a chat for the person
+GRANT_ACTS = frozenset({("factory", "ask")})
 # ORCH-818: a signed-in Start may raise a session's permission mode; without a session no grant, and the core
 # refuses a raise (keeping or lowering it starts as before)
 SESSION_GRANT_OPS = frozenset({"session.new"})
 
 
-def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict, tuple[int, ...]]:
+def _person_env(
+    root: Path, orch_bin: str, op: str, session: bool, act: tuple[str, str] | None = None
+) -> tuple[dict, tuple[int, ...]]:
     """The person's environment for one orch call, and the descriptors to pass to it (pass_fds) and close after;
     for Renew/Replace with a grant that only a signed-in page session gets (orch.renew.person_only refuses
     these calls without it, whatever --by says). The grant goes through an inherited pipe, never the child's
@@ -4565,7 +4608,7 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         fds = () if fd is None else (fd,)
     elif op in SESSION_GRANT_OPS and REQUEST_PERSON.get() and not REQUEST_OWNER.get():
         pass  # ORCH-4980: raising a session's permission mode is the owner's; without the grant the core refuses it
-    elif op in (DRAFT_GRANT_OPS | SESSION_GRANT_OPS) and session:
+    elif (op in (DRAFT_GRANT_OPS | SESSION_GRANT_OPS) or act in GRANT_ACTS) and session:
         # ORCH-582: a draft (and the Check of a ticket with one) is answered only by a signed-in person; the
         # core takes nothing else as proof, whatever --by or --via say. Without a session: no grant, and the
         # core refuses a draft (other cards answer as before).
@@ -4643,6 +4686,29 @@ def login_input(
     if not msg:
         msg = (r.stderr.strip().splitlines() or ["That did not work."])[0].removeprefix("Refused: ")
     return 422, str(msg)[:500], None
+
+
+def spare_op(root: Path, orch_bin: str | None, op: str, args, session: bool) -> tuple[int, str, dict | None]:
+    """A change on Settings > Spare computers: `orch.spare` itself, for the signed-in person only."""
+    if not isinstance(args, dict):
+        raise BadRequest("The arguments must be an object.")
+    if not session:
+        raise NeedsPerson(SIGNIN)
+    tail = spareops.words(op, args, BadRequest)
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    env, fds = _person_env(root, orch_bin, op, session)
+    try:
+        r = _run_with_fds(
+            spareops.argv(tail), fds, check=False, cwd=root, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=60, env=env,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return 504, "That took too long. Please try again.", None
+    except OSError:
+        raise Unavailable("The orch command could not be started.") from None
+    forget_static()
+    return (200, "", None) if r.returncode == 0 else (422, spareops.refusal(r), None)
 
 
 def app_env_set(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:

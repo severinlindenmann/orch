@@ -981,7 +981,7 @@ def _queue_for_slot(
             # a start for a phone's answer (people list on) keeps that phone: checked again when it starts
             phone = people.acting_phone()
             item = runs._pending_add_locked(root, tid, by, "event", text, "slots", None, phone=phone)
-            items = runs._pending_read(root, tid)
+            items = runs._pending_read(root, tid, True)
             mine = [i for i in items if i["id"] == item["id"]]
             made = True
         # ORCH-5430: a person starts a ticket that waits for later: from now on it stands in line all the same
@@ -1826,7 +1826,7 @@ def _give_up_locked(root: Path, rec: dict) -> None:
     prompt is dropped (the next start builds it again), and if nothing else waits, a note item is queued so
     the next start is one step too. Never lost, never a live loop."""
     tid = rec["ticket"]
-    items = runs._pending_read(root, tid)
+    items = runs._pending_read(root, tid, True)
     back = False
     for i in items:
         if i.get("delivered_at"):
@@ -1843,7 +1843,7 @@ def _give_up_locked(root: Path, rec: dict) -> None:
             "The live session did not take its task. Continue the work on this ticket.",
             "live_retry", None,
         )  # fmt: skip
-        items = runs._pending_read(root, tid)
+        items = runs._pending_read(root, tid, True)
         for i in items:
             if i["id"] == note["id"]:
                 i["live_retry"] = True
@@ -1857,6 +1857,22 @@ def _give_up_locked(root: Path, rec: dict) -> None:
 
 
 DELIVER_GIVE_UP_SECONDS = 180.0  # input kept back this long (a dialog, a start that never came up): one-step
+DELIVER_BUSY_SECONDS = 600.0  # ... a tool still starting while the computer is busy gets this long (#5964)
+
+
+def _still_loading(rec: dict) -> bool:
+    """The tool never said it is up and the computer is busy: ending it now only adds load."""
+    got = None if rec.get("up") else _load()
+    return got is not None and got[0] > LOAD_PER_CORE["own"] * got[1]
+
+
+def _why_kept_back(rec: dict) -> str:
+    """For the log: what held the input, and the computer's load."""
+    why = "the tool never said it was up"
+    if rec.get("up"):
+        why = f"held back: {(rec.get('hold') or {}).get('why') or 'the screen did not settle'}"
+    got = _load()
+    return why + (f"; load {got[0]:.1f} on {got[1]} cores" if got else "; load not known")
 
 
 def _prompt_reached(root: Path, rec: dict, stop=None) -> bool:
@@ -1885,7 +1901,8 @@ def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None 
     """Input waits and no notice is out: while the agent is idle, type it (deliver; a dialog may have kept
     it back). Kept back for DELIVER_GIVE_UP_SECONDS while idle, starting up, or waiting at a screen before
     it was ever up: the input is kept with live_retry (the next start works one step at a time), one line
-    goes to the history and `end` ends the session. A run that works, or waits for a person after it was
+    goes to the history and `end` ends the session. A tool that never came up while the computer is busy
+    gets DELIVER_BUSY_SECONDS instead. A run that works, or waits for a person after it was
     up (a permission dialog), is never counted. memo: the caller's state between polls."""
     t = time.time() if now is None else now
     rec = runs.read(root, tid)
@@ -1909,21 +1926,25 @@ def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None 
             since = max(since, runs._parse(rec["screens_at"]))  # screen time is not input-window time
     if t - since < DELIVER_GIVE_UP_SECONDS or (stop is not None and stop.is_set()):
         return None
+    if t - since < DELIVER_BUSY_SECONDS and _still_loading(rec):
+        return None
     with runs.locked(root, tid):
         cur = runs.read(root, tid)
         if not cur or cur["run"] != run or cur.get("submit"):
             return None
+        why = _why_kept_back(cur)
         _give_up_locked(root, cur)
     label = adapters.load(rec["agent"], root)["label"]
+    minutes = int((t - since) // 60)
     with contextlib.suppress(Exception):
         tickets.log(
             root,
             tid,
-            f"{label}'s live session could not take the new input for 3 minutes, so it was closed. "
+            f"{label}'s live session could not take the new input for {minutes} minutes, so it was closed. "
             "The input is kept; orch starts the helper again now, one step at a time.",
             f"agent:{rec['agent']}",
         )
-    _log_submit(root, tid, run, "gave up: the notice was kept back (dialog or no start) for 3 minutes")
+    _log_submit(root, tid, run, f"gave up: the notice was kept back for {minutes} minutes ({why})")
     memo.pop("blocked", None)
     if end is not None:
         end()
@@ -2616,6 +2637,11 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
     if not startrule.ask("answer", None, sender=not (by.startswith("agent:") or _quotes_a_held_call(q))):
         return None
+    # ORCH-6311: orch asked (a request, a task handed over, a talk that waits): the automation starts it
+    if q.get("kind") in ("relay:request", "relay:allow", "relay:loop"):
+        with contextlib.suppress(OSError):
+            runs.wake_path(root).parent.mkdir(parents=True, exist_ok=True)
+            runs.wake_path(root).touch()
     target = answer_target(root, tid, q)
     if target != tid:
         return _pass_to_asker(root, tid, target, q, by, wait)
@@ -2939,7 +2965,7 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
 
         with contextlib.suppress(Exception):
             livespend.finish(root, run)
-    runs.release(root, tid, run)
+    runs.release(root, tid, run, stopped=True)
     runs.settle(root, tid, f"agent:{rec.get('agent')}", ignore_input=True)  # what waits stays queued
     (runs.run_dir(root) / f"hooks-{run}.json").unlink(missing_ok=True)
 

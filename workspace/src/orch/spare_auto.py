@@ -18,6 +18,9 @@ a feature, and it waits because every place here is taken or this computer is bu
 paused or the weekly budget asks for fewer helpers. The background process checks the account and the room
 before it claims anything; without room nothing is written on the ticket and the next try is NO_ROOM_S later.
 A ticket goes to a spare computer once: what is left after that is done here.
+
+The person does the same on the dashboard (Settings > Spare computers, ORCH-6409). Off keeps the choice, so on
+is one click again.
 """
 
 from __future__ import annotations
@@ -74,45 +77,87 @@ def _clean(raw: object) -> dict | None:
     return out
 
 
-def settings(root: Path) -> dict | None:
-    """What a person chose for this workspace on this computer, or None (then orch sends nothing by itself).
+def saved(root: Path) -> dict | None:
+    """What a person chose for this workspace on this computer, also while it is switched off (`on` False).
     Anything unreadable is None."""
     try:
         doc = json.loads(_file().read_text(encoding="utf-8"))
     except (Refused, OSError, ValueError):
         return None
-    return _clean(doc.get(config._perm_key(root))) if isinstance(doc, dict) else None
+    raw = doc.get(config._perm_key(root)) if isinstance(doc, dict) else None
+    clean = _clean(raw)
+    return None if clean is None else {**clean, "on": raw.get("off") is not True}
 
 
-def choose(root: Path, choice: dict | None) -> None:
-    """Save a person's choice, or None: off, which anyone may say. Asks for a yes at the terminal, because the
-    session there works without asking, whatever this workspace's permission mode is."""
-    if choice is not None:
-        msgtrust.require_person("choose the sign-in for spare computers")
-        clean = _clean(choice)
-        if clean is None:
-            raise Refused("Give the key's name, the account's label, and plain names for project and base.")
-        rows = [r for r in keystore.list_keys(root) if r["name"] == clean["key"]]
-        if not any(r.get("type") == "token" and r.get("state") != "shadowed" for r in rows):
-            raise Refused(f"This workspace's key store has no token named {clean['key']}.")
-        print(
-            f"orch will send waiting build tickets of {root} to your spare computers, with the key "
-            f"{clean['key']}. The helper there works without asking first and can read that key. "
-            "Is that right? [y/N] ",
-            end="",
-            file=sys.stderr,
-            flush=True,
-        )
-        if sys.stdin.readline().strip().lower() not in ("y", "yes"):
-            raise Refused("Not confirmed, so nothing changed.")
-        choice = {**clean, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+def settings(root: Path) -> dict | None:
+    """The choice orch sends with, or None (none made, or switched off: then orch sends nothing by itself)."""
+    s = saved(root)
+    return {k: s[k] for k in ("key", "account", "project", "base")} if s and s["on"] else None
+
+
+def _require_token(root: Path, name: str) -> None:
+    rows = [r for r in keystore.list_keys(root) if r["name"] == name]
+    if not any(r.get("type") == "token" and r.get("state") != "shadowed" for r in rows):
+        raise Refused(f"This workspace's key store has no token named {name}.")
+
+
+def _write(root: Path, change) -> None:
     p = _file()
     with config._writing(p.with_name(f".{p.stem}.lock"), p):
         doc = config._read_for_write(p)
-        doc.pop(config._perm_key(root), None)
-        if choice is not None:
-            doc[config._perm_key(root)] = choice
+        entry = change(doc.pop(config._perm_key(root), None))
+        if entry is not None:
+            doc[config._perm_key(root)] = entry
         config._write_private(p, doc)
+
+
+def _person(root: Path, key: str) -> None:
+    """A person says yes: the signed-in dashboard page (which asked already), else a yes at the terminal,
+    because the session there works without asking, whatever this workspace's permission mode is."""
+    if msgtrust.require_person_via("choose the sign-in for spare computers", root):
+        return
+    print(
+        f"orch will send waiting build tickets of {root} to your spare computers, with the key {key}. "
+        "The helper there works without asking first and can read that key. Is that right? [y/N] ",
+        end="",
+        file=sys.stderr,
+        flush=True,
+    )
+    if sys.stdin.readline().strip().lower() not in ("y", "yes"):
+        raise Refused("Not confirmed, so nothing changed.")
+
+
+def choose(root: Path, choice: dict | None) -> None:
+    """Save a person's choice and switch sending on; None switches it off (anyone may say that) and keeps the
+    choice."""
+    if choice is None:
+        _write(root, lambda old: None if old is None else {**old, "off": True})
+        return
+    clean = _clean(choice)
+    if clean is None:
+        msgtrust.require_person("choose the sign-in for spare computers", root)
+        raise Refused("Give the key's name, the account's label, and plain names for project and base.")
+    _require_token(root, clean["key"])
+    _person(root, clean["key"])
+    entry = {**clean, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    _write(root, lambda _old: entry)
+
+
+def switch_on(root: Path) -> None:
+    """Sending on again with the sign-in chosen before: a person's action, as choosing it was."""
+    cfg = saved(root)
+    if cfg is None:
+        msgtrust.require_person("switch spare computers on", root)
+        raise Refused("Choose the sign-in first.")
+    _require_token(root, cfg["key"])
+    _person(root, cfg["key"])
+
+    def on(old: dict | None) -> dict:
+        if not old or old.get("key") != cfg["key"]:  # changed while the person answered: not what they saw
+            raise Refused("The sign-in changed just now. Look at it and switch on again.")
+        return {k: v for k, v in old.items() if k != "off"}
+
+    _write(root, on)
 
 
 def account_hold(root: Path, label: str, now: float | None = None) -> str | None:

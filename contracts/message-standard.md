@@ -333,7 +333,9 @@ true}`. The relay treats it as any own-words answer, so nothing changes there an
 workspace takes the path of `orch answer <ticket> q3 --discard` and sends the item state `taken_back` with the reason
 "Discarded by the person". `body.discard` next to a listed option is ignored. A device offers Discard only where
 `free_text` is on, so an older workspace never gets one; an older device ignores `free_text` and shows the options as
-before. `body.previews` (`{option label: attachment id}`) names the picture of an option, as in v1. `body.space`
+before. `body.because` (ORCH-6361) is why the helper suggests the recommended option,
+one line as in v1; a notification keeps its answer buttons next to it (an app from before it opens the question instead).
+`body.previews` (`{option label: attachment id}`) names the picture of an option, as in v1. `body.space`
 (`{id, name}`, ORCH-4228) is the Space the question's ticket is in, as in v1: the phone shows the question in that Space.
 
 **Words typed in the ticket's chat (ORCH-5780).** A text or voice message from a phone into a ticket's chat answers

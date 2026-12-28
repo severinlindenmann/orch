@@ -147,6 +147,8 @@ def may_start(root: Path, item: dict, msg: dict, ticket: dict, how: str, by: str
         kind = "guess" if how == "guess" else "agent"
     elif item.get("point"):  # ORCH-3062: a call holds other people's words: who sent it is not who wrote it
         kind = "point"
+    elif how == "named" and item.get("source") == "phone":
+        kind = "phone_share"
     else:
         kind = "share" if how == "named" else "put"
     said = startrule.ask(
@@ -178,7 +180,7 @@ def _sender_may(root: Path, item: dict, msg: dict, ticket: dict, how: str, by: s
 
 def _held_back(root: Path, ticket: dict) -> str | None:
     """What holds a start orch makes by itself on this ticket right now, or None."""
-    return dispatcher.why_not(root, ticket) or room_holds(root, ticket)
+    return dispatcher.why_not(root, ticket, came=True) or room_holds(root, ticket)
 
 
 def room_holds(root: Path, ticket: dict) -> str | None:
@@ -195,6 +197,26 @@ def room_holds(root: Path, ticket: dict) -> str | None:
     if dispatcher.working(root) >= tg["target"]:
         return f"every helper place is in use ({tg['why']})"
     return None
+
+
+def queue_share(root: Path, item: dict, ticket: dict, note: str, by: str) -> None:
+    """ORCH-6254: a phone's share onto a ticket is queued as that person's words, the way a phone text is
+    (relay._continue): a helper on it reads them, else the automation starts one. Its input id comes from the
+    item, so the automation finds it again for a ticket in Backlog or Review (loop.phone_inputs)."""
+    tid = ticket["id"]
+    runs.pending_add(root, tid, by, "message", note, "phone", share_id(item["id"]), phone=str(item["from"]))
+
+    def op(t):
+        t.setdefault("ext", {}).setdefault("relay", {})["phone"] = True
+        t["waiting_on"] = None
+        if t["status"] == "waiting":
+            t["status"] = "active"
+
+    tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+
+
+def share_id(mid: str) -> str:
+    return "p_" + mid[2:]
 
 
 def wake_id(mid: str, tid: str) -> str:

@@ -244,7 +244,7 @@ def test_agent_never_finishes_with_open_question(proj, run, new_ticket, monkeypa
 
 def test_ask_for_changes_is_ready_with_one_human_pending_item(proj, run, new_ticket):
     """P1.7: one call -> Ready (never Working without a run) + the note queued as a person's input, which is
-    exactly what the automation host starts one run for (queued_input: Ready + human_pending_ids + no run)."""
+    exactly what the automation host starts one run for (orch.toread: Ready, words that wait, no run)."""
     tid = new_ticket()
     tickets.set_status(proj, tid, "review", "human:lume")
     t = tickets.ask_for_changes(proj, tid, "Make the header blue", "human:lume")

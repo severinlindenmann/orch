@@ -159,8 +159,11 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
 - `refusals [--days 30] [--limit 10] [--json]`: how often each command was refused (exit 2), the most common first,
   added up over every workspace of this computer. Every refused command adds one line to `refusals.jsonl` in the orch
   home: `{at, ws, cmd, text, typed}` (`typed`: the refused command with only orch's command words, option names
-  and fixed choices, every other word `…`; a repeated-refusal report lists the 3 most common under "More details"), `ws` a short hash of the workspace folder (never its name), `text` only the words of orch's own program, every value
-  (a title, a name, a path, a number) as `…`; `null` when an add-on's own program refused (`cmd` is then the add-on alone). About 1 MB, then one older
+  and fixed choices, every other word `…`; a repeated-refusal report lists the 3 most common under "More details", each with the time it was last refused), `ws` a short hash of the workspace folder (never its name), `text` only the words of orch's own program, every value
+  (a title, a name, a path, a number) as `…`; `null` when an add-on's own program refused
+  and handed nothing over (`cmd` is then the add-on alone). An add-on orch ships hands its refusal over with
+  `orch.refusals.hand(e, parser, argv)` before it prints it: `text` and `typed` in the same form, and `cmd` with the
+  subcommand (`services stop`). The file for it is named by `ORCH_REFUSAL_FILE`; no other add-on gets one. About 1 MB, then one older
   file. Off with `diag.enabled off`. `ticket`, when a helper's run was refused: a short hash of workspace and ticket. The file never leaves the computer.
   A refusal seen 5 times, and twice or more on each of 3 tickets, is reported once per computer (again when its number doubled) by the Lessons add-on as
   a normal problem report, with `text` and the two numbers only; `refusals-told.json` in the orch home remembers it.
@@ -180,7 +183,7 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
   values; the way out is `orch restart`). A problem goes away by itself once its cause stops.
 - `report [--ticket T] [--addon A] [--since 2h] [--note ...] [--expected ...] [--content|--no-content]` writes
   `reports/r-<MMDD-HHMM>-<scope>/`: `SUMMARY.md` (< 20 KB, read first: note, window, checks, top errors, last 50 lines,
-  gaps), `manifest.json` (`orch.diag-report/1`), `checks.json`, `timeline.jsonl` (sources merged by time, each source in
+  gaps), `manifest.json` (`orch.diag-report/1`; `commit` and `release` of the installed orch, null when not recorded), `checks.json`, `timeline.jsonl` (sources merged by time, each source in
   its own seq order), `errors.json` (by fingerprint), `state/*.json`, `logs/<src>.jsonl` (cut to the window),
   `record/<run>.jsonl` (normalized events), `content/` only with content on (default on: that ticket's text and
   helper excerpts). The window starts at the scoped run's start, else the ticket's last successful change.

@@ -192,7 +192,7 @@ def pending_agents(root: Path) -> list[dict]:
 def allow_agent(root: Path, name: str, key: str, by: str | None = None) -> str:
     """Approve exactly ONE entry, and only if it is still what was shown (its key matches now). Never
     approves several entries. A person only: a helper could write the entry by hand and allow it itself."""
-    _person_only(by, "allows a helper command here")
+    person_only(by, "allows a helper command here")
     e = _raw_entries(root).get(name) if isinstance(name, str) else None
     if e is None:
         raise Refused("That agent is not in this workspace's settings (any more). Please look again.")
@@ -566,7 +566,7 @@ def _reserved(
     return value if isinstance(value, bool) or not positive or value > 0 else default
 
 
-# Retention settings (Insights > Settings): a number, not a switch. A file value is snapped DOWN to the
+# Retention settings (Settings, This workspace): a number, not a switch. A file value is snapped DOWN to the
 # allowed list and never below the floor (30 days / 512 MB), so an edit of config.toml can never make
 # pruning delete nearly the whole record.
 RETENTION_DEFAULTS = {"insights.keep_days": 90, "insights.max_mb": 2048}
@@ -788,11 +788,6 @@ def insights_value(root: Path, setting: str) -> bool | int:
 def insights_text(value: bool | int) -> str:
     """How a value is written in a command: on/off, or the number."""
     return ("on" if value else "off") if isinstance(value, bool) else str(value)
-
-
-def insights_target(setting: str, value: bool | int) -> str:
-    """`key=value`: still named by the Insights page (removed with the page's own clean-up)."""
-    return f"{setting}={insights_text(value)}"
 
 
 def _same_text(setting: str, text: str, current: bool | int) -> bool:
@@ -1863,7 +1858,7 @@ def _set_key(root: Path, table: str, key: str, value: str | int | bool | None) -
         tmp.unlink(missing_ok=True)
 
 
-def _person_only(by: str | None, what: str) -> None:
+def person_only(by: str | None, what: str) -> None:
     """Refuse a helper (ORCH-5173). A script that names nobody (`agent:unknown`, no helper around it) is let
     through: an installer or a test sets a folder up that way."""
     from orch import tickets
@@ -1884,7 +1879,7 @@ def add_agent(
     by: str | None = None,
 ):
     """Save an agent entry. A person only: an agent (`by` = agent:...) is refused before it writes."""
-    _person_only(by, "adds a helper command here")
+    person_only(by, "adds a helper command here")
     if not NAME_RE.fullmatch(name):
         raise Refused(f"'{name}' is not a name orch can use. Use lowercase letters, digits and '-'.")
     for k, v in (("command", command), ("interactive", interactive)):
@@ -1922,7 +1917,7 @@ def add_agent(
 
 def select_agent(root: Path, name: str, by: str | None = None) -> None:
     """Make `name` the workspace's default agent. A person only (an agent is refused)."""
-    _person_only(by, "picks the helper that works here")
+    person_only(by, "picks the helper that works here")
     set_key(root, "workspace", "agent", name)
 
 

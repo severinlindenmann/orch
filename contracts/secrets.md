@@ -195,7 +195,9 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   No `tickets` key: every helper as before; an empty list: no helper. A person or script caller is not limited.
   `orch secret add <name> --type token --ticket <id>` (person only, value on stdin) stores the key and makes or widens
   the profile `<name>` with env `<NAME>` (upper case, dashes as underscores), `tickets` holding the ticket and
-  `agents_may_env` on: "keep it as a key" for one ticket. `orch secret profile ticket-remove <name> <id>` takes a
+  `agents_may_env` on: "keep it as a key" for one ticket. With `--type key-file` the profile names the
+  key under `files` (`<NAME>` then holds the file's path) and the helper uses `orch secret file`.
+  `orch secret profile ticket-remove <name> <id>` takes a
   ticket off (a lowering: anyone may). A ticket note names such a key as `[key <name>]` (the secret check lets that
   form pass; a curly `key:` form looks like a value and is refused). Level 1: this stops the accident of another
   ticket's helper using the key, not a helper that forges another live run's ids or reads the key folder.
@@ -264,7 +266,8 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
 - **No shell.** argv is run as given; orch never builds a shell line from a key.
 - **key.use.** One event per key per call, written before the child starts (activity.md `key.use`: `used.action` = env ·
   file · exec · get, `data.profile`, `data.command` = the program's base name, `data.skill` from `ORCH_SKILL` when set).
-  A refused call writes `outcome.ok: false` with `data.refused`: `not_in_profile`, `get_off`, `get_to_terminal`, `missing`, `agent_command`.
+  A refused call writes `outcome.ok: false` with `data.refused`: `not_in_profile`, `get_off`, `get_agent`
+  (a helper asked to print a key), `get_to_terminal`, `missing`, `too_short`, `switched_off`, `agent_command`, `other_ticket`.
 - Refusals are exit 2 with plain words: `Refused: the profile "billing" does not allow printing keys. Use orch secret env billing -- <command>.`
   The text names keys and profiles, never values.
 

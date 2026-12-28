@@ -4,10 +4,12 @@ Outdated questions leave by themselves, an answered one is not asked again, seve
 card, an answer names the phone it came from, and a helper hears when the ticket changed before it asked."""
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
+from conftest import ensure_keys
 
-from orch import review, runs, runs_live, tickets
+from orch import history, review, runs, runs_live, tickets
 from orch.errors import Refused
 
 
@@ -107,6 +109,50 @@ def test_an_answer_orch_cannot_prove_does_not_count(tk, run, monkeypatch):
     t = tickets.load(root, tid)
     assert tickets.standing_answer(root, t, same)["id"] == "q1"
     monkeypatch.setattr(tickets.history, "shown_ticket", lambda _root, x: tickets.history._all_demoted(x))
+    assert tickets.standing_answer(root, t, same) is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"facts": ["Two pictures"]},
+        {"because": "It is late"},
+        {"if_wait": "It waits"},
+        {"check": "c2"},
+        {"checks": ["c1", "c2"]},
+        {"answered_at": "now"},
+    ],
+)
+def test_an_answer_the_sync_changed_does_not_stand(tk, run, change):
+    """Issue 6374: with sync on, an old answer counts again only with the reasons, facts, steps and time it
+    was given with on this computer. The proof of who answered did not cover them."""
+    root, tid = tk
+    ensure_keys(root)
+    history.enable_sync(root, adopt=True)
+    ask(run, tid, "Publish the post?", ("Yes", "No"), "--fact", "One picture")
+    answer(root, tid, "q1", "Yes")
+    same = {"text": "Publish the post?", "options": ["Yes", "No"], "facts": ["One picture"]}
+    t = tickets.load(root, tid)
+    assert tickets.standing_answer(root, t, same)["id"] == "q1"
+    if "answered_at" in change:  # a second later than it was
+        at = datetime.strptime(t["questions"][0]["answered_at"], "%Y-%m-%dT%H:%M:%SZ") - timedelta(seconds=1)
+        change = {"answered_at": at.strftime("%Y-%m-%dT%H:%M:%SZ")}
+    t["questions"][0].update(change)
+    assert tickets.standing_answer(root, t, {**same, **change}) is None
+    assert history.answer_proven(root, t, t["questions"][0])  # who answered what is proven as before
+
+
+def test_an_answer_from_before_the_second_proof_stays_the_persons_and_is_asked_anew(tk, run, monkeypatch):
+    root, tid = tk
+    ensure_keys(root)
+    history.enable_sync(root, adopt=True)
+    same = {"text": "Publish the post?", "options": ["Yes", "No"]}
+    ask(run, tid, *same.values())
+    with monkeypatch.context() as m:  # what an older orch recorded
+        m.setattr(history, "_answer_digests", lambda q: [history._digest("answers", q)])
+        answer(root, tid, "q1", "Yes")
+    t = tickets.load(root, tid)
+    assert history.shown_ticket(root, t)["questions"][0]["answered_by"] == "human:sam"
     assert tickets.standing_answer(root, t, same) is None
 
 

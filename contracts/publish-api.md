@@ -110,11 +110,16 @@ The admin creates a workspace. The portal shows the prompt once:
 ```
 Connect this workspace to orch-publish. Run in the project folder:
   orch addon add publish --yes
-  orch publish connect https://publish.severin.io --workspace ws_pilatus001 --token orp_...
-If orch is not installed yet:
-  macOS/Linux: curl -fsSL https://publish.severin.io/onboarding.sh | sh -s -- --workspace ws_pilatus001 --token orp_...
-  Windows:     & ([scriptblock]::Create((irm https://publish.severin.io/onboarding.ps1))) -Workspace ws_pilatus001 -Token orp_...
+  orch publish connect https://publish.severin.io --workspace ws_pilatus001
+When it asks for the token, paste: orp_...
+(Without a terminal: pass this text to orch publish connect --paste through a separate standard-input stream, never a shell command or project file)
+If orch is not installed yet, run this instead (it asks for the same token):
+  macOS/Linux: curl -fsSL https://publish.severin.io/onboarding.sh | sh -s -- --workspace ws_pilatus001
+  Windows:     & ([scriptblock]::Create((irm https://publish.severin.io/onboarding.ps1))) -Workspace ws_pilatus001
 ```
+
+The token is on no command line (shell history, the process list). The scripts ask for it with hidden typing, or read
+`ORCH_PUBLISH_TOKEN` without a terminal, and hand it to `orch publish connect` on standard input.
 
 `onboarding.sh/.ps1` only install orch if missing (they run the GitHub `install.sh/.ps1`) and then run `orch addon add publish --yes` and `orch publish connect`.
 `connect` (in the CLI): runs `orch init` if needed, checks the token with `/v1/whoami`, writes `.orch/secrets/publish.json`,

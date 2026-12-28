@@ -34,7 +34,8 @@ you wrote it, so use the steps above for those.
 Pipe the key in, as above. If you type it instead, it shows on your screen, and you end it with Ctrl-D.
 
 With `--ticket`, the name uses only lower-case letters, digits and dashes (at most 32), and starts with a letter.
-Use `--ticket` with a `token`, `password` or `json` key. For a key file, set up a profile (below).
+A `key-file` kept this way reaches the command as a file: its helper uses `orch secret file <name> -- <command>`, and
+the variable holds the file's path.
 
 ## Kinds of keys
 

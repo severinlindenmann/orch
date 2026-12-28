@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Insights and dashboard screenshots: the kept-in-repo substitute for a mockup. EVERY UI PR that changes an Insights
+// Usage and dashboard screenshots: the kept-in-repo substitute for a mockup. EVERY UI PR that changes such a
 // screen MUST update this file (add or adjust a SCREENS entry, and e2e/focus_insights/draft_refs.json).
 //
 //   node e2e/focus_insights_shots.cjs [outDir] [--only name,name]
@@ -69,7 +69,7 @@ async function start(project, script, tag) {
 
 // The fixture servers a screen names with `server:`.
 const EXTRA = {
-  insights: ['workspace-addons/insights', 'e2e/focus_insights/insights_server.py', 'insights-shots'],
+  usage: ['workspace-addons/usage', 'e2e/focus_insights/usage_server.py', 'usage-shots'],
   dashboard: ['workspace-addons/dashboard', 'e2e/focus_insights/dashboard_server.py', 'dashboard-shots'],
 };
 async function startExtra(screens) {
@@ -80,28 +80,17 @@ async function startExtra(screens) {
 
 const settle = (page, ms = Number(process.env.FOCUS_SHOTS_SETTLE_MS) || 4500) => page.waitForTimeout(ms); // polls run every 1.5-5 s
 
-// Add a screen here. setup(page, base) runs after the page loaded; return value is ignored. `server: 'insights'`
-// puts the screen on the Insights fixture server (e2e/focus_insights/insights_server.py).
-const INS = { server: 'insights' };
+// Add a screen here. setup(page, base) runs after the page loaded; return value is ignored. `server: 'usage'`
+// puts the screen on the Usage fixture server (e2e/focus_insights/usage_server.py).
+const USE = { server: 'usage' };
 const DASH = { server: 'dashboard' }; // the real dashboard server (e2e/focus_insights/dashboard_server.py)
 const STYLE_GUIDE_SECTIONS = ['kit', 'foundations', 'controls', 'results', 'states', 'overlays', 'motion'];
-const insTab = tab => async p => { await settle(p, 800); await p.click(`#tab-${tab}`); await settle(p, 800); };
+const usedTab = pick => async p => { await p.click(`#used [data-pick=${pick}]`); await settle(p, 300); };
 const SCREENS = [
-  { name: 'insights-overview', url: '/', ...INS, wait: '#rows tr[data-name]', setup: p => settle(p, 800) }, // metrics + skill use + What helpers use table
-  { name: 'insights-connections', url: '/', ...INS, wait: '#rows tr[data-name]', setup: insTab('connections') },
-  { name: 'insights-keys', url: '/', ...INS, wait: '#rows tr[data-name]', setup: insTab('keys') },
-  { name: 'insights-detail', url: '/', ...INS, wait: '#rows tr[data-name]', async setup(p) {
-    await settle(p, 800);
-    // the redesigned page has no side panel: the numbers sit in the table row and the services block under it
-    await p.locator('#services').scrollIntoViewIfNeeded();
-    await settle(p, 500);
-  } },
-  { name: 'insights-settings', url: '/', ...INS, wait: '#rows tr[data-name]', async setup(p) {
-    await settle(p, 800);
-    await p.click('#settings-link');
-    await p.waitForSelector('#settings-body *', { timeout: 20000 });
-    await settle(p, 800);
-  } },
+  // ORCH-4795: the Work part of Usage (before: the Insights page)
+  { name: 'usage-work', url: '/#work', ...USE, wait: '#used tr[data-name]', setup: p => settle(p, 500) }, // by person, last 7 days, skills
+  { name: 'usage-work-connections', url: '/#work', ...USE, wait: '#used tr[data-name]', setup: usedTab('connections') },
+  { name: 'usage-work-keys', url: '/#work', ...USE, wait: '#used tr[data-name]', setup: usedTab('keys') },
   // ORCH-67: Settings' 'Open the style guide' opens /styleguide/ in a new tab with every section, clean (the real button
   // on the real dashboard server, files only). The style guide tab is checked here; the smoke test checks Settings.
   { name: 'dashboard-style-guide', url: '/#settings/about', ...DASH, wait: '[data-key="settings-style-guide"]', async setup(p, base) {

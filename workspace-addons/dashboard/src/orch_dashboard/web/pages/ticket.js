@@ -2009,7 +2009,7 @@ function ticketAskedThere(t) {
 const reasonOpen = new Set();  // ticket ids whose "Add a reason" was opened
 // The other side of it: a request declined here says what they were told, and takes one line as the reason.
 function ticketDeclined(t) {
-  const q = array(t.questions).filter(x => requestInfo(x) && !x.taken_back).at(-1), told = String(q?.answer || '');
+  const q = array(t.questions).filter(x => requestInfo(x) && /^relay:(request|answer)$/.test(x.kind) && !x.taken_back).at(-1), told = String(q?.answer || '');
   if (told !== 'Decline' && !told.startsWith('Decline:')) return null;
   const who = clean(q.request.who || 'The other workspace'), said = t.ext?.relay?.declined_reason || told.slice(9).trim();
   const field = h('input', {className:'input grow', maxLength:200, 'aria-label':'Reason for ' + who, placeholder:'One line for ' + who, 'data-key':'decline-reason-' + t.id});
@@ -2037,13 +2037,13 @@ function ticketStartRule(t) {
   if (!row) return null;
   const line = (...words) => h('p', {className:'meta', 'data-key':'request-rule'}, ...words);
   if (r.started_by_rule === true) return line('Started by itself: requests from ' + row.name + (row.starts ? ' start by themselves here. ' : ' started by themselves then. Now they ask you first. '), relayRuleLink());
-  const q = array(t.questions).filter(x => requestInfo(x)?.notes && x.kind === 'relay:request' && !x.taken_back).at(-1);
+  const q = array(t.questions).filter(x => requestInfo(x)?.notes && /^relay:(request|allow)$/.test(x.kind) && !x.taken_back).at(-1);
   if (q?.answer !== 'Do it' || row.starts || ['done', 'dropped'].includes(t.status)) return null;
   return line('Start requests from ' + row.name + ' by themselves? ', relayRuleLink());
 }
 // Another workspace's whole message, opened in place: plain text as written, no picture is loaded and no link is live.
 function requestWhole(q) {
-  const whole = q.kind === 'relay:request' && q.request?.first && typeof q.request.whole === 'string' ? q.request.whole : '';
+  const whole = /^relay:(request|allow)$/.test(q.kind) && q.request?.first && typeof q.request.whole === 'string' ? q.request.whole : '';
   return whole ? h('details', {className:'disclosure', 'data-key':'request-whole-' + q.id}, h('summary', {}, 'Their whole message'), h('p', {className:'plain-message', 'data-plain':''}, whole), q.request.cut ? h('p', {className:'meta'}, q.request.cut) : null) : null;
 }
 function ticketQuestion(t, q, next = false) {
@@ -3827,7 +3827,7 @@ function leaveMount(host, mounted) {
 // ORCH-6261: a request from another workspace, or the answer to one that waits for Send: tiles that say what
 // each choice does (core stores the words on the question), Change on the answer. "Always start theirs" of a card
 // from before ORCH-6262 is not offered any more: that rule is in Settings > Relay. Any other question, and a card asked before this, is unchanged.
-const requestInfo = q => /^relay:(request|answer)$/.test(q?.kind || '') && q.request && typeof q.request === 'object' ? q.request : null;
+const requestInfo = q => /^relay:(request|answer|allow|loop)$/.test(q?.kind || '') && q.request && typeof q.request === 'object' ? q.request : null;
 function requestCard(q) {
   const info = requestInfo(q);
   if (!info) return {};

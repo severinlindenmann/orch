@@ -1,0 +1,52 @@
+{
+  "why": "The host's own quiet note for one member alone (busy, a refused file): a text with update.kind note, by the host, nothing passed on. It needs no seq and changes no state.",
+  "message": {
+    "schema": "orch.msg/1",
+    "id": "m_5b1e0c7a9d2f4e61",
+    "from": "ws_fin0000001",
+    "to": "ws_ban0000001",
+    "type": "text",
+    "created_at": "2026-11-08T10:06:02Z",
+    "ticket": "t_fin14a",
+    "key": "FIN-14",
+    "body": {
+      "text": "Finance is busy, try again in a minute",
+      "group": {
+        "id": "grp_t_fin14a",
+        "host": "ws_fin0000001",
+        "title": "Pay car tax 2027",
+        "members": [
+          {
+            "ws": "ws_fin0000001",
+            "name": "Finance",
+            "look": {
+              "icon": "bank",
+              "color": "teal"
+            }
+          },
+          {
+            "ws": "ws_hom0000001",
+            "name": "Home",
+            "look": {
+              "icon": "house",
+              "color": "amber"
+            }
+          },
+          {
+            "ws": "ws_ban0000001",
+            "name": "Bank",
+            "look": {
+              "icon": "wallet",
+              "color": "blue"
+            }
+          }
+        ]
+      },
+      "by": "ws_fin0000001",
+      "via": "helper",
+      "update": {
+        "kind": "note"
+      }
+    }
+  }
+}

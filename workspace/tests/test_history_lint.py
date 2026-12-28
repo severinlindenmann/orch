@@ -76,6 +76,14 @@ ALLOW = {
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
     (
+        "workspace-addons/browse/src/orch_browse/ask.py",
+        "_by_owner",
+    ): "questions of history.shown_ticket (_load); acts only when answer_proven holds too (ORCH-6376)",
+    (
+        "workspace-addons/browse/src/orch_browse/ask.py",
+        "_act",
+    ): "the actor of the rules log line, a question of history.shown_ticket (ORCH-6376)",
+    (
         "workspace/src/orch/tickets_questions.py",
         "itself_open",
     ): "only asks if the answer is still orch's own (agent:)",
@@ -83,6 +91,10 @@ PERSON_OK = {
         "workspace/src/orch/tickets_questions.py",
         "standing_answer",
     ): "reads history.shown_ticket (its first line): an unproven name is no person (ORCH-4722)",
+    (
+        "workspace/src/orch/tickets_status.py",
+        "_promise_hint",
+    ): "reads history.shown_ticket: an unproven name is no person; only words a refusal (ORCH-6471)",
     (
         "workspace/src/orch/chatpick.py",
         "_phones_of",
@@ -164,17 +176,20 @@ PERSON_OK = {
         "workspace/src/orch/adapters.py",
         "render",
     ): "v['person'] is the adapter's template value, not a ticket's",
-    ("workspace/src/orch/relay.py", "_answer_by"): "a relay message's body (its own rule), not a ticket",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_questions.py",
+        "_answer_by",
+    ): "a relay message's body (its own rule), not a ticket",
+    (
+        "workspace/src/orch/relay_peers.py",
         "_go_counts",
-    ): "q is of the ticket _waiting_request / apply_request_answers took from history.shown_ticket",
+    ): "q is of the ticket _waiting_request / relayask.apply_answers took from history.shown_ticket",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relayask.py",
         "_say_not_applied",
-    ): "q is of the ticket apply_request_answers took from history.shown_ticket",
+    ): "q is of the ticket apply_answers took from history.shown_ticket",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_questions.py",
         "_is_mine",
     ): "writer-side crash check: compares the raw stored by with what this verdict wrote",
     (
@@ -194,7 +209,7 @@ PERSON_OK = {
         "who",
     ): "CLI JSON (shown); Factory's one reader of answered_by",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_questions.py",
         "_applied_ticket",
     ): "writer check: did this message's own answer land (compares stored bytes, shows nothing)",
     (
@@ -234,6 +249,7 @@ SHOWN = {
         "send_reason",
     ): "t = history.shown_ticket(root, tickets.load(...)) first",
     ("workspace/src/orch/reviewer.py", "_itself_rows"): "shown = history.shown_ticket(root, t) first",
+    ("workspace/src/orch/relay_space.py", "_person_since"): "reads history.shown_ticket(...) itself",
     (
         "workspace-addons/usage/src/orch_usage/sentence.py",
         "_undo_pass",
@@ -270,16 +286,16 @@ SHOWN = {
         "answered_elsewhere",
     ): "ticket = history.shown_ticket(root, ticket) first",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_inbox.py",
         "apply_allow_answers",
     ): "t = history.shown_ticket(...); `raw` only for the proof (history.answer_proven)",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_peers.py",
         "_waiting_request",
     ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
     (
-        "workspace/src/orch/relay.py",
-        "apply_request_answers",
+        "workspace/src/orch/relayask.py",
+        "apply_answers",
     ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
     (
         "workspace-addons/usage/src/orch_usage/sentence.py",

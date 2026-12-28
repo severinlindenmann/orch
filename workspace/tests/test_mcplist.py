@@ -615,6 +615,24 @@ def test_a_server_turned_off_here_is_left_out_for_claude(proj):
     assert set(json.loads((runs.run_dir(proj) / "mcp-r_1.json").read_text())["mcpServers"]) == {"crm", "docs"}
 
 
+def test_turning_a_server_off_keeps_an_ok_given_at_the_same_moment(proj, monkeypatch):
+    """The OKs and the off list share one record: set_off reads it again once it has the lock (ORCH-6143)."""
+    _two(proj)
+    read, given = mcplist._record, []
+
+    def record(root):  # another program gives its OK right after set_off's first look at the record
+        rec = read(root)
+        if not given:
+            given.append(True)
+            mcplist._set_ok(root, "drive", "v1")
+        return rec
+
+    monkeypatch.setattr(mcplist, "_record", record)
+    assert mcplist.set_off(proj, "crm", True)
+    rec = read(proj)
+    assert rec["off"] == ["crm"] and "drive" in json.dumps({k: v for k, v in rec.items() if k != "off"})
+
+
 def test_a_server_turned_off_here_is_left_out_for_codex_also_with_its_own_of_that_name(proj, monkeypatch):
     _two(proj)
     _codex_own(proj, monkeypatch, '[mcp_servers.crm]\ncommand = "own"\n')
@@ -759,3 +777,53 @@ def test_the_list_and_the_run_note_say_what_waits(proj, run):
     assert "npx 'crm mcp'" in out and "[version " in out and "orch mcp ok" in out
     for tool, argv in (("claude", CLAUDE), ("codex", CODEX)):
         assert "orch mcp ok crm" in mcplist.hand_over(proj, tool, list(argv), "r_1")[1]
+
+
+# ------------------------------------------------------------- an add-on's own server (ORCH-4535)
+
+
+def _addon_with_server(monkeypatch, **more):
+    server = {"name": "orch-browser", "args": ["real", "mcp"], **more}
+    monkeypatch.setattr(
+        addons, "active_manifests", lambda root: {"browse": {"run": "orch_browse", "mcp_server": server}}
+    )
+
+
+def test_an_add_ons_server_reaches_every_helper_without_an_ok(proj, monkeypatch):
+    _addon_with_server(monkeypatch)
+    got = _by(proj)[("orch-browser", "addon")]
+    assert got["state"] == "on"
+    assert mcplist.handed(proj)["orch-browser"] == {
+        "command": sys.executable,
+        "args": ["-P", "-m", "orch_browse", "real", "mcp"],
+    }
+    mcplist.set_off(proj, "orch-browser", True)  # a person can still turn it off here
+    assert _by(proj)[("orch-browser", "addon")]["state"] == "off"
+
+
+def test_an_add_on_blocks_tools_of_its_own_server(proj, monkeypatch):
+    _addon_with_server(monkeypatch, blocked_tools=["run_any_code"])
+    addons._check_mcp_server(addons.active_manifests(proj)["browse"])
+    assert mcplist.handed(proj)["orch-browser"]["blocked_tools"] == ["run_any_code"]  # the door reads it here
+    assert _by(proj)[("orch-browser", "addon")]["blocked_tools"] == ["run_any_code"]  # orch mcp list shows it
+
+
+def test_an_add_ons_server_is_left_out_where_it_cannot_run_and_gives_way_to_the_list(proj, monkeypatch):
+    _addon_with_server(monkeypatch, platforms=["no-such-system"])
+    assert mcplist.handed(proj) == {}
+    _addon_with_server(monkeypatch, needs=["no-such-program-4535"])
+    assert mcplist.handed(proj) == {}
+    _addon_with_server(monkeypatch)
+    _admin(proj, {"orch-browser": {"url": "https://browser.example/mcp"}})
+    got = _by(proj)
+    assert got[("orch-browser", "addon")]["state"] == "shadowed"
+    assert mcplist.handed(proj) == {"orch-browser": {"url": "https://browser.example/mcp"}}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"name": "browser", "args": ["x"]}, {"name": "orch-b"}, {"name": "orch-b", "args": ["x"], "env": {}}],
+)
+def test_a_manifest_cannot_name_any_server_it_likes(bad):
+    with pytest.raises(Exception, match="mcp_server"):
+        addons._check_mcp_server({"mcp_server": bad})

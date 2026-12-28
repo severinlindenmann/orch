@@ -1,0 +1,45 @@
+{
+ "people": [
+  {
+   "name": "Anna",
+   "finished": 5,
+   "open": 3,
+   "time": "8 h 10 min",
+   "cost": "$24.10"
+  },
+  {
+   "name": "Ben",
+   "finished": 4,
+   "open": 2,
+   "time": "6 h 10 min",
+   "cost": "$17.70"
+  }
+ ],
+ "everyone": {
+  "name": "Everyone",
+  "finished": 9,
+  "open": 5,
+  "time": "14 h 20 min",
+  "cost": "$41.80"
+ },
+ "tickets": [
+  {
+   "id": "t_demo44",
+   "key": "DM1-44",
+   "title": "New price page draft",
+   "cost": "$9.80"
+  },
+  {
+   "id": "t_demo48",
+   "key": "DM1-48",
+   "title": "Export CSV",
+   "cost": "$7.20"
+  },
+  {
+   "id": "t_demo41",
+   "key": "DM1-41",
+   "title": "Fix login timeout",
+   "cost": "$4.10"
+  }
+ ]
+}
