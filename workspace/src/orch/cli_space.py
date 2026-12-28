@@ -374,7 +374,7 @@ def _reports_text(res: dict) -> str:
             t = c["ticket"] or {}
             tail = f'  (answer: orch answer {t.get("key") or t.get("id")} {q["id"]} "<answer>")'
         elif q:
-            tail = f"  (answered: {q['answer']})"
+            tail = f"  (answered: {q['said']})"
         out.append(f"{(c.get('at') or '')[:16]}  {c['text']}{tail}")
     return "\n".join(out)
 
