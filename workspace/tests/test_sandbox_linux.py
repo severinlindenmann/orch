@@ -581,6 +581,22 @@ def test_orch_works_inside_for_its_own_ticket_and_the_token_tells(proj, new_tick
 
 
 @boxed
+def test_what_a_workspace_further_down_keeps_secret_is_hidden(box, place, tmp_path):
+    _, ws = place
+    for name in ("clients/acme", ".dots"):
+        for d in ("secrets", "run", "tickets"):
+            (ws / name / ".orch" / d).mkdir(parents=True)
+            (ws / name / ".orch" / d / "x").write_text("planted", encoding="utf-8")
+    copy = tmp_path / "home" / "copy"
+    git(ws, "worktree", "add", "-q", str(copy))
+    for b in (box, lambda: box(work=copy)):
+        for name in ("clients/acme", ".dots"):
+            for d, code in (("secrets", 1), ("run", 1), ("tickets", 0)):
+                r = sh(b(), 'cat "$ORCH_T"', env={"ORCH_T": str(ws / name / ".orch" / d / "x")})
+                assert (r.returncode, "planted" in r.stdout) == (code, not code), (name, d, r)
+
+
+@boxed
 @pytest.mark.parametrize("own_git", [True, False])
 def test_projects_in_hidden_folders_and_further_down_are_closed_the_same_way(box, place, own_git):
     _, ws = place

@@ -138,6 +138,23 @@ def deeper(root: Path, skip) -> tuple[list[Path], list[Path]]:
     return found, shut
 
 
+def stores(root: Path, skip) -> list[Path]:
+    """The .orch folders of other workspaces below this one, as far down as deeper() looks."""
+    out, todo, seen = [], [(root, 0)], 0
+    while todo and seen < SEEN_MAX:
+        d, depth = todo.pop(0)
+        seen += 1
+        try:
+            inside = sorted(e.name for e in os.scandir(d) if e.is_dir(follow_symlinks=False))
+        except OSError:  # deeper() deals with those
+            continue
+        if ".orch" in inside and d != root:
+            out.append(d / ".orch")
+        if depth < 4:
+            todo += [(d / n, depth + 1) for n in inside if n not in skip and n not in _NO_PROJECTS]
+    return out
+
+
 def own_reads() -> tuple[Path, ...]:
     """Where this orch and its Python lie: a helper calls orch inside its sandbox."""
     import orch

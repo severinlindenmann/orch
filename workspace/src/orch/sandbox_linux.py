@@ -535,6 +535,17 @@ def _store(box, view: _View, root: Path, tmp: Path) -> None:
         view.write(d / name)
 
 
+def _others_stores(view: _View, tops, tmp: Path) -> None:
+    """Workspaces inside this one: what they keep secret and about their runs is hidden, like this one's."""
+    from orch.sandboxrun import stores
+
+    for top in tops:
+        for d in stores(top, _locked()):
+            for name in ("secrets", "run"):
+                if (d / name).is_dir() and not (d / name).is_symlink():
+                    view.at[str(d / name)] = ("--ro-bind", str(tmp / "empty"))
+
+
 def _tools(view: _View, argv: list[str], env: dict, open_: tuple[Path, ...]) -> None:
     """The person's tool chains, the program folders on PATH, and the helper tool itself. Not those in the
     workspace: they come with it, and a name there may be a helper's own link to somewhere else."""
@@ -644,6 +655,7 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     _hold_all(view, names, st, base)
     if work == root:
         _projects(box, view, work, st, base)
+    _others_stores(view, dict.fromkeys((root, work)), tmp)
     if folder := clean.get("folder"):
         view.write(folder)
 
