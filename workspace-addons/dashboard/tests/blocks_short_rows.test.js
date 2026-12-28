@@ -170,3 +170,14 @@ test('W-058f: all file actions stay visible and only Stop sharing uses danger', 
     assert.ok(buttons.every(b => !b.hidden));
   }
 });
+
+test('ORCH-6513: a chart marks every second of its dates as spare, so a small one leaves them out and none touch', () => {
+  at(1280);
+  for (const [n, step] of [[7, 1], [14, 2], [30, 3]]) {
+    const labels = Array.from({length: n}, (_, i) => 'd' + (n - 1 - i));  // d0 is the last one, today
+    const named = c => c.split(' ').slice(1).join(' ');
+    const got = draw({type: 'chart', title: 'Per day', labels, series: [{name: 'Opened', values: labels.map(() => 1)}]}).cls('chart-label');
+    assert.deepEqual(got.map(x => named(x.className)), labels.map((_, i) => { const back = n - 1 - i; return back % step ? 'quiet' : back % (2 * step) ? 'spare' : ''; }));
+    assert.equal(named(got.at(-1).className), '', 'today always stays');
+  }
+});

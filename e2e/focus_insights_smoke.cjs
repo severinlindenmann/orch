@@ -129,6 +129,8 @@ async function screens() {
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/review_keyboard.cjs')]) !== 0) return false;
   at('Split card head (ORCH-3092): the title breaks no word beside wide controls, at 320, 390, 617, 1280 and 1920');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/card_head_split.cjs')]) !== 0) return false;
+  at('The shared components fit (ORCH-6513): nothing cut off or out of reach in the gallery, at 320, 390, 1280 and 1920');
+  if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/gallery_fits.cjs')]) !== 0) return false;
   at('Add-on menu icons (ORCH-2463): every allowed icon name draws');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/icons_draw.cjs')]) !== 0) return false;
   return true;
