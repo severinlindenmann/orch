@@ -121,12 +121,18 @@ def _save(root: Path, change) -> None:
     from orch import config
 
     p = _file()
-    with config._writing(p.with_name(".sandbox.lock"), p):
-        doc = _doc(p)
-        mine = dict(_entry(root, doc, p))
-        change(mine)
-        doc[config._perm_key(root)] = mine
-        config._write_private(p, doc)
+    try:
+        with config._writing(p.with_name(".sandbox.lock"), p):
+            doc = _doc(p)
+            mine = dict(_entry(root, doc, p))
+            change(mine)
+            doc[config._perm_key(root)] = mine
+            config._write_private(p, doc)
+    except OSError as e:  # the engines close the orch home to a helper
+        raise Refused(
+            f"orch cannot save the sandbox settings ({p}: {e.strerror}). A helper in the sandbox cannot "
+            "change them, not even to make them stricter: ask the person on your ticket with orch ask."
+        ) from None
 
 
 def _workspace(mine: dict) -> dict:
