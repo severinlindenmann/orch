@@ -465,6 +465,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   check('ORCH-6528 a message lies in the open panel, and back on the page when it closes',()=>{assert.ok(inPanel,'in the panel');assert.equal(box(),d.body)})}
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
+ click(d.querySelector('#skip-link'));check('ORCH-6528 Skip to content goes to the sign-in title',()=>assert.equal(d.activeElement.textContent,'Sign in'));
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));
  check('ORCH-3748 a ticket shows by title or key, never by its raw id; script errors never show their raw text',()=>{
   assert.equal(api.ticketLabel({ticket:'t_demo09'}),'');assert.equal(api.ticketLabel({ticket:'ORCH-12'}),'ORCH-12');

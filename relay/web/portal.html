@@ -34,7 +34,7 @@ function toast(t,kind='ok'){orch.toast(t,kind)}
 function toastUndo(text,undo,done){const t=orch.toast(text,'ok');if(!undo)return t;const b=el('button',{type:'button',class:'ghost',onclick:async()=>{busy(b,true,'Undoing…');try{await undo();t.querySelector('[aria-label="Dismiss notification"]')?.click();toast(done||'Undone');await route()}catch(e){busy(b,false);showError(null,e)}}},'Undo');t.querySelector('.grow')?.after(b);return t}
 function clearToast(){clearTimeout(toastTimer);$('#toast').hidden=true;document.querySelectorAll('.toast').forEach(t=>t.remove())}
 function focusSoon(n){if(n&&n.isConnected){n.setAttribute('tabindex','-1');n.focus({preventScroll:false})}}
-function focusMain(sel){focusSoon(document.querySelector(sel||'#app h1'))}
+function focusMain(sel){focusSoon(document.querySelector(sel||'#app h1')||document.querySelector('#app h2'))} // the sign-in page has only an h2
 // Named-verb confirmation instead of the browser's OK/Cancel. Resolves true only on the verb button.
 function confirmDialog(title,text,verb,keep='Cancel'){return new Promise(res=>{
  const d=el('dialog',{class:'dialog','aria-labelledby':'cf-t'},el('h2',{id:'cf-t'},title),text?el('p',{},text):null,
