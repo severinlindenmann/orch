@@ -1376,7 +1376,7 @@ def _to_waiting_agent(root: Path, tid: str, q: dict, by: str) -> None:
             runs_live.pass_answer(root, tid, q, by)
         elif (rec := runs.read(root, tid)) and runs.snapshot(root, rec=rec).alive:
             runs_live.send(
-                root, tid, by, f"Answer to your question {q['id']} ({q['text']}): {q['answer']}", "answer"
+                root, tid, by, f"Answer to your question {q['id']} ({q['text']}): {tickets.answer_words(q)}", "answer"
             )
 
 

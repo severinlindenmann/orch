@@ -1194,7 +1194,7 @@ def _wait(args, root: Path) -> None:
             raise ReviewError("busy", f"No answer yet on {q0['id']}. Try again later.")
         time.sleep(1)
     who = re.sub(r"^human:", "", q.get("answered_by") or "someone")
-    _out(args, q, f"{q['answer']} ({who}, {q.get('via')}, {_when(q.get('at'))})")
+    _out(args, q, f"{tickets.answer_words(q)} ({who}, {q.get('via')}, {_when(q.get('at'))})")
 
 
 def _link(args, root: Path) -> None:

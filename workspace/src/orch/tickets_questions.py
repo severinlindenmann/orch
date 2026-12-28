@@ -1240,6 +1240,19 @@ def answered_on(device: str | None):
         _DEVICE.reset(token)
 
 
+def answer_words(q: dict) -> str:
+    """A question's answer as a helper reads it (ORCH-6503): with a pick or an approval the person's typed
+    words are stored apart (decision.words) and can overrule it, so they are said with it, on one line.
+    Words that already are the answer (a change, their own words) are not said twice."""
+    answer, d = q.get("answer"), q.get("decision")
+    words = d.get("words") if isinstance(d, dict) else None
+    text = words.get("text") if isinstance(words, dict) else None
+    said = " ".join(text.split()) if isinstance(text, str) else ""
+    if not said or said.rstrip(".") in " ".join(str(answer).split()):
+        return str(answer)
+    return f"{answer} (in their words: {said})"
+
+
 def answered_device(q: dict) -> str | None:
     """The phone's name to show beside who answered, None when there is none."""
     d = q.get("device")

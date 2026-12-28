@@ -2647,7 +2647,7 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
         return _pass_to_asker(root, tid, target, q, by, wait)
     rec = runs.read(root, tid)
     if runs.snapshot(root, rec=rec).alive:
-        send(root, tid, by, f"Answer to your question {q['id']}{_asked(q)}: {q['answer']}", "answer")
+        send(root, tid, by, f"Answer to your question {q['id']}{_asked(q)}: {tickets.answer_words(q)}", "answer")
         return None
     if wait:
         return resume_after_answer(root, tid, q, by)
@@ -2697,7 +2697,7 @@ def _asked(q: dict) -> str:
 
 def _answer_words(root: Path, tid: str, q: dict) -> str:
     phone = tickets.answered_device(q)
-    return f"Answer to your question {q['id']} on {ref(root, tid)}{_asked(q)}: {q['answer']}" + (
+    return f"Answer to your question {q['id']} on {ref(root, tid)}{_asked(q)}: {tickets.answer_words(q)}" + (
         f" (answered on the phone {phone})" if phone else ""
     )
 

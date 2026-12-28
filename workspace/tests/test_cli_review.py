@@ -1230,3 +1230,34 @@ def test_a_card_never_marks_its_step_wont_do(tk, run):
     )  # fmt: skip
     assert code == 0, out + err
     assert not tickets.wont_do_yes(json.loads(out), "yes")
+
+
+def test_words_typed_with_a_pick_reach_the_helper_everywhere(tk, run, person_grant, monkeypatch):
+    """ORCH-6503: a pick with typed words saves the pick as the answer and the words in decision.words. The
+    words can overrule the pick, so every text a helper reads says both."""
+    from orch import runs_live
+
+    root, tid = tk
+    _two_questions(run, tid)
+    monkeypatch.setattr(runs_live, "pass_answer", lambda *a, **k: None)
+    person_grant(root)
+    words = "just skip the report\nand continue"
+    code, out, err = run(
+        "review", "answer", tid, "q1", "--verdict", "ok", "--picked", "B",
+        "--note", json.dumps({"text": words}), "--by", ME,
+    )  # fmt: skip
+    assert code == 0, out + err
+    q = tickets.load(root, tid)["questions"][0]
+    assert q["answer"] == "B"  # what code matches against the options stays as it was
+    told = "B (in their words: just skip the report and continue)"
+    assert tickets.answer_words(q) == told
+    assert runs_live._answer_words(root, tid, q).endswith(f": {told}")
+    run("review", "answer", tid, "q2", "--verdict", "ok", "--picked", "A", "--by", ME)
+    _, out, _ = run("ticket", "show", tid)  # also once a newer answer is the one that applies now
+    assert f"Answered q1: First? - {told}" in out and "Answered q2: Second? - A (" in out
+
+
+def test_words_that_are_the_answer_are_not_said_twice():
+    q = {"answer": "Send back for changes: Shorter title.", "decision": {"words": {"text": "Shorter title."}}}
+    assert tickets.answer_words(q) == q["answer"]
+    assert tickets.answer_words({"answer": "Yes"}) == "Yes"

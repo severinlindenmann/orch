@@ -451,7 +451,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         for q in new:
             who = people.line_who(names_, q.get("answered_by") or "")
             who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
-            out.append(f"  {q['id']}: {q.get('text') or ''} - {q['answer']} ({who})")
+            out.append(f"  {q['id']}: {q.get('text') or ''} - {tickets.answer_words(q)} ({who})")
         out.append(f"Next step: {nextstep.work_on(t, t['id'], root)}\n")
     out.append(head)
     if t.get("summary"):
@@ -578,7 +578,7 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         else:
             who = people.line_who(names_, q.get("answered_by") or "")
             who += f", on {phone}" if (phone := tickets.answered_device(q)) else ""
-            out.append(f"  Answered {q['id']}: {q['text']} - {q['answer']} ({who})")
+            out.append(f"  Answered {q['id']}: {q['text']} - {tickets.answer_words(q)} ({who})")
     rows = refs.all_refs(root, t)
     if rows:
         kinds = refs.active_kinds(root)
@@ -2207,7 +2207,7 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
                 args,
                 history.shown_item(root, t, "questions", q),
                 f"Not asked again: {q['id']} on this ticket is the same question, answered at "
-                f"{q.get('answered_at')}: {q['answer']}\nNext: go on with that answer. If this is a new "
+                f"{q.get('answered_at')}: {tickets.answer_words(q)}\nNext: go on with that answer. If this is a new "
                 "case, say in the question what is different.",
             )
             return 0
