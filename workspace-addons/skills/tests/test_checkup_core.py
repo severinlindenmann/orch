@@ -11,6 +11,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from orch_skills import checkup_core as cc
 from orch_skills import cli
+from orch_skills.bin import skill_text
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 VEC = json.loads((CONTRACTS / "vectors/proposal-v1.json").read_text())
@@ -264,6 +265,17 @@ def test_test_fails_for_a_broken_skill_file(ws, inrun):
     with pytest.raises(cc.CheckupError) as e:
         cc.accept(ws, pid)
     assert e.value.code == "not_tested"
+
+
+def test_a_skill_made_with_new_skill_can_pass(ws, inrun):
+    """ORCH-6527: New skill writes the name in quotes, and the test took the quotes for a part of the name."""
+    text = skill_text("weekly-report", "anna")
+    (ws / ".agents/skills/weekly-report").mkdir()
+    (ws / ".agents/skills/weekly-report/SKILL.md").write_text(text)
+    change = {"files": [{"path": "SKILL.md", "after": text + "Write dates as YYYY-MM-DD.\n"}]}
+    pid = proposed(ws, target={"kind": "skill", "name": "weekly-report"}, change=change)
+    assert cc.run_test(ws, pid)["tests"]["state"] == "passed"
+    assert cc._front("---\nname: 'a'\ndescription: \"\"\n---\n") == {"name": "a", "description": ""}
 
 
 def test_test_marks_better_when_the_description_fits(ws, inrun):
