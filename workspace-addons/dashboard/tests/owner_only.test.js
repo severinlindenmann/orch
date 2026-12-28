@@ -51,6 +51,13 @@ test('for another person the owner controls are greyed with why, again after a r
   assert.equal(start.disabled, true);
 });
 
+test('the Edit button of a repeat is grey like the other buttons of its row: only Save was refused (full test, 28 Dec)', () => {
+  const edit = {disabled:false}, sel = OWNER_CONTROLS.map(c => c[0]).find(s => s.includes('[data-addon-edit]'));
+  assert.ok(sel);
+  page({[sel]:[edit]}).ownerOnlySet(MAY);
+  assert.deepEqual([edit.disabled, edit.title], [true, MAY.why]);
+});
+
 test('ORCH-5653: signed in while the page scripts still load (settings.js is there, app.js with route() is not)', () => {
   const start = {disabled:false}, c = page({[OWNER_CONTROLS[0][0]]:[start]});
   delete c.route;

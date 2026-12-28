@@ -22,6 +22,7 @@ const OWNER_CONTROLS = [
   ['[data-wh-off]', 'webhook.off'],
   ['[data-renew], [data-replace], [data-approve]', 'logins.renew'],
   ['[data-sync-allow]', 'addon.allow'],
+  ['[data-addon-edit]', 'schedule'],  // the Edit window of a repeat: its Save is refused
   ['[data-action="update-check-back"]', 'update.start'],
   ['[data-action="update-check-ok"], [data-action="auto-update-note-ok"]', 'update.note.dismiss'],
   ['[data-key="live-ok-allow"], [data-key="live-ok-deny"]', 'term.confirm'],
