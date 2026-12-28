@@ -321,7 +321,7 @@ def start_services():
     stop_page()
     for ws in stopped:
         try:
-            r = orch("start", "--no-open", cwd=ws, timeout=300)  # an add-on alone may take 120 s
+            r = orch("start", "--no-open", cwd=ws, timeout=900)  # every add-on in turn, each up to 120 s
             say("started the services in " + ws + " again" if r.returncode == 0
                 else "could not start the services in " + ws + ": " + (r.stderr or r.stdout).strip()[-300:])
         except Exception as e:
