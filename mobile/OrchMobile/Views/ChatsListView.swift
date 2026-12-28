@@ -246,9 +246,9 @@ struct ChatsListView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(row.ticket.displayTitle).themeFont(16, .semibold)
-                            Text([ShellTime.day(row.ticket.at), row.ticket.workspaceName, row.ticket.stateLine].filter { !$0.isEmpty }.joined(separator: " · ")).themeFont(13).foregroundStyle(Theme.muted)
+                            Text([ShellTime.heading(row.ticket.at), row.ticket.workspaceName, row.ticket.stateLine].filter { !$0.isEmpty }.joined(separator: " · ")).themeFont(13).foregroundStyle(Theme.muted)
                         }
-                        Spacer(); ShellBadge(count: row.unread); ShellChevron()
+                        Spacer(); ShellBadge(count: model.unread(.topic(workspace: row.ticket.workspace, ticket: row.ticket.ticket ?? ""))); ShellChevron()
                     }.orchCard()
                 }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
                     .accessibilityIdentifier("ticket-\(row.ticket.workspace)|\(row.ticket.ticket ?? "")")
