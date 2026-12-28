@@ -389,3 +389,21 @@ def test_other_settings_never_depend_on_the_sandbox_file(proj, run, monkeypatch)
     assert run("config", "get", "workflow.reviewer_look")[0] == 0
     code, out, _ = run("config", "get", "--json")
     assert code == 0 and json.loads(out)["sandbox.mode"] == "cannot be read"
+
+
+def test_an_orch_home_orch_does_not_use_leaves_the_accounts_own_setting(proj, new_ticket, monkeypatch):
+    """Off stays off (nothing is refused), and what the person set there still holds."""
+    from orch import home
+
+    def no_home():
+        raise Refused("no trusted orch home")
+
+    a = new_ticket()
+    monkeypatch.setattr(sandbox, "_file", no_home)
+    sandbox.check_start(proj, a)
+    assert sandbox.effective(proj, a)["mode"] == "off"
+    p = home.account_home() / ".orch-tool" / "sandbox.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({config._perm_key(proj): {"mode": "required"}}), encoding="utf-8")
+    with pytest.raises(Refused, match="cannot limit"):
+        sandbox.check_start(proj, a)

@@ -107,7 +107,12 @@ def _entry(root: Path, doc: dict, p: Path) -> dict:
 
 
 def _mine(root: Path) -> dict:
-    p = _file()  # no usable orch home: refused in its own words, never read as off
+    try:
+        p = _file()
+    except Refused:  # an ORCH_HOME orch does not use: what the person set lies in the account's own
+        from orch import home
+
+        p = home.account_home() / ".orch-tool" / "sandbox.json"
     return _entry(root, _doc(p), p)
 
 
@@ -134,12 +139,8 @@ def workspace(root: Path | None) -> dict:
 
 
 def listed(root: Path) -> dict:
-    """For the list of all settings: {} while it was left at its default, or there is no orch home that could
-    hold it, so that list stays as it was. A file that cannot be read says so."""
-    try:
-        _file()
-    except Refused:
-        return {}
+    """For the list of all settings: {} while it was left at its default, so that list stays as it was. A file
+    that cannot be read says so."""
     try:
         s = workspace(root)
     except Refused:
