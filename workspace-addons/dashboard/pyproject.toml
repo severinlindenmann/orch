@@ -13,7 +13,9 @@ orch-dashboard = "orch_dashboard.cli:main"
 dashboard = "orch_dashboard"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "jsonschema>=4.20", "rfc3339-validator>=0.1.4"]
+dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6", "jsonschema>=4.20", "rfc3339-validator>=0.1.4",
+  # the core's own dependency: the tests import and run the real CLI, which was skipped in CI without it (#6630)
+  "cryptography>=42"]
 
 [build-system]
 requires = ["hatchling"]
