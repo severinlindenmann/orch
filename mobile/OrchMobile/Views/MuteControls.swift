@@ -52,7 +52,7 @@ struct MuteAllSettings: View {
         TimelineView(.everyMinute) { context in
             let muted = model.isMutedAll(now: context.date)
             HStack(spacing: 14) {
-                Image(systemName: muted ? "bell.slash" : "bell").themeFont(20).foregroundStyle(Theme.muted).frame(width: 28).accessibilityHidden(true)
+                Image(systemName: muted ? "bell.slash" : "bell").themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.muted).frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("Mute all", isOn: Binding(get: { muted }, set: { on in
                         if on { choosing = true } else { Task { await model.muteAll(.off) } }

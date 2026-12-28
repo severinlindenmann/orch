@@ -65,7 +65,7 @@ struct WorkspaceView: View {
                 Section {
                     NavigationLink(value: ChatRoute.groupHistory) {
                         HStack(spacing: 12) {
-                            Image(systemName: "checkmark.circle").themeFont(20).foregroundStyle(Theme.muted).frame(width: 24).accessibilityHidden(true)
+                            Image(systemName: "checkmark.circle").themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.muted).frame(width: 24).accessibilityHidden(true)
                             Text("Finished groups").themeFont(17, .semibold)
                             Spacer()
                             Text("\(finished)").themeFont(15).foregroundStyle(Theme.muted)
