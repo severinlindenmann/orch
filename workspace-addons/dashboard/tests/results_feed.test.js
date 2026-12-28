@@ -301,3 +301,8 @@ test("ORCH-3342: the chat answer's card names the evidence copy after the file i
   assert.equal(ctx.f('t_abcdef', 'evidence', 'other.md'), '');
   assert.equal(ctx.f('t_abcdef', 'artifacts', 'codeword-2.md'), '');
 });
+
+test('full test: the name of the +N button starts with what stands on it, so saying it works', () => {
+  const src = fs.readFileSync(path.join(WEB, 'pages', 'results-feed.js'), 'utf8');
+  assert.match(src, /more\.textContent = '\+' \+ rest \+ ' more';\n\s*more\.setAttribute\('aria-label', '\+' \+ rest \+ ' more, /);
+});

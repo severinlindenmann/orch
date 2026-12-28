@@ -78,3 +78,10 @@ test('Copy path and the Copy beside an address stay usable for a person who is n
   const settings = fs.readFileSync(path.join(web, 'pages', 'settings.js'), 'utf8');
   assert.match(settings, /'data-copy-text':String\(settings\.folder\)/);
 });
+
+test('full test: the page knows when who is signed in was read, also for the owner', () => {
+  const c = page({});
+  assert.equal(vm.runInContext('ownerOnly.known', c), false);
+  c.ownerOnlySet(undefined);
+  assert.equal(vm.runInContext('ownerOnly.known', c), true);
+});

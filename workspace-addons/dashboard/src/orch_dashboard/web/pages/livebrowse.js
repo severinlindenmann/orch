@@ -301,7 +301,12 @@ async function browseSitesPost(body) {
 // an entry is stored under another name ("*.20min.ch" is 20min.ch) or cannot be a site, the page shows that first.
 async function browseSitesAdd(confirmed) {
   const typed = String(browseSites.draft || '').trim();
-  if (browseSites.saving || (!typed && !confirmed)) return;
+  if (browseSites.saving) return;
+  if (!typed && !confirmed) {
+    browseSites.error = 'Write a site first.'; browseSites.said = ''; render();
+    document.querySelector('[data-browse-field="draft"]')?.focus();
+    return;
+  }
   browseSites.saving = true; browseSites.error = ''; browseSites.said = ''; render();
   let r;
   if (confirmed && browseSites.check) r = await browseSitesPost({add:[...browseSites.check.new, ...(browseSites.check.all ? [BROWSE_ALL] : [])]});

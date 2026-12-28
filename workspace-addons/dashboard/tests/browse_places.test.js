@@ -493,3 +493,13 @@ test('ORCH-4538: All sites shows where the list counts, and locked mode never sa
     assert.equal(all().props['aria-checked'], 'true'); assert.doesNotMatch(hint(), /on this list|list is empty/);
   }
 });
+
+test('full test: Add with no site says what is missing and asks nobody', async () => {
+  let asked = 0; global.fetch = async () => { asked++; return {ok:true, status:200, json:async () => ({})}; };
+  for (const draft of ['', '   ']) {
+    reset({sites:[], mine:[], person:true}); lb.browseSites.draft = draft;
+    await lb.browseSitesAdd();
+    assert.equal(lb.browseSites.error, 'Write a site first.');
+  }
+  assert.equal(asked, 0);
+});

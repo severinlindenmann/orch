@@ -12,6 +12,10 @@ async function browseSigninsLoad() {
   const st = browseSignins;
   if (st.busy || st.forgetting) return;
   st.busy = true; st.at = Date.now();
+  if (typeof ownerOnly === 'object') {  // only the owner sees them: nobody else asks (it was refused, seen only in the console)
+    for (let i = 0; i < 20 && !ownerOnly.known; i++) await new Promise(done => setTimeout(done, 150));
+    if (ownerOnly.may) { st.busy = false; return; }
+  }
   let doc = null;
   try { const r = await fetch('/api/browse/signins', {cache:'no-store'}); if (r.ok) doc = await r.json(); } catch (e) { /* said on the page */ }
   st.busy = false;
