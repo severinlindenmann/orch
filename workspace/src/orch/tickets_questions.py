@@ -1241,7 +1241,7 @@ def answered_on(device: str | None):
 
 
 def answer_words(q: dict) -> str:
-    """A question's answer as a helper reads it (ORCH-6503): with a pick or an approval the person's typed
+    """A question's answer as a helper reads it (ORCH-6503): with a pick or a yes the person's typed
     words are stored apart (decision.words) and can overrule it, so they are said with it, on one line.
     Words that already are the answer (a change, their own words) are not said twice; a key of a known make
     typed in them is not repeated."""
