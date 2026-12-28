@@ -1895,6 +1895,7 @@ def dm_send(
         "id": client_id or relay.new_id(),
         "at": tickets.now(),
         "by": "you",
+        "who": tickets.current_actor(by),  # ORCH-6586: which person here wrote it; kept here, never sent
         "text": text,
         "state": "sending",
     }

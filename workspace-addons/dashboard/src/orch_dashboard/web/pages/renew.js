@@ -222,9 +222,18 @@ async function approveCall(item) {
   }
 }
 
+// ORCH-6586: a person who may not renew gets one short sentence in the button's place: who can do it. null for the owner.
+function renewAsk(item, key) {
+  if (!item || !window.orchLogin?.may || window.orchLogin.may('logins.renew')) return null;
+  const what = window.DashHelpers?.needApprove?.(item) ? 'allow this check' : item.key ? 'replace the key' : window.DashHelpers?.needNever?.(item) ? 'sign in' : 'sign in again';
+  return h('p', {className:'meta', 'data-key':key ? key + '-ask' : null, 'data-ask-owner':''}, 'Ask the owner to ' + what + '.');
+}
+
 // The button for one row (state.logins.items): Allow for a check file that waits for the person. opts.quiet: the row works (a ghost button); opts.key: a stable key.
 function renewButton(item, opts = {}) {
   if (!item || typeof item.name !== 'string' || typeof snapshot !== 'undefined' && snapshot) return null;
+  const ask = opts.quiet || !(item.key || item.renew || window.DashHelpers?.needApprove?.(item)) ? null : renewAsk(item, opts.key);
+  if (ask) return ask;
   if (window.DashHelpers?.needApprove?.(item)) {
     const ok = button('Allow', (opts.quiet ? 'ghost' : 'primary') + ' sm', () => approveCheck(item));
     ok.dataset.approve = item.name;
@@ -249,7 +258,7 @@ function renewButton(item, opts = {}) {
 // page's one filled button. Usage (a framed add-on page) links to #sign-in, which opens the same window here.
 function signInAction(item, key, look = 'outline') {  // look: Home's Start here card fills it while it is the next step (ORCH-4898)
   if (!item || typeof snapshot !== 'undefined' && snapshot) return null;
-  const own = renewButton(item, {key, look});
+  const own = renewButton(item, {key, look}) || renewAsk(item, key);
   if (own) return own;
   // its own key (<key>-sign-in, as before): a row and its link never share one (s-home-blocked-first)
   const a = h('a', {className:'btn ' + look + ' sm', href:'#settings/helper', 'data-key':key ? key + '-sign-in' : null}, item.state === 'renew' ? 'Sign in' : 'See what to fix');

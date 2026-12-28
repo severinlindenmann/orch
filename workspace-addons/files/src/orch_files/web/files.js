@@ -36,6 +36,18 @@
   const TICKETS = {label: 'Open tickets', href: '/#tickets', target: '_top'};  // where helpers make files: the one next step of an empty page
   // Folds accents one character at a time, so the folded text keeps its length (marks land on the right letters)
   const fold = s => { let o = ''; for (const ch of String(s)) { const b = ch.normalize('NFD')[0].toLowerCase(); o += ch.length === 1 && b.length === 1 ? b : ch; } return o; };
+  // The same text with ä, ö, ü as ae, oe, ue ("zuerich" finds Zürich, index.spelled), and for each letter of it the place
+  // it has in the text, so the mark covers the word as it is written.
+  const spell = text => {
+    let out = ''; const at = [];
+    [...String(text)].reduce((i, ch) => {
+      const two = {ä: 'ae', ö: 'oe', ü: 'ue'}[ch.toLowerCase()] || fold(ch);
+      out += two; for (const _ of two) at.push(i);
+      return i + ch.length;
+    }, 0);
+    return {out, at};
+  };
+  const holds = (text, w) => fold(text).includes(w) || spell(text).out.includes(w);
   // Hidden technical folders and files (a name that starts with a dot) come after the person's own ones (ORCH-2526).
   const dotLast = (a, b) => (a.startsWith('.') ? 1 : 0) - (b.startsWith('.') ? 1 : 0);
   const leaf = path => path === '' ? (S.status.workspace || 'Your folders') : path.split('/').pop();
@@ -187,13 +199,15 @@
     if (f.length !== text.length) { span.textContent = text; return span; }  // folding changed the length: no marks
     const hits = [];
     ws.forEach(w => { let i = f.indexOf(w); while (w && i >= 0) { hits.push([i, i + w.length]); i = f.indexOf(w, i + w.length); } });
+    const typed = spell(text);
+    if (typed.out.length !== text.length) ws.forEach(w => { let i = typed.out.indexOf(w); while (w && i >= 0) { hits.push([typed.at[i], typed.at[i + w.length - 1] + 1]); i = typed.out.indexOf(w, i + w.length); } });
     hits.sort((a, b) => a[0] - b[0]).forEach(([a, b]) => { if (a < at) return; span.append(text.slice(at, a)); span.append(el('mark', '', text.slice(a, b))); at = b; });
     span.append(text.slice(at)); return span;
   }
   function markInside(root, ws) {
     if (!root || !ws.length) return;
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
-    while (w.nextNode()) if (ws.some(x => fold(w.currentNode.nodeValue).includes(x))) nodes.push(w.currentNode);
+    while (w.nextNode()) if (ws.some(x => holds(w.currentNode.nodeValue, x))) nodes.push(w.currentNode);
     nodes.slice(0, 200).forEach(n => n.replaceWith(...marked(n.nodeValue, ws).childNodes));
     const first = root.querySelector('mark'); if (first) requestAnimationFrame(() => { const b = first.closest('.result-body') || root; b.scrollTop = Math.max(0, first.offsetTop - b.offsetTop - 24); });
   }

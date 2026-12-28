@@ -460,11 +460,21 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   check('ORCH-6528 the connect text is still there after coming back to the window',()=>assert.equal(shown(),'CONNECT ONCE'));w.fetch=real}
  await go('people');api.addPersonSheet();{const f=dlg().querySelector('form');f.elements.name.value='Clara Close';f.requestSubmit();await wait();await settle();assert.ok(dlg().querySelector('.copy-box'));click(byText(dlg(),'button','Close'));await wait();await settle()}
  check('ORCH-6528 a person added and closed with Close is in the list',()=>assert.match(text(),/Clara Close/));
+ // ORCH-6586: the same workspace name or e-mail twice is said before it is added; it can still be added.
+ {await go('add');const f=app().querySelector('form'),note=()=>app().querySelector('.same-note'),type=async v=>{f.elements.name.value=v;f.elements.name.dispatchEvent(new w.Event('input',{bubbles:true}));await wait()};
+  assert.equal(note().hidden,true);await type(' marketing ');
+  check('ORCH-6586 a workspace name that is there already is said under the field',()=>{assert.equal(note().hidden,false);assert.equal(note().textContent,'There is already a workspace with this name. You can still add it.')});
+  await type('Marketing 2');check('ORCH-6586 a new name says nothing',()=>assert.equal(note().hidden,true));
+  api.workspaceSheet(w.portalDemo.workspaces[0]);await wait();check('ORCH-6586 a workspace is not its own double',()=>assert.equal(dlg().querySelector('.same-note').hidden,true));click(byText(dlg(),'button','Cancel'));await wait()}
+ {await go('people');const count=()=>w.portalDemo.people.length,n=count();api.addPersonSheet();const f=dlg().querySelector('form');f.elements.name.value='Second Anna';f.elements.email.value='Anna@Example.com';f.requestSubmit();await wait();await settle();
+  check('ORCH-6586 an e-mail that is there already is said before the person is added',()=>{assert.equal(count(),n);assert.equal(dlg().querySelector('.same-note').hidden,false);assert.match(dlg().querySelector('.same-note').textContent,/already a person with this e-mail/)});
+  f.requestSubmit();await wait();await settle();check('ORCH-6586 pressed again, the person is added',()=>assert.equal(count(),n+1));click(byText(dlg(),'button','Close'));await wait();await settle()}
  await go('groups');click(app().querySelector('tbody tr td'));await wait();
  {const box=()=>d.querySelector('.toasts')?.parentElement;w.orch.toast('Saved');const inPanel=box()===dlg();click(byText(dlg(),'button','Close'));await wait();
   check('ORCH-6528 a message lies in the open panel, and back on the page when it closes',()=>{assert.ok(inPanel,'in the panel');assert.equal(box(),d.body)})}
  // A held opening motion keeps the panel's own coordinates: the message inside would lie off the screen.
  check('ORCH-6528 no panel holds its opening motion after the end',()=>{const rules=read('relay/web/style.css').match(/dialog\.(?:sheet|dialog)\[data-state=opening\]\{[^}]*\}/g);assert.equal(rules.length,2);for(const r of rules)assert.match(r,/ backwards\}$/)});
+ check('ORCH-6586 no select keeps the browser\'s own look (Safari draws it half as high)',()=>{for(const f of ['relay/web/style.css','publish/web/admin.css','workspace/src/orch_ui/static/components.css'])assert.match(read(f),/\nselect:not\(\[multiple\]\):not\(\[size\]\)\{-webkit-appearance:none;appearance:none;/,f)});
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  click(d.querySelector('#skip-link'));check('ORCH-6528 Skip to content goes to the sign-in title',()=>assert.equal(d.activeElement.textContent,'Sign in'));

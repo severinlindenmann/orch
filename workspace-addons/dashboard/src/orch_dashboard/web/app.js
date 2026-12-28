@@ -648,7 +648,9 @@ globalThis.addEventListener?.('message', e => {
 // loaded, and when the window crosses the phone width. A yes or no only, to this page's own frames.
 const windowWide = () => !!globalThis.matchMedia?.('(min-width: 721px)').matches;
 function postWindowWide(win) {
-  try { win?.postMessage({type:'orch.window', wide:windowWide()}, '*'); } catch (_) { /* the page was left */ }  // the frame's origin is opaque (sandboxed)
+  // ORCH-6586: owner false: the add-on page says who can change it, in place of buttons that would only refuse
+  const owner = typeof ownerOnly !== 'object' || !ownerOnly.may;
+  try { win?.postMessage({type:'orch.window', wide:windowWide(), owner}, '*'); } catch (_) { /* the page was left */ }  // the frame's origin is opaque (sandboxed)
 }
 const embedFrames = () => [...(globalThis.document?.querySelectorAll?.('iframe.embed') || [])];
 globalThis.addEventListener?.('message', e => {
