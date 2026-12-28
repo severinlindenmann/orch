@@ -618,7 +618,7 @@ async function syncAct(verb, target, extra = {}) {
   const result = await act('addon.act', {addon:SYNC, verb, target, ...extra});
   if (verb !== 'status' && verb !== 'check' && typeof addonViews === 'object') delete addonViews[SYNC];  // the Sync page's saved view is old now: it asks again, so Settings and the page agree (ORCH-184)
   const answer = result.ok && result.state?.act_answer?.addon === SYNC ? result.state.act_answer.answer : null;
-  return {...result, answer};
+  return {...result, text:result.text && backupWords(result.text), answer};
 }
 // The card's status is a read, not a click (ORCH-413): GET with the rights of /api/state, so a page opened without a
 // signed-in session shows the setting and sends no click that is refused (no 'Sign in to do this' banner).
@@ -658,10 +658,10 @@ async function syncLoad() {
     render();
   }
 }
-const syncStatusText = card => card.shown === 'synced' ? 'Last backup ' + (time(card.last_ok) || '') : (SYNC_STATUS[card.shown] || SYNC_STATUS.never)[1];
+const syncStatusText = card => card.shown === 'synced' ? 'Last synced ' + (time(card.last_ok) || '') : (SYNC_STATUS[card.shown] || SYNC_STATUS.never)[1];
 function syncStatusLine(card) {
   const shown = syncUi.nowBusy ? 'syncing' : card.shown, [dot] = SYNC_STATUS[shown] || SYNC_STATUS.never;
-  const text = syncUi.nowBusy ? 'Backing up…' : syncStatusText(card);
+  const text = backupWords(syncUi.nowBusy ? 'Syncing…' : syncStatusText(card));
   let label = text;
   if (shown === 'paused') {
     label = h('a', {href:'#home', 'data-key':'sync-paused-link'}, text);
@@ -678,7 +678,7 @@ const SYNC_WHY = {secret:'it may contain a password or access key', path:'its na
 const SYNC_STOP = {secret:'a ticket or file may contain a password or access key', path:'a file name or folder is never backed up', 'cannot-check':'a file could not be checked'};
 // The page has one word, Backup; the add-on's own texts and its commands say sync (`orch sync now`). The names of files stay.
 function backupWords(text) {
-  const say = [['not synced', 'not backed up'], ['syncing', 'backing up'], ['synced', 'backed up'], ['to sync it', 'to back it up'], ['to sync', 'to back up'], ['syncs', 'backups'], ['sync again', 'back up again'], ['sync', 'backup']];
+  const say = [['last synced', 'last backup'], ['not synced', 'not backed up'], ['syncing', 'backing up'], ['synced', 'backed up'], ['to sync it', 'to back it up'], ['to sync', 'to back up'], ['syncs', 'backups'], ['sync again', 'back up again'], ['sync', 'backup']];
   return say.reduce((t, [a, b]) => t.replace(new RegExp('(^|[\\s(“"\'])' + a + '(?=$|[\\s,:;)”"\'…]|[.!?](?:\\s|$))', 'gi'), (_, lead, at, all) =>
     lead + (/[A-Z]/.test(all[at + lead.length]) ? capitalise(b) : b)), String(text ?? ''));
 }
@@ -1011,7 +1011,7 @@ async function syncSave() {
   const saved = syncSaved(syncUi.card), sameAddr = s.where === 'remote' && saved.where === 'remote' && syncUi.card?.confirmed === true && s.addr.trim() === saved.addr;  // an unconfirmed address is never a 'same address' shortcut
   if (s.where === 'remote' && !sameAddr) {
     // choosing the sync address is the person's signed choice: the sign step shows the address the add-on returns
-    await signedAct({addon:SYNC, verb:'set', target:s.addr.trim(), value:s.every}, 'Backup address chosen.', async result => {
+    await signedAct({addon:SYNC, verb:'set', target:s.addr.trim(), value:s.every}, 'Sync address chosen.', async result => {
       if (result.ok) { syncUi.draft = null; syncUi.note = ''; }
       await syncLoad();
     });
@@ -1046,7 +1046,8 @@ async function signedAct(args, done, after) {
     return null;
   }
   const {title, body, here, there, value} = got.review;
-  return signStep({title, body, here, there, value, done, run:async () => {
+  const say = args.addon === SYNC ? backupWords : String;
+  return signStep({title:say(title), body:body && say(body), here, there, value, done:done && say(done), run:async () => {
     const result = await act('addon.act', {...args, sign:true, seen:typeof got.target === 'string' ? got.target : null});
     if (after) await after(result);
     return result;

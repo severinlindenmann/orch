@@ -168,6 +168,38 @@ test('the status line, one state at a time; files not synced; Details with the l
   assert.doesNotMatch(text(c.syncCard(ON)), /\b(git|rebase|commit|branch|VPN)\b/i);
 });
 
+// ORCH-6583 (owner's yes, 28 Dec): the page has one word, Backup; the commands and the add-on's own texts keep sync.
+const SEEN = n => typeof n === 'string' ? n : !n ? '' : [n.attrs?.['aria-label'], n.attrs?.placeholder, n.attrs?.title, ...(n.children || []).map(SEEN)].filter(Boolean).join(' ');
+test('the Backup page and its settings never say sync, whatever state the add-on is in', () => {
+  const extra = {public:'https://a.example/x', history:[{at:'2026-11-11T09:15:00Z', ok:false, text:'A synced ticket is dated in the future'}],
+    not_synced:[{name:'sync-notes.txt', why:"its name has a character sync can't send (like : or ?): rename it to sync it"}], not_synced_more:2};
+  const errors = [null, 'offline', 'Not synced: tickets/t_abc123.json: path', 'Sync stopped: ValueError', 'Too much to sync', 'File exceeds sync limit: a/sync.json'];
+  for (const shown of ['synced', 'never', 'offline', 'syncing', 'paused', 'problem']) for (const last_error of errors) for (const problem of [null, 'Your storage took too long. Sync tries again on its own']) {
+    const card = {...BASE, ...INFO, ...extra, shown, last_error, problem};
+    const {page} = syncPage(card);
+    for (const seen of [SEEN(page).replace(/^Sync /, ''), SEEN(settingsCard(card))]) assert.doesNotMatch(seen.replace(/sync-notes\.txt|a\/sync\.json/g, ''), /\bsync/i, [shown, last_error].join(' / '));  // (^Sync: this test's own label of the add-on)
+  }
+  const {page, c} = syncPage({...BASE, ...INFO, history:[{at:'2026-11-11T09:15:00Z', ok:false, text:'did not finish'}]});
+  assert.match(text(byKey(page, 'sync-history')), /^Last backup .*Did not finish/);
+  assert.equal(c.backupWords('Not synced: my sync.txt, sync-notes.md. Sync tries again'), 'Not backed up: my sync.txt, sync-notes.md. Backup tries again');
+});
+
+test('Backup says On only when a copy was made; before that: Added, no backup yet, and the way to choose a place', () => {
+  const {c, ui} = context({settings:{...ON}});
+  vm.runInContext("addons = () => [{name:'sync', active:true, dashboard:{label:'Backup'}}];", c);
+  const a = {name:'sync', active:true, label:'Backup'}, say = card => { ui.card = card; const line = c.backupNoneLine(a); const [word, chip] = [c.addonOnWord(a), c.backupNoneChip(a)]; assert.ok(!(word && chip), 'never both'); return [text(word || chip), line ? text(line) : null]; };
+  assert.deepEqual(say({...BASE, mode:'off', shown:'off', last_ok:null}), ['Added, no backup yet', 'No copy is kept. Choose where to keep one']);
+  assert.equal(byKey(c.backupNoneLine(a), 'backup-choose').attrs.href, '#settings/addons/sync');
+  assert.match(c.backupNoneChip(a).attrs.className, /warning/);
+  assert.deepEqual(say({...BASE, shown:'never', last_ok:null}), ['Added, no backup yet', 'The first copy is not made yet. Look at Backup']);
+  assert.deepEqual(say({...BASE, mode:'off', shown:'off', copy:{on:true, shown:'problem', last_ok:null}})[0], 'Added, no backup yet');
+  assert.deepEqual(say({...BASE}), ['On', null]);
+  ui.card = null;   // not read yet: neither On nor the chip
+  assert.deepEqual([c.addonOnWord(a), c.backupNoneChip(a)], [null, null]);
+  assert.equal(text(c.addonOnWord({...a, active:false})), 'Off');
+  assert.equal(text(c.addonOnWord({name:'relay', active:true})), 'On');
+});
+
 test('more files left out than the page lists are counted, never dropped (ORCH-6557)', () => {
   const {c, ui} = context();
   const kept = [{name:'Was?.txt', why:'its name has a character'}];
@@ -796,36 +828,4 @@ test('encrypted copy: the files it leaves out are named (ORCH-6557)', () => {
   assert.match(last({left_out:1, left_out_names:['schlüssel ä.pem']}), /Left out: 1 file that may be a key or a link: schlüssel ä\.pem\./);
   assert.match(last({left_out:7, left_out_names:['a', 'b', 'c', 'd', 'e', 'f', 'g']}), /: a, b, c, d, e and 2 more\./);
   assert.match(last({left_out:2}), /Left out: 2 files that may be a key or a link\./);
-});
-
-// ORCH-6583 (owner's yes, 28 Dec): the page has one word, Backup; the commands and the add-on's own texts keep sync.
-const SEEN = n => typeof n === 'string' ? n : !n ? '' : [n.attrs?.['aria-label'], n.attrs?.placeholder, n.attrs?.title, ...(n.children || []).map(SEEN)].filter(Boolean).join(' ');
-test('the Backup page and its settings never say sync, whatever state the add-on is in', () => {
-  const extra = {public:'https://a.example/x', history:[{at:'2026-11-11T09:15:00Z', ok:false, text:'A synced ticket is dated in the future'}],
-    not_synced:[{name:'sync-notes.txt', why:"its name has a character sync can't send (like : or ?): rename it to sync it"}], not_synced_more:2};
-  const errors = [null, 'offline', 'Not synced: tickets/t_abc123.json: path', 'Sync stopped: ValueError', 'Too much to sync', 'File exceeds sync limit: a/sync.json'];
-  for (const shown of ['synced', 'never', 'offline', 'syncing', 'paused', 'problem']) for (const last_error of errors) for (const problem of [null, 'Your storage took too long. Sync tries again on its own']) {
-    const card = {...BASE, ...INFO, ...extra, shown, last_error, problem};
-    const {page} = syncPage(card);
-    for (const seen of [SEEN(page).replace(/^Sync /, ''), SEEN(settingsCard(card))]) assert.doesNotMatch(seen.replace(/sync-notes\.txt|a\/sync\.json/g, ''), /\bsync/i, [shown, last_error].join(' / '));  // (^Sync: this test's own label of the add-on)
-  }
-  const {page, c} = syncPage({...BASE, ...INFO, history:[{at:'2026-11-11T09:15:00Z', ok:false, text:'did not finish'}]});
-  assert.match(text(byKey(page, 'sync-history')), /^Last backup .*Did not finish/);
-  assert.equal(c.backupWords('Not synced: my sync.txt, sync-notes.md. Sync tries again'), 'Not backed up: my sync.txt, sync-notes.md. Backup tries again');
-});
-
-test('Backup says On only when a copy was made; before that: Added, no backup yet, and the way to choose a place', () => {
-  const {c, ui} = context({settings:{...ON}});
-  vm.runInContext("addons = () => [{name:'sync', active:true, dashboard:{label:'Backup'}}];", c);
-  const a = {name:'sync', active:true, label:'Backup'}, say = card => { ui.card = card; const line = c.backupNoneLine(a); const [word, chip] = [c.addonOnWord(a), c.backupNoneChip(a)]; assert.ok(!(word && chip), 'never both'); return [text(word || chip), line ? text(line) : null]; };
-  assert.deepEqual(say({...BASE, mode:'off', shown:'off', last_ok:null}), ['Added, no backup yet', 'No copy is kept. Choose where to keep one']);
-  assert.equal(byKey(c.backupNoneLine(a), 'backup-choose').attrs.href, '#settings/addons/sync');
-  assert.match(c.backupNoneChip(a).attrs.className, /warning/);
-  assert.deepEqual(say({...BASE, shown:'never', last_ok:null}), ['Added, no backup yet', 'The first copy is not made yet. Look at Backup']);
-  assert.deepEqual(say({...BASE, mode:'off', shown:'off', copy:{on:true, shown:'problem', last_ok:null}})[0], 'Added, no backup yet');
-  assert.deepEqual(say({...BASE}), ['On', null]);
-  ui.card = null;   // not read yet: neither On nor the chip
-  assert.deepEqual([c.addonOnWord(a), c.backupNoneChip(a)], [null, null]);
-  assert.equal(text(c.addonOnWord({...a, active:false})), 'Off');
-  assert.equal(text(c.addonOnWord({name:'relay', active:true})), 'On');
 });
