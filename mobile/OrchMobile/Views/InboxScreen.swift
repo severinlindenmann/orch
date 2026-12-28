@@ -558,6 +558,7 @@ struct InboxItemSheet: View {
     let item: InboxSnapshot.Item
     let group: InboxSnapshot.Group
     let workspace: String
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -583,6 +584,9 @@ struct InboxItemSheet: View {
                 .padding(16)
             }
             .background(Theme.bg.ignoresSafeArea())
+            .safeAreaInset(edge: .top, spacing: 0) {
+                HStack { Spacer(); ShellCloseButton { dismiss() } }.padding(.horizontal, 16).padding(.top, 12).background(Theme.bg)
+            }
         }
         .presentationDetents([.large])
         .accessibilityIdentifier("inbox-item-sheet")
@@ -593,6 +597,7 @@ struct InboxItemSheet: View {
 struct InboxTicketPicker: View {
     let tickets: [InboxSnapshot.TicketRef]
     let onPick: (InboxSnapshot.TicketRef) -> Void
+    @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     private var shown: [InboxSnapshot.TicketRef] {
         let words = SearchWords(query)
@@ -614,6 +619,11 @@ struct InboxTicketPicker: View {
             .scrollContentBackground(.hidden).background(Theme.bg)
             .searchable(text: $query, prompt: "Find a ticket")
             .navigationTitle("Put on").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close")
+                }
+            }
         }
     }
 }
@@ -625,9 +635,10 @@ struct InboxNewTicketSheet: View {
     let onMake: (String) -> Void
     @State private var title = ""
     @FocusState private var focused: Bool
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("New ticket").themeFont(20, .semibold)
+            HStack { Text("New ticket").themeFont(20, .semibold); Spacer(); ShellCloseButton { dismiss() } }
             Text(count == 1 ? "Made from 1 item." : "Made from \(count) items, as one note.").themeFont(15).foregroundStyle(Theme.muted)
             TextField("Title", text: $title, axis: .vertical).lineLimit(1...3).themeFont(17)
                 .padding(12).background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -646,6 +657,7 @@ struct InboxVoiceSheet: View {
     let onDone: (URL?, Int) -> Void
     @State private var voice = ShareVoice()
     @State private var dir = FileManager.default.temporaryDirectory.appendingPathComponent("inbox-voice-" + UUID().uuidString, isDirectory: true)
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(spacing: 18) {
             Text("Voice note").themeFont(20, .semibold)
@@ -668,6 +680,7 @@ struct InboxVoiceSheet: View {
             }
         }
         .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.bg.ignoresSafeArea())
+        .overlay(alignment: .topTrailing) { ShellCloseButton { dismiss() }.padding(12) }
         .onDisappear { if voice.phase == .recording { voice.discard() } }
     }
 }
