@@ -1,6 +1,7 @@
 """Factory CLI: one JSON result, or a plain refusal with exit 2."""
 
 import argparse
+import contextlib
 import json
 import os
 import signal
@@ -150,6 +151,14 @@ def _guard_watcher_stop(root: Path) -> None:
         service_guard.require_change(root)
     except errors.Refused as error:
         raise Refused(str(error), "refused") from None
+
+
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
 
 
 def main(argv=None):
@@ -319,6 +328,8 @@ def main(argv=None):
             if disk_full(error):
                 raise
         message = " ".join(str(error).split())
+        if isinstance(error, Refused):
+            _hand(error, parser, argv)
         print(f"Refused: {message}", file=sys.stderr)
         if "--json" in argv:
             print(json.dumps({"error": message, "code": getattr(error, "code", "not_available")}))
