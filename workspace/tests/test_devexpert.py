@@ -895,6 +895,16 @@ def test_the_commits_of_a_pull_request_are_read_page_by_page(monkeypatch):
     assert len(asked) == 2
 
 
+def test_every_file_of_a_large_pull_request_is_read(monkeypatch):
+    def read(self, args, repo_flag=True):
+        assert args[1].startswith("repos/acme/app/pulls/7/files?")
+        page = int(args[1].rsplit("=", 1)[-1])
+        return [{"filename": f"f{page}-{i}"} for i in range(100 if page < 3 else 1)]
+
+    monkeypatch.setattr(de.GitHub, "_json", read)
+    assert len(de.GitHub("acme/app").pr_files(7)) == 201
+
+
 def test_a_merge_queue_that_cannot_be_read_is_a_note_line():
     class Broken:
         @property

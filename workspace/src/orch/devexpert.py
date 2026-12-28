@@ -266,23 +266,25 @@ class GitHub:
         d = self._json(["pr", "list", "--state", "open", "--limit", str(MAX_PRS), "--json", f])
         return [p for p in d or [] if isinstance(p, dict) and isinstance(p.get("number"), int)]
 
-    def pr_files(self, n: int) -> list[str]:
-        d = self._json(["pr", "view", str(n), "--json", "files"])
-        files = (d or {}).get("files") if isinstance(d, dict) else None
-        return [str(f.get("path")) for f in files or [] if isinstance(f, dict) and f.get("path")]
-
-    def pr_commits(self, n: int) -> list[str]:
-        """The commits a pull request holds. REST, page by page: `gh pr view` stops at the oldest 100 and a
-        bundle has more; GitHub itself names at most 250."""
-        out: list[str] = []
-        for page in (1, 2, 3):
-            url = f"repos/{self.repo}/pulls/{int(n)}/commits?per_page=100&page={page}"
+    def _pull_rows(self, n: int, what: str, pages: int) -> list[dict]:
+        """One list of a pull request over REST, page by page: `gh pr view` stops at the first 100 entries and
+        a bundle has more."""
+        out: list[dict] = []
+        for page in range(1, pages + 1):
+            url = f"repos/{self.repo}/pulls/{int(n)}/{what}?per_page=100&page={page}"
             d = self._json(["api", url], repo_flag=False)
             rows = d if isinstance(d, list) else []
-            out += [str(c.get("sha")) for c in rows if isinstance(c, dict) and c.get("sha")]
+            out += [r for r in rows if isinstance(r, dict)]
             if len(rows) < 100:
                 break
         return out
+
+    def pr_files(self, n: int) -> list[str]:
+        return [str(f["filename"]) for f in self._pull_rows(n, "files", 10) if f.get("filename")]
+
+    def pr_commits(self, n: int) -> list[str]:
+        """The commits a pull request holds; GitHub itself names at most 250."""
+        return [str(c["sha"]) for c in self._pull_rows(n, "commits", 3) if c.get("sha")]
 
     def merged(self) -> list[dict]:
         d = self._json(
