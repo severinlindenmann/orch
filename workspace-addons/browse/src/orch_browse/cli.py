@@ -576,16 +576,21 @@ def _locked(root: Path, rest: list[str], as_json: bool, by: str | None) -> tuple
         if was != on:
             _locked_log(root, on, by)
     is_on = shared.locked(root)
+    try:
+        every = paths.all_sites(root) is not None
+    except (ValueError, OSError):  # a damaged list opens nothing, so never "any site"
+        every = False
     if as_json:
         return 0, json.dumps({"locked": is_on, "changes": here})
     if not here:
         return 0, (
             f"Locked mode is {'on' if is_on else 'off'}. It changes nothing on this computer: each ticket has a "
-            "private browser that only reads the listed sites here anyway."
+            f"private browser that only reads {'any site' if every else 'the listed sites'} here anyway."
         )
     if is_on:
         return 0, (
-            "Locked mode is on: each ticket gets a fresh browser that only reads the sites on its list. The shared "
+            "Locked mode is on: each ticket gets a fresh browser that "
+            f"{'opens any site, to read only' if every else 'only reads the sites on its list'}. The shared "
             "browser is off; its logins are kept for when a person turns locked mode off: orch browse locked off"
         )
     return 0, "Locked mode is off: helpers use the shared browser, and every site opens."

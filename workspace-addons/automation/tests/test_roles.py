@@ -240,7 +240,7 @@ def test_automation_page_shows_the_same_totals(ws):
         "role": cells["role"],
         "runs": "2 runs (1 skipped)",
         "findings": "1 finding",
-        "tickets": "tickets: 1 fixed, 0 open, 0 dropped",
+        "tickets": "1 fixed ticket",
         "files": "no files",
     }
     assert table["rows"][0]["link"] == t["id"]
