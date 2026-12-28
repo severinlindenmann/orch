@@ -5,7 +5,7 @@ orch_api = 1
 name = "browse"
 version = "0.1.0"
 recommended = false
-description = "Helpers use web pages in a browser (Linux: one shared, signed-in browser); it downloads a browser program."
+description = "Helpers use web pages in a browser (Linux and macOS: one shared, signed-in browser); it downloads a browser program."
 docs = "docs.json"                         # its pages on the Documentation page (contracts/docs-pages.md)
 run = "orch_browse"
 skill = "skills/orch-browse"
@@ -32,11 +32,11 @@ now = ["rules", "now"]
 past = ["rules", "past"]
 
 # The browser tools of every helper run (ORCH-4535): orch's MCP door starts this program for the run, and it attaches
-# Playwright's MCP server to the workspace's browser. Linux, where that browser is; npx fetches the pinned server.
+# Playwright's MCP server to the workspace's browser. Linux and macOS, where that browser is; npx fetches the pinned server.
 [mcp_server]
 name = "orch-browser"
 args = ["real", "mcp"]
-platforms = ["linux"]
+platforms = ["linux", "darwin"]
 needs = ["npx"]
 # runs any code inside the tool's own process, past every file rule; look for new ones like it at each update
 blocked_tools = ["browser_run_code_unsafe", "browser_run_code"]

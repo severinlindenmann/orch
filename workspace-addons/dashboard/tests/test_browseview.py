@@ -665,7 +665,7 @@ def test_the_owner_reads_the_signed_in_sites(real_browse, server, ws, monkeypatc
     code, text = get(port, "/api/browse/signins")
     assert code == 200 and json.loads(text) == {"on": True, "shared": True, "sites": ["example.com"]}
     assert "/api/browse/signins" not in framepass.ALL_ROOT_PATHS  # no add-on page reads it
-    monkeypatch.setattr(browseview.sys, "platform", "darwin")
+    monkeypatch.setattr(browseview.sys, "platform", "win32")
     assert json.loads(get(port, "/api/browse/signins")[1]) == {"on": True, "shared": False, "sites": []}
 
 
