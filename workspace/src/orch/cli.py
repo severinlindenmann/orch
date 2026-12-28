@@ -2207,7 +2207,8 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
                 args,
                 history.shown_item(root, t, "questions", q),
                 f"Not asked again: {q['id']} on this ticket is the same question, answered at "
-                f"{q.get('answered_at')}: {tickets.answer_words(q)}\nNext: go on with that answer. If this is a new "
+                f"{q.get('answered_at')}: {tickets.answer_words(q)}\n"
+                "Next: go on with that answer. If this is a new "
                 "case, say in the question what is different.",
             )
             return 0
