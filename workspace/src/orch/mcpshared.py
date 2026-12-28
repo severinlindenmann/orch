@@ -1,7 +1,7 @@
 """An MCP server the relay admin shares with one team sign-in, behind orch's MCP door (ORCH-5192,
-contracts/mcp-shared.md). The door calls it through the relay with the workspace's own relay key; the sign-
-in, the server's address and what is allowed stay on the relay, which decides on every call. Nothing here
-looks for a sign-in or waits for a person.
+contracts/mcp-shared.md). The door calls it through the relay with the workspace's own relay key; the
+sign-in, the server's address and what is allowed stay on the relay, which decides on every call. Nothing
+here looks for a sign-in or waits for a person.
 
 What leaves is written anew from what was read: only the parts of a message the relay uses, checked for
 secrets first (R5.2). A call is sent once. Whether it may have happened is told by how far it came: no
