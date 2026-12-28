@@ -2003,7 +2003,8 @@ button.gtree-row:hover{background:var(--surface-2)}
 /* the message box stays at the bottom of the pane while the chat above it scrolls (draft D, ORCH-695) */
 /* on a phone the field is 16 px; its hint keeps the body size, so a wider font does not wrap it onto a second line and
    push the newest message out of the chat (ORCH-5730) */
-.live-msg textarea::placeholder{font-size:var(--fs-body)}
+/* a hint longer than its room (beside Continue helper) stays on one line, never cut through a second one; Safari ends it with … (ORCH-6547) */
+.live-msg textarea::placeholder{font-size:var(--fs-body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* the box inside a pane keeps its rows close (4 px), so the chat above keeps room for its newest message (ORCH-1361) */
 .live-pb[data-live-body]>.live-msg .composer-row form{gap:var(--s1)}
 .live-pb[data-live-body]>.live-msg{position:sticky;bottom:calc(-1 * var(--s3));z-index:1;padding-bottom:var(--s3);margin-bottom:calc(-1 * var(--s3));background:var(--surface)}
