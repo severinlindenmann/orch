@@ -255,6 +255,7 @@ class FakeGH:
     def __init__(self):
         self.runs_, self.jobs, self.prs_, self.files, self.merged_ = [], {}, [], {}, []
         self.broken = False
+        self.commits = {}  # pull request -> the commits it holds
         self.attempts = {}  # (run, attempt) -> how it ended; not named: failure
 
     def attempt_conclusion(self, run_id, n):
@@ -279,6 +280,12 @@ class FakeGH:
 
     def pr_files(self, n):
         return self.files.get(n, [])
+
+    def pr_commits(self, n):
+        got = self.commits.get(n, [])
+        if isinstance(got, Exception):
+            raise got
+        return got
 
     def merged(self):
         return self.merged_
@@ -738,6 +745,9 @@ def test_overlap_skips_queue_group_branches():
         def pr_files(self, n):
             return ["src/x.py"] if n != 2 else ["src/y.py"]
 
+        def pr_commits(self, n):
+            return []
+
         def merged(self):
             return []
 
@@ -817,6 +827,65 @@ def test_pull_requests_in_the_merge_queue_are_no_finding():
     assert de.judgement(s) == ["open over a day: PR 2 (48 h)"]
     assert s["queued"] == [1] and s["open_prs"] == 3
     assert "3 open PR(s), 1 of them in the merge queue" in de.note_text(s, [], [], T)
+
+
+def _bundle(**kw):
+    """PR 9 holds the latest commit of PRs 1 and 2, not that of PR 3 (it got a new one since)."""
+    gh = FakeGH()
+    gh.prs_ = [
+        _pr(1, headRefOid="a", mergeable="CONFLICTING"),
+        _pr(2, headRefOid="b"),
+        _pr(3, headRefOid="c2", mergeable="CONFLICTING"),
+        _pr(9, headRefOid="z", **kw),
+    ]
+    gh.files = {1: ["a.py"], 2: ["a.py"], 3: ["c.py"], 9: ["a.py", "c.py"]}
+    gh.commits = {1: ["a"], 2: ["b"], 3: ["c1", "c2"], 9: ["a", "b", "c1", "z"]}
+    return gh
+
+
+def test_members_of_an_open_bundle_make_no_overlap_or_conflict_finding():
+    s = de.survey(_bundle(), [], 0, T)
+    assert [o["prs"] for o in s["overlaps"]] == [[3, 9]]
+    assert s["conflicting"] == [3]
+
+
+def test_a_bundle_in_the_merge_queue_still_holds_its_members():
+    s = de.survey(_bundle(), [], 0, T, Line(9))
+    assert s["overlaps"] == [] and s["conflicting"] == [3]
+
+
+def test_a_queue_group_branch_is_no_bundle():
+    s = de.survey(_bundle(headRefName="orch-queue/g1"), [], 0, T)
+    assert [o["prs"] for o in s["overlaps"]] == [[1, 2]]
+    assert s["conflicting"] == [1, 3]
+
+
+def test_two_pull_requests_of_one_commit_leave_one_to_report():
+    gh = FakeGH()
+    gh.prs_ = [_pr(n, headRefOid="a", mergeable="CONFLICTING") for n in (2, 1)]
+    gh.commits = {1: ["a"], 2: ["a"]}
+    assert de.survey(gh, [], 0, T)["conflicting"] == [1]
+
+
+def test_commits_that_cannot_be_read_leave_the_findings():
+    gh = _bundle()
+    gh.commits[9] = Refused("offline")
+    s = de.survey(gh, [], 0, T)
+    assert s["conflicting"] == [1, 3]
+
+
+def test_the_commits_of_a_pull_request_are_read_page_by_page(monkeypatch):
+    asked = []
+
+    def read(self, args, repo_flag=True):
+        asked.append((args, repo_flag))
+        page = int(args[1].rsplit("=", 1)[-1])
+        return [{"sha": f"s{page}-{i}"} for i in range(100 if page == 1 else 3)]
+
+    monkeypatch.setattr(de.GitHub, "_json", read)
+    assert len(de.GitHub("acme/app").pr_commits(7)) == 103
+    assert asked[0] == (["api", "repos/acme/app/pulls/7/commits?per_page=100&page=1"], False)
+    assert len(asked) == 2
 
 
 def test_a_merge_queue_that_cannot_be_read_is_a_note_line():
