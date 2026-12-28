@@ -126,7 +126,7 @@ body[data-live-narrow] .new-ticket-step-row > :last-child { grid-area: remove; }
 .new-ticket-form.one .new-ticket-buttons > .new-ticket-cancel { grid-column: auto; }
 .new-ticket-form.one .new-ticket-save-btn { max-width: 480px; }
 .new-ticket-fold { margin-top: var(--s3); }
-.new-ticket-fold > summary { display: inline-flex; align-items: center; min-height: var(--touch); color: var(--text-muted); cursor: pointer; }
+.new-ticket-fold > summary { display: inline-flex; align-items: center; min-height: var(--touch); min-width: var(--touch); color: var(--text-muted); cursor: pointer; }
 .new-ticket-fold > :not(summary) { margin-top: var(--s3); }
 .new-ticket-fold > :is(.new-ticket-helper, .new-ticket-more) { display: grid; gap: 12px; padding: var(--card-padding); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); }
 @media (max-width: 720px) {
