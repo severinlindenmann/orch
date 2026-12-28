@@ -326,17 +326,19 @@ def _switch(paths, root: Path, tid: str | None) -> bool:
 
 
 def signins(root: Path) -> dict:
-    """GET /api/browse/signins: {"on", "shared", "sites"} of the workspace's one browser (ORCH-4537). shared False:
-    this computer has none (a Mac, Windows). No sites key when they cannot be read, so the page says so."""
+    """GET /api/browse/signins: {"on", "shared", "locked", "sites"} of the workspace's one browser (ORCH-4537).
+    shared False: this computer has none (a Mac, Windows). locked: it is off and its logins are kept, so only all of
+    them can be forgotten (ORCH-4538). No sites key when they cannot be read, so the page says so."""
     if not _on(root):
         return {"on": False, "shared": False, "sites": []}
     shared = _part("shared") if sys.platform.startswith("linux") else None
     if shared is None:
         return {"on": True, "shared": False, "sites": []}
+    out = {"on": True, "shared": True, "locked": bool(locked(root))}
     try:
-        return {"on": True, "shared": True, "sites": shared.signed_in(root)}
+        return {**out, "sites": shared.signed_in(root)}
     except Exception:  # noqa: BLE001 - busy, or a file the browser is writing: the next look reads again
-        return {"on": True, "shared": True}
+        return out
 
 
 def signins_forget(root: Path, body: dict, orch_bin: str | None = None) -> tuple[int, str]:
@@ -381,14 +383,16 @@ def signins_forget(root: Path, body: dict, orch_bin: str | None = None) -> tuple
 
 
 def sites(root: Path) -> dict:
-    """GET /api/browse/sites: {"on", "all", "workspace": [site], "tickets": [{ticket, title, sites, all}], "error"?}.
-    all: a person has "All sites" on (ORCH-6376), for every ticket or for that one; the lists are kept and rest. The
-    workspace's list holds for every ticket; a ticket's own extra sites are listed while the ticket is open
-    (not done or dropped). A site on both lists is shown once, as the workspace's."""
+    """GET /api/browse/sites: {"on", "locked", "all", "workspace": [site], "tickets": [{ticket, title, sites, all}],
+    "error"?}. locked: a person has locked mode on (ORCH-4538), so the list counts for helpers; null where the computer
+    has no shared browser and the list always counts. all: a person has "All sites" on (ORCH-6376), for every ticket or
+    for that one; the lists are kept and rest. The workspace's list holds for every ticket; a ticket's own extra sites
+    are listed while the ticket is open (not done or dropped). A site on both lists is shown once, as the workspace's."""
     paths = _part("paths")
     if paths is None or not _on(root):
-        return {"on": False, "all": False, "workspace": [], "tickets": []}
-    out: dict = {"on": True, "all": False, "workspace": [], "tickets": [], "max": paths.MAX_SITES}
+        return {"on": False, "locked": None, "all": False, "workspace": [], "tickets": []}
+    out: dict = {"on": True, "locked": locked(root), "all": False, "workspace": [], "tickets": []}
+    out["max"] = paths.MAX_SITES
     try:
         out["workspace"] = paths.load_workspace_sites(root)
         out["all"] = _switch(paths, root, None)
@@ -416,6 +420,25 @@ def sites(root: Path) -> dict:
         if len(out["tickets"]) >= SITES_TICKETS_MAX:
             break
     return out
+
+
+def locked(root: Path) -> bool | None:
+    """Is locked mode on? None: it changes nothing on this computer (no shared browser), or an older browse add-on."""
+    real, shared = _part("realbrowser"), _part("shared")
+    if real is None or not hasattr(shared, "locked") or not real.supported():
+        return None
+    return shared.locked(root)
+
+
+def locked_change(root: Path, body: dict, orch_bin: str | None = None) -> tuple[int, str]:
+    """POST /api/browse/locked {on} (the person's session): `orch browse locked on|off --by <person>`, the one way it
+    is switched. On answers when the shared browser has ended."""
+    if not _on(root) or locked(root) is None:
+        return 404, NOT_ON
+    if not isinstance(body.get("on"), bool):
+        return 400, "That request could not be read."
+    trouble = _browse_cli(root, orch_bin, ["locked", "on" if body["on"] else "off"], timeout=180)
+    return (409, trouble) if trouble else (200, json.dumps({"locked": locked(root)}))
 
 
 def sites_change(root: Path, body: dict, orch_bin: str | None = None) -> tuple[int, str]:
@@ -459,24 +482,22 @@ def sites_change(root: Path, body: dict, orch_bin: str | None = None) -> tuple[i
 
 
 def _sites_cli(root: Path, orch_bin: str | None, tid: str | None, verb: str, names: list[str]) -> str | None:
-    """`orch browse sites [--ticket <id> | --workspace] add|remove -` as the person, the sites on stdin. None when
-    it worked, else one plain sentence."""
+    """`orch browse sites [--ticket <id> | --workspace] add|remove -`, the sites on stdin."""
+    args = ["sites", *(["--ticket", tid] if tid else ["--workspace"]), verb, "-"]
+    return _browse_cli(root, orch_bin, args, "\n".join(names) + "\n")
+
+
+def _browse_cli(
+    root: Path, orch_bin: str | None, args: list[str], stdin: str = "", timeout: int = 60
+) -> str | None:
+    """`orch browse <args>` as the person. None when it worked, else one plain sentence."""
     import subprocess
 
     from . import actions
 
     if not orch_bin:
         return "The orch command is not available here."
-    argv = [
-        *actions.argv0(orch_bin),
-        "browse",
-        "sites",
-        *(["--ticket", tid] if tid else ["--workspace"]),
-        verb,
-        "-",
-        "--by",
-        actions.actor(root),
-    ]
+    argv = [*actions.argv0(orch_bin), "browse", *args, "--by", actions.actor(root)]
     try:
         r = actions._run(
             argv,
@@ -484,8 +505,8 @@ def _sites_cli(root: Path, orch_bin: str | None, tid: str | None, verb: str, nam
             cwd=root,
             capture_output=True,
             text=True,
-            input="\n".join(names) + "\n",
-            timeout=60,
+            input=stdin,
+            timeout=timeout,
             env=actions.human_env(root, orch_bin),
         )
     except subprocess.TimeoutExpired:

@@ -6,9 +6,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-// orch as the stand-in helper with the private browser of macOS and Windows, also when this runs on Linux: the shared
-// browser there opens every site, so ask-site has nothing to ask (ORCH-4535)
-const WALLED = "import os, runpy, sys\nos.environ.update(ORCH_AGENT='standin', ORCH_BROWSE_WALLED='1')\n"
+// orch as the stand-in helper
+const HELPER = "import os, runpy, sys\nos.environ.update(ORCH_AGENT='standin')\n"
   + "sys.argv = ['orch', *sys.argv[1:]]\nrunpy.run_module('orch', run_name='__main__', alter_sys=True)";
 
 module.exports = {
@@ -30,6 +29,13 @@ module.exports = {
     await open('#home');
     await addonOn('browse');
     await open('#addon/browse');
+    // on Linux the list only counts in locked mode (ORCH-4538): before that there is no All sites switch
+    const lock = by('browse-lock-switch');
+    if (process.platform === 'linux') {
+      await lock.waitFor();
+      must(!(await button.count()), 'All sites shows although the shared browser opens every site anyway');
+      await lock.click();
+    }
     await shows(false);
     if (shot) await shot('first', by('browse-sites'));
 
@@ -72,19 +78,23 @@ module.exports = {
     let refused = '';
     try { orch('browse', 'sites', 'add', '--workspace', '*'); } catch (e) { refused = String(e.stdout || '') + String(e.stderr || '') + e.message; }
     must(refused && !saved().all, 'a helper turned All sites on');
-    python(WALLED, 'browse', 'ask-site', 'hotel-bern.ch', 'The prices are on their own page', '--ticket', tid);
+    python(HELPER, 'browse', 'ask-site', 'hotel-bern.ch', 'The prices are on their own page', '--ticket', tid);
     await until(s => (s.tickets || []).find(t => t.id === tid)?.questions?.length, 'the helper’s card');
     await open('#ticket/' + tid);
     await page.getByText('Allow all sites').first().waitFor();
     if (shot) await shot('card');
     await act('answer', () => page.getByRole('button', { name: 'Allow all sites' }).first().click());
     must(!saved().all, 'the page itself turned it on: only the helper’s next browser step acts on the answer');
-    try { python(WALLED, 'browse', 'look', '--ticket', tid); } catch { /* no browser is open */ }
+    try { python(HELPER, 'browse', 'look', '--ticket', tid); } catch { /* no browser is open */ }
     must(saved().all === true, 'the person’s answer did not turn All sites on: ' + JSON.stringify(saved()));
     await open('#addon/browse');
     await shows(true);
     await button.click();
     await shows(false);
+    if (process.platform === 'linux') {
+      await lock.click();
+      await button.waitFor({ state: 'detached' });
+    }
     await addonOff('browse');
   },
 };

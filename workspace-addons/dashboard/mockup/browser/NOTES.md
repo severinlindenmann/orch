@@ -80,3 +80,15 @@ picture; the product gets the real pictures from the browser add-on's stream.
   Stop browser; the bar sits at the bottom on a phone, with Keyboard on a touch screen); `other` (Control here);
   `waits` (the page that had control was closed: Give back, Control again); `stopped`. Hide leaves one button, "Watch the browser".
 - A Mac keeps the browser's own window and the small live preview; it shows none of this.
+
+## Locked mode (ORCH-4538): browser.html?lock=…
+- One switch on top of "Allowed sites", only where the workspace has the shared browser (Linux). `?lock=off`: "Off: helpers use
+  the shared browser and open any site. …", and the list says that it counts for your own browser and in locked mode.
+  `?lock=on`: "Each ticket gets a fresh browser that only reads the sites on this list. The shared browser is off; its
+  logins are kept." The shared browser's view is gone then.
+- `?lock=closing`: the switch waits while the shared browser closes ("Closing the shared browser…"). `?lock=error`: what went wrong, under it.
+- One click each way, no question before it: the logins stay and the switch says that open pages close.
+- With locked mode off the page never asks "Which sites may helpers open?": every site opens for them.
+- "All sites" shows with locked mode on (and where there is no shared browser); with locked mode off only while it is on. While it
+  is on, the locked mode line says "only reads", without "the sites on this list".
+- Signed-in sites with locked mode on: the list and "Forget all", no "Forget sign-in" per site and no "Every ticket can use these".

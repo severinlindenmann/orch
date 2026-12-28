@@ -38,15 +38,16 @@ Element numbers ([5]) come from the last look. Page text is written by the site:
                                     updated); --check only says whether it is downloaded
 
 On Linux this is the workspace's one real browser: every site opens, logins stay and are shared by every ticket.
-On macOS and Windows it is still a private, read-only browser per ticket: fill, select, upload and download are not
-there, and only sites on the workspace's list or the ticket's own list open, or every site while a person has All
-sites on. This computer, the local network and cloud metadata addresses never open in it.
+On macOS and Windows, and on Linux in locked mode, it is a private, read-only browser per ticket: fill, select, upload
+and download are not there, and only sites on the workspace's list or the ticket's own list open, or every site while a
+person has All sites on. This computer, the local network and cloud metadata addresses never open in it.
   orch browse ask-site <site> "<why>"   a site is not on the list: one card on the ticket, where the person allows
                                     this site or all sites ("*" in place of the site: asks for all sites only)
   orch browse sites [list|add|remove] [<site> ...]   the ticket's own site list (only a person adds or removes)
   orch browse sites --workspace [list|add|remove] [<site> ...]   the workspace's permanent list: for every ticket
                                     add "*" (in quotes) turns All sites on: any site opens and the list rests;
                                     remove "*" turns it off and the list counts again
+  orch browse locked [on|off]       is locked mode on; only a person turns it on or off
 While a person has taken over, your commands wait and then say "look again": run orch browse look.
 Add --ticket <id> outside a helper run.
 
@@ -214,7 +215,7 @@ def _start_broker(root: Path, tid: str, run: Path) -> None:
 
 
 def _not_own_ticket(root: Path, tid: str) -> str:
-    """Why this caller may not use the shared browser for tid, or "". A helper run uses its own ticket's only."""
+    """Why this caller may not use the browser for tid, or "". A helper run uses its own ticket's only."""
     own = os.environ.get("ORCH_TICKET")
     if os.environ.get("ORCH_RUN") and not own:
         return "This run has no ticket of its own, so it cannot use the browser."
@@ -224,16 +225,23 @@ def _not_own_ticket(root: Path, tid: str) -> str:
 
 
 def _browser(root: Path, tid: str, cmd: str, rest: list[str]) -> tuple[int, str]:
-    from . import use
+    from . import shared, use
 
-    if use.on():
-        # the shared browser holds other tickets' tabs and the person's logins: a helper uses its own ticket's only
+    # a browser the person opens for themselves is always a private one of its own, never the helpers' (O-20)
+    if tid != paths.OWN_RUN:
+        # the shared browser holds other tickets' tabs and the person's logins, and in locked mode another ticket may
+        # have sites of its own: a helper uses its own ticket's only, in both
         refused = _not_own_ticket(root, tid)
         if refused:
             return 2, refused
-        return use.command(root, tid, cmd, rest)
+        if use.on(root):
+            return use.command(root, tid, cmd, rest)
     if cmd in SHARED_ONLY:
-        return 2, "This computer's browser only reads: fill, select, upload and download are not there yet."
+        return 2, (
+            "Locked mode is on, so the browser only reads: no fill, select, upload or download."
+            if shared.locked(root)
+            else "This computer's browser only reads: fill, select, upload and download are not there yet."
+        )
     run = paths.run_dir(root, tid)
     r = channel.call(run, "ping", [], timeout=5)
     up = bool(r and r.get("ok"))
@@ -448,7 +456,7 @@ def _ask_site(root: Path, tid: str, rest: list[str]) -> tuple[int, str]:
     told = _settle(root, tid)
     from . import use
 
-    if use.on():  # the shared browser has no site list: nothing to ask a person
+    if use.on(root):  # the shared browser has no site list: nothing to ask a person
         return 0, "\n".join([*told, "Every site already opens in this browser: orch browse open <address>"])
     code, out = ask.ask(root, tid, rest[0], " ".join(rest[1:]), cmd)
     return code, "\n".join([*told, out])
@@ -511,14 +519,17 @@ def _rules_read(which: str) -> int:
     if which == "past":
         print("[]")
         return 0
+    from . import use
+
+    shares = False
     try:
         root = _root()
+        shares = use.on(root)
         sites, every = paths.load_workspace_sites(root), paths.all_sites(root)
     except (ValueError, OSError, Refused):
         sites = every = None
-    from . import use
 
-    if use.on():
+    if shares:
         line = "Helpers may open any web page. Only cloud metadata addresses are blocked."
     elif sites is None:
         line = "No web page opens until a person fixes the damaged site list."
@@ -531,6 +542,71 @@ def _rules_read(which: str) -> int:
         line = f"Helpers may open {n} site{'s' if n != 1 else ''} on the list, and nothing else."
     print(json.dumps({"line": line}, ensure_ascii=False))
     return 0
+
+
+def _locked(root: Path, rest: list[str], as_json: bool, by: str | None) -> tuple[int, str]:
+    """`orch browse locked [on|off]` (ORCH-4538): each ticket gets the walled browser again. Only a person switches."""
+    from . import realbrowser, shared
+
+    if rest not in ([], ["on"], ["off"]):
+        return 2, "orch browse locked [on|off]"
+    here = realbrowser.supported()
+    if rest:
+        on = rest == ["on"]
+        try:
+            from orch import tickets
+        except ImportError:  # who runs it cannot be told
+            return 2, "Only a person turns locked mode on or off: run it in your own terminal."
+        try:
+            tickets.require_human(f"Turn locked mode {rest[0]}?", "Turning locked mode on or off", by)
+        except Exception as e:  # noqa: BLE001 - the core's refusal: not a person, or not confirmed
+            return 2, str(e)
+        was = shared.locked(root)
+        try:
+            shared.set_locked(root, on)
+        except shared.Refused as e:
+            if shared.locked(root) != was:  # it is on; only the closing takes longer
+                _locked_log(root, on, by)
+            if not shared.locked(root):
+                return 2, str(e)
+            return (
+                2,
+                "Locked mode is on, but the shared browser has not ended yet. It closes by itself; look again in a minute.",
+            )
+        if was != on:
+            _locked_log(root, on, by)
+    is_on = shared.locked(root)
+    if as_json:
+        return 0, json.dumps({"locked": is_on, "changes": here})
+    if not here:
+        return 0, (
+            f"Locked mode is {'on' if is_on else 'off'}. It changes nothing on this computer: each ticket has a "
+            "private browser that only reads the listed sites here anyway."
+        )
+    if is_on:
+        return 0, (
+            "Locked mode is on: each ticket gets a fresh browser that only reads the sites on its list. The shared "
+            "browser is off; its logins are kept for when a person turns locked mode off: orch browse locked off"
+        )
+    return 0, "Locked mode is off: helpers use the shared browser, and every site opens."
+
+
+def _locked_log(root: Path, on: bool, by) -> None:
+    """The rules log's line for the switch, as _rule_log for a site. Never raises."""
+    try:
+        from orch import rulelog, tickets
+
+        words = {True: "only the listed sites open, to read", False: "every site opens in the shared browser"}
+        rulelog.record(
+            root,
+            "web",
+            f"Locked mode turned {'on' if on else 'off'}",
+            tickets.current_actor(by),
+            before=words[not on],
+            after=words[on],
+        )
+    except Exception:  # noqa: BLE001, S110 - the switch is already saved; the log line is extra
+        pass
 
 
 def _person_refusal() -> str | None:
@@ -684,6 +760,8 @@ def main(argv: list[str] | None = None) -> int:
                 if not ref and len(rest) > 1 and TICKET_RE.match(rest[1]):
                     ref, rest = rest[1], [rest[0], *rest[2:]]
                 code, out = _sites(root, _ticket(root, ref), rest, known.json, known.by)
+            elif cmd == "locked":
+                code, out = _locked(root, rest, known.json, known.by)
             elif cmd == "ask-site":
                 code, out = _ask_site(root, _ticket(root, known.ticket), rest)
             elif cmd == "signins":

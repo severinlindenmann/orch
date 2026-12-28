@@ -2027,9 +2027,14 @@ window.DOCS_SAMPLE = {
   {
    "id": "browse",
    "icon": "eye",
-   "title": "Browser on macOS and Windows",
-   "one": "On macOS and Windows a helper reads web pages in its own private browser; only the sites you allow open, or all sites.",
+   "title": "Browser that only reads",
+   "one": "On macOS and Windows, and on Linux in locked mode, each ticket gets a private browser that only reads.",
    "steps": [
+    {
+     "who": "you",
+     "text": "On Linux you turn on Locked mode on the Browser page",
+     "detail": "Helpers normally use the shared browser there, where every site opens. Locked mode closes it, keeps its logins for later, and gives each ticket this browser instead. Only a person turns it on or off. On macOS and Windows helpers always have this browser."
+    },
     {
      "who": "you",
      "text": "You turn the add-on on and download the browser once",
@@ -2082,7 +2087,7 @@ window.DOCS_SAMPLE = {
    "good": [
     "One browser per ticket, deleted at the end: no sign-in, cookie or history stays behind.",
     "No AI call in the filter: a program decides each connection and writes it to the ticket's network log.",
-    "On Linux helpers use the shared browser instead: see the next page."
+    "On Linux without locked mode helpers use the shared browser instead: see the next page."
    ],
    "related": [
     "helper-run",
@@ -2093,15 +2098,11 @@ window.DOCS_SAMPLE = {
     "cmds": [
      [
       "orch browse open <address>",
-      "start the ticket's browser and open a page; orch browse look shows it again"
+      "start the ticket's browser and open a page"
      ],
      [
-      "orch browse click <n>",
-      "click element n (links, tabs, show more)"
-     ],
-     [
-      "orch browse close",
-      "close it; its temporary profile is deleted"
+      "orch browse look | click <n> | close",
+      "the page again; click element n; close it and delete its profile"
      ],
      [
       "orch browse sites add <ticket> <site>",
@@ -2114,6 +2115,10 @@ window.DOCS_SAMPLE = {
      [
       "orch browse setup",
       "download the browser once (a person only)"
+     ],
+     [
+      "orch browse locked on",
+      "locked mode on (off turns it off; a person only)"
      ]
     ],
     "files": [
@@ -2128,6 +2133,10 @@ window.DOCS_SAMPLE = {
      [
       ".orch/addons/browse/shots/",
       "pictures a helper saved of a page"
+     ],
+     [
+      "<orch home>/browse/<workspace>/locked.json",
+      "whether locked mode is on"
      ]
     ],
     "live": [
@@ -2189,6 +2198,7 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
+    "Locked mode on the Browser page turns this browser off: each ticket then gets one that only reads listed sites.",
     "On a Mac the browser is a window on that computer; watch and control in the dashboard work on Linux.",
     "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
     "No AI call in any of this: a program decides who has the browser."

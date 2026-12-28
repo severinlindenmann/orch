@@ -1,7 +1,8 @@
 'use strict';
 // The sites the workspace's one browser is signed in to (ORCH-4537), on the Browser page: GET /api/browse/signins
-// {on, shared, sites} and POST /api/browse/signins {site, all} (one site, or every one). Linux only (`shared`); only the
-// owner gets it. Forgetting one site is one click; forgetting all asks once more in place (it cannot be undone).
+// {on, shared, locked, sites} and POST /api/browse/signins {site, all} (one site, or every one). Linux only (`shared`); only the
+// owner gets it. In locked mode (ORCH-4538) that browser is off: the kept logins stay listed, no ticket uses them, and
+// only all of them can be forgotten. Forgetting one site is one click; forgetting all asks once more in place (it cannot be undone).
 const BROWSE_SIGNINS_EVERY = 10000;
 // The one thing to know before the first sign-in: said at the browser while nothing is kept yet.
 const BROWSE_FIRST_SIGNIN = 'Before your first sign-in: a site may ask for extra checks, or lock the account, because it sees a new computer.';
@@ -42,7 +43,7 @@ async function browseSigninsForget(site, all) {
   render();
 }
 // Nothing kept yet, as far as the page knows: the list's answer, else what the browser's list said (`screen.first`).
-const browseFirstSignin = () => browseSignins.doc ? browseSignins.doc.shared === true && !browseSignins.doc.sites.length : !!browseList.doc?.screen?.first;
+const browseFirstSignin = () => browseSignins.doc ? browseSignins.doc.shared === true && !browseSignins.doc.locked && !browseSignins.doc.sites.length : !!browseList.doc?.screen?.first;
 const browseFirstNote = () => browseFirstSignin() ? h('p', {className:'meta', 'data-key':'browse-first-signin'}, BROWSE_FIRST_SIGNIN) : null;
 
 // The card, or null where there is no shared browser (a Mac, Windows) or it has not answered yet.
@@ -61,11 +62,11 @@ function browseSigninsCard() {
     error);
   const all = st.forgetting === '*';
   return card(title(doc.sites.length),
-    h('p', {className:'meta'}, 'Every ticket can use these. A site that only remembers your visit can show up too.'),
+    doc.locked ? null : h('p', {className:'meta'}, 'Every ticket can use these. A site that only remembers your visit can show up too.'),
     h('div', {className:'stack-sm', role:'list', 'aria-label':'Signed-in sites', 'data-key':'browse-signins-list'}, doc.sites.map(site =>
       h('div', {className:'list-row', role:'listitem', 'data-key':'browse-signin-' + site},
         h('span', {className:'grow', title:site}, clean(site)),
-        h('button', {type:'button', className:'btn ghost sm', 'data-signin-act':'forget', 'data-site':site, 'data-key':'browse-signin-forget-' + site,
+        doc.locked ? null : h('button', {type:'button', className:'btn ghost sm', 'data-signin-act':'forget', 'data-site':site, 'data-key':'browse-signin-forget-' + site,
           'aria-label':'Forget sign-in for ' + site, disabled:!!st.forgetting, 'aria-busy':st.forgetting === site ? 'true' : null},
           st.forgetting === site ? h('span', {className:'spinner', 'aria-hidden':'true'}) : null, st.forgetting === site ? 'Forgetting…' : 'Forget sign-in')))),
     st.sure ? h('div', {className:'stack-sm', role:'group', 'aria-label':'Forget every sign-in', 'data-key':'browse-signins-sure'},
