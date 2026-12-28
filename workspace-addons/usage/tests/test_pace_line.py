@@ -70,6 +70,19 @@ def test_the_command_shows_each_subscription_and_the_queue(cli, fake_switcher, w
     assert [r["account"] for r in data["subscriptions"]] and data["waiting_to_merge"] == 34
 
 
+@pytest.mark.parametrize("fraction", ["", ".352681"])
+def test_the_command_reads_the_reset_time_as_the_switcher_gives_it(cli, fake_switcher, monkeypatch, fraction):
+    """ORCH-6432: the switcher says +00:00, sometimes with fractions, not orch's Z form."""
+    monkeypatch.setattr("orch_usage.cli._now", lambda: T0)
+    back = T0 + timedelta(hours=20)
+    fake_switcher.answer(switcher_data(back=back.strftime("%Y-%m-%dT%H:%M:%S") + fraction + "+00:00"))
+    jrun(cli, "list")
+    code, out, _ = cli("pace")
+    assert code == 0
+    assert "starts again in about 20 hours" in out
+    assert {r["resets_at"] for r in jrun(cli, "pace")[1]["subscriptions"]} == {iso(back)}
+
+
 # ---------------------------------------------------------------- the person is told
 
 
