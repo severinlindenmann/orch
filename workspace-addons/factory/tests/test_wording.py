@@ -221,12 +221,6 @@ def test_the_change_card_says_the_time_of_this_computer_and_keeps_it(ws, run, mo
     assert run("next", order)["step"] == "wait"
 
 
-def test_a_new_eta_no_clock_can_show_is_refused(ws, run):
-    order, _ = started(ws, run, data=run_proposal())
-    refused = run("change", order, "--file", "-", data=change_file("0001-01-01T00:00:00+14:00"), code=2)
-    assert "must be a date and time" in refused["error"]
-
-
 def test_one_day_and_one_order_read_right_and_the_card_asked_before_still_counts():
     data = json.loads((CONTRACTS / "examples/factory-proposal/valid-autopilot.json").read_text())
     data["limits"].update(days=1, max_orders=1)
@@ -236,3 +230,9 @@ def test_one_day_and_one_order_read_right_and_the_card_asked_before_still_counts
     assert "1 days" in before and "up to 1 orders" in before
     q = {"text": before, "options": options}
     assert authority.asked_as_frozen(q, "factory:autopilot", data, 1, text, options)
+
+
+def test_a_new_eta_no_clock_can_show_is_refused(ws, run):
+    order, _ = started(ws, run, data=run_proposal())
+    refused = run("change", order, "--file", "-", data=change_file("0001-01-01T00:00:00+14:00"), code=2)
+    assert "must be a date and time" in refused["error"]
