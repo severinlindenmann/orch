@@ -290,8 +290,13 @@ function roleChatPanel(t, data, openQs) {
     else window.orch.toast(typeof changeError === 'function' ? changeError(result) : 'Not saved. Try again.', 'error');
   };
   const next = data?.schedule?.next?.[0];
-  requestAnimationFrame(() => { const box = main.querySelector('[data-role-thread="' + t.id + '"]'); if (box && !box.dataset.scrolled) { box.scrollTop = box.scrollHeight; box.dataset.scrolled = '1'; } });
+  requestAnimationFrame(() => { const box = main.querySelector('[data-role-thread="' + t.id + '"]'); if (box && !box.dataset.scrolled) { box.scrollTop = roleThreadTop(box); box.dataset.scrolled = '1'; } });
   return [thread, form, h('p', {className:'meta role-say-hint'}, next && !data?.schedule?.paused && !roleHold(t, data?.schedule) ? 'It reads this when it starts at ' + time(next) + '.' : 'It reads this when the next run starts.')];
+}
+// Where the chat opens: at its end, but never past the first words of a question that is higher than the box (ORCH-6542).
+function roleThreadTop(box) {
+  const ask = box.querySelector('.ticket-question');
+  return ask ? Math.min(box.scrollHeight, box.scrollTop + ask.getBoundingClientRect().top - box.getBoundingClientRect().top) : box.scrollHeight;
 }
 function roleHeader(t, run, data, openQs, menu, tabs) {
   const paused = data?.schedule?.paused || t.ext?.automation?.paused === true, running = !!run?.running, hold = roleHold(t, data?.schedule);

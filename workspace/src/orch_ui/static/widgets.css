@@ -3351,7 +3351,7 @@ button.status-row-none{color:var(--text-muted)}
 .role-run-row[open] .role-open{visibility:hidden}
 .role-run-detail{padding-top:0;padding-left:calc(var(--s4) + var(--s5))}
 .role-run-detail ul{margin:0;padding-left:var(--s5)}
-.role-chat>.live-chat{max-height:50vh;margin-bottom:var(--s3)}
+.role-chat>.live-chat{flex:0 1 auto;max-height:50vh;margin-bottom:var(--s3)}  /* as high as its words, up to half the screen: the page gives it no height to fill (ORCH-6542) */
 .role-chat>.live-chat>*{flex:none}
 .role-chat .live-ask,.role-chat .ticket-question,.card-row .live-ask{margin:0;padding:var(--s3);border:1px solid var(--needs-you);border-radius:var(--r1);background:var(--warning-soft)}
 .card-row .live-ask{margin-top:var(--s2)}  /* ORCH-1643: under the ticket name of a Review row */
