@@ -202,6 +202,8 @@ pub struct App {
     pub signin: crate::signin::Live,
     /// The MCP answers workspaces wait for (mcpreturn.rs), only here in memory.
     pub mcp_returns: crate::mcpreturn::Live,
+    /// Shared MCP servers with a team sign-in: sign-ins and renewals under way (mcpshared.rs).
+    pub mcp_shared: crate::mcpshared::Live,
     /// The signed relay card body, built at start and after new keys (relaycard.rs); `None` = not served.
     pub relay_card: Mutex<Option<String>>,
 }
@@ -373,6 +375,7 @@ impl App {
             feed_streams: Mutex::new(HashMap::new()),
             signin: Default::default(),
             mcp_returns: Default::default(),
+            mcp_shared: Default::default(),
             relay_card,
         }))
     }

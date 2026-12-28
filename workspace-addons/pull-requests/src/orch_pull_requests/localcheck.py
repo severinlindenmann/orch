@@ -69,6 +69,7 @@ class Result:
     failed: list[str] = field(default_factory=list)
     out: str = ""  # the end of a red or broken check's output (save_output keeps it for the person who looks)
     github_files: list[str] = field(default_factory=list)  # the group's files only GitHub can check
+    times: str = ""  # a green check's step times
     pattern: str = ""  # the paths only GitHub can check, as the check command knows them
 
 
@@ -217,7 +218,7 @@ def _run(
                 return Result(BROKEN, secs, f"the check {out}", out=tail)
             failed = _failed(failed_file)
             if code == 0:
-                return Result(GREEN, secs, f"the local check passed in {int(secs)}s")
+                return Result(GREEN, secs, f"the local check passed in {int(secs)}s", times=step_times(tail))
             if code == 1:
                 what = ", ".join(failed[:4]) or out or "see the runner's log"
                 return Result(RED, secs, f"the local check failed in {int(secs)}s: {what}", failed, out=tail)
@@ -292,6 +293,11 @@ def _call(
 
 OUTPUT_KEEP = 20  # saved outputs of red or broken checks, the newest kept (a GitHub-only handoff saves none)
 OUTPUT_CHARS = 200_000  # the end of a check's output that is kept: a smoke's log ends well inside it
+
+
+def step_times(text: str) -> str:
+    """The check's own "step times: ..." line (scripts/ci_light.py --group), "" when it wrote none."""
+    return next((x.strip() for x in reversed(text.splitlines()) if x.startswith("step times: ")), "")
 
 
 def _tail(text: str) -> str:

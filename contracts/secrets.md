@@ -311,6 +311,11 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   only what closes a format string may follow the conversion up to the next blank (`n_ctx=%d\n");`,
   `api_key=%s&page=%d`): `password=%s-<more>` and `token=%s;<more>` stay refused (ORCH-3084). A compiled
   program is still scanned byte for byte: a real token or `password=<value>` inside it refuses the send.
+- Helper session names pass after the plural `sessions` (ORCH-6514): ids of the form `t_` plus exactly six
+  lower-case letters or digits, and ticket ids (`tmux sessions: t_c62wui, ORCH-12`). The list may go on with one
+  fixed phrase of a walk's step list (`; live (Working) one used: none`, or such names after `used:`).
+  `sessions: t_c62wui <value>`, `sessions: t_c62wui; <any other words>`, `session: t_c62wui` and
+  `token: t_c62wui` stay refused.
 - ORCH-5183: three more shapes are no secret for every scan, each only as the whole value: an ssh setting with one
   of its fixed words (`-o StrictHostKeyChecking=accept-new`, `PasswordAuthentication=no`), a keyboard shortcut after
   the bare label `key` (`key: Ctrl+Shift+P`), and where a key file is, also as a Windows path
