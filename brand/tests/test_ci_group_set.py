@@ -91,7 +91,9 @@ def test_the_base_is_quoted_for_the_shell():
 
 def test_brand_wording_and_contracts_run_what_ci_runs():
     steps = by_name(light.group_plan([], ADDONS, "b"))
-    assert steps["brand wording and tokens"]["cmd"].endswith("pytest -q -p no:cacheprovider brand/tests")
+    brand = steps["brand wording and tokens"]
+    assert brand["cmd"] == light.BRAND_CMD.replace("-n auto", "-n 4")  # what the light job runs, with few workers
+    assert brand["background"]  # next to the others: alone it was 2 to 3 minutes of every group (ORCH-1124)
     assert steps["contracts"]["cmd"].endswith("python contracts/validate.py")
     assert "--with jsonschema" in steps["contracts"]["cmd"]
 
@@ -360,6 +362,29 @@ def test_a_red_background_step_fails_the_check_by_its_name(tmp_path):
     assert light.run_group([*_steps(0), _bg("smoke", "echo broke; exit 5")], env, out=lines.append) == 1
     assert lines[-1].startswith("local check: FAIL at smoke (step 2 of 2, exit 5,")
     assert "broke" in "\n".join(lines) and failed.read_text(encoding="utf-8") == "smoke\n"
+
+
+def test_a_red_background_step_is_told_while_an_earlier_one_still_runs(tmp_path):
+    lines: list[str] = []
+    failed = tmp_path / "failed.txt"
+    env = {"PATH": "/usr/bin:/bin", "ORCH_CHECK_FAILED": str(failed)}
+    t = __import__("time").monotonic()
+    steps = [_bg("slow smoke", "sleep 60"), _bg("brand", "sleep 1.5; exit 1"), *_steps(0)]
+    assert light.run_group(steps, env, out=lines.append) == 1
+    assert __import__("time").monotonic() - t < 40
+    assert failed.read_text(encoding="utf-8") == "brand\n"
+
+
+def test_the_step_times_come_before_the_last_line_longest_first():
+    lines: list[str] = []
+    slow = {"name": "slow", "cwd": ".", "cmd": "sleep 1.2"}
+    assert light.run_group([*_steps(0), _bg("smoke", "exit 0"), slow], {"PATH": "/usr/bin:/bin"}, out=lines.append) == 0
+    assert lines[-1].startswith("local check: PASS (3 steps,")
+    assert lines[-2].startswith("step times: slow 1 s, ")
+    assert "smoke " in lines[-2] and "s0 0 s" in lines[-2]
+    lines.clear()
+    assert light.run_group([slow, *_steps(3)], {"PATH": "/usr/bin:/bin"}, out=lines.append) == 1
+    assert lines[-2].startswith("step times: slow 1 s, s0 0 s") and "FAIL at s0" in lines[-1]
 
 
 def _gone(pid: int, secs: float = 5.0) -> bool:
