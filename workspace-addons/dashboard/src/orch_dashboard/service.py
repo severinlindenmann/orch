@@ -76,9 +76,7 @@ FIRST_ANSWER_WAIT = 60.0
 SLOW = "slow"  # the process is the recorded one, but its server gave no answer in time (busy computer)
 
 
-def _check(
-    root: Path, pid: int, port: int, nonce: str, started: str | None, wait: float = 2.0
-) -> bool | str:
+def _check(root: Path, pid: int, port: int, nonce: str, started: str | None, wait: float = 2.0) -> bool | str:
     """True when it is ours (see _is_ours); SLOW when the process is the recorded one (pid, start time, command)
     and the server only gave no answer; else False."""
     if not (valid_pid(pid) and alive(pid) and started and runfiles.proc_start(pid) == started):

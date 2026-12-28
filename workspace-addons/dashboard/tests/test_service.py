@@ -325,7 +325,9 @@ def test_command_line_must_name_exactly_this_folder(ws, kills, monkeypatch):
     monkeypatch.setattr(
         service.runfiles, "command", lambda pid: f"python -P -m orch_dashboard --dir {root}2 serve"
     )
-    monkeypatch.setattr(service, "ident", lambda port, c, wait=2: {"pid": me, "mac": service.mac("b" * 32, c)})
+    monkeypatch.setattr(
+        service, "ident", lambda port, c, wait=2: {"pid": me, "mac": service.mac("b" * 32, c)}
+    )
     assert service.stop(ws) == "not verified" and kills == []
 
 
@@ -341,7 +343,9 @@ def test_windows_stop_checks_record_before_taskkill(ws, monkeypatch, matches):
     monkeypatch.setattr(service, "alive", lambda pid: True)
     monkeypatch.setattr(service.runfiles, "command", lambda pid: "ignored")
     monkeypatch.setattr(service.runfiles, "runs_args", lambda *args: True)
-    monkeypatch.setattr(service, "ident", lambda port, c, wait=2: {"pid": 4242, "mac": service.mac(rec["nonce"], c)})
+    monkeypatch.setattr(
+        service, "ident", lambda port, c, wait=2: {"pid": 4242, "mac": service.mac(rec["nonce"], c)}
+    )
     run = Mock()
     ended = []
     monkeypatch.setattr(procs.sys, "platform", "win32")
@@ -588,7 +592,9 @@ def test_orch_3703_a_slow_answer_keeps_the_record_and_never_signals(ws, kills, m
     assert service.stop(ws) == "not verified" and kills == []  # never signalled without the proof
     assert (service._dir(ws) / "server.json").exists()  # a later stop can still find it
     # once it answers with the proof, it stops
-    monkeypatch.setattr(service, "ident", lambda port, c, wait=2: {"pid": 4242, "mac": service.mac(rec["nonce"], c)})
+    monkeypatch.setattr(
+        service, "ident", lambda port, c, wait=2: {"pid": 4242, "mac": service.mac(rec["nonce"], c)}
+    )
     assert service.stop(ws) == "stopped" and kills == [(4242, 15)]
 
 

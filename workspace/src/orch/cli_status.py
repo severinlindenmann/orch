@@ -114,8 +114,8 @@ def _service_line(r: dict, w: int = 12, here: bool = False) -> str:
 
 
 def _failed_start_words(names: list[str], why: str) -> str:
-    """The add-ons `orch start` could not start, the first one's own reason (ORCH-6486: an update's log keeps only
-    this line), and what to do other than starting again (ORCH-5109)."""
+    """The add-ons `orch start` could not start, the first one's own reason (ORCH-6486: an update's log keeps
+    only this line), and what to do other than starting again (ORCH-5109)."""
     off = " or ".join(f"orch addon remove {n}" for n in names)
     return (
         f"{', '.join(names)} did not start: {why.rstrip('.')}. Report it with "
