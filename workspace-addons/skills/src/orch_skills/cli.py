@@ -306,6 +306,8 @@ def _save(args, root: Path) -> int:
     try:
         res = edit.save(root, args.target, args.value or "", doc, who, names)
     except edit.Stale as e:
+        if hand := getattr(args, "hand", None):
+            hand(e)
         if args.json:
             print(json.dumps({"error": str(e), "revision": e.now, "changed_by": "someone else"}, ensure_ascii=False))
         else:
@@ -469,6 +471,8 @@ def _checkup(args, root: Path) -> int:
     try:
         res = _checkup_run(root, verb, target)
     except cc.CheckupError as e:
+        if hand := getattr(args, "hand", None):
+            hand(e)
         print(json.dumps({"error": str(e), "code": e.code}) if args.json else f"Refused: {e}")
         return 2
     print(json.dumps(res, ensure_ascii=False) if args.json else json.dumps(res, indent=2, ensure_ascii=False))
@@ -600,6 +604,14 @@ def run(args) -> int:
     return _loop(args, root)
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="orch skills")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
@@ -666,6 +678,7 @@ def main(argv=None) -> int:
         p(name)
     args = ap.parse_args(argv)
     args.json = bool(getattr(args, "json", False)) or "--json" in (argv if argv is not None else sys.argv)
+    args.hand = lambda e: _hand(e, ap, argv)  # for the refusals printed further down
     try:
         if args.cmd == "act" and args.verb == "save":  # Edit on the page: the text comes on stdin
             return _save(args, _root(args.dir))
@@ -693,6 +706,7 @@ def main(argv=None) -> int:
             args.cmd = args.verb
         return run(args)
     except Refused as e:
+        _hand(e, ap, argv)
         return _fail(args, str(e))
     except BrokenPipeError:  # the reader went away (orch ... | head): as before
         raise
