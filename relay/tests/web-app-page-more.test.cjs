@@ -559,3 +559,15 @@ test('a group shows the files: one I sent without words, before and after the ho
   assert.match(shared, /prices\.csv/, 'a file shared with the group stands in it');
   assert.doesNotMatch(shared, /other\.csv/, 'only the shared one');
 });
+
+test('a redraw gives the keyboard back to the button it was on', async () => {
+  const { app, ctx } = await signedIn({ net: relay() });
+  const on = (dataset, more = {}) => ({ id: '', name: '', dataset, tagName: 'BUTTON', closest: () => null, matches: () => false, ...more });
+  const found = []; let got = 0;
+  const root = { querySelectorAll: (s) => { found.push(s); return [{ focus() { got += 1; } }]; }, querySelector: () => null };
+  ctx.document.activeElement = on({ openChat: 'ws_a' });
+  app.keepFocus(root)();
+  assert.strictEqual(got, 1); assert.strictEqual(found.pop(), 'button[data-open-chat="ws_a"]');
+  ctx.document.activeElement = on({});
+  assert.strictEqual(app.keepFocus(root), null, 'a button nothing tells apart is not guessed');
+});
