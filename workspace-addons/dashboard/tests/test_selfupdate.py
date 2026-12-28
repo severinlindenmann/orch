@@ -277,7 +277,7 @@ def test_broken_new_build_is_checked_once_and_the_normal_page_is_served(monkeypa
 
         server = type("S", (), {"server_address": ("127.0.0.1", 8431)})()
 
-        def _send(self, code, body, ctype):
+        def _send(self, code, body, ctype, extra=None, csp=None):
             self.sent.append(body)
 
     h = H()
@@ -311,7 +311,7 @@ def test_a_second_page_request_during_the_restart_gets_the_restarting_page_too(m
 
         server = type("S", (), {"server_address": ("127.0.0.1", 8431)})()
 
-        def _send(self, code, body, ctype):
+        def _send(self, code, body, ctype, extra=None, csp=None):
             self.sent.append(body)
 
     h = H()
@@ -488,3 +488,46 @@ def test_e2e_r12_27_a_page_poll_gets_the_updated_answer_without_a_503(monkeypatc
     h.headers = {}
     assert selfupdate.answer_data(h) is True and h.sent[1][0] == 503  # any other data request: as before
     selfupdate._state["thread"].join(5)
+
+
+def test_orch_6527_the_restarting_page_comes_back_by_itself(monkeypatch, tmp_path):
+    """The page reloaded itself with a refresh. On an address with a #place (every dashboard page) Chrome only jumps
+    inside the page for that, and a reload while the server is away ends on an error page: it stayed on "restarting"
+    until the person reloaded by hand. Its script asks until the dashboard itself answers, then loads it."""
+    import base64
+    import hashlib
+    import json
+    import re
+    import subprocess
+
+    monkeypatch.setattr(selfupdate, "changed", lambda: True)
+    monkeypatch.setattr(selfupdate, "restart", lambda *a: True)
+
+    class H:
+        server = type("S", (), {"server_address": ("127.0.0.1", 1)})()
+
+        def _send(self, code, body, ctype, extra=None, csp=None):
+            self.sent = (code, body, csp)
+
+    h = H()
+    assert selfupdate.answer(h) is True
+    code, body, csp = h.sent
+    script = re.search(rb"<script>(.*?)</script>", body, re.S).group(1)
+    assert code == 200 and b"restarting" in body
+    assert "sha256-" + base64.b64encode(hashlib.sha256(script).digest()).decode() in csp
+    assert "connect-src 'self'" in csp and "unsafe" not in csp and "frame-ancestors 'self'" in csp
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node here")
+    # still the old server, then nobody there, an error, and at last the dashboard
+    run = tmp_path / "run.js"
+    run.write_text(
+        f"const old = {json.dumps(body.decode())}; let asked = 0;"
+        "const answers = [() => ({ok: true, text: async () => old}), () => { throw new TypeError('away'); },"
+        " () => ({ok: false, text: async () => 'busy'}), () => ({ok: true, text: async () => '<title>orch</title>'})];"
+        "globalThis.fetch = async (url, o) => { if (url !== '/' || o.cache !== 'no-store') throw new Error(url); return answers[asked++](); };"
+        "globalThis.location = {reload: () => console.log('reloaded after ' + asked)};"
+        "globalThis.setTimeout = f => { queueMicrotask(f); };" + script.decode()
+    )
+    out = subprocess.run([node, str(run)], capture_output=True, text=True, timeout=30)
+    assert out.stdout.strip() == "reloaded after 4", out.stderr
