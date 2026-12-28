@@ -4,7 +4,7 @@
 // A helper wrote the titles, words and files: always text nodes. window.SkillsHealth({ask, say, h, P, embedded, onUsage})
 // gives {node, load}; onUsage(on) says whether the page with the counts is on here.
 'use strict';
-window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
+window.SkillsHealth = ({ask, say, h, P, embedded, onUsage, looksOnly = () => false}) => {
   const STATE = {
     proposed: ['Not tested', ''], tested: ['Tested', ' working'], accepted: ['Accepted', ' done'],
     rolled_back: ['Undone', ' paused'], stale: ['Out of date', ' attn'], sent_to_admin: ['Sent to your admin', ''],
@@ -51,7 +51,7 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
 
   function weekly() {
     const off = view.weekly === 'unavailable';
-    const box = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Every Monday 07:00', disabled: off || !!busy || document.documentElement.dataset.notOwner !== undefined});
+    const box = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Every Monday 07:00', disabled: off || !!busy || looksOnly()});
     box.checked = view.weekly === 'on';
     box.addEventListener('change', () => click('Saving…', 'health-weekly', box.checked ? 'on' : 'off', box.checked ? 'It runs every Monday at 07:00.' : 'It no longer runs by itself.'));
     const row = h('label', {className: 'row check-row'}, box, h('span', {text: 'Every Monday 07:00'}), off ? h('span', {className: 'meta', text: 'Needs Automation'}) : null);
@@ -129,6 +129,5 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
     onUsage(!!(view && view.usage));
     if (view && view.available && view.running) timer = setTimeout(load, LOOK_AGAIN, true);
   }
-  addEventListener('orch:owner', () => { if (view) draw(); });
-  return {node, load};
+  return {node, load, again: () => { if (view) draw(); }};
 };

@@ -535,7 +535,7 @@
 
   // The Health check card (health.js) on the Skills tab; the Usage page counts how often each skill is used
   let usageOn = false;
-  const health = window.SkillsHealth({ask: askDashboard, say, h, P, embedded, onUsage: on => { if (on !== usageOn) { usageOn = on; if (model) draw(); } }});
+  const health = window.SkillsHealth({ask: askDashboard, say, h, P, embedded, looksOnly, onUsage: on => { if (on !== usageOn) { usageOn = on; if (model) draw(); } }});
   function draw() {
     try {  // the dashboard's sandboxed frame may refuse; its own history state (the frame channel) is kept
       const u = new URL(location.href);
@@ -574,7 +574,7 @@
   $('retry').addEventListener('click', () => { show('loading'); load(true); });
   // the list is drawn again only when the room crosses into or out of the narrow form (never on every resize step)
   addEventListener('resize', () => { if (model && tab !== 'bin' && formNow() !== drawnForm && $('list')) $('list').replaceWith(drawList()); });
-  addEventListener('orch:owner', () => { if (model) draw(); });
+  addEventListener('orch:owner', () => { if (model) draw(); health.again(); });
   load();
   health.load();
 })();
