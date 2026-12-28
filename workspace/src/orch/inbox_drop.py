@@ -231,6 +231,17 @@ def _write_file(root: Path, mid: str, name: str, data: bytes) -> None:
     os.replace(tmp, dest)
 
 
+def _own_again(rows: dict[str, dict], source: str, frm: str, kind: str, data: bytes, batch: str | None) -> str:
+    """The id of a part. A person's own part that is on a ticket already, handed in once more in another group
+    (the same price list for a second ticket), is an item of its own: else the page says it is in the Inbox,
+    yet it is nowhere (ORCH-6547). A retry has the same group and stays the same item."""
+    mid = item_id(source, frm, kind, data)
+    e = rows.get(mid)
+    if source in OWN and batch and e and (e.get("ticket") or {}).get("id") and e.get("batch") != batch:
+        return item_id(source, f"{frm}\x00{batch}", kind, data)
+    return mid
+
+
 def _dropped_again(e: dict | None, source: str, batch: str, named: bool) -> bool:
     """Something the Inbox knows already and that is on no ticket, handed in once more: it waits again, in the
     new group. From the bin, whoever sent it (ORCH-5465: else it is said to be in the Inbox, yet shows
@@ -294,11 +305,11 @@ def drop(
     rows = _rows(root)
     parts: list[tuple[str, dict, str, bytes | None]] = []  # (id, line, name, data)
     if words:
-        mid = item_id(source, frm, "text", words.encode("utf-8"))
+        mid = _own_again(rows, source, frm, "text", words.encode("utf-8"), batch)
         parts.append((mid, {"summary_text": words}, "", None))
     for name, data in files:
         nm = _safe_name(name) if source in KEEPS_GUIDE_NAMES else adapters.outside_name(_safe_name(name))
-        mid = item_id(source, frm, "file", data)
+        mid = _own_again(rows, source, frm, "file", data, batch)
         parts.append((mid, {}, nm, data))
     fresh = [p for p in parts if p[0] not in rows]
     named = batch is not None
