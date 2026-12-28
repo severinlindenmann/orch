@@ -961,7 +961,11 @@ def _card_state(rev, answered):
     """A copy with one question's card; `answered`: as a build reads it once the question has its answer."""
     q = {"id": "q1", "text": "Which?", "answer": "A" if answered else None}
     cards = [] if answered else [{"id": f"core:q:{ASKED}:q1", "ticket": ASKED}]
-    return {"tickets": [{"id": ASKED, "status": "active", "questions": [q]}], "review": {"cards": cards}, "rev": rev}
+    return {
+        "tickets": [{"id": ASKED, "status": "active", "questions": [q]}],
+        "review": {"cards": cards},
+        "rev": rev,
+    }
 
 
 def _write_question(ws, answer):

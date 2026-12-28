@@ -470,8 +470,8 @@ MCP = standin_mcp()
 from orch import mcpapps, pagelaunch
 from orch.pagesession import SELF
 
-from orch_dashboard.server import make_server
 from orch_dashboard import state_cache
+from orch_dashboard.server import make_server
 
 
 def slow_build(*args, _build=state_cache.load_state, **kw):

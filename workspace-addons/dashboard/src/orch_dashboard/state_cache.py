@@ -427,7 +427,9 @@ class StateCache:
             if began is not None:
                 self.built_began = began
                 # what came after this build began reading is still missing
-                self.behind_since = None if self.behind_last <= began else max(began, self.behind_since or began)
+                self.behind_since = (
+                    None if self.behind_last <= began else max(began, self.behind_since or began)
+                )
                 self.built_files = self.looks.get(sig) or {}
                 self.saved = None  # a build of this run: the last run's copy is never served again
             gen = self.gen
@@ -792,7 +794,8 @@ class StateCache:
         under `patching`: a click holds that lock while it waits for the first copy."""
         for _ in range(5):
             with self.lock:
-                gen = self.gen  # before the look at the tickets: a quick copy stored since makes it look again
+                # before the look at the tickets: a quick copy stored since makes it look again
+                gen = self.gen
             state = self._settled(state)
             if self._store(state, sig, began, addons, gen=gen):
                 return state
