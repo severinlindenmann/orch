@@ -118,6 +118,20 @@ def person_granted(root: Path, by: str | None) -> bool:
     return got
 
 
+def person_here(root: Path, by: str | None, take: bool = True) -> bool:
+    """A person runs this command (ORCH-6261): at a terminal outside a helper run, or with the page's one-time
+    grant (`take`: this command takes one; it is used up, needed or not, so no child inherits it). A name in
+    --by alone is no proof."""
+    import os
+
+    from orch import renew, tickets
+
+    granted = person_granted(root, by) if take else False
+    if (by or "").startswith("agent:") or tickets.agent_tool():
+        return False
+    return granted or (tickets.attended() and not any(os.environ.get(k) for k in renew.RUN_MARKS))
+
+
 def waiting_rows(root: Path) -> list[dict]:
     """Every open draft card on a ticket that is not finished: the morning list's "Waiting for your pick"."""
     from orch import ticketindex
