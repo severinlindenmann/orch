@@ -281,6 +281,9 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   Merge: the checks chip with its time, the exact version, the change as one Open row, Comment. Plan: the question, up to
   4 points, one "Good to know" line, the whole plan as one Open row. One word Open for every file. Suggested says why.
   Demo cards: c41 (choice with the plan), s1 and d7 (checks), m1 (merge), g3 (plan).
+- 27 Dec (ORCH-6405, owner picked words A): a Merge card where GitHub may want the person's review says first in its
+  box "Your click also approves this exact version on GitHub."; every other Merge card says nothing of it. A CI
+  workflow card (m1) keeps its own sentence.
 - 22 Dec (ORCH-4905, owner picked A): on a phone the card comes first. One row stands above it ("Review · 2 of 13 need
   you", ← →, and Undo while it works); the title, the tabs (Waiting, the groups, Answered) and Auto Review moved into the
   sheet the row opens, above the list. The row stands in every state: Answered, a group, one card, no card. From 721 px

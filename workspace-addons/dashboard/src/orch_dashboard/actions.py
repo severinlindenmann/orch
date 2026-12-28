@@ -3452,8 +3452,15 @@ def owner_only_why(op) -> str:
 # ORCH-4350: this request is the workspace's owner on their own password or remote sign-in (tokenlogin.is_owner,
 # from the session record on the server, never the request). Set by the server per request; the core's own walls
 # (BROWSER_ENV) open only for the OWNER_SIGNIN_OPS (a "!" line, Run once, Run in terminal on a card and the plain terminal's typing switch
-# that Run in terminal turns on first), nothing else that is the owner's alone (people list, web apps).
-OWNER_SIGNIN_OPS = LOCAL_RUN_OPS | {"terminal-typing.set"}
+# that Run in terminal turns on first) and MANAGER_OPS, nothing else that is the owner's alone (people list, web apps).
+# #7023: what the core takes from the owner only on the Manager page (managerrights.owner_only)
+MANAGER_OPS = frozenset(
+    {
+        *("manager.may", "manager.always", "manager.limit", "manager.alone"),
+        *("manager.add", "manager.remove", "manager.setup"),
+    }
+)
+OWNER_SIGNIN_OPS = LOCAL_RUN_OPS | MANAGER_OPS | {"terminal-typing.set"}
 # ORCH-4621: a hash of the session of this request's browser: an MCP sign-in is confirmed where it was started
 REQUEST_SESSION: contextvars.ContextVar[str] = contextvars.ContextVar("orch_request_session", default="")
 REQUEST_OWNER: contextvars.ContextVar[bool] = contextvars.ContextVar("orch_request_owner", default=False)
