@@ -72,7 +72,9 @@ struct FreezeReportSettings: View {
         VStack(alignment: .leading, spacing: 6) {
             Toggle("Send it after a freeze", isOn: Binding(get: { name != nil }, set: { to = $0 ? (choices.first?.id ?? "") : "" }))
                 .themeFont(17).tint(Theme.brand).disabled(choices.isEmpty).accessibilityIdentifier("freeze-reports")
-            Text("At most once a day, to a workspace's Inbox, through your relay.").themeFont(13).foregroundStyle(Theme.muted)
+            // the place is named also with one workspace, where there is nothing to pick
+            Text("At most once a day, to the Inbox of \(name ?? choices.first?.name ?? "a workspace"), through your relay.")
+                .themeFont(13).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if name != nil, choices.count > 1 {
                 Picker("Workspace", selection: $to) {
@@ -162,22 +164,22 @@ struct SettingsView: View {
                     if PerfLog.enabled {
                         section("Test build") {
                             VStack(spacing: 0) {
-                            if let perfReport {
-                                ShareLink(item: perfReport) {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: "gauge.with.dots.needle.33percent").themeFont(20)
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text("Share smoothness report").themeFont(17)
-                                            Text("Where this phone stuttered or froze. No message text.").themeFont(13).foregroundStyle(Theme.muted)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                        }
-                                        Spacer()
-                                    }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
-                                }.buttonStyle(PressStyle()).accessibilityIdentifier("share-smoothness-report")
-                            } else {
-                                HStack { ProgressView(); Text("Preparing the smoothness report…").themeFont(15).foregroundStyle(Theme.muted) }
-                                    .padding(16).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                            }
+                                if let perfReport {
+                                    ShareLink(item: perfReport) {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "gauge.with.dots.needle.33percent").themeFont(20)
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text("Share smoothness report").themeFont(17)
+                                                Text("Where this phone stuttered or froze. No message text.").themeFont(13).foregroundStyle(Theme.muted)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                            Spacer()
+                                        }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
+                                    }.buttonStyle(PressStyle()).accessibilityIdentifier("share-smoothness-report")
+                                } else {
+                                    HStack { ProgressView(); Text("Preparing the smoothness report…").themeFont(15).foregroundStyle(Theme.muted) }
+                                        .padding(16).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                                }
                                 ShellDivider().padding(.leading, 16)
                                 FreezeReportSettings()
                             }.task { perfReport = await PerfLog.shared.exportFile() }
