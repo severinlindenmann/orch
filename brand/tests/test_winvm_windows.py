@@ -332,7 +332,9 @@ case $1 in
          if [ -n "${SLOW_BOOT:-}" ]; then echo "winvm: sshd not reachable on port 2202 after 300s" >&2; exit 1; fi
          if [ $n -le "${OTHER_FAIL:-0}" ]; then echo "winvm: vm-guard log: ssh did not come up" >&2; exit 1; fi
          echo "o1127 started" ;;
-  run) case " $* " in *" --detach "*) echo "job j42 started" ;; *setup.ps1*) exit ${SETUP_RC:-0} ;; esac; exit 0 ;;
+  run) case " $* " in *" --detach "*) echo "job j42 started" ;; *setup.ps1*) if [ $(bump setups) -le "${SETUP_DROPS:-0}" ]; then
+                   echo "winvm: could not prepare C:/Users/Public/winvm-run" >&2; exit 1; fi
+                 exit ${SETUP_RC:-0} ;; esac; exit 0 ;;
   wait) n=$(bump waits)
         case "${GUARD_TESTS:-}" in
           stop) echo stopped > "$HOME/state"; echo "ssh: connect to host: Connection refused" >&2; exit 255 ;;
@@ -402,6 +404,20 @@ def test_a_clone_that_never_finishes_booting_is_host_busy_not_a_failure(tmp_path
     assert r.returncode == 78, r.stdout + r.stderr
     assert "did not finish booting" in (out / "host-full.txt").read_text()
     assert "setup.ps1" not in (tmp_path / "calls").read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_dropped_connection_before_the_tests_is_tried_again(tmp_path):
+    r, _ = _guard_run(tmp_path, SETUP_DROPS="2")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.count("connection to o1127 failed") == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_clone_that_stays_unreachable_is_host_busy_not_a_failure(tmp_path):
+    r, out = _guard_run(tmp_path, SETUP_DROPS="99", WINVM_SSH_DROPS="1")
+    assert r.returncode == 78, r.stdout + r.stderr
+    assert "could not be reached" in (out / "host-full.txt").read_text()
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")

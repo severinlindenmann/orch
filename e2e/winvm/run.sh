@@ -115,6 +115,20 @@ while ! started="$(winvm start "$NAME" 2>&1)"; do
 done
 echo "$started"; stamp clone-up $t
 
+# A busy clone misses the ssh banner exchange now and then (ORCH-6529): a step that never reached it is tried again,
+# WINVM_SSH_DROPS times; still unreachable is the host, not the commit (exit 78, counted).
+reach() {  # reach <log> <winvm command...>
+  local log="$1" n=0 rc; shift
+  while :; do
+    set +e; "$@" 2>&1 | tee "$log"; rc=${PIPESTATUS[0]}; set -e
+    [ $rc -ne 0 ] || return 0
+    [ $rc -eq 255 ] || grep -qE "winvm: could not prepare|timed out during banner exchange" "$log" || return $rc
+    n=$((n + 1))
+    [ $n -le "${WINVM_SSH_DROPS:-10}" ] || HOST_RC=$HOST_SLOW host_full "$NAME could not be reached (busy host)"
+    echo "connection to $NAME failed (try $n): again"; sleep "${WINVM_DROP_PAUSE:-30}"
+  done
+}
+
 t=$SECONDS
 git -C "$REPO" archive --format=zip -o "$OUT/src.zip" "$COMMIT"
 # The golden image reads the VM's hardware clock (UTC) as local time (W. Europe) and its time service is stopped,
@@ -123,10 +137,10 @@ git -C "$REPO" archive --format=zip -o "$OUT/src.zip" "$COMMIT"
 # With the right clock every clone downloads and installs Windows updates during the tests (3x slower, ORCH-4421):
 # turn Windows Update off first. Best effort: a refused step only makes the run slower.
 winvm run "$NAME" "$HERE/no-updates.ps1" || echo "no-updates.ps1 failed: Windows Update may run during the tests"
-winvm ssh "$NAME" "Set-Date -Date ([DateTime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($(date -u +%s)).ToLocalTime()) | Out-Null"
-winvm ssh "$NAME" 'New-Item -ItemType Directory -Force C:\ci | Out-Null'
-winvm push "$NAME" "$OUT/src.zip" C:/ci/src.zip
-set +e; winvm run "$NAME" "$HERE/setup.ps1" | tee "$OUT/setup.log"; prc=${PIPESTATUS[0]}; set -e
+reach "$OUT/clone.log" winvm ssh "$NAME" "Set-Date -Date ([DateTime]::new(1970,1,1,0,0,0,[DateTimeKind]::Utc).AddSeconds($(date -u +%s)).ToLocalTime()) | Out-Null"
+reach "$OUT/clone.log" winvm ssh "$NAME" 'New-Item -ItemType Directory -Force C:\ci | Out-Null'
+reach "$OUT/clone.log" winvm push "$NAME" "$OUT/src.zip" C:/ci/src.zip
+prc=0; reach "$OUT/setup.log" winvm run "$NAME" "$HERE/setup.ps1" || prc=$?
 # Never setup's own code: it runs the tested source, and 75-78 mean "try later" to the dispatcher.
 [ $prc -eq 0 ] || { guard_stopped setup; echo "setup failed (exit $prc)"; exit 1; }
 stamp setup $t
