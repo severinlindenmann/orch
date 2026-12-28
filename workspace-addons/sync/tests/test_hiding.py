@@ -3,6 +3,7 @@ as [hidden], this computer keeps its own words, and nothing pauses. Secret-looki
 
 import json
 import os
+import shlex
 import subprocess
 
 import pytest
@@ -15,7 +16,7 @@ PW = "hunter2" + "Kx9"
 KEY = "plain-words-" + "stored-0815"  # no label, no known shape: only the key store knows it
 TOKEN = "ghp_" + "A1b2C3d4E5" * 3
 WORDS = {"label": f"password: {PW}", "stored": f"take {KEY} for it", "token": f"use {TOKEN}"}
-VALUES = {"label": PW, "stored": KEY, "token": TOKEN}
+VALUES = {"label": PW, "spaced": PW, "stored": KEY, "token": TOKEN}
 
 
 @pytest.fixture(autouse=True)
@@ -279,16 +280,17 @@ def test_what_is_hidden_is_hidden_once(root, kind):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the card's terminal")
-@pytest.mark.parametrize("kind", ["label", "stored"])
+@pytest.mark.parametrize("kind", ["label", "spaced", "stored"])
 def test_the_output_file_of_a_card_run_is_sent_without_the_password(machines, kind):  # noqa: F811
-    """ORCH-4804: a card runs in the terminal with a password in its command; no object of the remote has it."""
+    """ORCH-4804: a card runs in the terminal with a password in its command; no object of the remote has it,
+    also when the command prints it again without its name (#5779)."""
     from orch import runcard, tickets
 
     a, _, bare = machines
     tool = a / "tool.sh"
     tool.write_text("#!/bin/sh\n")
     tool.chmod(0o755)
-    option = f"--password={PW}" if kind == "label" else KEY
+    option = {"label": f"--password={PW}", "spaced": f"--password {PW}", "stored": KEY}[kind]
     card = {"kind": "run", "title": "Run this", "run": runcard.parse(a, f"./tool.sh {option}")}
     save(a)
     success(a)  # the ticket is there already: its files go
@@ -300,8 +302,79 @@ def test_the_output_file_of_a_card_run_is_sent_without_the_password(machines, ki
              "exe": runcard.cardrun_exe(runcard.check_spec(a, card["run"]))}  # fmt: skip
     runcard._put_claim(a, "made-up-code-made-up-code", claim)
     assert runcard.termrun(a, tid, "q1", "made-up-code-made-up-code", say=lambda s: None, ask=lambda: "",
-                           run_argv=lambda *args: (0, b"All done.\r\n")) == 0  # fmt: skip
-    edit(a, questions=[])  # a ticket with a run card is left out of sync today; its file must be safe anyway
-    success(a)
+                           run_argv=lambda *args: (0, f"No entry for {VALUES[kind]}\r\nAll done.\r\n".encode())) == 0  # fmt: skip
+    assert success(a)["skipped"] == []  # the ticket goes with its card (#5779), so the command is in it too
     sent = everything(bare)
     assert b"All done." in sent and b"card-run-q1.txt" in sent and VALUES[kind].encode() not in sent
+
+
+@pytest.mark.parametrize("saved_later", [False, True])
+def test_the_output_of_a_failed_card_run_is_sent_without_the_password(machines, kind, saved_later):  # noqa: F811
+    """#5779: the last try of a Run card lies beside the question on the ticket and goes with it."""
+    from orch import runcard
+
+    a, _, bare = machines
+    card = {
+        "kind": "run",
+        "title": "Run this",
+        "run": runcard.parse(a, "orch config set workflow.reviewer on"),
+    }
+    save(a, value=dict(ticket(), questions=[question(text="Run this", card=card)]))
+    said = runcard.masked(a, f"It did not work.\n{WORDS[kind]}")
+    if saved_later:  # a key stored after the run: the output on the ticket was fine when it was written
+        said = f"It did not work.\n{WORDS[kind]}"
+    attempt = {"at": at(12), "by": "human:sam", "exit": 1, "secs": 0.2, "ok": False, "output": said}
+    runcard._save_attempt(a, TICKET.split("/")[1].removesuffix(".json"), "q1", attempt, None)
+    mine = load(a)
+    assert success(a)["skipped"] == []
+    sent = everything(bare)
+    assert b"It did not work." in sent and VALUES[kind].encode() not in sent
+    assert load(a) == mine
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a program with its execute right")
+@pytest.mark.parametrize(
+    "words",
+    [f"--password {PW}", f"--token {PW} --x 1", f"--password={PW}", f"-H 'X: {KEY}'", f"--key '{KEY}'"],
+)
+def test_a_password_that_is_a_word_of_its_own_in_a_run_card_is_not_sent(machines, words):  # noqa: F811
+    """#5779: the card keeps its command also word by word; `--password`, `x` hides nothing by itself."""
+    from orch import runcard
+
+    a, b, bare = machines
+    tool = a / "tool.sh"
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    card = {"kind": "run", "title": "Run this", "run": runcard.parse(a, f"./tool.sh {words}")}
+    # an add-on's command keeps its words once more, and the command may print them
+    card["run"] |= {
+        "op": {"verb": "addon", "addon": "shop", "args": shlex.split(words)},
+        "changes": f"Uses {PW}",
+    }
+    attempt = {"at": at(12), "by": "human:sam", "exit": 1, "ok": False, "output": f"No entry for {PW}"}
+    done = {"action": "approve", "summary": "I ran it", "ran": {"at": at(12), "output": f"Hello {PW}"}}
+    save(a, value=dict(ticket(), run_attempts={"q1": attempt},
+                       questions=[answered("Run this", card=card, decision=done)]))  # fmt: skip
+    mine = load(a)
+    success(a)
+    success(b)
+    sent = everything(bare)
+    assert PW.encode() not in sent and KEY.encode() not in sent
+    there = load(b)["questions"][0]["card"]["run"]
+    assert there["argv"][0] == "./tool.sh" and all(w.startswith("[hidden]") for w in there["argv"][1:])
+    edit(b, title="from B", updated_at=at(13))
+    for root in (b, a):
+        success(root)
+    assert there["op"]["verb"] == "addon"
+    back = load(a)
+    assert (back["questions"], back["run_attempts"]) == (mine["questions"], mine["run_attempts"])
+    assert back["title"] == "from B"
+
+
+def test_a_run_card_without_a_password_is_sent_as_it_is(root):
+    from orch import runcard
+
+    repo.ensure(root)
+    card = {"kind": "run", "title": "Run this", "run": runcard.parse(root, "npm run build --if-present")}
+    data = step.encoded(dict(ticket(), questions=[question(text="Run this", card=card)]))
+    assert hiding.view(root, TICKET, data) == data
