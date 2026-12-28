@@ -1852,7 +1852,15 @@ class World:
             return rid
         return None
 
-    def start_programs(self, sha: str, ref: str) -> str | None:
+    def takes_id(self, sha: str, workflow: str) -> bool:
+        """The workflow at `sha` declares the one-time id input (releasestart.py, ORCH-6497): GitHub refuses
+        a start with an input the workflow does not have."""
+        if self.sim is not None:
+            return bool(self.sim.get("takes_id"))
+        r = self._git("show", f"{sha}:.github/workflows/{workflow}")
+        return r.returncode == 0 and releasestart.DECLARES_ID.search(r.stdout or "") is not None
+
+    def start_programs(self, sha: str, ref: str, extra: list[str] | None = None) -> str | None:
         """Starts the build-only run (PROGRAMS) of the server programs on the release's test branch, when this
         workspace deploys servers and the commit has that workflow. A line when it could not be started: the
         tests go on, and only a develop or main run can then give the program."""
@@ -1865,7 +1873,7 @@ class World:
         if not there:
             return None
         try:
-            self.dispatch(PROGRAMS, [], ref)
+            self.dispatch(PROGRAMS, list(extra or ()), ref)
         except NoAnswer:
             raise  # releasestart tries again
         except (Refused, OSError) as e:
@@ -2678,15 +2686,17 @@ def run_state(
     branch: str = "develop",
     strict: bool = False,
     own=None,
+    mark: str | None = None,
 ) -> tuple[str, dict | None, list[str]]:
     """(green / red / cancelled / pending / none, the run, known-red jobs that failed) for the newest run on
     `sha` of the given events (created after `since`). Judged job by job: a known-red job and the roll-up job
     do not count, so the run's own conclusion (red through them) is not the signal. `strict`: a failed read of
     the jobs is Refused, never judged (see World.jobs). `own` (the ids of the runs the keeper started for this
     release): only those runs are looked at, so a run somebody else started on the same branch decides nothing
-    (ORCH-5297). A develop push whose waiting phone suite another push replaced, with nothing else red, is
-    "none": not red, and not green either, because the phone suite never ran on it (ORCH-6346). "cancelled":
-    nothing failed, the run was only called off (cicancel.py, ORCH-6436)."""
+    (ORCH-5297). `mark` (releasestart.marker, when the start named no id): only runs whose name carries it,
+    the first of them (ORCH-6497). A develop push whose waiting phone suite another push replaced, with
+    nothing else red, is "none": not red, and not green either, because the phone suite never ran on it
+    (ORCH-6346). "cancelled": nothing failed, the run was only called off (cicancel.py, ORCH-6436)."""
     mine = [
         r
         for e in events
@@ -2694,11 +2704,12 @@ def run_state(
         if r.get("headSha") == sha
         and r.get("event") in events
         and (own is None or own_run(r, own))
+        and (mark is None or mark in str(r.get("displayTitle") or ""))
         and (since is None or (ts(r.get("createdAt")) or since) >= since)
     ]
     if not mine:
         return "none", None, []
-    r = max(mine, key=lambda x: str(x.get("createdAt")))
+    r = (min if mark else max)(mine, key=lambda x: str(x.get("createdAt")))  # a later marked run is a copy
     jobs = w.jobs(r.get("databaseId"), strict) if strict else w.jobs(r.get("databaseId"))
     if not jobs:  # no job list: the run as a whole
         if r.get("status") != "completed":
@@ -3647,6 +3658,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         states, noted = [], []
         tbr = rel.get("test_branch") or "develop"  # develop: a release dispatched before ORCH-1475
         for wf, _ in w.cfg.workflows:
+            key = None if rel.get("runs") else (rel.get("keys") or {}).get(wf)
             try:
                 s_, r_, n_ = run_state(
                     w,
@@ -3658,6 +3670,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     tbr,
                     strict=True,
                     own=rel.get("runs"),
+                    mark=releasestart.marker(key) if key else None,
                 )
             except (Refused, subprocess.TimeoutExpired) as e:
                 # GitHub did not answer: say that, never "pending"; the test branch stays (ORCH-3381)

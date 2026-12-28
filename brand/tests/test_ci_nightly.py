@@ -25,7 +25,7 @@ def test_ci_has_no_cron_and_a_nightly_input():
 
 def test_the_nightly_run_is_named_so_the_development_expert_reads_it():
     # devexpert.NIGHTLY = "(nightly)": a manual run with it in its name counts as the nightly
-    assert "run-name: ${{ inputs.nightly && 'ci (nightly)' || github.workflow }}" in CI
+    assert "run-name: ${{ inputs.nightly && 'ci (nightly)' || github.workflow }}${{ inputs.keeper_id" in CI
 
 
 def test_every_schedule_check_also_takes_the_nightly_input():

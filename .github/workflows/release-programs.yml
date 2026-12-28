@@ -1,4 +1,5 @@
 name: release-programs
+run-name: ${{ github.workflow }}${{ inputs.keeper_id && format(' [keeper {0}]', inputs.keeper_id) || '' }}
 # The relay and publish programs of one release commit, for the deploy the release keeper prepares (ORCH-5297). The
 # keeper starts it on its release-test/<n>-<commit> branch beside the test runs, and takes a hand-started program
 # only from the run of this workflow it started itself (workspace/src/orch/releasekeeper.py, built_run).
@@ -8,6 +9,10 @@ name: release-programs
 # test run, and why no job that restores a cache may ever be added here (brand/tests/test_ci_action_pins.py).
 on:
   workflow_dispatch:
+    inputs:
+      keeper_id:
+        description: "set by the release keeper: a one-time id that names the run it started (releasestart.py)"
+        default: ""
 permissions:
   contents: read
 jobs:

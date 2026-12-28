@@ -3,11 +3,16 @@
 A start that got no answer from GitHub (never a refusal) is made again in the same pass, after looking
 whether GitHub made the run anyway, so none starts twice. Still no answer: the release stays half started
 (`to_start` names what is missing, its test branch stays) and the next pass starts only that.
+
+Which run a start made is proven by a one-time id (ORCH-6497): a workflow that declares the input ID_INPUT
+and shows it in its run name gets a new random id with each release, and only a run whose name carries it is
+taken. A workflow without that input proves nothing after a lost answer: it is started again.
 """
 
 from __future__ import annotations
 
 import re
+import secrets
 import subprocess
 from datetime import timedelta
 
@@ -22,6 +27,13 @@ NO_ANSWER = re.compile(
 REFUSAL = re.compile(r"(?:HTTP|status code:) 4\d\d\b", re.I)
 PAUSES = (15, 30, 30)  # seconds before each next try: GitHub needs a moment to list a run it did make
 SKEW = timedelta(minutes=2)  # this computer's clock against GitHub's
+ID_INPUT = "keeper_id"  # the workflow input that carries the one-time id into the run's name
+DECLARES_ID = re.compile(rf"^[ \t]+{ID_INPUT}:[ \t]*(?:#.*)?$", re.M)
+
+
+def marker(key: str) -> str:
+    """What a run name holds when its start was given `key` (the workflow's run-name writes it)."""
+    return f"[keeper {key}]"
 
 
 class NoAnswer(Refused):
@@ -41,8 +53,12 @@ def missing_tests(w, rel: dict) -> list[str]:
 
 
 def _made(w, rk, wf: str, rel: dict) -> dict | None:
-    """The first run of `wf` GitHub lists on the test branch since this release's start: the one that start
-    made (a later one was started by somebody else)."""
+    """The run of `wf` this release's start made: on the test branch and commit, since the start, and with
+    that start's one-time id in its name. The first such one: a later one can only be a copy. None without an
+    id: branch and commit alone do not say who started a run."""
+    key = (rel.get("keys") or {}).get(wf)
+    if not key:
+        return None
     try:
         rows = w.runs(wf, "workflow_dispatch", rel["test_branch"])
     except (Refused, subprocess.TimeoutExpired) as e:
@@ -52,6 +68,7 @@ def _made(w, rk, wf: str, rel: dict) -> dict | None:
         r
         for r in rows
         if r.get("headSha") == rel["sha"]
+        and marker(key) in str(r.get("displayTitle") or "")
         and (not since or ((at := rk.ts(r.get("createdAt"))) is not None and at >= since - SKEW))
     ]
     return min(mine, key=lambda r: str(r.get("createdAt")), default=None)
@@ -65,6 +82,7 @@ def start(w, st: dict, rel: dict) -> list[str]:
     extra = dict(w.cfg.workflows)
     named = rel.setdefault("named", {})  # workflow: the run id GitHub named at its start, else None
     tried = rel.setdefault("tried", [])
+    keys = rel.setdefault("keys", {})  # workflow: the one-time id of its start, kept while the release lives
     out, waits = [], None
     for wf in list(rel["to_start"]):
         for pause in (0, *PAUSES):
@@ -75,12 +93,15 @@ def start(w, st: dict, rel: dict) -> list[str]:
                     named[wf] = run.get("databaseId")
                     break
                 if wf not in tried:
+                    if w.takes_id(rel["sha"], wf):
+                        keys[wf] = secrets.token_hex(16)  # before the start: a lost answer still knows it
                     tried.append(wf)
+                given = ["-f", f"{ID_INPUT}={keys[wf]}"] if wf in keys else []
                 if wf == rk.PROGRAMS:
-                    if failed := w.start_programs(rel["sha"], rel["test_branch"]):
+                    if failed := w.start_programs(rel["sha"], rel["test_branch"], given):
                         out.append(f"release {rel['n']}: {failed}")
                 else:
-                    named[wf] = w.dispatch(wf, extra[wf], rel["test_branch"])
+                    named[wf] = w.dispatch(wf, [*extra[wf], *given], rel["test_branch"])
                 break
             except (NoAnswer, subprocess.TimeoutExpired) as e:
                 waits = e
@@ -96,7 +117,7 @@ def start(w, st: dict, rel: dict) -> list[str]:
             ]
         rel["to_start"].remove(wf)
         ids = [named.get(x) for x, _ in w.cfg.workflows]
-        if ids and all(ids):  # every run is known: only these are judged (else, as before: the newest)
+        if ids and all(ids):  # every run is known by id: only these are judged (else by their one-time ids)
             rel["runs"] = ids  # set before the program build, which may stay unanswered for passes
     for k in ("to_start", "tried", "named"):
         rel.pop(k, None)

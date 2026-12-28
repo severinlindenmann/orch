@@ -17,13 +17,16 @@ name: ci
 # and not at all on 3 Dec, so an orch repeat starts it as "ci (nightly)" (`-f nightly=true`) at 02:00 Zurich time
 # (01:00 UTC in winter, the old slot; docs/ci-checks.md). Every check below that asks for the nightly reads "the event is schedule or inputs.nightly", so
 # the run does exactly what the scheduled one did; the route steps read it as a schedule run.
-run-name: ${{ inputs.nightly && 'ci (nightly)' || github.workflow }}
+run-name: ${{ inputs.nightly && 'ci (nightly)' || github.workflow }}${{ inputs.keeper_id && format(' [keeper {0}]', inputs.keeper_id) || '' }}
 on:
   pull_request:
     # draft PRs get no CI run (the gate says "draft"); marking the PR ready starts it
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
+      keeper_id:
+        description: "set by the release keeper: a one-time id that names the run it started (releasestart.py)"
+        default: ""
       windows:
         description: "also run the Windows jobs (pushes to develop, the nightly run and pull requests that change file, process or path code run them by themselves)"
         type: boolean

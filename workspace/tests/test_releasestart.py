@@ -3,11 +3,13 @@
 run."""
 
 import subprocess
+from pathlib import Path
 
 import pytest
 from test_releasekeeper import DEV, KNOWN, MAIN, TB31, UN3, cfg
 
 from orch import releasekeeper as rk
+from orch import releasestart
 
 BRANCH = TB31.split(":", 1)[1]
 DIAL = 'Get "https://api.github.com/x": dial tcp 20.250.119.72:443: connect: operation timed out'
@@ -21,6 +23,8 @@ class Hub(rk.World):
 
     def __init__(self, tmp_path, plan=None):
         sim = {"heads": {"develop": DEV, "main": MAIN, "unreleased": UN3}, "last_release": 30, "runs": {}}
+        sim["takes_id"] = True
+        self.unnamed = False  # gh prints no run address at a start
         super().__init__(None, cfg(tmp_path), sim, known=KNOWN)
         self.plan = {k: list(v) for k, v in (plan or {}).items()}
         self.starts: list[str] = []
@@ -52,9 +56,12 @@ class Hub(rk.World):
         if how == "no":
             return subprocess.CompletedProcess(argv, 1, "", "HTTP 422: Workflow does not have a trigger")
         rid = 100 + len(self.starts)
+        given = dict(a.split("=", 1) for a in argv if "=" in a)
+        key = given.get(releasestart.ID_INPUT)
         self.sim["runs"].setdefault(wf, []).append(
             {
                 "databaseId": rid,
+                "displayTitle": f"run {releasestart.marker(key)}" if key else "run",
                 "headSha": DEV,
                 "headBranch": BRANCH,
                 "event": "workflow_dispatch",
@@ -67,7 +74,7 @@ class Hub(rk.World):
         if how == "made":
             return subprocess.CompletedProcess(argv, 1, "", EOF_AFTER)
         url = f"https://github.com/{self.cfg.repo}/actions/runs/{rid}\n"
-        return subprocess.CompletedProcess(argv, 0, url, "")
+        return subprocess.CompletedProcess(argv, 0, "" if self.unnamed else url, "")
 
 
 @pytest.fixture(autouse=True)
@@ -164,3 +171,53 @@ def test_a_bot_check_with_no_answer_is_not_a_refusal(tmp_path):
     w._gh_read = lambda args, timeout=120: subprocess.CompletedProcess(args, 1, "", DIAL)
     with pytest.raises(rk.NoAnswer):
         w.bot_ok()
+
+
+def by_hand(w, wf, rid=999, at=None, title="run"):
+    """A manual run somebody else started on the test branch, same commit."""
+    row = {"databaseId": rid, "headSha": DEV, "headBranch": BRANCH, "event": "workflow_dispatch"}
+    row |= {"status": "completed", "conclusion": "success", "createdAt": at or rk.now().isoformat()}
+    w.sim["runs"].setdefault(wf, []).append(row | {"displayTitle": title})
+
+
+@pytest.mark.parametrize("title", ["run", "run [keeper 0000]"])
+def test_a_run_started_by_hand_is_not_taken_for_a_start_that_never_arrived(tmp_path, title):
+    w, st = Hub(tmp_path, {"e2e.yml": ["lost"]}), {}
+    listed = w._run
+
+    def someone_else_first(argv, cwd=None, timeout=120):
+        if argv[3] == "e2e.yml" and w.starts.count("e2e.yml") == 0:
+            by_hand(w, "e2e.yml", title=title)
+        return listed(argv, cwd, timeout)
+
+    w._run = someone_else_first
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert w.starts == ["ci.yml", "e2e.yml", "e2e.yml"]
+    assert st["release"]["runs"] == [101, 103]  # the hand-started 999 decides nothing
+
+
+def test_a_workflow_without_the_id_input_is_started_again_after_a_lost_answer(tmp_path):
+    w, st = Hub(tmp_path, {"e2e.yml": ["made"]}), {}
+    w.sim["takes_id"] = False
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert w.starts == ["ci.yml", "e2e.yml", "e2e.yml"] and st["release"]["runs"] == [101, 103]
+
+
+def test_a_run_gh_did_not_name_is_judged_by_its_one_time_id(tmp_path):
+    w, st = Hub(tmp_path), {}
+    w.unnamed = True
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert "runs" not in st["release"] and st["release"]["keys"]["ci.yml"] != st["release"]["keys"]["e2e.yml"]
+    by_hand(w, "e2e.yml", at="2999-01-01T00:00:00+00:00")  # newer, green, without the id
+    copy = w.made("e2e.yml")[0]["displayTitle"]
+    by_hand(w, "e2e.yml", rid=998, at="2999-01-02T00:00:00+00:00", title=copy)  # newer, the id copied
+    lines = rk.pass_once(w, st, "ORCH-79", None)
+    assert "ci pending, e2e pending" in lines[-1]
+
+
+@pytest.mark.parametrize("wf", ["ci.yml", "e2e.yml", rk.PROGRAMS])
+def test_the_release_workflows_show_the_one_time_id_in_their_run_name(wf):
+    text = (Path(__file__).parents[2] / ".github/workflows" / wf).read_text(encoding="utf-8")
+    assert releasestart.DECLARES_ID.search(text)
+    name = next(x for x in text.splitlines() if x.startswith("run-name:"))
+    assert f"format(' {releasestart.marker('{0}')}', inputs.{releasestart.ID_INPUT})" in name
