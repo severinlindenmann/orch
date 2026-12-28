@@ -1,3 +1,15 @@
+# 28 Dec Small proposals of the full test (ORCH-6572)
+- A chat bubble under a day heading says the time ("15:48"), never the date again. A group room has no day headings and keeps the date.
+- A voice message whose audio cannot be had says **Audio not available, try again**, and the button shows the try-again arrow.
+- The sheets of the Inbox (item, Put on, New ticket, Voice note) have a round Close button.
+- A too short recording: **Too short. Tap and talk a little longer.**
+- An own answer counts from 1800 characters and says past 2000: "2100/2000 · only the first 2000 characters are sent".
+- Older messages from the groups: the earlier days start at the left.
+- A picture in the viewer stands on the ground of the app, not on white.
+- The line under a chat's title has one order: the workspace, then how it stands. The name is cut first.
+- New ticket, "Type instead": **Talk instead** under the field leads back to the microphone.
+- Settings: the rows stop growing one step before the words broke inside.
+
 # 25 Dec The search also asks the computers (ORCH-5923, owner's pick A on ORCH-5778)
 - Search: under the phone's own hits comes **Older, from your computers**: tickets the phone no longer holds, each with its key, workspace and "Done 14 Mar". The phone's hits are there at once; the others join when a computer answers ("Asking Fernscout…"). A tap opens the ticket and loads its page.
 - Said by name in one line: a computer that is off ("Bakery Huber is off, so its older tickets are not searched."), one that did not answer (with **Try again**), one that needs an orch update; a server that needs an update.
