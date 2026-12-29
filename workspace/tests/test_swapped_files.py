@@ -205,6 +205,27 @@ def test_with_the_sandbox_on_a_click_follows_no_link_in_a_ticket_s_copy(proj, ru
     assert code != 0 and "can't be shared" in err and went_out(rel) == []
 
 
+@pytest.mark.parametrize("place", [".orch-test", "orch-wt"])
+def test_with_the_sandbox_on_no_link_is_followed_in_a_helper_s_test_folder(
+    proj, closed, tmp_path_factory, monkeypatch, place
+):
+    """On a Mac a limited helper may write in ~/.orch-test/<ticket>-... and ~/orch-wt/<ticket>-... too."""
+    home_dir = tmp_path_factory.mktemp("home")  # beside the workspace, never above it
+    monkeypatch.setattr(safefile.Path, "home", lambda: home_dir)
+    d = home_dir / place / "WEB-1-try"
+    d.mkdir(parents=True)
+    link(d / "notes.txt", closed)
+    (d / "plän.txt").write_bytes(REAL)
+    assert safefile.helpers_place(d / "notes.txt", proj) is None  # sandbox off: as before
+    sandbox.set_value(proj, "sandbox.mode", "required", True)
+
+    def read(name):
+        return safefile.read_unlinked(*safefile.helpers_place(d / name, proj), 1000)
+
+    assert read("notes.txt") is None and read("plän.txt") == REAL
+    assert safefile.helpers_place(closed, proj) is None  # the person's own files
+
+
 HELPER = r"""
 import os, sys, time
 secret, files = sys.argv[1:3]
