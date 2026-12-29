@@ -4,7 +4,10 @@ never an error.
 
 A release is a merge of a `release/part<N>` pull request: the number N is what a person reads ("orch 16").
 The install records the number next to its commit (installed.json); the newest one is read from the install
-source (GitHub API, or the git folder of a local source)."""
+source (GitHub API, or the git folder of a local source).
+
+The record is written at the end of an update and can be stale or missing. A source zip from GitHub names
+its own commit (built.txt), and that names the code that runs before the record does."""
 
 from __future__ import annotations
 
@@ -248,14 +251,48 @@ def release_line() -> list[tuple[int | str, str]] | None:
     return sorted(seen.items(), key=lambda x: vkey(x[0]), reverse=True)
 
 
-def installed() -> dict:
-    """{"sha", "release"} of this install (None for what is not recorded)."""
+# Filled in by `git archive` (.gitattributes export-subst): the commit and its subject line. A git or folder
+# install and a checkout keep the placeholders, which are no commit.
+BUILT = Path(__file__).with_name("built.txt")
+
+
+def built() -> dict:
+    """{"sha", "release"} the installed code says about itself (None for what it does not say)."""
+    try:
+        lines = BUILT.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        lines = []
+    sha = addons._sha_or_none(lines[0]) if lines else None
+    return {"sha": sha, "release": release_in(lines[1:2]) if sha else None}
+
+
+def recorded() -> dict:
+    """{"sha", "release"} as the last finished update wrote them (installed.json)."""
     try:
         d = json.loads((addons.home() / "installed.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         d = None
     d = d if isinstance(d, dict) else {}
     return {"sha": addons._sha_or_none(d.get("sha")), "release": as_version(d.get("release"), stored=True)}
+
+
+def unfinished() -> bool:
+    """New code is installed, but its update never got as far as recording it (its project step failed or
+    was killed, or an add-on install brought newer code): the update is still to be run."""
+    own, got = built()["sha"], recorded()["sha"]
+    return bool(own and got and own != got)
+
+
+def installed() -> dict:
+    """{"sha", "release"} of this install (None for what is not known): what the code says about itself,
+    else the record."""
+    got = recorded()
+    own = built()
+    if own["sha"] is None:
+        return got
+    # a release recorded for another commit says nothing about this one
+    kept = got["release"] if got["sha"] == own["sha"] else None
+    return {"sha": own["sha"], "release": own["release"] or kept}
 
 
 def installed_since(at: float) -> bool:
@@ -338,6 +375,9 @@ def release_now(sha: str | None) -> int | str | None:
     """The release the install source has at this commit (read from its history): 33 or "33.1"."""
     if not sha:
         return None
+    own = built()
+    if own["sha"] == sha and own["release"]:
+        return own["release"]  # no network: the installed code says it
     msgs = _fetch_messages("at", sha)
     return release_in(msgs) if msgs else None
 
@@ -443,9 +483,10 @@ def _compute() -> dict:
     out["newest"] = {"sha": newest_sha, "release": rel, "label": label(rel, newest_sha, ref)}
     if history is None:  # the newest commit was read, its release number was not: asked again soon
         out["incomplete"] = True
-    if have["sha"] and have["sha"] != newest_sha:
+    again = unfinished()
+    if have["sha"] and (have["sha"] != newest_sha or again):
         out["update_available"] = True
-        msgs = _fetch_messages("between", have["sha"], newest_sha)
+        msgs = _fetch_messages("between", recorded()["sha"] if again else have["sha"], newest_sha)
         if msgs is None:  # ... and so is a change list that could not be read (ORCH-5608)
             out["incomplete"] = True
         # what to check before updating leads the list (ORCH-4446)
@@ -467,7 +508,7 @@ def look_every() -> int:
 def _key() -> list:
     """What the answer depends on: another source, branch, installed commit or hold asks again."""
     have = installed()
-    return [addons.repo(), addons.ref(), have["sha"], have["release"], addons.pinned() or None]
+    return [addons.repo(), addons.ref(), have["sha"], have["release"], addons.pinned() or None, unfinished()]
 
 
 def _fresh(got: dict | None, max_age: float) -> bool:
