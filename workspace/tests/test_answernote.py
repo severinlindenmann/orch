@@ -6,6 +6,7 @@ import json
 import pytest
 
 from orch import (
+    addons,
     chat_groups,
     dispatcher,
     history,
@@ -628,3 +629,77 @@ def test_the_start_prompt_keeps_the_plan_first_until_the_person_s_own_yes(proj):
     _edit(proj, tid, lambda t: t["questions"][0].update(answer=None, answered_by=None))
     _answer(proj, tid, qid, runs.PLAN_START)
     assert not rule()
+
+
+# -- a field an add-on starts work on (ORCH-6687) ----------------------------------------------------------
+SCHEMA = {"type": "object", "properties": {"go": {"type": "string", "x-orch-recorded": True}, "n": {}}}
+
+
+@pytest.fixture
+def go_field(monkeypatch, tmp_path):
+    (tmp_path / "ext.json").write_text(json.dumps(SCHEMA), encoding="utf-8")
+    m = {"name": "demo", "dir": tmp_path, "ticket_ext": "ext.json"}
+    monkeypatch.setattr(addons, "discover", lambda: {"demo": m})
+    monkeypatch.setattr(addons, "active", lambda root: ["demo"])
+
+
+def _goes(root, tid):
+    return startnote.field_here(root, tickets.load(root, tid), "demo", "go")
+
+
+def _write(root, tid, **values):
+    _edit(root, tid, lambda t: t.setdefault("ext", {}).setdefault("demo", {}).update(values))
+
+
+def test_only_the_field_the_add_on_marks_is_recorded(proj, new_ticket, go_field):
+    _on(proj)
+    tid = new_ticket()
+    tickets.ext_set(proj, tid, "demo", '{"go": "on", "n": 1}', ME, schema=SCHEMA)
+    noted = startnote._answers(proj)[tid]
+    assert list(noted) == ["+field:demo.go"] and noted["+field:demo.go"]["by"] == ME and _goes(proj, tid)
+    _write(proj, tid, go="more")
+    assert not _goes(proj, tid)
+
+
+def test_an_add_ons_refresh_and_a_replaced_block_are_recorded_too(proj, new_ticket, go_field):
+    _on(proj)
+    tid = new_ticket()
+    tickets.merge_refresh(proj, tid, "demo", {"ext": {"demo": {"go": "on"}}}, "agent:demo", SCHEMA)
+    assert _goes(proj, tid)
+    tickets.ext_set(proj, tid, "demo", '{"n": 1}', ME, schema=SCHEMA, replace=True)
+    _write(proj, tid, go="on")
+    assert not _goes(proj, tid)
+
+
+def test_the_first_limited_start_after_the_update_takes_the_fields_in(proj, new_ticket, go_field):
+    _on(proj)
+    old, late = new_ticket(), new_ticket()
+    sandbox._save(proj, lambda mine: mine.pop("fields", None))  # as an older orch left it
+    _write(proj, old, go="on")
+    startnote.began(proj, late, {"run": "r_1"}, None, None)
+    _write(proj, late, go="on")
+    startnote.began(proj, late, {"run": "r_2"}, None, None)
+    assert _goes(proj, old) and not _goes(proj, late)
+
+
+def test_one_limited_ticket_is_enough_and_no_field_is_noted_twice(proj, new_ticket, go_field):
+    tid, other = new_ticket(), new_ticket()
+    _write(proj, other, go="on")
+    _on(proj, tid=tid)
+    assert _goes(proj, other)
+    before = startnote._file().with_name(startnote.ANSWERS).read_text(encoding="utf-8")
+    startnote.fields_once(proj)
+    assert startnote._file().with_name(startnote.ANSWERS).read_text(encoding="utf-8") == before
+
+
+def test_what_stands_in_a_field_of_an_add_on_installed_later_does_not_count(proj, new_ticket, go_field):
+    known = addons.discover
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(addons, "discover", lambda: {})
+        _on(proj)
+    tid = new_ticket()
+    _write(proj, tid, go="on")  # as a helper may, while the add-on is not there
+    assert known() and startnote.fields_once(proj) is None
+    assert not _goes(proj, tid) and sandbox.fields_noted(proj) == ["demo.go"]
+    _on(proj, "off")
+    assert not _goes(proj, tid)

@@ -206,6 +206,30 @@ def _note_answers(root: Path) -> None:
     startnote.answers_stand(root)  # ORCH-6679: from here on only a noted answer is acted on
 
 
+def fields_noted(root: Path) -> list[str]:
+    """The recorded fields (startnote.recorded_fields) whose values in the files were taken in here."""
+    got = _mine(root).get("fields")
+    return [n for n in got if isinstance(n, str)] if isinstance(got, list) else []
+
+
+def note_fields(root: Path) -> None:
+    """A workspace that had the sandbox on before orch recorded fields: take in what the files say, once
+    (ORCH-6687). A field that is new after that (an add-on installed later) begins with nothing: a helper may
+    have written what stands there."""
+    from orch import startnote
+
+    names = startnote.recorded_fields(root)
+    if set(names) <= set(fields_noted(root)):
+        return
+
+    def change(mine: dict) -> None:
+        if "fields" not in mine:
+            startnote.fields_stand(root, names)
+        mine["fields"] = sorted({*(mine.get("fields") or ()), *names})
+
+    _save(root, change)
+
+
 def _note_refused(root: Path) -> None:
     from orch import startnote
 
@@ -312,7 +336,7 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
             f"{engine()['system']}: "
             "it would stop every helper start. Ask the person on your ticket with orch ask."
         )
-    from orch import tickets
+    from orch import startnote, tickets
 
     name = key.split(".", 1)[1]
     clear = bool(tid) and str(value).strip().lower() == CLEAR
@@ -331,6 +355,7 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
         was_on = _on_somewhere(mine)
         if name == "mode" and new not in (None, "off") and not was_on:
             _note_answers(root)
+            mine["fields"] = startnote.recorded_fields(root)
         if not tid:
             mine[name] = new
             if was_on and not _on_somewhere(mine):

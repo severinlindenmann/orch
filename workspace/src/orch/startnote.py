@@ -28,6 +28,13 @@ Code that acts on an answer asks `answer_here` (history.acted_ticket, history.an
 that is not noted. Turning the sandbox on notes the answers that stand then: until then the files counted.
 One that was refused stays refused when the sandbox is turned off ("+refused", its sums).
 
+A field an add-on's schema marks with "x-orch-recorded" (ORCH-6687) starts work a helper must not start by
+writing it into a ticket's file. While the sandbox is on, orch notes who set it to what, among the answers
+of the ticket: "+field:<add-on>.<key>": {"value", "by", "at"}; the add-on asks `field_here`. What stands in
+the files when the sandbox is turned on counts, and once for a workspace that had it on before
+(`fields_once`). One that did not count stays refused when it is turned off: {"refused": <value>}, until orch
+sets the field again.
+
 A Merge card (ORCH-6686) holds its pull request for the person, and a helper can make it look answered, take
 it back or take it out of the file. So every pull request orch made one for is noted for good in
 `helper-merges.json`: {<workspace>: {"owner/name#12": <when>, "+off"?: [those made before the sandbox was
@@ -51,6 +58,7 @@ MERGES = "helper-merges.json"
 _PULL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]{1,9})")
 # next to a ticket's question ids: it has another workspace's request card / a plan that waits for a yes
 REQUEST, PLAN = "+request", "+plan"
+FIELD = "+field:"  # with <add-on>.<key>: what orch set that field to (ORCH-6687)
 REFUSED = "+refused"  # the answers orch refused when the sandbox was turned off
 OFF = "+off"  # in MERGES: the cards made until then
 ALL = ""  # no ticket has this id: under it, that the answers were noted when the sandbox was turned on
@@ -165,6 +173,8 @@ def line(root: Path, tid: str, items: list[dict]) -> list[dict]:
 def began(root: Path, tid: str, rec: dict, credit: dict | None, subscription: dict | None) -> None:
     """A run has the ticket: rec is the record orch just made, before the helper can write it."""
     if counts(root):
+        with contextlib.suppress(Refused, OSError):  # not noted: then the add-on's next look does it
+            fields_once(root)
         got = {**rec, "credit": credit, "subscription": subscription}
         _change(root, tid, run={"run": rec["run"], "at": time.time(), **{k: got.get(k) for k in FIELDS}})
 
@@ -558,7 +568,7 @@ def _in_files(root: Path) -> dict:
     from orch import runs, tickets
 
     now = {}
-    noted = _answers(root)
+    noted, fields = _answers(root), recorded_fields(root)
     for t in tickets.list_all(root, include_general=True):
         no = _refused(noted.get(t["id"]))
         sums = _sums(
@@ -575,6 +585,9 @@ def _in_files(root: Path) -> dict:
             sums[REQUEST] = {"to": r.get("from") if isinstance(r, dict) else None}
         if runs._plan_open(t):
             sums[PLAN] = {}
+        for name in fields:
+            if (value := _field_of(t, name)) is not None:
+                sums[FIELD + name] = {"value": value}
         if sums:
             now[t["id"]] = sums
     return now
@@ -592,7 +605,10 @@ def answers_stand(root: Path) -> None:
         for tid, had in mine.items():
             for key, old in had.items():
                 v = (now.get(tid) or {}).get(key)
-                if v is None:
+                if key.startswith(FIELD):
+                    if v is not None and old.get("refused") == v["value"]:
+                        now[tid][key] = old
+                elif v is None:
                     if key.startswith("+") or "merge" in old or REFUSED in had:
                         now.setdefault(tid, {})[key] = old
                 elif key.startswith("+"):
@@ -609,9 +625,10 @@ def answers_stand(root: Path) -> None:
 def answers_refused(root: Path) -> None:
     """The sandbox is about to be turned off everywhere: an answer in a file that orch did not note stays
     refused, now and when it is turned on again. Not for a workspace that was on before orch noted answers:
-    there nobody can tell, and turning it off and on takes them in. The pull requests with a Merge card stay
-    held for the person too (`carded`). Refused while the note is there and cannot be read."""
-    from orch import tickets
+    there nobody can tell, and turning it off and on takes them in. The same for the recorded fields. The pull
+    requests with a Merge card stay held for the person too (`carded`). Refused while the note is there and
+    cannot be read."""
+    from orch import sandbox, tickets
 
     if unreadable(root):
         raise Refused(
@@ -621,12 +638,19 @@ def answers_refused(root: Path) -> None:
             "tickets counts then."
         )
     _cards_stay(root)
-    if not _answers(root).get(ALL):
+    noted, fields = _answers(root).get(ALL), sandbox.fields_noted(root)
+    if not noted and not fields:
         return
     rows = tickets.list_all(root, include_general=True)
 
     def change(mine: dict) -> None:
         for t in rows:
+            for name in fields:
+                value, had = _field_of(t, name), mine.get(t["id"]) or {}
+                if value is not None and (had.get(FIELD + name) or {}).get("value") != value:
+                    mine[t["id"]] = {**had, FIELD + name: {"refused": value}}
+            if not noted:
+                continue
             had = mine.get(t["id"]) or {}
             given = [q for q in _all_questions([t]) if isinstance(q, dict) and q.get("answer") is not None]
             if new := {_mark(q) for q in given if not _stands(_note_of(had, q), q)}:
@@ -737,3 +761,147 @@ def answer_used(root: Path, tid: str, qid: str, used: bool = True) -> bool:
 
 def was_used(root: Path, tid: str, q: dict) -> bool:
     return counts(root) and bool((_noted(root, tid, q) or {}).get("used"))
+
+
+# ------------------------------------------------------------------ recorded fields (ORCH-6687)
+
+# an add-on marks the field of its ticket_ext schema it starts work on
+MARK = "x-orch-recorded"
+
+
+def _marked(schema: object) -> list[str]:
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    props = props if isinstance(props, dict) else {}
+    return [k for k, v in props.items() if isinstance(v, dict) and v.get(MARK) is True]
+
+
+def recorded_fields(root: Path) -> list[str]:
+    """Every "<add-on>.<key>" that is recorded, also of an add-on that is not on in this workspace now."""
+    from orch import addons
+
+    out = []
+    for name, m in addons.discover().items():
+        rel = m.get("ticket_ext") or (m.get("ticket_fields") or {}).get("schema")
+        with contextlib.suppress(OSError, ValueError):  # a schema nobody can read: its add-on writes nothing
+            schema = json.loads((m["dir"] / rel).read_text(encoding="utf-8")) if rel else None
+            out += [f"{name}.{k}" for k in _marked(schema)]
+    return sorted(out)
+
+
+def _field_of(ticket: dict, name: str) -> object:
+    addon, _, key = name.partition(".")
+    ext = ticket.get("ext")
+    part = ext.get(addon) if isinstance(ext, dict) else None
+    return part.get(key) if isinstance(part, dict) else None
+
+
+def _field_note(root: Path, tid: object, name: str) -> dict:
+    mine = _answers(root).get(tid) if isinstance(tid, str) else None
+    noted = mine.get(FIELD + name) if isinstance(mine, dict) else None
+    return noted if isinstance(noted, dict) else {}
+
+
+def field_set(root: Path, tid: str, addon: str, values: dict, by: str, schema: dict | None = None) -> None:
+    """orch sets these fields of the add-on's data, before they are in the file; the caller holds the ticket.
+    Refused when that cannot be noted. With the sandbox off only an earlier refusal ends."""
+    if _inside() or not values:
+        return
+    on = counts(root)
+    if not on and not any(_field_note(root, tid, f"{addon}.{k}") for k in values):
+        return
+    if schema is None:
+        from orch import addons
+
+        schema = addons.active_ext_schema(root, addon)
+    new = {f"{FIELD}{addon}.{k}": values[k] for k in _marked(schema) if k in values}
+    if not new:
+        return
+
+    def change(mine: dict) -> None:
+        had = {k: v for k, v in (mine.get(tid) or {}).items() if k not in new}
+        noted = {k: {"value": v, "by": by, "at": time.time()} for k, v in new.items()} if on else {}
+        mine[tid] = {**had, **noted}
+
+    try:
+        _answers_change(root, change)
+    except OSError as e:
+        raise Refused(
+            f"Not set: orch cannot write {ANSWERS} in its own folder ({e.strerror or e}). "
+            "Free some space or make the folder writable, then set it again."
+        ) from None
+
+
+def field_gone(root: Path, tid: str, addon: str, key: str = "") -> None:
+    """orch takes this field, or without key all of the add-on's data, off the ticket."""
+    name = f"{FIELD}{addon}.{key}"
+
+    def ends(k: str) -> bool:
+        return k == name if key else k.startswith(name)
+
+    if _inside() or not any(ends(k) for k in _answers(root).get(tid) or {}):
+        return
+    with contextlib.suppress(Refused, OSError):  # the file says off all the same
+
+        def change(mine: dict) -> None:
+            mine[tid] = {k: v for k, v in (mine.get(tid) or {}).items() if not ends(k)}
+
+        _answers_change(root, change)
+
+
+def field_here(root: Path, ticket: dict, addon: str, key: str) -> bool:
+    """May the add-on act on this field, as the ticket's file has it? With the sandbox on only when orch set
+    it to that. Turned off, one that did not count stays refused."""
+    if _inside():
+        return True
+    value, noted = _field_of(ticket, f"{addon}.{key}"), _field_note(root, ticket.get("id"), f"{addon}.{key}")
+    if not counts(root):
+        return "refused" not in noted or noted["refused"] != value
+    return "value" in noted and noted["value"] == value
+
+
+def field_left(root: Path, ticket: dict, addon: str, key: str) -> None:
+    """The file no longer says what orch noted (another computer switched it off, or a helper did): the note
+    ends, so that the old value written there once more does not count."""
+    from orch import tickets
+
+    name, tid = f"{addon}.{key}", ticket.get("id")
+    noted = _field_note(root, tid, name)
+    if "value" not in noted or noted["value"] == _field_of(ticket, name):
+        return
+    with (
+        contextlib.suppress(Refused, OSError),
+        tickets.locked(root, tid),
+    ):  # orch notes it before the file has it
+        if _field_of(tickets.load_raw(root, tid), name) != noted["value"]:
+            field_gone(root, tid, addon, key)
+
+
+def fields_once(root: Path) -> None:
+    """A workspace that had the sandbox on before orch recorded a field: what the files say now counts, once.
+    Refused when that cannot be noted, or the note cannot be read."""
+    from orch import sandbox
+
+    if _inside() or not counts(root):
+        return
+    if unreadable(root):
+        raise Refused(
+            f"{_file().with_name(ANSWERS)} cannot be read, so orch does not know what a person set on the "
+            "tickets. Make the file readable, or delete it when it is damaged and set those switches again."
+        )
+    sandbox.note_fields(root)
+
+
+def fields_stand(root: Path, names: list[str]) -> None:
+    """What the ticket files say in these fields counts, but not where orch noted something already."""
+    from orch import tickets
+
+    rows = tickets.list_all(root, include_general=True)
+
+    def change(mine: dict) -> None:
+        for t in rows:
+            for name in names:
+                had = mine.get(t["id"]) or {}
+                if (value := _field_of(t, name)) is not None and FIELD + name not in had:
+                    mine[t["id"]] = {**had, FIELD + name: {"value": value}}
+
+    _answers_change(root, change)

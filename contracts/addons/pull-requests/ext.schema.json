@@ -16,6 +16,7 @@
         "on": "On"
       },
       "title": "Merge when green",
+      "x-orch-recorded": true,
       "description": "on = merge this ticket's pull requests by themselves once every check passed. Absent or off = no."
     },
     "pr": {
