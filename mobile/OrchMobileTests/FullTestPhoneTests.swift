@@ -28,12 +28,28 @@ import XCTest
         XCTAssertEqual(MarkdownBlocks.parse("1. a\n2. b").count, 1)
     }
 
-    /// The badge has one size at every text size, so its letter has too: it stood over the edge at the largest one.
+    /// The badge has one size at every text size: its letter stood over the edge at the largest one. It still follows the
+    /// text size (DynamicTypeUITests), so it is larger there, but nothing of it is painted outside the badge.
     func testTheLetterStaysInsideItsBadge() throws {
         for size in [22.0, 40, 52] {
             let badge = WorkspaceBadge(name: "Management", size: size).padding(40)
-            XCTAssertEqual(try picture(badge, .large), try picture(badge, .accessibility5), "badge \(size)")
+            for letters in [DynamicTypeSize.large, .xxxLarge, .accessibility5] {
+                XCTAssertEqual(try paintedOutside(badge, letters, margin: 40), 0, "badge \(size) at \(letters)")
+            }
+            XCTAssertNotEqual(try picture(badge, .large), try picture(badge, .accessibility5), "it still grows with the letters")
         }
+    }
+    /// How many pixels are painted in the empty margin around a view.
+    private func paintedOutside(_ view: some View, _ size: DynamicTypeSize, margin: Int) throws -> Int {
+        let image = try XCTUnwrap(UIImage(data: try picture(view, size))?.cgImage), w = image.width, h = image.height, edge = margin * 2
+        var out = [UInt8](repeating: 0, count: w * h * 4)
+        let c = try XCTUnwrap(CGContext(data: &out, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return (0..<w * h).filter { i in
+            let x = i % w, y = i / w
+            return (x < edge || x >= w - edge || y < edge || y >= h - edge) && out[i * 4 + 3] > 0
+        }.count
     }
 
     /// A round button has one size at every text size: its arrow stood over the edge at the largest one.
