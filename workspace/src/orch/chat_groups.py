@@ -725,25 +725,6 @@ def _artifact_contained(path: Path, real: Path, root: Path) -> None:
         raise Refused(LINKED)
 
 
-def _parts_inside(path: Path, root: Path) -> tuple[str, ...] | None:
-    """The parts of `path` below the workspace's folder, None when it does not lead through it. Followed one
-    link at a time, so a link from outside into the workspace counts; the folder is known by what it is on the
-    disk, not by its spelling (other letters on a Mac)."""
-    at, *todo = Path(os.path.abspath(path)).parts
-    for _ in range(1000):  # links in a circle end here
-        with contextlib.suppress(OSError):
-            if todo and os.path.samefile(at, root):
-                return tuple(todo)
-        if not todo:
-            return None
-        step = os.path.join(at, todo.pop(0))
-        if os.path.islink(step):
-            step, *more = Path(os.path.abspath(os.path.join(at, os.readlink(step)))).parts
-            todo = [*more, *todo]
-        at = step
-    raise Refused(f"{path} is not a file.")
-
-
 def _read_unlinked(path: Path, root: Path, parts: tuple[str, ...]) -> bytes:
     """A file of this workspace (`parts` below its folder), read by safefile: no link is followed."""
     from orch import safefile
@@ -769,7 +750,7 @@ def read_shared(path: Path, root: Path, confined: bool) -> bytes:
     regular file with one link that still is what the path names (same device and inode). With the helper
     sandbox on, a file named in this workspace is read without following any link: a helper may have put one
     there to a file that is closed to it."""
-    from orch import sandbox
+    from orch import safefile, sandbox
 
     path = Path(path)
     if confined:
@@ -782,7 +763,7 @@ def read_shared(path: Path, root: Path, confined: bool) -> bytes:
     real = path.resolve()
     _artifact_contained(path, real, root)
     _refuse_path(path_rule(path, root, artifacts_ok=True))  # a person's click: ticket artifacts are open
-    if sandbox.any_on(root) and (parts := _parts_inside(path, root)):
+    if sandbox.any_on(root) and (parts := safefile.parts_inside(path, root)):
         return _read_unlinked(path, root, parts)
     try:
         fd = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
