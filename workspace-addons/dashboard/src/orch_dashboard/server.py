@@ -4041,7 +4041,7 @@ def act_reply(body: dict, extra) -> dict:
         reply["created"] = {"id": extra["ticket"][:40]}  # ORCH-4702: Make ticket and start starts it by id
     if body.get("op") in ("reach.add", "reach.code") and isinstance(extra, dict):
         # ORCH-5235: what the customer's person types on their computer, shown once
-        reply["reach"] = {k: str(extra.get(k) or "")[:300] for k in ("relay", "code")}
+        reply["reach"] = {k: str(extra.get(k) or "")[:300] for k in reachops.JOIN}
     if body.get("op") in ("triage.run", "triage.undo") and isinstance(extra, dict):
         # ORCH-4983: what the pass did, for the notice
         n = lambda k: len(extra[k]) if isinstance(extra.get(k), list) else 0

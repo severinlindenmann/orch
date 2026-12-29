@@ -18,6 +18,7 @@ from pathlib import Path
 GRANT_OPS = frozenset({"reach.add", "reach.ok", "reach.code", "reach.check", "reach.remove"})
 OPS = GRANT_OPS | {"reach.end"}
 FILE_OPS = ("reach.add", "reach.ok")  # these bring the customer's letter or mail (server.BIG_OPS)
+JOIN = ("relay", "code")  # of the answer to reach.add and reach.code: what the customer's person types there
 FILE_MOST = 25 * 1024 * 1024
 TIMEOUT = 90  # the relay may be asked three times
 FIELDS = {
