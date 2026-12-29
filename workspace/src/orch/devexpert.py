@@ -27,7 +27,7 @@ Each pass
      new ones are added to it while it is open.
   4. JUDGEMENT (old or overlapping pull requests, re-runs, duplicates, a long cancelled streak, slow
      merges, 20 or more jobs waiting for a machine on GitHub in the last 24 hours; a pull
-     request an open bundle holds makes no overlap or conflict finding): at
+     request an open bundle holds makes no old, overlap or conflict finding): at
      most one review ticket a day, only when the findings changed; it starts on the small model.
   5. a dated note on the role ticket and a dated report in its files. While no helper works and nothing
      changed,
@@ -536,7 +536,7 @@ def overlaps(files: dict[int, list[str]]) -> list[dict]:
 
 def held_by_another(gh, prs: list[dict]) -> set[int]:
     """Open pull requests whose latest commit another open one holds (a bundle, ORCH-6642): that one carries
-    their work, so they make no overlap or conflict finding. One that got a commit since is not held. Of two
+    their work, so they make no old, overlap or conflict finding. One that got a commit since is not held. Of two
     at the same commit the higher number is held. Commits that cannot be read hold nothing."""
     heads = {p["number"]: p["headRefOid"] for p in prs if p.get("headRefOid")}
     out: set[int] = set()
@@ -713,6 +713,7 @@ def survey(gh, rows: list[dict], live: int, t: datetime, queue=None, last_branch
     # a group branch repeats its members: neither a finding nor a bundle
     prs = [p for p in prs if not str(p.get("headRefName") or "").startswith(QUEUE_PREFIX)]
     held = held_by_another(gh, prs)  # before the queue is left out: a bundle may wait in it
+    s["held"] = sorted(held)
     # the queue orders its own pull requests, checks them and sends a conflict back to the ticket
     prs = [p for p in prs if p["link"] not in in_line]
     s["closed_tickets"] = closed_tickets(prs, rows)
@@ -753,7 +754,8 @@ def judgement(s: dict) -> list[str]:
     is not one of them: it has a ticket of its own (handle_lost)."""
     out = []
     lost = {c["number"] for c in s.get("closed_tickets") or []}
-    old = [p for p in s["stale_prs"] if p["number"] not in lost]
+    carried = lost | set(s.get("held") or [])  # a bundle carries its members (ORCH-6692)
+    old = [p for p in s["stale_prs"] if p["number"] not in carried]
     if old:
         more = len(old) > OLD_NAMED
         old = sorted(old, key=lambda p: -p["age_h"])[:OLD_NAMED]
