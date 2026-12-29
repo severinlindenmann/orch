@@ -212,6 +212,8 @@ def ensure_general(root: Path, by: str) -> str:
 
 
 def _make_general(root: Path, by: str, harness) -> str:
+    from orch import sandbox
+
     t = tickets.now()
     ticket = {
         "schema": "orch.ticket/1",
@@ -228,6 +230,7 @@ def _make_general(root: Path, by: str, harness) -> str:
     }
     tickets.add_history(ticket, by, "Created", "cli", at=t)
     tickets.save(root, ticket)
+    sandbox.note_chat(root, ticket["id"])
     harness.protect_local(root)
     return ticket["id"]
 

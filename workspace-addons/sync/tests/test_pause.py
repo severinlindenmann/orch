@@ -943,7 +943,7 @@ def test_only_rename_conflicts_are_dropped():
         (" padded.txt", "without folders"),
         ("sub/x.txt", "without folders"),
         ("sub\\x.txt", "without folders"),
-        ("Grüße.txt", "cannot be synced"),
+        ("Grüße?.txt", "cannot be synced"),
         ("CON.txt", "cannot be synced"),
         ("key.pem", "cannot be synced"),
         ("OTHER1.TXT", "already there"),

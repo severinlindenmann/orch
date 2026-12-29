@@ -244,7 +244,7 @@ def validate_tree(root, tree):
             raise repo.Refused("Tree contains a refused path or file mode")
         for i in range(1, len(path.split("/")) + 1):
             prefix = "/".join(path.split("/")[:i])
-            if seen.setdefault(prefix.casefold(), prefix) != prefix:
+            if seen.setdefault(incoming._fold(prefix), prefix) != prefix:  # as the other computer checks it
                 raise repo.Refused("Case-fold collision")
     size_of = sizes(root, [e[1] for e in rows.values()])
     for path, entry in rows.items():
@@ -389,37 +389,82 @@ def _add_all(root, index, paths_to_add):
         )
 
 
+def one_name_each(root, names, old):
+    """(names, left): two of a ticket's files whose names other systems read as one (Plan and plan, ü as one and as two
+    characters) cannot both be saved. The one saved before stays, else the first; `left` holds the others. On a disk
+    that itself reads them as one (macOS, Windows) it is one file in a new spelling: it goes on under the saved one."""
+    spelled = {}
+    files = {p: _folds(p) for p in names if paths.ARTIFACT.fullmatch(p) and paths.allowed(p)}
+    for prefixes in files.values():
+        for fold, prefix in prefixes:
+            spelled.setdefault(fold, set()).add(prefix)
+    if all(len(s) == 1 for s in spelled.values()):
+        return names, set()
+    names, left, taken = set(names), set(), {}
+    for path in sorted(files, key=lambda p: (p not in old, p)):
+        here = _file_id(root, path)
+        if here is None and path in old:
+            continue  # gone: its place is free
+        if all(taken.get(fold, prefix) == prefix for fold, prefix in files[path]):
+            taken.update(files[path])
+            continue
+        fold, prefix = next((f, p) for f, p in reversed(files[path]) if f in taken)
+        same = taken[fold] + path[len(prefix) :]
+        names.discard(path)
+        if here is not None and here == _file_id(root, same):
+            names.add(same)
+            taken.update(_folds(same))
+        else:
+            left.add(path)
+    return names, left
+
+
+def _folds(path):
+    """[(what other systems compare, as written)] of every folder of a path and the path itself."""
+    parts = path.split("/")
+    return [(incoming._fold(p), p) for p in ("/".join(parts[:i]) for i in range(1, len(parts) + 1))]
+
+
+def _file_id(root, path):
+    try:
+        info = repo.safe(root, path).lstat()
+    except (repo.Refused, OSError):
+        return None
+    return info.st_dev, info.st_ino
+
+
 def stage(root, head, index, state, now):
     old = entries(root, head)
     repo.git(root, "read-tree", head or "--empty")
     _read_tree_cached(root, head, index)
     to_add, shown = [], {}
     names = set(old)
-    work = repo.safe(root, "")
-    for parent, dirs, files in os.walk(repo.safe(root, "tickets"), followlinks=False):
-        dirs[:] = [d for d in dirs if not (Path(parent) / d).is_symlink()]
-        names.update((Path(parent) / f).relative_to(work).as_posix() for f in files)
+    names.update(path for path, _ in repo.files_below(root, "tickets"))
     names.add("ticket-counter.json")
+    names, doubles = one_name_each(root, names, old)
     generals, preserved = set(), set()
-    odd = 0
     left = cli.read(root, "left-out")  # Leave it out (pause.leave_out): checked per path against its bytes
     unreadable_told = False
     mac_held = macheld.hashes(root)  # files from This Mac (None: the list cannot be read, hold them all)
     spent = set()  # allowed ticket deletions used in this pass (ORCH-3833)
-    for path in sorted(names):
+    for path in sorted(names | doubles):
         if any(path.startswith(f"tickets/{tid}/") for tid in preserved):
             continue  # The index already contains HEAD's artifacts.
-        if not paths.allowed(path) or any(path.startswith(f"tickets/{tid}/") for tid in generals):
+        general = any(path.startswith(f"tickets/{tid}/") for tid in generals)
+        why = None
+        if path not in old and not general:
+            why = paths.SAME_NAME if path in doubles else paths.left_here(path)
+            if (
+                path.startswith("tickets/")
+                and "/".join(path.split("/")[:2]).removesuffix(".json") + ".json" not in names
+            ):
+                # a file left behind by a ticket: alone it would stop the whole backup (validate_tree)
+                why = paths.NO_TICKET if paths.allowed(path) else None
+        if why or general or path in doubles or not paths.allowed(path):
             if path in old:
                 repo.git(root, "update-index", "--force-remove", "--", path, index=index)
-            elif (
-                paths.odd_name(path)
-                and odd < 50
-                and not any(path.startswith(f"tickets/{tid}/") for tid in generals)
-            ):
-                # never silent: a file named "Grüße.pdf" would else be missing on the other computer unseen
-                odd += 1
-                state["skipped"].append(f"{path}: {paths.ODD_NAME}")
+            elif why:  # never silent: the file would else be missing in the backup unseen
+                state["skipped"].append(f"{paths.shown(path)}: {why}")
             continue
         tid = path.split("/")[1].removesuffix(".json") if path.startswith("tickets/") else "key"
         with tickets.sync_apply(root, tid):

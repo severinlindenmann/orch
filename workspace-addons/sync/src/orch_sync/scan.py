@@ -11,6 +11,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 
 # name -> pattern. Run on the raw bytes (also with NUL bytes removed, which exposes UTF-16 text).
 PATTERNS = {
@@ -114,6 +115,7 @@ def _ignorable(c):
     )
 
 
+@lru_cache(maxsize=20_000)  # the same names on every pass
 def norm_segment(seg):
     """The one form every path comparison uses: NFKC, default-ignorable code points (zero-width etc.) removed,
     casefolded. macOS/Windows are case-insensitive and Unicode-normalizing, so `Secrets`, `se\u200bcrets` and

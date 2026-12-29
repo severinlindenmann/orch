@@ -637,8 +637,9 @@ pub async fn admin_look(
     Ok(Json(view(&c, &app.key, &name, &url)?))
 }
 
-/// PUT `{tools: [{name, hash}]}`: exactly these are ticked from now on. `hash` says which text the admin saw, so a
-/// description that changed since is never ticked unseen.
+/// PUT `{tools: [{name, hash}], had?}`: exactly these are ticked from now on. `hash` says which text the admin saw, so a
+/// description that changed since is never ticked unseen. `had`: what was ticked on the admin's page; when that is not
+/// so any more nothing changes, so an old page never turns a tool back on.
 pub async fn admin_put(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -653,6 +654,19 @@ pub async fn admin_put(
     let url = url_of(&c, &name)?;
     let look = last_look(&c, &app.key, &name, &url)?;
     let had = all(&c, &app.key, &name, &url)?;
+    let changed = || conflict("A tool changed since you looked at the list. Look again.");
+    if !v["had"].is_null() {
+        let before = v["had"].as_array().ok_or_else(odd)?;
+        let same = |t: &Tool| {
+            let hash = t.hash();
+            before
+                .iter()
+                .any(|p| p["name"] == t.name && p["hash"] == hash)
+        };
+        if before.len() != had.len() || !had.iter().all(same) {
+            return Err(changed());
+        }
+    }
     let (mut take, mut names) = (vec![], HashSet::new());
     for p in picks {
         let (Some(n), Some(hash)) = (p["name"].as_str(), p["hash"].as_str()) else {
@@ -669,11 +683,7 @@ pub async fn admin_put(
                 None => s.tool.clone(),
                 Some(why) => return Err(invalid(format!("{n} cannot be allowed. {why}"))),
             },
-            (None, None) => {
-                return Err(conflict(
-                    "A tool changed since you looked at the list. Look again.",
-                ))
-            }
+            (None, None) => return Err(changed()),
         };
         take.push(tool);
     }

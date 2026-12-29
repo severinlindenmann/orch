@@ -1,4 +1,5 @@
-"""The servers behind orch's MCP door (mcpdoor.py): an https server, a program, or an old SSE server.
+"""The servers behind orch's MCP door (mcpdoor.py): an https server, a program, or an old SSE server (one the
+relay shares: mcpshared.py).
 
 `Remote` passes a streamable HTTP server through, message by message. `Piped` gives a server that speaks over
 one pipe (a program's stdin/stdout, or the older SSE transport) a streamable HTTP face: one pipe per session.
@@ -45,6 +46,10 @@ MCP_META = "io.modelcontextprotocol/"  # what the newer protocol says in every r
 
 
 def make(door, name: str, source: str, server: dict):
+    if source == "relay":
+        from orch import mcpshared
+
+        return mcpshared.Shared(door, name, source, {**server, "url": None})
     if "url" not in server:
         return Piped(door, name, source, server, Program)
     kind = server.get("type") or ("sse" if server["url"].rstrip("/").endswith("/sse") else "http")
