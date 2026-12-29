@@ -386,6 +386,38 @@ def test_two_requests_at_the_same_moment_start_one_build(tmp_path, monkeypatch):
         cache.close()
 
 
+def test_a_very_slow_build_does_not_put_the_next_ones_off_for_minutes(tmp_path, monkeypatch):
+    """ORCH-6691: a build of 40 s left a debt of 30 s in the budget, and the next change waited two minutes for it
+    while the page said "Newer changes are being loaded". The rest is BUILD_REST_MOST at most, and it pays the whole debt:
+    the build after that is prompt again."""
+    cpu, cost, builds = [0.0], [0.0], []
+
+    def build(*a, **kw):
+        builds.append(time.monotonic())
+        cpu[0] += cost[0]  # what the build costs, without waiting for it here
+        return {"tickets": [], "rev": f"r{len(builds)}"}
+
+    monkeypatch.setattr(state_cache, "load_state", build)
+    monkeypatch.setattr(state_cache.time, "process_time", lambda: cpu[0])
+    monkeypatch.setattr(state_cache, "BUILD_REST_MOST", 1.0)
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.get()
+    try:
+        cost[0] = 40.0
+        cache.kick()
+        assert _until(lambda: len(builds) == 2 and not cache.busy)
+        cost[0] = 0.0
+        cache.kick()  # a change made in the terminal: nobody clicked
+        assert _until(lambda: len(builds) == 3, 4), "the change still waits for the slow build's debt"
+        assert builds[2] - builds[1] >= 0.9, "a costly build is still followed by a rest"
+        assert _until(lambda: not cache.busy)
+        cache.kick()
+        assert _until(lambda: len(builds) == 4, 4), "the debt is still there one build later"
+        assert builds[3] - builds[2] < state_cache.MIN_GAP + 0.4
+    finally:
+        cache.close()
+
+
 def test_a_page_nobody_clicks_on_gets_a_twentieth_of_the_time(tmp_path, monkeypatch):
     """ORCH-3671: a tab left open on a workspace where helpers change files all the time kept the dashboard at a
     quarter of a processor (and near a whole one while a build was slow) for hours. Once nobody clicked for
