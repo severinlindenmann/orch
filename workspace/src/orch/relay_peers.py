@@ -885,6 +885,9 @@ def _route_peer_text(
     data = relay._request_file(root, msg) if is_file and not force and (hit is None or not hit[1]) else None
     if hit is not None:
         tid, general, rule = hit
+        if not general and startnote.counts(root) and startnote.unreadable(root):
+            # nobody can tell whether it waits: not taken in yet, the next pull asks everything again
+            raise LockBusy("orch cannot read its own note of what waits for you just now. Try again.")
         # still waits for the person's OK
         hold = (
             None if general else _waiting_request(root, tid) or _waiting_task(root, tickets.load(root, tid))
@@ -1316,9 +1319,7 @@ def _waiting_request(root: Path, tid: str) -> str | None:
     t = history.acted_ticket(root, tickets.load(root, tid))
     q = relayask.request_question(t)
     if q is None:  # a card taken out of the file is still waited for (the id of no question)
-        if not startnote.gated(root, tid, startnote.REQUEST):
-            return None
-        return startnote.UNREAD if startnote.unreadable(root) else startnote.REQUEST
+        return startnote.REQUEST if startnote.gated(root, tid, startnote.REQUEST) else None
     return None if relayask.choice(root, tid, q) == "go" else q["id"]
 
 

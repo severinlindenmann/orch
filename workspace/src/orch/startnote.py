@@ -41,7 +41,6 @@ FILE = "helper-starts.json"
 ANSWERS = "helper-answers.json"
 # next to a ticket's question ids: it has another workspace's request card / a plan that waits for a yes
 REQUEST, PLAN = "+request", "+plan"
-UNREAD = "+unread"  # a message is held only because the note could not be read just then
 ALL = ""  # no ticket has this id: under it, that the answers were noted when the sandbox was turned on
 FIELDS = ("by", "agent", "mode", "start_opts", "retry_of", "prepare", "credit", "subscription")
 PIDS = ("pid", "pid_started", "agent_pid", "agent_pid_started")

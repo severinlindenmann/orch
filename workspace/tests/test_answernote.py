@@ -19,7 +19,7 @@ from orch import (
     tickets,
     workspace_move,
 )
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 
 ME = "human:owner"
 THEM = "ws_abc"
@@ -466,26 +466,16 @@ def test_a_request_whose_card_could_not_be_asked_waits_for_none(proj, new_ticket
     assert not startnote.gated(proj, tid, startnote.REQUEST)
 
 
-@pytest.mark.parametrize("card_gone", [False, True])
-def test_a_note_that_cannot_be_read_lets_nothing_out_and_loses_no_message(
-    proj, new_ticket, monkeypatch, card_gone
-):
+def test_a_note_that_cannot_be_read_lets_nothing_out_and_takes_no_message_in(proj, new_ticket):
     _on(proj)
-    tid = _request(proj, new_ticket)[0] if card_gone else new_ticket()
-    _edit(proj, tid, lambda t: t.update(questions=[]))
-    held = {"m_a": {"id": "m_a", "ticket": tid, "hold": startnote.UNREAD, "from": THEM}}
-    monkeypatch.setattr(relay, "pickups", lambda root: [dict(r) for r in held.values()])
-    monkeypatch.setattr(relay, "_pickups_edit", lambda root, fn: fn(held))
-    note = startnote._file().with_name(startnote.ANSWERS)
-    was = note.read_text(encoding="utf-8")
-    note.write_text("{", encoding="utf-8")
-    assert relay._waiting_request(proj, tid) == startnote.UNREAD
+    tid = new_ticket()
+    startnote._file().with_name(startnote.ANSWERS).write_text("{", encoding="utf-8")
+    assert relay._waiting_request(proj, tid) == startnote.REQUEST
     assert relayask.guarded(proj, tickets.load(proj, tid))
-    relayask.apply_answers(proj)
-    assert held["m_a"]["hold"] == startnote.UNREAD
-    note.write_text(was, encoding="utf-8")
-    relayask.apply_answers(proj)
-    assert "hold" not in held["m_a"] and ("not_started" in held["m_a"]) == card_gone
+    msg = {"id": "m_" + "a" * 16, "from": THEM, "type": "text", "body": {"text": "hello"}}
+    with pytest.raises(LockBusy):  # the pull leaves it unread and brings it again
+        relay._route_peer_text(proj, msg, force=tid)
+    assert relay.pickups(proj) == [] and runs.undelivered(proj, tid) == []
 
 
 @pytest.mark.parametrize("sandbox_off", [False, True])
