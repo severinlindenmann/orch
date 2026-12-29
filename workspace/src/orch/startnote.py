@@ -610,9 +610,16 @@ def answers_refused(root: Path) -> None:
     """The sandbox is about to be turned off everywhere: an answer in a file that orch did not note stays
     refused, now and when it is turned on again. Not for a workspace that was on before orch noted answers:
     there nobody can tell, and turning it off and on takes them in. The pull requests with a Merge card stay
-    held for the person too (`carded`)."""
+    held for the person too (`carded`). Refused while the note is there and cannot be read."""
     from orch import tickets
 
+    if unreadable(root):
+        raise Refused(
+            f"{_file().with_name(ANSWERS)} cannot be read, so orch does not know which answers a helper "
+            "wrote itself. The sandbox stays on. Make the file readable, then turn the sandbox off again. "
+            "When it is damaged, read the answered questions first, then delete it: every answer in the "
+            "tickets counts then."
+        )
     _cards_stay(root)
     if not _answers(root).get(ALL):
         return

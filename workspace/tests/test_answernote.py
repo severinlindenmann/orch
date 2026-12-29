@@ -401,6 +401,30 @@ def test_an_answer_refused_once_stays_refused_after_off_and_on(proj, new_ticket)
     assert _by(proj, tid, qid) == history.SYNC_BY and _by(proj, tid, later) == ME
 
 
+@pytest.mark.parametrize("ticket_only", [False, True])
+def test_the_sandbox_is_not_turned_off_while_the_note_cannot_be_read(proj, new_ticket, ticket_only):
+    """Nobody could tell then which answers a helper wrote, and each would count from there on."""
+    tid = new_ticket()
+    where = tid if ticket_only else None
+    _on(proj, tid=where)
+    qid = _asked(proj, tid)
+    _forge(proj, tid, qid, "Yes")
+    note = startnote._file().with_name(startnote.ANSWERS)
+    whole = note.read_text(encoding="utf-8")
+    note.write_text("{", encoding="utf-8")
+    with pytest.raises(Refused, match="helper-answers.json cannot be read.*stays on"):
+        _on(proj, "off", tid=where)
+    assert sandbox.any_on(proj) and note.read_text(encoding="utf-8") == "{"
+    assert not startnote.answer_here(proj, *_stored_args(proj, tid, qid))
+    note.write_text(whole, encoding="utf-8")
+    _on(proj, "off", tid=where)
+    assert not sandbox.any_on(proj) and not startnote.answer_here(proj, *_stored_args(proj, tid, qid))
+
+
+def _stored_args(root, tid, qid):
+    return tid, _stored(root, tid, qid)[1]
+
+
 @pytest.mark.parametrize("odd", ["a second one of that id", "an id of orch's own", "no id", "no number"])
 def test_an_odd_answer_orch_refused_stays_refused_too(proj, new_ticket, odd):
     _on(proj)
