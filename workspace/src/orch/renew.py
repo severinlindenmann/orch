@@ -95,6 +95,22 @@ def hand_over(env: dict, key: str, secret: str) -> int | None:
     return r
 
 
+def persons_click(addon: str, env: dict[str, str]) -> tuple[int, ...]:
+    """For `pass_fds` of an add-on's command: the pipe with the page's one-time person grant (hand_over) goes
+    on to the add-on it is for, else that takes the person's click for a helper's (ORCH-5235). Only to orch's
+    own add-ons."""
+    from orch import addons
+
+    fd = env.get(GRANT_ENV + "_FD", "")
+    if not fd.isdigit() or os.name == "nt" or addon not in addons.SHIPPED_ADDONS or addons._outside(addon):
+        return ()
+    try:
+        os.fstat(int(fd))
+    except OSError:  # used up by this command already
+        return ()
+    return (int(fd),)
+
+
 def _take_secret(key: str) -> str:
     """Read (and use up) a secret handed over by hand_over; the variable is removed so the tool the worker
     starts does not inherit it. Falls back to the plain variable (Windows)."""

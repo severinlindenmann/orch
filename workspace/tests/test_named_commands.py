@@ -105,7 +105,7 @@ def _addon_parser(name: str, monkeypatch) -> argparse.ArgumentParser | None:
         stub = types.ModuleType("croniter")
         stub.__getattr__ = lambda name: Exception
         monkeypatch.setitem(sys.modules, "croniter", stub)
-    (manifest,) = src.glob("*/orch-addon.toml")  # the package's name is not always the add-on's (network-reach)
+    (manifest,) = src.glob("*/orch-addon.toml")  # it names the package: network-reach's is orch_reach
     module = importlib.import_module(f"{tomllib.loads(manifest.read_text(encoding='utf-8'))['run']}.cli")
 
     def catch(self, *a, **k):
