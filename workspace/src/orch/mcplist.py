@@ -32,6 +32,7 @@ import hmac
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import tomllib
@@ -93,6 +94,19 @@ def plain(text: str) -> str:
     turn the direction, and look-alike letters, come as their code."""
     text = _BLANK.sub(lambda m: _code(m.group()), _WORD.sub(_word, str(text)))
     return "".join(c if c.isprintable() else _code(c) for c in text)
+
+
+def where(server: dict | None) -> str:
+    """The address or the whole command of an entry, as a person reads it before the OK."""
+    s = server or {}
+    if s.get("url"):
+        return plain_url(str(s["url"]))
+    cmd = s.get("command")
+    args = s.get("args")  # an entry written by hand may hold anything: the list still shows it
+    parts = cmd if isinstance(cmd, list) else [cmd or "", *(args if isinstance(args, list) else [])]
+    # quoted as a shell would read it, hidden and look-alike letters and half a character shown escaped: the
+    # person sees what runs
+    return plain(shlex.join(str(p) for p in parts if p))
 
 
 def plain_url(url: str) -> str:

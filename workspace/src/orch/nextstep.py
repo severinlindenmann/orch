@@ -49,6 +49,13 @@ def leaf_path(parser: argparse.ArgumentParser, args) -> str:
     return " ".join(words)
 
 
+def more(parser: argparse.ArgumentParser, args, said: str) -> str | None:
+    """The last line of a refusal that names no command itself: where to read how this command works."""
+    if "orch " in said or not (path := leaf_path(parser, args)):
+        return None
+    return f"More: orch {path} --help"
+
+
 def _tid(args) -> str:
     return getattr(args, "id", None) or getattr(args, "ticket", None) or "<ticket>"
 

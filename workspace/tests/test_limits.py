@@ -143,7 +143,7 @@ def test_each_limit_holds_at_its_edge_and_its_refusal_names_only_what_the_skill_
     for path, said in refusals.items():
         shown = " ".join(limits.LIMITS[path])
         for refusal in said:
-            missing = {t for t in _named(refusal) if t not in _named(shown) and t not in shown}
+            missing = {t for t in _named(refusal) - {"--help"} if t not in _named(shown) and t not in shown}
             assert not missing, f"orch {path}: the refusal names {missing}, the limits do not: {refusal}"
 
 

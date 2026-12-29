@@ -228,7 +228,7 @@
   }
   function renderMd(src, f = {}) {
     const root = el('article', 'fv-md');
-    const lines = src.replace(/\r\n?/g, '\n').split('\n');
+    const lines = src.replace(/\r\n?|[\u2028\u2029]/g, '\n').split('\n');
     let i = 0;
     const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
     while (i < lines.length) {
@@ -248,7 +248,7 @@
         while (i < lines.length && lines[i].includes('|') && lines[i].trim()) { const tr = el('tr'); cells(lines[i]).forEach(c => { const td = el('td'); td.append(inlineMd(c, f)); tr.append(td); }); tbody.append(tr); i++; }
         table.append(thead, tbody); root.append(table); continue;
       }
-      const para = [];
+      const para = [lines[i++]];  // always one line: a line no rule above took never holds the page up (ORCH-6599)
       while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\s*[-*]\s|\s*\d+\.\s|>)/.test(lines[i])) para.push(lines[i++]);
       // ORCH-3599: short lines ("Position 1: ...", "Position 2: ...") stay lines, as people wrote them; text
       // wrapped at a width (a line of 60 characters or more before the last) is joined into one paragraph

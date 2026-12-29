@@ -159,9 +159,13 @@ def test_tail_follow_picks_up_new_events_and_pings(ws):
     assert ping["cursor"] == out[6]["cursor"]
 
 
-def test_tail_requires_json(ws, capsys):
-    assert cli.main(["record", "tail"]) == 2
-    assert "Use --json" in capsys.readouterr().err
+@pytest.mark.parametrize("sub", ["tail", "query", "counts", "settings"])
+def test_without_json_it_answers_in_words_with_the_next_step(ws, capsys, sub):
+    """ORCH-6599: they said only 'Use --json.'"""
+    assert cli.main(["record", sub]) == 0
+    out = capsys.readouterr().out
+    assert "{" not in out and "Next: orch " in out.replace("change it with ", "")
+    assert len(out.splitlines()) > (6 if sub in ("tail", "query") else 1)
 
 
 def test_query_newest_first_and_paging(ws, capsys):

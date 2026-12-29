@@ -41,6 +41,7 @@ def _has_grant(seen):
         ("group.add", {"ticket": TID, "workspace": "ws_hom0000001"}),
         ("group.remove", {"ticket": TID, "workspace": "ws_hom0000001"}),
         ("record.delete", {"ticket": TID}),
+        ("mcp.ok", {"name": "wiki", "seen": "0" * 16}),
         ("addon.act", {"addon": "factory", "verb": "ask", "target": f"{TID}:s1:ws_hom0000001:0"}),
     ],
 )

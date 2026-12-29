@@ -233,7 +233,9 @@ def test_the_idea_box_never_cuts_text_silently_and_an_empty_draft_says_so(srv):
     assert "field.maxLength" not in box  # the browser would cut the paste without a word
     assert "go.disabled = !field.value.trim() || over" in box and "fallback.hidden = !over" in box
     assert "'Too long for an idea here: ' + n + ' of ' + IDEA_MAX" in box
-    assert "draft.text.trim() ? node('pre', draft.text, 'card f-draft') : card('This draft is empty'" in js
+    assert (
+        "draft.text.trim() ? group('card f-draft', draftText(draft.text)) : card('This draft is empty'" in js
+    )
 
 
 def test_draft_route(ws, run, srv):
