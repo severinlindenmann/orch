@@ -646,7 +646,7 @@ def test_list_shows_the_ticket_key(ws, monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "start_runner", lambda root: None)
     monkeypatch.setattr(cli, "_github", lambda: FakeGitHub({1: {}}))
-    monkeypatch.setattr(cli, "_ticket", lambda root, ref, u: "t_abc123")
+    monkeypatch.setattr(cli, "_ticket", lambda root, ref: "t_abc123")
     monkeypatch.setattr(tickets, "load", lambda root, tid: {"id": tid, "key": "QE-1"})
     assert cli.main(["queue", "add", url(1), "--ticket", "t_abc123"]) == 0
     capsys.readouterr()
