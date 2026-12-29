@@ -690,9 +690,11 @@ class Runner:
             return [] if mine else None
         cards = merge_cards(self.root)
         if cards is None:  # tickets unreadable: nothing is merged until it is known who merges what
-            self.log("The tickets could not be read; the merge queue waits and tries again.")
+            self.log(f"{_unread(self.root)} The merge queue waits and tries again.")
             self.sleep(PAUSE_SECS)
             return []
+        # read again: merge_cards may just have marked some
+        only = {r["url"] for r in store.waiting(self.root) if r.get("check_only")}
         bases = settings.bases(self.root)
         # fixes first (--first, or a red-run ticket of the release keeper): also while the base branch is green, so a
         # fix for a red release does not wait behind the whole line while develop moves on (ORCH-1023). Sorted
@@ -732,7 +734,7 @@ class Runner:
             if full and not seek:
                 continue
             # `check_only`: added with a Merge card, so it is never merged here, whatever the card does since
-            carded = bool(cards.get(pr_key(r["url"]))) or bool(r.get("check_only"))
+            carded = bool(cards.get(pr_key(r["url"]))) or r["url"] in only
             v, kind, line, status = self.look(dict(r, head=None, proof=carded), cards, bases)
             if seek and kind != OK:
                 continue
@@ -2942,14 +2944,19 @@ def _no_answer(x: Exception) -> bool:
 
 
 def _card_at(root: Path, url: str, head: str) -> str | None:
-    """The ticket with a Merge card, answered or not, for exactly this commit of the pull request."""
-    from orch import review, tickets
+    """The ticket with a Merge card, answered or not, for exactly this commit of the pull request. Not one that was
+    taken back, or whose answer orch did not record (ORCH-6686): no person can click that one."""
+    from orch import review, startnote, tickets
 
     for t in tickets.list_all(root):
         for q in t.get("questions") or []:
             u = review.merge_url(q) if isinstance(q, dict) else None
             act = q.get("action") if u else None
             if u and pr_key(u) == pr_key(url) and isinstance(act, dict) and act.get("head") == head:
+                if q.get("answer") is not None and (
+                    tickets.taken_back_text(q) or not startnote.answer_here(root, t.get("id"), q)
+                ):
+                    continue
                 return str(t.get("key") or t.get("id"))
     return None
 
@@ -3328,14 +3335,39 @@ def move_clicked_up(root: Path, gh, log=lambda s: None) -> None:
         _tell_ticket(root, r.get("ticket") or yes["ticket"], u, text, "next to merge", merged=False)
 
 
+def _unread(root: Path) -> str:
+    """Why merge_cards gave None, for the log: orch's own note of Merge cards says itself what to do."""
+    from orch import startnote
+
+    try:
+        startnote.carded(root)
+    except Exception as x:  # noqa: BLE001 - said, never raised
+        return str(x)
+    return "The tickets could not be read."
+
+
 def merge_cards(root: Path) -> dict[str, str] | None:
     """{pull request key: ticket key} for every unanswered Merge card in the workspace: a person merges those.
-    None when the tickets cannot be read (the caller then merges nothing)."""
-    from orch import review, ticketindex
+    None when the tickets cannot be read (the caller then merges nothing).
+    While a helper may work in the sandbox (ORCH-6686) it can make its card look answered or gone, so every
+    entry orch ever made a Merge card for is marked `check_only` too: the queue then only checks it, and merges it
+    on nothing but the person's click orch recorded (approved_merges)."""
+    from orch import review, startnote, ticketindex, tickets
 
     out = {}
     try:
-        rows = ticketindex.load_where(root, lambda r: r["questions_open"])  # only their files (ORCH-5741)
+        if startnote.counts(root):
+            rows = tickets.list_all(root, include_general=True)  # never by an index a helper may have changed
+            ever = startnote.carded(root, rows)
+            held = {
+                r["url"]
+                for r in store.read(root)
+                if r.get("state") not in FINISHED and not r.get("check_only")
+            }
+            if held := {u for u in held if pr_key(u) in ever}:
+                store.only_check(root, held)
+        else:
+            rows = ticketindex.load_where(root, lambda r: r["questions_open"])  # only their files (ORCH-5741)
     except Exception:  # noqa: BLE001 - unreadable tickets: fail closed
         return None
     for t in rows:

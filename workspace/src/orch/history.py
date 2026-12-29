@@ -240,13 +240,14 @@ def created_lines(ticket: dict) -> list[dict]:
         return out
 
 
-def created_answers(ticket: dict) -> list[dict]:
-    """The answers core gave in this process that are in `ticket` and not yet written (by identity)."""
+def created_answers(ticket: dict, kind: str = "answers") -> list[dict]:
+    """The answers core gave (kind "asked": the questions it asked) in this process that are in `ticket` and
+    not yet written (by identity)."""
     qs = ticket.get("questions") if isinstance(ticket, dict) else None
     with _CREATED_LOCK:
         if not _CREATED or not isinstance(qs, list):
             return []
-        return [q for q in qs if q is not None and _CREATED.get(("answers", id(q))) is q]
+        return [q for q in qs if q is not None and _CREATED.get((kind, id(q))) is q]
 
 
 def _take_created(ticket: dict) -> dict[str, list]:

@@ -267,6 +267,11 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   is in the ticket file; turning it on notes the answers that stand then. While it is on, nothing is sent, started, merged or
   deployed on an answer that is not noted. `used`: orch acted on it, once. `over`: the person changed it since. `merge`, `at`: the pull request of a Merge card and when it was answered.
   `no`: the sum of an answer that was in the file unnoted when the sandbox was turned off; it is not taken in when it is turned on again. Under a ticket also `+request: {to}` (it has another workspace's request card; `to`: who asked, the only one its answer goes to) and `+plan: {}` (its plan waits for a yes): taking the card or the mark out of the file does not end the wait. The ticket id `""` holds `+noted`: answers were noted when the sandbox was turned on.
+- **Merge cards orch made** (ORCH-6686): `helper-merges.json` in the orch home, keyed like `sandbox.json`:
+  `{<workspace>: {"owner/name#12": <unix time>}}`, the name in lower case. Written with the sandbox on or off, before the card
+  is in the ticket file, and never taken away. While the sandbox is on for the workspace or one of its tickets, the merge queue
+  only checks these pull requests and merges one on nothing but the person's recorded click. While it is on, a card that cannot be
+  noted is not made, and with a note that cannot be read the queue merges nothing.
 - **Clean start** (ORCH-4380): only while a helper with the sandbox on works. `orch-box-<pid>-<random>/` (0700) in the
   system's temporary folder is its home, settings and temporary folder; deleted when its process ends, and one of a killed
   wrapper at the next start. In the orch home: `sandbox-signin-<hash>` and `.tried` beside it (a lock and the time of the last

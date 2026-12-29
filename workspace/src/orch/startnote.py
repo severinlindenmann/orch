@@ -25,13 +25,19 @@ over what was asked and answered, by whom and when:
 {<workspace>: {<ticket>: {<question id>: {"sum", "used"?, "over"?, "merge"?, "at"?, "no"?}}}}
 Also noted: what a ticket waits for ("+request", "+plan"), so taking it out of the file does not end the wait.
 Code that acts on an answer asks `answer_here` (history.acted_ticket, history.answer_proven) and leaves one
-that is not noted. Turning the sandbox on notes the answers that stand then: until then the files counted."""
+that is not noted. Turning the sandbox on notes the answers that stand then: until then the files counted.
+
+A Merge card (ORCH-6686) holds its pull request for the person, and a helper can make it look answered, take
+it back or take it out of the file. So every pull request orch made one for is noted for good in
+`helper-merges.json`: {<workspace>: {"owner/name#12": <when>}}, with the sandbox on or off. While it is on
+the merge queue merges none of them without the person's own click (`carded`)."""
 
 from __future__ import annotations
 
 import contextlib
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
 
@@ -39,6 +45,8 @@ from orch.errors import Refused
 
 FILE = "helper-starts.json"
 ANSWERS = "helper-answers.json"
+MERGES = "helper-merges.json"
+_PULL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]{1,9})")
 # next to a ticket's question ids: it has another workspace's request card / a plan that waits for a yes
 REQUEST, PLAN = "+request", "+plan"
 ALL = ""  # no ticket has this id: under it, that the answers were noted when the sandbox was turned on
@@ -418,6 +426,84 @@ def answered(root: Path, tid: str, questions: list[dict]) -> None:
         ) from None
 
 
+def _pulls(questions: object) -> set[str]:
+    """The pull requests of the Merge cards among these questions, answered or not."""
+    from orch import review
+
+    urls = (
+        [review.merge_url(q) for q in questions if isinstance(q, dict)] if isinstance(questions, list) else []
+    )
+    found = [_PULL.fullmatch(u) for u in urls if u]
+    return {f"{m[1].lower()}#{int(m[2])}" for m in found if m}  # GitHub names do not care about case
+
+
+def _merges(root: Path) -> dict:
+    """This workspace's noted Merge cards. Refused when the file is there and cannot be read."""
+    from orch import config
+
+    p = _file().with_name(MERGES)
+    try:
+        mine = json.loads(p.read_text(encoding="utf-8")).get(config._perm_key(root), {})
+        return mine if isinstance(mine, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, AttributeError):
+        raise Refused(
+            f"{p} cannot be read, so orch does not know which pull requests a person merges. "
+            "Make it readable, or delete it when it is damaged."
+        ) from None
+
+
+def cards_made(root: Path, questions: object, new: bool = False) -> None:
+    """Note the pull requests of the Merge cards among these questions. Called by tickets.write before they
+    are in the file, and by `carded`. new: orch makes a card now; one that cannot be noted while the sandbox
+    is on is not made."""
+    from orch import config
+
+    pulls = _pulls(questions)
+    if not pulls or _inside():
+        return
+    try:
+        if pulls <= _merges(root).keys():
+            return
+        p = _file().with_name(MERGES)
+        with config._writing(p.with_name(".helper-merges.lock"), p):
+            doc, top = config._read_for_write(p), config._perm_key(root)
+            mine = doc[top] if isinstance(doc.get(top), dict) else {}
+            doc[top] = {**dict.fromkeys(sorted(pulls), time.time()), **mine}
+            config._write_private(p, doc)
+    except (Refused, OSError) as e:
+        if not (new and counts(root)):
+            return
+        if isinstance(e, Refused):
+            raise
+        raise Refused(
+            f"The Merge card is not made: orch cannot write {MERGES} in its own folder ({e.strerror or e}). "
+            "Free some space or make the folder writable, then ask again."
+        ) from None
+
+
+def _all_questions(rows: list[dict]) -> list:
+    return [q for t in rows if isinstance(t.get("questions"), list) for q in t["questions"]]
+
+
+def carded(root: Path, rows: list[dict] = ()) -> set[str]:
+    """Every pull request ("owner/name#12") orch ever made a Merge card for, whatever the ticket files say.
+    rows: tickets just read; a card in them that a limited helper asked for itself is noted here. Empty while
+    the sandbox is off (the files count then). Refused when the note cannot be read."""
+    if not counts(root):
+        return set()
+    seen = _all_questions(rows)
+    cards_made(root, seen)
+    answered_ = [
+        _PULL.fullmatch(str(v["merge"]))
+        for mine in _answers(root).values()
+        for v in mine.values()
+        if isinstance(v, dict) and v.get("merge")
+    ]
+    return {*_merges(root), *_pulls(seen), *(f"{m[1].lower()}#{int(m[2])}" for m in answered_ if m)}
+
+
 def _in_files(root: Path) -> dict:
     """What the ticket files say now, in the note's shape."""
     from orch import runs, tickets
@@ -444,7 +530,10 @@ def _in_files(root: Path) -> dict:
 def answers_stand(root: Path) -> None:
     """The sandbox is about to be turned on: the answers in the files now are the ones that count, but not one
     it refused before (answers_refused). A wait, and a Merge card's answer, is not forgotten."""
+    from orch import tickets
+
     now = _in_files(root)
+    cards_made(root, _all_questions(tickets.list_all(root, include_general=True)))
 
     def change(mine: dict) -> None:
         for tid, had in mine.items():

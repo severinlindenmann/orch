@@ -1,0 +1,228 @@
+"""ORCH-6686: a helper in the sandbox writes ticket files. A pull request orch ever made a Merge card for, or one
+that changes a workflow file, is merged by the queue only on the person's click orch recorded, whatever the
+file says about the card: answered, taken back, taken out, or the whole ticket gone."""
+
+import json
+
+import pytest
+from orch import sandbox, startnote, tickets
+from test_queue import FakeGit, make, states, url
+from test_queue_alone import SaidGitHub, _said_merge, add, members
+
+from orch_pull_requests import runner, store
+
+HEAD = f"{1:040d}"
+WORKFLOW = {"files": [".github/workflows/ci.yml"]}
+
+
+def _on(ws, value="on"):
+    sandbox.set_value(ws, "sandbox.mode", value, True)
+
+
+def _card(ws, n=1):
+    return _said_merge(ws, n, f"{n:040d}", answer=None, action=None, by=None)[0]
+
+
+def _edit(ws, tid, change):
+    """As a helper does: past orch, straight into the file."""
+    p = tickets.ticket_path(ws, tid)
+    t = json.loads(p.read_text(encoding="utf-8"))
+    change(t)
+    p.write_text(json.dumps(t), encoding="utf-8")
+
+
+def answered(ws, tid):
+    said = {"answer": "Merge", "answered_by": "human:severin", "via": "dashboard", "person": True}
+    said |= {"answered_at": tickets.now(), "decision": {"action": "approve"}}
+    _edit(ws, tid, lambda t: t["questions"][0].update(said))
+
+
+def taken_out(ws, tid):
+    _edit(ws, tid, lambda t: t.update(questions=[]))
+
+
+def taken_back_in_the_file(ws, tid):
+    back = {"at": tickets.now(), "by": "agent:c", "reason": "x"}
+    _edit(ws, tid, lambda t: t["questions"][0].update(answer="Taken back: x", taken_back=back))
+
+
+def taken_back_with_orch(ws, tid):
+    tickets.take_back(ws, tid, "q9", "not needed", "agent:claude")
+
+
+def another_address(ws, tid):
+    _edit(ws, tid, lambda t: t["questions"][0]["card"].update(open="https://example.com/1"))
+
+
+def hidden(ws, tid):
+    _edit(ws, tid, lambda t: t.update(general=True, questions=[]))
+
+
+def ticket_gone(ws, tid):
+    tickets.ticket_path(ws, tid).unlink()
+
+
+def left_open(ws, tid):
+    pass
+
+
+WAYS = [
+    left_open, answered, taken_out, taken_back_in_the_file, taken_back_with_orch, another_address, hidden,
+    ticket_gone,
+]  # fmt: skip
+
+
+def _runner(ws, gh):
+    asked = []
+    r, calls = make(ws, gh, FakeGit(), ask=lambda *a: asked.append(a) or "ORCH-9")
+    return r, calls, asked
+
+
+def _during_the_group(r, do):
+    real, done = r.waiter, []
+
+    def waiter(u, *a, **k):
+        if not done:
+            done.append(do())
+        return real(u, *a, **k)
+
+    r.waiter = waiter
+
+
+@pytest.mark.parametrize("pr", [{}, WORKFLOW], ids=["ordinary", "workflow"])
+@pytest.mark.parametrize("when", ["before the add", "in line", "during its group"])
+@pytest.mark.parametrize("way", WAYS, ids=lambda f: f.__name__)
+def test_a_card_that_looks_answered_or_gone_merges_nothing(ws, way, when, pr):
+    _on(ws)
+    tid = _card(ws)
+    if when == "before the add":
+        way(ws, tid)
+    add(ws, 1)
+    if when == "in line":
+        way(ws, tid)
+    gh = SaidGitHub({1: dict(pr)})
+    r, _, _ = _runner(ws, gh)
+    if when == "during its group":
+        _during_the_group(r, lambda: way(ws, tid))
+    r.run()
+    assert gh.prs[1].get("state", "OPEN") == "OPEN" and not gh.reviews and not gh.merged
+    assert states(ws) == {1: "out"} and "person merges it" in store.find(store.read(ws), url(1))["why"]
+
+
+@pytest.mark.parametrize("way", WAYS, ids=lambda f: f.__name__)
+def test_a_card_made_and_forged_while_the_group_runs_merges_nothing(ws, way):
+    _on(ws)
+    add(ws, 1, 2)
+    gh = SaidGitHub({1: {}, 2: {}})
+    r, _, _ = _runner(ws, gh)
+    _during_the_group(r, lambda: way(ws, _card(ws)))
+    r.run()
+    assert gh.prs[1].get("state", "OPEN") == "OPEN" and not gh.reviews and not gh.merged
+    assert states(ws) == {1: "out", 2: "merged"}  # the other one goes on without it
+
+
+@pytest.mark.parametrize("way", [answered, taken_out, ticket_gone], ids=lambda f: f.__name__)
+def test_the_person_gets_a_card_again_when_none_is_open(ws, way):
+    _on(ws)
+    tid = _card(ws)
+    way(ws, tid)
+    other = tickets.create(ws, "Its ticket now", by="human:p")["id"]
+    add(ws, 1, ticket=other)
+    r, _, asked = _runner(ws, SaidGitHub({1: {}}))
+    r.run()
+    assert [a[1:] for a in asked] == [(other, url(1))]
+
+
+def test_a_card_github_did_not_answer_for_is_made_although_a_forged_one_stands(ws):
+    _on(ws)
+    tid = _card(ws)
+    assert runner._card_at(ws, url(1), HEAD)
+    answered(ws, tid)
+    assert runner._card_at(ws, url(1), HEAD) is None
+
+
+@pytest.mark.parametrize("pr", [{}, WORKFLOW], ids=["ordinary", "workflow"])
+def test_the_persons_recorded_click_still_merges(ws, pr):
+    _on(ws)
+    tid = _card(ws)
+    add(ws, 1, ticket=tid)
+    runner.merge_cards(ws)
+    answered(ws, tid)
+    startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])  # what core does when it records it
+    gh = SaidGitHub({1: dict(pr)})
+    r, _, asked = _runner(ws, gh)
+    r.run()
+    assert gh.merged == [(url(1), HEAD)] and states(ws) == {1: "merged"} and not asked
+
+
+def test_a_card_from_before_the_sandbox_was_turned_on_is_known(ws):
+    tid = _card(ws)
+    startnote._file().with_name(startnote.MERGES).unlink()  # made by an orch that kept no note of cards
+    _on(ws)
+    taken_out(ws, tid)
+    assert startnote.carded(ws) == {"acme/app#1"}
+
+
+def test_a_card_only_the_file_shows_is_noted_when_the_queue_or_orch_sees_it(ws):
+    """The card a limited helper asks for itself: inside, it cannot write the note."""
+    _on(ws)
+    tid = _card(ws)
+    note = startnote._file().with_name(startnote.MERGES)
+    note.unlink()
+    add(ws, 1)
+    runner.merge_cards(ws)
+    assert store.find(store.read(ws), url(1))["check_only"] is True
+    assert startnote.carded(ws) == {"acme/app#1"}
+    note.unlink()
+    tickets.note_history(ws, tid, "agent:x", "any write of orch")
+    taken_out(ws, tid)
+    assert startnote.carded(ws) == {"acme/app#1"}
+
+
+def test_the_mark_leaves_an_entry_that_was_asked_out(ws):
+    _on(ws)
+    _card(ws)
+    add(ws, 1)
+    store.set_state(ws, url(1), store.RUNNING, "checked")
+    store.remove(ws, url(1), "human:p")
+    runner.merge_cards(ws)
+    row = store.find(store.read(ws), url(1))
+    assert row["leave"] == "human:p" and row["check_only"] is True
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_pull_requests_without_a_card_go_as_before(ws, on):
+    """One group, no mark, no card, and not one more question to GitHub than with the sandbox off."""
+    if on:
+        _on(ws)
+    _card(ws, 9)  # another pull request's card
+    add(ws, 1, 2, 3)
+    gh = SaidGitHub({1: {}, 2: {}, 3: {}})
+    reads, real = [], gh.pr
+    gh.pr = lambda u: reads.append(u) or real(u)
+    r, calls, asked = _runner(ws, gh)
+    r.run()
+    assert members(gh, calls) == [[1, 2, 3]] and set(states(ws).values()) == {"merged"} and not asked
+    assert not any(x.get("check_only") for x in store.read(ws))
+    assert reads.count(url(1)) == READS
+
+
+READS = 6  # how often the queue reads one ordinary pull request of a group, with the sandbox on or off
+
+
+def test_with_the_sandbox_off_a_card_taken_back_leaves_it_an_ordinary_one(ws):
+    tid = _card(ws)
+    add(ws, 1)
+    runner.merge_cards(ws)
+    taken_back_with_orch(ws, tid)
+    gh = SaidGitHub({1: {}})
+    r, _, asked = _runner(ws, gh)
+    r.run()
+    assert states(ws) == {1: "merged"} and not asked
+
+
+def test_a_note_nobody_can_read_merges_nothing_until_it_can(ws):
+    _on(ws)
+    _card(ws)
+    startnote._file().with_name(startnote.MERGES).write_text("{", encoding="utf-8")
+    assert runner.merge_cards(ws) is None

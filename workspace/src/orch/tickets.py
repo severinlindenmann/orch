@@ -853,14 +853,15 @@ def drop_link_keys(obj, own: tuple | list = ()):
 def write(root: Path, ticket: dict) -> None:
     """Lock-free atomic write (tmp + fsync + os.replace). Callers hold the lock. The temp file names the
     ticket, so the next writer cleans up after a writer that was killed before the replace."""
+    from orch import startnote
+
     drop_link_keys(ticket, own_link_secrets(root))
     settle_waits(ticket)
     p = ticket_path(root, ticket["id"])
     people.stamp_lines(root, history.created_lines(ticket))  # new lines name the person and device (list on)
     if given := history.created_answers(ticket):  # ORCH-6679: before the file, so nobody acts on it unnoted
-        from orch import startnote
-
         startnote.answered(root, ticket["id"], given)
+    startnote.cards_made(root, ticket.get("questions"), new=bool(history.created_answers(ticket, "asked")))
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".tmp-{ticket['id']}-", suffix=".json")
     try:

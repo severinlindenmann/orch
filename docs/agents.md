@@ -83,7 +83,9 @@ itself cannot open is closed for the helper too.
 While it is on, a helper's orch commands work for its own ticket only: it reads other tickets, but changes no other
 ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
 answer its own question. An answer it writes into a ticket's file itself sends, starts, merges and deploys nothing: orch
-acts only on answers it recorded. An answer from before the sandbox was turned on counts. orch's settings are closed to it, so it cannot make its sandbox stricter either.
+acts only on answers it recorded. An answer from before the sandbox was turned on counts.
+A pull request orch ever made a Merge card for is merged only by a person's own click while the sandbox is on: the merge
+queue checks it and asks with a new card, also when the card was taken back or is gone from the ticket. orch's settings are closed to it, so it cannot make its sandbox stricter either.
 A helper that needs a closed folder or address asks for it with `orch ask <ticket> "<why>" --folder <path>` (or
 `--address <name>`) and goes on with its other steps. The ticket shows what it was stopped at. **Allow for this ticket**
 is a person's click only (someone who may start work); it holds for that ticket until it is done, and **Take back** ends it

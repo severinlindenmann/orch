@@ -281,7 +281,9 @@ def test_inside_a_limited_helper_the_ticket_reads_as_it_is(proj, new_ticket, mon
 
 
 def test_the_note_moves_with_the_workspace():
-    assert startnote.ANSWERS in workspace_move.FOLDER_KEYED
+    assert (
+        startnote.ANSWERS in workspace_move.FOLDER_KEYED and startnote.MERGES in workspace_move.FOLDER_KEYED
+    )
 
 
 def _request(proj, new_ticket):
@@ -389,6 +391,70 @@ def test_an_answer_refused_once_stays_refused_after_off_and_on(proj, new_ticket)
     _answer(proj, tid, later, "Yes")  # given while it was off: counts when it is on again
     _on(proj)
     assert _by(proj, tid, qid) == history.SYNC_BY and _by(proj, tid, later) == ME
+
+
+# ------------------------------------------------------------------ Merge cards (ORCH-6686)
+
+PULL = "https://github.com/Acme/App/pull/7"
+
+
+def _merge_card(root, tid, url=PULL):
+    card = {"kind": "link", "open": url, "ok_label": "Merge"}
+    act = json.dumps({"merge": url, "head": "a" * 40})
+    return tickets.ask(root, tid, "Merge it?", [], None, "agent:claude", action=act, card=card)[1]["id"]
+
+
+@pytest.mark.parametrize("before", [True, False], ids=["asked with it off", "asked with it on"])
+def test_a_merge_card_orch_made_is_known_whatever_the_file_says(proj, new_ticket, before):
+    if not before:
+        _on(proj)
+    tid = new_ticket()
+    _merge_card(proj, tid)
+    if before:
+        assert startnote.carded(proj) == set()  # off: the files count
+        _edit(proj, tid, lambda t: t.update(questions=[]))
+        _on(proj)
+    _edit(proj, tid, lambda t: t.update(questions=[]))
+    tickets.ticket_path(proj, tid).unlink()
+    assert startnote.carded(proj) == {"acme/app#7"}
+
+
+def test_a_merge_card_that_cannot_be_noted_is_not_made_but_the_ticket_is_still_written(
+    proj, new_ticket, monkeypatch
+):
+    _on(proj)
+    tid, old = new_ticket(), new_ticket()
+    _merge_card(proj, old)
+    note = startnote._file().with_name(startnote.MERGES)
+    note.write_text("{", encoding="utf-8")
+    with pytest.raises(Refused, match="helper-merges.json"):
+        _merge_card(proj, tid)
+    assert tickets.load(proj, tid)["questions"] == []
+    tickets.note_history(proj, old, "agent:x", "goes on")  # its card stands since before
+    with pytest.raises(Refused, match="which pull requests a person merges"):
+        startnote.carded(proj)
+    note.unlink()
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(startnote, "_merges", full)
+    with pytest.raises(Refused, match="not made.*No space left"):
+        _merge_card(proj, tid)
+
+
+def test_inside_a_limited_helper_no_merge_card_is_noted_and_the_ask_goes_through(
+    proj, new_ticket, monkeypatch
+):
+    _on(proj)
+    tid = new_ticket()
+    with monkeypatch.context() as m:
+        m.setattr(runtoken, "_NOW", {"ticket": tid})
+        m.setattr(startnote, "_merges", lambda root: pytest.fail("read inside"))
+        startnote.cards_made(proj, [{"action": {"merge": PULL}, "card": {"kind": "link"}}], new=True)
+        card = {"kind": "link", "open": PULL, "ok_label": "Merge"}
+        startnote.cards_made(proj, [{"action": {"merge": PULL}, "card": card}], new=True)
+    assert startnote.carded(proj) == set()
 
 
 def test_a_workspace_on_before_answers_were_noted_takes_them_in_by_off_and_on(proj, new_ticket):

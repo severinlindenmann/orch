@@ -299,6 +299,30 @@ def test_a_helper_reads_the_persons_answer_as_the_persons(ws, inside, synced):  
 
 
 @limited
+def test_a_limited_helper_cannot_make_orch_forget_a_merge_card(ws, inside):  # noqa: F811
+    """ORCH-6686: it may take its card back and write its ticket's file, but not reach the note."""
+    from orch import startnote
+
+    tid, url = ws.tids[0], "https://github.com/acme/app/pull/7"
+    sandbox.set_value(ws, "sandbox.mode", "required", True)
+    card = {"kind": "link", "open": url, "ok_label": "Merge"}
+    act = json.dumps({"merge": url, "head": "a" * 40})
+    q = tickets.ask(ws, tid, "Merge it?", [], None, "agent:claude", action=act, card=card)[1]
+    note = startnote._file().with_name(startnote.MERGES)
+    before, t = note.read_bytes(), tickets.ticket_path(ws, tid)
+    out, _ = inside(
+        ws,
+        tid,
+        f"cat '{note}' && echo READ; echo x >> '{note}' && echo WROTE; rm -f '{note}' && echo GONE; "
+        f"mv '{note}' ./n && echo MOVED; ORCH ask {tid} 'no need' --take-back {q['id']} && echo BACK; "
+        f"sed 's/Merge it/Other/' '{t}' > ./t && cat ./t > '{t}' && echo FORGED",
+    )
+    assert not any(w in out for w in ("READ", "WROTE", "GONE", "MOVED")), out
+    assert "BACK" in out and "FORGED" in out, out
+    assert note.read_bytes() == before and startnote.carded(ws) == {"acme/app#7"}
+
+
+@limited
 def test_a_helper_makes_its_copy_and_commits_there(ws, inside):  # noqa: F811
     tid = ws.tids[0]
     config.set_copies_mode(ws, "always")  # again: `inside` brought another orch home
