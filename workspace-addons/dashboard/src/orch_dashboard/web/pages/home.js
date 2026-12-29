@@ -112,7 +112,15 @@ const needActs = row => !snapshot && /^[a-z][a-z0-9-]{1,31}$/.test(String(row.so
 async function needActRun(row, a) {
   const result = a.op ? await act(a.op, {}) : await act('addon.act', {addon:row.source, verb:a.verb, target:a.target});
   if (!a.sign) window.orch.toast(result.ok ? 'Done.' : changeError(result), result.ok ? 'ok' : 'error');
+  if (!result.ok && result.status && !a.op) await needsReload();
   return result;
+}
+// ORCH-6688: an add-on refused a click, often because what the row says changed meanwhile: the page shows it as it is now
+async function needsReload() {
+  try {
+    const res = await fetch('/api/state?fresh=1', {cache:'no-store'});
+    if (res.ok) accept(await res.json());
+  } catch (_) { /* the next refresh brings it */ }
 }
 function needActionsRow(row, key) {
   // ORCH-4920: a row whose one button opens the add-on's own page: what is wrong, the facts, the page
