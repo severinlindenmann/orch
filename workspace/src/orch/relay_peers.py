@@ -1284,12 +1284,12 @@ def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
         "who": who,
         "title": f"{who} asks this workspace to do something",
         "said": said,
-        "to": msg["from"],
     }
     card |= {"notes": relayask.request_notes(who), **relayask.first_and_whole(root, msg["body"].get("text"))}
     if whole:
         card["more"] = f"({shortened(whole)})"  # the person sees that this is not all of it
-    startnote.gate(root, tid, startnote.REQUEST)  # first: not noted, no card, and the next pull tries again
+    # first: not noted, no card, and the next pull tries again
+    startnote.gate(root, tid, startnote.REQUEST, to=msg["from"])
     try:
         _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:request", request=card)
     except BaseException:

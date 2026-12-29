@@ -289,8 +289,8 @@ def _request(proj, new_ticket):
     tid = new_ticket()
     ext = {"from": THEM, "origin": "workspace"}
     tickets.apply_op(proj, tid, lambda t: t.setdefault("ext", {}).update(relay=ext), by=tickets.SYSTEM)
-    startnote.gate(proj, tid, startnote.REQUEST)
-    card = {"kind": "relay:request", "request": {"to": THEM}}
+    startnote.gate(proj, tid, startnote.REQUEST, to=THEM)
+    card = {"kind": "relay:request", "request": {"who": "Them"}}
     return tid, _asked(proj, tid, "They ask", (relayask.DO, relayask.DECLINE), **card)
 
 
@@ -316,14 +316,23 @@ def test_a_card_from_before_the_sandbox_is_waited_for_too(proj, new_ticket):
     assert relayask.guarded(proj, tickets.load(proj, tid))
 
 
-def test_a_decline_goes_only_to_the_workspace_the_request_card_named(proj, new_ticket, monkeypatch):
+@pytest.mark.parametrize("before", [False, True])
+def test_a_decline_goes_only_to_the_workspace_that_asked(proj, new_ticket, monkeypatch, before):
     got = []
     monkeypatch.setattr(relay, "send_text", lambda *a, **k: got.append(a))
     monkeypatch.setattr(relay, "_asked_here", lambda root, a: True)
-    _on(proj)
+    if not before:
+        _on(proj)
     tid, qid = _request(proj, new_ticket)
+    if before:  # the card is from before the sandbox was turned on
+        _on(proj)
     _answer(proj, tid, qid, relayask.DECLINE)
-    _edit(proj, tid, lambda t: t["ext"]["relay"].update({"from": "ws_other", "request_message": "m_y"}))
+
+    def other(t):  # with a card of the helper's own in front of the real one
+        t["ext"]["relay"].update({"from": "ws_other", "request_message": "m_y"})
+        t["questions"].insert(0, {"id": "q9", "kind": "relay:request", "request": {"to": "ws_other"}})
+
+    _edit(proj, tid, other)
     line = relayask.decline(proj, tickets.load(proj, tid), "because")
     assert relayask.MOVED in line and got == []
 
@@ -455,3 +464,40 @@ def test_a_request_whose_card_could_not_be_asked_waits_for_none(proj, new_ticket
     with pytest.raises(Refused, match="busy"):
         relay._ask_request(proj, tid, "Them", msg, "agent:relay")
     assert not startnote.gated(proj, tid, startnote.REQUEST)
+
+
+def test_a_note_that_cannot_be_read_lets_nothing_out_and_loses_no_message(proj, new_ticket, monkeypatch):
+    _on(proj)
+    tid = new_ticket()
+    held = {"m_a": {"id": "m_a", "ticket": tid, "hold": startnote.REQUEST, "from": THEM}}
+    monkeypatch.setattr(relay, "pickups", lambda root: [dict(r) for r in held.values()])
+    monkeypatch.setattr(relay, "_pickups_edit", lambda root, fn: fn(held))
+    note = startnote._file().with_name(startnote.ANSWERS)
+    was = note.read_text(encoding="utf-8")
+    note.write_text("{", encoding="utf-8")
+    assert relay._waiting_request(proj, tid) == startnote.REQUEST
+    assert relayask.guarded(proj, tickets.load(proj, tid))
+    relayask.apply_answers(proj)
+    assert held["m_a"]["hold"] == startnote.REQUEST
+    note.write_text(was, encoding="utf-8")
+    relayask.apply_answers(proj)
+    assert "hold" not in held["m_a"] and "not_started" not in held["m_a"]
+
+
+def test_the_start_prompt_keeps_the_plan_first_until_the_person_s_own_yes(proj):
+    _on(proj)
+    tid = tickets.create(proj, "Plan me", ME, plan_first=True)["id"]
+    qid = _asked(proj, tid, runs.PLAN_READY, (runs.PLAN_START, "Change"))
+
+    def rule():
+        t = tickets.load(proj, tid)
+        fresh = runs.fresh_prompt(t, [], proj)
+        return runs._plan_first_plan({"id": tid, "plan_first": True})[0] in fresh
+
+    assert rule()
+    _forge(proj, tid, qid, runs.PLAN_START)
+    _edit(proj, tid, lambda t: t.pop("plan_first"))
+    assert rule()
+    _edit(proj, tid, lambda t: t["questions"][0].update(answer=None, answered_by=None))
+    _answer(proj, tid, qid, runs.PLAN_START)
+    assert not rule()

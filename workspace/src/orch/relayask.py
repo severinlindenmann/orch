@@ -204,8 +204,7 @@ def _target(root: Path, t: dict) -> tuple[str, str]:
     came from the workspace the ticket names (a ticket file alone never picks where words go)."""
     r = (t.get("ext") or {}).get("relay") or {}
     frm = r.get("from")
-    to = ((request_question(t) or {}).get("request") or {}).get("to")
-    if to and to != frm:
+    if not startnote.goes_to(root, t["id"], frm):
         raise Refused(MOVED)
     for mid in reversed([r.get("request_message"), *(r.get("messages") or [])]):
         if (
@@ -705,6 +704,11 @@ def apply_answers(root: Path) -> list[str]:
                 turned_down[r["id"]] = t["id"]
         elif r["id"] in (((t.get("ext") or {}).get("relay") or {}).get("left") or []):
             decided[r["id"]] = ("drop", "the person moved it")  # ORCH-5582
+        elif r["hold"] == startnote.REQUEST and startnote.unreadable(root):
+            continue  # held only because the note could not be read: asked again on the next pass
+        elif r["hold"] == startnote.REQUEST and not startnote.gated(root, t["id"], startnote.REQUEST):
+            decided[r["id"]] = ("go", None)  # it can be read again and no card waits here
+            cards[r["id"]] = (t, {})
         elif q is None or q.get("taken_back"):
             decided[r["id"]] = ("drop", "its question is gone")
         elif q.get("kind") == "relay:allow":  # ORCH-6417: a line on a task that waits goes on with the task

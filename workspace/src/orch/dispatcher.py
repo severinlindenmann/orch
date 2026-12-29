@@ -457,15 +457,8 @@ def _own_items(root: Path) -> set[str]:
 
 def _plan_waits(root: Path, t: dict) -> bool:
     """The person has not said yes to this ticket's plan yet (a yes a limited helper wrote is none)."""
-
-    def real(q) -> bool:
-        return (
-            not isinstance(q, dict) or q.get("answer") is None or startnote.answer_here(root, t.get("id"), q)
-        )
-
-    qs = [q if real(q) else {**q, "answer": None} for q in t.get("questions") or []]
-    first = t.get("plan_first") or startnote.gated(root, t.get("id"), startnote.PLAN)
-    return runs._plan_open({**t, "plan_first": first, "questions": qs}) or any(
+    t = startnote.plan_ticket(root, t)
+    return runs._plan_open(t) or any(
         isinstance(q, dict)
         and q.get("answer") is None
         and not q.get("taken_back")
@@ -473,7 +466,7 @@ def _plan_waits(root: Path, t: dict) -> bool:
             str(q.get("text") or "").startswith(runs.PLAN_READY)
             or (isinstance(q.get("card"), dict) and q["card"].get("kind") == "plan")
         )
-        for q in qs
+        for q in t["questions"]
     )
 
 

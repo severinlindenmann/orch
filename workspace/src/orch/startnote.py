@@ -432,7 +432,8 @@ def _in_files(root: Path) -> dict:
                     did += ids if isinstance(ids, list) else []  # a helper may have written anything there
         sums = {k: {**v, "used": True} if k in did else v for k, v in sums.items()}
         if any(isinstance(q, dict) and q.get("kind") == "relay:request" for q in t.get("questions") or []):
-            sums[REQUEST] = {}
+            r = (t.get("ext") or {}).get("relay")
+            sums[REQUEST] = {"to": r.get("from") if isinstance(r, dict) else None}
         if runs._plan_open(t):
             sums[PLAN] = {}
         if sums:
@@ -452,7 +453,7 @@ def answers_stand(root: Path) -> None:
                 if v is None:
                     if key.startswith("+") or "merge" in old or "no" in old:
                         now.setdefault(tid, {})[key] = old
-                elif v.get("sum") and old.get("no") == v["sum"]:
+                elif key.startswith("+") or (v.get("sum") and old.get("no") == v["sum"]):
                     now[tid][key] = old
                 elif old.get("sum") == v.get("sum"):
                     v |= {k: True for k in ("used", "over") if old.get(k)}
@@ -481,22 +482,53 @@ def answers_refused(root: Path) -> None:
     _answers_change(root, change)
 
 
-def gate(root: Path, tid: str, name: str, on: bool = True) -> None:
-    """While the sandbox is on: keep out of a helper's reach that this ticket waits (REQUEST, PLAN).
-    on False: it does not after all."""
+def gate(root: Path, tid: str, name: str, on: bool = True, **more) -> None:
+    """While the sandbox is on: keep out of a helper's reach that this ticket waits (REQUEST, with `to`: the
+    workspace that asked; PLAN). on False: it does not after all."""
 
     def change(mine: dict) -> None:
         had = {k: v for k, v in (mine.get(tid) or {}).items() if k != name}
-        mine[tid] = {**had, name: {}} if on else had
+        mine[tid] = {**had, name: more} if on else had
 
     if counts(root):
         _answers_change(root, change)
 
 
+def unreadable(root: Path) -> bool:
+    """The note is there and cannot be read now: nobody can tell what waits."""
+    try:
+        return not isinstance(json.loads(_file().with_name(ANSWERS).read_text(encoding="utf-8")), dict)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, Refused):
+        return True
+
+
 def gated(root: Path, tid: object, name: str) -> bool:
     if not counts(root) or _inside() or not isinstance(tid, str):
         return False
-    return name in (_answers(root).get(tid) or {})
+    mine = _answers(root)
+    return name in (mine.get(tid) or {}) if mine else unreadable(root)
+
+
+def goes_to(root: Path, tid: str, frm: object) -> bool:
+    """Is `frm` the workspace whose request this ticket was made for? The ticket's file and the cards in it
+    are a helper's to write, the note is not."""
+    if not gated(root, tid, REQUEST):
+        return True
+    return ((_answers(root).get(tid) or {}).get(REQUEST) or {}).get("to") == frm
+
+
+def plan_ticket(root: Path, t: dict) -> dict:
+    """The ticket as whoever asks "has the person said yes to its plan?" reads it: "Show plan first" as it was
+    set, and no yes that orch did not record."""
+
+    def real(q) -> bool:
+        return not isinstance(q, dict) or q.get("answer") is None or answer_here(root, t.get("id"), q)
+
+    first = t.get("plan_first") or gated(root, t.get("id"), PLAN)
+    qs = [q if real(q) else {**q, "answer": None} for q in t.get("questions") or []]
+    return {**t, "plan_first": first, "questions": qs}
 
 
 def answer_here(root: Path, tid: object, q: dict) -> bool:
