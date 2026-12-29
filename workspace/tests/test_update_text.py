@@ -823,6 +823,7 @@ def test_call_adds_the_overrides_to_the_callers_environment(proj, monkeypatch):
         return type("R", (), {"stdout": "{}", "stderr": "", "returncode": 0})()
 
     monkeypatch.setattr(services.subprocess, "run", fake_run)
+    monkeypatch.setattr(services, "WINDOWS", False)  # the fake stands in for the call
     monkeypatch.setenv("HOME", "/caller/home")
     monkeypatch.setenv("PATH", "/caller/path")
     monkeypatch.setenv("CODEX_HOME", "/caller/codex")
