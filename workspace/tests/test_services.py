@@ -797,6 +797,7 @@ def test_a_service_started_with_a_short_path_still_finds_an_installed_tmux(tmp_p
         return subprocess.CompletedProcess(argv, 0, "{}", "")
 
     monkeypatch.setattr(services.subprocess, "run", run)
+    monkeypatch.setattr(services, "WINDOWS", False)  # the fake stands in for the call
     monkeypatch.setattr(launchenv, "TMUX_DIRS", (brew,))
     monkeypatch.setenv("PATH", short)
     services._call(tmp_path, "dashboard", {"run": "x_addon"}, "start")
