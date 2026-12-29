@@ -163,9 +163,28 @@ def filter_ticket(root, path, doc, local, remote):
     return doc
 
 
+def _record(root, tid, addon, value, by):
+    """ORCH-6687: with the helper sandbox on, a field an add-on starts work on counts only when orch recorded who set
+    it. The caller proved that a person allows this value; called before it is in the file."""
+    from orch import startnote
+
+    if isinstance(value, dict):
+        startnote.field_set(root, tid, addon, value, by)
+        for name in startnote.recorded_fields(root):
+            owner, _, key = name.partition(".")
+            if owner == addon and key not in value:
+                startnote.field_gone(root, tid, addon, key)
+    else:
+        startnote.field_gone(root, tid, addon)
+
+
 def approve(root, tid, addon, args):
+    from orch import ownerpick
+
     from .step import document, encoded, step_lock, write
 
+    # the page's one-time proof or a terminal outside a helper; a name in --by alone is none. Used up, needed or not
+    person = ownerpick.person_here(root, getattr(args, "by", None))
     if not _TID.fullmatch(str(tid)):
         raise repo.Refused("No single held change for this ticket and add-on")
     with step_lock(root), syncgate.hold(root), tickets.sync_apply(root, tid):
@@ -195,6 +214,8 @@ def approve(root, tid, addon, args):
         else:
             ext[addon] = block["value"]
         document(path, encoded(doc))
+        if person:
+            _record(root, tid, addon, block["value"], tickets.acting_by(args))
         # #540: the choice is used once, here (the value is written into this machine's ticket now).
         store = cli.read(root, "approved")
         if not isinstance(store.get(tid), dict):

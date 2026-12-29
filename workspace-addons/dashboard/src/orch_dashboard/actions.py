@@ -4658,7 +4658,8 @@ DRAFT_GRANT_OPS = frozenset(
     }
 )
 # ORCH-6481: an add-on's button whose command adds a workspace to a chat for the person
-GRANT_ACTS = frozenset({("factory", "ask")})
+# ORCH-6687: and Allow of what another computer changed, recorded as said by a person
+GRANT_ACTS = frozenset({("factory", "ask"), ("sync", "allow")})
 # ORCH-818: a signed-in Start may raise a session's permission mode; without a session no grant, and the core
 # refuses a raise (keeping or lowering it starts as before)
 SESSION_GRANT_OPS = frozenset({"session.new"})
