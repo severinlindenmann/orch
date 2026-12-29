@@ -5,7 +5,7 @@ import urllib.request
 
 import pytest
 
-from orch_files import preview, server, state
+from orch_files import index, preview, server, state
 
 # An answer takes milliseconds; a starved CI machine once took over 5 s for one (ORCH-4765). Only a hang gets here.
 WAIT = 60
@@ -145,6 +145,16 @@ def test_previews_per_kind(srv):
     env = pv("prod.env")
     assert env["private"] and "text" not in env and env["download"] is None
     assert get(srv, "/api/preview?p=nope.md")[0] == 404
+
+
+def test_a_table_saved_by_a_windows_excel_is_a_table_with_its_letters(built):
+    """ORCH-6583: "Jürg;95" in Windows letters was shown as an unknown file."""
+    (built / "Finance/umsatz.csv").write_bytes("Name;Betrag\r\nJürg;95\r\n".encode("cp1252"))
+    (built / "Finance/broken.csv").write_bytes(b"\x00\x01\xfc")
+    index.refresh(built)
+    item = preview.build(built, "Finance/umsatz.csv")
+    assert (item["type"], item["text"]) == ("table", "Name;Betrag\r\nJürg;95\r\n")
+    assert preview.build(built, "Finance/broken.csv")["type"] == "file"
 
 
 def test_preview_cache_and_cap(built):

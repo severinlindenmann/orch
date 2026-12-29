@@ -76,7 +76,8 @@ request's own run). A pull request that touches the relay path also runs the wor
 MSG-G (ORCH-2552, `e2e-w2w.yml`: two jobs at once, `MSG flows (1/2)` and `(2/2)`, each with three test workspaces on a local relay with a scripted helper), and so does
 its queue group, so a break of workspace messaging is red before the merge. The relay path is the filter `w2w` in
 `ci.yml`: `relay/`, the relay client, Chat, messaging and phone view modules of `workspace/src/orch/`, the automation
-add-on's code, the relay contracts and the flows themselves. Each flow runs in exactly one of the two jobs
+add-on's code, the relay contracts, the flows themselves, and the four files that word what every command says
+(`cli.py`, `nextstep.py`, `refusals.py`, `errors.py`: the flows read those lines, ORCH-6650). Each flow runs in exactly one of the two jobs
 (split by measured time, ORCH-6347; `brand/tests/test_ci_w2w.py` holds both lists). The servers' build comes from a cache that only a run
 on develop writes, so the push to develop that changes the relay path runs the job too. These test servers are built
 without link-time optimisation (ORCH-6504; `e2e-story.yml` reads the same cache and sets the same). The phone walk in the iOS
@@ -395,6 +396,10 @@ The VM is ARM64, so release checks and pull requests keep GitHub's x86-64 Window
 and the dispatcher stays idle. Logs: `~/.orch-test/winvm-runs/` on the Mac.
 
 A draft pull request gets no CI run; marking it ready starts one.
+
+**The short add-on jobs have 20 minutes (ORCH-6591).** Their suites take under 7, but `actions/checkout` sometimes
+sits on its download: on 28 Dec 8 to 9 minutes, and the 10 minute limits of `addons / browse` and `addons / sync`
+cancelled two green-so-far jobs in two queue groups. `brand/tests/test_ci_addon_limits.py` keeps the room.
 
 Time limits (ORCH-1050): every workspace part has a limit (15 minutes, Windows 20) and a "Time used" step that writes
 a warning once a part passes 70 percent of it. Windows parts are split by measured time

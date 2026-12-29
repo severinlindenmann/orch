@@ -522,9 +522,15 @@ def addon_manifests() -> list[Path]:
     )
 
 
+# the computer's half of network reach; no workspace can turn it on before the workspace's half (ORCH-5234)
+NOT_AN_ADDON_YET = {"network-reach"}
+
+
 def test_every_addon_package_has_a_manifest():
     """R1.2: every add-on with code plugs in through orch-addon.toml (placeholders without src/ excepted)."""
     for src in sorted((ROOT / "workspace-addons").glob("*/src")):
+        if src.parent.name in NOT_AN_ADDON_YET:
+            continue
         assert list(src.glob("*/orch-addon.toml")), f"{src.parent.name}: no orch-addon.toml"
 
 

@@ -84,9 +84,11 @@ def _parents() -> dict[int, int] | None:
         return table
     if os.name == "nt":
         return None
+    from orch import procs
+
     try:
         out = subprocess.run(
-            ["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=5, check=True
+            [procs.PS, "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=5, check=True
         ).stdout
         for row in out.splitlines():
             a, b = row.split()

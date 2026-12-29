@@ -144,7 +144,7 @@ test('turning on says one plain sentence and keeps the technical lines behind De
 });
 
 // The add-on page's own options (W-011, W-059) are drawn by other parts of settings.js: stand-ins here.
-const OWN_STUBS = "const SYNC = 'sync', syncUi = {card: null}; const syncInfoLine = () => null, syncCard = () => null, sharingOn = () => false;\n";
+const OWN_STUBS = "const SYNC = 'sync', syncUi = {card: null}; const backupPlaced = () => true, backupMade = () => true, backupNoneChip = () => null, addonOnWord = a => h('span', {className:'switch-text'}, a.active ? 'On' : 'Off'); const syncInfoLine = () => null, syncCard = () => null, sharingOn = () => false;\n";
 // 20/21: Remove is offered, except for the add-ons that are part of orch (said plainly)
 test('the add-on page offers Remove, and says plainly when the add-on is part of orch', () => {
   const ctx = settingsCtx({

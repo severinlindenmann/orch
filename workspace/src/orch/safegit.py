@@ -39,6 +39,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -1042,6 +1043,18 @@ def run_bytes(
     if argv is None:
         return extra[0], b"", extra[1]
     return _raw_bytes(argv, cwd, timeout, None, root, extra or None, max_bytes)
+
+
+def settings(ask: str, file: Path | None, root: Path) -> tuple[int, str, str]:
+    """(exit code, output, error) of the settings whose names match `ask`, with where each stands: of this
+    one file without what it includes, or (file None) of the computer and the person. It names no project,
+    so it works for a damaged one, and reading settings runs no filter or other program."""
+    cwd = Path(tempfile.gettempdir())
+    if why := unusable_root(root):
+        return REFUSED, "", why
+    argv = ["git", *base_args(_NOOP, True, _no_hooks(cwd, root)), "config", "--null", "--show-origin"]
+    argv += ["--file", str(file), "--no-includes"] if file is not None else ["--includes"]
+    return _raw([*argv, "--get-regexp", ask], cwd, 15, None, root)
 
 
 # ---------------------------------------------------------------- a copy's own origin (ORCH-5363)
