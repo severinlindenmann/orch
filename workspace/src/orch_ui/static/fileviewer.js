@@ -34,7 +34,7 @@
     const r = await fetch(url);
     if (r.status === 413) throw Object.assign(new Error('large'), {large:true});
     if (!r.ok) throw new Error('no');
-    return r.text();
+    return window.UI?.textOf ? window.UI.textOf(await r.arrayBuffer()) : r.text();
   }
   async function fetchJson(url) {
     const r = await fetch(url);
@@ -134,8 +134,7 @@
   }
   R.table = async (f, stage) => {
     const text = await fetchText(urlOf(f));
-    const tsv = /\.tsv$/i.test(f.name);
-    const {columns, rows} = parseDelimited(text, tsv ? '\t' : ',');
+    const {columns, rows} = parseDelimited(text, window.UI?.tableSep?.(text, f.name) || ',');
     const shown = rows.slice(0, 200);
     const note = el('p', 'fv-note meta');
     note.append(rows.length > 200 ? 'Showing the first 200 of ' + num(rows.length) + ' rows. Search and sort apply to these 200 rows. ' : 'Showing all ' + num(rows.length) + (rows.length === 1 ? ' row. ' : ' rows. '));

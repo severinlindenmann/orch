@@ -507,7 +507,7 @@ def test_view_keeps_the_saved_setting_when_the_status_cannot_be_read(root, capsy
     )
     assert [o["label"] for o in view["blocks"][0]["options"] if o["selected"]] == ["On this computer only"]
     assert (
-        view["notice"].startswith("Can\u2019t read sync status")
+        view["notice"].startswith("Can\u2019t read the backup status")
         and "Nothing here was changed" in view["notice"]
     )
     assert view["button"] == {"label": "Try again", "action": {"op": "addon.refresh"}}

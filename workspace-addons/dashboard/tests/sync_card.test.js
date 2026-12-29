@@ -118,14 +118,14 @@ test('ORCH-5699: Backup turned on with no place picked never says that Backup is
   vm.runInContext("addons = () => [{name:'sync', active:true, dashboard:{label:'Backup'}}];", c);
   const row = () => text(byKey(c.addonDetailPage(sync), 'addon-detail-switch'));
   ui.card = {...BASE, mode:'off', shown:'off'};
-  assert.match(row(), /^Backup add-on Choose below where to keep a copy\./);
+  assert.match(row(), /^Backup No copy is kept\. Choose below where to keep one\. Added, no backup yet/);
   assert.doesNotMatch(text(c.addonDetailPage(sync)), /Backup is on|Keeps a copy/);
   assert.equal(text(byKey(c.addonDetailPage(sync), 'sync-line')), 'Backup is off: no copy is kept.');
   ui.card = null;   // not read yet: no claim either way
   assert.doesNotMatch(row(), /Backup is on|Backup is off|copy/);
   ui.card = {...BASE};
   assert.match(row(), /^Backup is on Keeps a copy\./);
-  ui.card = {...BASE, mode:'off', shown:'off', copy:{on:true}};   // the encrypted copy runs on its own
+  ui.card = {...BASE, mode:'off', shown:'off', copy:{on:true, last_ok:'2026-11-11T10:15:00Z'}};   // the encrypted copy runs on its own
   assert.match(row(), /^Backup is on Keeps a copy\./);
   assert.match(text(byKey(c.addonDetailPage({...sync, active:false}), 'addon-detail-switch')), /^Backup is off/);
 });
@@ -143,7 +143,7 @@ test('turned on just now: "On this computer only" is offered in the review line,
 
 test('the status line, one state at a time; files not synced; Details with the last error and the names', () => {
   const {c, ui} = context();
-  const cases = {synced:'Last synced 10:15', never:'Not synced yet', offline:'No connection. Backup goes on by itself.', syncing:'Syncing…', paused:'Paused, review below'};
+  const cases = {synced:'Last backup 10:15', never:'No backup yet', offline:'No connection. Backup goes on by itself.', syncing:'Backing up…', paused:'Paused, review below'};
   for (const [shown, want] of Object.entries(cases)) {
     ui.card = {...BASE, shown};
     const card = c.syncCard(ON);
@@ -156,16 +156,60 @@ test('the status line, one state at a time; files not synced; Details with the l
   ui.card = {...BASE, shown:'offline', last_error:'offline', not_synced:[{name:'scans-march.zip', why:'too big, stays on this computer'},
     {name:'payroll-access.txt', why:'may contain a password or access key'}]};
   const card = c.syncCard(ON);
-  assert.equal(text(byKey(card, 'sync-skipped')), '2 files not synced');
-  assert.equal(text(byKey(card, 'sync-last-error')), 'Last error 10:15: could not reach the sync address.');
+  assert.equal(text(byKey(card, 'sync-skipped')), '2 files not backed up');
+  assert.equal(text(byKey(card, 'sync-last-error')), 'Last error 10:15: could not reach the backup address.');
   assert.deepEqual(all(byKey(card, 'sync-details'), n => n.tag === 'li').map(text),
-    ['Last error 10:15: could not reach the sync address.', 'Not synced: scans-march.zip (too big, stays on this computer)', 'Not synced: payroll-access.txt (may contain a password or access key)']);
+    ['Last error 10:15: could not reach the backup address.', 'Not backed up: scans-march.zip (too big, stays on this computer)', 'Not backed up: payroll-access.txt (may contain a password or access key)']);
   ui.card = {...BASE, mode:'off', shown:'off'};
   const off = c.syncCard(ON);
   assert.equal(byKey(off, 'sync-status'), undefined);
   assert.equal(byKey(off, 'sync-details'), undefined);
   assert.equal(byKey(off, 'sync-where-off').checked, true);
   assert.doesNotMatch(text(c.syncCard(ON)), /\b(git|rebase|commit|branch|VPN)\b/i);
+});
+
+// ORCH-6583 (owner's yes, 28 Dec): the page has one word, Backup; the commands and the add-on's own texts keep sync.
+const SEEN = n => typeof n === 'string' ? n : !n ? '' : [n.attrs?.['aria-label'], n.attrs?.placeholder, n.attrs?.title, ...(n.children || []).map(SEEN)].filter(Boolean).join(' ');
+test('the Backup page and its settings never say sync, whatever state the add-on is in', () => {
+  const extra = {public:'https://a.example/x', history:[{at:'2026-11-11T09:15:00Z', ok:false, text:'A synced ticket is dated in the future'}],
+    not_synced:[{name:'sync-notes.txt', why:"its name has a character sync can't send (like : or ?): rename it to sync it"}], not_synced_more:2};
+  const errors = [null, 'offline', 'Not synced: tickets/t_abc123.json: path', 'Sync stopped: ValueError', 'Too much to sync', 'File exceeds sync limit: a/sync.json'];
+  for (const shown of ['synced', 'never', 'offline', 'syncing', 'paused', 'problem']) for (const last_error of errors) for (const problem of [null, 'Your storage took too long. Sync tries again on its own']) {
+    const card = {...BASE, ...INFO, ...extra, shown, last_error, problem};
+    const {page} = syncPage(card);
+    for (const seen of [SEEN(page).replace(/^Sync /, ''), SEEN(settingsCard(card))]) assert.doesNotMatch(seen.replace(/sync-notes\.txt|a\/sync\.json/g, ''), /\bsync/i, [shown, last_error].join(' / '));  // (^Sync: this test's own label of the add-on)
+  }
+  const {page, c} = syncPage({...BASE, ...INFO, history:[{at:'2026-11-11T09:15:00Z', ok:false, text:'did not finish'}]});
+  assert.match(text(byKey(page, 'sync-history')), /^Last backup .*Did not finish/);
+  assert.equal(c.backupWords('Not synced: my sync.txt, sync-notes.md. Sync tries again'), 'Not backed up: my sync.txt, sync-notes.md. Backup tries again');
+});
+
+test('Backup says On only when a copy was made; before that: Added, no backup yet, and the way to choose a place', () => {
+  const {c, ui} = context({settings:{...ON}});
+  vm.runInContext("addons = () => [{name:'sync', active:true, dashboard:{label:'Backup'}}];", c);
+  const a = {name:'sync', active:true, label:'Backup'}, say = card => { ui.card = card; const line = c.backupNoneLine(a); const [word, chip] = [c.addonOnWord(a), c.backupNoneChip(a)]; assert.ok(!(word && chip), 'never both'); return [text(word || chip), line ? text(line) : null]; };
+  assert.deepEqual(say({...BASE, mode:'off', shown:'off', last_ok:null}), ['Added, no backup yet', 'No copy is kept. Choose where to keep one']);
+  assert.equal(byKey(c.backupNoneLine(a), 'backup-choose').attrs.href, '#settings/addons/sync');
+  assert.match(c.backupNoneChip(a).attrs.className, /warning/);
+  assert.deepEqual(say({...BASE, shown:'never', last_ok:null}), ['Added, no backup yet', 'The first copy is not made yet. Look at Backup']);
+  assert.deepEqual(say({...BASE, mode:'off', shown:'off', copy:{on:true, shown:'problem', last_ok:null}})[0], 'Added, no backup yet');
+  assert.deepEqual(say({...BASE}), ['On', null]);
+  ui.card = null;   // not read yet: neither On nor the chip
+  assert.deepEqual([c.addonOnWord(a), c.backupNoneChip(a)], [null, null]);
+  assert.equal(text(c.addonOnWord({...a, active:false})), 'Off');
+  assert.equal(text(c.addonOnWord({name:'relay', active:true})), 'On');
+});
+
+test('more files left out than the page lists are counted, never dropped (ORCH-6557)', () => {
+  const {c, ui} = context();
+  const kept = [{name:'Was?.txt', why:'its name has a character'}];
+  ui.card = {...BASE, not_synced:kept, not_synced_more:12};
+  const card = c.syncCard(ON);
+  assert.equal(text(byKey(card, 'sync-skipped')), '13 files not backed up');
+  assert.equal(text(byKey(card, 'sync-not-synced-more')), 'And 12 more');
+  assert.match(text(c.syncPageNeeds(ui.card)), /And 12 more/);
+  ui.card = {...BASE, not_synced:kept};
+  assert.equal(byKey(c.syncCard(ON), 'sync-not-synced-more'), undefined);
 });
 
 test('the card has the draft parts: where, sync address with Check connection, Sync every chips, Sync now', async () => {
@@ -200,11 +244,11 @@ test('changing the choice, address or interval shows a review line; Undo drops i
   // choosing the address is signed: the add-on's review first (the exact address), then Sign echoes its target
   assert.deepEqual(calls, [['addon.act', {addon:'sync', verb:'set', target:'https://box.example.net/orch', value:'60', review:true}]]);
   const {d, actions, title} = dialogs.at(-1);
-  assert.equal(title, 'Sync to this address?');
+  assert.equal(title, 'Backup to this address?');
   assert.equal(text(byKey(d, 'confirm-value')), 'https://box.example.net/orch');
   await click(byKey(actions, 'confirm-ok'));
   assert.deepEqual(calls.slice(-2), [['addon.act', {addon:'sync', verb:'set', target:'https://box.example.net/orch', value:'60', sign:true, seen:SET_TARGET}], ['addon.read', {addon:'sync', verb:'status'}]]);
-  assert.deepEqual(toasts.at(-1), ['Confirmed. Sync address chosen.', 'ok']);
+  assert.deepEqual(toasts.at(-1), ['Confirmed. Backup address chosen.', 'ok']);
   assert.equal(ui.draft, null);
   // the same address, only how often: no sign step
   ui.card = {...BASE, remote:'https://box.example.net/orch', interval:60};
@@ -220,11 +264,11 @@ test('changing the choice, address or interval shows a review line; Undo drops i
   assert.equal(ui.draft, null);
   ui.draft = {where:'remote', addr:'  ', every:'15'};
   card = c.syncCard(ON);
-  assert.equal(text(byKey(card, 'sync-review-text')), 'Enter a sync address first.');
+  assert.equal(text(byKey(card, 'sync-review-text')), 'Enter a backup address first.');
   assert.equal(byKey(card, 'sync-review-save').disabled, true);
   ui.draft = {where:'remote', addr:'not a real address', every:'15'};
   card = c.syncCard(ON);
-  assert.match(text(byKey(card, 'sync-review-text')), /^This is not a valid sync address\./);
+  assert.match(text(byKey(card, 'sync-review-text')), /^This is not a valid backup address\./);
   assert.equal(byKey(card, 'sync-review-save').disabled, true);
   for (const good of ['https://github.com/me/copy', 'git@github.com:me/copy.git', 'ssh://box.example.net/orch']) {
     ui.draft = {where:'remote', addr:good, every:'15'};
@@ -258,7 +302,7 @@ test('a public sync address: the warning, Use public location goes through the s
   const card = c.syncCard(ON);
   const warn = byKey(card, 'sync-public');
   assert.equal(warn.attrs.role, 'alert');
-  assert.equal(text(all(warn, n => n.tag === 'p')[0]), 'This sync address is public. Anyone can read your tickets.');
+  assert.equal(text(all(warn, n => n.tag === 'p')[0]), 'This backup address is public. Anyone can read your tickets.');
   const [use, keep] = all(warn, n => n.tag === 'button');
   assert.deepEqual([text(use), text(keep)], ['Use public location', 'Keep on this computer']);
   await click(use);
@@ -444,7 +488,7 @@ test('W-058d: before the setting is read the page says so; a failed read has Try
   const needs = byKey(paused, 'sync-page-needs');
   assert.match(text(needs), /Needs you/);
   assert.match(text(byKey(needs, 'sync-paused-help')), /password or access key/);
-  assert.match(text(byKey(needs, 'sync-not-synced-0')), /Not synced: notes\.txt/);
+  assert.match(text(byKey(needs, 'sync-not-synced-0')), /Not backed up: notes\.txt/);
   assert.equal(byKey(syncPage({...BASE}).page, 'sync-page-needs'), undefined, 'nothing wrong: no such card');
 });
 
@@ -529,7 +573,7 @@ test('before the sync status is read no choice is selected (not a false Off), th
   ui.card = null;
   const before = c.syncCard(ON);
   assert.deepEqual(all(before, n => n.attrs?.type === 'radio').map(n => [n.attrs.value, n.checked, n.attrs.disabled]), [['off', false, true], ['local', false, true], ['remote', false, true]]);
-  assert.match(text(byKey(before, 'sync-unread')), /Reading the sync setting/);
+  assert.match(text(byKey(before, 'sync-unread')), /Reading the backup setting/);
   const busy = n => all(n, x => x.attrs?.id === 'sync-card')[0].attrs['aria-busy'];
   assert.equal(busy(before), 'true', 'orch shot waits while the setting is read (ORCH-2021)');
   ui.card = {...BASE, mode:'local', remote:null};
@@ -567,7 +611,7 @@ test('ORCH-413: a status read that fails says so with Try again, and sends no cl
   assert.equal(ui.card, null);
   // not a "Reading…" line forever: what happened and one button that reads again (a GET, still no click)
   const card = c.syncCard(ON);
-  assert.match(text(byKey(card, 'sync-unread')), /Can’t read the sync setting right now\. Nothing was changed\./);
+  assert.match(text(byKey(card, 'sync-unread')), /Can’t read the backup setting right now\. Nothing was changed\./);
   assert.equal(byKey(card, 'sync-unread').attrs.role, 'alert');
   c.fetch = async () => ({ok:true, status:200, json:async () => ({...BASE, mode:'local', remote:null})});
   await click(byKey(card, 'sync-unread-retry'));
@@ -581,7 +625,7 @@ test('Sync page polish: no "Last error: none", plurals, history lines start with
   assert.equal(byKey(page, 'sync-details'), undefined, 'nothing went wrong: no error line at all');
   assert.match(text(byKey(page, 'sync-what-info')), /^What is backed up.*Saved locally: 1 ticket · 1 file · 1 KB/);
   assert.match(text(byKey(page, 'sync-history')), /Nothing new/);
-  assert.equal(text(byKey(settingsCard({...BASE, ...INFO, shown:'never'}), 'sync-status')), 'Not synced yet');
+  assert.equal(text(byKey(settingsCard({...BASE, ...INFO, shown:'never'}), 'sync-status')), 'No backup yet');
 });
 
 // ORCH-2160: saved destinations remain explicit even when a draft or a stopped run exists.
@@ -602,13 +646,13 @@ test('ORCH-3834: a sign-in, address or rule problem says what failed and the nex
   const problem = 'Your storage did not accept the sign-in. Sign in to it with git on this computer (or renew the token), then sync again';
   const {page} = syncPage({...BASE, ...INFO, shown:'problem', last_error:'auth', problem});
   const banner = byKey(page, 'sync-error');
-  assert.ok(text(banner).includes(problem + '.'));
+  assert.ok(text(banner).includes(problem.replace('then sync', 'then back up') + '.'));
   assert.doesNotMatch(text(banner), /could not reach/);
   assert.doesNotMatch(text(byKey(page, 'sync-when-info')), /Waiting for a connection/);
   const {c, ui} = context();
   ui.card = {...BASE, shown:'problem', last_error:'auth', problem};
   const card = c.syncCard(ON);
-  assert.equal(text(byKey(card, 'sync-status')), 'Not synced, see below');
+  assert.equal(text(byKey(card, 'sync-status')), 'Not backed up, see below');
   assert.match(byKey(card, 'sync-status').attrs.className, /you/);
 });
 test('Backup never promises a next run while paused, offline or stopped', () => {
@@ -776,6 +820,14 @@ test('ORCH-5508: a damaged key names the way on (a new copy from the folder choi
   assert.ok(sent.some(([, a]) => a.verb === 'copy-places'));
   assert.match(text(byKey(card(), 'copy-review')), /You see your new recovery code next/);
   assert.equal(text(byKey(card(), 'copy-turn-on')), 'Use this folder');
+});
+
+test('encrypted copy: the files it leaves out are named (ORCH-6557)', () => {
+  const {c, ui} = context();
+  const last = copy => { ui.card = {...BASE, copy:{...ON_COPY, ...copy}}; return text(byKey(byKey(c.syncCard(ON), 'settings-copy'), 'copy-last')); };
+  assert.match(last({left_out:1, left_out_names:['schlüssel ä.pem']}), /Left out: 1 file that may be a key or a link: schlüssel ä\.pem\./);
+  assert.match(last({left_out:7, left_out_names:['a', 'b', 'c', 'd', 'e', 'f', 'g']}), /: a, b, c, d, e and 2 more\./);
+  assert.match(last({left_out:2}), /Left out: 2 files that may be a key or a link\./);
 });
 
 // ORCH-6542: after Save the page showed the OLD choice again, beside "Saved.", until the new status was read.
