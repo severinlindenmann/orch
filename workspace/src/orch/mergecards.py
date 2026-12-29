@@ -28,7 +28,8 @@ SINCE = "New commits came after the first card; its checks have passed."
 CLAIM = "It was checked green in its own queue group."
 LIGHT = "Only this version's own checks ran."
 NO_FULL_CHECK = "New commits: only this version's own checks ran, not a full check."
-RUNS_NOW = "The merge queue runs the full check now; a new card follows when it is green."
+# true also when its group is red or waits: only a green group brings a card that says it passed
+ASKED = "A full check was asked of the merge queue. Until a new card says it passed, it has not."
 NOT_RUNNING = "No full check is running. A helper can add the pull request to the merge queue for one."
 NO_QUEUE = "This workspace has no merge queue that could run a full check."
 QUEUE_CHECKED = "The merge queue checked this version green in its own queue group."
@@ -95,7 +96,9 @@ def _ask_full_check(root: Path, tid: str, url: str) -> str:
     """Put the pull request in the merge queue, which only checks one that has a Merge card. The line the new
     card says about it, or ALREADY when a group of its own was green on this commit."""
     try:
-        argv = mergequeue.Queue(root).add_args(url, tid)
+        # --check-only: said outright, so a card answered before the add is in line never lets the queue merge.
+        # A queue too old to know it refuses, and nothing is added
+        argv = [*mergequeue.Queue(root).add_args(url, tid), "--check-only"]
     except Refused:
         return NO_QUEUE
     try:
@@ -113,7 +116,7 @@ def _ask_full_check(root: Path, tid: str, url: str) -> str:
     except (OSError, subprocess.SubprocessError):
         return NOT_RUNNING
     if r.returncode == 0:
-        return RUNS_NOW
+        return ASKED
     return ALREADY if ALREADY in (r.stderr or "") else NOT_RUNNING
 
 

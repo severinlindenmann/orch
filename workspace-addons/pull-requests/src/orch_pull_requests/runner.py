@@ -993,6 +993,9 @@ class Runner:
         if self.asked_out(u):
             return None, ASKED, f"{u} was taken out of the merge queue", ""
         card = cards.get(pr_key(u))
+        # `person` may have been set while its group already ran: that round must not merge it either
+        if not e.get("proof") and (store.find(store.read(self.root), u) or {}).get("person"):
+            return None, AGAIN, f"{u} is only checked now, a person merges it", ""  # a proof run instead
         if card and not e.get("proof"):  # a proof run only checks it; the person still merges it
             return (
                 None,

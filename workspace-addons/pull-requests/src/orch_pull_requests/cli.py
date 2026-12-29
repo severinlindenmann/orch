@@ -64,7 +64,7 @@ def _ticket(root: Path, ref: str | None) -> str | None:
 def _person_merges(root: Path, gh, url: str, old: dict | None) -> bool:
     """A Merge card is open for this pull request: the queue may run its full check, and only that (ORCH-6658).
     Refused when a group of its own was green on the commit it has now: the card is all that is left."""
-    from .runner import merge_cards, pr_key
+    from .runner import _card_checked, _proof_key, merge_cards, pr_key
 
     cards = merge_cards(root)
     if cards is None:
@@ -76,7 +76,8 @@ def _person_merges(root: Path, gh, url: str, old: dict | None) -> bool:
         v = gh.pr(url)
         if v is None:
             raise Refused(f"GitHub did not show {url}; try again in a minute.")
-        if old["proved"].rpartition(":")[2] == v.get("headRefOid"):
+        if old["proved"] == _proof_key(v.get("baseRefName"), v.get("headRefOid")):
+            _card_checked(root, url, v.get("headRefOid"), _say)  # a card that missed it says so now
             raise Refused(
                 f"{url} was checked green in its own queue group already. A person merges it with the "
                 f"Merge card on {card}; not queued."
@@ -584,6 +585,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("url")
     a.add_argument("--ticket")
     a.add_argument(
+        "--check-only", action="store_true", help="run the full check, never merge: a person merges it"
+    )
+    a.add_argument(
         "--first", action="store_true",
         help="it fixes the red base branch: ahead of the line, alone, also while the base branch is red",
     )  # fmt: skip
@@ -803,7 +807,7 @@ def main(argv: list[str] | None = None) -> int:
         url = store.canonical(args.url)
         ticket = _ticket(root, args.ticket)
         old = store.find(store.read(root), url)
-        person = _person_merges(root, _github(), url, old)
+        person = _person_merges(root, _github(), url, old) or args.check_only
         seen = {} if old and old.get("state") not in FINISHED else admit(root, _github(), url)
         if person:
             seen["person"] = True
@@ -824,7 +828,7 @@ def main(argv: list[str] | None = None) -> int:
                 where = "Added to" if new else "Moved to the front of" if moved else "Already in"
                 other = was and row["ticket"] != was  # it goes to the ticket named now (#5784)
                 now = f" Its ticket is {_key(root, ticket)} now." if other else ""
-                only = " It is only checked there; a person merges it with its Merge card." if person else ""
+                only = " It is only checked there; a person merges it." if person else ""
                 print(f"{where} the merge queue: {url} ({ahead} ahead of it).{now}{only}")
             return 0
         return _wait(root, url, args.max_wait * 60, args.json)

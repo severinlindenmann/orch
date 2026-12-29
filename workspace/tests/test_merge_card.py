@@ -1536,7 +1536,7 @@ def _queue(monkeypatch, returncode=0, stderr=""):
     added = []
 
     def run_add(argv, **kw):
-        added.append(argv[-5:])
+        added.append(argv[-6:])
         return subprocess.CompletedProcess(argv, returncode, "", stderr)
 
     monkeypatch.setattr(
@@ -1573,8 +1573,8 @@ def test_a_new_version_is_put_in_the_queue_and_the_card_says_checked_only_after_
     added = _queue(monkeypatch)
     _moved(gh, GREEN)
     (q,) = _open(_look(root))
-    assert added == [["queue", "add", PR, "--ticket", tid]]
-    assert mergecards.CLAIM not in q["text"] and q["facts"] == [mergecards.NO_FULL_CHECK, mergecards.RUNS_NOW]
+    assert added == [["queue", "add", PR, "--ticket", tid, "--check-only"]]
+    assert mergecards.CLAIM not in q["text"] and q["facts"] == [mergecards.NO_FULL_CHECK, mergecards.ASKED]
     _look(root, 20_000.0)
     assert len(added) == 1  # one full check for one new version
 

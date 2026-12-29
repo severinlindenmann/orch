@@ -804,3 +804,29 @@ def test_the_queues_own_card_words_are_the_ones_a_renewal_takes_back(ws, monkeyp
     monkeypatch.setattr(runner, "_ask_installed", lambda root, argv: asked.append(argv[2]))
     runner._make_card(ws, "t_abc123", "ORCH-9", url(1))
     assert asked[0].endswith(mergecards.CLAIM)
+
+
+def test_a_check_only_add_never_merges_without_a_card_also_in_a_round_that_runs(ws, monkeypatch):
+    """The card can be answered before the add is in line (a renewal), or the mark set while a group runs."""
+    from orch_pull_requests import cli
+
+    gh = FakeGitHub({1: {}, 2: {}})
+    monkeypatch.chdir(ws)
+    monkeypatch.setattr(cli, "_github", lambda: gh)
+    monkeypatch.setattr(cli, "start_runner", lambda root: None)
+    assert cli.main(["queue", "add", url(1), "--check-only"]) == 0  # no card at all
+    r, _ = make(ws, gh, FakeGit(), ask=lambda *a: "ORCH-9")
+    r.run()
+    assert states(ws) == {1: "out"} and gh.prs[1].get("state", "OPEN") == "OPEN"
+
+    add(ws, 2)
+    wait = r.waiter
+
+    def marked_meanwhile(u, *a, **kw):
+        store.add(ws, url(2), None, "agent:t", person=True)
+        return wait(u, *a, **kw)
+
+    r.waiter = marked_meanwhile
+    r.run()  # not merged by the round that took it as an ordinary one: back in line for a check-only round
+    assert gh.prs[2].get("state", "OPEN") == "OPEN" and states(ws)[2] == "out"
+    assert "checked green in its own queue group" in store.find(store.read(ws), url(2))["why"]
