@@ -77,7 +77,7 @@ MSG-G (ORCH-2552, `e2e-w2w.yml`: two jobs at once, `MSG flows (1/2)` and `(2/2)`
 its queue group, so a break of workspace messaging is red before the merge. The relay path is the filter `w2w` in
 `ci.yml`: `relay/`, the relay client, Chat, messaging and phone view modules of `workspace/src/orch/`, the automation
 add-on's code, the relay contracts and the flows themselves. Each flow runs in exactly one of the two jobs
-(split by measured time, ORCH-6347; `brand/tests/test_ci_w2w.py` holds both lists). The servers' build comes from a cache that only a run
+(split by measured time, ORCH-6347 and ORCH-6504; `brand/tests/test_ci_w2w.py` holds both lists). The servers' build comes from a cache that only a run
 on develop writes, so the push to develop that changes the relay path runs the job too. These test servers are built
 without link-time optimisation (ORCH-6504; `e2e-story.yml` reads the same cache and sets the same). The phone walk in the iOS
 Simulator stays nightly and by hand (`w2w-phone.yml`). With `group_check = local` such a group is checked on GitHub
