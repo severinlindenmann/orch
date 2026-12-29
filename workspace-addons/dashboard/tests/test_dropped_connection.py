@@ -4,6 +4,7 @@ tab wrote one: 156 in a single walk through the pages). Any other failure still 
 from __future__ import annotations
 
 import pytest
+
 from orch_dashboard import server
 
 
@@ -16,7 +17,9 @@ def _said(cls, error: BaseException, capfd) -> str:
 
 
 @pytest.mark.parametrize("cls", [server._Server, server._RemoteServer])
-@pytest.mark.parametrize("error", [ConnectionAbortedError(10053, "aborted"), ConnectionResetError(), BrokenPipeError()])
+@pytest.mark.parametrize(
+    "error", [ConnectionAbortedError(10053, "aborted"), ConnectionResetError(), BrokenPipeError()]
+)
 def test_a_closed_connection_is_not_written(cls, error, capfd):
     assert _said(cls, error, capfd) == ""
 
