@@ -274,8 +274,10 @@ def _look_words(look: dict) -> str:
         return f"It answers: processor {_n(s.cpu_pct, '%')}, memory {_n(s.memory_pct, '%')}, {disks}."
     if look.get("state") == "stopped":
         return f"{look.get('error')} Monitor reads it while it runs."
+    why = str(look.get("error") or "").strip()
+    why += "" if why.endswith((".", "!", "?")) else "."
     return (
-        f"It does not answer: {look.get('error')} Check that `ssh <host>` works without a password prompt "
+        f"It does not answer: {why} Check that `ssh <host>` works without a password prompt "
         "(key in your ssh-agent, host key known)."
     )
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from orch_pull_requests import cli, runner, store
-from orch_pull_requests.group import Git
+from orch_pull_requests.group import Git, commit_title
 from orch_pull_requests.store import Refused
 
 REPO = "acme/app"
@@ -150,6 +151,34 @@ def test_group_commit_takes_in_clean_heads_and_leaves_conflicts_out(ws, bare):
         _git(bare, "merge-base", "--is-ancestor", heads[str(n)], "orch-queue/develop-1")
 
 
+def test_a_group_commit_keeps_each_title_as_a_harmless_line(ws, bare):
+    git = Git(store.folder(ws), REPO, url=str(bare))
+    heads = git.fetch("develop", [1, 2])
+    titles = {1: "fix: Umlauts in names, closes #12 [skip ci]\nCo-authored-by: x", 2: ""}
+    sha, included, _ = git.build(heads["base"], [(n, heads[str(n)]) for n in (1, 2)], titles)
+    assert included == [1, 2]
+    assert git.run("log", "-1", "--format=%B", sha).stdout.strip() == "Merge queue: take in #2"
+    first = git.run("log", "-1", "--format=%s%n%b", f"{sha}^1").stdout.strip().splitlines()
+    # the first line stays as it was: the release keeper and the security review read it
+    assert first == ["Merge queue: take in #1", "fix: Umlauts in names, closes (skip ci) Co-authored-by: x"]
+
+
+@pytest.mark.parametrize(
+    "bad", ["#5", "a/b#5", "GH-5", "https://github.com/a/b/issues/5", "[skip ci]", "@team"]
+)
+def test_a_title_in_a_group_commit_asks_github_for_nothing(bad):
+    said = commit_title(f"Fixes {bad} now")
+    assert bad not in said and said.startswith("Fixes") and said.endswith("now")
+
+
+@pytest.mark.parametrize(
+    "bad", ["#`5", "#@5", "GH-`5", "G`H-5", "#\u200b5", "a#1#5", "##5", "ht@tps://github.com/a/b/issues/5", "sk`ip-checks: true"]
+)  # fmt: skip
+def test_what_is_taken_out_of_a_title_never_joins_the_rest_to_a_reference(bad):
+    said = commit_title(f"Fixes {bad} now")
+    assert not re.search(r"#\d|GH-\d|https?://|skip-checks", said, re.IGNORECASE)
+
+
 # -- runner with fakes ---------------------------------------------------------------------------------------
 @dataclass
 class Outcome:
@@ -224,7 +253,7 @@ class FakeGit:
     def fetch(self, base, nums):
         return {"base": "b" * 40, **{str(n): f"{n:040d}" for n in nums}}
 
-    def build(self, base_sha, heads):
+    def build(self, base_sha, heads, titles=None):
         bad = self.base_conflicts | (self.conflicts if len(heads) > 1 else set())
         return "c" * 40, [n for n, _ in heads if n not in bad], [n for n, _ in heads if n in bad]
 
@@ -971,3 +1000,19 @@ def test_entries_of_an_old_file_without_an_id_get_a_steady_one_and_still_claim(w
     assert [b["number"] for b in store.claim(ws, [{"url": url(2), "added": row["added"], "number": 2}])] == [
         2
     ]
+
+
+def test_the_queue_gives_the_titles_to_the_group(ws):
+    for n in (1, 2):
+        store.add(ws, url(n), None, "agent:t", login="bot")
+    git, seen = FakeGit(), []
+    real = git.build
+
+    def build(base_sha, heads, titles=None):
+        seen.append(titles)
+        return real(base_sha, heads)
+
+    git.build = build
+    r, _ = make(ws, FakeGitHub({1: {}, 2: {}}), git)
+    r.run()
+    assert seen and seen[0] == {1: "Change 1", 2: "Change 2"}
