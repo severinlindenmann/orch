@@ -21,6 +21,7 @@ module.exports = {
     };
     orchAsPerson('addon', 'add', 'sync', '--project-only');
     try {
+      await open('#home');
       arrives({ merge_when_green: 'off' });
       await page.evaluate(() => fetch('/api/state?fresh=1', { cache: 'no-store' }));
       await open('#home');
