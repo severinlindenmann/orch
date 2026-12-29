@@ -276,6 +276,10 @@ def cmd_share(args, root: Path) -> int:
             ok, _ = check_link(cfg["check"], old["port"], mark, seconds=3)
             if ok:
                 return _done(args, cli, root, drv, wid, old, cfg, again=True)
+        if st.signed_out:
+            raise Refused(
+                f"{watch.SIGN_IN_WHY}. Sign in there, then start the share: orch services start {old['id']}"
+            )
         ours = st.running and watch.owns_port(st.pid, old["port"]) is not False
         # a program that answers there, not a port that is only still closing after the share's own stop
         if ours or not watch.port_answers(old["port"]):
@@ -354,6 +358,8 @@ def cmd_share(args, root: Path) -> int:
             store.mark(root, sid, True)
             watch.note_own_start(root, drv, spec)
             cli._settle(drv, spec)
+            if drv.status(spec).signed_out:
+                raise Refused(f"Not shared: {watch.SIGN_IN_WHY}. Sign in there, then share the folder again.")
             ok, last = check_link(
                 cfg["check"], port, mark, running=lambda spec=spec: drv.status(spec).running
             )

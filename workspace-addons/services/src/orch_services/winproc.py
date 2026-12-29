@@ -56,6 +56,9 @@ if WIN:  # pragma: no cover - Windows only
             ("PeakJobMemoryUsed", ctypes.c_size_t),
         ]
 
+    class _Session(ctypes.Structure):  # one entry of WTSEnumerateSessionsW
+        _fields_ = [("id", wintypes.DWORD), ("station", wintypes.LPWSTR), ("state", ctypes.c_int)]
+
 
 def _start_of(h) -> int | None:  # pragma: no cover - Windows only
     """Start time of the process behind an open handle, or None when it has ended."""
@@ -100,6 +103,51 @@ def _posix_start(pid: int) -> int:
 
 def is_same(pid: object, start: object) -> bool:
     return type(pid) is int and type(start) is int and started(pid) == start
+
+
+def signed_in() -> bool | None:
+    """Windows: whether this account is signed in at the computer (at the screen or over Remote Desktop, also
+    locked or disconnected). A scheduled task of the person's own runs only then; a sign-in over SSH is none.
+    None elsewhere, or when Windows cannot say."""
+    if not WIN:
+        return None
+    wts = ctypes.WinDLL("wtsapi32", use_last_error=True)  # pragma: no cover - Windows only
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)  # pragma: no cover
+    mine = ctypes.create_unicode_buffer(257)  # pragma: no cover
+    size = wintypes.DWORD(len(mine))  # pragma: no cover
+    if not adv.GetUserNameW(mine, ctypes.byref(size)):  # pragma: no cover
+        return None
+
+    wts.WTSFreeMemory.argtypes = (ctypes.c_void_p,)  # pragma: no cover
+    wts.WTSQuerySessionInformationW.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.DWORD),
+    )  # pragma: no cover
+    found, count = ctypes.POINTER(_Session)(), wintypes.DWORD()  # pragma: no cover
+    # reserved, version, then where the list and its length go
+    ok = wts.WTSEnumerateSessionsW(None, 0, 1, ctypes.byref(found), ctypes.byref(count))  # pragma: no cover
+    if not ok:  # pragma: no cover
+        return None
+    try:  # pragma: no cover
+        for i in range(count.value):
+            if found[i].id == 0:  # the services session: nobody sits there
+                continue
+            name, length = ctypes.c_void_p(), wintypes.DWORD()
+            if not wts.WTSQuerySessionInformationW(  # 5 = WTSUserName
+                None, found[i].id, 5, ctypes.byref(name), ctypes.byref(length)
+            ):
+                continue  # another person's session may be closed to us; our own never is
+            try:
+                if ctypes.wstring_at(name).casefold() == mine.value.casefold():
+                    return True
+            finally:
+                wts.WTSFreeMemory(name)
+        return False
+    finally:  # pragma: no cover
+        wts.WTSFreeMemory(found)
 
 
 def end(pid: object, start: object) -> bool:
