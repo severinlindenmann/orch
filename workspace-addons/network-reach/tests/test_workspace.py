@@ -609,3 +609,17 @@ def test_a_helper_of_another_workspace_sees_no_customers(tmp_path, monkeypatch, 
     elsewhere[0] = True
     monkeypatch.delenv("ORCH_RUN")  # a person
     service_guard.addon(tmp_path, "network-reach", line)
+
+
+def test_an_allow_names_the_person_not_their_sign_in(world, monkeypatch):
+    """ORCH-6679: a person signed in with their own password is kept as an id; the customer reads the name."""
+    from orch import ownerpick, personid
+
+    monkeypatch.setattr(ownerpick, "person_here", lambda *_: True)
+    monkeypatch.setattr(tickets, "current_actor", lambda by=None: by or "human:pw.p_1a2b3c4d5e6f")
+    monkeypatch.setattr(personid, "names", lambda root: {"pw.p_1a2b3c4d5e6f": "Anna Muster"})
+    c, tid = world.customer(), world.ticket()
+    assert cli.main(["--dir", str(world.root), "allow", tid]) == 0
+    world.run(c, tid)
+    assert "allowed by Anna Muster" in log(c)[-1] and "pw.p_" not in log(c)[-1]
+    assert cli._person(world.root, "human:anna", "allow it") == "anna"
