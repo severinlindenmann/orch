@@ -19,10 +19,11 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, detach, launchenv, procs, skills
+from orch import addons, detach, launchenv, procs, skills, startguard
 from orch.errors import Refused
 
 _local = threading.local()  # lock depth per thread: reentrant inside one thread only
+WINDOWS = os.name == "nt"
 
 
 @contextlib.contextmanager
@@ -364,8 +365,11 @@ def _call(
             return {"error": f"'{name} {sub}' did not answer within 60 seconds."}
         if r is not None:
             return _answer(r.returncode, r.stdout, r.stderr, sub)
+    # Windows: subprocess.run's timeout ends only the venv launcher and then waits, without a limit, for the
+    # real Python that still holds the output (ORCH-6675, as ORCH-3072)
+    run = procs.run_within if WINDOWS else subprocess.run
     try:
-        r = subprocess.run(
+        r = run(
             argv,
             cwd=root,
             env=env,
@@ -532,6 +536,7 @@ def _start(
     for name, m in _services(root).items():
         if only is not None and name not in only:
             continue
+        startguard.step(f"starting {name}")
         res = _call(root, name, m, "start", envs.get(name))
         row = {"addon": name, "running": bool(res.get("running")) and "error" not in res}
         if res.get("off") is True and not row["running"]:

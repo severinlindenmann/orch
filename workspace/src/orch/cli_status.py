@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from orch import addons, cardtext, config, history, look, pagelaunch, services, term
+from orch import addons, cardtext, config, history, look, pagelaunch, services, startguard, term
 from orch.errors import Refused
 
 
@@ -603,5 +603,8 @@ def dispatch(args, root: Path) -> bool:
         from orch import normalprio
 
         normalprio.lift_self()  # ORCH-3615: what it starts inherits this process's priority
+        with startguard.armed(root, args.json):  # ORCH-6675: never a start that does not come back
+            _services_cmd(args, root)
+        return True
     _services_cmd(args, root)
     return True
