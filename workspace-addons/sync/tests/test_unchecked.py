@@ -31,20 +31,22 @@ def test_sync_now_and_the_needs_row_say_it_could_not_be_checked(root, path, caps
     capsys.readouterr()
     name = path.rsplit("/", 1)[1]
 
-    assert cli.main(["--dir", str(root), "now"]) == 2
-    assert capsys.readouterr().out == (
-        f"Not synced: {name} could not be checked for passwords or keys.\nNext: orch needs\n"
-    )
+    assert cli.main(["--dir", str(root), "now"]) == 0
+    why = "waits for you on Home: it could not be checked for passwords or keys. Everything else is saved"
+    assert f"Not synced, 1 file: {name} ({why})." in capsys.readouterr().out
 
     found = row(root, path)
-    assert found["text"] == f"Not synced: {name} could not be checked for passwords or keys."
+    assert found["text"] == (
+        f"Not synced: {name} could not be checked for passwords or keys. Everything else is saved."
+    )
     assert found["answer"]["options"] == ["Include it", "Leave it out"]
     assert [a["label"] for a in found["actions"]] == ["Include it", "Leave it out", "View file", "Look again"]
     assert "other computer" not in str(found)
 
     cli.main(["--dir", str(root), "status"])
     status = capsys.readouterr().out
-    assert f"Problem: {name} could not be checked for passwords or keys." in status
+    assert f"{name} ({why})" in status
+    assert "Problem:" not in status
     assert "tickets/" not in status
 
 

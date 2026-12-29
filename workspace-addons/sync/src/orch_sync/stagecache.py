@@ -27,6 +27,7 @@ CONTROL = (
     "run/sync/settings.json",
     "run/sync/address.json",
     "run/sync/left-out.json",
+    "run/sync/checked-files.json",
     "run/sync/allow-delete.json",
     "run/sync/renamed.json",
     "run/sync/delete-files.json",

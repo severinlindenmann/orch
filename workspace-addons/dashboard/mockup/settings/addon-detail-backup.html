@@ -24,7 +24,7 @@ const CODE='K7QM-2XVD-R4TN-6HPB-WZ3J-5CYF-LG7A-M2QE';
 const head=(status='')=>'<header class="card-h" data-key="copy-head"><h3 id="copy-title">Encrypted copy</h3>'+status+'</header>';
 const row=(key,title,meta,act)=>'<div class="card-row set-item" data-key="'+key+'"><div class="grow"><h3>'+title+'</h3><p class="meta">'+meta+'</p></div>'+(act||'')+'</div>';
 const btn=(label,go,cls='outline sm')=>'<button type="button" class="btn '+cls+'" data-copy-go="'+go+'">'+label+'</button>';
-const WHAT='Once a day, your tickets with their files, evidence and chats go into a folder you choose. Only your recovery code opens them.';
+const WHAT='Once a day, your tickets with their files and evidence, your Spaces and your chats go into a folder you choose. Only your recovery code opens them.';
 const place=(v,name,says,on)=>'<label class="card-row radio-row"><input type="radio" name="copy-place" value="'+v+'"'+(on?' checked':'')+' data-copy-go="'+(v==='other'?'other':'picked')+'"'+'><span class="radio-text"><span>'+name+'</span><span class="meta">'+says+'</span></span></label>';
 const foot=(text,label,off)=>'<div class="sync-review" role="group" aria-label="Turn on the encrypted copy"><p>'+text+'</p><div class="row">'+btn('Cancel','off','quiet')+btn(label,'code','primary').replace('>',off?' disabled>':'>')+'</div></div>';
 const choose=(other,change)=>head()+'<fieldset class="sync-where" aria-label="Folder for the encrypted copy">'+place('icloud','iCloud Drive','Also reaches your other Apple devices.',q.get('copy')==='picked')+place('onedrive','OneDrive','Also reaches your other computers.')+place('usb','Disk “Backup”','Only copied while the disk is connected.')+place('other','Another folder','You type where it is, for example /Users/you/Documents/Copies.',other)+'</fieldset>'
@@ -44,8 +44,8 @@ function show(st){const u=new URL(location);u.searchParams.set('copy',st);histor
  const body=['choose','picked','other','change','renew'].includes(st)?choose(st==='other',st==='renew'?'new':st==='change'):['on','code','known'].includes(st)?on():st==='unwritten'?on({unwritten:true}):st==='busy'?on({busy:true}):st==='failed'?on({failed:true}):st==='damaged'?on({failed:true,damaged:true}):head()+row('copy-what','Keep a copy outside this computer',WHAT,btn('Choose a folder','choose'));
  document.getElementById('sync-line').hidden=!['off'].includes(st);
  // ORCH-5699: turned on, but no copy is kept until a place is picked: the first row claims neither
- const kept=!['off','choose','picked','other'].includes(st);document.getElementById('backup-says').textContent=kept?'Backup is on':'Backup add-on';
- document.getElementById('backup-line').textContent=kept?'Keeps a copy of tickets and files on this computer, another computer or your own storage. Never secrets.':'Choose below where to keep a copy.';
+ const kept=!['off','choose','picked','other'].includes(st);document.getElementById('backup-says').textContent=kept?'Backup is on':'Backup';
+ document.getElementById('backup-line').textContent=kept?'Keeps a copy of tickets and files on this computer, another computer or your own storage. Never secrets.':'No copy is kept. Choose below where to keep one.';
  host.innerHTML='<div class="card sync-card" id="copy-card" aria-busy="false">'+body+'</div>'+(st==='code'||st==='known'?codeBox(st==='known'):'');
  const d=document.getElementById('copy-dialog');if(d){d.addEventListener('close',()=>{if(q.get('copy')==='code')show('unwritten');if(q.get('copy')==='known')show('on')});(window.orch?.open||(x=>x.showModal()))(d)}}
 host.addEventListener('click',e=>{const b=e.target.closest('[data-copy-go]');if(b)show(b.dataset.copyGo)});

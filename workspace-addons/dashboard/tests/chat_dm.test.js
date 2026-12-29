@@ -670,6 +670,16 @@ test('ORCH-5723: no number, no watch', async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
   assert.deepEqual(timers.filter(ms => ms === 5000), []);
 });
+test('ORCH-6583: a file of a group chat is a link that saves it for a member on another computer', () => {
+  const c = context();
+  c.state = {groups:{joined:[{id:'grp_t_abc123', host:'ws_host000001', title:'Launch', members:[{ws:'ws_host000001', name:'Alpha'}],
+    log:[{id:'m_zrs13i91ge7jenen', at:'2026-12-28T09:00:00Z', shown:'Alpha (person)', text:'roof.png', file:{name:'roof.png', title:'The roof'}}]}]}};
+  const g = vm.runInContext('chatGroups()[0]', c), m = g.messages[0];
+  assert.deepEqual({...m.share}, {kind:'file', title:'The roof', name:'roof.png'});
+  const link = c.chatDmFile({id:m.id, file:{name:m.share.name}});
+  assert.equal(link.attrs.href, '/api/chat/file/m_zrs13i91ge7jenen');
+  assert.match(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/chat.js'), 'utf8'), /m\.share\?\.name \? chatDmFile/);
+});
 test('ORCH-5126: a file the other workspace sent is a link that saves it; a file sent from here stays a label', () => {
   const c = context();
   vm.runInContext(`chatDm.threads.set('${WS}', {messages:[

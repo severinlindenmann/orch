@@ -950,7 +950,7 @@ a.sw-item:hover{background:var(--surface-2)}.sw-item.off{color:var(--text-muted)
 .result-grid>.result-card{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:120px auto;padding:0;gap:0;min-height:0;align-items:stretch;border:1px solid var(--border);border-radius:var(--r2);background:var(--surface);overflow:hidden;text-decoration:none;color:inherit;min-width:0}
 .result-card:hover{border-color:var(--border-strong)}
 .result-card .thumb{background:var(--surface-2);display:flex;align-items:center;justify-content:center;overflow:hidden;font-size:12px;color:var(--text-muted)}
-.result-card .thumb img{width:100%;height:100%;object-fit:cover}
+.result-card .thumb img{width:100%;height:100%;object-fit:cover;background:var(--paper)}
 .result-card .body{display:grid;gap:var(--s1);padding:var(--s3) var(--s4) var(--s4)}
 .result-card .body strong{font-size:14px;line-height:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .result-card .body .row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2)}
@@ -1107,7 +1107,7 @@ dialog.review-viewer>.ui-overlay-close{position:absolute;top:var(--s3);right:var
 .swipe-files{display:flex;gap:var(--s2);padding:var(--s3) var(--s4) 0;overflow-x:auto;flex:none}
 .swipe-file{display:grid;gap:4px;width:160px;flex:none;color:var(--text);text-decoration:none;font-size:13px;line-height:18px}
 .swipe-file-thumb{position:relative;display:grid;place-items:center;height:100px;border:1px solid var(--border);border-radius:var(--radius);background:var(--ink);overflow:hidden;color:var(--text-muted)}
-.swipe-file-thumb>img{width:100%;height:100%;object-fit:cover}
+.swipe-file-thumb>img{width:100%;height:100%;object-fit:cover;background:var(--paper)}
 .swipe-file-thumb>iframe{position:absolute;top:0;left:0;width:200%;height:200%;transform:scale(.5);transform-origin:0 0;border:0;pointer-events:none;background:var(--paper)}
 .swipe-file:hover .swipe-file-thumb{border-color:var(--border-strong)}
 .swipe-file:focus-visible{outline:none}.swipe-file:focus-visible .swipe-file-thumb{box-shadow:var(--focus-ring)}
@@ -1930,7 +1930,7 @@ body:has(.swipe-scrim) .ui-toasts{top:max(16px,env(safe-area-inset-top));bottom:
 .file-tile .file-preview-link:hover strong{text-decoration:underline}
 .file-tile .file-preview-link:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .file-thumb{position:relative;height:112px;overflow:hidden;background:var(--bg);display:grid;place-items:center}
-.file-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.file-thumb img{width:100%;height:100%;object-fit:cover;display:block;background:var(--paper)}
 .file-thumb>pre{margin:0;padding:var(--s3) var(--s4);width:100%;height:100%;overflow:hidden;white-space:pre-wrap;font:12px/1.5 var(--font-mono);color:var(--text-muted)}
 .file-sym{display:grid;justify-items:center;gap:6px;color:var(--text-muted);font-size:12px}
 .tile-copy{display:flex;flex-direction:column;gap:2px;padding:var(--s3) var(--s3) var(--s2);min-width:0}
@@ -2495,7 +2495,7 @@ button.gtree-row:hover{background:var(--surface-2)}
    shrunk to fit from the top, and a click still opens it large. Four tiles fit one row at 1280. */
 .swipe-card .swipe-preview>.swipe-opts:not(.plain){grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));align-items:stretch}
 .swipe-card .swipe-opts:not(.plain) .opt-thumb{height:clamp(216px,24vw,360px)}
-.swipe-card .swipe-opts:not(.plain) .opt-thumb>img{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;object-fit:contain;object-position:top center;background:none}
+.swipe-card .swipe-opts:not(.plain) .opt-thumb>img{position:absolute;inset:0;width:auto;height:auto;max-width:100%;max-height:100%;margin:0 auto;background:var(--paper)}
 .swipe-card .swipe-opts:not(.plain) .opt-h{flex-wrap:wrap;align-items:flex-start}
 .swipe-card .swipe-opts:not(.plain) .opt-title{flex:1 1 8ch}
 /* phone: one option per row, words left, the picture's frame takes the rest of the row */
@@ -4473,12 +4473,13 @@ a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .mkt-row-n strong{font-weight:500}
 .mkt-src{color:var(--text-faint);font-size:12px;line-height:16px}
 .mkt-sw{display:inline-flex;align-items:center;gap:var(--s2);flex:none}
+.mkt-row-note{margin:0;padding:0 var(--s4) var(--s3) 44px}
 .mkt-row.is-open{background:var(--surface-2)}
 .mkt-row-b{display:grid;gap:var(--s3);padding:0 var(--s4) var(--s4) 44px}
 .mkt-src-box{display:grid;gap:2px}
 .mkt-src-box p{margin:0}
 .mkt-acts{justify-content:flex-start}
-@media(max-width:720px){.mkt-find{max-width:none;flex-basis:100%}.mkt-tools .segmented .btn{min-width:44px}.mkt-row-h{padding-right:var(--s3)}.mkt-row-a{padding-left:var(--s3)}.mkt-row-b{padding:0 var(--s3) var(--s3)}}
+@media(max-width:720px){.mkt-find{max-width:none;flex-basis:100%}.mkt-tools .segmented .btn{min-width:44px}.mkt-row-h{padding-right:var(--s3)}.mkt-row-a{padding-left:var(--s3)}.mkt-row-b{padding:0 var(--s3) var(--s3)}.mkt-row-note{padding-left:40px}}
 
 /* Inbox drop cards (ORCH-4002, the owner's look M on ORCH-3997): one card per drop with big tiles (a picture, the words
    of a note or a voice note, a file), the proposal line (proposed ticket, how sure, one reason) and ONE main button
@@ -5017,7 +5018,7 @@ a.plan-ask:hover{text-decoration:underline}
 .task-files{display:flex;flex-wrap:wrap;gap:var(--s3)}
 .task-file{position:relative;display:grid;gap:var(--s1);width:calc(var(--s9)*2)}
 .task-file-pic{display:grid;place-items:center;width:100%;height:calc(var(--s9) + var(--s4));border:1px solid var(--border);border-radius:var(--r1);background:var(--surface-2);color:var(--text-muted);overflow:hidden}
-.task-file-pic img{width:100%;height:100%;object-fit:cover;display:block}
+.task-file-pic img{width:100%;height:100%;object-fit:cover;display:block;background:var(--paper)}
 .task-file-pic:hover{border-color:var(--border-strong)}
 .task-file-n{font-size:var(--fs-meta);line-height:16px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .task-file-x{position:absolute;top:var(--s1);right:var(--s1);display:grid;place-items:center;width:var(--s5);height:var(--s5);padding:0;border:1px solid var(--border);border-radius:99px;background:var(--surface);color:var(--text-muted);cursor:pointer}

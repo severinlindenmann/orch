@@ -106,6 +106,68 @@ def _clickable(path):
     return len(path) <= 400 and not any(hidden_char(c) for c in path)
 
 
+def _waiting_row(root, state, since):
+    """ORCH-6567: one question for every file that waits because it cannot be checked; nothing else is paused."""
+    held = pause.waiting(root, state)
+    if not held:
+        return []
+    named, more = held[: pause.ASKED], len(held) - pause.ASKED
+    names = [Path(p).name if len(Path(p).name) <= 60 else Path(p).name[:59] + "\u2026" for p in named]
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    one = len(named) == 1
+    try:
+        target = pause.group_key(root, named)  # the buttons mean exactly the bytes named now
+    except (OSError, ValueError):
+        return []  # a file moved just now: the next look shows it as it is
+    text = f"Not synced: {listed} could not be checked for passwords or keys. Everything else is saved."
+    if more > 0:
+        text += (
+            f" {more} more {'file waits' if more == 1 else 'files wait'} after {'this' if one else 'these'}."
+        )
+    them = "it" if one else "them"
+    include = action(
+        f"Include {them}",
+        "include",
+        target,
+        review={
+            "title": f"Include {listed if one else f'these {len(named)} files'} in sync?",
+            "body": ("It" if one else f"{listed}. They")
+            + f" could not be checked for passwords or keys. Include {them} only if you know what is in {them}.",
+            "done": "Included.",
+        },
+    )
+    leave = action(
+        f"Leave {them} out",
+        "leave-out",
+        target,
+        review={
+            "title": f"Leave {listed if one else f'these {len(named)} files'} out of sync?",
+            "body": "It stays on this computer only." if one else f"{listed} stay on this computer only.",
+            "done": "Left out. It stays on this computer."
+            if one
+            else "Left out. They stay on this computer.",
+        },
+    )
+    acts = [include, leave]
+    if one:
+        path = named[0]
+        view = {"ticket": path.split("/")[1], "name": path.split("/artifacts/", 1)[-1]}
+        acts.append(action("View file", view=view))
+    quoted = shlex.quote(named[0] if one else target)
+    return [
+        row(
+            "unchecked",
+            file_key(named[0]) if one else "files",
+            text,
+            since,
+            f"orch sync act include -- {quoted} (or orch sync act leave-out -- {quoted})",
+            [f"Include {them}", f"Leave {them} out"],
+            title=names[0] if one else f"{len(named)} files wait for you",
+            actions=[*acts, look_again()],
+        )
+    ]
+
+
 def file_of(root, target):
     """The path a button of a row means."""
     if not target.startswith("file:"):
@@ -265,6 +327,8 @@ def rows(root):
     now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     out = []
     paused = pause.verified_pause(root, state)  # an edited or planted pause shows nothing
+    if not paused and cli.read(root, "settings").get("mode", cli.DEFAULTS["mode"]) != "off":
+        out += _waiting_row(root, state, _since(state.get("last_ok"), now))
     if paused:
         paused = {**paused, "since": _since(paused.get("since"), now)}
         if paused.get("kind") == "history" and paused["reason"] == pause.EMPTY_REMOTE:
