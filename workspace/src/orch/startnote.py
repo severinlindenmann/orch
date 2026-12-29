@@ -541,6 +541,19 @@ def _cards_stay(root: Path) -> None:
         config._write_private(p, doc)
 
 
+def card_moved(root: Path, pull: str) -> None:
+    """This pull request ("owner/name#12") is the one of a noted Merge card, under the address it has
+    since its repository was renamed (ORCH-6687)."""
+    from orch import config
+
+    p = _file().with_name(MERGES)
+    with config._writing(p.with_name(".helper-merges.lock"), p):
+        doc, top = config._read_for_write(p), config._perm_key(root)
+        mine = doc[top] if isinstance(doc.get(top), dict) else {}
+        doc[top] = {pull: time.time(), **mine}
+        config._write_private(p, doc)
+
+
 def carded(root: Path, rows: list[dict] = ()) -> set[str]:
     """Every pull request ("owner/name#12") orch ever made a Merge card for, whatever the ticket files say.
     rows: tickets just read; a card in them that a limited helper asked for itself is noted here. While the

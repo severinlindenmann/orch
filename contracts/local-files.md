@@ -270,7 +270,7 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   Under a ticket also `+field:<add-on>.<key>: {value, by?, at?}` (ORCH-6687): what orch set a field to that the add-on's schema marks with `x-orch-recorded`, or `{refused: <value>}`: the value that did not count when the sandbox was turned off, until orch sets the field again. `fields` of the workspace in `sandbox.json` lists the fields whose values in the ticket files were taken in: when the sandbox is turned on, and once for a workspace that had it on before.
 - **Merge cards orch made** (ORCH-6686): `helper-merges.json` in the orch home, keyed like `sandbox.json`:
   `{<workspace>: {"owner/name#12": <unix time>, "+off"?: ["owner/name#12"]}}`, the name in lower case. Written with the sandbox on or off, before the card
-  is in the ticket file, and never taken away. While the sandbox is on for the workspace or one of its tickets, the merge queue
+  is in the ticket file, and never taken away; the new address of a renamed repository is added when the queue finds it. While the sandbox is on for the workspace or one of its tickets, the merge queue
   only checks these pull requests and merges one on nothing but the person's recorded click; `+off`: those made until the sandbox
   was last turned off, for which that holds after it too. While it is on, a card that cannot be
   noted is not made, and with a note that cannot be read the queue merges nothing.

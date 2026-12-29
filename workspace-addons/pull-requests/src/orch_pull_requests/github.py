@@ -103,6 +103,15 @@ class GitHub:
                 v["files"], v["filesWhole"] = whole, True
         return v
 
+    def now_at(self, url: str) -> str | None:
+        """The address GitHub gives this pull request now: it leads the old name of a renamed repository on to the
+        new one. "": there is none any more. None: GitHub did not say."""
+        repo, number = parse_url(url)
+        got = self._run("api", f"repos/{repo}/pulls/{number}", "--jq", ".html_url")
+        if got.returncode != 0:
+            return "" if "HTTP 404" in (got.stderr or "") else None
+        return (got.stdout or "").strip() or None
+
     def _all_files(self, url: str, v: dict) -> list[dict] | None:
         """Every file of a pull request with more than gh lists, in gh's form with each renamed file's old path
         (ORCH-6186); None when GitHub did not give the whole list for the head in `v`. A whole list is kept until

@@ -91,7 +91,7 @@ those answers first: turning the sandbox off and on takes in every answer that s
 wrote. When you are not sure of one, leave the sandbox on and let the helper ask that question again.
 A pull request orch ever made a Merge card for is merged only by a person's own click while the sandbox is on, and those
 from that time also after you turn it off: the merge queue checks it and asks with a new card, also when the card was taken
-back or is gone from the ticket.
+back or is gone from the ticket. The same when its repository was renamed since the card was made.
 "Merge when green" counts while the sandbox is on only when orch on this computer recorded who switched it on, not when a
 helper wrote it into the ticket's file. What was on when you turned the sandbox on, or at the update, stays on. One switched
 on on another computer works there; here the ticket says that it does not count: turn it off and on again here if you want

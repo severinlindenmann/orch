@@ -291,6 +291,8 @@ class Runner:
         self._opens: dict[tuple[str, str], tuple[float, dict[int, dict]]] = {}
         self._commits: dict[tuple[str, int, str], frozenset[str]] = {}
         self._newer: dict[tuple, tuple[str, list]] = {}  # (url, checked, newest): GitHub.newer
+        # (pull request, a Merge card's): two different ones, as GitHub said (card_before_rename)
+        self._apart: set[tuple[str, str]] = set()
         self._start_tried: dict[tuple[str, str], float] = {}
         self.me: str | None = None
         self.red_checks: frozenset[str] = frozenset()  # failed check names of the last red group
@@ -1016,6 +1018,8 @@ class Runner:
             return v, LEAVE, f"{u} is a draft: mark it ready, then add it again.", "draft"
         if other := other_address(u, v):
             return v, LEAVE, f"{other}; it left the merge queue.", ""
+        if not e.get("proof") and (moved := self.card_before_rename(u, cards)):
+            return v, *moved, ""
         b = v.get("baseRefName") or ""
         if b not in bases:
             line = f"{u} goes into {b or '(unknown)'}; the merge queue merges only into {', '.join(bases) or '-'}."
@@ -1039,6 +1043,33 @@ class Runner:
         if held:  # never into a group (nor merged) without an OK for the very head it would merge
             return v, HOLD, held, str(v.get("headRefOid") or "")  # for HOLD, the last item is the head
         return v, OK, "", ""
+
+    def card_before_rename(self, u: str, cards: dict) -> tuple[str, str] | None:
+        """ORCH-6687: with the sandbox on, (kind, line) when a Merge card was made for this pull request before its
+        repository was renamed, or when GitHub does not say so now; None: there is none. A rename keeps the number,
+        so only a card with the same number in another repository is asked about."""
+        from orch import startnote
+
+        look = getattr(self.gh, "now_at", None)
+        if look is None or not startnote.counts(self.root):
+            return None
+        key = pr_key(u)
+        for other in sorted({*cards, *startnote.carded(self.root)} - {key}):
+            repo, _, number = other.partition("#")
+            if number != key.partition("#")[2] or (key, other) in self._apart:
+                continue
+            old = f"https://github.com/{repo}/pull/{number}"
+            now = look(old)
+            if now is None:
+                return UNKNOWN, f"GitHub did not say where {old}, which has a Merge card, is now"
+            if pr_key(now) == key:
+                with contextlib.suppress(Refused, OSError):  # not noted: found again at the next look
+                    startnote.card_moved(self.root, key)
+                store.only_check(self.root, {u})
+                return AGAIN, f"{u} is only checked now, a person merges it (it has a Merge card as {old})"
+            if now:  # "not found" is asked again: a sign-in that cannot see it now may see it later
+                self._apart.add((key, other))
+        return None
 
     def goes_on(self, e: dict, v: dict) -> bool | None:
         """True when the group being checked keeps the commit it has of this pull request although it got a newer
