@@ -93,7 +93,7 @@ test('Lessons: no nav entry, row in Settings, list page, Edit dialog, Delete', {
     await page.getByRole('button', {name: 'Edit'}).first().click();
     const dlg = page.locator('dialog[open]');
     await dlg.waitFor();
-    const input = dlg.locator('input');
+    const input = dlg.locator('textarea');
     assert.match(await input.inputValue(), /^Run the web tests/);
     await input.fill('');
     assert.equal(await dlg.getByRole('button', {name: 'Save'}).isDisabled(), true);

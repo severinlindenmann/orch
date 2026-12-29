@@ -217,7 +217,14 @@ def test_parse_skips_prose_that_looks_like_the_answer():
 
 def test_one_paid_call_per_ticket_at_a_time(proj, run, new_ticket, monkeypatch):
     spawned = []
-    monkeypatch.setattr(challenger.subprocess, "Popen", lambda *a, **k: spawned.append(a))
+    real = challenger.subprocess.Popen
+
+    def popen(cmd, *a, **k):  # count the challenger's own starts; `ps` for a lock owner runs for real
+        if "orch.challenger" not in cmd:
+            return real(cmd, *a, **k)
+        spawned.append(cmd)
+
+    monkeypatch.setattr(challenger.subprocess, "Popen", popen)
     assert run("config", "set", "workflow.evidence_challenger", "watch", "--by", "human:tester")[0] == 0
     tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
     assert challenger.start(proj, tid) is True

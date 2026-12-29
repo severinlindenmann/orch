@@ -176,3 +176,18 @@ def test_a_real_serve_saves_it_before_the_start_reads_it(root, held):
     finally:
         p.terminate()
         p.wait(20)
+
+
+def test_remote_status_says_restart_when_the_setting_came_after_the_start(root, monkeypatch, capsys):
+    s = {"listen": "100.64.0.9", "port": 8791, "name": "box", "url": None, "older_setting": True, "also": []}
+    monkeypatch.setattr(remote, "settings", lambda r: s)
+    monkeypatch.setattr(service, "running", lambda r, **k: {"pid": os.getpid(), "port": 8420})
+    status = ["--dir", str(root), "remote", "status"]
+    sockets.save(root, [], [])  # the dashboard started while it was off
+    assert cli.main(status) == 0
+    said = capsys.readouterr().out
+    assert "after a restart: orch stop, then orch start." in said and "8791" in said
+    sockets.save(root, [], ("100.64.0.9", 8791))  # started again: it listens there now
+    assert cli.main(status) == 0
+    said = capsys.readouterr().out
+    assert "Other computers can open the dashboard" in said and "restart" not in said

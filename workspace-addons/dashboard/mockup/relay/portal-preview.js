@@ -7,7 +7,7 @@
   page=page.replaceAll('/admin/widgets.css',new URL('workspace/src/orch_ui/static/widgets.css',root).href)
    .replaceAll('/admin/style.css',new URL('relay/web/style.css',root).href)
    .replaceAll('/admin/look.css',new URL('relay/web/look.css',root).href)
-   .replaceAll('/admin/look.js',new URL('relay/web/look.js',root).href)
+   .replaceAll('/admin/look.js',new URL('relay/web/look-bundle.js',root).href)
    .replaceAll('/admin/kit.js',new URL('relay/web/kit.js',root).href)
    .replace('<head>','<head><link rel="stylesheet" href="'+new URL('workspace/src/orch_ui/static/tokens.css',root).href+'">')
    .replace("try{token=sessionStorage.getItem('orch_admin')||''}catch{}","token='demo';")

@@ -130,6 +130,9 @@ groups (goal under 6).
 - A pull request a person merges with a Merge card is only checked by the queue (alone, then marked); a Merge
   card made while it waits takes it out. One whose card a person answered Merge on that very commit (their own
   pull request) is approved and merged by the queue after its green run.
+- New commits on a pull request with an open Merge card: orch renews the card saying only that version's own
+  checks ran and adds it to the queue for the full check; the card says "checked green in its own queue group"
+  only after that. No full check running: `queue add` takes it while the card is open, and only checks it.
 - A pull request from a fork is never put on a branch of the repository: it leaves the queue, a person merges it.
 - A pull request that is closed, made a draft, moved to another base branch, gets a new commit (except the two
   kinds above) or gets changes

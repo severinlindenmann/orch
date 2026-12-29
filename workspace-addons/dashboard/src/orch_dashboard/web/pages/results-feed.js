@@ -335,7 +335,7 @@ function resultsDraw(host, list, o = {}) {
     const more = document.createElement('button');
     more.type = 'button'; more.className = 'btn ghost sm result-more';
     more.textContent = '+' + rest + ' more';
-    more.setAttribute('aria-label', 'Open the other ' + RESULTS_PLURAL(rest, 'result') + ' big');
+    more.setAttribute('aria-label', '+' + rest + ' more, open the other ' + RESULTS_PLURAL(rest, 'result') + ' big');
     more.addEventListener('click', () => resultsOpenAll(pool, Math.max(0, pool.indexOf(widgets[shown.length]))));
     want.push(more);
   }

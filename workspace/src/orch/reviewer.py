@@ -55,7 +55,7 @@ TEST = re.compile(r"^(e2e|tests?|[^/]+/tests?|[^/]+/[^/]+/tests?)/")  # a test n
 # What may leave the machine (manager, 16 Nov: a green PR still let a password in a picture through): the
 # secret check and scan and what they read with, sign-in and session code, sync, the contracts. Never small.
 SECURITY = re.compile(
-    r"^contracts/|(^|/)(secretscan|secretrun|cli_secret|keystore|phone_view|phone_results|pagelaunch)\.py$"
+    r"^contracts/|(^|/)(secretscan|secretfields|secretrun|cli_secret|keystore|phone_view|phone_results|pagelaunch)\.py$"
     r"|(^|/)[^/]*(session|signin|sign_in|login|auth)[^/]*\.py$|(^|/)orch_ui/origin\.py$"
     r"|(^|/)sync[^/]*\.py$|^workspace-addons/sync/"
 )

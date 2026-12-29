@@ -212,7 +212,29 @@ def test_file_open_state_opened_unopened_unknown(ws):
     roles.result(ws, t["id"], "x", "ok", files=["old.png", "new.png", "seen.png"])
     tot = roles.totals(ws, t, {})
     assert tot["files"] == {"opened": 1, "unopened": 1, "unknown": 1}
-    assert view.files_words(tot) == "1 not opened, 1 unknown"
+    assert view.files_words(tot) == "3 files, 1 not opened"
+    # whether a file was opened is not always known: a page says how many files there are, never "2 unknown"
+    said = lambda o, u, x: view.files_words({"files": {"opened": o, "unopened": u, "unknown": x}})
+    assert [said(0, 0, 0), said(0, 0, 2), said(2, 0, 0), said(0, 0, 1)] == [
+        "no files",
+        "2 files",
+        "all files opened",
+        "1 file",
+    ]
+
+
+def test_role_numbers_have_the_right_word_and_no_zeros(ws, capsys):
+    t = _role(ws)
+    history(ws, t["id"], "2026-11-01T00:00:00Z", 1, 0)
+    assert cli.main(["--dir", str(ws), "role", t["id"]]) == 0
+    first = capsys.readouterr().out.splitlines()[0]
+    assert first.endswith(": 1 run, 0 findings, no tickets.")
+    said = lambda f, o, d: view.tickets_words({"fixed": f, "open": o, "dropped": d})
+    assert [said(1, 0, 0), said(1, 2, 0), said(0, 0, 1)] == [
+        "1 fixed ticket",
+        "1 fixed, 2 open tickets",
+        "1 dropped ticket",
+    ]
 
 
 def test_grouped_scripts_count_per_script(ws):
@@ -240,7 +262,7 @@ def test_automation_page_shows_the_same_totals(ws):
         "role": cells["role"],
         "runs": "2 runs (1 skipped)",
         "findings": "1 finding",
-        "tickets": "tickets: 1 fixed, 0 open, 0 dropped",
+        "tickets": "1 fixed ticket",
         "files": "no files",
     }
     assert table["rows"][0]["link"] == t["id"]
