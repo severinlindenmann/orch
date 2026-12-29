@@ -744,11 +744,18 @@ def human_sent(root: Path, tid: str) -> list[dict]:
 
 def _drop_start_prompts_locked(root: Path, tid: str) -> None:
     """A live run's first prompt waits in the pending file until the tool is up. When that run ends before
-    it went in, it is removed: the next start writes its own prompt from the ticket (no nested prompt)."""
+    it went in, it is removed: the next start writes its own prompt from the ticket (no nested prompt).
+    What it held was never read and waits again (ORCH-6641), in the same write: nobody who reads in
+    between sees it as read."""
     items = _pending_read(root, tid)
     keep = [i for i in items if i.get("delivered_at") or i.get("via") != "start"]
-    if len(keep) != len(items):
-        _pending_write(root, tid, keep)
+    if len(keep) == len(items):
+        return
+    held = {x for i in items if i not in keep for x in i.get("carries") or []}
+    for i in keep:
+        if i["id"] in held:
+            i.pop("delivered_at", None)
+    _pending_write(root, tid, keep)
 
 
 START_TEXT_MAX = 40000  # the start prompt orch builds itself (a person's own text stays at 8000)
@@ -891,6 +898,34 @@ def mark_delivered_locked(root: Path, tid: str, ids: list[str]) -> None:
     if rec is not None:
         rec["pending"] = any(not i.get("delivered_at") for i in items)
         _write(root, rec)
+
+
+def prompt_add_locked(root: Path, tid: str, by: str, prompt: str, item_ids: list[str]) -> None:
+    """A live start's first input: queued like any other, pasted when the agent is ready. What it holds
+    (item_ids) is marked read with it, and noted on it: a start that fails gives that back. The caller
+    holds the run lock."""
+    new = _pending_add_locked(root, tid, by, "text", prompt, "start", None)
+    items = _pending_read(root, tid, True)
+    unread = [i["id"] for i in items if i["id"] in item_ids and not i.get("delivered_at")]
+    for i in items:
+        if i["id"] == new["id"]:
+            i["carries"] = unread
+    _pending_write(root, tid, items)
+    mark_delivered_locked(root, tid, unread)
+
+
+def not_there_yet(rec: dict | None, items: list[dict]) -> bool:
+    """ORCH-6641: a start that may still fail, so nobody is told "Working": a live start whose first prompt
+    is unread (no window yet, or nobody in it), or a watched one-step start that has shown nothing yet
+    (`unheard` on its record). items: the ticket's pending input, from the same one read as the question
+    what was read."""
+    if not rec:
+        return False
+    if rec.get("unheard"):
+        return True
+    return rec.get("mode") == "live" and any(
+        i.get("via") == "start" and not i.get("delivered_at") for i in items
+    )
 
 
 def undeliver(root: Path, tid: str, ids: list[str]) -> bool:
@@ -1218,8 +1253,8 @@ def _say_ended(root: Path, tid: str, rec: dict, state: str = "stopped") -> None:
 
 def _release_locked(root: Path, tid: str, rec: dict) -> None:
     """Delete the claim and the files made for this run. Only _end_locked calls it."""
+    _delete(root, tid)  # first: what the drop gives back is never seen beside a run that holds (ORCH-6641)
     _drop_start_prompts_locked(root, tid)
-    _delete(root, tid)
     _drop_run_files(root, rec["run"])
 
 
