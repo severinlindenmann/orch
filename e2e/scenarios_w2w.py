@@ -422,8 +422,8 @@ def flow_c(e):
     i = n.ids
     rc, out, err = e.orch(P, "relay", "delegate", i[F], "C water the plants", "--check", "Do it", by="agent:e2e", ok=False)
     line = (err or out).strip()
-    check(rc != 0 and line == "Refused: Personal may not send delegate to Fernscout.",
-          f"Personal's refused task is not one clear line: {rc} {line!r}")
+    check(rc != 0 and line == "Refused: Personal may not send delegate to Fernscout.\nMore: orch relay delegate --help",
+          f"Personal's refused task is not one clear line and where to read on: {rc} {line!r}")
     check(not [x for x in n.tickets(F) if "C water the plants" in json.dumps(x)], "the refused task reached Fernscout")
 
     # declined
