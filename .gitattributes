@@ -1,0 +1,2 @@
+# GitHub's source zip (what orch installs from) fills in the commit: updateinfo.built() (ORCH-6673)
+workspace/src/orch/built.txt export-subst
