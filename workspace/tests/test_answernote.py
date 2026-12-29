@@ -466,22 +466,40 @@ def test_a_request_whose_card_could_not_be_asked_waits_for_none(proj, new_ticket
     assert not startnote.gated(proj, tid, startnote.REQUEST)
 
 
-def test_a_note_that_cannot_be_read_lets_nothing_out_and_loses_no_message(proj, new_ticket, monkeypatch):
+@pytest.mark.parametrize("card_gone", [False, True])
+def test_a_note_that_cannot_be_read_lets_nothing_out_and_loses_no_message(
+    proj, new_ticket, monkeypatch, card_gone
+):
     _on(proj)
-    tid = new_ticket()
-    held = {"m_a": {"id": "m_a", "ticket": tid, "hold": startnote.REQUEST, "from": THEM}}
+    tid = _request(proj, new_ticket)[0] if card_gone else new_ticket()
+    _edit(proj, tid, lambda t: t.update(questions=[]))
+    held = {"m_a": {"id": "m_a", "ticket": tid, "hold": startnote.UNREAD, "from": THEM}}
     monkeypatch.setattr(relay, "pickups", lambda root: [dict(r) for r in held.values()])
     monkeypatch.setattr(relay, "_pickups_edit", lambda root, fn: fn(held))
     note = startnote._file().with_name(startnote.ANSWERS)
     was = note.read_text(encoding="utf-8")
     note.write_text("{", encoding="utf-8")
-    assert relay._waiting_request(proj, tid) == startnote.REQUEST
+    assert relay._waiting_request(proj, tid) == startnote.UNREAD
     assert relayask.guarded(proj, tickets.load(proj, tid))
     relayask.apply_answers(proj)
-    assert held["m_a"]["hold"] == startnote.REQUEST
+    assert held["m_a"]["hold"] == startnote.UNREAD
     note.write_text(was, encoding="utf-8")
     relayask.apply_answers(proj)
-    assert "hold" not in held["m_a"] and "not_started" not in held["m_a"]
+    assert "hold" not in held["m_a"] and ("not_started" in held["m_a"]) == card_gone
+
+
+@pytest.mark.parametrize("sandbox_off", [False, True])
+def test_a_message_behind_a_card_taken_out_never_starts_by_itself(proj, new_ticket, monkeypatch, sandbox_off):
+    _on(proj)
+    tid, _qid = _request(proj, new_ticket)
+    held = {"m_a": {"id": "m_a", "ticket": tid, "hold": startnote.REQUEST, "from": THEM}}
+    monkeypatch.setattr(relay, "pickups", lambda root: [dict(r) for r in held.values()])
+    monkeypatch.setattr(relay, "_pickups_edit", lambda root, fn: fn(held))
+    _edit(proj, tid, lambda t: t.update(questions=[]))
+    if sandbox_off:
+        _on(proj, "off")
+    relayask.apply_answers(proj)
+    assert held["m_a"]["not_started"] == "its question is gone"
 
 
 def test_the_start_prompt_keeps_the_plan_first_until_the_person_s_own_yes(proj):

@@ -1316,7 +1316,9 @@ def _waiting_request(root: Path, tid: str) -> str | None:
     t = history.acted_ticket(root, tickets.load(root, tid))
     q = relayask.request_question(t)
     if q is None:  # a card taken out of the file is still waited for (the id of no question)
-        return startnote.REQUEST if startnote.gated(root, tid, startnote.REQUEST) else None
+        if not startnote.gated(root, tid, startnote.REQUEST):
+            return None
+        return startnote.UNREAD if startnote.unreadable(root) else startnote.REQUEST
     return None if relayask.choice(root, tid, q) == "go" else q["id"]
 
 

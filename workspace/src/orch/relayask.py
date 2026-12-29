@@ -704,11 +704,13 @@ def apply_answers(root: Path) -> list[str]:
                 turned_down[r["id"]] = t["id"]
         elif r["id"] in (((t.get("ext") or {}).get("relay") or {}).get("left") or []):
             decided[r["id"]] = ("drop", "the person moved it")  # ORCH-5582
-        elif r["hold"] == startnote.REQUEST and startnote.unreadable(root):
-            continue  # held only because the note could not be read: asked again on the next pass
-        elif r["hold"] == startnote.REQUEST and not startnote.gated(root, t["id"], startnote.REQUEST):
-            decided[r["id"]] = ("go", None)  # it can be read again and no card waits here
-            cards[r["id"]] = (t, {})
+        elif r["hold"] == startnote.UNREAD:  # asked again now, as when it came
+            now = relay._waiting_request(root, t["id"])
+            if now is None:
+                decided[r["id"]] = ("go", None)
+                cards[r["id"]] = (t, {})
+            elif now == startnote.REQUEST:
+                decided[r["id"]] = ("drop", "its question is gone")
         elif q is None or q.get("taken_back"):
             decided[r["id"]] = ("drop", "its question is gone")
         elif q.get("kind") == "relay:allow":  # ORCH-6417: a line on a task that waits goes on with the task
