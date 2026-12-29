@@ -128,7 +128,7 @@ module.exports = {
     const tid = JSON.parse(orch('ticket', 'new', 'Check the stock export', '--json')).id;
     await reload();
     await k('reach-allow-Muster AG').click();
-    await dlg.getByLabel('Ticket').selectOption(tid);
+    await dlg.locator('select[name="ticket"]').selectOption(tid);
     await shot('allow');
     await act('reach.allow', () => dlg.getByRole('button', { name: 'Allow', exact: true }).click());
     await says('reach-Muster AG', /Check the stock export.*Allowed by.*Another ticket/);
@@ -142,7 +142,7 @@ module.exports = {
     await says('reach-Muster AG', /ls \/archive\/2026.*it is not known whether it ran No answer/);
     await says('reach-Muster AG', /curl.*not on the customer’s list Refused.*select count.* Done/);
     must(!await page.getByRole('button', { name: /try again|run again/i }).count(), 'the page offers to send a command again');
-    await shot('allowed');
+    await shot('allowed', k('reach-Muster AG'));
     await act('reach.end', () => k('reach-end-' + tid).click());
     await reload();
     await says('reach-Muster AG', /Allowed for No ticket/);
