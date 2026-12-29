@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import types
+from pathlib import Path
 
 import pytest
 
@@ -416,3 +417,13 @@ def test_an_orch_home_orch_does_not_use_leaves_the_accounts_own_setting(
     p.write_text(json.dumps({config._perm_key(proj): {"mode": "required"}}), encoding="utf-8")
     with pytest.raises(Refused, match="cannot limit"):
         sandbox.check_start(proj, a)
+
+
+def test_the_sandbox_page_says_that_a_helper_reads_the_inbox():
+    from orch import docs, sandboxrun
+
+    page = Path(docs.__file__).with_name("docs.json").read_text(encoding="utf-8")
+    said = next(line for line in page.splitlines() if "a .env file" in line and "The helper can read" in line)
+    can, cannot = said.split("It can't read")
+    assert "inbox" in sandboxrun.STORE_READ
+    assert "messages in the inbox" in can and "messages" not in cannot
