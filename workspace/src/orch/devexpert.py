@@ -536,8 +536,8 @@ def overlaps(files: dict[int, list[str]]) -> list[dict]:
 
 def held_by_another(gh, prs: list[dict]) -> set[int]:
     """Open pull requests whose latest commit another open one holds (a bundle, ORCH-6642): that one carries
-    their work, so they make no old, overlap or conflict finding. One that got a commit since is not held. Of two
-    at the same commit the higher number is held. Commits that cannot be read hold nothing."""
+    their work, so they make no old, overlap or conflict finding. One that got a commit since is not held.
+    Of two at the same commit the higher number is held. Commits that cannot be read hold nothing."""
     heads = {p["number"]: p["headRefOid"] for p in prs if p.get("headRefOid")}
     out: set[int] = set()
     for p in prs[:MAX_BUNDLES] if len(heads) > 1 else []:
