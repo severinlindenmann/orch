@@ -166,8 +166,21 @@
     const q = inp && all.length ? R.mentionQuery(inp.value) : null;
     const hits = q == null ? [] : R.mentionMatches(all, q);
     box.hidden = !hits.length;
-    box.innerHTML = hits.map((m, i) => `<button type="button" class="menu-item" role="option" data-mention="${esc(m.ws)}"${i === 0 ? ' aria-selected="true"' : ''}>${ic('users', 14)}${esc(m.name)}</button>`).join('');
-    if (inp) inp.setAttribute('aria-expanded', String(!!hits.length));
+    box.innerHTML = hits.map((m, i) => `<button type="button" class="menu-item" role="option" id="b-mention-${i}" data-mention="${esc(m.ws)}" aria-selected="${i === 0}">${ic('users', 14)}${esc(m.name)}</button>`).join('');
+    if (inp) { inp.setAttribute('aria-expanded', String(!!hits.length)); mentionMark(inp, box, 0); }
+  }
+  // the marked name: Enter puts it in, the arrow keys move it (as in the dashboard's Chat)
+  function mentionMark(inp, box, at) {
+    const all = [...box.querySelectorAll('[data-mention]')];
+    all.forEach((b, i) => b.setAttribute('aria-selected', String(i === at)));
+    if (all[at]) { inp.setAttribute('aria-activedescendant', all[at].id); all[at].scrollIntoView?.({ block: 'nearest' }); } else inp.removeAttribute('aria-activedescendant');
+  }
+  function mentionKey(e) {
+    const box = $('#b-thread [data-mention-list]:not([hidden])'), all = box ? [...box.querySelectorAll('[data-mention]')] : [];
+    if (!all.length || e.isComposing) return;
+    const at = Math.max(0, all.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); mentionPick(all[at].dataset.mention); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); mentionMark(e.target, box, (at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length); }
   }
   function mentionPick(wsId) {
     const m = mentionables().find((x) => x.ws === wsId), inp = $('#b-thread [data-composer] [name=text]');
@@ -676,7 +689,7 @@
   document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-groups-done]')) V.groupsOpen = e.target.open; }, true);
   document.addEventListener('input', (e) => { if (e.target.matches('#b-thread [data-composer] [name=text]')) mentionList(); if (e.target.matches('[data-pin-text]')) { const p = V.pins.find((x) => x.n === Number(e.target.dataset.pinText)); if (p) p.text = e.target.value; } });
   document.addEventListener('keydown', (e) => {
-    if (e.target.matches('#b-thread [data-composer] [name=text]') && e.key === 'Enter') { const first = $('#b-thread [data-mention-list]:not([hidden]) [data-mention]'); if (first) { e.preventDefault(); mentionPick(first.dataset.mention); } }
+    if (e.target.matches('#b-thread [data-composer] [name=text]')) mentionKey(e);
     if (e.key === 'Escape' && V.kind === 'view' && !e.target.closest('dialog')) { if (V.pinMode) { V.pinMode = false; render(); } }
   });
   document.addEventListener('change', (e) => {

@@ -267,3 +267,11 @@ def test_a_helper_uses_its_own_tickets_browser_only_in_locked_mode_too(ws, monke
                 "A helper uses the browser for its own ticket only.",
             )
     assert cli._browser(ws, A, "status", [])[0] == 0
+
+
+def test_with_all_sites_on_it_never_speaks_of_a_list(ws, folder, linux, capsys, monkeypatch):
+    shared.set_locked(ws, True)
+    assert "only reads the sites on its list" in run(capsys, "locked")[1]
+    monkeypatch.setattr(paths, "all_sites", lambda root, tid=None: "workspace")
+    said = run(capsys, "locked")[1]
+    assert "opens any site, to read only" in said and "list" not in said

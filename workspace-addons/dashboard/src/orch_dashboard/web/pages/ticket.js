@@ -890,7 +890,7 @@ function fileListRow(t, f, s, child = null) {
   const o = s.origin(f), from = child ? 'From ' + shortName(child) : [f.kind === 'evidence' && f.task ? 'Task ' + (f.taskN || '') + ': ' + f.task : '', fileRunWords(o)].filter(Boolean).join(' · ');
   const preview = filesView() === 'preview', picked = preview && s.picked === filePickKey(f);
   const row = h('div', {className:'files-row' + (child ? ' files-child' : ''), role:'button', tabindex:'0', 'data-key':fileItemKey(f), 'aria-selected':preview ? String(picked) : null,
-    'aria-label':[(preview ? 'Show ' : 'Open ') + f.title, kind, ...tags.map(x => x[0]), child ? from : '', child ? '' : fileFromWords(f), 'added by ' + o.who].filter(Boolean).join(', ')},
+    'aria-label':[f.title, kind, ...tags.map(x => x[0]), child ? from : '', child ? '' : fileFromWords(f), 'added by ' + o.who, preview ? 'show' : 'open'].filter(Boolean).join(', ')},
     h('div', {className:'files-name'}, child && f.fileKind === 'image' && !snapshot ? h('img', {className:'files-pic', src:fileUrl(f.tid || t.id, f.kind, f.name, false, f), alt:'', loading:'lazy'}) : iconEl(fileIcon(f.name)),
       h('span', {title:f.title}, f.title, tags.map(([word, title]) => h('span', {className:'tag', title:title || null}, word)),
         !child && s.kids(f).length ? h('span', {className:'tag'}, s.kids(f).length + (s.kids(f).length === 1 ? ' picture' : ' pictures')) : null),
@@ -3718,7 +3718,9 @@ function inlineField(t, field) {
   Object.assign(node.dataset, {action:'inline', field, ticket:t.id});
   if ((MULTILINE.includes(field) || field === 'title') && /https?:\/\//i.test(raw) && window.FileViewer?.linkText) {
     const words = h('span', {className:'preserve-lines'}, window.FileViewer.linkText(raw));
-    node.textContent = 'Edit ' + FIELD_LABEL[field];
+    node.className = 'btn ghost icon xs';  // the small pencil, never a second headline under a title with a link
+    node.replaceChildren(iconEl('pencil'));
+    node.setAttribute('aria-label', 'Edit ' + FIELD_LABEL[field]);
     host.append(words, node);
   } else host.append(node);
   return host;

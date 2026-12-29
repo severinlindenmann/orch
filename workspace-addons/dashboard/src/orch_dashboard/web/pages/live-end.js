@@ -40,12 +40,12 @@ function liveEndSessionArgs(kind, s) {
   return numbered && /^t_[a-z0-9]{6,16}$/.test(String(s.id || '')) ? {kind, session:s.id} : {kind};
 }
 // The words of the one question before End, and what a person reads after it.
-function liveEndWords(name, kind) {
+function liveEndWords(name, kind, kept = true) {
   const who = String(name || '').trim() || (kind === 'terminal' ? 'the plain terminal' : 'this session');
   return kind === 'terminal'
     ? {ask:'End ' + who + '?', why:'The terminal closes. Its output is not kept.', done:'Plain terminal closed.'}
     : {ask:'End ' + who + '?', why:kind === 'manager' ? 'It stops now. What was said is in History; the next one starts new.' : 'It stops now. Its conversation is kept: continue it later, or reopen it from History.',
-      done:who.charAt(0).toUpperCase() + who.slice(1) + ' ended. Its conversation is in History.'};
+      done:kept ? who.charAt(0).toUpperCase() + who.slice(1) + ' ended. Its conversation is in History.' : 'This session ended.'};
 }
 // ORCH-1362 (UX checklist D5): Stop is never greyed. Pressed while nothing runs, it says so and what to do instead.
 const LIVE_END_IDLE_STOP = 'Nothing is running right now, so there is nothing to stop. Type a message below to give it work.';
@@ -187,6 +187,10 @@ if (typeof module === 'object' && module.exports) {
     else await liveEndDo(id, what, m);
     liveEndRepaint();
   }, true);
+  // Some helper tools keep no conversation: then History is empty, and the words after End do not send the person there.
+  async function liveEndKept(id) {
+    try { const r = await fetch('/api/sessions/' + encodeURIComponent(id)); return r.ok && ((await r.json()).sessions || []).length > 0; } catch (_) { return false; }
+  }
   // Stop, End session and Start again; a failure says what to do and offers Try again, which runs the same once more.
   async function liveEndDo(id, what, m) {
     // the ops come from the id and the kind, so the same m does it again even when the session list has changed
@@ -195,7 +199,7 @@ if (typeof module === 'object' && module.exports) {
       const r = await liveEndRun(id, m.stopOp);
       if (r.ok) toast('Stopped the current step. The session stays; type to go on.', 'ok'); else window.liveFail(r.text, 'Could not stop the step.', again());
     } else if (what === 'yes') {
-      const r = await liveEndRun(id, m.endOp), words = liveEndWords(liveEndName(id), m.kind);
+      const name = liveEndName(id), r = await liveEndRun(id, m.endOp), words = liveEndWords(name, m.kind, !r.ok || m.kind === 'terminal' || await liveEndKept(id));
       if (r.ok) toast(words.done, 'ok'); else window.liveFail(r.text, 'Could not end the session.', again());
       if (r.ok && m.kind === 'terminal' && typeof liveLayerDo === 'function') liveLayerDo({type:'close', key:id});
     } else if (what === 'restart' || what === 'start') {

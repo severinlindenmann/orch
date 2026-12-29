@@ -136,7 +136,8 @@ room the group goes to GitHub. While it runs orch starts no helper by itself. A 
 runs those once more, one after the other: green then lets the group go on and the check names them ("passed on the
 second try"); red twice stays red, and so does a test that is skipped the second time or a run a suite's guard failed.
 `orch pull-requests queue local-checks` counts them, and a test that needed it 3 times in 7 days gets a ticket
-(ORCH-6597).
+(ORCH-6597). The queue's check and the light check each run in a temp folder of their own (`/tmp/orch-check-…`),
+gone at the end, so two test runs on one computer never share pytest's folder (ORCH-6619).
 
 Why: 18 Nov, nearly every pull request ran the full set: 365 `ci` runs for 62 merges (5.9 per merge), GitHub ran
 about two full runs at once, pull requests waited up to two hours and the queue merged about one an hour.

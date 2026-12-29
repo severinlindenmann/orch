@@ -510,7 +510,7 @@ const OrchBlocks = (() => {
       if (!items.length) {
         let j = i; while (j + 1 < days.length && !arr(days[j + 1].items).filter(it => !banded(it)).length) j++;
         const li = el('li', 'week-row none' + (isToday ? ' today' : ''));
-        li.append(el('span', 'week-day', j > i ? label(d) + ' \u2013 ' + label(parseDate(days[j].date)) : label(d)), el('span', 'week-none', 'Nothing planned'));
+        li.append(el('span', 'week-day', j > i ? label(d) + ' \u2013 ' + label(parseDate(days[j].date)) : label(d)), el('span', 'week-none', bands.length ? 'Only the repeats above' : 'Nothing planned'));
         ol.append(li); i = j + 1; continue;
       }
       const li = el('li', 'week-row' + (isToday ? ' today' : '')), runs = el('div', 'week-runs');

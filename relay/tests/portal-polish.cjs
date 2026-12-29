@@ -161,7 +161,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   f.elements.transUrl.value='http://transcription.example:8104/';f.requestSubmit();await wait();
   check('ORCH-2822 a missing key is said next to the field',()=>{assert.match(f.elements.transKey.closest('.field').textContent,/Paste the key\./);assert.ok(!svc())});
   f.elements.transKey.value='not-a-token';f.requestSubmit();await settle();await wait();
-  check('ORCH-2822 the relay refuses a wrong key and the dialog stays',()=>{assert.ok(dlg());assert.match(x.textContent,/ort_ and 43 characters/);assert.ok(!svc())});
+  check('ORCH-2822 the relay refuses a wrong key and the dialog stays',()=>{assert.ok(dlg());assert.match(x.textContent,/This address or key does not look right\. Copy both from the transcription server\./);assert.ok(!svc())});
   f.elements.transKey.value=okToken;f.requestSubmit();await settle();await wait();}
  check('ORCH-3437 saving turns transcription on once, for the phone app and meetings, and never shows the key',()=>{
   assert.ok(!d.querySelector('dialog[open]'));assert.deepEqual({...svc()},{url:'http://transcription.example:8104'});assert.ok(w.portalDemo.shared.credentials.includes('orch-transcription'));assert.match(toastText(),/Transcription is on/);

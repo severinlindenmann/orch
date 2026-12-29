@@ -3355,9 +3355,7 @@ def computer_user_before() -> str:
 # Settings, People (ORCH-1161) is the owner's alone, at this computer: only the sign-in link's session runs these
 # ops, never a token-login browser or an add-on page's pass (ORCH-1486, review of #2269).
 PEOPLE_OPS = "people."
-PEOPLE_OWNER_ONLY = (
-    "Only the owner at this computer can change the people list. Ask the owner to do it in Settings, People."
-)
+PEOPLE_OWNER_ONLY = "Only the owner can change the people list. Ask the owner to do it in Settings, People."
 # The plain terminal's typing switch (ORCH-1684): a shell with the owner's logins and keys, so the owner's alone too.
 TERMINAL_OWNER_ONLY = "Only the owner can turn typing into the plain terminal on or off. Ask the owner to do it in Settings, People."
 # A "!" line in a stopped helper's chat (ORCH-3272) is a free shell line with the owner's logins and keys, like the

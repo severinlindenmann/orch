@@ -18,11 +18,13 @@ def _lesson(extra="", at="2026-11-15T18:02:11Z", by="agent:claude", text="A less
     return f"---\nby: {by}\nat: {at}\n{extra}---\n{text}\n"
 
 
-def test_day_is_the_local_day_in_full_iso_and_falls_back_on_a_bad_date():
-    iso = "2026-11-15T18:02:11Z"
-    local = datetime(2026, 11, 15, 18, 2, 11, tzinfo=UTC).astimezone()
-    assert view._day(iso) == local.strftime("%Y-%m-%d")
-    assert view._day("2026-11-15 nonsense") == "2026-11-15"
+def test_the_page_says_a_day_in_words_and_falls_back_on_a_bad_date():
+    now = datetime.now(UTC)
+    assert view._day(now.strftime("%Y-%m-%dT%H:%M:%SZ")) == "today"
+    assert view._day(f"{now.year - 1}-11-15T12:00:00Z") == f"15 November {now.year - 1}"
+    other = 3 if now.month != 3 else 5  # a day of this year that is not today
+    assert view._day(f"{now.year}-{other:02}-09T12:00:00Z") == ("9 March" if other == 3 else "9 May")
+    assert view._day("no time at all") == store.local_day("no time at all")
 
 
 def test_ticket_label_never_crashes_on_odd_ticket_files(ws):
@@ -217,7 +219,7 @@ def zurich(monkeypatch):
     time.tzset()
 
 
-def test_one_local_iso_day_in_the_list_and_on_the_page(cli, ws, zurich):
+def test_one_local_day_in_the_list_and_on_the_page(cli, ws, zurich):
     # saved 10 Dec 00:30 in Zurich (UTC+1) = 9 Dec 23:30 UTC: both must say 2026-12-10, not the UTC day
     _write(ws, "l_aaaaaa.md", _lesson(at="2026-12-09T23:30:00Z", text="Late night lesson."))
     _write(ws, "l_bbbbbb.md", _lesson(at="2025-01-01T10:00:00Z", text="Old and never reviewed."))
@@ -229,9 +231,12 @@ def test_one_local_iso_day_in_the_list_and_on_the_page(cli, ws, zurich):
     assert "2026-12-09" not in out
     assert "l_bbbbbb  2025-01-01  Old and never reviewed.  [outdated: last reviewed 2025-01-01;" in out
     items = {i["title"]: i for i in view.build(ws)["blocks"][0]["items"]}
-    assert items["Late night lesson."]["subtitle"] == "Added 2026-12-10 by Claude"
+    assert items["Late night lesson."]["subtitle"] in (
+        "Added 10 December by Claude",
+        "Added 10 December 2026 by Claude",
+    )
     assert items["Old and never reviewed."]["subtitle"] == (
-        "Added 2025-01-01 by Claude · last reviewed 2025-01-01, check it still holds"
+        "Added 1 January 2025 by Claude · last reviewed 1 January 2025, check it still holds"
     )
 
 

@@ -430,7 +430,7 @@ function inboxCame() {
 }
 function inboxList(groups) {
   const rows = groups.flatMap(inboxByState), of = st => rows.filter(g => inboxState(g.items[0]) === st), click = of('click'), space = of('space');
-  const group = (title, list, k) => list.length ? [h('h2', {className:'section-title', 'data-key':'title-' + k}, title, h('span', {className:'count-n'}, String(list.length))), h('section', {className:'card ib-card', 'aria-label':title, 'data-key':'list-' + k}, list.map(inboxRow))] : null;
+  const group = (title, list, k) => list.length ? [h('h2', {className:'section-title', 'data-key':'title-' + k}, title, h('span', {className:'count-n'}, String(list.reduce((n, g) => n + g.items.length, 0)))), h('section', {className:'card ib-card', 'aria-label':title, 'data-key':'list-' + k}, list.map(inboxRow))] : null;
   return h('div', {className:'ib-list', 'data-key':'inbox-wall-waiting'}, inboxGate(of('blocked')),
     group('Needs your click', click, 'click'), group('With a space', space, 'space'),
     rows.length ? null : inboxEmpty('waiting'), inboxCame());

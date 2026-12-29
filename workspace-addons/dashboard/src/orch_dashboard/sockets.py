@@ -157,12 +157,15 @@ def bad_setting(why: str) -> dict:
     }
 
 
-def save(root: Path, problems: list[dict]) -> None:
-    """By the server itself at its start, also when there is none (an earlier one is over). Never stops it."""
+def save(root: Path, problems: list[dict], asked=None) -> None:
+    """By the server itself at its start, also when there is none (an earlier one is over). Never stops it.
+    `asked`: the (address, port) or the list of them for other computers this server started with, [] when that was
+    off; None: not known."""
+    d = {"pid": os.getpid(), "problems": problems}
+    if asked is not None:
+        d["asked"] = [list(a) for a in (asked if isinstance(asked, list) else [asked])]
     try:
-        runfiles.write_json(
-            runfiles.run_dir(root, "dashboard") / FILE, {"pid": os.getpid(), "problems": problems}
-        )
+        runfiles.write_json(runfiles.run_dir(root, "dashboard") / FILE, d)
     except (OSError, RuntimeError) as e:
         print(f"Could not save what did not start: {e}", flush=True)
 
@@ -180,6 +183,18 @@ def read(root: Path, pid: object) -> list[dict]:
         for p in d["problems"]
         if isinstance(p, dict) and isinstance(p.get("fact"), str) and isinstance(p.get("next"), str)
     ]
+
+
+def needs_restart(root: Path, pid: object, want: list) -> bool:
+    """The running dashboard (this pid) started before it was asked to listen on `want` ((address, port) pairs), so
+    it does not listen there yet. False when that is not known (an older server did not write it)."""
+    try:
+        d = runfiles.read_json(runfiles.run_dir(root, "dashboard") / FILE)
+    except (OSError, RuntimeError):
+        return False
+    if not isinstance(d, dict) or d.get("pid") != pid or not isinstance(d.get("asked"), list):
+        return False
+    return d["asked"] != [list(a) for a in want]
 
 
 def lines(problems: list[dict]) -> list[str]:

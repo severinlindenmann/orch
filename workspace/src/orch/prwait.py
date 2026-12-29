@@ -923,6 +923,4 @@ def run_one(
     if queue:
         src.count("merge", url)  # shown in orch github writes; it never waited for room
     took = f"; {base} taken in {rounds}x first" if rounds else ""
-    return Outcome(
-        url, True, "merged", f"Merged {url} on green checks ({verdict.why}); {case}{took}.", verdict
-    )
+    return Outcome(url, True, "merged", f"Merged {url} on green checks; {case}{took}.", verdict)

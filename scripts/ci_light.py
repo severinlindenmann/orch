@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import json
 import os
 import re
@@ -1019,7 +1020,8 @@ def main(argv: list[str] | None = None) -> int:
         return code  # before the test slot: such a group waited up to 6.7 minutes for one to run nothing
     slot = None if a.plan or a.parts else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
     try:
-        return _main(a)
+        with contextlib.nullcontext() if a.plan or a.parts else own_temp():
+            return _main(a)
     finally:
         if slot is not None:
             slot.release()
@@ -1063,6 +1065,52 @@ def hand_to_github(base: str, all_tests: bool = False) -> int | None:
         print(f"local check: GitHub only: the group runs the Windows parts ({win[0]})", flush=True)
         return GITHUB_ONLY_EXIT
     return None
+
+
+TEMP = "/tmp"  # where it is there; Windows: the system's own
+
+
+def drop_folder(d: Path) -> bool:
+    """Remove a folder this check made; True when it is gone. On a Mac a test can leave a locked or guarded file."""
+    shutil.rmtree(d, ignore_errors=True)
+    if d.exists() and sys.platform == "darwin":
+        # two walks: at the end of one, macOS find runs the last chmod before the last chflags. Never through a link
+        for what in (
+            ["-exec", "chflags", "-h", "nouchg,nouappnd", "{}", "+"],
+            ["(", "-type", "f", "-o", "-type", "d", ")", "-exec", "chmod", "-N", "{}", "+"],
+            ["-type", "d", "-exec", "chmod", "u+rwx", "{}", "+"],
+        ):
+            subprocess.run(["/usr/bin/find", "-P", str(d), *what], check=False, stderr=subprocess.DEVNULL)
+        shutil.rmtree(d, ignore_errors=True)
+    return not d.exists()
+
+
+@contextlib.contextmanager
+def own_temp():
+    """A temp folder of this check alone, gone at its end (ORCH-6619): all test runs of a computer shared one pytest
+    folder in the system's temp folder. In /tmp: short (a socket's path may have 104 letters on a Mac) and no dot folder
+    above it (services never share from one, so their tests are red there). Inside the one the queue's check made
+    (localcheck.py), which removes it also when this is killed. GitHub's machines give every job its own."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        yield
+        return
+    names = ("TMPDIR", "TMP", "TEMP")
+    before = {k: os.environ.get(k) for k in names}
+    given = Path(tempfile.gettempdir())
+    if given.name.startswith("orch-check-"):
+        d = Path(tempfile.mkdtemp(prefix="", dir=given))
+    else:
+        d = Path(tempfile.mkdtemp(prefix="orch-check-", dir=TEMP if os.access(TEMP, os.W_OK) else None))
+    try:
+        os.environ.update(dict.fromkeys(names, str(d)))
+        tempfile.tempdir = None  # asked again: from the names above
+        yield
+    finally:
+        for k, v in before.items():
+            os.environ.pop(k, None) if v is None else os.environ.update({k: v})
+        tempfile.tempdir = None
+        if not drop_folder(d):
+            print(f"local check: could not remove {d}", flush=True)
 
 
 def _main(a) -> int:

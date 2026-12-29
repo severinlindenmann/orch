@@ -2687,7 +2687,7 @@ async function repeatSend(d, args, pending, okText) {
   window.orch.toast(result.ok ? okText : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
   if (route().kind === 'addon') await loadAddon(route().id);
 }
-// `addon.prompt` (a row's Edit in an add-on view): one text line in a small window, prefilled; Save sends the add-on's
+// `addon.prompt` (a row's Edit in an add-on view): one text in a field of three lines in a small window, prefilled; Save sends the add-on's
 // own verb with the new text. 1 to 200 characters; the add-on's refusal is shown here in one sentence.
 const PROMPT_MAX = 200;
 function promptDialog(control) {
@@ -2695,10 +2695,10 @@ function promptDialog(control) {
   if (snapshot || !id) return;
   const {verb, addonPrompt: target, value = '', promptLabel = 'Edit'} = control.dataset;
   const {d, actions} = dialog(promptLabel, 'dialog');
-  const input = h('input', {className:'input', type:'text', maxLength:String(PROMPT_MAX + 50), value, 'aria-label':promptLabel});
+  const input = h('textarea', {className:'input', rows:3, maxLength:PROMPT_MAX + 50, 'aria-label':promptLabel}, value);
   const hint = h('p', {className:'meta', role:'status'}), failed = h('p', {className:'meta', role:'alert', hidden:true});
   const save = button('Save', 'primary', async () => {
-    const text = input.value.trim();
+    const text = input.value.trim().replace(/\s*\n\s*/g, ' ');  // the add-on takes one line
     if (save.disabled || !text || text.length > PROMPT_MAX) return;
     save.disabled = true; failed.hidden = true;
     const label = save.textContent; save.textContent = 'Saving…';

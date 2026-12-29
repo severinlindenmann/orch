@@ -57,7 +57,7 @@ test('O-10: a row says name, tags, kind, size and date; a click, Enter or Space 
   const row = by('cups.csv');
   assert.deepEqual(row.children.slice(1, 4).map(text), ['Table', '1 KB', kit.UI.stamp('2026-11-14T10:20:00Z')], 'kind, size, date in their columns');
   assert.equal(row.attrs.role, 'button'); assert.equal(row.attrs.tabindex, '0');
-  assert.equal(row.attrs['aria-label'], 'Open cups.csv, Table, Result, added by Helper');
+  assert.equal(row.attrs['aria-label'], 'cups.csv, Table, Result, added by Helper, open', 'the name of the row starts with what stands on it');
   assert.equal(text(row.children[4]), 'Helper', 'O-10 improved: who added it, in its own column');
   assert.equal(text(by('brief.png').children[4]), 'lume');
   row.onclick();
