@@ -861,6 +861,15 @@ def test_a_bundle_in_the_merge_queue_still_holds_its_members():
     assert s["overlaps"] == [] and s["conflicting"] == [3]
 
 
+def test_members_of_an_open_bundle_are_not_named_as_open_over_a_day():
+    gh = _bundle()
+    for p in gh.prs_:
+        p["createdAt"] = OLD
+    old = [line for line in de.judgement(de.survey(gh, [], 0, T)) if line.startswith("open over a day")]
+    assert len(old) == 1 and "PR 3 " in old[0] and "PR 9 " in old[0]
+    assert "PR 1 " not in old[0] and "PR 2 " not in old[0]
+
+
 def test_a_queue_group_branch_is_no_bundle():
     s = de.survey(_bundle(headRefName="orch-queue/g1"), [], 0, T)
     assert [o["prs"] for o in s["overlaps"]] == [[1, 2]]
