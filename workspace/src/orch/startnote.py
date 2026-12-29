@@ -534,12 +534,10 @@ def _cards_stay(root: Path) -> None:
 def carded(root: Path, rows: list[dict] = ()) -> set[str]:
     """Every pull request ("owner/name#12") orch ever made a Merge card for, whatever the ticket files say.
     rows: tickets just read; a card in them that a limited helper asked for itself is noted here. While the
-    sandbox is off the files count: then only those from before it was turned off. Refused when the sandbox is
-    on and the note cannot be read."""
+    sandbox is off the files count: then only those from before it was turned off. Refused when the note is
+    there and cannot be read."""
     if not counts(root):
-        with contextlib.suppress(Refused):
-            return set(_merges(root).get(OFF) or ())
-        return set()
+        return set(_merges(root).get(OFF) or ())
     seen = _all_questions(rows)
     cards_made(root, seen)
     answered_ = [
@@ -692,8 +690,9 @@ def answer_here(root: Path, tid: object, q: dict) -> bool:
 def lost_merges(root: Path, rows: list[dict]) -> list[tuple[str, str]]:
     """(pull request, when) of every noted answer on a Merge card that `rows`, the very tickets the caller
     goes by, do not hold as noted. The newest answer decides there: a "send back" taken out of its file, or a
-    ticket a helper made drop out of the list, must not bring an older Merge back."""
-    if not counts(root) or _inside():
+    ticket a helper made drop out of the list, must not bring an older Merge back, also once the sandbox is
+    off."""
+    if _inside():
         return []
     noted = [
         (tid, qid, v) for tid, mine in _answers(root).items() for qid, v in mine.items() if v.get("merge")

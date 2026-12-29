@@ -7,7 +7,7 @@ import json
 import pytest
 from orch import sandbox, startnote, tickets
 from test_queue import FakeGit, make, states, url
-from test_queue_alone import SaidGitHub, _said_merge, add, members
+from test_queue_alone import SaidGitHub, _said_merge, _two_cards, add, members
 
 from orch_pull_requests import runner, store
 
@@ -242,7 +242,20 @@ def test_what_a_helper_did_to_a_card_in_the_sandbox_merges_nothing_when_it_is_of
     assert not gh.reviews and not gh.merged and states(ws) == {1: "out", 2: "merged"}
 
 
-def test_a_damaged_note_stops_no_queue_while_the_sandbox_is_off(ws):
-    startnote._file().parent.mkdir(parents=True, exist_ok=True)
+def test_a_send_back_taken_out_in_the_sandbox_still_ends_the_older_merge_when_it_is_off(ws):
+    _on(ws)
+    tid = _two_cards(ws, 1, HEAD, ("approve", "2026-11-27T08:00:00Z"), ("send_back", "2026-11-27T09:00:00Z"))
+    startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])  # what core does when it records them
+    _edit(ws, tid, lambda t: t["questions"].pop())
+    assert runner.approved_merges(ws) == {}
+    _on(ws, "off")
+    assert runner.approved_merges(ws) == {}
+
+
+def test_a_damaged_note_merges_nothing_with_the_sandbox_off_either_and_the_log_says_why(ws):
+    _on(ws)
+    answered(ws, _card(ws))
+    _on(ws, "off")
     startnote._file().with_name(startnote.MERGES).write_text("{", encoding="utf-8")
-    assert runner.merge_cards(ws) == {}
+    assert runner.merge_cards(ws) is None
+    assert "helper-merges.json" in runner._unread(ws) and "delete it when it is damaged" in runner._unread(ws)
