@@ -365,6 +365,20 @@ def test_a_widen_try_is_refused_by_orch_itself(proj, tmp_path):
     assert not sandbox._file().exists() and sandbox._file().name == "sandbox.json"  # the store is back
 
 
+def test_the_widen_try_needs_no_orch_home_of_the_person(proj, no_engine, monkeypatch):
+    """Turning the sandbox on also reads the add-on list: from the try's own orch home, not the person's
+    (GitHub's Linux: ORCH_HOME in /tmp is refused there, and the way out was never tried; ORCH-6687)."""
+    monkeypatch.delenv("ORCH_HOME")  # with ORCH_HOME_STRICT every use of the person's orch home is refused
+    report = sandboxescape.run(only=["widen"])
+    assert [r["result"] for r in report["probes"]] == [sandboxescape.CLOSED]
+
+
+def test_a_widen_try_that_could_not_be_prepared_is_an_error(proj, no_engine, monkeypatch):
+    monkeypatch.setattr(sandboxescape, "_child", lambda name, *a, wrapped: sandboxescape.CLOSED)
+    report = sandboxescape.run(only=["widen"])
+    assert report["errors"] == 1 and not report["closed"]
+
+
 def test_a_broken_engine_is_an_error_never_limited(proj, monkeypatch):
     """A wrapper that crashes must not read as 'every way out closed'."""
     import sys
