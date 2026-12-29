@@ -69,7 +69,8 @@ module.exports = {
     await k('mgr-tab-tasks').click();
     await k('mgr-open-questions').click();
     await act('manager.check', () => k('mgr-look-questions').click());
-    must(/(Found \d+|Nothing found) at /.test(await k('mgr-task-questions').innerText()), 'the row does not say what the look found');
+    // the row is drawn again after the click's answer, later under load (#7112): wait for the words
+    await k('mgr-task-questions').filter({ hasText: /(Found \d+|Nothing found) at / }).waitFor();
 
     // it did something alone: Undo once
     wish('Manager walk one', 'alone');
