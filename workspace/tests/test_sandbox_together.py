@@ -276,6 +276,29 @@ def test_every_way_out_is_closed_and_the_engine_is_on():
 
 
 @limited
+@pytest.mark.parametrize("synced", [False, True])
+def test_a_helper_reads_the_persons_answer_as_the_persons(ws, inside, synced):  # noqa: F811
+    """ORCH-6683: with Backup installed, also when left off, macOS showed it as "agent:sync"."""
+    from orch import history
+
+    tid, sync = ws.tids[0], ws / ".orch" / "run" / "sync"
+    sync.mkdir(parents=True)
+    (sync / "idle").write_text("", encoding="utf-8")
+    if synced:
+        (ws / ".orch" / ".git").mkdir()
+        (sync / "state.json").write_text("{}", encoding="utf-8")
+        history.enable_sync(ws, adopt=True)
+    _, q = tickets.ask(ws, tid, "Blue or red?", ["Blue", "Red"], "Blue", "agent:claude")
+    tickets.answer(ws, tid, q["id"], "Blue", "human:anna", "cli", person=True)
+    out, rc = inside(ws, tid, "ORCH ticket show " + tid)
+    assert rc == 0 and "Blue (human:anna)" in out and "not verified here" not in out, out
+    own = ws / ".orch" / "run" / "own-lines" / f"{tid}.json"
+    script = f"! echo x >> '{own}' && ! echo x > '{sync}/new' && ! cat '{sync}/state.json'"
+    out, rc = inside(ws, tid, script)  # to look at only, and nothing else of sync's folder
+    assert rc == 0 and not (sync / "new").exists(), out
+
+
+@limited
 def test_a_helper_makes_its_copy_and_commits_there(ws, inside):  # noqa: F811
     tid = ws.tids[0]
     config.set_copies_mode(ws, "always")  # again: `inside` brought another orch home

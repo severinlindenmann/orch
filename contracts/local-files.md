@@ -236,7 +236,8 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
 - **What a limited helper reads of `.orch`** (ORCH-6575): only the names in `orch.sandboxrun.STORE_READ` (tickets, inbox,
   settings, what its orch commands need) and its own run's files. Everything else there is closed, a new file or folder too
   until it is added to that list: `secrets/`, `record/`, `chat/`, `addons/`, `local/people.json`. The `.orch` of another
-  workspace further down is read the same way and never written. A `.orch`, `.orch/secrets` or `.orch/run` that is a link
+  workspace further down is read the same way and never written. On a Mac also its own ticket's
+  `run/own-lines/<ticket>.json` and the names in `run/sync`, to read only (ORCH-6683). A `.orch`, `.orch/secrets` or `.orch/run` that is a link
   refuses the start.
 - **Allowed for one ticket** (ORCH-4383): `sandbox-allow.json` in the orch home, keyed like `sandbox.json`:
   `{<workspace>: {<ticket>: [{kind: "folder"|"address", what, question, by, at}]}}`. Written only by a person's answer to a
