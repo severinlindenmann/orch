@@ -131,7 +131,10 @@ def test_the_tenth_answer_in_a_row_costs_no_more_than_the_first(big, monkeypatch
 
     def click(card):
         args = {"ticket": card["ticket"], "key": card["key"], "verdict": "ok", "picked": card["options"][0]}
-        status, _, body = post(port, "/api/act", {"op": "review.answer", "args": args}, {"Cookie": cookie})
+        # not timed (above): on a busy CI runner the answers to ten clicks at once took over post()'s 10 s
+        status, _, body = post(
+            port, "/api/act", {"op": "review.answer", "args": args}, {"Cookie": cookie}, timeout=60
+        )
         if status == 200 and card["id"] not in {c["id"] for c in json.loads(body)["review"]["cards"]}:
             taken.append(card["id"])
 
