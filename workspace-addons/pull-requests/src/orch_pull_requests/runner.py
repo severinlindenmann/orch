@@ -1753,7 +1753,8 @@ class Runner:
         if ahead is not None and ahead.beside:
             ahead.on = start  # it merges only while the base branch still stands on this commit (_after_lead)
         try:
-            sha, included, conflicted = git.build(start, [(n, heads[str(n)]) for n in nums])
+            titles = {e["number"]: e.get("title") or "" for e in batch}
+            sha, included, conflicted = git.build(start, [(n, heads[str(n)]) for n in nums], titles)
         except Refused as e:
             self.retry(batch, f"the group could not be built: {e}")
             return []

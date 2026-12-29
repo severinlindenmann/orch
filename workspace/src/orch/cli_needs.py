@@ -98,7 +98,9 @@ def _line(r: dict, keys: dict[str, str]) -> str:
     if r.get("kind") == "addon:not-running":
         # ORCH-2149: "core  factory: factory is not running" named the core for an add-on and the add-on twice
         return f"  {'add-on':<10}  {r['text']}{extra}{stale}"
-    return f"  {who:<10}  {r['title']}: {r['text']}{extra}{stale}"
+    # a text that begins with its title says it once ("web does not answer: web does not answer", ORCH-6674)
+    said = r["text"] if r["title"] and r["text"].startswith(r["title"]) else f"{r['title']}: {r['text']}"
+    return f"  {who:<10}  {said}{extra}{stale}"
 
 
 def _person_line(item: dict, t: dict) -> str:

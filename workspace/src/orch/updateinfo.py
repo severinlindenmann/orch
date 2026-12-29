@@ -25,6 +25,10 @@ RELEASE_MERGE = re.compile(
 )  # part33 = release 33, part33.1 = its first fix release (ORCH-552)
 VERSION_RE = re.compile(r"[1-9][0-9]{0,5}(?:\.[1-9][0-9]{0,3})?")
 PR_MERGE = re.compile(r"^Merge pull request #\d+ from \S+\n+(?P<title>[^\n]+)")
+# One member of a merge queue group; its title stands below the first line (ORCH-6674; older ones carry none).
+TAKE_IN = re.compile(r"^Merge queue: take in #\d+(?:\n+(?P<title>[^\n]+))?")
+# A release titled only with what it was cut from ("Develop 0123d34a -> main") tells a person nothing.
+CUT_FROM = re.compile(r"\S+ [0-9a-f]{7,40} -> \S+", re.IGNORECASE)
 PREFIX = re.compile(r"^[A-Za-z][\w /()-]{0,24}:\s+")
 # issue and ticket numbers ("#1393", "ORCH-411"), with a "closes" or "fixes" before them
 REFS = re.compile(
@@ -95,13 +99,19 @@ def _pr_titles(messages: list[str]) -> list[str]:
     """The plain titles of the merged pull requests in these commit messages, each once."""
     titles = []
     for m in messages:
-        hit = PR_MERGE.match(m or "")
+        hit = PR_MERGE.match(m or "") or TAKE_IN.match(m or "")
         if not hit or RELEASE_MERGE.match(m):
             continue
-        t = _plain(hit["title"])
+        t = _plain(hit["title"] or "")
         if t and t not in titles:
             titles.append(t)
     return titles
+
+
+def _waiting(messages: list[str]) -> int:
+    """The changes these commit messages hold: those with a title, and the queue's members without one."""
+    bare = sum(1 for m in messages if (hit := TAKE_IN.match(m or "")) and not _plain(hit["title"] or ""))
+    return len(_pr_titles(messages)) + bare
 
 
 def changes_from(messages: list[str]) -> list[str]:
@@ -116,7 +126,7 @@ def changes_from(messages: list[str]) -> list[str]:
                 if hit and RELEASE_MERGE.match(m)
                 else ""
             )
-            if t and t not in titles:
+            if t and t not in titles and not CUT_FROM.fullmatch(t):
                 titles.append(t)
     out = titles[:MAX_LINES]
     if len(titles) > MAX_LINES:
@@ -491,7 +501,7 @@ def _compute() -> dict:
             out["incomplete"] = True
         # what to check before updating leads the list (ORCH-4446)
         out["changes"] = updatenotes.coming(newest_sha) + changes_from(msgs or [])
-        out["behind"] = len(_pr_titles(msgs or []))  # how many changes wait (Home says so when it is many)
+        out["behind"] = _waiting(msgs or [])  # how many changes wait (Home says so when it is many)
     elif not have["sha"]:
         out["update_available"] = None  # unknown: nothing recorded about the installed commit
     return out
