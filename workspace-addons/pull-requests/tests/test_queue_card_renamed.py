@@ -85,6 +85,36 @@ def test_a_card_whose_pull_request_is_gone_holds_no_other(ws):
     assert store.find(store.read(ws), NEW)["state"] == "merged"
 
 
+def test_not_found_is_kept_for_some_minutes_and_then_asked_again(ws):
+    """A helper can write any number of cards with one number: not one question each at every look."""
+    _on(ws)
+    for repo in ("one", "two", "three"):
+        startnote.card_moved(ws, f"acme/{repo}#1")
+    gh = RenamedSince({1: {}})
+    gh.where = ""
+    r, _, _ = _runner(ws, gh)
+    now = [1000.0]
+    r.clock = lambda: now[0]
+    for _ in range(5):
+        assert r.card_before_rename(NEW, {}) is None
+    assert r.card_before_rename("https://github.com/acme/other/pull/1", {}) is None  # gone for every one
+    assert len(gh.asked) == 3
+    now[0] += runner.GONE_AGAIN_SECS
+    gh.where = NEW  # the sign-in can see it now
+    store.add(ws, NEW, None, "agent:t", login="bot")
+    assert r.card_before_rename(NEW, {})[0] == runner.AGAIN
+
+
+def test_no_clear_answer_is_never_kept(ws):
+    _on(ws)
+    _card(ws)
+    gh = RenamedSince({1: {}})
+    gh.where = None
+    r, _, _ = _runner(ws, gh)
+    for n in (1, 2):
+        assert r.card_before_rename(NEW, {})[0] == runner.UNKNOWN and len(gh.asked) == n
+
+
 def test_while_github_does_not_say_where_the_card_is_it_waits(ws):
     _on(ws)
     _card(ws)

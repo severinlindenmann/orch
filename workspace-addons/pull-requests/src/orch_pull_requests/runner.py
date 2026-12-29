@@ -173,6 +173,7 @@ SECURITY_LOOK_SECS = 120  # how often a pull request that waits for its security
 LOOK_SECS = (
     60  # how often the entries that wait for something outside the queue are looked at while a group runs
 )
+GONE_AGAIN_SECS = 900  # a Merge card's address GitHub did not find is asked about again after this
 START_AGAIN_SECS = 1800  # a security review that could not be started now is tried again after this
 MEMBER_LOOK_SECS = 120  # how often the members of a group being checked are listed (one GitHub read)
 IN_LINE = "waiting in line"  # store.add's why: not looked at yet
@@ -293,6 +294,8 @@ class Runner:
         self._newer: dict[tuple, tuple[str, list]] = {}  # (url, checked, newest): GitHub.newer
         # (pull request, a Merge card's): two different ones, as GitHub said (card_before_rename)
         self._apart: set[tuple[str, str]] = set()
+        # a Merge card's pull request GitHub did not find: until when that is kept
+        self._gone: dict[str, float] = {}
         self._start_tried: dict[tuple[str, str], float] = {}
         self.me: str | None = None
         self.red_checks: frozenset[str] = frozenset()  # failed check names of the last red group
@@ -1058,6 +1061,8 @@ class Runner:
             repo, _, number = other.partition("#")
             if number != key.partition("#")[2] or (key, other) in self._apart:
                 continue
+            if self.clock() < self._gone.get(other, 0):
+                continue
             old = f"https://github.com/{repo}/pull/{number}"
             now = look(old)
             if now is None:
@@ -1067,8 +1072,10 @@ class Runner:
                     startnote.card_moved(self.root, key)
                 store.only_check(self.root, {u})
                 return AGAIN, f"{u} is only checked now, a person merges it (it has a Merge card as {old})"
-            if now:  # "not found" is asked again: a sign-in that cannot see it now may see it later
+            if now:
                 self._apart.add((key, other))
+            else:  # asked again later: a sign-in that cannot see it now may see it then
+                self._gone[other] = self.clock() + GONE_AGAIN_SECS
         return None
 
     def goes_on(self, e: dict, v: dict) -> bool | None:
