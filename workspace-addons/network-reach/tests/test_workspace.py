@@ -4,10 +4,11 @@ stand-ins (relaykit, reachkit.Box)."""
 import json
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from orch import macheld, net, relay, signkey, tickets
+from orch import addons, macheld, net, relay, service_guard, signkey, tickets
 from orch.errors import Refused
 from reachkit import DAY, Box, log
 from relaykit import URL, FakeRelay
@@ -590,3 +591,21 @@ def test_status_without_the_relay_says_so_and_shows_what_was_known(world, capsys
 def test_status_asks_no_relay_before_a_customer_was_added(world):
     world.fake.offline = True
     assert cli._status(world.root) == {"customers": [], "allowed": [], "commands": [], "away": None}
+
+
+@pytest.mark.parametrize("line", [["status"], ["status", "--json"], ["result", "r_1"], ["ok-file"]])
+def test_a_helper_of_another_workspace_sees_no_customers(tmp_path, monkeypatch, line):
+    """ORCH-6631: these show customer names, addresses, who gave the ok and the last commands."""
+    folder = Path(cli.__file__).parents[2]
+    monkeypatch.setattr(addons, "discover", lambda: {"network-reach": addons.folder_manifest(folder)})
+    monkeypatch.setenv("ORCH_RUN", "r_other")
+    elsewhere = [True]
+    monkeypatch.setattr(service_guard, "run_from_elsewhere", lambda root: elsewhere[0])
+    with pytest.raises(service_guard.Refused, match="belongs to another workspace"):
+        service_guard.addon(tmp_path, "network-reach", ["--dir", str(tmp_path), *line])
+    service_guard.addon(tmp_path, "network-reach", ["--help"])
+    elsewhere[0] = False  # a helper of this workspace
+    service_guard.addon(tmp_path, "network-reach", line)
+    elsewhere[0] = True
+    monkeypatch.delenv("ORCH_RUN")  # a person
+    service_guard.addon(tmp_path, "network-reach", line)
