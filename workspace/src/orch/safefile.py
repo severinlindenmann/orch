@@ -15,6 +15,7 @@ of proof files, the dashboard's Artifacts tab). The rules are enforced here and 
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import stat
@@ -84,6 +85,25 @@ def file_ref_ok(root: Path, path) -> bool:
         if cur.is_symlink():
             return False
     return not _inside_orch(root, cur)
+
+
+def parts_inside(path: Path, root: Path) -> tuple[str, ...] | None:
+    """The parts of `path` below the workspace's folder, None when it does not lead through it. Followed one
+    link at a time, so a link from outside into the workspace counts; the folder is known by what it is on the
+    disk, not by its spelling (other letters on a Mac)."""
+    at, *todo = Path(os.path.abspath(path)).parts
+    for _ in range(1000):
+        with contextlib.suppress(OSError):
+            if todo and os.path.samefile(at, root):
+                return tuple(todo)
+        if not todo:
+            return None
+        step = os.path.join(at, todo.pop(0))
+        if os.path.islink(step):
+            step, *more = Path(os.path.abspath(os.path.join(at, os.readlink(step)))).parts
+            todo = [*more, *todo]
+        at = step
+    return None  # links in a circle: nothing opens it
 
 
 def _inside_orch(root: Path, p: Path) -> bool:
