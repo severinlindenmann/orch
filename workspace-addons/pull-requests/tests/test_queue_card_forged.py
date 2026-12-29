@@ -9,7 +9,8 @@ from orch import sandbox, startnote, tickets
 from test_queue import FakeGit, make, states, url
 from test_queue_alone import SaidGitHub, _said_merge, _two_cards, add, members
 
-from orch_pull_requests import runner, store
+from orch_pull_requests import runner, store, switch
+from orch_pull_requests.github import VIEW
 
 HEAD = f"{1:040d}"
 WORKFLOW = {"files": [".github/workflows/ci.yml"]}
@@ -272,3 +273,55 @@ def test_no_merge_counts_while_the_note_of_answers_is_damaged(ws, on):
     assert list(runner.approved_merges(ws)) == ["acme/app#1"]
     startnote._file().with_name(startnote.ANSWERS).write_text("{", encoding="utf-8")
     assert not runner.approved_merges(ws)
+
+
+OLD = "https://github.com/acme/oldname/pull/1"  # GitHub leads the old name of a repository on to the new one
+
+
+class Renamed(SaidGitHub):
+    def pr(self, u):
+        v = super().pr(u)
+        return v and {**v, "url": u.replace("/acme/oldname/", "/Acme/App/")}
+
+
+@pytest.mark.parametrize("pr", [{}, WORKFLOW], ids=["ordinary", "workflow"])
+@pytest.mark.parametrize("on", [True, False])
+def test_the_old_address_of_a_renamed_repository_does_not_get_past_the_card(ws, on, pr):
+    if on:
+        _on(ws)
+    _card(ws)  # open and untouched, for the address it has now
+    store.add(ws, OLD, None, "agent:t", login="bot")
+    gh = Renamed({1: dict(pr)})
+    r, calls, asked = _runner(ws, gh)
+    r.run()
+    assert gh.prs[1].get("state", "OPEN") == "OPEN" and not gh.merged and not calls and not asked
+    row = store.find(store.read(ws), OLD)
+    assert row["state"] == "out" and "https://github.com/Acme/App/pull/1" in row["why"]
+
+
+def test_a_repository_renamed_while_its_group_runs_merges_nothing(ws):
+    for u in (OLD, OLD.replace("/1", "/2")):
+        store.add(ws, u, None, "agent:t", login="bot")
+    gh = SaidGitHub({1: {}, 2: {}})
+    r, calls, _ = _runner(ws, gh)
+    _during_the_group(r, lambda: setattr(gh, "pr", Renamed(gh.prs).pr))
+    r.run()
+    assert len(calls) == 1 and states(ws) == {1: "out", 2: "out"} and not gh.merged
+    assert {p.get("state", "OPEN") for p in gh.prs.values()} == {"OPEN"}
+
+
+def test_the_old_address_is_not_put_in_line_and_the_new_one_is_named(ws):
+    gh = Renamed({1: {}})
+    with pytest.raises(store.Refused, match="https://github.com/Acme/App/pull/1"):
+        runner.admit(ws, gh, OLD)
+    # the same address in other letters is no other one
+    assert runner.admit(ws, gh, url(1))["base"] == "develop"
+    tid = tickets.create(ws, "Its ticket", by="human:p", ext={switch.ADDON: {switch.FIELD: switch.ON}})["id"]
+    _edit(ws, tid, lambda t: t.update(refs=[{"id": "r1", "kind": "pr", "url": OLD, "status": "open"}]))
+    got = switch.tend(ws, gh, log=lambda s: None)
+    assert not got["added"] and "https://github.com/Acme/App/pull/1" in got["skipped"][0][1]
+    assert store.read(ws) == []
+
+
+def test_github_is_asked_for_the_address_itself():
+    assert "url" in VIEW.split(",")

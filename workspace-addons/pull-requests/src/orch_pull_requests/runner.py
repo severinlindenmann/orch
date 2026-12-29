@@ -1014,6 +1014,8 @@ class Runner:
             return v, LEAVE, f"{u} is closed; it left the merge queue.", "closed"
         if v.get("isDraft"):
             return v, LEAVE, f"{u} is a draft: mark it ready, then add it again.", "draft"
+        if other := other_address(u, v):
+            return v, LEAVE, f"{other}; it left the merge queue.", ""
         b = v.get("baseRefName") or ""
         if b not in bases:
             line = f"{u} goes into {b or '(unknown)'}; the merge queue merges only into {', '.join(bases) or '-'}."
@@ -3159,6 +3161,8 @@ def admit(root: Path, gh, url: str) -> dict:
         raise Refused(f"{url} is closed; not queued.")
     if v.get("isDraft"):
         raise Refused(f"{url} is a draft: mark it ready, then add it again.")
+    if other := other_address(url, v):
+        raise Refused(f"{other}; not queued.")
     bases = settings.bases(root)
     b = v.get("baseRefName") or ""
     if b not in bases:
@@ -3254,6 +3258,16 @@ def pr_key(url: str) -> str | None:
     """One spelling per pull request: GitHub owner and repository names do not care about case."""
     m = store.PR_URL.fullmatch((url or "").strip())
     return f"{m[1].lower()}#{int(m[2])}" if m else None
+
+
+def other_address(url: str, v: dict) -> str:
+    """Why GitHub's pull request `v`, read at `url`, is not taken under that address, or "". GitHub leads the old
+    name of a renamed or moved repository on to the new one, and a Merge card is known by its address: under the
+    other one the queue would merge past it (ORCH-6686)."""
+    now = v.get("url")
+    if not now or pr_key(now) == pr_key(url):
+        return ""
+    return f"{url} is {now} now (its repository was renamed or moved): link and add it with that address"
 
 
 def approved_merges(root: Path) -> dict[str, dict] | None:

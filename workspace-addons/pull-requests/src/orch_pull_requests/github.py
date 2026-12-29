@@ -12,7 +12,7 @@ from orch.ghmerge import FILES_SHOWN, MOVED, files_cut
 from .store import Refused, parse_url
 
 VIEW = (
-    "state,isDraft,baseRefName,headRefOid,number,title,closingIssuesReferences,isCrossRepository,"
+    "url,state,isDraft,baseRefName,headRefOid,number,title,closingIssuesReferences,isCrossRepository,"
     "reviewDecision,reviews,labels,files,changedFiles,headRefName"
 )
 # the commit status the queue sets on what it checked (a develop rule can require it)
