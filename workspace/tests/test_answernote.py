@@ -6,6 +6,7 @@ import json
 import pytest
 
 from orch import (
+    chat_groups,
     dispatcher,
     history,
     relay,
@@ -281,3 +282,176 @@ def test_inside_a_limited_helper_the_ticket_reads_as_it_is(proj, new_ticket, mon
 
 def test_the_note_moves_with_the_workspace():
     assert startnote.ANSWERS in workspace_move.FOLDER_KEYED
+
+
+def _request(proj, new_ticket):
+    """A ticket made for another workspace's request, with its card."""
+    tid = new_ticket()
+    ext = {"from": THEM, "origin": "workspace"}
+    tickets.apply_op(proj, tid, lambda t: t.setdefault("ext", {}).update(relay=ext), by=tickets.SYSTEM)
+    startnote.gate(proj, tid, startnote.REQUEST)
+    card = {"kind": "relay:request", "request": {"to": THEM}}
+    return tid, _asked(proj, tid, "They ask", (relayask.DO, relayask.DECLINE), **card)
+
+
+@pytest.mark.parametrize("after", [None, relayask.ANSWER])
+def test_a_request_card_taken_out_of_the_file_is_still_waited_for(proj, new_ticket, after):
+    _on(proj)
+    tid, qid = _request(proj, new_ticket)
+    if after:
+        _answer(proj, tid, qid, after)
+    _edit(proj, tid, lambda t: t.update(questions=[]))
+    assert relayask.guarded(proj, tickets.load(proj, tid))
+    assert relay._waiting_request(proj, tid) == startnote.REQUEST
+    _on(proj, "off")
+    assert not relayask.guarded(proj, tickets.load(proj, tid))  # off: the file counts, as before
+    _on(proj)
+    assert relayask.guarded(proj, tickets.load(proj, tid))
+
+
+def test_a_card_from_before_the_sandbox_is_waited_for_too(proj, new_ticket):
+    tid, _qid = _request(proj, new_ticket)
+    _on(proj)
+    _edit(proj, tid, lambda t: t.update(questions=[]))
+    assert relayask.guarded(proj, tickets.load(proj, tid))
+
+
+def test_a_decline_goes_only_to_the_workspace_the_request_card_named(proj, new_ticket, monkeypatch):
+    got = []
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: got.append(a))
+    monkeypatch.setattr(relay, "_asked_here", lambda root, a: True)
+    _on(proj)
+    tid, qid = _request(proj, new_ticket)
+    _answer(proj, tid, qid, relayask.DECLINE)
+    _edit(proj, tid, lambda t: t["ext"]["relay"].update({"from": "ws_other", "request_message": "m_y"}))
+    line = relayask.decline(proj, tickets.load(proj, tid), "because")
+    assert relayask.MOVED in line and got == []
+
+
+def test_one_yes_allows_only_the_message_it_was_asked_about(proj, new_ticket, monkeypatch):
+    given = []
+    monkeypatch.setattr(relay, "give_allow", lambda root, mid, *a, **k: given.append(mid))
+    _on(proj)
+    tid = new_ticket()
+    ext = {"from": THEM, "allow_message": "m_one"}
+    tickets.apply_op(proj, tid, lambda t: t.setdefault("ext", {}).update(relay=ext), by=tickets.SYSTEM)
+    action = json.dumps({"message": "m_one", "peer": THEM})
+    qid = _asked(
+        proj, tid, "Do it?", (relay.REQUEST_YES, relay.REQUEST_NO), kind="relay:allow", action=action
+    )
+    _answer(proj, tid, qid, relay.REQUEST_YES)
+
+    def other(t):
+        t["ext"]["relay"].update(allow_message="m_two")
+        t["ext"]["relay"].pop("allow_applied", None)
+
+    was = tickets.ticket_path(proj, tid).read_text(encoding="utf-8")
+    _edit(proj, tid, other)
+    relay.apply_allow_answers(proj)
+    assert given == []
+    tickets.ticket_path(proj, tid).write_text(was, encoding="utf-8")
+    relay.apply_allow_answers(proj)
+    assert given == ["m_one"]
+    tickets.ticket_path(proj, tid).write_text(was, encoding="utf-8")  # applied once, whatever the file says
+    relay.apply_allow_answers(proj)
+    assert given == ["m_one"]
+
+
+def test_not_now_stays_not_now_when_a_helper_writes_add(proj, new_ticket, monkeypatch):
+    added = []
+    monkeypatch.setattr(chat_groups, "add_member", lambda root, tid, ws, by: added.append(ws))
+    _on(proj)
+    tid = new_ticket()
+    ws = "ws_" + "a" * 10
+    qid = _asked(proj, tid, "Add them?", (chat_groups.ADD_YES, chat_groups.ADD_NO), add_workspace=ws)
+    _answer(proj, tid, qid, chat_groups.ADD_NO)
+    chat_groups.note_add(proj, tid, qid, ME)
+    _edit(proj, tid, lambda t: t["questions"][0].update(answer=chat_groups.ADD_YES))
+    chat_groups.retry_adds(proj)
+    assert added == []
+
+
+def test_an_answer_refused_once_stays_refused_after_off_and_on(proj, new_ticket):
+    _on(proj)
+    tid = new_ticket()
+    qid, later = _asked(proj, tid), _asked(proj, tid, "And that?")
+    _forge(proj, tid, qid, "Yes")
+    _on(proj, "off")
+    _answer(proj, tid, later, "Yes")  # given while it was off: counts when it is on again
+    _on(proj)
+    assert _by(proj, tid, qid) == history.SYNC_BY and _by(proj, tid, later) == ME
+
+
+def test_a_workspace_on_before_answers_were_noted_takes_them_in_by_off_and_on(proj, new_ticket):
+    _on(proj)
+    startnote._file().with_name(startnote.ANSWERS).unlink()
+    tid = new_ticket()
+    qid = _asked(proj, tid)
+    _forge(proj, tid, qid, "Yes")  # stands for an answer given before the update
+    _on(proj, "off")
+    _on(proj)
+    assert _by(proj, tid, qid) == ME
+
+
+@pytest.mark.parametrize("turned_on_first", [True, False])
+def test_a_plan_asked_for_first_waits_with_its_question_and_mark_taken_out(proj, turned_on_first):
+    if turned_on_first:
+        _on(proj)
+    tid = tickets.create(proj, "Plan me", ME, plan_first=True)["id"]
+    if not turned_on_first:
+        _on(proj)
+    _edit(proj, tid, lambda t: t.pop("plan_first"))
+    assert dispatcher._plan_waits(proj, tickets.load(proj, tid))
+    qid = _asked(proj, tid, runs.PLAN_READY, (runs.PLAN_START, "Change"))
+    _answer(proj, tid, qid, runs.PLAN_START)
+    assert not dispatcher._plan_waits(proj, tickets.load(proj, tid))
+
+
+def test_a_yes_that_was_stopped_half_way_is_applied_on_the_next_pass(proj, new_ticket, monkeypatch):
+    given = []
+
+    def allow(root, mid, *a, **k):
+        if not given:
+            given.append("stopped")
+            raise OSError("away")
+        given.append(mid)
+
+    monkeypatch.setattr(relay, "give_allow", allow)
+    _on(proj)
+    tid = new_ticket()
+    ext = {"from": THEM, "allow_message": "m_one"}
+    tickets.apply_op(proj, tid, lambda t: t.setdefault("ext", {}).update(relay=ext), by=tickets.SYSTEM)
+    action = json.dumps({"message": "m_one", "peer": THEM})
+    qid = _asked(
+        proj, tid, "Do it?", (relay.REQUEST_YES, relay.REQUEST_NO), kind="relay:allow", action=action
+    )
+    _answer(proj, tid, qid, relay.REQUEST_YES)
+    with pytest.raises(OSError):
+        relay.apply_allow_answers(proj)
+    relay.apply_allow_answers(proj)
+    assert given == ["stopped", "m_one"]
+
+
+def test_nonsense_in_a_ticket_file_does_not_stop_the_switch(proj, new_ticket):
+    _on(proj)
+    tid = new_ticket()
+    qid = _asked(proj, tid)
+    _forge(proj, tid, qid, "Yes", decision="x")
+    _edit(proj, tid, lambda t: t.setdefault("ext", {}).update(foo={"answers_done": 5, "acted": "x"}))
+    _on(proj, "off")
+    _on(proj)
+    assert _by(proj, tid, qid) == history.SYNC_BY
+
+
+def test_a_request_whose_card_could_not_be_asked_waits_for_none(proj, new_ticket, monkeypatch):
+    _on(proj)
+    tid = new_ticket()
+
+    def busy(*a, **k):
+        raise Refused("busy")
+
+    monkeypatch.setattr(tickets, "ask", busy)
+    msg = {"id": "m_x", "from": THEM, "body": {"text": "hello"}}
+    with pytest.raises(Refused, match="busy"):
+        relay._ask_request(proj, tid, "Them", msg, "agent:relay")
+    assert not startnote.gated(proj, tid, startnote.REQUEST)

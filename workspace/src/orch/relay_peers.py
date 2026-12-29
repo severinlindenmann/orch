@@ -14,7 +14,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import history, msgsummary, net, people, relay_space, runs, startrule, tickets
+from orch import history, msgsummary, net, people, relay_space, runs, startnote, startrule, tickets
 from orch import home as orch_home
 from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
@@ -1280,11 +1280,22 @@ def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
         f'and you press Send. {REQUEST_NO}: {who} is told "Not taken on"; no helper starts.'
     )
     options = [REQUEST_YES, REQUEST_ANSWER, REQUEST_NO]
-    card = {"who": who, "title": f"{who} asks this workspace to do something", "said": said}
+    card = {
+        "who": who,
+        "title": f"{who} asks this workspace to do something",
+        "said": said,
+        "to": msg["from"],
+    }
     card |= {"notes": relayask.request_notes(who), **relayask.first_and_whole(root, msg["body"].get("text"))}
     if whole:
         card["more"] = f"({shortened(whole)})"  # the person sees that this is not all of it
-    _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:request", request=card)
+    startnote.gate(root, tid, startnote.REQUEST)  # first: not noted, no card, and the next pull tries again
+    try:
+        _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:request", request=card)
+    except BaseException:
+        with contextlib.suppress(Refused, OSError):
+            startnote.gate(root, tid, startnote.REQUEST, on=False)  # no card was asked: nothing waits for it
+        raise
     return q["id"]
 
 
@@ -1304,8 +1315,8 @@ def _waiting_request(root: Path, tid: str) -> str | None:
 
     t = history.acted_ticket(root, tickets.load(root, tid))
     q = relayask.request_question(t)
-    if q is None:
-        return None
+    if q is None:  # a card taken out of the file is still waited for (the id of no question)
+        return startnote.REQUEST if startnote.gated(root, tid, startnote.REQUEST) else None
     return None if relayask.choice(root, tid, q) == "go" else q["id"]
 
 

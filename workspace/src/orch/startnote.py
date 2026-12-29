@@ -22,7 +22,8 @@ the same, so it is still known when a person turns the sandbox on.
 An answer (ORCH-6679) can send words to another workspace, start work, merge or deploy, and a helper writes
 the ticket's file. While the sandbox is on, every answer orch records is noted in `helper-answers.json`, a sum
 over what was asked and answered, by whom and when:
-{<workspace>: {<ticket>: {<question id>: {"sum", "used"?, "over"?, "merge"?, "at"?}}}}
+{<workspace>: {<ticket>: {<question id>: {"sum", "used"?, "over"?, "merge"?, "at"?, "no"?}}}}
+Also noted: what a ticket waits for ("+request", "+plan"), so taking it out of the file does not end the wait.
 Code that acts on an answer asks `answer_here` (history.acted_ticket, history.answer_proven) and leaves one
 that is not noted. Turning the sandbox on notes the answers that stand then: until then the files counted."""
 
@@ -38,6 +39,9 @@ from orch.errors import Refused
 
 FILE = "helper-starts.json"
 ANSWERS = "helper-answers.json"
+# next to a ticket's question ids: it has another workspace's request card / a plan that waits for a yes
+REQUEST, PLAN = "+request", "+plan"
+ALL = ""  # no ticket has this id: under it, that the answers were noted when the sandbox was turned on
 FIELDS = ("by", "agent", "mode", "start_opts", "retry_of", "prepare", "credit", "subscription")
 PIDS = ("pid", "pid_started", "agent_pid", "agent_pid_started")
 WORDS = ("id", "at", "by", "kind", "text", "via", "phone", "human")  # of an input: what its note covers
@@ -379,11 +383,13 @@ def _sums(questions: list) -> dict:
 
     out = {}
     for q in questions:
-        if isinstance(q, dict) and isinstance(q.get("id"), str) and q.get("answer") is not None:
+        if not (isinstance(q, dict) and isinstance(q.get("id"), str) and not q["id"].startswith("+")):
+            continue  # "+": orch's own entries (gate), whatever id a file gives a question
+        if q.get("answer") is not None:
             out[q["id"]] = {"sum": _answer_sum(q)}
             if url := review.merge_url(q):
                 out[q["id"]] |= {"merge": url, "at": q.get("answered_at")}  # lost_merges
-            if (q.get("decision") or {}).get("replaced_by"):
+            if isinstance(q.get("decision"), dict) and q["decision"].get("replaced_by"):
                 out[q["id"]]["over"] = True
     return out
 
@@ -412,29 +418,85 @@ def answered(root: Path, tid: str, questions: list[dict]) -> None:
         ) from None
 
 
-def answers_stand(root: Path) -> None:
-    """The sandbox is about to be turned on: the answers in the files now are the ones that count."""
-    from orch import tickets
+def _in_files(root: Path) -> dict:
+    """What the ticket files say now, in the note's shape."""
+    from orch import runs, tickets
 
     now = {}
     for t in tickets.list_all(root, include_general=True):
-        if sums := _sums(t.get("questions") or []):
-            did = []  # acted on already, as each part notes it on the ticket
-            for part in (t.get("ext") or {}).values():
-                if isinstance(part, dict):
-                    did += [*(part.get("answers_done") or []), *(part.get("acted") or [])]
-            now[t["id"]] = {k: {**v, "used": True} if k in did else v for k, v in sums.items()}
+        sums = _sums(t.get("questions") or [])
+        did = []  # acted on already, as each part notes it on the ticket
+        for part in (t.get("ext") or {}).values():
+            if isinstance(part, dict):
+                for ids in (part.get("answers_done"), part.get("acted")):
+                    did += ids if isinstance(ids, list) else []  # a helper may have written anything there
+        sums = {k: {**v, "used": True} if k in did else v for k, v in sums.items()}
+        if any(isinstance(q, dict) and q.get("kind") == "relay:request" for q in t.get("questions") or []):
+            sums[REQUEST] = {}
+        if runs._plan_open(t):
+            sums[PLAN] = {}
+        if sums:
+            now[t["id"]] = sums
+    return now
+
+
+def answers_stand(root: Path) -> None:
+    """The sandbox is about to be turned on: the answers in the files now are the ones that count, but not one
+    it refused before (answers_refused). A wait, and a Merge card's answer, is not forgotten."""
+    now = _in_files(root)
+
+    def change(mine: dict) -> None:
+        for tid, had in mine.items():
+            for key, old in had.items():
+                v = (now.get(tid) or {}).get(key)
+                if v is None:
+                    if key.startswith("+") or "merge" in old or "no" in old:
+                        now.setdefault(tid, {})[key] = old
+                elif v.get("sum") and old.get("no") == v["sum"]:
+                    now[tid][key] = old
+                elif old.get("sum") == v.get("sum"):
+                    v |= {k: True for k in ("used", "over") if old.get(k)}
+        now[ALL] = {"+noted": {}}
+        mine.clear()
+        mine.update(now)
+
+    _answers_change(root, change)
+
+
+def answers_refused(root: Path) -> None:
+    """The sandbox is about to be turned off everywhere: an answer in a file that orch did not note stays
+    refused when it is turned on again. Not for a workspace that was on before orch noted answers:
+    there nobody can tell, and turning it off and on takes them in."""
+    if not _answers(root).get(ALL):
+        return
+    now = _in_files(root)
 
     def change(mine: dict) -> None:
         for tid, sums in now.items():
             for qid, v in sums.items():
                 old = (mine.get(tid) or {}).get(qid) or {}
-                if old.get("sum") == v["sum"]:
-                    v |= {k: True for k in ("used", "over") if old.get(k)}
-        mine.clear()
-        mine.update(now)
+                if v.get("sum") and old.get("sum") != v["sum"]:
+                    mine[tid] = {**(mine.get(tid) or {}), qid: {**old, "no": v["sum"]}}
 
     _answers_change(root, change)
+
+
+def gate(root: Path, tid: str, name: str, on: bool = True) -> None:
+    """While the sandbox is on: keep out of a helper's reach that this ticket waits (REQUEST, PLAN).
+    on False: it does not after all."""
+
+    def change(mine: dict) -> None:
+        had = {k: v for k, v in (mine.get(tid) or {}).items() if k != name}
+        mine[tid] = {**had, name: {}} if on else had
+
+    if counts(root):
+        _answers_change(root, change)
+
+
+def gated(root: Path, tid: object, name: str) -> bool:
+    if not counts(root) or _inside() or not isinstance(tid, str):
+        return False
+    return name in (_answers(root).get(tid) or {})
 
 
 def answer_here(root: Path, tid: object, q: dict) -> bool:

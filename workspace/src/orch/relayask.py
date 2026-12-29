@@ -23,6 +23,7 @@ REASON_MAX = 200
 NOT_TAKEN_ON = "Not taken on"
 WHOLE_MAX = 19_000  # characters of their whole message on the card (the password check reads 20,000)
 CUT = "The message is longer than fits here."
+MOVED = "The ticket now names another workspace than the card you answered"
 WHOLE_WIRE = 8000  # of it that goes to the phones with the question (one message is at most 64 KB)
 
 # ------------------------------------------------------------------ what the card says
@@ -138,7 +139,9 @@ def guarded(root: Path, t: dict) -> bool:
     that was not given on this computer counts as none."""
     t = history.acted_ticket(root, t)
     q = request_question(t)
-    return q is not None and choice(root, t["id"], q) != "go"
+    if q is None:  # with the sandbox on a card taken out of the file is still waited for
+        return startnote.gated(root, t.get("id"), startnote.REQUEST)
+    return choice(root, t["id"], q) != "go"
 
 
 def _their_messages(t: dict) -> set[str]:
@@ -201,6 +204,9 @@ def _target(root: Path, t: dict) -> tuple[str, str]:
     came from the workspace the ticket names (a ticket file alone never picks where words go)."""
     r = (t.get("ext") or {}).get("relay") or {}
     frm = r.get("from")
+    to = ((request_question(t) or {}).get("request") or {}).get("to")
+    if to and to != frm:
+        raise Refused(MOVED)
     for mid in reversed([r.get("request_message"), *(r.get("messages") or [])]):
         if (
             isinstance(frm, str)
@@ -320,7 +326,7 @@ def _apply_one(root: Path, t: dict, q: dict) -> str:
     if to != t["ext"]["relay"].get("from") and (to or startnote.counts(root)):
         # the ticket's file changed since the person was asked (no `to`: a card from an older orch)
         _handled(root, tid, q["id"])
-        line = "Nothing was sent: the ticket now names another workspace than the card you answered"
+        line = f"Nothing was sent: {MOVED[0].lower()}{MOVED[1:]}"
         _close(root, tid, None, line)
         return f"{key}: not sent"
     if said == SEND or said.startswith(SEND_EDITED.strip()):
@@ -511,8 +517,9 @@ def decline(root: Path, t: dict, reason: str) -> str:
     (an older orch shows it as their answer), marked so a newer one says Declined."""
     try:
         frm, mid = _target(root, t)
-    except Refused:  # its message is no longer kept here: nobody to tell safely, the ticket still closes
-        line = "Declined. Their message is no longer on this computer, so they were not told"
+    except Refused as e:  # nobody to tell safely, the ticket still closes
+        why = MOVED if str(e) == MOVED else "Their message is no longer on this computer"
+        line = f"Declined. {why}, so they were not told"
         _close(root, t["id"], "dropped", line, untold=True)
         return line
     reason = " ".join(reason.split())[:REASON_MAX]

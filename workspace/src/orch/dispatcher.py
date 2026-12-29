@@ -464,7 +464,8 @@ def _plan_waits(root: Path, t: dict) -> bool:
         )
 
     qs = [q if real(q) else {**q, "answer": None} for q in t.get("questions") or []]
-    return runs._plan_open({**t, "questions": qs}) or any(
+    first = t.get("plan_first") or startnote.gated(root, t.get("id"), startnote.PLAN)
+    return runs._plan_open({**t, "plan_first": first, "questions": qs}) or any(
         isinstance(q, dict)
         and q.get("answer") is None
         and not q.get("taken_back")

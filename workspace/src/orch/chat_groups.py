@@ -33,7 +33,7 @@ import time
 import zlib
 from pathlib import Path
 
-from orch import history, net, phone_view, tickets
+from orch import history, net, phone_view, startnote, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -2098,7 +2098,7 @@ def retry_adds(root: Path) -> None:
             continue
         q = next((y for y in t.get("questions", []) if y.get("id") == qid), None)
         if q is None or q.get("answer") is not None:
-            if q is not None:
+            if q is not None and startnote.answer_here(root, tid, q):  # not one a helper wrote
                 add_from_answer(root, tid, q, str(x.get("by") or "agent:relay"))
             add_done(root, tid, qid)
         elif _now_epoch() - float(x.get("at") or 0) > ADD_PENDING_KEEP:

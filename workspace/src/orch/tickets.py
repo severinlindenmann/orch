@@ -1554,6 +1554,10 @@ def create(
     history.created("status", ticket)  # ORCH-5298: made on this computer
     if tid is not None and ticket_path(root, tid).exists():
         raise Refused(f"That ticket already exists. Open it with: orch ticket show {tid}")
+    if plan_first:  # ORCH-6679: noted where a helper cannot take it away
+        from orch import startnote
+
+        startnote.gate(root, ticket["id"], startnote.PLAN)
     save(
         root, ticket
     )  # under the ticket lock; it also refuses an id that appeared meanwhile (revision differs)
