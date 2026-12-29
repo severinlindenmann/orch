@@ -26,6 +26,7 @@ over what was asked and answered, by whom and when:
 Also noted: what a ticket waits for ("+request", "+plan"), so taking it out of the file does not end the wait.
 Code that acts on an answer asks `answer_here` (history.acted_ticket, history.answer_proven) and leaves one
 that is not noted. Turning the sandbox on notes the answers that stand then: until then the files counted.
+One that was refused stays refused when the sandbox is turned off ("no").
 
 A Merge card (ORCH-6686) holds its pull request for the person, and a helper can make it look answered, take
 it back or take it out of the file. So every pull request orch made one for is noted for good in
@@ -380,10 +381,21 @@ def _answer_sum(q: dict) -> str | None:
     return d and hashlib.sha256(said.encode()).hexdigest()
 
 
-def _noted(root: Path, tid: object, q: dict) -> dict | None:
+def _entry_of(root: Path, tid: object, q: dict) -> dict:
     mine = _answers(root).get(tid) if isinstance(tid, str) else None
     noted = mine.get(q.get("id")) if isinstance(mine, dict) and isinstance(q.get("id"), str) else None
-    return noted if isinstance(noted, dict) and noted.get("sum") else None
+    return noted if isinstance(noted, dict) else {}
+
+
+def _noted(root: Path, tid: object, q: dict) -> dict | None:
+    noted = _entry_of(root, tid, q)
+    return noted if noted.get("sum") else None
+
+
+def any_refused(root: Path, tid: object) -> bool:
+    """The ticket had an answer orch refused when the sandbox was last turned off (answers_refused)."""
+    mine = _answers(root).get(tid) if isinstance(tid, str) else None
+    return isinstance(mine, dict) and any(isinstance(v, dict) and v.get("no") for v in mine.values())
 
 
 def _sums(questions: list) -> dict:
@@ -622,9 +634,12 @@ def plan_ticket(root: Path, t: dict) -> dict:
 
 def answer_here(root: Path, tid: object, q: dict) -> bool:
     """May orch act on this answer, as the ticket's file has it? With the sandbox on only when orch noted
-    exactly this one and the person has not changed it since."""
-    if not counts(root) or _inside():
+    exactly this one and the person has not changed it since. Turned off, one it refused stays refused."""
+    if _inside():
         return True
+    if not counts(root):
+        no = _entry_of(root, tid, q).get("no")
+        return not no or no != _answer_sum(q)
     noted = _noted(root, tid, q)
     return noted is not None and not noted.get("over") and noted["sum"] == _answer_sum(q)
 

@@ -1016,7 +1016,7 @@ def acted_json(root: Path, t):
     if not any(isinstance(q, dict) and q.get("answer") is not None for q in qs):
         return t
     try:
-        if not startnote.counts(root):
+        if not startnote.counts(root) and not startnote.any_refused(root, t.get("id")):
             return t
         raw = tickets.load(root, t["id"])
         real = {q["id"]: q for q in raw["questions"] if startnote.answer_here(root, raw["id"], q)}

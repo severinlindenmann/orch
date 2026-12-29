@@ -388,7 +388,13 @@ def test_an_answer_refused_once_stays_refused_after_off_and_on(proj, new_ticket)
     qid, later = _asked(proj, tid), _asked(proj, tid, "And that?")
     _forge(proj, tid, qid, "Yes")
     _on(proj, "off")
-    _answer(proj, tid, later, "Yes")  # given while it was off: counts when it is on again
+    t, q = _stored(proj, tid, qid)
+    assert _by(proj, tid, qid) == history.SYNC_BY  # refused while it is off, too
+    assert not history.answer_proven(proj, t, q)
+    assert history.acted_json(proj, t)["questions"][0]["answered_by"] == history.SYNC_BY
+    _answer(proj, tid, later, "Yes")  # given while it was off: counts, also when it is on again
+    t = tickets.load(proj, tid)
+    assert _by(proj, tid, later) == ME and history.acted_json(proj, t)["questions"][1]["answered_by"] == ME
     _on(proj)
     assert _by(proj, tid, qid) == history.SYNC_BY and _by(proj, tid, later) == ME
 

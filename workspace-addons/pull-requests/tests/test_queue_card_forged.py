@@ -226,3 +226,16 @@ def test_a_note_nobody_can_read_merges_nothing_until_it_can(ws):
     _card(ws)
     startnote._file().with_name(startnote.MERGES).write_text("{", encoding="utf-8")
     assert runner.merge_cards(ws) is None
+
+
+def test_a_merge_refused_with_the_sandbox_on_stays_refused_when_it_is_off(ws):
+    _on(ws)
+    tid = _card(ws)
+    answered(ws, tid)
+    _on(ws, "off")
+    assert runner.approved_merges(ws) == {}
+    add(ws, 1, ticket=tid)
+    gh = SaidGitHub({1: dict(WORKFLOW)})
+    r, _, asked = _runner(ws, gh)
+    r.run()
+    assert not gh.reviews and not gh.merged and states(ws) == {1: "out"} and asked
