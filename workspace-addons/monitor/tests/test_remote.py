@@ -485,3 +485,9 @@ def test_a_computer_shows_at_once_and_is_gone_at_once_while_the_loop_runs(ws, mo
     capsys.readouterr()
     assert cli.main(["computers"]) == 0
     assert "no other computer yet" in capsys.readouterr().out
+
+
+def test_what_ssh_said_ends_with_a_full_stop_before_the_next_step():
+    look = {"state": "down", "error": "ssh: Could not resolve hostname web: not known"}
+    assert "not known. Check that `ssh <host>` works" in cli._look_words(look)
+    assert "over SSH. Check that" in cli._look_words({**look, "error": "It did not answer over SSH."})
