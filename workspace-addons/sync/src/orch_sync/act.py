@@ -384,7 +384,7 @@ def look_again(root, settings):
 
 def _pair(target):
     """`<ticket>:<add-on>:<code of the line shown>` of a held add-on change. A page from before the code sends none:
-    its click counts for nothing (approval._exactly)."""
+    its click counts for nothing (ORCH-6688)."""
     tid, sep, rest = str(target).partition(":")
     addon, _, shown = rest.partition(":")
     if not sep:

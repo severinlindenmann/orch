@@ -6,6 +6,7 @@ value is shown only when its setting takes a closed kind of value (a choice, yes
 fixed shape); any other setting says only that it changed. Sync keeps no name of the computer that wrote a copy, so
 the line says "another computer"."""
 
+import hashlib
 import json
 import re
 import shlex
@@ -24,6 +25,15 @@ VALUE_MAX = 40
 HIDDEN = object()
 _SECRET_NAME = re.compile(r"(?i)pass|secret|token|key|credential|auth|login|cookie|pin$")
 _TIME = re.compile(r"\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)?)?")
+
+
+def canonical(value):
+    """The exact bytes digest() hashes."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def digest(value):
+    return hashlib.sha256(canonical(value)).hexdigest()
 
 
 def installed(name, manifests):
@@ -50,8 +60,6 @@ def _noted(part):
 def key(manifest, old, new):
     """Stands for this change: the value from the other computer and what is set here now. What the add-on notes here
     by itself between the look and the click does not count."""
-    from .approval import digest
-
     if isinstance(old, dict):
         parts = _settings(manifest)
         old = {k: v for k, v in old.items() if not _noted(parts.get(k, {}))} or None
@@ -126,8 +134,6 @@ def line(root, ticket, name, old, new, manifests):
     """`<ticket>: another computer changed <add-on>: <each setting>.` for a person. Every setting has its old and new
     value while the line has room, what starts work first; without room the last ones are named without them."""
     where = f"{ticket or 'A ticket'}: another computer changed "
-    from .approval import canonical
-
     if not installed(name, manifests):
         return where + NOT_HERE + "."
     addon = label(name, manifests)
