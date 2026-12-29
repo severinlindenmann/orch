@@ -540,6 +540,34 @@
    "sign_in": "first"
   },
   {
+   "id": "service:workspace:wiki",
+   "kind": "service",
+   "name": "Wiki",
+   "server": "wiki",
+   "where": "workspace",
+   "on": true,
+   "switch": "claude",
+   "can_off": true,
+   "description": "Web service at wiki.example.com",
+   "tools": {},
+   "problems": [
+    "Waits for a person's OK"
+   ],
+   "actions": [],
+   "can_delete": false,
+   "looks": [
+    {
+     "say": "Helpers get it after your OK.",
+     "fix": "It is a web service at wiki.example.com/mcp.",
+     "detail": "Waits for a person's OK"
+    }
+   ],
+   "allow": {
+    "server": "wiki",
+    "seen": "0123456789abcdef"
+   }
+  },
+  {
    "id": "service:workspace:groceries",
    "kind": "service",
    "name": "Groceries",

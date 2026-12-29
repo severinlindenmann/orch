@@ -360,10 +360,10 @@ function groupParts(group) {
       note:n ? n + ' can never start: the ticket ' + (n === 1 ? 'it waits' : 'they wait') + ' for is in Backlog' : id === 'computer' ? window.DashHelpers.WAIT_NOTE(mine.length) : ''};
   }).filter(p => p.tickets.length);
 }
-// A line starts folded, except one with a wait that cannot end; the person's own click then stays. A search opens all.
+// A line starts folded, except one with a wait that cannot end; the person's own click then stays. A search or a chip opens all.
 const partClicks = new Map();
-const partKey = p => savedView() + '|' + p.id;  // each view has its own folds. A chip shows its tickets at once; Waiting is for its lines
-const partFolded = p => String(ticketSearch).trim() ? searchFolds.has(p.id) : partClicks.has(partKey(p)) ? partClicks.get(partKey(p)) : savedView() && savedView() !== 'waiting' ? false : !p.note || !p.warn;
+const partKey = p => savedView() + '|' + p.id;  // each view has its own folds. A chip shows its tickets at once, Waiting too (ORCH-6585)
+const partFolded = p => String(ticketSearch).trim() ? searchFolds.has(p.id) : partClicks.has(partKey(p)) ? partClicks.get(partKey(p)) : savedView() ? false : !p.note || !p.warn;
 const partShut = new Map();  // as drawn last: the page keeps a button with the click of its first draw (O-13), so a click reads this
 function togglePart(p) {
   if (!String(ticketSearch).trim()) partClicks.set(partKey(p), !partShut.get(p.id));

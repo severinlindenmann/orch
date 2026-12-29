@@ -66,6 +66,8 @@ def test_code_and_key_go_on_stdin_only(ws, monkeypatch, op, words):
     i = seen["argv"].index("logins")
     assert seen["argv"][i : i + len(words)] == words
     assert secret not in json.dumps(seen["argv"]) and seen["kw"]["input"] == secret
+    # orch reads its input as UTF-8; Windows would send the code page and garble an umlaut (ORCH-6570)
+    assert seen["kw"]["encoding"] == "utf-8" and "errors" not in seen["kw"]
     from orch import renew
 
     assert seen["kw"]["env"].get(renew.GRANT_ENV + "_FD")  # a one-time person grant goes with the call ...
@@ -218,6 +220,21 @@ def test_the_sign_in_steps_build_one_fixed_argv():
     ):
         with pytest.raises(actions.BadRequest):
             actions.build_argv(op, bad)
+
+
+def test_allow_runs_the_terminals_own_ok_for_the_version_the_page_showed():
+    """ORCH-6599"""
+    argv = actions.build_argv("mcp.ok", {"name": "my_docs", "seen": SID})
+    assert argv[:3] == ["mcp", "ok", "my_docs"] and argv[argv.index("--seen") + 1] == SID
+    assert "mcp.ok" not in actions.EVERYONE_OPS  # another person who may write here does not allow a program
+    for bad in (
+        {"name": "docs"},
+        {"name": "docs", "seen": "--x"},
+        {"name": "../x", "seen": SID},
+        {"name": "docs", "seen": 5},
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv("mcp.ok", bad)
 
 
 def test_the_pasted_address_goes_on_stdin_only(ws, monkeypatch):

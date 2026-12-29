@@ -875,11 +875,6 @@ def start(
             cmd += ["--resumed"]
         cmd += ["--items", ",".join(p["item_ids"])] if p["item_ids"] else []
         cmd += ["--"] + p["argv"]
-        kw: dict = {}
-        if os.name == "nt":
-            kw["creationflags"] = 0x00000200 | 0x00000008  # CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS
-        else:
-            kw["start_new_session"] = True
         with open_log(root / log_rel) as errlog:  # a wrapper that dies leaves its traceback in the run log
             proc = subprocess.Popen(
                 cmd,
@@ -890,10 +885,9 @@ def start(
                     "ORCH_ROOT": str(root),
                     **diag.trace_env(),
                 },
-                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=errlog,
-                **kw,
+                **procs.background_popen_kwargs(),
             )
         runs.set_process(root, tid, rec["run"], proc.pid, log=log_rel)
     except BaseException:

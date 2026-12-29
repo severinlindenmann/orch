@@ -810,6 +810,39 @@
     const meta = ['Runs about ' + head[0], owner ? 'needs you for about ' + owner : '', usd ? 'about $' + usd : '', cap ? 'up to ' + cap + ' of helper time' : ''];
     return {title: m[1], goal: /[.!?…]$/.test(m[3]) ? m[3] : m[3] + '.', meta: meta.filter(Boolean).join(' · ')};
   }
+  /* The whole start question as label and value rows (ORCH-6599): {rows, more}. `rows` is what the person decides on, `more`
+     the rest of the plan (behind one click). Null when a part cannot be told apart for sure: the card then shows the whole
+     text as before. A hand-over names every file that leaves this computer, so it always stands in `rows`. */
+  const START_PARTS = ['Done means', 'Pauses', 'Tasks', 'Team', 'Time limit', 'Goes live', "Won't do", 'Handover', 'Unsure'];
+  function factoryStartFacts(text) {
+    const all = String(text || ''), end = / \(Proposal \d+\)$/.exec(all), top = /^Start '[^\n]+?'\? ~((?:[^.\n]|\.\d)+?)\. Goal: /.exec(all);
+    if (!top || !end || all.split("'? ~").length !== 2 || all.split('Goal: ').length !== 2) return null;
+    // a label that stands twice, or not at the start of a sentence: a text inside the plan looks like a part of it
+    const at = START_PARTS.map(k => {
+      const n = all.split(k + ': ').length - 1, i = all.indexOf(k + ': ');
+      return !n ? {k, from:-1} : n > 1 || !/[.?!…] $/.test(all.slice(0, i)) ? null : {k, from:i - 2, to:i + k.length + 2};
+    });
+    if (at.includes(null)) return null;
+    const there = at.filter(x => x.from >= 0);
+    if (there[0]?.from < top[0].length || there.slice(0, 6).some((x, i) => x.k !== START_PARTS[i]) || there.length < 6 || there.some((x, i) => i && x.from < there[i - 1].to)) return null;
+    const part = {};
+    there.forEach((x, i) => { const stop = there[i + 1]; part[x.k] = all.slice(x.to, stop ? stop.from + (all[stop.from] === '.' ? 0 : 1) : end.index).trim(); });
+    const head = top[1].split(' · '), goal = all.slice(top[0].length, there[0].from + (all[there[0].from] === '.' ? 0 : 1));
+    const usd = head.map(x => /^AI cost about \$([0-9.]+)$/.exec(x)?.[1]).find(Boolean), you = head.map(x => /^you're needed for ~(.+)$/.exec(x)?.[1]).find(Boolean);
+    const long = t => t.replace(/(\d+) h\b/, (_, n) => n + (n === '1' ? ' hour' : ' hours')).replace(/(\d+) min\b/, (_, n) => n + (n === '1' ? ' minute' : ' minutes'));
+    const items = t => t.split('; ').filter(Boolean), up = t => t.charAt(0).toUpperCase() + t.slice(1);
+    // a pause comes when the work of its stage is there to look at; the last one is before it goes live
+    const stops = part.Pauses.split(', ').filter(Boolean).map(x => x === 'ship' ? 'before it goes live' : 'after ' + x);
+    const asks = stops.length > 1 ? stops.slice(0, -1).join(', ') + ' and ' + stops.at(-1) : stops[0] || 'not during the run';
+    const wont = items(part["Won't do"] || ''), no = wont.length && wont.every(x => /^No \S/.test(x));
+    const rows = [['Takes', [['About ' + long(head[0]), usd ? 'about $' + usd : '', you ? long(you) + ' of you' : ''].filter(Boolean).join(', ')]],
+      ['Goal', [goal]], ['Done when', items(part['Done means'])], ['Asks you', [up(asks)]]];
+    if (wont.length) rows.push(['Not included', no ? [up(wont.map(x => x.slice(3)).join(', '))] : wont]);
+    if (part.Handover) rows.push(['Goes to another workspace', items(part.Handover)]);
+    if (part.Unsure) rows.push(['Unsure', items(part.Unsure)]);
+    const more = [['Tasks', items(part.Tasks)], ['Team', part.Team.split(', ')], ['Time limit', [long(part['Time limit'])]], ['Goes live', [part['Goes live']]]];
+    return {title:'Start this order?', rows, more};
+  }
   /* Its buttons as drawn (owner, 16 Nov): Not now, Change it, Start, Start last; each sends Factory's own option word. */
   const FACTORY_START_ORDER = ['Not now', 'Edit', 'Start'], FACTORY_START_LABEL = {Edit: 'Change it'};
   function factoryStartOptions(options) {
@@ -1373,5 +1406,5 @@
     return {home: page('home'), tickets: page('tickets'), inbox: page('inbox'), review: page('review'), live: liveOpen || liveHere,
       more: !!menuOpen || (!over && !!here && !liveHere && !['#home', '#tickets', '#inbox', '#review'].includes(here))};
   }
-  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks, WAIT_LINES, WAIT_NOTE, workStopped, prOf, mergeWaitWords};
+  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartFacts, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks, WAIT_LINES, WAIT_NOTE, workStopped, prOf, mergeWaitWords};
 });

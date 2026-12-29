@@ -75,6 +75,12 @@ function dirtySave(f,snapshot){
 const submit=(t,cls='primary')=>el('button',{type:'submit',class:cls},t);
 let fieldId=0;
 const field=(label,input,hint)=>{if(!input.id)input.id='field-'+(++fieldId);return el('div',{class:'field'},el('label',{htmlFor:input.id},label),input,hint?el('small',{class:'hint'},hint):null)};
+// ORCH-6586: the same name or e-mail twice is allowed, never silent: one line under the field says it before the button is
+// pressed. `there(value)` answers whether it is taken (now, or after asking the relay). first(): the line was not there yet.
+function sameNote(box,inp,words,there,wait=0){const p=el('small',{class:'same-note warn',role:'status',hidden:true},words);let t,rev=0;box.append(p);
+ const look=async()=>{clearTimeout(t);const r=++rev,v=inp.value.trim().toLowerCase();let hit=false;try{hit=!!v&&await there(v)}catch{}if(r===rev)p.hidden=!hit};
+ inp.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(look,wait)});look();
+ return {first:async()=>{const seen=!p.hidden;await look();return !seen&&!p.hidden}}}
 const input=(name,value='',extra={})=>el('input',{name,value,...extra});
 const details=(title,...body)=>el('details',{},el('summary',{},title),el('div',{},...body));
 function panel(title,...body){return el('section',{class:'card'},el('div',{class:'card-h'},el('h2',{tabindex:'-1'},title)),...body)}
@@ -137,7 +143,9 @@ async function api(path,method='GET',body,raw=false){
 }
 async function all(path,each){let items=[],next=null;const seen=new Set();do{const r=await api(path+(next?(path.includes('?')?'&':'?')+'after='+enc(next):''));items.push(...(r.items||[]));if(each)each(r);next=r.next;if(next&&seen.has(next))throw Error('The relay repeated a page. Try again.');seen.add(next)}while(next);return items}
 function wsData(f){return {name:f.elements.name.value.trim(),description:f.elements.description.value.trim(),tags:f.elements.tags.value.split(',').map(t=>t.trim().toLowerCase()).filter(Boolean)}}
-function wsFields(w={}){return [field('Workspace name',chk(input('name',w.name||'',{maxLength:100,placeholder:'e.g. Studio',autocomplete:'off'}),needs('Enter a workspace name.'))),field('Description (optional)',el('textarea',{name:'description',value:w.description||'',maxLength:280})),field('Tags',input('tags',(w.tags||[]).join(', ')))]}
+function wsFields(w={}){const nm=chk(input('name',w.name||'',{maxLength:100,placeholder:'e.g. Studio',autocomplete:'off'}),needs('Enter a workspace name.')),box=field('Workspace name',nm);
+ sameNote(box,nm,'There is already a workspace with this name. You can still '+(w.id?'save':'add')+' it.',v=>workspaces.some(x=>x.id!==w.id&&x.name.trim().toLowerCase()===v));
+ return [box,field('Description (optional)',el('textarea',{name:'description',value:w.description||'',maxLength:280})),field('Tags',input('tags',(w.tags||[]).join(', ')))]}
 function checkName(f){if(!f.elements.name.value.trim())throw new FieldError('Enter a workspace name.','name')}
 async function copy(value){try{await navigator.clipboard.writeText(value)}catch{const t=el('textarea',{value,readOnly:true});document.body.append(t);t.select();const ok=document.execCommand('copy');t.remove();if(!ok)throw Error('Copy is not available here. Select the text and copy it.')}toast('Copied')}
 function promptResult(r,title,extra){
@@ -1348,9 +1356,10 @@ function personSheet(p,after){const pick=accessPicker(p.workspaces||{},true);let
   el('h3',{},'Browsers'),(p.browsers||[]).length?browserLines(p,async()=>{p.browsers=(await api('/people/'+enc(p.id))).browsers;await orch.close(d);if(after)await after()}):sub('Not signed in with a browser. They sign in at this relay’s /app page with their account.'),
   el('h3',{},'Macs'),macLines(p,async()=>{const r=await api('/people/'+enc(p.id));p.macs=r.macs;p.mac_blocks=r.mac_blocks;await orch.close(d);if(after)await after()}),
   el('div',{class:'actions'},button('New setup link',()=>resetPerson(p),'outline'),button('Remove person',()=>removePerson(p),'ghost danger')));return d}
-function addPersonSheet(){const pick=accessPicker({},true),result=el('div',{class:'stack'});let d;
- const f=form(async f=>{const nm=f.elements.name.value.trim();if(!nm)throw new FieldError('Enter a name.','name');const r=await api('/people','POST',{name:nm,email:f.elements.email.value.trim()||null,workspaces:pick.value()});f.hidden=true;setupLink(result,r,SETUP_LINE(r.name))},
-  sub('People sign in to the dashboards of their workspaces with this relay, and to the web app where a workspace has it on: a password and a code from an authenticator app.'),field('Name',chk(input('name','',{maxLength:80,placeholder:'e.g. Anna',autocomplete:'off'}),needs('Enter a name.'))),field('E-mail (optional)',input('email','',{type:'email',autocomplete:'off'})),pick.node,submit('Add person'));
+function addPersonSheet(){const pick=accessPicker({},true),result=el('div',{class:'stack'}),mail=input('email','',{type:'email',autocomplete:'off'}),mailBox=field('E-mail (optional)',mail);let d;
+ const same=sameNote(mailBox,mail,'There is already a person with this e-mail. You can still add them.',async v=>((await api('/people?limit=50&q='+enc(v))).items||[]).some(x=>(x.email||'').trim().toLowerCase()===v),300);
+ const f=form(async f=>{const nm=f.elements.name.value.trim();if(!nm)throw new FieldError('Enter a name.','name');if(await same.first())return;const r=await api('/people','POST',{name:nm,email:f.elements.email.value.trim()||null,workspaces:pick.value()});f.hidden=true;setupLink(result,r,SETUP_LINE(r.name))},
+  sub('People sign in to the dashboards of their workspaces with this relay, and to the web app where a workspace has it on: a password and a code from an authenticator app.'),field('Name',chk(input('name','',{maxLength:80,placeholder:'e.g. Anna',autocomplete:'off'}),needs('Enter a name.'))),mailBox,pick.node,submit('Add person'));
  d=sheet('Add person',f,result);f.elements.name.focus()}
 async function peoplePage(v){
  const wsSel=el('select',{'aria-label':'Workspace'},el('option',{value:''},'Any workspace'),[...workspaces].sort(byName).map(w=>el('option',{value:w.id},w.name)));

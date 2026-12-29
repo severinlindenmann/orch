@@ -168,7 +168,7 @@ def test_get_and_remove_refuse_malformed_ids(ws):
         with pytest.raises(store.Refused):
             store.get(ws, bad)
         with pytest.raises(store.Refused):
-            store.remove(ws, bad)
+            store.remove(ws, bad, "human:anna")
 
 
 def test_edit_keeps_added_by_and_date_and_sets_changed(cli, ws):
@@ -184,8 +184,8 @@ def test_edit_keeps_added_by_and_date_and_sets_changed(cli, ws):
 
 def test_removing_an_unreadable_file_by_id_works(cli, ws):
     p = _write(ws, "l_bad000.md", "garbage")
-    code, _out = jrun(cli, "rm", "l_bad000")
-    assert code == 0 and not p.exists()
+    code, out = jrun(cli, "rm", "l_bad000")
+    assert code == 0 and not p.exists() and "undo" not in out  # nothing readable to bring back
 
 
 def test_invalid_actor_in_act_is_refused(cli, ws):
@@ -294,7 +294,7 @@ def test_edit_review_and_remove_wait_for_the_lessons_lock(cli, ws, monkeypatch, 
     call = {
         "edit": lambda: store.edit(ws, lid, "Changed lesson.", "human:severin"),
         "review": lambda: store.review(ws, lid, "human:severin"),
-        "rm": lambda: store.remove(ws, lid),
+        "rm": lambda: store.remove(ws, lid, "human:anna"),
     }[verb]
     with pytest.raises(store.Refused, match="being saved"):
         call()

@@ -192,6 +192,26 @@ def test_declined_at_a_terminal_ready_first_then_nothing_turned_on(proj, run, mo
     assert [a for a in asked if a.startswith("None found here")]  # the optional agent question, declined
 
 
+@pytest.mark.parametrize(
+    ("typed", "yes"),
+    [("\n", True), ("y\n", True), ("Yes\n", True), ("no\n", False), ("what\n", False), ("", False)],
+)
+def test_enter_means_yes_for_the_recommended_ones(proj, run, monkeypatch, typed, yes):
+    from orch import addons
+
+    _one_recommended(monkeypatch)
+    turned = []
+    monkeypatch.setattr(addons, "add", lambda root, n, **k: turned.append(n))
+    monkeypatch.setattr(term, "is_terminal", lambda f: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "")
+    monkeypatch.setattr("sys.stdin.readline", lambda: typed)
+    code, out, err = run("init", "--recommended", "--no-starter")
+    assert "Turn these on? [Y/n]" in err
+    # "" is a closed input: nobody said yes
+    assert turned == (["x"] if yes else []) and code == (0 if yes else 2)
+    assert ("Turned on   " in out and "Next: " in out) if yes else "Not confirmed" in err
+
+
 def test_no_agent_at_a_terminal_the_question_comes_after_ready(proj, run, monkeypatch, capsys):
     _recommends(monkeypatch, [])
     seen = []

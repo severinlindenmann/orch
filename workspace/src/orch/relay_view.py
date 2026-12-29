@@ -184,6 +184,8 @@ def record_sent(root: Path, msg: dict) -> None:
     entry = {"id": msg["id"], "to": msg["to"], "type": msg["type"], "at": msg["created_at"], "preview": line}
     if extra:
         entry["extra"] = extra
+    if name := plain(relay._shown_name(root, msg["to"], ""), 60):
+        entry["to_name"] = name  # ORCH-6617: still readable after the admin removed that workspace
     if isinstance(msg.get("ticket"), str):
         entry["ticket"] = msg["ticket"][:40]  # ORCH-62: Contacts names the ticket a message was about
     about = (msg.get("body") or {}).get("title") if msg["type"] == "question" else None
@@ -932,9 +934,8 @@ def sent_lines(root: Path, tid: str) -> list[str]:
             label += f", {where[0].lower()}{where[1:]}"
         if label == NOT_SENT and (why := (it.get("task") or {}).get("note")):
             label += f": {why}"  # a task that never went out says why here too
-        out.append(
-            f"{plain(relay.name_of(root, e['to']), 60)}: {label} - {plain(e.get('preview') or '-', 80)}"
-        )
+        who = relay._shown_name(root, e["to"], str(e.get("to_name") or e["to"]))
+        out.append(f"{plain(who, 60)}: {label} - {plain(e.get('preview') or '-', 80)}")
     return out
 
 
@@ -1117,6 +1118,8 @@ def needs(root: Path, now: dt.datetime | None = None) -> list[dict]:
                 "actions": [{"label": "Later", "later": True}],
             }
         )
+    have = relay._read_dir(root).get("workspaces")  # None: no list fetched yet, so nobody is known to be gone
+    listed = {w.get("id") for w in have if isinstance(w, dict)} if isinstance(have, list) else None
     for c in known:
         if c.get("kind") == "workspace" and c.get("state") == "changed" and int(c.get("held") or 0) > 0:
             # ORCH-5547: it moved to another computer: its messages wait until a person accepts the new key
@@ -1165,6 +1168,8 @@ def needs(root: Path, now: dt.datetime | None = None) -> list[dict]:
             continue
         if since.tzinfo is None or not dt.timedelta(0) <= now - since <= dt.timedelta(days=NEW_CONTACT_DAYS):
             continue
+        if listed is not None and c["id"] not in listed:
+            continue  # the admin removed it since: its name is gone, and nobody can write to it
         name = plain(c.get("name") or "Another workspace", 60)
         rows.append(
             {

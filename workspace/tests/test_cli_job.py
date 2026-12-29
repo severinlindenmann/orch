@@ -577,8 +577,31 @@ def test_cli_refusals_are_plain(live, capsys):
     assert code == 2 and "not a number" in err and "abc" not in err
     code, out, err = run_cli(capsys, "run", "--", "x", "--json")
     assert code == 2 and "not built" in err
-    code, out, err = run_cli(capsys, "list")
-    assert code == 2
+
+
+def test_cli_list_and_show_answer_in_words(live, capsys):
+    """ORCH-6599: they said only 'use --json.'"""
+    code, out, _ = run_cli(capsys, "list")
+    assert code == 0 and out.startswith("No jobs here yet.") and "Next: orch run list" in out
+    got = json.loads(run_cli(capsys, "start", "--title", "Import", "--json")[1])
+    run_cli(
+        capsys,
+        "progress",
+        "--done",
+        "3",
+        "--total",
+        "9",
+        "--unit",
+        "files",
+        "--job",
+        got["job"],
+        "--token",
+        got["token"],
+    )
+    code, out, _ = run_cli(capsys, "list")
+    assert code == 0 and "running, 3 of 9 files  Import" in out and "Next: orch job show <job>" in out
+    code, out, _ = run_cli(capsys, "show", got["job"])
+    assert code == 0 and "progress 3 of 9" in out and "{" not in out and "Next: orch ticket show" in out
 
 
 def test_cli_start_ticket_must_match_the_run(live, capsys):

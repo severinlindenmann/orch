@@ -81,7 +81,8 @@ function ticketFileChip(file, remove, label = file.name) {
 // typed first line was clipped: a sentence, not a title).
 // typed: all the text in the box (for the title); short: what stays in the box (the note); long: the text kept as note.md.
 // ORCH-185: what was typed in New ticket survives Cancel, Esc, the backdrop and Back; the next New ticket brings it
-// back (with a Discard link) until the ticket is made. Pictures and files are not kept, only the text.
+// back (with a Discard link) until the ticket is made. Pictures and files are not kept, only the text and the names of the
+// files: the page asks to add these again (ORCH-6585).
 // ORCH-4802: the text is also kept in this tab's sessionStorage, so a reload (orch reloads after an update) keeps it.
 const TICKET_DRAFT_AT = 'orch.draft.newticket';
 function ticketDraftStore(draft) {
@@ -255,12 +256,17 @@ function ticketForm(t, {host = null} = {}) {
   // ORCH-3022 (owner picked draft A): a refusal for one password or token carries "Keep it as a key and save".
   // keepName is the name sent with the next press; secretSeen keeps the refused text out of the unsent draft.
   let keepName = '', secretSeen = false, offer = null;
+  // The files of an unsent draft that must be added again, by name; one that was added again leaves the line (sayLost)
+  let lostFiles = [], sayLost = () => {};
+  const fileNames = () => [...files.map(file => file.name), ...steps.flatMap((step, i) => step.files.map(file => file.name + ' (part ' + (i + 1) + ')'))];
   const unsent = () => {
-    const draft = {text:inputs.text.value, pasted:pastedText, done:inputs.done_when?.value || '', steps:steps.map(step => step.input.value)};
-    const has = draft.text.trim() || draft.pasted || draft.done.trim() || draft.steps.some(x => x.trim());
+    const names = fileNames();
+    const draft = {text:inputs.text.value, pasted:pastedText, done:inputs.done_when?.value || '', steps:steps.map(step => step.input.value), files:[...lostFiles.filter(x => !names.includes(x)), ...names]};
+    const has = draft.text.trim() || draft.pasted || draft.done.trim() || draft.steps.some(x => x.trim()) || draft.files.length;
     return !sent && !secretSeen && has ? draft : null;  // a refused password is never kept for later
   };
   const keepDraft = () => { if (!t && !closed) ticketDraftStore(unsent()); };
+  const filesChanged = () => { sayLost(); keepDraft(); };
   d.addEventListener('input', keepDraft);
   d.addEventListener('paste', () => setTimeout(keepDraft, 0));  // a long paste goes to the text kept as a file, with no input event
   d.addEventListener('close', () => {
@@ -300,7 +306,7 @@ function ticketForm(t, {host = null} = {}) {
         if (file.url) URL.revokeObjectURL(file.url);
         updateAttachments();
       }));
-      help.hidden = !pastedText; updateValidity();
+      help.hidden = !pastedText; updateValidity(); filesChanged();
     };
     // Reads picked, dropped or pasted files into a list (the ticket's own or a part's), one after the other: the
     // submit waits for `reading`, so nothing is sent half read.
@@ -366,7 +372,7 @@ function ticketForm(t, {host = null} = {}) {
       step.head = el('span', 'meta new-ticket-step-name');
       step.remove = button('Remove', 'btn ghost sm', () => {
         for (const file of step.files) if (file.url) URL.revokeObjectURL(file.url);
-        steps.splice(steps.indexOf(step), 1); box.remove(); renumber();
+        steps.splice(steps.indexOf(step), 1); box.remove(); renumber(); filesChanged();
       });
       const text = el('textarea', 'input'); text.name = 'step'; text.rows = 1; text.maxLength = 500000;
       text.placeholder = 'What needs doing in this part?';
@@ -375,11 +381,14 @@ function ticketForm(t, {host = null} = {}) {
       top.append(step.head, text, step.attach, step.remove);
       const stepError = el('p', 'bad new-ticket-file-error'); stepError.setAttribute('role', 'alert');
       const stepChips = el('ul', 'new-ticket-files'); stepChips.setAttribute('aria-label', 'Files for this part');
-      const draw = () => stepChips.replaceChildren(...step.files.map(file => ticketFileChip(file, () => {
-        step.files.splice(step.files.indexOf(file), 1);
-        if (file.url) URL.revokeObjectURL(file.url);
-        draw();
-      })));
+      const draw = () => {
+        stepChips.replaceChildren(...step.files.map(file => ticketFileChip(file, () => {
+          step.files.splice(step.files.indexOf(file), 1);
+          if (file.url) URL.revokeObjectURL(file.url);
+          draw();
+        })));
+        filesChanged();
+      };
       const add = incoming => readInto(incoming, step.files, stepError, draw);
       stepPicker.addEventListener('change', () => { add(Array.from(stepPicker.files)); stepPicker.value = ''; });
       box.addEventListener('drop', event => {  // a drop on a part is that part's, not the epic's
@@ -802,13 +811,22 @@ function ticketForm(t, {host = null} = {}) {
   });
   if (!t && ticketDraft) {
     const draft = ticketDraft;
+    lostFiles = Array.isArray(draft.files) ? draft.files : [];
     inputs.text.value = draft.text; pastedText = draft.pasted; inputs.done_when.value = draft.done;
     const back = [];
     for (const text of draft.steps) { const step = d.newStep?.(); if (step) { step.input.value = text; back.push(step); } }
     updateAttachments(); updateValidity(); grow();
-    const note = el('p', 'meta new-ticket-draft', 'Your unsent text from before is back. ');
-    note.append(button('Discard', 'new-ticket-link', () => {
-      ticketDraft = null; ticketDraftStore(null); inputs.text.value = ''; inputs.done_when.value = ''; pastedText = ''; updateAttachments(); updateValidity(); grow(); note.remove();
+    const note = el('p', 'meta new-ticket-draft'), words = el('span');
+    sayLost = () => {
+      const names = fileNames(), lost = lostFiles.filter(x => !names.includes(x)), text = draft.text.trim() || draft.pasted || draft.done.trim() || draft.steps.some(x => x.trim());
+      note.hidden = !lost.length && !text;
+      if (!lost.length) { words.replaceChildren(el('span', '', 'Your unsent text from before is back. ')); return; }
+      words.replaceChildren(el('span', '', (text ? 'Your text is back. ' : '') + 'Please add ' + (lost.length === 1 ? 'this file' : 'these files') + ' again: '),
+        el('strong', '', lost.slice(0, 5).join(', ')), el('span', '', lost.length > 5 ? ' and ' + (lost.length - 5) + ' more ' : ' '));
+    };
+    sayLost();
+    note.append(words, button('Discard', 'new-ticket-link', () => {
+      lostFiles = []; ticketDraft = null; ticketDraftStore(null); inputs.text.value = ''; inputs.done_when.value = ''; pastedText = ''; updateAttachments(); updateValidity(); grow(); note.remove();
       for (const step of back) if (step.box.isConnected) step.remove.click();  // the parts that came back with it (ORCH-5239)
     }));
     fields.prepend(note);

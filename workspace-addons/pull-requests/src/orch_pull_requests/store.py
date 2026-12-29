@@ -122,7 +122,52 @@ def _write(root: Path, rows: list[dict]) -> None:
     done = [r for r in rows if r.get("state") in FINISHED]
     drop = {id(r) for r in done[:-KEEP_FINISHED]} if len(done) > KEEP_FINISHED else set()
     rows = [r for r in rows if id(r) not in drop]
+    for r in rows:  # a hold ends with its round, and its end is fixed when it starts
+        if r.get("state") != RUNNING or not r.get("held"):
+            r.pop("held", None)
+            r.pop("held_until", None)
+        else:
+            r.setdefault("held_until", time.time() + HELD_SECS)
     _write_file(_file(root), {"entries": rows}, ".queue-")
+    _write_held(root, rows)
+
+
+# The branches a helper's push is refused for while their group is checked. The core's before-tool guard reads
+# this file (orch.pushhold) and says `why`; it knows nothing of the queue.
+HELD_SECS = 6 * 3600  # a runner that died holds nothing for longer
+
+
+def _held_file(root: Path) -> Path:
+    return Path(root) / ".orch" / "run" / "held-branches.json"
+
+
+def _write_held(root: Path, rows: list[dict]) -> None:
+    held = [
+        {
+            "repo": r.get("repo"),
+            "branch": r["held"],
+            "until": r["held_until"],
+            "why": (
+                f"The merge queue is checking this branch right now ({r.get('url')}), so it takes no push. Wait "
+                "for the verdict on your ticket, or take it out of the queue first: "
+                f"orch pull-requests queue remove {r.get('url')}"
+            ),
+        }
+        for r in rows
+        if r.get("state") == RUNNING and r.get("held") and not r.get("leave")
+    ]
+    if held:
+        _held_file(root).parent.mkdir(parents=True, exist_ok=True)
+        _write_file(_held_file(root), {"held": held}, ".held-")
+    else:
+        _held_file(root).unlink(missing_ok=True)
+
+
+def held_branches(root: Path) -> list[dict]:
+    try:
+        return json.loads(_held_file(root).read_text(encoding="utf-8"))["held"]
+    except (OSError, ValueError, KeyError):
+        return []
 
 
 def _write_file(path: Path, data: dict, prefix: str) -> None:
@@ -227,6 +272,15 @@ def red_for(rows: list[dict], url: str, sha: str) -> dict | None:
     failed until a new commit or a new add, however green its own checks are (ORCH-910)."""
     mine = find(rows, canonical(url))
     return mine if mine and sha and mine.get("state") == OUT and mine.get("red_head") == sha else None
+
+
+def back_for(rows: list[dict], url: str, sha: str) -> dict | None:
+    """The newest entry of this pull request when the queue sent it back on the commit `sha`, for red checks or for
+    another reason somebody must repair: until a new commit or a new add (ORCH-6599)."""
+    mine = find(rows, canonical(url))
+    if not mine or not sha or mine.get("state") != OUT:
+        return None
+    return mine if sha in (mine.get("back_head"), mine.get("red_head")) else None
 
 
 def _to_front(rows: list[dict], row: dict) -> None:

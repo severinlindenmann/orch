@@ -80,7 +80,7 @@
   }
   const button = (a, cls) => a.show
     ? h('button', {className: cls, type: 'button', text: a.label, onclick: () => showPart(a.show)})
-    : h('button', {className: cls, type: 'button', text: a.label, onclick: e => act(a, e.currentTarget)});
+    : h('button', {className: cls, type: 'button', 'data-owner-act': '', text: a.label, onclick: e => act(a, e.currentTarget)});
   function showPart(id) {
     const part = document.getElementById(id);
     if (!part) return;

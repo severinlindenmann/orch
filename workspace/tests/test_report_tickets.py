@@ -203,6 +203,21 @@ def test_a_merged_fix_joins_only_until_it_is_released(proj, run, monkeypatch, st
     assert made["ref"] in report_tickets.load_state(proj)["seen"]
 
 
+@pytest.mark.parametrize(
+    "title,ext",
+    [
+        ("Blank newsletter list", tickets.outside_ext()),  # retitled: only the outside mark is left
+        ("Investigate orch report r-1 (shared)", None),  # made before the mark: only the title says it
+    ],
+)
+def test_a_shared_report_ticket_never_takes_in_a_report(proj, run, title, ext):
+    other = tickets.create(proj, title, "t", fields={"note": LONG}, ext=ext)
+    made = long_report(proj)
+    res = json.loads(run("diag", "tickets", "--json")[1])
+    assert res["joined"] == [] and [r["ref"] for r in res["opened"]] == [made["ref"]]
+    assert res["opened"][0]["ticket"] != other["id"]
+
+
 def test_an_unrelated_or_short_report_opens_its_own_ticket(proj, run):
     tickets.create(proj, "Invoice export", "t", fields={"note": "the invoice export writes empty pdf files"})
     long_report(proj)

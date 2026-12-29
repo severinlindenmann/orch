@@ -44,7 +44,7 @@ Nearly the same text is saved once and counted. A secret is refused and named; t
     orch lessons list
     orch lessons edit <id> "<new text>"
     orch lessons review <id>
-    orch lessons rm <id>
+    orch lessons rm <id>                  # delete it: it goes to the archive
     orch lessons fixed <id>               # its place was changed: it leaves the list
     orch lessons restore <id>             # back from the archive
 

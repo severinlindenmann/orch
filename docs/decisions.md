@@ -743,3 +743,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-27 (ORCH-6421, owner approved draft R on ORCH-6356): **a new ticket needs only the person's words; orch chooses
   the rest and starts by itself.** orch writes title and tasks, chooses what fits (add-ons bring their own offers),
   shows it and starts after 10 seconds. The person only takes out or adds. Nothing goes to other people before their yes.
+- 2026-12-28 (ORCH-6585, owner's yes on the list proposals-1-jan): **an answer on the ticket page waits 5 seconds with
+  Undo, as on Home**; no plain question sends at once there any more. Pulse takes who is working, idle or waiting from
+  the same record as Live, never from the age of the last line.

@@ -108,3 +108,11 @@ test('before the app script has run there are no live sessions yet, and no error
   assert.equal(on('const snapshot = false;'), true);
   assert.equal(on('const snapshot = true;'), false);
 });
+
+test('a helper that stopped before the end says so, never that it waits for an answer (ORCH-6592)', () => {
+  const closed = word => ls.liveNow({status:'closed', needs:true, started:true, word});
+  assert.equal(closed('No session'), 'Work stopped. Open the ticket to see where.');
+  assert.equal(closed('Needs you'), 'Waits for your answer.', 'its question is open');
+  assert.equal(closed('Review'), 'A result to review.');
+  assert.equal(closed('Could not start'), 'The helper could not start.');
+});

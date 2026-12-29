@@ -449,17 +449,13 @@ def start_detached(argv: list[str], *, orch_bin: str, cwd: Path, env: dict) -> i
     the output in a log in the guarded home, stops a hung run after 30 minutes and records running /
     finished / failed for the page. Returns its pid at once."""
     full = [*argv0(orch_bin), *argv]
-    kw: dict = {"start_new_session": True}
-    if sys.platform == "win32":
-        kw = {"creationflags": 0x00000008 | 0x00000200}  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     p = subprocess.Popen(  # noqa: S603
         [sys.executable, "-I", "-P", "-m", "orch.pagesession", json.dumps(full)],
         cwd=cwd,
         env=child_env(env, orch_bin),
-        stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        **kw,
+        **procs.background_popen_kwargs(),
     )
     return p.pid
 

@@ -8,7 +8,6 @@ them for daily work with tickets. Run them inside your workspace folder. Add `--
 | [`orch mcp`](#orch-mcp) | Connected services (MCP servers) that helpers get |
 | [`orch record`](#orch-record) | The stored record of what helpers did |
 | [`orch skill`](#orch-skill) | The skills of this workspace |
-| [`orch conn`](#orch-conn) | Not built yet |
 | [`orch tools`](#orch-tools) | Updates of the tools the workspace uses |
 | [`orch shot`](#orch-shot) | Screenshots of a page or file |
 | [`orch work-check`](#orch-work-check) | Files changed without a ticket |
@@ -45,8 +44,8 @@ $ orch mcp add docs --url https://example.com/mcp
 
 ## orch record
 
-The stored record of what helpers did. The dashboard reads it through these commands, so you rarely type them. All
-except `hook` need `--json`.
+The stored record of what helpers did. The dashboard reads it through these commands with `--json`, so you rarely type
+them. Without `--json` they answer in words.
 
 | Subcommand | What it does | Who |
 |---|---|---|
@@ -58,7 +57,7 @@ except `hook` need `--json`.
 | `hook` | Takes one line from a helper tool while it works | The helper tool |
 
 ```sh
-$ orch record settings --json
+$ orch record settings
 ```
 
 ## orch skill
@@ -75,14 +74,6 @@ The skills helpers have here, and whether their headers are in order.
 
 ```sh
 $ orch skill check
-```
-
-## orch conn
-
-The words `list`, `show` and `allow` are reserved, but nothing is built. Each one only says so and changes nothing.
-
-```sh
-$ orch conn list  # refused
 ```
 
 ## orch tools
