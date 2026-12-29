@@ -128,7 +128,8 @@ publish/
 - Previews in a real browser (local, not in CI): `node e2e/walkthrough/publish-previews.mjs [out dir]` builds and starts
   the server on 127.0.0.1, shares one file of each kind (html, folder, png, pdf, md, py, csv, docx), checks the
   preview and the sandbox, and saves a screenshot of each. Embedded YouTube and Vimeo with and without a frame address:
-  `node e2e/walkthrough/publish-video-embeds.mjs [out dir]` (needs the internet).
+  `node e2e/walkthrough/publish-video-embeds.mjs [out dir]` (needs the internet). Scripts that import each other, in
+  Chrome's and Safari's engine, with no server to build: `node e2e/walkthrough/publish-imports.mjs`.
 - In-process tests with a temp dir and a fake app runner (no systemd). The JS decrypt, the piece reader and the service worker are tested with `node --test web/file.test.js`
   against `contracts/vectors/publish-blob-v1.json`. Real systemd only in e2e on the VPS.
 - CI: `publish/**`, `contracts/**`; `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, `node --test`.
@@ -713,7 +714,20 @@ How HTML stays safe (for security review):
   tab of its own would inherit the frame's sandbox, and Chrome shows no PDF there), `#part` scrolls, a file that is
   not in the folder says so on the page; links to other sites (`http(s):`, `//`, `mailto:`, `tel:`) get
   `target="_blank" rel="noopener noreferrer"`. A script that sets `location` to a file of the folder is not covered.
-  Not supported: ES module imports between files (`import "./x.js"`), service workers.
+  Not supported: `import.meta.url` in a script file, web workers from a file of the folder, service workers.
+- Scripts of the folder may import each other (ORCH-6611): `import "./x.js"`, `export ... from`, `import()` while the
+  page runs, circles, and the page's own import map (`"chart": "./vendor/chart.js"`, `"kit/": "./kit/"`). As on any web
+  server a file needs `./`, `../` or `/` in front. `frame.js` gives each script file a name (`orch:/<page>/<path>`) and
+  lists the names in an import map; it changes only the text of an import that points to a file of the folder.
+  What a hostile page could try, each with a case in `e2e/walkthrough/publish-imports.mjs`:
+  - an import of a file that is not there, of `../../..`, of a path of this server or of a file on the disk: refused.
+    `..` stops at the top of the folder; no name from a script file is asked from the server.
+  - an import of an outside address: neither changed nor newly allowed. `https:` scripts load as before, `http:` not.
+  - an import map to the server, a broken map, names such as `__proto__`: nothing opens, the page's files still load.
+  - circles and 1500 files in a row: each file loads once. The text of a script is read once, in one go
+    (`publish/web/frame.test.js`); the limits for a shared folder are the same, and going to another page of the folder
+    gives the scripts of the page before back.
+  - reading the file page or its key: the frame's sandbox and content rules did not change.
 - The PDF frame is not sandboxed (Chrome's viewer refuses sandboxed frames). It is shown only when the bytes start
   with `%PDF-` (else the download card), and its blob is always typed `application/pdf` by the page, never by the
   sender, so it cannot become an HTML document. Same for images and media.
