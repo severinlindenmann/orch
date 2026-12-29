@@ -190,7 +190,8 @@ always run (a manual run has none of them). A skipped check is green for the fin
 | workspace, macOS (5 parts) | | | runs | runs | required |
 | workspace, Windows (16 parts, split by measured time, 20-minute limit) | ² | file, process or path code only, not while known red ¹ ³; the test files its change can break ⁵ | shown (known red), also when proven ³ | shown (known red) | shown (known red), in the release check |
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
-| CLI smoke, Windows + macOS | required (R3.4) | required, always | | | required |
+| CLI smoke, Windows | required (R3.4) | required, always | | | required |
+| CLI smoke, macOS (ORCH-6591) | required (R3.4) | | runs, also when proven | | required |
 | e2e smoke (5 minutes) | required (R3.4) | required, always | | | required |
 | workspace-to-workspace flows MSG-A to MSG-G, and the Chat through two dashboards, on a local relay (`e2e-w2w` workflow, two jobs at once, each under 7 minutes; ORCH-2552, ORCH-6347) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
 | story run MSG-STORY: one ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and 390 (`e2e-story` workflow, one job, about 6 minutes, 11 when the build cache is gone; ORCH-5736) | shown when it touches the relay path or the dashboard | not run | | in the full e2e (part `long`) | shown |
@@ -217,6 +218,14 @@ red part there (known red aside) opens the release keeper's red-develop ticket, 
 in the queue. A run that was only cancelled (nothing failed, and GitHub's note says who or what called it off) is
 not red: no ticket and no second try. A release's test runs are then dropped and the next pass takes the newest
 green develop; the same commit cancelled twice waits for develop to move (ORCH-6436).
+
+**The macOS CLI smoke runs after the merge, not in queue groups (ORCH-6591).** On 28 Dec groups waited 22 to 46 minutes
+for one of GitHub's five Macs, for a check of two minutes. A pull request that touches the command line still runs it
+on its own branch. A group runs the Windows half only, and the final check counts just the jobs a run has, so no
+group waits for the Mac. Every push to develop runs the macOS half, also when a green group proved the commit. A red
+one there opens the release keeper's red-develop ticket, and no release is cut from that commit; nor from one whose
+Mac check still waits for a machine. What only shows when two pull requests come together is therefore seen after the
+merge, not before it.
 
 The phone suite runs for the files the phone reads (filter `mobile` in `ci.yml`): `mobile/`, the vectors, the schemas
 of blocks, look, message and chat groups, the message and ticket examples, the JSON files of `contracts/review/` and
