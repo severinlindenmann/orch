@@ -173,9 +173,11 @@ def test_every_check_of_an_answer_knows_one_a_helper_wrote(proj, new_ticket):
     t, q = _stored(proj, tid, qid)
     assert history.answer_proven(proj, t, q) and history.answer_stands_here(proj, t, q)
     assert _by(proj, tid, qid) == ME and history.acted_json(proj, t) is t
-    # an add-on read the ticket while it said something else
-    lie = {**t, "questions": [{**q, "answer": "No"}]}
-    assert history.acted_json(proj, lie)["questions"][0]["answered_by"] == history.SYNC_BY
+    # an add-on read the ticket while it said something else, or it holds a second question of that id
+    for other in ({"answer": "No"}, {"action": {"other": 1}}, {"options": ["Yes", "No", "All of it"]}):
+        lie = {**t, "questions": [q, {**q, **other}]}
+        got = history.acted_json(proj, lie)["questions"]
+        assert [x["answered_by"] for x in got] == [ME, history.SYNC_BY], other
 
 
 @pytest.mark.parametrize(

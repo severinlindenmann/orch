@@ -1027,7 +1027,7 @@ def acted_json(root: Path, t):
         if not isinstance(q, dict) or q.get("answer") is None:
             return True
         r = real.get(q.get("id")) or {}
-        return all(r.get(k) == q.get(k) for k in ("text", "kind", "answer")) and (
+        return all(r.get(k) == q.get(k) for k in ("text", "options", "kind", "action", "answer")) and (
             is_person_line({"by": r.get("answered_by")}) or not is_person_line({"by": q.get("answered_by")})
         )
 
