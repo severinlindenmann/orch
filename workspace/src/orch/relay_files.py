@@ -253,20 +253,25 @@ def _result_evidence(t: dict, asked: bool = False) -> list[dict]:
     return marked or ([ev for ev in files if not ev.get("role")] if asked else [])
 
 
-def _result_files(root: Path, t: dict, asked: bool = False) -> list[Path]:
-    """The files a helper marked as the result (`orch check done ... --file <f> --role result`; asked: see
-    _result_evidence), newest last, at most PEER_RESULT_FILES; only copies inside the ticket's own evidence
-    folder."""
-    out: list[Path] = []
-    for ev in _result_evidence(t, asked):
+def _result_files(root: Path, t: dict, asked: bool = False) -> list[tuple[str, bytes]]:
+    """(name, bytes) of the files a helper marked as the result (`orch check done ... --file <f> --role
+    result`; asked: see _result_evidence), newest last, at most PEER_RESULT_FILES; only copies inside the
+    ticket's own evidence folder, read once and through safefile: a helper may write there, so a link in
+    it is never followed."""
+    from orch import safefile
+
+    out: list[tuple[str, bytes]] = []
+    for ev in reversed(_result_evidence(t, asked)):
         parts = str(ev.get("ref", "")).split("/")
         if len(parts) != 5 or parts[:4] != [".orch", "tickets", t["id"], "evidence"]:
             continue
-        f = root.joinpath(*parts)
-        with contextlib.suppress(OSError):
-            if f.is_file() and not f.is_symlink() and f.stat().st_size <= PEER_RESULT_FILE_BYTES:
-                out.append(f)
-    return out[-PEER_RESULT_FILES:]
+        with contextlib.suppress(safefile.TooLarge):
+            data = safefile.read_ticket_file(root, t["id"], "evidence", parts[4], PEER_RESULT_FILE_BYTES)
+            if data is not None:
+                out.append((parts[4], data))
+        if len(out) == PEER_RESULT_FILES:
+            break
+    return out[::-1]
 
 
 TOGETHER_S = 120  # ORCH-4702: files sent this soon after a request's first message belong to it
