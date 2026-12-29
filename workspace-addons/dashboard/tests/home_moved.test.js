@@ -36,7 +36,7 @@ test('the row says it in two sentences and has two plain buttons, no filled one'
 test('Turn on Usage opens the window that says what it does; the click itself turns nothing on', async () => {
   const p = page();
   await p.press('on').onclick();
-  assert.deepEqual(p.opened, [[null, 'usage', true]]);
+  assert.deepEqual(p.opened, [[null, 'usage']]);
   assert.deepEqual(p.sent, []);
 });
 

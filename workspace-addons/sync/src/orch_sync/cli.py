@@ -16,7 +16,7 @@ from orch import statefile
 from orch.errors import Refused as CoreRefused
 from orch.net import when as local_when
 
-from . import problems, repo
+from . import problems, repo, said
 from .settings import DEFAULTS, minutes
 
 ACT_VERBS = (
@@ -225,9 +225,11 @@ def set_again(root, r):
 
 
 def status_line(s):
+    """How Backup stands, in words, and the next step on a second line."""
+    step = said.after("", "orch sync needs" if s.get("paused") else "orch sync now")
     copy = f" {copy_line(s['copy'])}" if (s.get("copy") or {}).get("on") else ""
     if s["mode"] == "off":
-        return "Sync is off." + copy
+        return "Sync is off." + copy + step
     if not s["running"]:
         run = "not running (orch sync start)"
     elif s.get("next_run"):
@@ -249,7 +251,7 @@ def status_line(s):
         )
         + (f" {s['not_synced']}" if s.get("not_synced") else "")
         + copy
-    )
+    ) + step
 
 
 def needs_text(rows):
@@ -668,7 +670,7 @@ def main(argv=None):
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("set", "status", "now", "look-again", "start", "stop", "needs", "run", "view"):
-        p = sub.add_parser(name)
+        p = sub.add_parser(name, help=said.HELP[name], description=said.HELP[name])
         p.add_argument("--json", action="store_true")
         if name == "set":
             p.add_argument("--mode", choices=("off", "local", "remote"))
@@ -677,7 +679,7 @@ def main(argv=None):
             p.add_argument("--kind", choices=("private", "team"), default="private")
             p.add_argument("--public", action="store_true")
             p.add_argument("--by")
-    p = sub.add_parser("resolve")
+    p = sub.add_parser("resolve", help=said.HELP["resolve"], description=said.HELP["resolve"])
     p.add_argument("path")
     choice = p.add_mutually_exclusive_group(required=True)
     choice.add_argument("--keep", choices=("mine", "theirs"))
@@ -688,28 +690,34 @@ def main(argv=None):
     choice.add_argument("--rename-local", metavar="NEW_NAME")
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("keep-key")
+    p = sub.add_parser("keep-key", help=said.HELP["keep-key"], description=said.HELP["keep-key"])
     p.add_argument("key")
     p.add_argument("ticket")
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("take-remote")  # a history pause: the other computer's history becomes the base
+    p = sub.add_parser(
+        "take-remote", help=said.HELP["take-remote"], description=said.HELP["take-remote"]
+    )  # a history pause: the other computer's history becomes the base
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("send-mine")  # the other copy was emptied or made again: send this one
+    p = sub.add_parser(
+        "send-mine", help=said.HELP["send-mine"], description=said.HELP["send-mine"]
+    )  # the other copy was emptied or made again: send this one
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("approve")
+    p = sub.add_parser("approve", help=said.HELP["approve"], description=said.HELP["approve"])
     p.add_argument("ticket")
     p.add_argument("addon")
     p.add_argument("--ignore", action="store_true")
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("address")  # the person's answer to a remote address change (#941)
+    p = sub.add_parser(
+        "address", help=said.HELP["address"], description=said.HELP["address"]
+    )  # the person's answer to a remote address change (#941)
     p.add_argument("answer", choices=("undo", "keep"))
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("deleted")
+    p = sub.add_parser("deleted", help=said.HELP["deleted"], description=said.HELP["deleted"])
     p.add_argument("ticket")
     p.add_argument("--keep", action="store_true")
     p.add_argument("--by")
@@ -732,7 +740,7 @@ def main(argv=None):
         w.add_argument("--by")
         w.add_argument("--json", action="store_true")
     # what the dashboard's Sync card and Needs rows do: `orch sync act <verb> [--value V] -- <target>` (act.py)
-    p = sub.add_parser("act")
+    p = sub.add_parser("act", help=said.HELP["act"], description=said.HELP["act"])
     p.add_argument("verb", choices=ACT_VERBS)
     p.add_argument("target")
     p.add_argument("--value")
@@ -862,12 +870,15 @@ def main(argv=None):
 
             result = rows(root)
             if not args.json:
-                print(needs_text(result))
+                print(needs_text(result) if result else said.after(needs_text(result), "orch sync status"))
                 return 0
         elif args.cmd == "view":
             from .view import build
 
-            print(json.dumps(build(root, settings)))
+            if args.json:
+                print(json.dumps(build(root, settings)))
+            else:
+                print(status_line(status_result(root, settings)))
             return 0
         elif args.cmd == "deleted":
             result = deleted(root, args.ticket, args.keep, args)
@@ -915,9 +926,21 @@ def main(argv=None):
                     )
                 )
             )
-            print(message)
-        else:
-            print(json.dumps(result) if args.json else str(result))
+            print(
+                said.after(
+                    message, "orch sync status" if settings["mode"] != "off" else "orch sync set --mode local"
+                )
+            )
+        elif args.json:
+            print(json.dumps(result))
+        elif args.cmd in ("start", "stop"):
+            print(said.started(result) if args.cmd == "start" else said.stopped(result))
+        elif args.cmd == "approve":
+            print(said.approved(result))
+        elif args.cmd == "deleted":
+            print(said.deleted(args.keep))
+        elif args.cmd == "resolve" or args.cmd in ("keep-key", "take-remote", "send-mine"):
+            print("Your choice is saved. " + now_text(root, settings, result))
         return 0
     except Exception as e:  # noqa: BLE001 - Fable B14: fail closed on any error, including hostile data shapes
         message = (
@@ -928,7 +951,9 @@ def main(argv=None):
         if isinstance(e, (ValueError, CoreRefused)):  # a refusal, not a fault or a file trouble
             _hand(e, ap, argv)
         print(
-            json.dumps({"error": message}) if args.json else f"Refused: {message}",
+            json.dumps({"error": message})
+            if args.json
+            else f"Refused: {message}{said.more(message, args.cmd)}",
             file=sys.stdout if args.json else sys.stderr,
         )
         return 2

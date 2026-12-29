@@ -4,6 +4,8 @@ sign-in state per server (kept by orch) and the helper tools that get them."""
 import contextlib
 import json
 
+import pytest
+
 from orch_skills import cli, model
 
 
@@ -120,8 +122,86 @@ def test_a_new_workspace_server_says_it_waits_for_a_persons_ok(ws, monkeypatch):
     monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
     _ws_server(ws, "files", {"command": "npx", "args": ["files-mcp"]})
     row = _item(model.build(ws), "files")
-    assert row["looks"] and row["looks"][0]["say"] == "Helpers get it after a person's OK."
-    assert "orch mcp ok files" in row["looks"][0]["fix"]
+    assert row["looks"] and row["looks"][0]["say"] == "Helpers get it after your OK."
+    assert row["looks"][0]["fix"] == "It is a program on this computer: npx files-mcp."
+
+
+def test_the_allow_button_says_yes_to_exactly_what_the_page_shows(ws, monkeypatch):
+    """ORCH-6599: the row carries the short version `orch mcp ok --seen` asks for; a changed server is another one."""
+    from orch import mcplist, mcpsignin
+
+    monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
+    server = {"url": "https://wiki.example.invalid/mcp"}
+    _ws_server(ws, "wiki", server)
+    row = _item(model.build(ws), "wiki")
+    assert row["allow"] == {"server": "wiki", "seen": mcplist.short(mcplist.version(server))}
+    assert row["looks"][0]["fix"] == "It is a web service at wiki.example.invalid/mcp."
+    _ws_server(ws, "wiki", {"url": "https://other.example.invalid/mcp"})
+    assert _item(model.build(ws), "wiki")["allow"]["seen"] != row["allow"]["seen"]
+    monkeypatch.setattr(mcplist, "oks", lambda root: {"wiki": mcplist.version(server)})
+    _ws_server(ws, "wiki", server)
+    assert "allow" not in _item(model.build(ws), "wiki")
+
+
+@pytest.mark.parametrize(
+    "server, shown, left_out",
+    [
+        ({"url": "https://wiki.example.invalid/mcp?key=abc"}, "at wiki.example.invalid. ", "key=abc"),
+        ({"url": "https://wiki.example.invalid/s/q7Zk2VbX9tRm4LpW8sYd/mcp"}, "at wiki.example.invalid. ", "q7Zk2"),
+        ({"command": "npx", "args": ["crm", "q7Zk2VbX9tRm4LpW8sYd3Hc"]}, "on this computer. ", "q7Zk2"),
+        ({"command": "npx", "args": ["w", "--token", "ghp_" + "aB3dE5fG7hJ9" * 3]}, "on this computer. ", "ghp_"),
+    ],
+)
+def test_no_allow_for_what_the_page_does_not_show_whole(ws, monkeypatch, server, shown, left_out):
+    """ORCH-6599: a yes on the page is only for the whole address or command; else the terminal shows it."""
+    from orch import mcpsignin
+
+    monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
+    _ws_server(ws, "wiki", server)
+    row = _item(model.build(ws), "wiki")
+    fix = row["looks"][0]["fix"]
+    assert "allow" not in row and shown in fix and left_out not in fix
+    assert "orch mcp list" in fix and "orch mcp ok wiki" in fix
+
+
+def test_no_allow_when_the_look_for_a_key_fails(ws, monkeypatch):
+    from orch import mcpimport, mcpsignin
+
+    def broken(*a, **k):
+        raise OSError("stored keys not readable")
+
+    monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
+    monkeypatch.setattr(mcpimport, "holds_key", broken)
+    _ws_server(ws, "crm", {"command": "npx", "args": ["crm-mcp"]})
+    row = _item(model.build(ws), "crm")
+    assert "allow" not in row and "crm-mcp" not in row["looks"][0]["fix"]
+
+
+def test_no_allow_for_a_stored_key_in_a_command(ws, monkeypatch):
+    from orch import mcpsignin, secretscan
+
+    monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
+    find = secretscan.find
+    # orch's scan also knows the keys stored here when it gets the workspace
+    monkeypatch.setattr(
+        secretscan,
+        "find",
+        lambda text, root=None, **k: ["stored"] if root and "plainword" in text else find(text, root, **k),
+    )
+    _ws_server(ws, "crm", {"command": "npx", "args": ["crm", "plainword"]})
+    row = _item(model.build(ws), "crm")
+    assert "allow" not in row and "plainword" not in row["looks"][0]["fix"]
+
+
+def test_no_allow_when_the_service_changed_between_two_reads(ws, monkeypatch):
+    from orch import mcplist, mcpsignin
+
+    monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
+    _ws_server(ws, "wiki", {"url": "https://wiki.example.invalid/mcp"})
+    old = mcplist.entries(ws)
+    _ws_server(ws, "wiki", {"url": "https://other.example.invalid/mcp"})
+    monkeypatch.setattr(mcplist, "entries", lambda root: old)
+    assert "allow" not in _item(model.build(ws), "wiki")
 
 
 def test_a_program_the_relay_admin_shared_says_what_waits(ws, monkeypatch):
@@ -139,8 +219,10 @@ def test_a_program_the_relay_admin_shared_says_what_waits(ws, monkeypatch):
     (sec / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
     mcplist.record_admin(ws, servers)
     row = _item(model.build(ws), "crm")
-    assert row["looks"][0]["say"] == "Your relay admin shared this program. It runs here after a person's OK."
-    assert "orch mcp ok crm" in row["looks"][0]["fix"]
+    assert row["looks"][0]["say"] == "Your relay admin shared this program. It runs here after your OK."
+    assert (
+        row["looks"][0]["fix"] == "It is a program on this computer: npx crm-mcp." and row["allow"]["server"] == "crm"
+    )
     mcplist.approve(ws, "crm", checked=True)
     assert _item(model.build(ws), "crm")["looks"] == []
 
@@ -177,7 +259,9 @@ def test_a_server_names_its_blocked_tools_also_while_it_waits_for_the_ok(ws, mon
     _ws_server(ws, "drive", server)
     row = _item(model.build(ws), "drive")
     assert row["blocked"] == "create_file, files.delete"
-    assert row["looks"][0]["fix"] == "Blocked tools: create_file, files.delete. In your terminal: orch mcp ok drive."
+    assert row["looks"][0]["fix"] == (
+        "It is a web service at drive.example/mcp. Blocked tools: create_file, files.delete."
+    )
     monkeypatch.setattr(mcplist, "oks", lambda root: {"drive": mcplist.version(server)})
     row = _item(model.build(ws), "drive")
     assert row["blocked"] == "create_file, files.delete" and row["looks"] == []

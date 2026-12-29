@@ -85,7 +85,7 @@ function shTerms(q) {
 }
 const shHit = (r, q) => shTerms(q).every(w => shWords(r).includes(w));
 const SH_SHOW = {all:() => true, on:r => r.state === 'on', none:r => r.state === 'none'};
-// The control at the end of a row: Add when it is not here yet (the add list opens with it ticked: its consent, one
+// The control at the end of a row: Add when it is not here yet (the window asks about this one: its consent, one
 // run), else its switch.
 function shControl(r) {
   const busy = snapshot || !!window.addonJobLive?.();

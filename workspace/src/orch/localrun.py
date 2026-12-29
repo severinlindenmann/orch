@@ -264,15 +264,12 @@ def _start(root: Path, t: dict, by: str, line: str, extra: dict | None = None) -
 def _spawn_watcher(root: Path, tid: str, job: str, line: str, seal: str) -> int:
     """Start the detached watcher of one job (_watch); its process id. The seal and the checked line go to it
     on stdin, never read back from the job file (another process could change that file in between)."""
-    extra = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
-        if os.name == "nt"
-        else {"start_new_session": True}
-    )
+    from orch import procs
+
     w = subprocess.Popen(
         [sys.executable, "-I", "-P", "-m", "orch.localrun", str(root), tid, job],  # -I -P: no folder code
-        cwd=root, env=_env(), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        close_fds=True, **extra,
+        cwd=root, env=_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        **{**procs.background_popen_kwargs(), "stdin": subprocess.PIPE, "close_fds": True},
     )  # fmt: skip
     with contextlib.suppress(OSError):  # at most COMMAND_MAX characters: fits the pipe, never blocks
         w.stdin.write(f"{seal}\n{line}".encode())

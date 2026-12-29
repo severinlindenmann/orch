@@ -36,7 +36,7 @@
 .f-compare figure{display:grid;gap:8px;align-content:start;min-width:0}
 .f-compare img{display:block;width:100%;height:300px;object-fit:contain;background:var(--surface-2);border:1px solid var(--border);border-radius:8px}
 .f-range{width:100%;accent-color:var(--brand)}
-.f-draft{padding:24px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;line-height:1.7}
+.f-draft{padding:24px;overflow-wrap:anywhere;word-break:break-word}
 .f-tabs{display:flex;gap:8px;flex-wrap:wrap}
 .f-tabs [aria-current]{border-color:var(--brand);color:var(--brand)}
 .factory-page .badge{white-space:normal;justify-self:start}

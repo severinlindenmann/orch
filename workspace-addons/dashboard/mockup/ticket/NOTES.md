@@ -459,3 +459,10 @@ ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` 
 ## Links: the site a link goes to (ORCH-6451, #6853)
 - ticket-prepared.html: a link that does not go to the own site of a known tool names its site after the title ("Price list  shop.example").
   The title gives way first. A title that starts with the site does not say it twice. Hover and the screen reader get the whole host.
+
+## Stopped halfway, and replaced (ORCH-6585, owner's yes on the list proposals-1-jan, 28 Dec 2026)
+- `ticket-stopped.html`: a helper worked on the ticket and stopped before the tasks were done: "The helper stopped before it was
+  finished." with Continue helper as the filled button (its line: "Press Continue helper to go on. This uses paid helper time"). With a
+  conversation that can go on it stays "Paused" with Continue (ORCH-1696).
+- `ticket-replaced.html`: "Replaced by WS-4 New price list · today 15:41", the name is a link to that ticket.
+- An answer waits 5 seconds with Undo on the ticket page too, as on Home; leaving the page sends it.

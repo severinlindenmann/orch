@@ -14,7 +14,7 @@ function load(extra = {}) {
     ticketOf:() => null, localStorage:{getItem:() => null, setItem(){}}, setTimeout, clearTimeout, setInterval, clearInterval, Date, ...extra};
   vm.createContext(c);
   // const and arrow functions of a classic script are not properties of its context: hand them out
-  vm.runInContext(fs.readFileSync(path.join(WEB, 'pages/pulse.js'), 'utf8') + '\n;globalThis.__pulse = {pulseUi, pulseGroup, pulsePlain, pulseWho, pulseOrder};', c);
+  vm.runInContext(fs.readFileSync(path.join(WEB, 'pages/pulse.js'), 'utf8') + '\n;globalThis.__pulse = {pulseUi, pulseGroup, pulsePlain, pulseWho, pulseOrder, pulsePill};', c);
   return Object.assign(c, c.__pulse);
 }
 const plain = v => JSON.parse(JSON.stringify(v));  // arrays of the page's context, compared as plain data
@@ -137,4 +137,25 @@ test('a tap where marks lie over each other means the nearest one; a key press t
   assert.equal(tap(2, 150), 'm2');
   assert.equal(tap(1, 0, 0), 'm1', 'Enter on a mark has no place on the screen');
   assert.equal(c.pulseMarkAt({target:{closest:() => null}, clientX:5, detail:1}), null, 'beside every mark the row opens or closes');
+});
+
+test('Pulse says about a helper what Live says: idle a minute after its last line, working 10 min after it (ORCH-6585)', () => {
+  const DashHelpers = require(path.join(WEB, 'helpers.js'));
+  const list = ['t_a', 't_b', 't_c'].map(id => ({id, key:id, title:id, status:'active'}));
+  const runs = {t_a:{running:true, helper:{state:'idle'}}, t_b:{running:true, helper:{state:'stuck'}}};
+  const c = load({state:{runs}, window:{DashHelpers}, tickets:() => list, ticketOf:id => list.find(t => t.id === id), h:(tag, attrs, ...kids) => ({tag, attrs, kids})});
+  const lines = [ev(1, 'step', 'Claude read a'), ev(1, 'step', 'Claude read b', {ticket:{id:'t_b'}}), ev(1, 'step', 'Claude read c', {ticket:{id:'t_c'}})];
+  const states = () => plain(c.pulseTickets(lines, new Set()).map(t => [t.state, t.word || '']));
+  assert.deepEqual(states(), [['idle', 'Idle'], ['idle', 'Blocked'], ['quiet', '']], 'no helper in Live is no helper here');
+  assert.equal(c.pulseHelpersWord().text, 'Nobody is working, 1 is idle');
+  assert.deepEqual(plain(c.pulsePill('idle', 'Idle')), {tag:'span', attrs:{className:'pill'}, kids:['Idle']});
+  runs.t_b = {running:true, helper:{state:'idle'}};
+  assert.equal(c.pulseHelpersWord().text, 'Nobody is working, 2 are idle');
+  runs.t_a = {running:true, helper:{state:'working'}};
+  lines[0] = ev(10, 'step', 'Claude read a');
+  assert.deepEqual(states()[0], ['working', 'Working']);
+  assert.equal(c.pulseHelpersWord().text, '1 helper working, 1 idle');
+  assert.equal(c.pulseTickets(lines, new Set(['t_a']))[0].state, 'needs', 'what waits for the person comes first');
+  delete runs.t_a; delete runs.t_b;
+  assert.equal(c.pulseHelpersWord().text, 'No helper is working');
 });

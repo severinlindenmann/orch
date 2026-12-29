@@ -32,7 +32,8 @@ function liveNow(s) {
   if (s.status === 'needs-you') return s.question || s.detail || 'Needs you.';
   if (s.status === 'in-line') return 'Waits in line for a free helper place.';
   // ORCH-1687: a ticket that waits for the person without a session (a result, a question, a start that failed)
-  if (s.status === 'closed' && s.needs === true) return s.word === 'Review' ? 'A result to review.' : s.word === 'Could not start' ? 'The helper could not start.' : 'Waits for your answer.';
+  if (s.status === 'closed' && s.needs === true) return s.word === 'Review' ? 'A result to review.' : s.word === 'Could not start' ? 'The helper could not start.'
+    : s.word === 'Needs you' ? 'Waits for your answer.' : 'Work stopped. Open the ticket to see where.';  // ORCH-6592: no question is open, as Review says it
   // ORCH-3406: a ticket no helper session was ever on is not started, never "closed"
   if (s.status === 'closed' && s.started === false) return 'Not started yet.';
   if (s.status === 'closed') return 'No session right now.';

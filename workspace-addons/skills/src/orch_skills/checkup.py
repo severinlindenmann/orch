@@ -35,8 +35,10 @@ def _count(value):
 def _tests(value):
     if not isinstance(value, dict) or value.get("state") not in TEST_STATES:
         return {"state": "not_run", "cases_passed": 0, "cases": 0}
-    return {"state": value["state"], "cases_passed": _count(value.get("cases_passed")) or 0,
-            "cases": _count(value.get("cases")) or 0}  # fmt: skip
+    out = {"state": value["state"], "cases_passed": _count(value.get("cases_passed")) or 0,
+           "cases": _count(value.get("cases")) or 0}  # fmt: skip
+    why = _text(value.get("why"), 300)
+    return {**out, "why": why} if why and value["state"] in ("failed", "error") else out
 
 
 def _proposal(row):

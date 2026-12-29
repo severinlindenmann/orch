@@ -2323,6 +2323,17 @@ function startAddon(id) {
 
 // An add-on row's switch or button: the DOM only carries verb + ticket (blocks.js checked them); the page adds
 // the add-on of the open tab, so a view can never address another add-on.
+// ORCH-6585: an act whose answer names its way back (`undo`: {verb, target}, contracts/addon-manifest.md) ends in a
+// message with Undo.
+function addonActUndo(id, answer) {
+  const undo = answer?.undo, words = typeof answer?.next === 'string' ? clean(answer.next.split(/(?<=\.)\s/)[0]).replace(/\.$/, '').slice(0, 160) : '';
+  if (typeof undo?.verb !== 'string' || typeof undo.target !== 'string' || !words) return;
+  window.orch.toast(words, 'ok', async () => {
+    const back = await act('addon.act', {addon:id, verb:undo.verb, target:undo.target});
+    window.orch.toast(back.ok ? 'Undone' : back.text || 'Could not undo it. Try again.', back.ok ? 'ok' : 'error');
+    await loadAddon(id);
+  });
+}
 // One add-on action runs at a time: a click during another one waits its turn, its button busy meanwhile (ORCH-1806).
 const addonTurn = () => new Promise(done => { const look = () => locks.has('addon-act') ? setTimeout(look, 150) : done(); look(); });
 async function addonAct(control, still) {
@@ -2339,6 +2350,7 @@ async function addonAct(control, still) {
     if (still && !still()) { window.orch.toast('This changed while the question was open. Nothing was done.', 'error'); return; }
     locks.add('addon-act'); control.disabled = true;
     const result = await act('addon.act', {addon:id, verb:control.dataset.verb, target:control.dataset.target});
+    const answer = result.ok && result.state?.act_answer?.addon === id ? result.state.act_answer.answer : null;
     locks.delete('addon-act'); if (control.isConnected) control.disabled = false;
     if (!result.ok && /^No helper is set yet/.test(result.text || '')) {   // one click to the place that fixes it
       const {d, actions} = dialog('No helper is set yet', 'dialog');
@@ -2346,8 +2358,9 @@ async function addonAct(control, still) {
       actions.append(button('Open Helper settings', 'primary', async () => { await window.orch.close(d); location.hash = '#settings/helper'; }));
       d.append(actions); window.orch.open(d);
     } else if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
+    else if (answer?.undo) { await loadAddon(id); addonActUndo(id, answer); return; }   // the list first: what was deleted is gone when the message says so
     else if (control.closest('.blk-split,.vb-board') || control.dataset.say) {   // list and panel: say what happened, in the add-on's own words
-      const said = result.state?.act_answer?.addon === id ? result.state.act_answer.answer?.next : null;
+      const said = answer?.next;
       if (typeof said === 'string' && said) window.orch.toast(clean(said.split(/(?<=\.)\s/)[0]).slice(0, 160), 'ok');   // the first sentence: no path, no command
     }
     await loadAddon(id);

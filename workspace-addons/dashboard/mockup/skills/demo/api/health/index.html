@@ -7,7 +7,7 @@
   "runs": 41,
   "tickets": 12,
   "answered": true,
-  "found": 2
+  "found": 3
  },
  "running": false,
  "weekly": "off",
@@ -27,6 +27,25 @@
    "target": {
     "kind": "skill",
     "name": "invoice-export",
+    "source": "workspace"
+   }
+  },
+  {
+   "id": "pr_demo0003",
+   "kind": "skill.fix",
+   "title": "Travel costs: name the currency",
+   "plain": "Adds a step to Travel costs: ask for the currency when a receipt names none.",
+   "likely": false,
+   "status": "proposed",
+   "tests": {
+    "state": "failed",
+    "cases_passed": 1,
+    "cases": 2,
+    "why": "The helper still wrote the amount without a currency."
+   },
+   "target": {
+    "kind": "skill",
+    "name": "travel-costs",
     "source": "workspace"
    }
   },

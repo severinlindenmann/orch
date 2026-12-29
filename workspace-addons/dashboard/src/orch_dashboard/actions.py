@@ -4537,6 +4537,7 @@ def _checks_approve(a):
 SERVER_NAME = re.compile(r"[a-z0-9_-]{1,64}")
 PAGE_ORIGIN = re.compile(r"https?://[A-Za-z0-9.:\[\]_-]{1,255}")  # location.origin
 SIGNIN_ID = re.compile(r"[0-9a-f]{16}")
+SERVER_SEEN = re.compile(r"[0-9a-f]{16,64}")
 
 
 def _mcp_name(a) -> str:
@@ -4582,6 +4583,14 @@ def _mcp_signin_cancel(a):
     return (*_mcp_page(a, "cancel"), [])
 
 
+def _mcp_ok(a):
+    """ORCH-6599: Allow on the Skills page, the terminal's own command: `seen` is the version the page showed."""
+    _only(a, ("name", "seen"))
+    if not isinstance(a.get("seen"), str) or not SERVER_SEEN.fullmatch(a["seen"]):
+        raise BadRequest("Look at the service again, then press Allow.")
+    return ["mcp", "ok", _mcp_name(a)], ["--seen", a["seen"]], []
+
+
 def _logins_renew(a):
     _only(a, ("name",))
     return ["logins", "renew", _login_name(a)], [], []
@@ -4606,6 +4615,7 @@ PERSON_GRANT_OPS = frozenset(
         "mcp.signin.paste",
         "mcp.signin.keep",
         "mcp.signin.cancel",
+        "mcp.ok",  # ORCH-6599: a person's OK for a new service (mcplist.require_person)
         "chat.key.delete",  # ORCH-4590: Delete and Undo on a card in Chat (chatkeys.delete: renew.person_only)
         "chat.key.show",  # Show and Copy (chat_key, through /api/chat/key)
         "run.local",  # ORCH-3272: a "!" line runs only for the signed-in person (orch run local refuses without)
@@ -4740,6 +4750,7 @@ def login_input(
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # orch reads and writes UTF-8; Windows would use its code page
             input=value,
             timeout=90,
             env=env,
@@ -4940,6 +4951,7 @@ OPS["checks.approve"] = _checks_approve
 OPS["logins.renew"] = _logins_renew
 OPS["logins.status"] = _logins_status
 OPS["logins.cancel"] = _logins_cancel
+OPS["mcp.ok"] = _mcp_ok
 OPS["mcp.signin.start"] = _mcp_signin_start
 OPS["mcp.signin.status"] = _mcp_signin_status
 OPS["mcp.signin.keep"] = _mcp_signin_keep

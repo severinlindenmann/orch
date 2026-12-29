@@ -3773,6 +3773,23 @@ def test_needs_new_contact_on_home(proj, run, rel, monkeypatch):
     assert txt.startswith("Nothing new.") and rel.sent == []  # no network, nothing sent
 
 
+def test_a_removed_workspace_is_no_new_contact(proj, run, rel, monkeypatch):
+    """ORCH-6617: the admin removed it within the three days: Home said "New contact: , connected by your
+    admin." without a name, and its messages cannot be answered any more."""
+    import datetime as dt
+
+    from orch import msgtrust, relay_view
+
+    rel.snapshot["workspaces"]["workspaces"] = [{"id": PEER, "name": "Marketing"}]
+    connect(run, rel)
+    at = "2026-11-26T09:00:00Z"
+    row = {"kind": "workspace", "state": "accepted", "accepted_by": "relay-pairing", "accepted_at": at}
+    gone = {**row, "id": "ws_gone000001", "name": "ws_gone000001"}
+    monkeypatch.setattr(msgtrust, "contacts", lambda root: [{**row, "id": PEER, "name": "Marketing"}, gone])
+    rows = relay_view.needs(proj, dt.datetime(2026, 11, 26, 12, 0, tzinfo=dt.UTC))
+    assert [r["id"] for r in rows] == [f"relay:new-contact:{PEER}"]
+
+
 def test_relay_status_names_only_who_this_workspace_can_write_to(proj, run, rel):
     """The relay lists a workspace when either side may write; one that may only write to us is not named as
     one we can write to (orch relay send refuses it)."""

@@ -811,6 +811,11 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
         return _refuse(st, m, "author_mismatch", author)
     if not isinstance(author, str) or not _WS.fullmatch(author) or author == host:
         return None  # the host's own words (its signature is the outer one) or a phone's (relay-made today)
+    if b.get("own_seq") is True and m.get("type") == "text" and chat_groups.valid_seq(g.get("seq")):
+        if author == own_id(root):
+            # the host's stub for our own message (chat-groups.md §2): only the number it took counts, its
+            # words are never shown (chat_groups._own_seq), so it needs no author signature (ORCH-6617)
+            return None
     env = b.get("author")
     if env is None:
         return _refuse(st, m, "missing_signature", author)

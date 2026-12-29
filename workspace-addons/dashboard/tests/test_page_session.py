@@ -762,6 +762,7 @@ ACT_ARGS = {
     "logins.cancel": {"name": "claude"},
     "logins.code": {"name": "claude", "value": "abc#def"},
     "logins.replace": {"name": "payments", "value": "new-key-value"},
+    "mcp.ok": {"name": "docs", "seen": "0" * 16},
     "mcp.signin.start": {"name": "docs"},
     "mcp.signin.status": {"name": "docs"},
     "mcp.signin.paste": {
