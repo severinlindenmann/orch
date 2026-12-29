@@ -275,6 +275,21 @@ def test_no_merge_counts_while_the_note_of_answers_is_damaged(ws, on):
     assert not runner.approved_merges(ws)
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_a_forged_answer_dated_far_ahead_does_not_keep_the_persons_merge_from_counting(ws, on):
+    _on(ws)
+    forged = _card(ws)
+    answered(ws, forged)
+    _edit(ws, forged, lambda t: t["questions"][0].update(answered_at="9999-01-01T00:00:00Z"))
+    assert runner.approved_merges(ws) == {}
+    if not on:
+        _on(ws, "off")
+    tid = _card(ws)
+    answered(ws, tid)
+    startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])  # what core does when it records it
+    assert runner.approved_merges(ws)["acme/app#1"]["ticket"] == tid
+
+
 OLD = "https://github.com/acme/oldname/pull/1"  # GitHub leads the old name of a repository on to the new one
 
 

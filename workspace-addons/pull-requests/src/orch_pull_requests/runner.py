@@ -3274,8 +3274,9 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
     """{pull request key: {card, head, by, ticket}} for every pull request whose Merge card a person on this machine
     answered Merge that did not merge it (ORCH-1118: their own pull request, which GitHub wants another login to
     approve): the queue may merge exactly that commit. The newest answer on a pull request's Merge cards decides:
-    a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge. None when
-    the tickets cannot be read."""
+    a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge. An answer
+    orch did not record (startnote.answer_here) counts for nothing, whatever time it gives. None when the tickets
+    cannot be read."""
     from orch import history, review, startnote, tickets
 
     newest: dict[str, tuple[str, dict | None]] = {}
@@ -3294,12 +3295,12 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
         if not any(isinstance(q, dict) and review.merge_url(q) for q in raw.get("questions") or []):
             continue  # no Merge card: nothing to prove (read every round now, ORCH-6107)
         t = history.acted_ticket(root, raw)  # answered_by: as proven on this machine
-        for q in t.get("questions") or []:
+        for q, stored in zip(t.get("questions") or [], raw.get("questions") or [], strict=True):
             if not isinstance(q, dict) or q.get("answer") is None:
                 continue
             u = review.merge_url(q)
             k = pr_key(u) if u else None
-            if not k:
+            if not k or not startnote.answer_here(root, raw.get("id"), stored):
                 continue
             by = str(q.get("answered_by") or "")
             head = (q.get("action") or {}).get("head") if isinstance(q.get("action"), dict) else None
