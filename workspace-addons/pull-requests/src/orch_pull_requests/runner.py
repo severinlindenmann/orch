@@ -399,7 +399,7 @@ class Runner:
                 r = store.find(store.read(self.root), u)
                 if r is None or r.get("state") != WAITING or not due(r):
                     continue
-                carded = bool(cards.get(pr_key(u))) or bool(r.get("person"))
+                carded = bool(cards.get(pr_key(u))) or bool(r.get("check_only"))
                 v, kind, line, status = self.look(dict(r, head=None, proof=carded), cards, bases)
                 if kind == UNKNOWN:  # GitHub did not answer: the next look or round
                     continue
@@ -731,8 +731,8 @@ class Runner:
             seek = full and ahead
             if full and not seek:
                 continue
-            # `person`: added while it had a Merge card, so it stays check-only, whatever the card does since
-            carded = bool(cards.get(pr_key(r["url"]))) or bool(r.get("person"))
+            # `check_only`: added with a Merge card, so it is never merged here, whatever the card does since
+            carded = bool(cards.get(pr_key(r["url"]))) or bool(r.get("check_only"))
             v, kind, line, status = self.look(dict(r, head=None, proof=carded), cards, bases)
             if seek and kind != OK:
                 continue
@@ -993,8 +993,8 @@ class Runner:
         if self.asked_out(u):
             return None, ASKED, f"{u} was taken out of the merge queue", ""
         card = cards.get(pr_key(u))
-        # `person` may have been set while its group already ran: that round must not merge it either
-        if not e.get("proof") and (store.find(store.read(self.root), u) or {}).get("person"):
+        # `check_only` may have been set while its group already ran: that round must not merge it either
+        if not e.get("proof") and (store.find(store.read(self.root), u) or {}).get("check_only"):
             return None, AGAIN, f"{u} is only checked now, a person merges it", ""  # a proof run instead
         if card and not e.get("proof"):  # a proof run only checks it; the person still merges it
             return (
@@ -2475,7 +2475,8 @@ class Runner:
     def owner_card(self, e: dict) -> str | None:
         """Who merges a proved pull request, making the Merge card on its ticket when there is none yet.
         None: GitHub did not answer while the card was made."""
-        _card_checked(self.root, e["url"], e["head"], self.log)
+        if e.get("head"):
+            _card_checked(self.root, e["url"], e["head"], self.log)
         card, why = (merge_cards(self.root) or {}).get(pr_key(e["url"])), ""
         # the ticket it has now: it may have been added again for another one while its group ran (#5784)
         tid = (store.find(store.read(self.root), e["url"]) or {}).get("ticket") or e.get("ticket")

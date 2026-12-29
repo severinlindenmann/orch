@@ -758,7 +758,7 @@ def test_a_full_check_can_be_asked_for_with_an_open_card_and_it_never_merges(ws,
     cli, tid, _ = _carded(ws, monkeypatch, gh)
     assert cli.main(["queue", "add", url(1), "--ticket", tid]) == 0
     assert "only checked there" in capsys.readouterr().out
-    assert store.find(store.read(ws), url(1))["person"] is True
+    assert store.find(store.read(ws), url(1))["check_only"] is True
 
     t = tickets.load(ws, tid)
     t["questions"] = []  # the card goes away while the entry waits
@@ -771,7 +771,7 @@ def test_a_full_check_can_be_asked_for_with_an_open_card_and_it_never_merges(ws,
     assert gh.prs[1].get("state", "OPEN") == "OPEN" and checked == [(url(1), f"{1:040d}")]
 
     assert cli.main(["queue", "add", url(1)]) == 0  # added again without a card: still only checked
-    assert store.find(store.read(ws), url(1))["person"] is True
+    assert store.find(store.read(ws), url(1))["check_only"] is True
 
 
 def test_a_full_check_is_refused_for_the_version_that_has_one_and_taken_for_a_new_one(
@@ -823,7 +823,7 @@ def test_a_check_only_add_never_merges_without_a_card_also_in_a_round_that_runs(
     wait = r.waiter
 
     def marked_meanwhile(u, *a, **kw):
-        store.add(ws, url(2), None, "agent:t", person=True)
+        store.add(ws, url(2), None, "agent:t", check_only=True)
         return wait(u, *a, **kw)
 
     r.waiter = marked_meanwhile

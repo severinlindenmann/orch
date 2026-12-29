@@ -810,7 +810,7 @@ def main(argv: list[str] | None = None) -> int:
         person = _person_merges(root, _github(), url, old) or args.check_only
         seen = {} if old and old.get("state") not in FINISHED else admit(root, _github(), url)
         if person:
-            seen["person"] = True
+            seen["check_only"] = True
         # a release keeper's red-run fix goes first by itself (ORCH-1023)
         first = args.first or _release_fix(root, ticket)
         moved = bool(

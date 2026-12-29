@@ -210,7 +210,7 @@ one with the core waiter in check-only mode (`run_one(url, False, queue=True)`) 
 group is closed afterwards. Green: its head gets the mark ("Checked green in a queue group on top of <base>"), the
 Merge card is made on its ticket when there is none (the person's click merges it), and the entry ends `out`
 with reference state `owner merges` (nobody woken). `queue add` takes a pull request with an open Merge card
-for this full check only (ORCH-6658; `--check-only` asks for that with or without a card; entry field `person`, kept by later entries of the same pull request: it is
+for this full check only (ORCH-6658; `--check-only` asks for that with or without a card; entry field `check_only`, kept by later entries of the same pull request: it is
 never merged by the queue without the person's Merge on that commit), and refuses when a group of its own was
 green on the commit it has now. After a green group an open card that shows an older commit, or says no full check
 ran, is replaced (`mergecards.checked`). A card renewed for new commits says only that version's own checks ran,
