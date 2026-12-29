@@ -229,9 +229,9 @@ class Computer:
         self._change(on=True)
         self.note("Switched on by this computer's person.")
 
-    def turn_off(self) -> None:
+    def turn_off(self, why: str = "Switched off by this computer's person.") -> None:
         self._change(on=False)
-        self.note("Switched off by this computer's person.")
+        self.note(why)
         self.tidy()
 
     # -------------------------------------------------------------- the log

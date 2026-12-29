@@ -438,6 +438,23 @@ def test_cut_off_while_it_sends_the_workspace_still_knows_the_command(world, mon
         ws.run(world.root, tid, "r_4f8a2c", "true", ["db.intern:5432"])
 
 
+def test_one_check_too_many_is_said_with_the_time_of_the_next(world, monkeypatch):
+    """ORCH-6684: over five starts an hour, counted over all customers, no code came and nobody said why."""
+    c = world.customer()
+    for _ in range(4):
+        world.compare(c)
+    assert ws.checks_from(ws.load(world.root)) is None, "the fifth was still taken"
+    with pytest.raises(Refused, match="did not answer"):
+        world.compare(c)
+    first = ws.load(world.root)["check_starts"][0]
+    assert ws.checks_from(ws.load(world.root)) == first + 3_600_000
+    clock = time.strftime("%H:%M", time.localtime(first / 1000 + 3660))
+    with pytest.raises(Refused, match=f"5 checks in one hour.*from {clock}.*orch-reach check"):
+        cli._check(world.root, None)
+    monkeypatch.setattr(ws, "now_ms", lambda: first + 3_600_001)
+    assert ws.checks_from(ws.load(world.root)) is None
+
+
 @pytest.mark.parametrize("what", [ws.remove, ws.new_code])
 def test_the_allows_end_here_also_when_the_relay_is_away(world, what):
     world.customer()
@@ -457,6 +474,7 @@ def test_a_removed_computer_switches_off(world):
     with pytest.raises(link.Removed):
         s.run()
     assert c.settings()["on"] is False and "removed from its workspace" in log(c)[-1]
+    assert not any("Switched off by this computer's person" in x for x in log(c)), "nobody there did it"
     assert ws.load(world.root)["removed"][0]["ok"]["from"] == "Mia Muster"
 
 

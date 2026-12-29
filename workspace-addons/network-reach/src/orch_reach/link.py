@@ -258,8 +258,7 @@ class Service:
                     self.once()
                     pause = 1.0
                 except Removed as e:
-                    self.c.turn_off()
-                    self.c.note(str(e))
+                    self.c.turn_off(f"Switched off: {e}")
                     raise
                 except (Refused, OSError, ValueError) as e:
                     self.say(f"The relay does not answer now ({_busy(e)}). Next try in {pause:.0f} s.")
