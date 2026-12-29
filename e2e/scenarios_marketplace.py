@@ -126,7 +126,8 @@ def mkt_cli(e):
 @scenario("A-MKT2", slow=True)
 def mkt_dash(e):
     """Dashboard: Settings > Add-ons lists every add-on under where it comes from; each one is added with its row's Add
-    (the add list, one run), is on, its page opens, and goes again (Remove, or the switch for a built-in one)."""
+    (the window asks about this one add-on), is on, its page opens, and goes again (Remove, or the switch for a
+    built-in one)."""
     ws = e.ws(WS)
     index = _index(e)
     shots = _shots(e)
