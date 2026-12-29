@@ -259,3 +259,16 @@ def test_a_damaged_note_merges_nothing_with_the_sandbox_off_either_and_the_log_s
     startnote._file().with_name(startnote.MERGES).write_text("{", encoding="utf-8")
     assert runner.merge_cards(ws) is None
     assert "helper-merges.json" in runner._unread(ws) and "delete it when it is damaged" in runner._unread(ws)
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_no_merge_counts_while_the_note_of_answers_is_damaged(ws, on):
+    _on(ws)
+    tid = _card(ws)
+    answered(ws, tid)
+    startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])
+    if not on:
+        _on(ws, "off")
+    assert list(runner.approved_merges(ws)) == ["acme/app#1"]
+    startnote._file().with_name(startnote.ANSWERS).write_text("{", encoding="utf-8")
+    assert not runner.approved_merges(ws)

@@ -3269,6 +3269,8 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
         rows = tickets.list_all(root)
     except Exception:  # noqa: BLE001 - unreadable tickets: nothing counts as said
         return None
+    if startnote.unreadable(root):  # nobody can tell which answers a helper wrote or took out
+        return None
     for u, at in startnote.lost_merges(
         root, rows
     ):  # an answer taken out of its ticket still ends an older one
