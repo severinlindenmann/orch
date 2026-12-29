@@ -226,30 +226,44 @@ def came(root: Path, tid: str, item: dict, inside: bool) -> None:
 
 
 def kept(root: Path, tid: str, items: list[dict], whole: bool = True) -> None:
-    """The file holds these now: the note of one that was read, or is gone (whole: these are all), ends."""
+    """The file holds these now: the note of one that was read, or is gone (whole: these are all), ends. What
+    a prompt carried that was read (holds) is never given back."""
     here = {i.get("id"): bool(i.get("delivered_at")) for i in items}
 
-    def ended(words: dict) -> list[str]:
-        return [k for k, v in words.items() if not v.get("read") and here.get(k, whole)]
+    def ended(words: dict) -> dict:
+        now, out = time.time(), {}
+        for k, v in words.items():
+            new = v if v.get("read") or not here.get(k, whole) else {**v, "read": now}
+            if new.get("held") and here.get(new["held"]):
+                new = {n: x for n, x in new.items() if n != "held"}
+            if new is not v:
+                out[k] = new
+        return out
 
     with contextlib.suppress(Refused, OSError):
         if ended(_words(_entry(root, tid))):
 
             def end(old: dict) -> dict:
                 words = _words(old)
-                return {"words": {**words, **{k: {**words[k], "read": time.time()} for k in ended(words)}}}
+                return {"words": {**words, **ended(words)}}
 
             _change(root, tid, end)
 
 
 def holds(root: Path, tid: str, prompt: str, ids: list[str]) -> None:
-    """This first prompt of a live start carries these inputs."""
+    """This first prompt of a live start carries these inputs (only ones that counted: fresh)."""
     _set(root, tid, ids, held=prompt)
 
 
+def fresh(root: Path, tid: str, items: list[dict]) -> list[str]:
+    """The ids of those that count now: asked before a start takes them in, so that a start that fails gives
+    back these, and no older one a helper wrote there once more."""
+    return [i["id"] for i in messages(root, tid, items)]
+
+
 def back(root: Path, tid: str, ids: list[str], prompts: list[str] | None = None) -> None:
-    """These were not read after all and wait again. prompts: only those that one of these prompts carried, as
-    orch noted it (the list in the file is not enough)."""
+    """These were not read after all and wait again (ids: from fresh). prompts: only those that one of these
+    prompts carried, as orch noted it (the list in the file is not enough)."""
     _set(root, tid, ids, prompts, read=None, held=None)
 
 

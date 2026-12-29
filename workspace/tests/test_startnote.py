@@ -333,8 +333,42 @@ def test_a_start_that_failed_gives_back_what_its_prompt_held_and_nothing_else(pr
     assert _asks(proj, tid) == [real["id"]]
     runs.mark_delivered(proj, tid, [real["id"]])
     assert _asks(proj, tid) == []
-    assert runs.undeliver(proj, tid, [real["id"]])  # the start hung
+    # the start hung: what counted when it took them in waits again, the older one does not
+    assert runs.undeliver(proj, tid, [old["id"], real["id"]], [real["id"]])
     assert _asks(proj, tid) == [real["id"]]
+
+
+def _live_start(root, tid, *ids):
+    with runs.locked(root, tid):
+        runs.prompt_add_locked(root, tid, "human:t", "The task", list(ids))
+    return next(i["id"] for i in _lines(root, tid) if i.get("via") == "start" and not i.get("delivered_at"))
+
+
+def test_an_old_message_written_back_before_a_start_is_not_given_back_as_new(proj, new_ticket):
+    _on(proj)
+    tid = new_ticket()
+    old = runs.pending_add(proj, tid, "human:t", "message", "An older one")
+    runs.mark_delivered(proj, tid, [old["id"]])
+    _write(proj, tid, old)
+    assert startnote.fresh(proj, tid, _lines(proj, tid)) == []
+    _live_start(proj, tid, old["id"])
+    with runs.locked(proj, tid):
+        runs._drop_start_prompts_locked(proj, tid)
+    assert [i["id"] for i in runs.undelivered(proj, tid)] == [old["id"]]  # the next helper reads it
+    assert _asks(proj, tid) == []
+
+
+def test_what_a_prompt_carried_that_was_read_is_not_given_back(proj, new_ticket):
+    _on(proj)
+    tid = new_ticket()
+    real = runs.pending_add(proj, tid, "human:t", "message", "Go")
+    prompt = _live_start(proj, tid, real["id"])
+    unread = _lines(proj, tid)
+    runs.mark_delivered(proj, tid, [prompt])  # it went in
+    _write(proj, tid, *unread)
+    with runs.locked(proj, tid):
+        runs._drop_start_prompts_locked(proj, tid)
+    assert _asks(proj, tid) == []
 
 
 def test_a_persons_message_that_cannot_be_noted_is_refused_not_lost(proj, new_ticket, monkeypatch):

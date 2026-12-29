@@ -28,6 +28,7 @@ import sys
 import threading
 import time
 import uuid  # noqa: F401
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -911,12 +912,13 @@ def prompt_add_locked(root: Path, tid: str, by: str, prompt: str, item_ids: list
     new = _pending_add_locked(root, tid, by, "text", prompt, "start", None)
     items = _pending_read(root, tid, True)
     unread = [i["id"] for i in items if i["id"] in item_ids and not i.get("delivered_at")]
+    fresh = startnote.fresh(root, tid, [i for i in items if i["id"] in unread])
     for i in items:
         if i["id"] == new["id"]:
             i["carries"] = unread
     _pending_write(root, tid, items)
     mark_delivered_locked(root, tid, unread)
-    startnote.holds(root, tid, new["id"], unread)
+    startnote.holds(root, tid, new["id"], fresh)
 
 
 def not_there_yet(rec: dict | None, items: list[dict]) -> bool:
@@ -933,8 +935,9 @@ def not_there_yet(rec: dict | None, items: list[dict]) -> bool:
     )
 
 
-def undeliver(root: Path, tid: str, ids: list[str]) -> bool:
+def undeliver(root: Path, tid: str, ids: list[str], fresh: Sequence[str] = ()) -> bool:
     """The agent may never have read these (its start hung): they wait again for the next start, not lost.
+    fresh: those of them that could start the ticket when this start took them in (startnote.fresh).
     Returns True when something was put back."""
     if not ids:
         return False
@@ -944,7 +947,7 @@ def undeliver(root: Path, tid: str, ids: list[str]) -> bool:
             if i["id"] in ids:
                 i.pop("delivered_at", None)
         _pending_write(root, tid, items)
-        startnote.back(root, tid, ids)
+        startnote.back(root, tid, [i for i in ids if i in fresh])
         rec = read(root, tid)
         if rec is not None:
             rec["pending"] = True
