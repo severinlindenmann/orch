@@ -528,7 +528,10 @@ def act(root, settings, args):
 
         tid, addon, shown = _pair(target)
         args.ignore = verb == "ignore"
-        return {**approve(root, tid, addon, args, shown), "text": "Allowed." if verb == "allow" else "Ignored."}
+        return {
+            **approve(root, tid, addon, args, shown),
+            "text": "Allowed." if verb == "allow" else "Ignored.",
+        }
     if verb in ("undo-address", "keep-address"):
         return cli.answer_address_change(root, settings, verb == "undo-address", args)
     if verb in ("leave-deleted", "restored"):

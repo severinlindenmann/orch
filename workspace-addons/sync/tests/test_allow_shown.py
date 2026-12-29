@@ -141,10 +141,19 @@ def test_what_starts_work_comes_first_and_what_the_addon_notes_itself_only_by_na
     )
 
 
+def test_harmless_settings_beside_it_never_push_a_value_out_of_the_line(pair):
+    """Every value that fits is said: only a line over its limit names the rest without values."""
+    a, b = pair
+    _send(a, b, demo={"go": "on", "paused": True, "cron": "0 9 * * MON", "agent": "claude"})
+    assert "Agent from not set to “claude”. Allow?" in _row(b)["text"]
+
+
 def test_more_than_one_addon_asks_about_one_at_a_time(pair, capsys):
     a, b = pair
     _send(a, b, demo={"go": "on"}, other={"free": "text"})
-    assert "Demo work: Merge" in _row(b)["text"] and _row(b)["text"].endswith("1 more change waits after this.")
+    assert "Demo work: Merge" in _row(b)["text"] and _row(b)["text"].endswith(
+        "1 more change waits after this."
+    )
     assert _press(b, "allow", _target(b), capsys)[0] == 0
     assert load(b)["ext"] == {"demo": {"go": "on"}}
     text = _row(b)["text"]

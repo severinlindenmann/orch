@@ -20,7 +20,6 @@ ADDON = re.compile(r"[a-z][a-z0-9-]{0,31}")
 NOT_HERE = "an add-on not installed here"
 CHANGED = "This changed since you saw it. Nothing was used or ignored. Look at it and choose again."
 LINE_MAX = 500  # contracts/needs.schema.json, `text`
-WITH_VALUES = 3  # so many settings with old and new value; the others by name
 VALUE_MAX = 40
 HIDDEN = object()
 _SECRET_NAME = re.compile(r"(?i)pass|secret|token|key|credential|auth|login|cookie|pin$")
@@ -124,7 +123,8 @@ def label(name, manifests):
 
 
 def line(root, ticket, name, old, new, manifests):
-    """`<ticket>: another computer changed <add-on>: <each setting>.` for a person."""
+    """`<ticket>: another computer changed <add-on>: <each setting>.` for a person. Every setting has its old and new
+    value while the line has room, what starts work first; without room the last ones are named without them."""
     where = f"{ticket or 'A ticket'}: another computer changed "
     from .approval import canonical
 
@@ -145,7 +145,7 @@ def line(root, ticket, name, old, new, manifests):
     tail = ""
     if unknown:
         tail = f"{unknown} setting{'' if unknown == 1 else 's'} {addon} does not know here"
-    full = {k: _change(root, k, parts[k], a.get(k, _GONE), b.get(k, _GONE)) for k in acting[:WITH_VALUES]}
+    full = {k: _change(root, k, parts[k], a.get(k, _GONE), b.get(k, _GONE)) for k in acting}
     names = {k: _title(k, parts[k]) for k in known}
     room = LINE_MAX - 60  # the question and "N more changes wait after this." come behind
     for values in range(len(full), -1, -1):
