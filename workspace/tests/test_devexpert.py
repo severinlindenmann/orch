@@ -819,6 +819,13 @@ def test_pull_requests_in_the_merge_queue_are_no_finding():
     assert "3 open PR(s), 1 of them in the merge queue" in de.note_text(s, [], [], T)
 
 
+def test_a_release_into_main_overlaps_nothing():
+    gh = FakeGH()
+    gh.prs_ = [_pr(1, baseRefName="develop"), _pr(2, baseRefName="main")]
+    gh.files = {1: ["a.py"], 2: ["a.py"]}
+    assert de.survey(gh, [], 0, T)["overlaps"] == []
+
+
 def test_a_merge_queue_that_cannot_be_read_is_a_note_line():
     class Broken:
         @property
