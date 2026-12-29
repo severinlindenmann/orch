@@ -738,3 +738,69 @@ def test_a_pull_request_behind_a_running_group_has_its_checks_not_read(ws):
     r, _ = make(ws, gh, FakeGit())
     lead = runner.Lead("acme/app", "develop", url(9), "c" * 40, threading.Event())
     assert r.next_batch(follow=lead) == [] and reads == []
+
+
+# -- ORCH-6658: a full check for a pull request with an open Merge card -------------------------------------
+def _carded(ws, monkeypatch, gh):
+    from orch_pull_requests import cli
+
+    tid, key = _said_merge(ws, 1, f"{1:040d}", answer=None, action=None, by=None)
+    monkeypatch.chdir(ws)
+    monkeypatch.setattr(cli, "_github", lambda: gh)
+    monkeypatch.setattr(cli, "start_runner", lambda root: None)
+    return cli, tid, key
+
+
+def test_a_full_check_can_be_asked_for_with_an_open_card_and_it_never_merges(ws, monkeypatch, capsys):
+    from orch import tickets
+
+    gh = FakeGitHub({1: {}})  # no CI file: without its card the queue would merge it
+    cli, tid, _ = _carded(ws, monkeypatch, gh)
+    assert cli.main(["queue", "add", url(1), "--ticket", tid]) == 0
+    assert "only checked there" in capsys.readouterr().out
+    assert store.find(store.read(ws), url(1))["person"] is True
+
+    t = tickets.load(ws, tid)
+    t["questions"] = []  # the card goes away while the entry waits
+    tickets.save(ws, t)
+    checked = []
+    monkeypatch.setattr(runner, "_card_checked", lambda root, u, head, log: checked.append((u, head)))
+    r, calls = make(ws, gh, FakeGit(), ask=lambda *a: "ORCH-9")
+    r.run()
+    assert members(gh, calls) == [[1]] and states(ws) == {1: "out"}
+    assert gh.prs[1].get("state", "OPEN") == "OPEN" and checked == [(url(1), f"{1:040d}")]
+
+    assert cli.main(["queue", "add", url(1)]) == 0  # added again without a card: still only checked
+    assert store.find(store.read(ws), url(1))["person"] is True
+
+
+def test_a_full_check_is_refused_for_the_version_that_has_one_and_taken_for_a_new_one(
+    ws, monkeypatch, capsys
+):
+    from orch import mergecards
+
+    gh = FakeGitHub({1: {}})
+    cli, tid, key = _carded(ws, monkeypatch, gh)
+    assert cli.main(["queue", "add", url(1), "--ticket", tid]) == 0
+    monkeypatch.setattr(runner, "_card_checked", lambda *a: None)
+    r, _ = make(ws, gh, FakeGit())
+    r.run()
+    capsys.readouterr()
+    assert cli.main(["queue", "add", url(1), "--ticket", tid]) == 2
+    err = capsys.readouterr().err
+    assert mergecards.ALREADY in err and f"Merge card on {key}" in err
+    gh.prs[1]["head"] = "f" * 40  # new commits
+    assert cli.main(["queue", "add", url(1), "--ticket", tid]) == 0
+
+
+def test_the_queues_own_card_words_are_the_ones_a_renewal_takes_back(ws, monkeypatch):
+    from orch import cli_review, mergecards
+
+    def no_core(*a):
+        raise TypeError("mixed modules")  # the installed `orch ask` gets the same words
+
+    asked = []
+    monkeypatch.setattr(cli_review, "ask_card", no_core)
+    monkeypatch.setattr(runner, "_ask_installed", lambda root, argv: asked.append(argv[2]))
+    runner._make_card(ws, "t_abc123", "ORCH-9", url(1))
+    assert asked[0].endswith(mergecards.CLAIM)

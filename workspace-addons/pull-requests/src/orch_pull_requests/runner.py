@@ -399,7 +399,7 @@ class Runner:
                 r = store.find(store.read(self.root), u)
                 if r is None or r.get("state") != WAITING or not due(r):
                     continue
-                carded = bool(cards.get(pr_key(u)))
+                carded = bool(cards.get(pr_key(u))) or bool(r.get("person"))
                 v, kind, line, status = self.look(dict(r, head=None, proof=carded), cards, bases)
                 if kind == UNKNOWN:  # GitHub did not answer: the next look or round
                     continue
@@ -731,7 +731,8 @@ class Runner:
             seek = full and ahead
             if full and not seek:
                 continue
-            carded = bool(cards.get(pr_key(r["url"])))
+            # `person`: added while it had a Merge card, so it stays check-only, whatever the card does since
+            carded = bool(cards.get(pr_key(r["url"]))) or bool(r.get("person"))
             v, kind, line, status = self.look(dict(r, head=None, proof=carded), cards, bases)
             if seek and kind != OK:
                 continue
@@ -2471,6 +2472,7 @@ class Runner:
     def owner_card(self, e: dict) -> str | None:
         """Who merges a proved pull request, making the Merge card on its ticket when there is none yet.
         None: GitHub did not answer while the card was made."""
+        _card_checked(self.root, e["url"], e["head"], self.log)
         card, why = (merge_cards(self.root) or {}).get(pr_key(e["url"])), ""
         # the ticket it has now: it may have been added again for another one while its group ran (#5784)
         tid = (store.find(store.read(self.root), e["url"]) or {}).get("ticket") or e.get("ticket")
@@ -2945,6 +2947,17 @@ def _card_at(root: Path, url: str, head: str) -> str | None:
             if u and pr_key(u) == pr_key(url) and isinstance(act, dict) and act.get("head") == head:
                 return str(t.get("key") or t.get("id"))
     return None
+
+
+def _card_checked(root: Path, url: str, head: str, log) -> None:
+    """An open Merge card of an older version, or one that says no full check ran, is replaced now that the
+    group of `head` was green (mergecards.checked, ORCH-6658). An orch too old for it leaves the card."""
+    try:
+        from orch import mergecards
+
+        mergecards.checked(root, url, head)
+    except Exception as x:  # noqa: BLE001 - the proof stands; the next look at the pull requests renews it
+        log(f"The Merge card for {url} was not renewed ({x.__class__.__name__}: {str(x)[:120]}).")
 
 
 def _make_card(root: Path, tid: str, key: str, url: str) -> None:
