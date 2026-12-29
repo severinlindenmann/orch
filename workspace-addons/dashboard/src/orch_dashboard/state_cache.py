@@ -68,6 +68,11 @@ CLICK_MOST = 30.0
 # and the next click is back at BUILD_SHARE with the budget full.
 IDLE_AFTER = 300.0
 IDLE_SHARE = 0.05
+# ORCH-6691: ... and the budget never keeps a change from the page longer than this, however slow the last build was.
+# One build of 40 s (a slow disk, a computer under load) put the next one off for two minutes, and the page stayed
+# old with changes waiting. A debt over this is forgotten, so it does not slow the builds after the next one either.
+BUILD_REST_MOST = 15.0
+IDLE_REST_MOST = 120.0  # nobody clicked for IDLE_AFTER: as old as an unchanged copy may get (SAFETY_AGE)
 # The first request after a rest (ORCH-3504): nobody asked for ATTENTION seconds (or never, the copy is the warm
 # one built at start), so no watcher looked at the files meanwhile and the copy may be minutes old. When the files
 # changed, that request waits for one build begun after it, at most this long, instead of showing the old copy
@@ -943,9 +948,13 @@ class StateCache:
         return BUILD_SHARE if now - self.clicked < IDLE_AFTER else IDLE_SHARE
 
     def _credit(self):
-        """The budget now (with the lock held): it fills up by the share (_share) of the time that passed."""
+        """The budget now (with the lock held): it fills up by the share (_share) of the time that passed. It is never
+        further below zero than BUILD_REST_MOST (IDLE_REST_MOST) pays back."""
         now = time.monotonic()
-        self.credit = min(BUILD_BURST, self.credit + (now - self.credit_at) * self._share(now))
+        share = self._share(now)
+        most = BUILD_REST_MOST if share == BUILD_SHARE else IDLE_REST_MOST
+        credit = max(self.credit, -most * share)
+        self.credit = min(BUILD_BURST, credit + (now - self.credit_at) * share)
         self.credit_at = now
         return self.credit
 
