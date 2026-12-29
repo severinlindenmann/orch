@@ -115,6 +115,15 @@ def _kept_text(entry: object) -> str:
     return KEPT_TEXT.replace("your Mac", str(whose)) if whose else KEPT_TEXT
 
 
+def whose(root: Path, data: bytes) -> str:
+    """Where this held file came from, for a sentence: "your Mac", or the customer's name (ORCH-6609)."""
+    try:
+        entry = _load(Path(root)).get(digest(data))
+    except _Unreadable:
+        entry = None
+    return str(entry.get("whose") or "your Mac") if isinstance(entry, dict) else "your Mac"
+
+
 def digest(data: bytes) -> str:
     return hashlib.sha256(bytes(data)).hexdigest()
 

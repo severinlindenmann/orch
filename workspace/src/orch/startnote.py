@@ -5,11 +5,15 @@ helper in the sandbox writes both. orch, outside, would then start the ticket on
 the extra permissions the helper wrote there, for whoever it says asked. So the same is noted in the orch
 home, in `helper-starts.json`:
 {<workspace>: {<ticket>: {"line": [the queued starts], "run": {"run", "at", FIELDS},
-"pressed": {"run", "at", "by"}, "procs": {"run", "at", PIDS}}}}.
+"pressed": {"run", "at", "by"}, "procs": {"run", "at", PIDS}, "words": {<input id>: {"sum", "at", "wake"}}}}}.
 
 The same goes for a person's Start while Prepare works (it turns that run into work) and for a run's process
-numbers (a stop ends them). A waiting message is not covered: one a helper writes as a person can start its
-own ticket again, with no key, account or permission.
+numbers (a stop ends them).
+
+A waiting message (ORCH-6631) that can start the ticket, a person's words or what came from outside, is noted
+when orch puts it in the file: a sum over who wrote what and when, and its `wake` (orch.toread). Read, taken
+back or moved, its note ends, so the same line written there once more starts nothing. A helper that reads it
+in the sandbox cannot end the note; the end of its run does.
 
 While the sandbox is on for the workspace or any of its tickets (one helper may reach the files of another
 ticket), only the note counts. With it off everywhere the files count as before; a waiting start is noted all
@@ -18,6 +22,7 @@ the same, so it is still known when a person turns the sandbox on."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -27,6 +32,7 @@ from orch.errors import Refused
 FILE = "helper-starts.json"
 FIELDS = ("by", "agent", "mode", "start_opts", "retry_of", "prepare", "credit", "subscription")
 PIDS = ("pid", "pid_started", "agent_pid", "agent_pid_started")
+WORDS = ("id", "at", "by", "kind", "text", "via", "phone", "human")  # of an input: what its note covers
 KEEP_SECONDS = 14 * 86400  # a run's note is needed while it works; nothing else takes it away
 
 
@@ -78,6 +84,9 @@ def _change(root: Path, tid: str, make=None, **parts) -> None:
         for t, e in list(mine.items()):
             if isinstance(e, dict):
                 e = {k: v for k, v in e.items() if not (isinstance(v, dict) and v.get("at", since) < since)}
+                if "words" in e:
+                    e = {**e, "words": {k: v for k, v in _words(e).items() if v.get("read", since) >= since}}
+                    e = {k: v for k, v in e.items() if v}
             if e:
                 mine[t] = e
             else:
@@ -185,3 +194,114 @@ def processes(root: Path, tid: str, run: str | None) -> dict:
     except Refused:
         return {}
     return {k: noted[k] for k in PIDS if k in noted} if noted.get("run") == run else {}
+
+
+# ------------------------------------------------------------------ waiting messages (ORCH-6631)
+
+
+def _sum(item: dict) -> str:
+    said = json.dumps([item.get(k) for k in WORDS], ensure_ascii=True)
+    return hashlib.sha256(said.encode()).hexdigest()
+
+
+def _words(old: dict) -> dict:
+    return {k: v for k, v in (old.get("words") or {}).items() if isinstance(v, dict)}
+
+
+def came(root: Path, tid: str, item: dict, inside: bool) -> None:
+    """orch takes this input in, before it is in the file. inside: written from inside an agent, so it is
+    no person's words; a note that cannot be written (the sandbox) then only means that it starts nothing."""
+    if not (item.get("human") or item.get("wake")):
+        return
+
+    def add(old: dict) -> dict:
+        new = {"sum": _sum(item), "at": time.time(), "wake": item.get("wake")}
+        return {"words": {**_words(old), item["id"]: new}}
+
+    if counts(root) and not inside:
+        _change(root, tid, add)
+        return
+    with contextlib.suppress(Refused, OSError):
+        _change(root, tid, add)
+
+
+def kept(root: Path, tid: str, items: list[dict], whole: bool = True) -> None:
+    """The file holds these now: the note of one that was read, or is gone (whole: these are all), ends. What
+    a prompt carried that was read (holds) is never given back."""
+    here = {i.get("id"): bool(i.get("delivered_at")) for i in items}
+
+    def ended(words: dict) -> dict:
+        now, out = time.time(), {}
+        for k, v in words.items():
+            new = v if v.get("read") or not here.get(k, whole) else {**v, "read": now}
+            if new.get("held") and here.get(new["held"]):
+                new = {n: x for n, x in new.items() if n != "held"}
+            if new is not v:
+                out[k] = new
+        return out
+
+    with contextlib.suppress(Refused, OSError):
+        if ended(_words(_entry(root, tid))):
+
+            def end(old: dict) -> dict:
+                words = _words(old)
+                return {"words": {**words, **ended(words)}}
+
+            _change(root, tid, end)
+
+
+def holds(root: Path, tid: str, prompt: str, ids: list[str]) -> None:
+    """This first prompt of a live start carries these inputs (only ones that counted: fresh)."""
+    _set(root, tid, ids, held=prompt)
+
+
+def fresh(root: Path, tid: str, items: list[dict]) -> list[str]:
+    """The ids of those that count now: asked before a start takes them in, so that a start that fails gives
+    back these, and no older one a helper wrote there once more."""
+    return [i["id"] for i in messages(root, tid, items)]
+
+
+def back(root: Path, tid: str, ids: list[str], prompts: list[str] | None = None) -> None:
+    """These were not read after all and wait again (ids: from fresh). prompts: only those that one of these
+    prompts carried, as orch noted it (the list in the file is not enough)."""
+    _set(root, tid, ids, prompts, read=None, held=None)
+
+
+def woke(root: Path, tid: str, items: list[dict]) -> None:
+    """What became of their start (orch.toread), of the inputs that have a note."""
+    wakes = {i["id"]: i.get("wake") for i in items}
+    with contextlib.suppress(Refused):
+        words = _words(_entry(root, tid))
+        for k, w in wakes.items():
+            if k in words and words[k].get("wake") != w:
+                _set(root, tid, [k], wake=w)
+
+
+def _set(root: Path, tid: str, ids: list[str], prompts: list[str] | None = None, **fields) -> None:
+    def change(old: dict) -> dict:
+        words = _words(old)
+        for k in ids:
+            if k in words and (prompts is None or words[k].get("held") in prompts):
+                words[k] = {n: v for n, v in {**words[k], **fields}.items() if v is not None}
+        return {"words": words}
+
+    if ids:
+        with contextlib.suppress(Refused, OSError):
+            _change(root, tid, change)
+
+
+def messages(root: Path, tid: str, items: list[dict], read: bool = False) -> list[dict]:
+    """Of these inputs those orch itself took in, each with the `wake` orch noted. read: also those a helper
+    has read. A note nobody can read: none, so nothing starts, and the inputs stay in the file."""
+    if not items or not counts(root):
+        return items
+    words: dict = {}
+    with contextlib.suppress(Refused):
+        words = _words(_entry(root, tid))
+    out = []
+    for i in items:
+        noted = words.get(i.get("id")) or {}
+        if noted.get("sum") == _sum(i) and (read or not noted.get("read")):
+            i = {k: v for k, v in i.items() if k != "wake"}
+            out.append({**i, "wake": noted["wake"]} if noted.get("wake") else i)
+    return out

@@ -25,7 +25,7 @@ from test_chat_groups import (  # noqa: F401
 from test_relay_answer_back import _finish, _listed, _request, _results
 from test_relay_client import connect
 
-from orch import chat_groups, relay, sandbox, sandbox_macos, sandboxrun
+from orch import chat_groups, relay, safefile, sandbox, sandbox_macos, sandboxrun, worktrees
 
 SECRET = b"Salary list: Anna 120, Ben 95\n"
 REAL = b"harmless notes\n"
@@ -150,6 +150,59 @@ def test_with_the_sandbox_on_a_click_follows_no_link_of_the_workspace(proj, run,
         rel.sent.clear()
         assert run(*share, str(f), "--click")[0] == 0
         assert set(went_out(rel)) == {SECRET if f == closed else REAL}
+
+
+@pytest.fixture
+def copy(proj, tmp_path_factory):
+    """A ticket's own copy of a project, outside the workspace's folder, and the person's own link to it."""
+    d = worktrees.copies_dir(proj) / "t_abc123" / "shop"
+    d.mkdir(parents=True)
+    alias = tmp_path_factory.mktemp("desk") / "shop"
+    link(alias, d, folder=True)
+    return d, alias
+
+
+@pytest.mark.parametrize("dir_fd", [True, False])  # False: the way of Windows
+def test_with_the_sandbox_on_relay_send_follows_no_link_a_helper_may_have_put(
+    proj, run, rel, closed, copy, monkeypatch, dir_fd
+):
+    connect(run, rel)
+    monkeypatch.setattr(safefile, "_DIR_FD", dir_fd and safefile._DIR_FD)
+    proof = proj / ".orch" / "tickets" / "t_abc123" / "evidence"
+    for d in (proj / "sub dir", proof, *copy[:1]):
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "plän.txt").write_bytes(REAL)
+        link(d / "notes.txt", closed)
+        link(d / "away", closed.parent, folder=True)
+    bad = [d / n for d in (proj / "sub dir", proof, *copy) for n in ("notes.txt", "away/notes.txt")]
+
+    def send(f, *more):
+        rel.sent.clear()
+        rel.blobs.clear()
+        return run("relay", "send", HOME, "--file", str(f), *more)
+
+    for f in bad:
+        assert send(f)[0] == 0 and went_out(rel) == [SECRET], f  # sandbox off: as before
+    sandbox.set_value(proj, "sandbox.mode", "required", True)
+    for f in bad:
+        for more in ([], ["--dry-run"]):
+            code, _, err = send(f, *more)
+            assert code != 0 and "can't be sent" in err and not rel.blobs and went_out(rel) == [], f
+    for d in (proj / "sub dir", proof, *copy):
+        assert send(d / "plän.txt")[0] == 0 and went_out(rel) == [REAL], d
+    assert send(closed)[0] == 0 and went_out(rel) == [SECRET]  # named by its own path, by the person
+
+
+def test_with_the_sandbox_on_a_click_follows_no_link_in_a_ticket_s_copy(proj, run, rel, grp, closed, copy):
+    host, _gid, _d = grp
+    d, alias = copy
+    link(d / "notes.txt", closed)
+    share = ("relay", "group", "share", host, str(alias / "notes.txt"), "--click")
+    assert run(*share)[0] == 0  # sandbox off: a person's choice, as before
+    rel.sent.clear()
+    sandbox.set_value(proj, "sandbox.mode", "required", True)
+    code, _, err = run(*share)
+    assert code != 0 and "can't be shared" in err and went_out(rel) == []
 
 
 HELPER = r"""

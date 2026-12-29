@@ -1786,9 +1786,17 @@ def _scan_verdict(root: Path, data: bytes, name: str, photo_ok: bool = False, ow
     return verdict
 
 
-def _skip_why(verdict: str) -> str:
+def _mac_why(root: Path, data: bytes) -> str:
+    from orch import macheld
+
+    return (
+        f"it came from {macheld.whose(root, data)}, so it stays on the workspace (open it on the dashboard)"
+    )
+
+
+def _skip_why(root: Path, data: bytes, verdict: str) -> str:
     if verdict == "mac":
-        return "it came from your Mac, so it stays on the workspace (open it on the dashboard)"
+        return _mac_why(root, data)
     return (
         "it looks like it holds a password or key"
         if verdict == "secret"
@@ -1824,7 +1832,7 @@ def _scan(
 def _note_skipped(root: Path, tid: str, data: bytes, name: str, verdict: str, state: dict | None) -> None:
     """A file the secret check refused: one line on the ticket and in state["secret_skipped"], once."""
     name = Path(name).name
-    why = _skip_why(verdict)
+    why = _skip_why(root, data, verdict)
     if state is not None:
         skipped = state.setdefault("secret_skipped", [])
         key = f"{name}:{hashlib.sha256(data).hexdigest()}"
@@ -3741,7 +3749,6 @@ _PROBLEM_WORDS = {
     "too_large": "the card's pictures are over the 20 MB the phone takes",
     "unknown": "it can't be checked for passwords; save it as a plain PNG or JPEG screenshot",
     "secret": "it looks like it holds a password or key",
-    "mac": "it came from your Mac, so it stays on the workspace (open it on the dashboard)",
 }
 
 
@@ -3751,8 +3758,9 @@ def card_phone_problems(root: Path, tid: str, card: dict, shown: dict) -> list[s
     if not _paired(root):
         return []
     return [
-        f"{name} will not show on the phone: {_PROBLEM_WORDS[verdict]}."
-        for _src, name, _mime, _data, verdict in _card_verdicts(root, tid, card, shown)
+        f"{name} will not show on the phone: "
+        f"{_mac_why(root, data) if verdict == 'mac' else _PROBLEM_WORDS[verdict]}."
+        for _src, name, _mime, data, verdict in _card_verdicts(root, tid, card, shown)
         if verdict != "ok"
     ]
 
