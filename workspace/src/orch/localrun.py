@@ -141,6 +141,8 @@ def _alive(rec: dict) -> bool:
 def _settle(root: Path, d: Path, rec: dict) -> dict:
     """A job whose watcher is gone without an end (the computer restarted) counts as failed, and its raw
     output is masked as at a normal end."""
+    if rec.get("state") in ("waiting", "running") and not _alive(rec):
+        rec = _read(d) or rec  # it may have ended since rec was read; a watcher that is gone writes no more
     age = time.time() - float(rec.get("t0") or 0)
     if rec.get("state") == "waiting" and not _alive(rec) and (rec.get("watcher") or age > WINDOW_START):
         # a chat Run here (ORCH-4307) whose window closed before Enter, or never opened: nothing ran
@@ -253,17 +255,20 @@ def _start(root: Path, t: dict, by: str, line: str, extra: dict | None = None) -
     doc = {"id": job, "ticket": t["id"], "command": line, "by": by, "state": "running", "at": _now(),
            "t0": time.time(), "folder": str(root), "computer": runs.host(), **(extra or {})}  # fmt: skip
     _write(d, doc)
-    pid = _spawn_watcher(root, tid, job, line, _seal(doc))
-    doc["watcher"] = pid
-    cur = _read(d)
-    if cur.get("state") == "running" and "watcher" not in cur:
-        _write(d, {**cur, "watcher": pid})
+
+    def known(pid: int) -> None:  # before the watcher has its line: from then on only the watcher writes
+        doc["watcher"] = pid
+        _write(d, doc)
+
+    _spawn_watcher(root, tid, job, line, _seal(doc), known)
     return {**doc, "lines": []}
 
 
-def _spawn_watcher(root: Path, tid: str, job: str, line: str, seal: str) -> int:
+def _spawn_watcher(root: Path, tid: str, job: str, line: str, seal: str, known) -> int:
     """Start the detached watcher of one job (_watch); its process id. The seal and the checked line go to it
-    on stdin, never read back from the job file (another process could change that file in between)."""
+    on stdin, never read back from the job file (another process could change that file in between).
+    known(pid) runs before the hand-over: the watcher waits for its line, so a short command cannot end while
+    the start still writes the job file (it put "running" back over the end, ORCH-6657)."""
     from orch import procs
 
     w = subprocess.Popen(
@@ -271,10 +276,13 @@ def _spawn_watcher(root: Path, tid: str, job: str, line: str, seal: str) -> int:
         cwd=root, env=_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         **{**procs.background_popen_kwargs(), "stdin": subprocess.PIPE, "close_fds": True},
     )  # fmt: skip
-    with contextlib.suppress(OSError):  # at most COMMAND_MAX characters: fits the pipe, never blocks
-        w.stdin.write(f"{seal}\n{line}".encode())
-    with contextlib.suppress(OSError):
-        w.stdin.close()
+    try:
+        known(w.pid)
+        with contextlib.suppress(OSError):  # at most COMMAND_MAX characters: fits the pipe, never blocks
+            w.stdin.write(f"{seal}\n{line}".encode())
+    finally:  # known failed: the watcher reads no line and runs nothing
+        with contextlib.suppress(OSError):
+            w.stdin.close()
     return w.pid
 
 
