@@ -313,12 +313,12 @@ def test_a_limited_helper_cannot_make_orch_forget_a_merge_card(ws, inside):  # n
     out, _ = inside(
         ws,
         tid,
-        f"cat '{note}' && echo READ; echo x >> '{note}' && echo WROTE; rm -f '{note}' && echo GONE; "
+        f"cat '{note}' && echo READ; echo x >> '{note}'; rm -f '{note}'; "
         f"mv '{note}' ./n && echo MOVED; ORCH ask {tid} 'no need' --take-back {q['id']} && echo BACK; "
         f"sed 's/Merge it/Other/' '{t}' > ./t && cat ./t > '{t}' && echo FORGED",
     )
-    assert not any(w in out for w in ("READ", "WROTE", "GONE", "MOVED")), out
-    assert "BACK" in out and "FORGED" in out, out
+    # on Linux it writes into an empty folder that stands in for orch's own: the real note says what counts
+    assert "READ" not in out and "MOVED" not in out and "BACK" in out and "FORGED" in out, out
     assert note.read_bytes() == before and startnote.carded(ws) == {"acme/app#7"}
 
 
