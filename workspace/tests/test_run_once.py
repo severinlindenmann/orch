@@ -19,7 +19,8 @@ def _here(monkeypatch, tmp_path):
     """The watcher in a thread (as test_stopped_chat.py), and the list in the test's own folder."""
     import threading
 
-    def spawn(root, tid, job, line, seal):
+    def spawn(root, tid, job, line, seal, known):
+        known(os.getpid())
         threading.Thread(target=localrun._watch, args=(root, tid, job, line, seal), daemon=True).start()
         return os.getpid()
 
