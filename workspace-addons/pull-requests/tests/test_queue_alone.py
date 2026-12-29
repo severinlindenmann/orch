@@ -713,6 +713,42 @@ def test_a_merge_said_after_an_earlier_send_back_still_counts(ws):
     assert said["head"] == f"{1:040d}" and said["card"].endswith("q10")
 
 
+def test_with_the_sandbox_on_a_merge_a_helper_wrote_merges_nothing(ws):
+    """ORCH-6679: a limited helper writes ticket files; only an answer orch recorded lets the queue merge."""
+    from orch import sandbox, startnote, tickets
+
+    sandbox.set_value(ws, "sandbox.mode", "on", True)
+    tid = _two_cards(
+        ws, 1, f"{1:040d}", ("send_back", "2026-11-27T08:00:00Z"), ("approve", "2026-11-27T09:00:00Z")
+    )
+    assert runner.approved_merges(ws) == {}
+    startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])  # what core does when it records them
+    assert list(runner.approved_merges(ws)) == [runner.pr_key(url(1))]
+    # a later "send back" a helper took out of the file does not bring the Merge back
+    tid = _two_cards(
+        ws, 2, f"{2:040d}", ("approve", "2026-11-27T08:00:00Z"), ("send_back", "2026-11-27T09:00:00Z")
+    )
+    t = tickets.load(ws, tid)
+    startnote.answered(ws, tid, t["questions"])
+    t["questions"].pop()
+    tickets.save(ws, t)
+    assert runner.pr_key(url(2)) not in runner.approved_merges(ws)
+    other = _two_cards(
+        ws, 3, f"{3:040d}", ("send_back", "2026-11-27T09:00:00Z"), ("dont", "2026-11-27T09:01:00Z")
+    )
+    startnote.answered(ws, other, tickets.load(ws, other)["questions"])
+    tid = _two_cards(
+        ws, 3, f"{3:040d}", ("send_back", "2026-11-27T07:00:00Z"), ("approve", "2026-11-27T08:00:00Z")
+    )
+    startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])
+    t = tickets.load(ws, other)
+    tickets.save(ws, {**t, "general": True})  # out of every list
+    assert runner.pr_key(url(3)) not in runner.approved_merges(ws)
+    tickets.ticket_path(ws, other).unlink()
+    assert runner.pr_key(url(3)) not in runner.approved_merges(ws)
+    assert runner.pr_key(url(2)) not in runner.approved_merges(ws)
+
+
 def test_the_checks_are_read_only_for_pull_requests_that_can_be_taken_now(ws):
     """ORCH-3828: base branch, count and "runs alone" are cheap and come before the read of the own checks."""
     add(ws, 1, 2, 3, 4)

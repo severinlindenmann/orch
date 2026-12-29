@@ -654,6 +654,18 @@ def _question(root: Path, ticket: str, qid: str) -> tuple[dict | None, bool]:
     t = orch(root, "ticket", "show", ticket)
     t = t.get("ticket", t) if isinstance(t, dict) else {}
     closed = t.get("status") in CLOSED
+    try:
+        from orch import history
+
+        noted = history.acted_json(root, t)
+    except ImportError:  # no orch in this Python (the add-on's own test env)
+        noted = t
+    if noted is not t:  # ORCH-6679: an answer a limited helper wrote restarts nothing: as if still open
+        real = [
+            q if n is q else {**q, "answer": None}
+            for q, n in zip(t["questions"], noted["questions"], strict=True)
+        ]
+        t = {**t, "questions": real}
     for q in t.get("questions") or []:
         if isinstance(q, dict) and q.get("id") == qid:
             return q, closed

@@ -857,6 +857,10 @@ def write(root: Path, ticket: dict) -> None:
     settle_waits(ticket)
     p = ticket_path(root, ticket["id"])
     people.stamp_lines(root, history.created_lines(ticket))  # new lines name the person and device (list on)
+    if given := history.created_answers(ticket):  # ORCH-6679: before the file, so nobody acts on it unnoted
+        from orch import startnote
+
+        startnote.answered(root, ticket["id"], given)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".tmp-{ticket['id']}-", suffix=".json")
     try:

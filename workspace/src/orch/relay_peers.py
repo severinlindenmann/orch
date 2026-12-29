@@ -1302,7 +1302,7 @@ def _waiting_request(root: Path, tid: str) -> str | None:
     something else, or answered by anyone but a person), else None."""
     from orch import relayask
 
-    t = history.shown_ticket(root, tickets.load(root, tid))
+    t = history.acted_ticket(root, tickets.load(root, tid))
     q = relayask.request_question(t)
     if q is None:
         return None
@@ -1330,7 +1330,7 @@ def _task_allow(root: Path, t: dict, q: dict) -> tuple[str | None, bool]:
 
 def _task_said_yes(root: Path, tid: str, qid: str) -> bool:
     """`qid` is a handed-over task's question that a person already answered with Do it."""
-    t = history.shown_ticket(root, tickets.load(root, tid))  # answered_by: as proven
+    t = history.acted_ticket(root, tickets.load(root, tid))  # answered_by: as proven
     q = next((q for q in t.get("questions") or [] if q.get("id") == qid), None)
     if not q or q.get("kind") != "relay:allow":
         return False

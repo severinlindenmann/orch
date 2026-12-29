@@ -240,6 +240,15 @@ def created_lines(ticket: dict) -> list[dict]:
         return out
 
 
+def created_answers(ticket: dict) -> list[dict]:
+    """The answers core gave in this process that are in `ticket` and not yet written (by identity)."""
+    qs = ticket.get("questions") if isinstance(ticket, dict) else None
+    with _CREATED_LOCK:
+        if not _CREATED or not isinstance(qs, list):
+            return []
+        return [q for q in qs if q is not None and _CREATED.get(("answers", id(q))) is q]
+
+
 def _take_created(ticket: dict) -> dict[str, list]:
     """The marked objects that are in `ticket` (by identity, never by content), removed from the marks."""
     found: dict[str, list] = {k: [] for k in KINDS}
@@ -936,9 +945,12 @@ def answer_proven(root: Path, ticket, question) -> bool:
     Otherwise only when this core made the answer's own line here: the "Answered <id>: <answer>" line of
     exactly `answered_by` (and `via`) in this machine's own-lines store (tickets.answer registers it at core's
     append point; the phone and relay answer through it too). Any label counts only so, an agent's too: a
-    peer's synced answer never decides on this machine. Never raises (an error is no proof)."""
+    peer's synced answer never decides on this machine. With the sandbox on it must also be one orch itself
+    recorded (startnote.answer_here, ORCH-6679). Never raises (an error is no proof)."""
     root = _need_root(root)
     try:
+        if not _noted_here(root, ticket, question):
+            return False
         if not sync_enabled(root):
             return True
         if not isinstance(ticket, dict) or not isinstance(question, dict):
@@ -963,6 +975,65 @@ def answer_proven(root: Path, ticket, question) -> bool:
         return False
 
 
+def _noted_here(root: Path, ticket, question) -> bool:
+    from orch import startnote
+
+    if not isinstance(ticket, dict) or not isinstance(question, dict):
+        return not startnote.counts(root)
+    return startnote.answer_here(root, ticket.get("id"), question)
+
+
+def acted_ticket(root: Path, ticket):
+    """The stored ticket as code that ACTS on an answer reads it (send, start, merge, deploy): shown_ticket,
+    and with the sandbox on an answer orch did not record itself is no person's (ORCH-6679). Not for a screen:
+    there the ticket stays as it is written."""
+    shown = shown_ticket(root, ticket)
+    raw = ticket.get("questions") if isinstance(ticket, dict) else None
+    if not isinstance(raw, list) or not any(isinstance(q, dict) and q.get("answer") is not None for q in raw):
+        return shown
+    ok = [
+        not isinstance(q, dict) or q.get("answer") is None or _noted_here(_need_root(root), ticket, q)
+        for q in raw
+    ]
+    return shown if all(ok) else _without(shown, ok)
+
+
+def _without(t: dict, ok: list[bool]) -> dict:
+    def none(q: dict) -> dict:
+        return {**{k: v for k, v in q.items() if k != "person"}, "answered_by": SYNC_BY}
+
+    return {**t, "questions": [q if fine else none(q) for q, fine in zip(t["questions"], ok, strict=True)]}
+
+
+def acted_json(root: Path, t):
+    """acted_ticket for an add-on that read the ticket through the orch command (already as shown): each
+    answer is looked up in the stored ticket, and must be the same there. Never raises: then none counts."""
+    from orch import startnote, tickets
+
+    qs = t.get("questions") if isinstance(t, dict) else None
+    qs = qs if isinstance(qs, list) else []
+    if not any(isinstance(q, dict) and q.get("answer") is not None for q in qs):
+        return t
+    try:
+        if not startnote.counts(root):
+            return t
+        raw = tickets.load(root, t["id"])
+        real = {q["id"]: q for q in raw["questions"] if startnote.answer_here(root, raw["id"], q)}
+    except Exception:  # noqa: BLE001 - fail closed
+        real = {}
+
+    def fine(q) -> bool:
+        if not isinstance(q, dict) or q.get("answer") is None:
+            return True
+        r = real.get(q.get("id")) or {}
+        return all(r.get(k) == q.get(k) for k in ("text", "kind", "answer")) and (
+            is_person_line({"by": r.get("answered_by")}) or not is_person_line({"by": q.get("answered_by")})
+        )
+
+    ok = [fine(q) for q in qs]
+    return t if all(ok) else _without(t, ok)
+
+
 def answer_stands_here(root: Path, ticket, question) -> bool:
     """May this answer count for the same question asked again (tickets.standing_answer)? Sync never enabled:
     yes, as before. Otherwise only when it was given on this computer and everything it rests on (the reasons,
@@ -970,6 +1041,8 @@ def answer_stands_here(root: Path, ticket, question) -> bool:
     proof)."""
     root = _need_root(root)
     try:
+        if not _noted_here(root, ticket, question):
+            return False
         if not sync_enabled(root):
             return True
         if not isinstance(ticket, dict) or not isinstance(question, dict):

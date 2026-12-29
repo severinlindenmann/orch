@@ -3237,17 +3237,22 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
     approve): the queue may merge exactly that commit. The newest answer on a pull request's Merge cards decides:
     a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge. None when
     the tickets cannot be read."""
-    from orch import history, review, tickets
+    from orch import history, review, startnote, tickets
 
     newest: dict[str, tuple[str, dict | None]] = {}
     try:
         rows = tickets.list_all(root)
     except Exception:  # noqa: BLE001 - unreadable tickets: nothing counts as said
         return None
+    for u, at in startnote.lost_merges(
+        root, rows
+    ):  # an answer taken out of its ticket still ends an older one
+        if (k := pr_key(u)) and (k not in newest or at >= newest[k][0]):
+            newest[k] = (at, None)
     for raw in rows:
         if not any(isinstance(q, dict) and review.merge_url(q) for q in raw.get("questions") or []):
             continue  # no Merge card: nothing to prove (read every round now, ORCH-6107)
-        t = history.shown_ticket(root, raw)  # answered_by: as proven on this machine
+        t = history.acted_ticket(root, raw)  # answered_by: as proven on this machine
         for q in t.get("questions") or []:
             if not isinstance(q, dict) or q.get("answer") is None:
                 continue

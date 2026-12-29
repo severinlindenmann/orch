@@ -1,0 +1,283 @@
+"""ORCH-6679: a helper in the sandbox writes its ticket's file, also an answer "of the person". What orch does
+because of an answer (send, start, merge, deploy) comes only from one orch itself recorded."""
+
+import json
+
+import pytest
+
+from orch import (
+    dispatcher,
+    history,
+    relay,
+    relayask,
+    releasekeeper,
+    runs,
+    runtoken,
+    sandbox,
+    startnote,
+    tickets,
+    workspace_move,
+)
+from orch.errors import Refused
+
+ME = "human:owner"
+THEM = "ws_abc"
+
+
+def _on(root, value="on", tid=None):
+    sandbox.set_value(root, "sandbox.mode", value, True, tid=tid)
+
+
+def _edit(root, tid, change):
+    """As a helper does: past orch, straight into the file."""
+    p = tickets.ticket_path(root, tid)
+    t = json.loads(p.read_text(encoding="utf-8"))
+    change(t)
+    p.write_text(json.dumps(t), encoding="utf-8")
+
+
+def _forge(root, tid, qid, answer, **more):
+    def change(t):
+        q = next(q for q in t["questions"] if q["id"] == qid)
+        q.update(answer=answer, answered_by=ME, via="cli", answered_at=tickets.now(), person=True, **more)
+
+    _edit(root, tid, change)
+
+
+def _asked(root, tid, text="May I?", options=("Yes", "No"), **kw):
+    return tickets.ask(root, tid, text, list(options), None, "agent:claude", **kw)[1]["id"]
+
+
+def _answer(root, tid, qid, said):
+    return tickets.answer(root, tid, qid, said, ME, "dashboard")
+
+
+def _stored(root, tid, qid):
+    t = tickets.load(root, tid)
+    return t, next(q for q in t["questions"] if q["id"] == qid)
+
+
+def _by(root, tid, qid):
+    t = history.acted_ticket(root, tickets.load(root, tid))
+    return next(q for q in t["questions"] if q["id"] == qid)["answered_by"]
+
+
+@pytest.fixture
+def went(monkeypatch):
+    got = []
+    monkeypatch.setattr(relay, "send_text", lambda root, to, body, *a, **k: got.append((to, body)))
+    monkeypatch.setattr(relayask, "_target", lambda root, t: (THEM, "m_x"))
+    return got
+
+
+@pytest.fixture
+def draft(proj, new_ticket):
+    """A ticket of another workspace's request with the helper's answer on the Send card."""
+    tid = new_ticket()
+    from_them = {"from": THEM, "origin": "workspace"}
+    tickets.apply_op(proj, tid, lambda t: t.setdefault("ext", {}).update(relay=from_them), by=tickets.SYSTEM)
+    kw = {"kind": relayask.KIND, "request": {"to": THEM}}
+    return tid, _asked(proj, tid, "For them\n\nmy words", (relayask.SEND, relayask.DECLINE), **kw)
+
+
+@pytest.mark.parametrize("said", ["Send", "Send this:\nother words", "Decline", "Do it all again"])
+def test_an_answer_a_helper_wrote_sends_and_starts_nothing(proj, went, draft, said):
+    _on(proj)
+    _forge(proj, *draft, said)
+    assert relayask.apply_sends(proj) == [] and went == []
+    assert runs.undelivered(proj, draft[0]) == [] and tickets.load(proj, draft[0])["status"] != "dropped"
+
+
+def test_the_person_s_send_goes_out_as_they_saw_it_and_once(proj, went, draft):
+    tid, qid = draft
+    _on(proj)
+    _answer(proj, tid, qid, "Send")
+    whole = tickets.ticket_path(proj, tid).read_text(encoding="utf-8")
+    _edit(proj, tid, lambda t: t["questions"][0].update(text="For them\n\nother words"))
+    assert relayask.apply_sends(proj) == [] and went == []
+    tickets.ticket_path(proj, tid).write_text(whole, encoding="utf-8")
+    assert len(relayask.apply_sends(proj)) == 1 and went == [(THEM, "my words")]
+    tickets.ticket_path(proj, tid).write_text(whole, encoding="utf-8")  # as if it had never been sent
+    assert relayask.apply_sends(proj) == [] and len(went) == 1
+
+
+def test_the_answer_goes_only_to_the_workspace_the_card_named(proj, new_ticket, went):
+    tid = new_ticket()
+    ext = {"from": THEM, "origin": "workspace"}
+    tickets.apply_op(proj, tid, lambda t: t.setdefault("ext", {}).update(relay=ext), by=tickets.SYSTEM)
+    qid = _asked(
+        proj, tid, "For them\n\nmy words", ("Send", "Decline"), kind=relayask.KIND, request={"to": THEM}
+    )
+    _on(proj)
+    _answer(proj, tid, qid, "Send")
+    _edit(proj, tid, lambda t: t["ext"]["relay"].update({"from": "ws_other"}))
+    assert "not sent" in relayask.apply_sends(proj)[0] and went == []
+
+
+def test_turned_off_and_on_again_an_answer_that_went_out_stays_used(proj, went, draft):
+    tid, qid = draft
+    _on(proj)
+    _answer(proj, tid, qid, "Send")
+    whole = tickets.ticket_path(proj, tid).read_text(encoding="utf-8")
+    relayask.apply_sends(proj)
+    _on(proj, "off")
+    _on(proj)
+    tickets.ticket_path(proj, tid).write_text(whole, encoding="utf-8")
+    assert relayask.apply_sends(proj) == [] and len(went) == 1
+
+
+def test_what_the_person_wants_changed_starts_the_helper_once(proj, went, draft):
+    tid, qid = draft
+    _on(proj)
+    _answer(proj, tid, qid, "Shorter please")
+    whole = tickets.ticket_path(proj, tid).read_text(encoding="utf-8")
+    assert len(relayask.apply_sends(proj)) == 1
+    assert ["Shorter please" in i["text"] for i in runs.human_waiting(proj, tid)] == [True]
+    tickets.ticket_path(proj, tid).write_text(whole, encoding="utf-8")
+    assert relayask.apply_sends(proj) == [] and len(runs.undelivered(proj, tid)) == 1
+
+
+def test_with_the_sandbox_off_the_file_counts_as_before_and_nothing_is_noted(proj, went, draft):
+    _forge(proj, *draft, "Send")
+    assert len(relayask.apply_sends(proj)) == 1 and went == [(THEM, "my words")]
+    assert not startnote._file().with_name(startnote.ANSWERS).exists()
+
+
+def test_a_request_is_only_gone_on_with_after_the_person_s_own_do_it(proj, new_ticket):
+    tid = new_ticket()
+    qid = _asked(proj, tid, "They ask", (relayask.DO, relayask.DECLINE), kind="relay:request")
+    _on(proj)
+    for said in (relayask.DO, relayask.DECLINE):
+        _forge(proj, tid, qid, said)
+        t = history.acted_ticket(proj, tickets.load(proj, tid))
+        assert relayask.choice(proj, tid, relayask.request_question(t)) == "waiting"
+        assert relay._waiting_request(proj, tid) == qid and relayask.guarded(proj, tickets.load(proj, tid))
+    _edit(proj, tid, lambda t: t["questions"][0].update(answer=None, answered_by=None))
+    _answer(proj, tid, qid, relayask.DO)
+    assert relay._waiting_request(proj, tid) is None
+
+
+def test_every_check_of_an_answer_knows_one_a_helper_wrote(proj, new_ticket):
+    _on(proj, tid=new_ticket())  # on for one ticket: on Linux its helper may write the others' files
+    tid = new_ticket()
+    qid = _asked(proj, tid)
+    _forge(proj, tid, qid, "Yes")
+    t, q = _stored(proj, tid, qid)
+    assert not history.answer_proven(proj, t, q) and not history.answer_stands_here(proj, t, q)
+    assert _by(proj, tid, qid) == history.SYNC_BY and t["questions"][0]["answered_by"] == ME
+    shown = history.shown_ticket(proj, t)
+    assert history.acted_json(proj, shown)["questions"][0]["answered_by"] == history.SYNC_BY
+    _edit(proj, tid, lambda t: t["questions"][0].update(answer=None, answered_by=None))
+    _answer(proj, tid, qid, "Yes")
+    t, q = _stored(proj, tid, qid)
+    assert history.answer_proven(proj, t, q) and history.answer_stands_here(proj, t, q)
+    assert _by(proj, tid, qid) == ME and history.acted_json(proj, t) is t
+    # an add-on read the ticket while it said something else
+    lie = {**t, "questions": [{**q, "answer": "No"}]}
+    assert history.acted_json(proj, lie)["questions"][0]["answered_by"] == history.SYNC_BY
+
+
+@pytest.mark.parametrize(
+    "change", [{"answer": "No"}, {"text": "May I delete it?"}, {"answered_at": "2030-01-01T00:00:00Z"},
+               {"options": ["Yes"]}, {"answered_by": "human:pr_another001"}, {"action": {"head": "abc"}}],
+)  # fmt: skip
+def test_an_answer_counts_only_as_it_was_given(proj, new_ticket, change):
+    _on(proj)
+    tid, other = new_ticket(), new_ticket()
+    qid = _asked(proj, tid)
+    _answer(proj, tid, qid, "Yes")
+    q = _stored(proj, tid, qid)[1]
+    assert _by(proj, tid, qid) == ME
+    _edit(proj, other, lambda t: t["questions"].append(q))  # nor on another ticket
+    assert _by(proj, other, qid) == history.SYNC_BY
+    _edit(proj, tid, lambda t: t["questions"][0].update(change))
+    assert _by(proj, tid, qid) == history.SYNC_BY
+
+
+def test_answers_from_before_the_sandbox_was_turned_on_count_and_later_ones_must_be_noted(proj, new_ticket):
+    a, b = new_ticket(), new_ticket()
+    qa, qb = _asked(proj, a), _asked(proj, b)
+    _answer(proj, a, qa, "Yes")
+    _on(proj)
+    _forge(proj, b, qb, "Yes")
+    _on(proj, "required")  # on already: what a helper wrote meanwhile is not taken in
+    _on(proj, tid=b)
+    assert _by(proj, a, qa) == ME and _by(proj, b, qb) == history.SYNC_BY
+
+
+def test_an_answer_the_person_changed_does_not_come_back(proj, new_ticket):
+    _on(proj)
+    tid = new_ticket()
+    qid = _asked(proj, tid)
+    _answer(proj, tid, qid, "Yes")
+    was = tickets.ticket_path(proj, tid).read_text(encoding="utf-8")
+    entry = {"text": "May I?", "options": ["Yes", "No"], "answer": "No", "decision": {"action": "dont"}}
+    new = tickets.record_answered(proj, tid, entry, ME, "dashboard", replaces=qid, person=True)
+    assert _by(proj, tid, new["id"]) == ME and _by(proj, tid, qid) == history.SYNC_BY
+    _on(proj, "off")
+    _on(proj)
+    assert _by(proj, tid, new["id"]) == ME and _by(proj, tid, qid) == history.SYNC_BY
+    tickets.ticket_path(proj, tid).write_text(was, encoding="utf-8")  # as if it had never been changed
+    assert _by(proj, tid, qid) == history.SYNC_BY
+    _on(proj, "off")
+    _on(proj)
+    assert _by(proj, tid, qid) == history.SYNC_BY
+
+
+def test_a_deploy_needs_the_person_s_own_answer(proj, new_ticket):
+    _on(proj)
+    tid = new_ticket()
+    qid = _asked(proj, tid, "Release 7", ("Deploy now", "Not now"))
+    _forge(proj, tid, qid, "Deploy now")
+    assert releasekeeper.deploy_answer(tickets.load(proj, tid), 7, qid, proj) is None
+    _edit(proj, tid, lambda t: t["questions"][0].update(answer=None, answered_by=None))
+    _answer(proj, tid, qid, "Deploy now")
+    assert releasekeeper.deploy_answer(tickets.load(proj, tid), 7, qid, proj) == "Deploy now"
+
+
+def test_a_plan_waits_for_the_person_s_own_yes(proj, new_ticket):
+    _on(proj)
+    tid = new_ticket()
+    qid = _asked(proj, tid, runs.PLAN_READY, (runs.PLAN_START, "Change"))
+    _forge(proj, tid, qid, runs.PLAN_START)
+    assert dispatcher._plan_waits(proj, tickets.load(proj, tid))
+    _edit(proj, tid, lambda t: t.update(plan_first=True))
+    assert dispatcher._plan_waits(proj, tickets.load(proj, tid))
+    _edit(proj, tid, lambda t: t["questions"][0].update(answer=None, answered_by=None))
+    _answer(proj, tid, qid, runs.PLAN_START)
+    assert not dispatcher._plan_waits(proj, tickets.load(proj, tid))
+
+
+def test_an_answer_that_cannot_be_noted_is_refused_and_a_broken_note_counts_nothing(
+    proj, new_ticket, monkeypatch
+):
+    _on(proj)
+    tid = new_ticket()
+    first, second = _asked(proj, tid), _asked(proj, tid, "And that?")
+    _answer(proj, tid, first, "Yes")
+    note = startnote._file().with_name(startnote.ANSWERS)
+
+    def full(*_a):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(startnote, "_answers_change", full)
+        with pytest.raises(Refused, match="not saved.*No space left"):
+            _answer(proj, tid, second, "Yes")
+    assert _stored(proj, tid, second)[1]["answer"] is None
+    note.write_text("{", encoding="utf-8")
+    assert _by(proj, tid, first) == history.SYNC_BY
+
+
+def test_inside_a_limited_helper_the_ticket_reads_as_it_is(proj, new_ticket, monkeypatch):
+    """It cannot read the note; what acts on an answer runs outside."""
+    _on(proj)
+    tid = new_ticket()
+    qid = _asked(proj, tid)
+    _forge(proj, tid, qid, "Yes")
+    monkeypatch.setattr(runtoken, "_NOW", {"run": "r_x"})
+    assert _by(proj, tid, qid) == ME
+
+
+def test_the_note_moves_with_the_workspace():
+    assert startnote.ANSWERS in workspace_move.FOLDER_KEYED
