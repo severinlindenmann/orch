@@ -3306,7 +3306,7 @@ def _dispatch_outside(name: str, m: dict, argv: list[str]) -> int:
 def dispatch(root: Path, name: str, argv: list[str]) -> int:
     """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess. An
     add-on's `outside_workspace` words also run where the folder is no workspace (ORCH-4479)."""
-    from orch import service_guard
+    from orch import renew, service_guard
 
     if name not in active(root) and not in_workspace(root):
         m = outside_manifests().get(name)
@@ -3342,7 +3342,7 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     if "refresh" in verbs and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
     try:
-        return subprocess.run(cmd, cwd=root, env=env).returncode
+        return subprocess.run(cmd, cwd=root, env=env, **renew.hand_on(m.get("acts", {}), verbs)).returncode
     finally:
         if argv[:1] not in (["needs"], ["view"]):
             from orch import needs

@@ -572,3 +572,24 @@ test('a redraw gives the keyboard back to the button it was on', async () => {
   ctx.document.activeElement = on({});
   assert.strictEqual(app.keepFocus(root), null, 'a button nothing tells apart is not guessed');
 });
+
+test('full test: in the list after @ the arrow keys move the mark and Enter takes the marked name', () => {
+  const src = read('app/more.js'), from = src.indexOf('  function mentionMark('), to = src.indexOf('  function mentionPick(');
+  assert.ok(from > 0 && to > from, 'the list knows the arrow keys');
+  const names = ['ws_a', 'ws_b', 'ws_c'].map((ws, i) => ({ id: 'b-mention-' + i, dataset: { mention: ws }, a: { 'aria-selected': String(i === 0) },
+    getAttribute(k) { return this.a[k] ?? null; }, setAttribute(k, v) { this.a[k] = v; } }));
+  const box = { querySelectorAll: () => names }, input = { a: {}, setAttribute(k, v) { this.a[k] = v; }, removeAttribute(k) { delete this.a[k]; } };
+  const picked = [];
+  let open = true;
+  const key = vm.runInNewContext(`(${'function'} () { ${src.slice(from, to)} return mentionKey; })()`, { $: () => (open ? box : null), mentionPick: (ws) => picked.push(ws) });
+  let stopped = 0;
+  const press = (k) => key({ key: k, target: input, preventDefault: () => { stopped++; } });
+  press('ArrowDown'); press('ArrowDown'); press('ArrowDown'); press('ArrowUp');
+  assert.deepStrictEqual(names.map((n) => n.a['aria-selected']), ['false', 'false', 'true'], 'round the end and back');
+  assert.strictEqual(input.a['aria-activedescendant'], 'b-mention-2', 'a screen reader hears the marked name');
+  press('Enter');
+  assert.deepStrictEqual(picked, ['ws_c']);
+  assert.strictEqual(stopped, 5);
+  press('x'); open = false; press('ArrowDown'); press('Enter');
+  assert.strictEqual(stopped, 5, 'without the list the keys do what they always do');
+});

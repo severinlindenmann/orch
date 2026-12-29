@@ -357,4 +357,6 @@ document.addEventListener('toggle', e => {
   if (d?.matches?.('details[data-wh-call]')) d.open ? whUi.openCalls.add(d.dataset.whCall) : whUi.openCalls.delete(d.dataset.whCall);
   whCapCheck();
 }, true);
+// opened: the lists are read now, so a webhook made a moment ago is there (the page kept them for 20 seconds)
+window.addEventListener?.('hashchange', () => { if (route().kind === 'webhooks') webhooksLoad(); });
 window.addEventListener?.('resize', () => whCapCheck());
