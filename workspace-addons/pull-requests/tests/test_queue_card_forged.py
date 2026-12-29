@@ -422,3 +422,24 @@ def test_the_old_address_is_not_put_in_line_and_the_new_one_is_named(ws):
 
 def test_github_is_asked_for_the_address_itself():
     assert "url" in VIEW.split(",")
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("last", ["Merge", "Send back"])
+def test_a_merge_and_a_send_back_in_the_same_second_are_a_no(ws, on, last):
+    if on:
+        _on(ws)
+    at = "2026-11-27T08:00:00Z"
+    both = {_card(ws), _card(ws)}
+    order = [t["id"] for t in tickets.list_all(ws) if t["id"] in both]  # as approved_merges reads them
+    for tid, what in zip(order, sorted(("Merge", "Send back"), key=lambda w: w == last), strict=True):
+        answered(ws, tid)
+        said = {"answered_at": at, "answer": what}
+        said |= {"decision": {"action": "approve" if what == "Merge" else "send_back"}}
+        _edit(ws, tid, lambda t, said=said: t["questions"][0].update(said))
+        startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])
+    assert runner.approved_merges(ws) == {}
+    tid = _card(ws)
+    answered(ws, tid)  # said later
+    startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])
+    assert runner.approved_merges(ws)["acme/app#1"]["ticket"] == tid

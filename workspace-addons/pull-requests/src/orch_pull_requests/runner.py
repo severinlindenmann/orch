@@ -3320,13 +3320,19 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
     """{pull request key: {card, head, by, ticket}} for every pull request whose Merge card a person on this machine
     answered Merge that did not merge it (ORCH-1118: their own pull request, which GitHub wants another login to
     approve): the queue may merge exactly that commit. The newest answer on a pull request's Merge cards decides:
-    a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge. An answer
+    a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge, and at the
+    very same time the one that is no Merge counts. An answer
     orch did not record (startnote.answer_here) is never a Merge. It may be a person's "send back" from another
     computer, so one that is no Merge still ends an earlier one, unless its time lies ahead of now: that would
     also end the Merge a person says next. None when the tickets cannot be read."""
     from orch import history, review, startnote, tickets
 
     newest: dict[str, tuple[str, dict | None]] = {}
+
+    def heard(k: str, at: str, said: dict | None) -> None:
+        if k not in newest or (at, said is None) >= (newest[k][0], newest[k][1] is None):
+            newest[k] = (at, said)
+
     try:
         rows = tickets.list_all(root)
     except Exception:  # noqa: BLE001 - unreadable tickets: nothing counts as said
@@ -3336,8 +3342,8 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
     for u, at in startnote.lost_merges(
         root, rows
     ):  # an answer taken out of its ticket still ends an older one
-        if (k := pr_key(u)) and (k not in newest or at >= newest[k][0]):
-            newest[k] = (at, None)
+        if k := pr_key(u):
+            heard(k, at, None)
     for raw in rows:
         if not any(isinstance(q, dict) and review.merge_url(q) for q in raw.get("questions") or []):
             continue  # no Merge card: nothing to prove (read every round now, ORCH-6107)
@@ -3363,8 +3369,7 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
                     "by": by,
                     "ticket": str(t.get("id") or ""),
                 }
-            if k not in newest or at >= newest[k][0]:
-                newest[k] = (at, said)
+            heard(k, at, said)
     return {k: said for k, (_, said) in newest.items() if said}
 
 
