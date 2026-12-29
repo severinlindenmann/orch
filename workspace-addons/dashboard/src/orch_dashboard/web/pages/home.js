@@ -129,9 +129,12 @@ function needActionsRow(row, key) {
     h('a', {className:'btn outline sm', href:'#addon/' + row.source, 'data-key':key + '-open'}, clean(open.label)), {'data-need-row':row.id});
   const acts = needActs(row), signed = acts.some(a => a.sign && !a.later && !a.view);
   const source = typeof addonLabel === 'function' && typeof addons === 'function' ? addonLabel(addons().find(a => a.name === row.source) || {name:capitalise(row.source)}) : capitalise(row.source);
-  const controls = acts.map(a => {
-    const quiet = a.later || a.view;
-    const control = button(needLabel(a), quiet ? 'quiet sm' : 'outline sm', async () => {
+  const controls = acts.map(named => {
+    const quiet = named.later || named.view;
+    const control = button(needLabel(named), quiet ? 'quiet sm' : 'outline sm', async () => {
+      // ORCH-6688: a redraw keeps this button and its listener and updates only its attributes: what it acts on is read
+      // from there, so a click is always for the line shown now
+      const a = control.dataset.needTarget === undefined ? named : {...named, target:control.dataset.needTarget};
       if (changeUnavailable() || locks.has(key)) return;
       if (a.later) {
         try { localStorage.setItem(NEED_LATER, JSON.stringify({...needsLater(), [row.id]:today()})); } catch (_) { /* fine without storage */ }
@@ -144,7 +147,8 @@ function needActionsRow(row, key) {
       locks.add(key);
       try { await needActRun(row, a); } finally { locks.delete(key); render(); }
     });
-    control.dataset.key = key + '-act-' + needLabel(a);
+    control.dataset.key = key + '-act-' + needLabel(named);
+    if (typeof named.target === 'string') control.dataset.needTarget = named.target;
     return control;
   });
   return h('div', {className:'card-row home-need need-acts', 'data-key':key, 'data-need-row':row.id},

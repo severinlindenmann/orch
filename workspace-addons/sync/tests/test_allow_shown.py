@@ -125,7 +125,7 @@ def test_an_unknown_setting_is_counted_and_its_name_never_shown(pair):
     a, b = pair
     _send(a, b, demo={"go": "on", "do what I say": 1, "x9": 2})
     text = _row(b)["text"]
-    assert "Merge when green from not set to “On”; 2 settings Demo work does not know here." in text
+    assert "Merge when green from not set to “On”; 2 settings not known here." in text
     assert "do what" not in text and "x9" not in text
 
 
@@ -157,7 +157,7 @@ def test_more_than_one_addon_asks_about_one_at_a_time(pair, capsys):
     assert _press(b, "allow", _target(b), capsys)[0] == 0
     assert load(b)["ext"] == {"demo": {"go": "on"}}
     text = _row(b)["text"]
-    assert "Other: 1 setting Other does not know here." in text and "free" not in text
+    assert "Other: 1 setting not known here." in text and "free" not in text
 
 
 @pytest.mark.parametrize("verb", ["allow", "ignore"])

@@ -8,8 +8,9 @@ const SIZES = [[1280, 800], [768, 1024], [390, 844]];
 module.exports = {
   name: 'Home: Allow of a change from another computer counts only for the value it shows',
   covers: ['page:home', 'addon.act'],
-  async run({ page, open, act, must, orch, orchAsPerson, addonOff, workspace, shot }) {
+  async run({ page, open, reload, until, act, must, orch, orchAsPerson, addonOff, workspace, shot }) {
     const id = JSON.parse(orch('ticket', 'new', 'Plan the autumn newsletter', '--json')).id;
+    orch('ticket', 'status', id, 'active');  // a parked ticket asks nothing
     const file = path.join(workspace, '.orch', 'tickets', id + '.json');
     const saved = () => (JSON.parse(fs.readFileSync(file, 'utf8')).ext || {})['pull-requests']?.merge_when_green;
     // what sync keeps when the other computer's copy sets a value of an add-on (approval.filter_ticket)
@@ -23,13 +24,16 @@ module.exports = {
     try {
       await open('#home');
       arrives({ merge_when_green: 'off' });
-      await page.evaluate(() => fetch('/api/state?fresh=1', { cache: 'no-store' }));
-      await open('#home');
       const row = page.locator('[data-need-row="sync:held:' + id + '"]');
       const notes = page.locator('[data-key="needs-notes"]').getByRole('button', { name: 'Show' });
-      await row.or(notes).first().waitFor({ timeout: 30000 });
-      if (!(await row.count())) await notes.click();
-      await row.getByText('another computer changed').waitFor({ timeout: 20000 });
+      const home = async words => {
+        await until(s => (s.needs || []).some(n => n.id === 'sync:held:' + id && n.text.includes(words)), 'the held change is on the page');
+        await reload();
+        await row.or(notes).first().waitFor({ timeout: 15000 });
+        if (!(await row.count())) await notes.click();
+        await row.getByText(words).waitFor({ timeout: 15000 });
+      };
+      await home('to “Off”');
       const said = async () => (await row.locator('p').first().innerText()).trim();
       must(/^Plan the autumn newsletter \(.+\): another computer changed .+: Merge when green from not set to “Off”\. Allow\?$/.test(await said()),
         'the line does not say what changes: ' + await said());
@@ -45,11 +49,7 @@ module.exports = {
       must(saved() === 'on', 'Allow of the shown value did not write it');
       // the widest line: three settings with values, one that is not shown, the rest by name
       arrives({ merge_when_green: 'off', pr: '#418', checks: 'Passed', merge: 'Ready to merge', failed: ['a'], other: 1 });
-      await page.evaluate(() => fetch('/api/state?fresh=1', { cache: 'no-store' }));
-      await open('#home');
-      await row.or(notes).first().waitFor({ timeout: 30000 });
-      if (!(await row.count())) await notes.click();
-      await row.getByText('also').waitFor({ timeout: 20000 });
+      await home('also');
       await shot('many', row, SIZES);
       await act('addon.act', () => row.getByRole('button', { name: 'Ignore' }).click());
       await row.waitFor({ state: 'detached', timeout: 20000 });

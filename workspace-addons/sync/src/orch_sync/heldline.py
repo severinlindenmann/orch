@@ -144,7 +144,7 @@ def line(root, ticket, name, old, new, manifests):
     acting = [k for k in known if not _noted(parts[k])] or known
     tail = ""
     if unknown:
-        tail = f"{unknown} setting{'' if unknown == 1 else 's'} {addon} does not know here"
+        tail = f"{unknown} setting{'' if unknown == 1 else 's'} not known here"
     full = {k: _change(root, k, parts[k], a.get(k, _GONE), b.get(k, _GONE)) for k in acting}
     names = {k: _title(k, parts[k]) for k in known}
     room = LINE_MAX - 60  # the question and "N more changes wait after this." come behind

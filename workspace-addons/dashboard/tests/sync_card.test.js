@@ -422,6 +422,16 @@ test('an Allow that is refused because the value changed: the reason stays, and 
   assert.equal(taken[0].needs[0].id, 'sync:held:t_abc123');
 });
 
+test('a redraw keeps the button and updates what it answers: the click is for the line shown now', async () => {
+  const {c, calls} = context({needs:[HELD('a1')]});
+  const allow = row => all(row, n => n.tag === 'button')[0];
+  const kept = allow(c.noteRow(HELD('a1'), null)), fresh = allow(c.noteRow(HELD('b2'), null));
+  assert.equal(kept.dataset.key, fresh.dataset.key, 'the page matches the two and keeps the first');
+  Object.assign(kept.dataset, fresh.dataset);  // what the page's redraw does (app.js sync): attributes, never listeners
+  await click(kept);
+  assert.equal(calls[0][1].target, 't_abc123:pull-requests:b2');
+});
+
 test('an Allow that went through reads nothing extra', async () => {
   const {c, toasts} = context({needs:[HELD('a1')]});
   let reads = 0;
