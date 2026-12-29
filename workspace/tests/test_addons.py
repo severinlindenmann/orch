@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import addons, cli, tickets
+from orch import addons, cli, renew, tickets
 from orch.errors import Refused
 
 MANIFEST = """\
@@ -1967,6 +1967,38 @@ def test_an_option_in_front_does_not_skip_the_start_and_people_checks(proj, monk
     with pytest.raises(Refused, match="Only a person"):
         addons.dispatch(proj, "x", ["act", "--json", "on", "--by", "agent:a"])
     assert ran == [["--dir", ".", "start"], ["orch_x", "--dir=.", "start"]]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the proof is a plain variable there")
+def test_the_persons_proof_reaches_the_add_on_that_runs_their_click(proj, monkeypatch):
+    """ORCH-6615: Factory's "Ask another workspace" was refused as a helper's call: the page hands orch the
+    proof through a pipe, and the add-on orch started got only the pipe's number."""
+    m = {"run": "orch_x", "acts": {"on": {"who": "people"}, "off": {"who": "anyone"}}}
+    monkeypatch.setattr(addons, "active", lambda root: ["x"])
+    monkeypatch.setattr(addons, "discover", lambda: {"x": m})
+    monkeypatch.setattr(addons, "_outside", lambda name: False)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    read = (
+        "import os, sys\n"
+        "try: sys.exit(os.read(int(os.environ['ORCH_PERSON_GRANT_FD']), 9) != b'proof')\n"
+        "except OSError: sys.exit(3)"
+    )
+    monkeypatch.setattr(addons, "command", lambda m, *argv: [sys.executable, "-c", read])
+
+    def click(verb):
+        env = {}
+        fd = renew.hand_over(env, renew.GRANT_ENV, "proof")
+        monkeypatch.setenv("ORCH_PERSON_GRANT_FD", env["ORCH_PERSON_GRANT_FD"])
+        try:
+            return addons.dispatch(proj, "x", ["act", verb, "--by", "human:anna"])
+        finally:
+            os.close(fd)
+
+    assert click("on") == 0
+    assert click("off") == 3  # only a person's button gets it
+    for odd in ("", "x", "999999", "9" * 40, "-1"):
+        monkeypatch.setenv("ORCH_PERSON_GRANT_FD", odd)
+        assert renew.hand_on(m["acts"], ["on"]) == {}
 
 
 def test_read_commands_of_a_manifest_are_checked(tmp_path):

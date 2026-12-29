@@ -40,6 +40,15 @@ def _cut(compare: dict) -> bool:
     return int(compare.get("total_commits") or 0) > len(compare.get("commits") or [])
 
 
+def _as_gh(f: dict) -> dict:
+    """A file of a compare in gh's form, with a renamed file's old path: moving a guarded file away changes what was
+    there (ORCH-3815), and without the change type nobody would see that the old path is missing."""
+    out = {"path": f.get("filename"), "changeType": str(f.get("status") or "").upper()}
+    if f.get("previous_filename"):
+        out["previousPath"] = f["previous_filename"]
+    return out
+
+
 def _changes(compare: dict) -> dict | None:
     """What a compare changes, without where in the file: {name: (status, old name, added and removed lines)}; a
     file with no patch (binary, very large) by its content. None when GitHub cut the list (300 files)."""
@@ -651,7 +660,7 @@ class GitHub:
         changed = before.get("files")
         files = None  # cut or not given: the security rule then holds it
         if isinstance(changed, list) and len(changed) < 300:
-            files = [{"path": f.get("filename")} for f in changed]
+            files = [_as_gh(f) for f in changed]
         if step.get("status") != "ahead" or _cut(step) or _cut(after):
             return "", files
         added = {c.get("sha") for c in step.get("commits") or []}

@@ -2074,7 +2074,9 @@ def refuse_if_secret_in(
     Fails closed when the scan itself breaks. verb: what did not happen ("sent"; "saved" for evidence).
     strict (local evidence writes): saved keys that cannot be compared refuse too; only sends skip that
     comparison with a note (contracts/secrets.md)."""
-    leaves = list(_leaves(body))
+    from orch import secretfields
+
+    leaves = [*_leaves(body), *secretfields.named(body)]
     if not leaves:
         return
     starts: list[tuple[int, str]] = []  # (first line in the joined text, field)

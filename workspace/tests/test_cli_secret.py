@@ -2153,3 +2153,65 @@ def test_an_admin_key_no_profile_uses_lists_as_unused_not_managed(store, run):
     keystore.set_admin(store, {"shared-one": TOKEN})
     items = {i["name"]: i for i in json.loads(run("secret", "list", "--json")[1])["items"]}
     assert items["shared-one"]["state"] == "unused" and items["shared-one"]["source"] == "admin"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a pseudo terminal")
+def test_a_key_typed_at_a_terminal_is_not_shown(tmp_path):
+    """Full test: a key could be read while a person pasted it. Two lines go in, as a PEM key does."""
+    import pty
+    import subprocess
+
+    script = (
+        "import sys\n"
+        "from orch import cli_secret, term\n"
+        "with term.hidden(sys.stdin) as unseen:\n"
+        "    cli_secret._typed_here('the key', unseen)\n"
+        "    got = sys.stdin.read()\n"
+        "print('GOT', len(got), flush=True)\n"
+    )
+    main, side = pty.openpty()
+    p = subprocess.Popen([PY, "-c", script], stdin=side, stdout=side, stderr=side)
+    os.close(side)
+    seen = b""
+
+    def until(words):
+        nonlocal seen
+        while words not in seen:
+            more = os.read(main, 1000)
+            assert more, seen  # it ended early
+            seen += more
+
+    try:
+        until(b"Ctrl-D.")
+        os.write(main, b"tok-line-one\ntok-line-two\n\x04")
+        until(b"GOT 26")
+        assert p.wait(20) == 0
+    finally:
+        p.kill()
+        os.close(main)
+    assert b"(it is not shown)" in seen
+    assert b"tok-line" not in seen
+
+
+def test_secret_add_reads_the_key_with_the_echo_off(ws, run, monkeypatch):
+    from contextlib import contextmanager
+
+    from orch import term
+
+    now = []
+
+    @contextmanager
+    def hidden(stream):
+        now.append("off")
+        yield True
+        now.append("on")
+
+    class Typed(io.StringIO):
+        def read(self, *a):
+            now.append("read")
+            return super().read(*a)
+
+    monkeypatch.setattr(term, "hidden", hidden)
+    monkeypatch.setattr(sys, "stdin", Typed(TOKEN))
+    run("secret", "add", "MY_KEY", "--type", "token")
+    assert now[:3] == ["off", "read", "on"]

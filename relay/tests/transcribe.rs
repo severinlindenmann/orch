@@ -387,10 +387,15 @@ async fn service_admin_set_remove_never_shows_the_token() {
         json!({"url": "http://x:8104"}),
         json!({"url": "http://x:8104/a/path", "token": SVC_TOKEN}),
     ] {
-        let (s, _) = t
+        let (s, v) = t
             .admin_json("PUT", "/admin/api/voice/service", Some(bad.clone()))
             .await;
         assert_eq!(s, 422, "{bad}");
+        // plain words, never a field name of the call (full test, 28 Dec)
+        assert_eq!(
+            v["message"],
+            "This address or key does not look right. Copy both from the transcription server."
+        );
     }
     assert_eq!(
         t.admin_json("DELETE", "/admin/api/voice/service", None)

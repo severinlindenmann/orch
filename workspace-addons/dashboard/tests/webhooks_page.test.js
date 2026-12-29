@@ -327,3 +327,7 @@ test('Turn off sends the op for that webhook and reads the page fresh', async ()
   assert.deepEqual(urls, ['/api/webhooks?fresh=1']);
   assert.match(c.toasts[0][0], /Answer contact requests is turned off/);
 });
+
+test('full test: opening the page reads the lists now, a webhook made a moment ago is there', () => {
+  assert.match(src, /addEventListener\?\.\('hashchange', \(\) => \{ if \(route\(\)\.kind === 'webhooks'\) webhooksLoad\(\); \}\)/);
+});

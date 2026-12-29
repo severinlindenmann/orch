@@ -34,6 +34,7 @@ class SubscriptionUse:
     models: dict[str, Window] = field(
         default_factory=dict
     )  # ORCH-2382: week window per model family ("fable")
+    full: str | None = None  # the whole name when label is a shortened one
 
 
 @dataclass
