@@ -219,7 +219,7 @@ def test_one_paid_call_per_ticket_at_a_time(proj, run, new_ticket, monkeypatch):
     spawned = []
     real = challenger.subprocess.Popen
 
-    def popen(cmd, *a, **k):  # only the challenger's own starts count: `ps` for a lock owner's start time runs for real
+    def popen(cmd, *a, **k):  # count the challenger's own starts; `ps` for a lock owner runs for real
         if "orch.challenger" not in cmd:
             return real(cmd, *a, **k)
         spawned.append(cmd)
