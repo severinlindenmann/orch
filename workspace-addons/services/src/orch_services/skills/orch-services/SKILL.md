@@ -64,6 +64,9 @@ use another command to get around it. A job taken over with Manage with orch is 
 
     orch services check
 
+On Windows a service runs only while the person is signed in at the computer (a sign-in over SSH does not count):
+orch says so and asks nothing; do not restart it again and again.
+
 Each service is checked: its process is alive and, when it has a port, it answers on 127.0.0.1. When a service failed
 3 times in 10 minutes (a failed check, or the computer started it again by itself) it is Failing, and orch asks ONE
 question on the ticket that made it (a service without a ticket gets its own ticket "Services: <name> keeps

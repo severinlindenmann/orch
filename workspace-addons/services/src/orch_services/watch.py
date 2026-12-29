@@ -298,6 +298,9 @@ def just_started(root: Path, sid: str) -> bool:
 
 ENDED_TEXT = "Ended by itself without an error"
 NOT_LOADED_TEXT = "Not loaded on this computer, so nothing starts it again"
+SIGN_IN_WHY = "Windows runs a service only while you are signed in at this computer"
+SIGN_IN_TEXT = f"Waiting for sign-in: {SIGN_IN_WHY}"
+MISSED_TEXT = "Not started: nobody was signed in then, and it does not start by itself"
 
 
 def _stat(path: Path) -> os.stat_result:
@@ -325,19 +328,21 @@ def missing_folder(root: Path, rec: dict) -> str | None:
     return None
 
 
-def down_reason(root: Path, rec: dict, st: drivers.Status | None, held: bool = False) -> dict | None:
+def down_reason(root: Path, rec: dict, st: drivers.Status | None, held: object = None) -> dict | None:
     """Why a service that should run is down for good and will not come back by itself: {"why", "text"}, else
     None. A job that is not loaded, or whose folder is gone, is shown once as stopped with the reason, never
     counted as failing once per pass (ORCH-3659). `held`: orch stopped it because its folder was gone and nothing
-    started it since. systemd and Windows never say `loaded`, so without this the job counted as failing once its
+    started it since; "sign_in": it could not start because nobody was signed in. systemd and Windows never say `loaded`, so without this the job counted as failing once its
     folder was back."""
     if st is None or st.running:
         return None
     gone = missing_folder(root, rec)
     if gone:
         return {"why": "folder", "text": f"Its folder {gone} is missing"}
+    if st.signed_out:  # ORCH-6669: it waits for the person, so it is not failing and nothing is asked
+        return {"why": "sign_in", "text": SIGN_IN_TEXT}
     if (st.loaded is False or held) and not st.starting:
-        return {"why": "not_loaded", "text": NOT_LOADED_TEXT}
+        return {"why": "not_loaded", "text": MISSED_TEXT if held == "sign_in" else NOT_LOADED_TEXT}
     return None
 
 
@@ -486,7 +491,7 @@ def row_extra(root: Path, rec: dict, st: drivers.Status | None) -> dict:
     state = read_state(root, rec["id"])
     w = _watch(state)
     wanted = state.get("running") if isinstance(state.get("running"), bool) else bool(st and st.running)
-    down = down_reason(root, rec, st, w.get("held") is True) if wanted else None
+    down = down_reason(root, rec, st, w.get("held")) if wanted else None
     age = _stamp_age(w.get("checked_at")) if w.get("checked_at") else None
     stale = age is not None and age > STALE
     owner = _owner_seen(rec, st, w, stale or age is None)
@@ -817,10 +822,15 @@ def note_own_start(root: Path, drv, spec) -> None:
     baseline instead of its old one (ORCH-3846)."""
     runs = _runs(drv, spec)  # asked before the lock: the service tool may be slow
 
+    # noted here too: the person may sign in before the next check (ORCH-6669)
+    missed = drv.name == "windows" and not spec.auto and drv.status(spec).signed_out
+
     def change(d: dict) -> None:
         w = _watch(d)
         w["runs"] = runs
         w.pop("held", None)  # started again: from here a stop of its own counts
+        if missed:
+            w["held"] = "sign_in"
         d["watch"] = w
         store.bump(d)
 
@@ -842,7 +852,7 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
     runs = _runs(drv, spec)
     ended = wanted and _ended_cleanly(drv, spec, st, runs, w.get("runs"))
     w["ended"] = ended  # the list says the same as this check (row_extra)
-    down = down_reason(root, rec, st, w.get("held") is True) if wanted else None
+    down = down_reason(root, rec, st, w.get("held")) if wanted else None
     seen: dict = {}
     h = health(rec, st, wanted, just_started(root, sid), ended, down, ASK, seen)
     w.pop("owner", None)
@@ -887,6 +897,8 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
             failing=False, events=[], healthy_since=None, question=None, recovered=None, ask_refused=None
         )
         w["down"] = h["text"] if stopped else None
+        if down["why"] == "sign_in" and not rec.get("auto"):
+            w["held"] = "sign_in"  # nothing starts it at sign-in: then it is stopped, not failing
         w["runs"] = _runs(drv, spec)
         _save_watch(root, sid, w, base)
         return {"id": sid, "name": rec["name"], "health": h, "failing": False, "did": did, "unhealthy": False}
