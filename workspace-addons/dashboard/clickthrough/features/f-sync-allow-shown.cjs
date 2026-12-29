@@ -13,7 +13,7 @@ module.exports = {
     orch('ticket', 'status', id, 'active');  // a parked ticket asks nothing
     const file = path.join(workspace, '.orch', 'tickets', id + '.json');
     const saved = () => (JSON.parse(fs.readFileSync(file, 'utf8')).ext || {})['pull-requests']?.merge_when_green;
-    // what sync keeps when the other computer's copy sets a value of an add-on (approval.filter_ticket)
+    // what sync keeps when the other computer's copy sets a value of an add-on
     const waits = path.join(workspace, '.orch', 'run', 'sync', 'held');
     const arrives = value => {
       fs.mkdirSync(waits, { recursive: true });
