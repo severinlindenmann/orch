@@ -628,6 +628,7 @@ def _pending_write(root: Path, tid: str, items: list[dict]) -> None:
     keep = [i for i in items if not i.get("delivered_at")] + delivered[-200:]  # ids stay for dedupe
     keep.sort(key=lambda i: items.index(i))
     _atomic(pending_path(root, tid), "".join(json.dumps(i, ensure_ascii=False) + "\n" for i in keep))
+    startnote.kept(root, tid, keep)
 
 
 def read_state(root: Path, tid: str, ids) -> dict[str, bool]:
@@ -669,7 +670,7 @@ def person_wrote_since(root: Path, tid: str, at: str) -> bool:
         and _human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone"))
         and str(i.get("at") or "") >= at  # whole seconds: the same one counts
         and _writer_may(root, i)
-        for i in _pending_read(root, tid)
+        for i in startnote.messages(root, tid, _pending_read(root, tid), read=True)
     )
 
 
@@ -677,9 +678,9 @@ def human_waiting(root: Path, tid: str) -> list[dict]:
     """Undelivered input a person wrote (owner, phone, a page), never an agent's (agent:*, or written from
     inside an agent) and never a run's own start prompt or slot request. Only this may start a run. The
     stored flag is never trusted alone: the allowlist (by/via/phone) is checked again (older lines have no
-    flag)."""
+    flag). With the sandbox on it must be one orch itself took in (startnote)."""
     out = []
-    for i in undelivered(root, tid):
+    for i in startnote.messages(root, tid, undelivered(root, tid)):
         if i.get("via") in ("start", "slots"):
             continue
         rule = _human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone"))
@@ -750,12 +751,14 @@ def _drop_start_prompts_locked(root: Path, tid: str) -> None:
     items = _pending_read(root, tid)
     keep = [i for i in items if i.get("delivered_at") or i.get("via") != "start"]
     if len(keep) == len(items):
+        startnote.kept(root, tid, items, whole=False)  # what the helper read in the sandbox
         return
     held = {x for i in items if i not in keep for x in i.get("carries") or []}
     for i in keep:
         if i["id"] in held:
             i.pop("delivered_at", None)
     _pending_write(root, tid, keep)
+    startnote.back(root, tid, list(held), [i["id"] for i in items if i not in keep])
 
 
 START_TEXT_MAX = 40000  # the start prompt orch builds itself (a person's own text stays at 8000)
@@ -812,6 +815,7 @@ def _pending_add_locked(
         # ORCH-4023: "at" has whole seconds and a file's mtime can be equal too (coarse clock), so two starts
         # queued in the same moment stood in line by their random ticket ids; seq keeps the order they came in
         item["seq"] = _next_seq()
+    startnote.came(root, tid, item, bool(tool))
     _pending_write(root, tid, items + [item])
     return item
 
@@ -912,6 +916,7 @@ def prompt_add_locked(root: Path, tid: str, by: str, prompt: str, item_ids: list
             i["carries"] = unread
     _pending_write(root, tid, items)
     mark_delivered_locked(root, tid, unread)
+    startnote.holds(root, tid, new["id"], unread)
 
 
 def not_there_yet(rec: dict | None, items: list[dict]) -> bool:
@@ -939,6 +944,7 @@ def undeliver(root: Path, tid: str, ids: list[str]) -> bool:
             if i["id"] in ids:
                 i.pop("delivered_at", None)
         _pending_write(root, tid, items)
+        startnote.back(root, tid, ids)
         rec = read(root, tid)
         if rec is not None:
             rec["pending"] = True
