@@ -59,8 +59,8 @@ SERVERS = {}  # port -> the fixture's running server (a test may swap it for a r
 SECRETS = {}  # cookie -> page secret of the sessions this module signed in
 
 
-def post(port, path, body, headers=None, host=None):
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+def post(port, path, body, headers=None, host=None, timeout=10):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     h = {
         "Host": host or f"127.0.0.1:{port}",
         "Origin": f"http://127.0.0.1:{port}",
