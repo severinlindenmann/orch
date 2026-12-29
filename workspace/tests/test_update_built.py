@@ -2,6 +2,7 @@
 stale or was never written (the release keeper's), `orch --version` and the dashboard still name the release
 whose code runs."""
 
+# ruff: noqa: F811 (pytest fixtures imported from other test files are named again as arguments)
 import json
 import shutil
 import subprocess
@@ -41,32 +42,36 @@ def _stored():
     return json.loads((addons.home() / "installed.json").read_text(encoding="utf-8"))
 
 
-def test_a_stale_record_never_names_the_code(proj, built):  # noqa: F811
+def test_a_stale_record_never_names_the_code(proj, built):
     _record(sha=A40, release=110)
     built(B40)
     assert updateinfo.installed() == {"sha": B40, "release": 111}
     assert updateinfo.current_label(with_build=False) == "orch 111"  # --version, status and the dashboard
 
 
-def test_a_stale_record_and_a_commit_that_is_no_release(proj, built):  # noqa: F811
+def test_a_stale_record_and_a_commit_that_is_no_release(proj, built):
     _record(sha=A40, release=110)
     built(B40, "A fix pushed straight to main")
     assert updateinfo.installed() == {"sha": B40, "release": None}
 
 
-def test_the_record_keeps_the_release_of_the_same_commit(proj, built):  # noqa: F811
+def test_the_record_keeps_the_release_of_the_same_commit(proj, built):
     _record(sha=B40, release=111)
     built(B40, "A development commit after release 111")
     assert updateinfo.installed() == {"sha": B40, "release": 111}
 
 
-def test_without_a_stamp_the_record_counts(proj, built):  # noqa: F811
+def test_without_a_stamp_the_record_counts(proj, built):
     _record(sha=A40, release=110)  # a git or folder install, a checkout: the placeholders stay
     assert updateinfo.installed() == {"sha": A40, "release": 110}
 
 
 def test_update_records_the_installed_commit_not_the_sources_answer(
-    proj, run, source, built, monkeypatch  # noqa: F811
+    proj,
+    run,
+    source,
+    built,
+    monkeypatch,
 ):
     # the release keeper's `orch update --json` just after the merge: the source still names the old commit
     built(A40, "Merge pull request #7227 from severinlindenmann/release/part110-1228")
@@ -85,7 +90,11 @@ def test_update_records_the_installed_commit_not_the_sources_answer(
 
 
 def test_an_update_the_restart_ends_has_recorded_the_new_release(
-    proj, run, source, built, monkeypatch  # noqa: F811
+    proj,
+    run,
+    source,
+    built,
+    monkeypatch,
 ):
     _record(sha=A40, release=110)
     install = addons.run_uv
@@ -105,7 +114,7 @@ def test_an_update_the_restart_ends_has_recorded_the_new_release(
     assert updateinfo.current_label(with_build=False) == "orch 111"
 
 
-def test_a_failed_project_step_names_the_new_code_and_is_run_again(proj, built, monkeypatch):  # noqa: F811
+def test_a_failed_project_step_names_the_new_code_and_is_run_again(proj, built, monkeypatch):
     # the new code is in place, the step after it failed: not a success, the update is still offered
     _record(sha=A40, release=110)
     built(B40)
