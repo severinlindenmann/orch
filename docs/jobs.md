@@ -28,8 +28,8 @@ $ orch job done --summary "1200 rows exported"  # skip
 To look at it, from any terminal in the workspace:
 
 ```sh
-$ orch job list --json
-$ orch job show <job id> --json  # skip
+$ orch job list
+$ orch job show <job id>  # skip
 ```
 
 ## Commands
@@ -50,10 +50,10 @@ read it from input). `start` needs neither.
 | `orch job log <text> [--err]` | a log line, cut at 500 characters | helper |
 | `orch job end --status ok\|failed\|cancelled [--summary <text>] [--exit N]` | finish | helper |
 | `orch job done` / `orch job fail` (`[--summary <text>] [--exit N]`) | finish as `ok` / `failed` | helper |
-| `orch job list [--run <id>] [--ticket <id>] --json` | all jobs | anyone |
-| `orch job show <job id> --json` | one job with all its entries | anyone |
+| `orch job list [--run <id>] [--ticket <id>] [--json]` | all jobs | anyone |
+| `orch job show <job id> [--json]` | one job with all its entries | anyone |
 
-`list` and `show` need `--json`. `orch job run` is not built yet.
+`list` and `show` answer in words; with `--json` they give the whole data.
 
 ## States and limits
 

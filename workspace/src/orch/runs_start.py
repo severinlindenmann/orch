@@ -866,11 +866,6 @@ def start(
             cmd += ["--resumed"]
         cmd += ["--items", ",".join(p["item_ids"])] if p["item_ids"] else []
         cmd += ["--"] + p["argv"]
-        kw: dict = {}
-        if os.name == "nt":
-            kw["creationflags"] = 0x00000200 | 0x00000008  # CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS
-        else:
-            kw["start_new_session"] = True
         with open_log(root / log_rel) as errlog:  # a wrapper that dies leaves its traceback in the run log
             proc = subprocess.Popen(
                 cmd,
@@ -881,10 +876,9 @@ def start(
                     "ORCH_ROOT": str(root),
                     **diag.trace_env(),
                 },
-                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=errlog,
-                **kw,
+                **procs.background_popen_kwargs(),
             )
         runs.set_process(root, tid, rec["run"], proc.pid, log=log_rel)
     except BaseException:
@@ -1126,11 +1120,13 @@ def _run_turn(
     watchdog: float | None = None,
     flags: dict | None = None,
     key: dict | None = None,
+    on_spoke=None,
 ):
     """One agent process. Returns (exit code, the output of this turn). watchdog: an agent that wrote no
     output within that many seconds is hung: its process tree is ended (kill_tree: SIGTERM, then SIGKILL)
     and flags["hung"] is set. key: a run on an API key (wrap: root, run, tid, name, credit, turns): the key is
-    handed to this process only (keystart.handoff), and the turn's spend is written before and after it."""
+    handed to this process only (keystart.handoff), and the turn's spend is written before and after it.
+    on_spoke: called at a watched turn's first output, while it still runs."""
     log.parent.mkdir(parents=True, exist_ok=True)
     start = log.stat().st_size if log.exists() else 0
     hand = None
@@ -1204,6 +1200,9 @@ def _run_turn(
             end = time.monotonic() + watchdog
             while proc.poll() is None:
                 if log.stat().st_size > start:
+                    if on_spoke:
+                        with contextlib.suppress(Exception):  # the end of the turn says it too
+                            on_spoke()
                     break  # it is alive: no watch once it said anything
                 if time.monotonic() > end:
                     runs.kill_tree(proc.pid)
@@ -1522,6 +1521,15 @@ def _wrap(
     limit_said = False  # ORCH-5711: the usage limit is said once per run, however many turns stop on it
     base_env = env
     env = _permission_env(root, tid, name, base_env)  # the first turn: planned by the caller just now
+    heard: dict = {}
+    if watch:  # ORCH-6641: until it shows something this start may still be stopped as hung: not "Working"
+        set_process_fields(root, tid, run, unheard=True)
+
+        def spoke():
+            set_process_fields(root, tid, run, unheard=False)
+            runs.notify_working(root)
+
+        heard["on_spoke"] = spoke
     while True:
         ids = list(item_ids or [])
         turn_items = [i for i in runs._pending_read(root, tid) if i["id"] in ids]
@@ -1538,6 +1546,7 @@ def _wrap(
                 watch,
                 flags,
                 key,
+                **heard,
             )
         )
         if flags.get("hung"):  # hung: stop it and start fresh once (its session was never saved)
@@ -1552,7 +1561,7 @@ def _wrap(
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
             flags.clear()
             args = (door.fill(argv), work, stdin, log, env, None, on_proc, watch, flags, key)
-            rc, out = collected(runs._run_turn(*args))
+            rc, out = collected(runs._run_turn(*args, **heard))
         elif resumed and rc != 0 and adapters.session_missing(name, out, root):
             # only "that session does not exist" starts fresh; the input of this turn goes in with it
             p = runs.plan(
@@ -1564,12 +1573,15 @@ def _wrap(
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
             flags.clear()
             args = (door.fill(argv), work, stdin, log, env, None, on_proc, watch, flags, key)
-            rc, out = collected(runs._run_turn(*args))
+            rc, out = collected(runs._run_turn(*args, **heard))
         if flags.get("hung"):  # the last try hung too: no further try; this turn's input waits for the next
             again = [i["id"] for i in turn_items if i.get("via") != "start"]  # a start prompt is made anew
             if runs.undeliver(root, tid, again):
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, runs.HANG_AGAIN, "orch")
+        if watch and rc == 0 and not flags.get("hung"):  # a turn that ended before the watch saw its output
+            with contextlib.suppress(Exception):
+                heard["on_spoke"]()
         sid = new_session or adapters.parse_session(name, out, root)
         from orch import acctrun
 

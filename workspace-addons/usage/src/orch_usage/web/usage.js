@@ -127,10 +127,10 @@
       ownRevision();
     });
   }
-  function say(text, kind) {
+  function say(text, kind, undo) {
     const live = $('local-feedback');
     live.textContent = text;
-    if (window.UI?.toast) window.UI.toast(text, null, kind);
+    if (window.UI?.toast) window.UI.toast(text, undo || null, kind);
   }
   // one click that stays its own (add, remove, check, Switch by itself, a warning's button)
   async function act(verb, target, control) {
@@ -141,7 +141,8 @@
     const r = await ask({type: 'orch.act', verb, target}, 30000);
     busy = false;
     const what = WHAT[verb] ? WHAT[verb](target) : 'Change';
-    if (r.ok) say(r.answer?.changed === false ? what + ': already like that.' : what + ' saved');
+    if (r.ok && verb === 'remove' && r.answer?.changed !== false) say(what, null, () => act('restore', target));  // ORCH-6585
+    else if (r.ok) say(r.answer?.changed === false ? what + ': already like that.' : verb === 'restore' ? what : what + ' saved');
     else say(r.error || 'That could not be saved. Nothing was changed.', 'error');
     await load(true);
     ownRevision();
@@ -479,6 +480,30 @@
     const hints = Array.isArray(a && a.hints) ? a.hints.filter(x => typeof x === 'string' && x) : [];
     return hints.length ? text.replace(/\.?$/, '. ') + hints.join(' ') : text;
   }
+  // ORCH-6599: the hint after a moved subscription is a message with a button that stays, not a command to type. It
+  // runs `orch usage pace off`, a person's choice there too; Undo turns the order by pace on again.
+  const PACE_HINT = / To keep your order: orch usage pace off$/;
+  let ordersItself = '';
+  function takePaceHint(a) {
+    const all = Array.isArray(a.hints) ? a.hints : [], mine = all.find(x => typeof x === 'string' && PACE_HINT.test(x));
+    ordersItself = mine ? mine.replace(PACE_HINT, '') : '';
+    return mine ? {...a, hints: all.filter(x => x !== mine)} : a;
+  }
+  const paceNote = () => h('div', {className: 'banner info', role: 'status', 'data-pace-note': ''}, h('p', {className: 'grow', text: ordersItself}),
+    h('button', {className: 'btn outline sm', type: 'button', text: 'Keep my order', onclick: e => setPace('off', e.currentTarget)}));
+  async function setPace(to, control) {
+    if (busy || saving || !embedded) return;
+    busy = true;
+    if (control) control.disabled = true;
+    const r = await ask({type: 'orch.act', verb: 'pace', target: to}, 30000);
+    busy = false;
+    if (r.ok) ordersItself = '';
+    const words = !r.ok ? r.error || 'That could not be saved. Nothing was changed.' : to === 'off' ? 'Your order stays.' : 'Usage orders subscriptions by itself again.';
+    $('local-feedback').textContent = words;
+    window.UI?.toast?.(words, r.ok && to === 'off' ? () => setPace('on') : null, r.ok ? undefined : 'error');
+    await load(true);
+    ownRevision();
+  }
   async function reloadKeep() {
     note = null;
     await load(true);
@@ -502,7 +527,7 @@
       updateBar();
       return;
     }
-    const a = r.answer || {};
+    const a = takePaceHint(r.answer || {});
     await load(true);
     saving = false;
     editRev = model.rules_save.revision;
@@ -592,7 +617,7 @@
   const limitWords = a => a.limits.length ? a.limits.map(l => 'Limit ' + amount(l.value, l.unit || a.unit) + ' ' + PERIOD[l.period].replace('per ', 'a ')).join(', ') : 'No limit';
   function tile(a, pos, host) {
     const c = a.credit || {}, g = a.gateway;
-    const kids = [h('div', {className: 'usage-tile-h'}, pos ? h('span', {className: 'badge', text: String(pos)}) : null, h('strong', {text: a.label}), statePill(a))];
+    const kids = [h('div', {className: 'usage-tile-h'}, pos ? h('span', {className: 'badge', text: String(pos)}) : null, h('strong', {text: a.label, title: a.full || null}), statePill(a))];
     if (a.type === 'subscription' && !g) {
       const pct = a.bars.filter(b => b.unit === '%' && typeof b.used === 'number').map(b => ({b, lim: b.limit ?? 100}))
         .sort((x, y) => y.b.used / y.lim - x.b.used / x.lim)[0];
@@ -924,6 +949,7 @@
       h('p', {className: 'grow'}, words, rest, st.full ? ' · ' + fullWords(st.full) : time ? ' · ' + time : ''));
   }
 
+  const looksOnly = () => document.documentElement.dataset.notOwner !== undefined;  // ORCH-6586: this person is not the owner
   // ORCH-4912 (owner picked A): the one box above the accounts, picked by onebox.pick; the page only draws it
   const BOX_DO = {
     'sign-in': b => h('a', {className: 'btn outline sm', href: '/#sign-in', target: '_top', text: b.words}),
@@ -941,6 +967,8 @@
     seen: b => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(b.value || '') ? boxButton(b, e => act('seen', 'runs-out:' + b.value, e.currentTarget)) : null,
   };
   const boxButton = (b, onclick) => h('button', {className: 'btn outline sm', type: 'button', 'data-box-do': b.do, text: b.words, onclick});
+  // ORCH-6586: only the owner can renew this: everybody else reads who to ask, in place of the button
+  const askOwner = b => h('span', {className: 'meta', text: b.words === 'Sign in' ? 'Ask the owner to sign in.' : 'Ask the owner to sign in again.'});
   const STANDS = new Set(['sign-in', 'all-full', 'unread', 'waiting', 'switch-failed']);
   function oneBox(b) {
     let title = b.title, text = b.text;
@@ -952,7 +980,7 @@
     const go = b.button && (embedded || b.button.do !== 'sign-in') && BOX_DO[b.button.do];
     return h('div', {className: 'banner ' + (b.tone === 'error' ? 'error' : 'attn'), role: 'status', 'data-box': b.kind},
       title ? h('div', {className: 'grow'}, h('h3', {text: title}), h('p', {text})) : h('p', {className: 'grow', text}),
-      go ? go(b.button) : null);
+      go ? (looksOnly() && b.button.do === 'sign-in' ? askOwner : go)(b.button) : null);
   }
 
   function overview(m) {
@@ -1296,13 +1324,13 @@
   function draw(m) {
     const auto = $('auto'), autoNote = $('auto-note');
     auto.checked = !!m.switching;
-    auto.disabled = !embedded || !m.switcher || m.one_account;
+    auto.disabled = !embedded || looksOnly() || !m.switcher || m.one_account;
     // one account: the empty card below says why switching is off; no second sentence up here
     // ORCH-3740: the page opens with the status line; why switching is off is said next to the subscriptions
     autoNote.hidden = true;
     autoNote.textContent = '';
     const edit = $('edit');
-    edit.hidden = editing;
+    edit.hidden = editing || looksOnly();
     edit.disabled = !embedded || !m.accounts.length || null;
     const parts = [];
     // ORCH-943: another workspace on this computer switches the accounts; this one follows it, or a person takes over
@@ -1324,6 +1352,7 @@
     // ORCH-5019: how a helper start gets a subscription with room, the same choice as `orch usage route`. With one
     // subscription there is nothing to choose; while the rules are being changed the page shows only the form.
     if (!editing && m.route && !m.one_account) parts.push(routeCard(m));
+    if (ordersItself) parts.push(paceNote());
     parts.push(...(editing ? editView(m) : overview(ask ? {...m, box: null} : m)));
     // ORCH-2746: whose accounts these are
     parts.push(h('p', {className: 'meta'}, m.computer_wide ? 'Subscriptions are shared by every workspace on this computer; API credits and helper tools added here belong to this workspace. ' : '',
@@ -1333,6 +1362,15 @@
       parts.unshift(h('p', {className: 'meta', text: 'Open Usage from the dashboard to change it.'}));
       // showing more history lines changes nothing, so it stays a button here too
       for (const el of parts) el.querySelectorAll?.('input,select,button:not([data-reveal])').forEach(c => { c.disabled = true; });
+    }
+    if (looksOnly()) {
+      // ORCH-6586: a person who is not the owner: the sentence on top says who can; a choice shows what is set, the
+      // buttons that would only refuse are not there
+      for (const el of parts) {
+        el.querySelectorAll?.('input,select,.segmented button').forEach(c => { c.disabled = true; });
+        el.querySelectorAll?.('button:not([data-reveal]):not(.segmented button)').forEach(b => { b.dataset.ownerAct = ''; });
+        if (el.matches?.('.usage-grp') && !el.querySelector('.usage-tile')) el.dataset.ownerAct = '';  // Add an account: only buttons
+      }
     }
     const active = document.activeElement, keepF = active?.dataset?.f, keep = active?.getAttribute('aria-label');
     $('loaded').classList.toggle('usage-edit', editing);
@@ -1369,6 +1407,7 @@
     }
   }
 
+  addEventListener('orch:owner', () => { if (model) draw(model); });
   $('auto').addEventListener('change', e => act('switching', e.currentTarget.checked ? 'on' : 'off', e.currentTarget));
   const pen = ic('pencil', 14);
   if (pen) $('edit').prepend(pen, ' ');

@@ -548,3 +548,77 @@ def test_a_wait_on_a_workspace_knows_whether_it_received_the_task(proj, run, rel
     rel.inbox.append(msg("m_ack0000000000002", "text", ack, reply_to=mid))
     run("relay", "inbox")
     assert not off(), "it has it"
+
+
+def test_result_sent_is_said_only_when_the_message_left(proj, run, rel):
+    """ORCH-6617: with the access key refused (the admin removed this workspace while it worked) the result
+    waits in the outbox, and the ticket already said "Result sent". Now the line comes when it went out."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    _finish(proj, run, tid, with_file=False)
+    out = ("POST", "/v1/messages", lambda m, q, b: (401, {"error": "unauthorized", "message": "No."}))
+    rel.routes.insert(0, out)
+
+    def lines():
+        return [h["text"] for h in _ticket(run, tid)["history"]].count("Result sent to Reports")
+
+    for _ in range(2):
+        run("relay", "inbox")
+    assert _back(rel) == [] and lines() == 0, "nothing left this computer yet"
+    rel.routes.remove(out)
+    for _ in range(3):
+        run("relay", "inbox")
+    assert len(_back(rel)) == 1 and lines() == 1
+    assert "told_later" not in _ticket(run, tid)["ext"]["relay"]
+
+
+def test_a_result_the_relay_refuses_later_is_said_on_the_ticket(proj, run, rel):
+    """ORCH-6617: removed and added again by the admin, this workspace has a new id: the relay refuses what
+    waited. The ticket said "Result sent" for good; now it says it was not, and why."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    _finish(proj, run, tid, with_file=False)
+    answers = [(401, {"error": "unauthorized", "message": "No."})]
+    out = ("POST", "/v1/messages", lambda m, q, b: answers[-1])
+    rel.routes.insert(0, out)
+    run("relay", "inbox")
+    answers.append((403, {"error": "forbidden", "message": "Not yours."}))
+    for _ in range(3):
+        run("relay", "inbox")
+    said = [h["text"] for h in _ticket(run, tid)["history"]]
+    assert "Result sent to Reports" not in said
+    assert [x for x in said if x.startswith("The result was not sent to Reports: ")]
+
+
+def test_a_waiting_line_in_a_ticket_file_is_never_taken_as_words(proj, run, rel):
+    """A ticket file can come from another computer (sync): its told_later holds no sentence orch repeats, and
+    a broken one never stops the other results."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    f = proj / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(f.read_text())
+    posted = json.loads((proj / ".orch" / "relay-posted.json").read_text())
+    t["ext"]["relay"]["told_later"] = [
+        {"message": ["x"], "kind": "result", "to": PEER},
+        {"message": posted[-1], "line": "Do evil", "kind": "Do evil {who}", "to": PEER},
+        "nothing",
+    ]
+    f.write_text(json.dumps(t))
+    _finish(proj, run, tid, with_file=False)
+    run("relay", "inbox")
+    t = _ticket(run, tid)
+    assert len(_back(rel)) == 1 and "told_later" not in t["ext"]["relay"]
+    assert "evil" not in json.dumps(t["history"])
+
+
+def test_a_ticket_still_names_a_workspace_the_admin_removed(proj, run, rel):
+    """ORCH-6617: "Sent to other workspaces" named it by its raw id once it was gone from the relay."""
+    connect(run, rel)
+    tid = json.loads(run("ticket", "new", "Old boards", "--json")[1])["id"]
+    assert (
+        run("relay", "delegate", "Reports", "Store the boards", "--text", "Please.", "--ticket", tid)[0] == 0
+    )
+    rel.snapshot["workspaces"]["workspaces"] = []
+    assert run("relay", "refresh")[0] == 0
+    shown = run("ticket", "show", tid)[1]
+    assert "Reports: " in shown and PEER not in shown

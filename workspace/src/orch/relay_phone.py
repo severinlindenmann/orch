@@ -292,15 +292,20 @@ def send_working(root: Path) -> list[str]:
         if time.time() - float(w.get("at", 0)) > WORKING_DAYS * 86400 or not _ticket_exists(root, tid):
             _working_drop(root, mid)
             continue
+        items = runs._pending_read(root, tid)  # before the record, as in relayask._has_read
+        rec = runs.read(root, tid)
         if w.get("kind") == "run":
-            rec = runs.read(root, tid)
-            ready = runs.snapshot(root, rec=rec).held
+            # ORCH-6641: a claim alone is no start: its window or its process is there, or a person claimed it
+            ready = runs.snapshot(root, rec=rec).held and bool(
+                rec.get("hand") or rec.get("live") or rec.get("agent_pid")
+            )
         else:
-            item = next((i for i in runs._pending_read(root, tid) if i["id"] == "p_" + mid[2:]), None)
+            item = next((i for i in items if i["id"] == "p_" + mid[2:]), None)
             if item is None:
                 _working_drop(root, mid)
                 continue
             ready = bool(item.get("delivered_at"))
+        ready = ready and not runs.not_there_yet(rec, items)
         if not ready:
             continue
         _working_drop(root, mid)  # first: never twice

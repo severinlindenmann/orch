@@ -28,9 +28,9 @@ card.load().then(() => {
 pytestmark = pytest.mark.skipif(not shutil.which("node"), reason="node missing")
 
 
-def card(running=False, answered=None, weekly="off", embedded=True, last=True):
+def card(running=False, answered=None, weekly="off", embedded=True, last=True, proposals=()):
     view = {
-        "available": True, "running": running, "weekly": weekly, "proposals": [], "usage": False,
+        "available": True, "running": running, "weekly": weekly, "proposals": list(proposals), "usage": False,
         "last": {"ticket": "t_chk123", "at": "2026-12-23T00:24:00Z", "runs": 1, "tickets": 1,
                  "answered": answered, "found": 0 if answered else None} if last else None,
     }  # fmt: skip
@@ -83,3 +83,27 @@ def test_the_greyed_weekly_switch_leads_to_the_add_ons_page():
     assert ["See add-ons", "/#addons"] in card(weekly="unavailable", last=False)["links"]
     # no dashboard around it: nowhere to go
     assert card(weekly="unavailable", embedded=False, last=False)["links"] == []
+
+
+def _fix(state, status="proposed", **tests):
+    return {"id": "pr_demo0001", "kind": "skill.fix", "title": "Dates in one form", "plain": "Adds: write dates as 28 December 2026.\nMore words.",
+            "likely": False, "status": status, "target": {"kind": "skill", "name": "report", "source": "workspace"},
+            "tests": {"state": state, "cases_passed": 0, "cases": 1, **tests}}  # fmt: skip
+
+
+def test_a_fix_that_did_not_pass_says_what_it_adds_and_why():
+    """ORCH-6599: the row said only 'Did not pass'."""
+    text = card(proposals=[_fix("failed", why="The skill would fit this ticket less.")])["text"]
+    assert "Adds: write dates as 28 December 2026." in text and "More words" not in text
+    assert "The test failed: the skill would fit this ticket less." in text
+    text = card(proposals=[_fix("failed", why="SKILL.md needs a header.")])["text"]
+    assert "The test failed: SKILL.md needs a header." in text
+    text = card(proposals=[_fix("error", why="No past ticket to test against.")])["text"]
+    assert "The test could not run: no past ticket to test against." in text
+    assert "The test failed: no reason was given. Test it again." in card(proposals=[_fix("failed")])["text"]
+
+
+def test_the_other_rows_stay_as_they_are():
+    for p in (_fix("not_run"), _fix("passed", "tested"), _fix("failed", "stale", why="x")):
+        text = card(proposals=[p])["text"]
+        assert "Adds:" not in text and "The test" not in text

@@ -196,6 +196,31 @@ def test_a_pass_that_could_not_save_its_state_shows_its_reason(on, monkeypatch, 
     assert info(on)["last_error"] is None
 
 
+def test_a_pass_beside_a_running_one_hides_no_real_reason(on, monkeypatch, capsys):
+    """ORCH-6542: the core refuses the second pass in its own words, which were not step.BUSY: the status
+    said "Problem: orch is already syncing" until the next pass, in place of the file that waits for the person."""
+    from orch import syncgate
+    from test_step import configure, save
+
+    save(on)
+    configure(on)
+    monkeypatch.setattr(service, "running_pid", lambda r: 4242)
+    monkeypatch.setattr(cli.secrets, "token_hex", lambda n: "ab" * n)
+    lp = loop.Loop(on)
+    with syncgate.hold(on, "decision"):
+        assert step.run_once(on, "timer")["last_error"] == step.BUSY
+        loop.wake_up(on, "ab" * 8)
+        lp.woken()
+        lp.run_forever(once=True)
+    assert info(on)["last_error"] is None
+    assert "this pass failed" not in capsys.readouterr().out
+    # the person who asked for a pass now still hears that this one did not run
+    assert cli.main(["--dir", str(on), "now"]) == 2
+    assert step.BUSY in capsys.readouterr().out
+    lp.run_forever(once=True)
+    assert not info(on).get("busy") and cli.read(on, "state")["last_ok"]
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows never removes a folder a process sits in")
 def test_a_loop_left_in_a_rebuilt_folder_goes_on_syncing(on, tmp_path, monkeypatch):
     """ORCH-5340: an update deletes the add-on's folder, the loop's working folder, and builds it again. The

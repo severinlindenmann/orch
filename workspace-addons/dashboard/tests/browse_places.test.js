@@ -181,6 +181,9 @@ test('O-21: the allowed sites show where each comes from, with a count', () => {
   const remove = find(card, n => n.props?.['data-browse-act'] === 'remove' && n.props['data-site'] === 'docs.python.org');
   assert.equal(remove.props['data-scope'], 'ticket'); assert.equal(remove.props['data-ticket'], 't_abc123');
   assert.equal(remove.props['aria-label'], 'Remove docs.python.org');
+  // ORCH-6542: on the phone the chip took the whole row: the site stood one letter per line and Remove was cut off
+  const acts = find(card, n => n.props?.className === 'row-acts' && find(n, x => x === remove));
+  assert.ok(acts && find(acts, n => n.tag === 'chip'), 'chip and Remove are one group, which goes under the site on a phone');
   assert.doesNotMatch(text, /is stored as/); assert.match(text, /Only a person changes the list/);
   assert.ok(!find(card, n => n.props?.['data-browse-field'] === 'query'), 'three sites need no search field');
 });
@@ -492,4 +495,14 @@ test('ORCH-4538: All sites shows where the list counts, and locked mode never sa
     reset({...sitesDoc([]), locked, all: true});
     assert.equal(all().props['aria-checked'], 'true'); assert.doesNotMatch(hint(), /on this list|list is empty/);
   }
+});
+
+test('full test: Add with no site says what is missing and asks nobody', async () => {
+  let asked = 0; global.fetch = async () => { asked++; return {ok:true, status:200, json:async () => ({})}; };
+  for (const draft of ['', '   ']) {
+    reset({sites:[], mine:[], person:true}); lb.browseSites.draft = draft;
+    await lb.browseSitesAdd();
+    assert.equal(lb.browseSites.error, 'Write a site first.');
+  }
+  assert.equal(asked, 0);
 });

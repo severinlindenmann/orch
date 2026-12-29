@@ -164,6 +164,32 @@ test('an add-on page asks by name only, right after a click, from the shown ship
   assert.equal(ctx.embedSigninRequest(msg()), null);
 });
 
+test('Allow on a waiting service: only a click in the shown shipped page, with the version it showed', async () => {
+  const source = fs.readFileSync(WEB + 'pages/ticket.js', 'utf8');
+  const marker = source.slice(source.indexOf('// A shipped add-on page'));
+  const posts = [], asked = [], origin = 'http://127.0.0.1:8000', win = {postMessage:m => posts.push(m)};
+  let shipped = true, active = true, result = {ok:true};
+  const ctx = {snapshot:false, location:{origin}, array:v => v || [], clean:v => String(v ?? ''), route:() => ({kind:'page', id:'skills'}),
+    addons:() => [{name:'skills', shipped}], ticketOf:() => null, document:{querySelector:q => q.startsWith('iframe') ? {contentWindow:win} : null},
+    act:async (op, args) => { asked.push(JSON.parse(JSON.stringify({op, args}))); return result; },
+    get navigator() { return {userActivation:{isActive:active}}; }, addEventListener() {}, window:{orch:{toast() {}}}, serverSignin() {}};
+  vm.createContext(ctx); vm.runInContext(marker, ctx);
+  const msg = (extra = {}) => ({origin, source:win, data:{type:'orch.allow', id:'abcdefgh1234', server:'wiki', seen:'0123456789abcdef', ...extra}});
+  for (const bad of [{server:'../x'}, {server:5}, {seen:''}, {seen:'--json'}, {seen:undefined}, {id:'x'}, {type:'orch.act'}]) assert.equal(ctx.embedAllowRequest(msg(bad)), null, JSON.stringify(bad));
+  await ctx.runEmbedAllow(ctx.embedAllowRequest(msg()));
+  assert.deepEqual(asked, [{op:'mcp.ok', args:{name:'wiki', seen:'0123456789abcdef'}}]);
+  assert.equal(posts[0].type, 'orch.act.done');
+  result = {ok:false, text:'The service changed.'};
+  await ctx.runEmbedAllow(ctx.embedAllowRequest(msg()));
+  assert.deepEqual([posts[1].type, posts[1].error], ['orch.act.failed', 'The service changed.']);
+  active = false;
+  await ctx.runEmbedAllow(ctx.embedAllowRequest(msg()));
+  assert.equal(asked.length, 2);
+  assert.equal(posts[2].type, 'orch.act.failed');
+  shipped = false;
+  assert.equal(ctx.embedAllowRequest(msg()), null);
+});
+
 test('an https way back: nothing to paste, the window goes on by itself, the start says where the page is open', async () => {
   let now = {state:'link', link:LINK, direct:true};
   const s = setup(() => now);

@@ -5,7 +5,7 @@
 //                  own view gives, "Stopped" when its service is not running, else what it does) and "· in menu" when
 //                  the person keeps it in the menu
 //   More to turn on  the installed ones that are off (Turn on = the Settings switch, data-action settings-addon) and the
-//                  shipped ones not added yet (Turn on = the Add add-ons window with that one ticked)
+//                  shipped ones not added yet (Turn on = the Add add-ons window, asking about that one)
 // A find box above filters both lists as you type. addonsList is pure (tests/all_addons.test.js); the rest draws it
 // from the state the page already has (no read of its own).
 

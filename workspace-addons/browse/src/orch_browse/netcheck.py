@@ -176,6 +176,19 @@ def blocked_ip(ip: IP, local_nets: Iterable[NET] = (), nat64: Iterable[NET] = ()
     return None
 
 
+def web_name(host: str) -> str:
+    """A host name as browsers send it: zürich.ch is xn--zrich-kva.ch (ORCH-6542). Every check runs on this form, so
+    odd letters that stand for a local name or an address are seen as that. A name with a letter this older rule
+    turns into another one (ß, ς), or that has no such form, stays as it is and is refused as not valid."""
+    h = (host or "").strip().lower()
+    if h.isascii() or "ß" in h or "ς" in h:
+        return h
+    try:
+        return h.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return h
+
+
 def blocked_name(host: str) -> str | None:
     """Why a host name is refused before any lookup (local and metadata names, malformed names); None if not."""
     h = (host or "").strip().lower().rstrip(".")
@@ -203,7 +216,7 @@ def norm_site(site: str) -> str:
     s = s.removeprefix("*.")
     if s.count(":") == 1:
         s = s.split(":", 1)[0]
-    s = s.rstrip(".")
+    s = web_name(s).rstrip(".")
     if literal_ip(s) is not None:
         raise ValueError(f"{site} is an address; give the site's name")
     why = blocked_name(s)
@@ -264,6 +277,7 @@ def site_allowed(host: str, sites: Iterable[str]) -> bool:
 def check_target(host: str, port: int, sites: Iterable[str], every: bool = False) -> str | None:
     """The checks that need no lookup, in order. None = go on and look the name up. every: "All sites" is on, so
     the list is not asked; every other check stays."""
+    host = web_name(host)
     if port not in ALLOWED_PORTS:
         return f"port {port} is not a web port"
     why = blocked_name(host)

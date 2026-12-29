@@ -3,7 +3,7 @@
 Long work in any tool (an export, a training run, a scraper, a deploy) reports what it does with `orch job …`. Focus shows
 jobs of a session, the ticket's Work tab keeps them with their results.
 
-**Not built yet** (`orch job run` answers so): the generic wrapper `orch job run -- <command>`, the file `$ORCH_EVENTS` and
+**Not built yet** (`orch job run` answers so, and no help text names it): the generic wrapper `orch job run -- <command>`, the file `$ORCH_EVENTS` and
 jobs outside an agent run. Nothing sets `ORCH_EVENTS` today. What this page says about them is the plan for that step.
 
 Schema: `job-event.schema.json` (stored line; `$defs/input` = what a program may write). Examples: `examples/job-event/`

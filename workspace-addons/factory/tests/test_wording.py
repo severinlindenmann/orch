@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import time
+from pathlib import Path
 
 import pytest
 from conftest import CONTRACTS
@@ -221,7 +222,42 @@ def test_the_change_card_says_the_time_of_this_computer_and_keeps_it(ws, run, mo
     assert run("next", order)["step"] == "wait"
 
 
+def test_one_day_and_one_order_read_right_and_the_card_asked_before_still_counts():
+    data = json.loads((CONTRACTS / "examples/factory-proposal/valid-autopilot.json").read_text())
+    data["limits"].update(days=1, max_orders=1)
+    text, options = render.render("factory:autopilot", data, 1, None)
+    assert "1 day" in text and "1 order" in text and "1 days" not in text and "1 orders" not in text
+    before, options = render.autopilot_text(data, 1, plural=True), list(render.START_OPTIONS)
+    assert "1 days" in before and "up to 1 orders" in before
+    q = {"text": before, "options": options}
+    assert authority.asked_as_frozen(q, "factory:autopilot", data, 1, text, options)
+
+
 def test_a_new_eta_no_clock_can_show_is_refused(ws, run):
     order, _ = started(ws, run, data=run_proposal())
     refused = run("change", order, "--file", "-", data=change_file("0001-01-01T00:00:00+14:00"), code=2)
     assert "must be a date and time" in refused["error"]
+
+
+def test_the_dashboard_reads_todays_start_card_as_a_list_of_facts(proposal):
+    """ORCH-6599: a change of the card's words here must reach helpers.js (factoryStartFacts) too, else the person
+    reads one block of text again."""
+    import shutil
+    import subprocess
+
+    helpers = Path(__file__).parents[2] / "dashboard/src/orch_dashboard/web/helpers.js"
+    if not shutil.which("node") or not helpers.exists():
+        pytest.skip("node or the dashboard is not here")
+    data = json.loads(proposal)
+    data["handovers"] = [{"task": "Texts", "workspace": "Studio", "sends": {"files": ["plan.md"]}}]
+    code = "console.log(JSON.stringify(require(process.argv[1]).factoryStartFacts(process.argv[2])))"
+    out = subprocess.run(
+        ["node", "-e", code, str(helpers), render.start_text(data, 1)],
+        capture_output=True, text=True, encoding="utf-8", check=True,
+    )  # fmt: skip
+    rows = dict(json.loads(out.stdout)["rows"])
+    assert rows["Takes"] == ["About 2 hours, about $12, 3 minutes of you"]
+    assert rows["Asks you"] == ["Before it goes live"]
+    assert rows["Not included"] == ["Payments, customer accounts"]
+    assert rows["Goes to another workspace"] == ["Texts → Studio (they get: plan.md)"]
+    assert rows["Unsure"] == ["Bookings go to Anna's calendar"]

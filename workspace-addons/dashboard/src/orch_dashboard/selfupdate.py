@@ -4,7 +4,7 @@ The server compares a cheap stamp of its installed files (version, content hash 
 orch's and this add-on's list of installed files with their hashes, so a change in any file counts: ORCH-4727) with
 the one taken at start (cached for 2 s). The content, not the inode or time: turning on another
 add-on reinstalls orch's shared tool env and writes the same files again, which is no update (ORCH-2744). When it changed, the page request is answered with a short
-"orch was updated, restarting" page that reloads itself, and the process is replaced by a fresh one (same pid,
+"orch is restarting" page that reloads itself, and the process is replaced by a fresh one (same pid,
 same port, same nonce) once the new code imports. POSIX only (on Windows exec starts a new pid, so `orch update`
 restarts the service instead). Own copy per add-on."""
 
@@ -14,6 +14,7 @@ import base64
 import contextlib
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -38,16 +39,61 @@ SCRIPT = (
     "if(r.ok&&!(await r.text()).includes('"
     + MARK
     + "'))return location.reload()}catch{}again()},1000);again()"
-).encode()
-PAGE = (
-    b'<!doctype html><html lang="en" ' + MARK.encode() + b'><meta charset="utf-8">'
-    b"<title>orch</title><p>orch was updated - restarting...</p><script>" + SCRIPT + b"</script></html>"
 )
-PAGE_CSP = (
-    "default-src 'none'; connect-src 'self'; script-src 'sha256-"
-    + base64.b64encode(hashlib.sha256(SCRIPT).digest()).decode()
-    + "'; frame-ancestors 'self'; base-uri 'none'"
+# The page when the kit has no restarting.html (an older core)
+PLAIN = (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>orch is restarting</title></head>'
+    "<body><p>orch is restarting. This page comes back by itself.</p></body></html>"
 )
+_LOOK = {  # what restarting.html uses of the kit's sheets: the lines that start like this (None: the whole sheet)
+    "tokens.css": None,
+    "components.css": ("*{box-sizing", "body{", ".brand{", ".brand img,.brand-mark{"),
+    "widgets.css": (
+        ".door{",
+        "@keyframes door-in{",
+        ".door-inner{",
+        ".door-title{",
+        ".door-text{",
+        "@media(max-width:600px){.door-title{",
+        "@media(prefers-reduced-motion:reduce){.door{",
+    ),
+}
+_SHEET = re.compile(r'<link rel="stylesheet" href="[a-z.]+">\n?')
+
+
+def _sha(text: str) -> str:
+    return "'sha256-" + base64.b64encode(hashlib.sha256(text.encode()).digest()).decode() + "'"
+
+
+def _restarting() -> tuple[bytes, str]:
+    """The restarting page (kit: restarting.html) and its CSP. One piece, look and script inside: a file it asked for
+    would be cut off by the restart. Made at the start, since an update replaces the kit's files."""
+    page, look = PLAIN, ""
+    try:
+        import orch_ui
+
+        kit = Path(orch_ui.__file__).resolve().parent / "static"
+        found = (kit / "restarting.html").read_text(encoding="utf-8")
+        for name, starts in _LOOK.items():
+            sheet = (kit / name).read_text(encoding="utf-8")
+            look += (
+                sheet
+                if starts is None
+                else "\n".join(x for x in sheet.splitlines() if x.startswith(starts)) + "\n"
+            )
+        page = _SHEET.sub("", found)
+    except (ImportError, OSError, TypeError, ValueError):
+        look = ""
+    page = page.replace("<html ", f"<html {MARK} ", 1)
+    if look:
+        page = page.replace("</head>", f"<style>{look}</style></head>", 1)
+    page = page.replace("</body>", f"<script>{SCRIPT}</script></body>", 1)
+    csp = f"default-src 'none'; connect-src 'self'; script-src {_sha(SCRIPT)}; "
+    csp += f"style-src {_sha(look)}; " if look else ""
+    return page.encode(), csp + "frame-ancestors 'self'; base-uri 'none'"
+
+
+PAGE, PAGE_CSP = _restarting()
 
 
 def _sig(p: Path):

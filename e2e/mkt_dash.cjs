@@ -1,9 +1,10 @@
 // ORCH-4319 browser half of A-MKT2 (the Marketplace, draft B of ORCH-3575): Settings > Add-ons like a person.
 // usage: PW_DIR=<node_modules dir> node mkt_dash.cjs dash <dashboard url> <sign-in link> <shots dir> <plan json>
 //        PW_DIR=<node_modules dir> node mkt_dash.cjs text <shots dir> <name> <text file>
-// dash: the plan is [{name, label, tier}] in order. For each: Add on its row (the add list opens with it ticked, Add,
-// Yes; a built-in one that is here but off: its switch), its switch is on, its page opens (#addon/<name>, when it has
-// one), then it goes again: Remove (From orch) or its switch off (Built in: no Remove). Pictures of the list and of each step at 1280 and 390. Prints one JSON line.
+// dash: the plan is [{name, label, tier}] in order. For each: Add on its row (the window asks about this one add-on:
+// Turn on <name>; a built-in one that is here but off: its switch), its switch is on, its page opens (#addon/<name>,
+// when it has one), then it goes again: Remove (From orch) or its switch off (Built in: no Remove). Pictures of the list
+// and of each step at 1280 and 390. Prints one JSON line.
 // text: a CLI transcript drawn as a page, pictures at 1280 and 390 (the CLI half of the journeys).
 const path = require('path');
 const fs = require('fs');
@@ -93,8 +94,9 @@ async function dash(base, launch, dir, plan) {
       const before = loads;
       await add.click();
       const dlg = page.locator('dialog[open]');
-      await dlg.getByRole('button', { name: /^Add \d+ add-ons?$/ }).click();
-      await dlg.getByRole('button', { name: 'Yes, add it' }).click();
+      // the window asks about this one add-on; its button names it like the heading, "Turn on Browser?" (ORCH-6599)
+      const asks = (await dlg.locator('h2', { hasText: /^Turn on .+\?$/ }).innerText({ timeout: WAIT })).trim();
+      await dlg.getByRole('button', { name: asks.slice(0, -1), exact: true }).click();
       await dlg.locator('h2', { hasText: /add-ons? (is|are) on/ }).waitFor({ timeout: RUN })
         .catch(async () => {
           // the window can be gone (the page loaded again, ORCH-6457): addReport waits for no element

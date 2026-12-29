@@ -3137,7 +3137,8 @@ def _main(argv: list[str] | None, watchdog) -> int:
     from orch import procs
 
     procs.arm_deadline()  # a probe orch started ends itself after its deadline (ORCH-2927)
-    for s_ in (sys.stdout, sys.stderr):
+    # stdin too: Windows reads a pipe in the computer's code page (ORCH-6570)
+    for s_ in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(s_, "reconfigure"):
             s_.reconfigure(encoding="utf-8")
     if argv[:1] == ["protected-check"] and "--hook" in argv:  # a tool's before-tool hook: always exit 0
@@ -3163,6 +3164,8 @@ def _main(argv: list[str] | None, watchdog) -> int:
         print(said if plain else f"Refused: {said}", file=sys.stderr)
         if hint:
             print(f"Next: {hint}", file=sys.stderr)
+        elif parser and not plain and "orch " not in said and (more := nextstep.more(parser, typed, said)):
+            print(more, file=sys.stderr)  # R8.4: every refusal says what to do next (ORCH-6599)
         if want_json:
             more = {"hint": hint} if hint else {}
             try:

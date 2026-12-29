@@ -71,11 +71,11 @@ struct ChatsListView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 NavigationLink { SettingsView().toolbar(.visible, for: .navigationBar).toolbar(.hidden, for: .tabBar) } label: {
-                    Image(systemName: "gearshape").themeFont(20).foregroundStyle(Theme.muted).frame(width: 44, height: 44).contentShape(Rectangle())
+                    Image(systemName: "gearshape").themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.muted).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("settings-button").accessibilityLabel("Settings")
                 Spacer(minLength: 0)
                 Button { sheet = .newTopic } label: {
-                    Image(systemName: "square.and.pencil").themeFont(22).foregroundStyle(Theme.brand).frame(width: 44, height: 44).contentShape(Rectangle())
+                    Image(systemName: "square.and.pencil").themeFont(22).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.brand).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("new-chat").accessibilityLabel("New ticket")
             }.buttonStyle(PressStyle())
             ScreenTitle("Workspaces").accessibilityAddTraits(.isHeader)
@@ -154,7 +154,7 @@ struct ChatsListView: View {
         if finished > 0 {
             NavigationLink(value: ChatRoute.groupHistory) {
                 HStack(spacing: 12) {
-                    Image(systemName: "checkmark.circle").themeFont(20).foregroundStyle(Theme.muted).frame(width: 24).accessibilityHidden(true)
+                    Image(systemName: "checkmark.circle").themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.muted).frame(width: 24).accessibilityHidden(true)
                     Text("Finished groups").themeFont(17, .semibold)
                     Spacer()
                     Text("\(finished)").themeFont(15).foregroundStyle(Theme.muted)
@@ -246,9 +246,9 @@ struct ChatsListView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(row.ticket.displayTitle).themeFont(16, .semibold)
-                            Text([ShellTime.day(row.ticket.at), row.ticket.workspaceName, row.ticket.stateLine].filter { !$0.isEmpty }.joined(separator: " · ")).themeFont(13).foregroundStyle(Theme.muted)
+                            Text([ShellTime.heading(row.ticket.at), row.ticket.workspaceName, row.ticket.stateLine].filter { !$0.isEmpty }.joined(separator: " · ")).themeFont(13).foregroundStyle(Theme.muted)
                         }
-                        Spacer(); ShellBadge(count: row.unread); ShellChevron()
+                        Spacer(); ShellBadge(count: model.unread(.topic(workspace: row.ticket.workspace, ticket: row.ticket.ticket ?? ""))); ShellChevron()
                     }.orchCard()
                 }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
                     .accessibilityIdentifier("ticket-\(row.ticket.workspace)|\(row.ticket.ticket ?? "")")

@@ -301,7 +301,12 @@ async function browseSitesPost(body) {
 // an entry is stored under another name ("*.20min.ch" is 20min.ch) or cannot be a site, the page shows that first.
 async function browseSitesAdd(confirmed) {
   const typed = String(browseSites.draft || '').trim();
-  if (browseSites.saving || (!typed && !confirmed)) return;
+  if (browseSites.saving) return;
+  if (!typed && !confirmed) {
+    browseSites.error = 'Write a site first.'; browseSites.said = ''; render();
+    document.querySelector('[data-browse-field="draft"]')?.focus();
+    return;
+  }
   browseSites.saving = true; browseSites.error = ''; browseSites.said = ''; render();
   let r;
   if (confirmed && browseSites.check) r = await browseSitesPost({add:[...browseSites.check.new, ...(browseSites.check.all ? [BROWSE_ALL] : [])]});
@@ -415,9 +420,9 @@ function browseSitesCard() {
     : !found.length ? h('p', {className:'meta', role:'status', 'data-key':'browse-sites-none'}, 'No site matches “' + clean(st.query.trim()).slice(0, 60) + '”.')
     : h('div', {className:'stack-sm', role:'list', 'aria-label':'Allowed sites', 'data-key':'browse-sites-list'}, shown.map(r =>
       h('div', {className:'list-row', role:'listitem', 'data-key':'browse-site-' + r.scope + '-' + (r.ticket || '') + '-' + r.site},
-        h('span', {className:'grow', title:browseSiteName(r.site)}, browseSiteName(r.site)), chip(r.source, r.scope === 'workspace' ? '' : 'info'),
+        h('span', {className:'grow', title:browseSiteName(r.site)}, browseSiteName(r.site)), h('div', {className:'row-acts'}, chip(r.source, r.scope === 'workspace' ? '' : 'info'),
         h('button', {type:'button', className:'btn ghost sm', 'data-browse-act':'remove', 'data-site':r.site, 'data-scope':r.scope, 'data-ticket':r.ticket || '',
-          'aria-label':'Remove ' + browseSiteName(r.site), disabled:st.saving}, 'Remove'))));
+          'aria-label':'Remove ' + browseSiteName(r.site), disabled:st.saving}, 'Remove')))));
   return card(none ? h('h2', {id:'browse-sites-title'}, 'Which sites may helpers open?') : title(all.filter(r => r.site !== BROWSE_ALL).length),
     typeof doc.locked === 'boolean' ? browseLockRow(doc.locked, empty, every) : null,
     !none && (counts || every) ? browseAllRow(every) : null,

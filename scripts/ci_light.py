@@ -27,7 +27,8 @@ add-ons the group touched; at most WORKERS test workers. The brand tests and the
 first red and ends with one line: "local check: PASS (...)" or "local check: FAIL at <step> (...)"; exit 0 green,
 1 red, 2 GitHub checks the group: it changes what only GitHub can check, workspace code or a contract (which tests
 that can break cannot be told, ORCH-6563), or a smoke still runs past its limit (TIMEOUT line). The failed step's name
-goes to the file named by ORCH_CHECK_FAILED when that is set.
+goes to the file named by ORCH_CHECK_FAILED when that is set. A step red only in single tests runs those once more, one
+after the other (second_try, ORCH-6597): green then goes on, and the last line and ORCH_CHECK_AGAIN name them.
 
 Usage: python3 scripts/ci_light.py --base origin/develop --plan   prints the steps as JSON, runs nothing
        python3 scripts/ci_light.py --base origin/develop          runs the steps in order, stops at the first red
@@ -45,10 +46,12 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -620,6 +623,7 @@ def group_plan(
             "cwd": ".",
             "cmd": BRAND_RUN.format(min(BRAND_WORKERS, WORKERS)),
             "background": True,
+            "again": BRAND_RUN.format(0).removesuffix(" brand/tests"),
         },
         {
             "name": "contracts",
@@ -652,6 +656,7 @@ def group_plan(
                 "name": "workspace: tests (not slow)",
                 "cwd": "workspace",
                 "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow"',
+                "again": AGAIN,
             }
         )
     else:
@@ -669,7 +674,7 @@ def group_plan(
                 "node --check src/orch_dashboard/web/app.js && node --check src/orch_dashboard/web/blocks.js"
                 " && node --test tests/*.test.js ../../workspace/src/orch_ui/tests/*.test.mjs && " + cmd
             )
-        steps.append({"name": f"add-on {name}: tests", "cwd": f"workspace-addons/{name}", "cmd": cmd})
+        steps.append({"name": f"add-on {name}: tests", "cwd": f"workspace-addons/{name}", "cmd": cmd, "again": AGAIN})
     if any(E2E_SMOKE.match(f) for f in files):
         steps.append(dict(E2E_SMOKE_STEP))
     if any(GROUP_PAGE_SMOKE.match(f) for f in files):
@@ -720,6 +725,7 @@ def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
             "name": "workspace: rule tests over the whole tree",
             "cwd": "workspace",
             "cmd": f"uv run pytest -q -n {WORKERS} " + " ".join(shlex.quote(f"tests/{t}") for t in rules),
+            "again": AGAIN,
         }
     ]
     whole = {r.split("::")[0] for r in rules if "::" not in r}
@@ -731,6 +737,7 @@ def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
                 "cwd": "workspace",
                 "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" '
                 + " ".join(shlex.quote(f"tests/{t}") for t in tests),
+                "again": AGAIN,
             }
         )
     return steps
@@ -740,6 +747,34 @@ def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
 # the check's own limit is 15). The e2e smoke takes about 2 min; groups 2579 and 2582 of 22 Nov hit this limit on
 # this Mac while the same smoke on the same commit passed here in 108 s later and on GitHub: not a red of the group.
 BACKGROUND_SECS = 10 * 60
+
+
+# A step with "again" (the pytest command without its files) is watched by scripts/pytest_again: when only single tests
+# failed, they run once more, one after the other (ORCH-6597). On 28 Dec three different tests of two groups were red
+# once each at load 23 to 35 and none of them was the group's fault.
+AGAIN = "uv run pytest -q -n 0"
+AGAIN_DIR = ROOT / "scripts" / "pytest_again"
+AGAIN_SECS = 3 * 60  # a second try still running then proves nothing: red
+
+
+def _read_again(path: Path) -> dict:
+    try:
+        got = json.loads(path.read_text(encoding="utf-8"))
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def failed_tests(code: int | str, path: Path) -> list[str]:
+    """The tests a red step can run once more; [] when it is red for anything else too."""
+    got = _read_again(path) if code == 1 else {}
+    return list(got.get("failed") or []) if got.get("only_tests") else []
+
+
+def passed_now(code: int | None, path: Path, tests: list[str]) -> bool:
+    """The second try ended green and every one of the tests ran and passed (one that was skipped did not)."""
+    got = _read_again(path) if code == 0 else {}
+    return bool(got.get("only_tests")) and not got.get("failed") and set(tests) <= set(got.get("passed") or [])
 
 
 def _kill(p: subprocess.Popen) -> None:
@@ -774,11 +809,15 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
     """Run the steps in order; stop at the first red. Last line: PASS or FAIL. 0 green, 1 red, 2 a smoke past its limit.
     A step with background=True starts before the others and runs next to them; its output is printed when it ends.
     Every step runs in a process group of its own, so a red anywhere (or the check being stopped) stops everything
-    still running, servers and browsers included. A background step running BACKGROUND_SECS is red."""
+    still running, servers and browsers included. A background step running BACKGROUND_SECS is red.
+    A step with "again" that is red only in single tests runs those once more (second_try); one that runs next to the
+    others does so when the step in front has ended, never beside it."""
     start, n = time.monotonic(), len(steps)
     order = {id(s): i for i, s in enumerate(steps, 1)}
     back: list[list] = []  # [step, process, log, started]
     running: list[subprocess.Popen] = []
+    notes = Path(tempfile.mkdtemp(prefix="orch-again-"))  # what scripts/pytest_again wrote, one file per step
+    twice: dict[str, list[str]] = {"green": [], "red": []}  # tests that failed first: how their second try ended
     took_s: dict[str, float] = {}  # step name -> seconds; a step next to the others: when it was first seen ended
 
     def times() -> None:
@@ -788,10 +827,59 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
             out("step times: " + ", ".join(f"{name} {secs:.0f} s" for name, secs in most))
 
     def spawn(s: dict, **kw) -> subprocess.Popen:
-        p = subprocess.Popen(s["cmd"], shell=True, cwd=ROOT / s["cwd"], env=env, stdin=subprocess.DEVNULL,
+        cmd, e = s["cmd"], env
+        if s.get("again"):
+            note(s).unlink(missing_ok=True)
+            path = os.pathsep.join(x for x in (str(AGAIN_DIR), env.get("PYTHONPATH")) if x)
+            e = {**env, "ORCH_AGAIN_FILE": str(note(s)), "PYTHONPATH": path}
+            # its warnings (hundreds of lines about temp folders) pushed the failed tests out of the kept output
+            cmd += " -p orch_again --disable-warnings"
+        p = subprocess.Popen(cmd, shell=True, cwd=ROOT / s["cwd"], env=e, stdin=subprocess.DEVNULL,
                              start_new_session=True, **kw)  # fmt: skip
         running.append(p)
         return p
+
+    def note(s: dict) -> Path:
+        return notes / f"{order[id(s)]}.json"
+
+    def second_try(s: dict, code: int | str) -> bool:
+        """The step is red only in single tests and all of them pass when they run once more, alone."""
+        tests = failed_tests(code, note(s)) if s.get("again") else []
+        if not tests:
+            return False
+        full = [t if s["cwd"] == "." else f"{s['cwd']}/{t}" for t in tests]
+        out(f"== {s['name']}: {len(tests)} test(s) failed, once more one after the other: {', '.join(full)}")
+        cmd = f"{s['again']} -x " + " ".join(shlex.quote(t) for t in tests)
+        once = {**s, "cmd": cmd}
+        order[id(once)] = order[id(s)]
+        began, p = time.monotonic(), spawn(once)
+        try:
+            got = p.wait(timeout=AGAIN_SECS)
+        except subprocess.TimeoutExpired:
+            _kill(p)
+            got = None
+            out(f"(the second try still ran after {AGAIN_SECS} s)")
+        took_s[f"{s['name']} (second try)"] = time.monotonic() - began
+        ok = passed_now(got, note(once), tests)
+        twice["green" if ok else "red"] += full
+        if env.get("ORCH_CHECK_AGAIN"):
+            try:
+                Path(env["ORCH_CHECK_AGAIN"]).write_text(json.dumps(twice), encoding="utf-8")
+            except OSError as e:
+                out(f"(could not write ORCH_CHECK_AGAIN: {e})")
+        out(f"{s['name']}: " + ("passed on the second try" if ok else "red on the second try too"))
+        return ok
+
+    def settle() -> int | None:
+        """The steps next to the others that ended red in single tests: their second try. An exit code when red."""
+        for b in list(back):
+            if b[1].poll() and failed_tests(b[1].poll(), note(b[0])):
+                code = ended(b)
+                if not second_try(b[0], code):
+                    return red(b[0], code)
+                back.remove(b)
+                b[2].close()
+        return None
 
     def red(s: dict, code: int | str) -> int:
         times()
@@ -862,25 +950,30 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
                     if done is not None:
                         took_s.setdefault(b[0]["name"], time.monotonic() - b[3])
                     late = done is None and time.monotonic() - b[3] > BACKGROUND_SECS
+                    if done and failed_tests(done, note(b[0])):
+                        continue  # single tests: tried once more when this step has ended (settle)
                     if done is not None and done != 0 or late:
                         _kill(p)
                         return red(b[0], ended(b))
             took_s[s["name"]] = time.monotonic() - began
-            if p.returncode != 0:
+            if p.returncode != 0 and not second_try(s, p.returncode):
                 return red(s, p.returncode)
+            if (code := settle()) is not None:
+                return code
         while back:  # all of them, not the first in line: a red one is told at once and under its own name
             for b in list(back):
                 code = ended(b)
                 if code is None:
                     continue
-                if code != 0:
+                if code != 0 and not second_try(b[0], code):
                     return red(b[0], code)
                 back.remove(b)
                 b[2].close()
             if back:
                 time.sleep(1)
         times()
-        out(f"local check: PASS ({n} steps, {time.monotonic() - start:.0f} s)")
+        more = f"; passed on the second try: {', '.join(twice['green'])}" if twice["green"] else ""
+        out(f"local check: PASS ({n} steps, {time.monotonic() - start:.0f} s){more}")
         return 0
     finally:
         for p in running:  # an error, a stop or a red: no step of this check outlives it
@@ -890,6 +983,7 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
                 b[2].close()
             except OSError:
                 pass
+        shutil.rmtree(notes, ignore_errors=True)
         if old is not None:
             signal.signal(signal.SIGTERM, old)
 
@@ -925,7 +1019,8 @@ def main(argv: list[str] | None = None) -> int:
         return code  # before the test slot: such a group waited up to 6.7 minutes for one to run nothing
     slot = None if a.plan or a.parts else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
     try:
-        return _main(a)
+        with contextlib.nullcontext() if a.plan or a.parts else own_temp():
+            return _main(a)
     finally:
         if slot is not None:
             slot.release()
@@ -969,6 +1064,52 @@ def hand_to_github(base: str, all_tests: bool = False) -> int | None:
         print(f"local check: GitHub only: the group runs the Windows parts ({win[0]})", flush=True)
         return GITHUB_ONLY_EXIT
     return None
+
+
+TEMP = "/tmp"  # where it is there; Windows: the system's own
+
+
+def drop_folder(d: Path) -> bool:
+    """Remove a folder this check made; True when it is gone. On a Mac a test can leave a locked or guarded file."""
+    shutil.rmtree(d, ignore_errors=True)
+    if d.exists() and sys.platform == "darwin":
+        # two walks: at the end of one, macOS find runs the last chmod before the last chflags. Never through a link
+        for what in (
+            ["-exec", "chflags", "-h", "nouchg,nouappnd", "{}", "+"],
+            ["(", "-type", "f", "-o", "-type", "d", ")", "-exec", "chmod", "-N", "{}", "+"],
+            ["-type", "d", "-exec", "chmod", "u+rwx", "{}", "+"],
+        ):
+            subprocess.run(["/usr/bin/find", "-P", str(d), *what], check=False, stderr=subprocess.DEVNULL)
+        shutil.rmtree(d, ignore_errors=True)
+    return not d.exists()
+
+
+@contextlib.contextmanager
+def own_temp():
+    """A temp folder of this check alone, gone at its end (ORCH-6619): all test runs of a computer shared one pytest
+    folder in the system's temp folder. In /tmp: short (a socket's path may have 104 letters on a Mac) and no dot folder
+    above it (services never share from one, so their tests are red there). Inside the one the queue's check made
+    (localcheck.py), which removes it also when this is killed. GitHub's machines give every job its own."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        yield
+        return
+    names = ("TMPDIR", "TMP", "TEMP")
+    before = {k: os.environ.get(k) for k in names}
+    given = Path(tempfile.gettempdir())
+    if given.name.startswith("orch-check-"):
+        d = Path(tempfile.mkdtemp(prefix="", dir=given))
+    else:
+        d = Path(tempfile.mkdtemp(prefix="orch-check-", dir=TEMP if os.access(TEMP, os.W_OK) else None))
+    try:
+        os.environ.update(dict.fromkeys(names, str(d)))
+        tempfile.tempdir = None  # asked again: from the names above
+        yield
+    finally:
+        for k, v in before.items():
+            os.environ.pop(k, None) if v is None else os.environ.update({k: v})
+        tempfile.tempdir = None
+        if not drop_folder(d):
+            print(f"local check: could not remove {d}", flush=True)
 
 
 def _main(a) -> int:

@@ -15,7 +15,7 @@ from .cron import fmt, next_after, valid
 from .listen import NOT_LISTENING
 from .loop import Scheduler, group_of, scheduled, workspace_paused
 from .runner import load_state
-from .view import cron_human
+from .view import count, cron_human, tickets_words
 
 
 class Refused(Exception):
@@ -557,12 +557,12 @@ def _run(args, root: Path) -> int:
         print(json.dumps(build(root)))
     elif args.cmd == "act" and args.proof_target:
         try:
-            print(json.dumps(actions.review(root, args.verb, args.target)))
+            print(json.dumps(actions.review(root, args.verb, _target(root, args.target))))
         except actions.Bad as e:
             raise Refused(str(e)) from None
     elif args.cmd == "act":
         try:
-            res = actions.act(root, args.verb, args.target, args.by, args.value)
+            res = actions.act(root, args.verb, _target(root, args.target), args.by, args.value)
         except actions.Bad as e:
             raise Refused(str(e)) from None
         out(res, res["text"])
@@ -766,6 +766,15 @@ def _script(args, root: Path, out) -> int:
     return 0
 
 
+def _target(root: Path, ref: str) -> str:
+    """The ticket id `act` works on: the pages send the id, a person or a helper may type the ticket's number."""
+    return (
+        ref
+        if ref == actions.WORKSPACE_TARGET or actions.TID.fullmatch(ref)
+        else _role_ticket(root, ref)["id"]
+    )
+
+
 def _role_ticket(root: Path, ref: str) -> dict:
     want = str(ref).strip().lower()
     t = next(
@@ -841,7 +850,7 @@ def _role_cmd(args, root: Path, out) -> int:
         rl = roles.runs(root, t, running)
         tot = roles.totals(root, t, all_t, rl)
         lines = [
-            f"{key}: {tot['runs']} runs, {tot['findings']} findings, {tot['fixed']} fixed, {tot['open']} open, {tot['dropped']} dropped."
+            f"{key}: {count(tot['runs'], 'run')}, {count(tot['findings'], 'finding')}, {tickets_words(tot)}."
         ]
         lines += [
             f"  Run {r['run']} · {r['words']}" + (f": {r['text']}" if r["text"] else "") for r in rl[:10]

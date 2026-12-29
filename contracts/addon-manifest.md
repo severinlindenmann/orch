@@ -411,6 +411,9 @@ A view action `{"op": "addon.act", "args": {"verb", "target"}}` becomes one gene
   `orch` call it makes for this action (`orch ext set … --by <actor>`, `orch run start … --by <actor>`, `orch log … --by <actor>`).
   Without `--by` it uses its own actor (`agent:<name>`).
 - `--json` is accepted too. Exit codes and error text are the CLI contract above (`2` = refused, `{"error": "<plain words>"}`).
+- **Undo after an act** (ORCH-6585, optional): an act that can be taken back answers `undo` = `{"verb", "target"}`, an act of
+  the same add-on that takes it back, beside `next`. The dashboard then shows the first sentence of `next` with an Undo
+  button that runs it. An older dashboard ignores the field. Lessons: `rm` names `restore`.
 - The dashboard has tests that run `addon.act` against the real `automation` add-on, so a mismatch fails the build.
 
 ## Views (dashboard tab)

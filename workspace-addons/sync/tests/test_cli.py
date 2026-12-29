@@ -381,14 +381,14 @@ def test_set_summary_never_shows_credentials(root, monkeypatch, capsys):
     )
     assert cli.main(["--dir", str(root), "set", "--mode", "remote"]) == 0
     out = capsys.readouterr()
-    assert out.out.strip() == "Sync: remote, every 15 minutes, to https://host/repo"
+    assert out.out.splitlines()[0] == "Sync: remote, every 15 minutes, to https://host/repo"
     assert "me:pw" not in out.out + out.err
 
 
 def test_turning_on_shows_what_where_how_often(root, capsys):
     assert cli.main(["--dir", str(root), "set", "--mode", "local"]) == 0
     out = capsys.readouterr()
-    assert out.out.strip() == "Sync: local, every 5 minutes"
+    assert out.out.splitlines() == ["Sync: local, every 5 minutes", "Next: orch sync status"]
     for words in (
         "tickets and their files",
         "never copies secrets or private files",
@@ -428,7 +428,8 @@ def test_set_plain_words(root, monkeypatch, capsys):
         (["--mode", "off"], "Sync is off"),
     ):
         assert cli.main(["--dir", str(root), "set", *args]) == 0
-        assert capsys.readouterr().out.strip() == expected
+        said = capsys.readouterr().out.splitlines()
+        assert said[0] == expected and said[1].startswith("Next: orch sync ")
 
 
 def test_view_matches_the_addon_view_contract(root, capsys):
@@ -577,7 +578,47 @@ def test_needs_speaks_plain_words_without_json(root, monkeypatch, capsys):
         code = cli.main(["--dir", str(root), *args])
         return code, capsys.readouterr().out.strip()
 
-    assert say("needs") == (0, "Nothing waits for you in sync.")
+    assert say("needs") == (0, "Nothing waits for you in sync.\nNext: orch sync status")
     one = needs.row("history", "state", "Choose a copy.", None, "orch sync send-mine", ["Send my copy"])
     monkeypatch.setattr(needs, "rows", lambda root: [one])
     assert say("needs") == (0, "Sync needs you: Choose a copy.\n  orch sync send-mine")
+
+
+@pytest.mark.parametrize(
+    "found, first",
+    [
+        ("stopped", "Backup is stopped."),
+        ("not running", "Backup was not running."),
+        ("still running", "Sync is finishing its current round and stops right after it."),
+    ],
+)
+def test_stop_answers_in_words_and_says_how_to_start_again(root, monkeypatch, capsys, found, first):
+    """ORCH-6599: a person read {'stopped': True}."""
+    from orch_sync import service
+
+    monkeypatch.setattr(service, "stop", lambda root: found)
+    assert cli.main(["--dir", str(root), "stop"]) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == first
+    assert said[1] == (
+        "Next: orch sync status" if found == "still running" else "Start it again: orch sync start"
+    )
+
+
+@pytest.mark.parametrize("cmd", ["start", "status", "view", "needs", "now"])
+def test_every_plain_answer_is_words_with_the_next_step(root, capsys, cmd):
+    assert cli.main(["--dir", str(root), cmd]) == 0
+    out = capsys.readouterr().out
+    assert "{" not in out and "Next: " in out and "orch sync" in out
+
+
+def test_help_has_one_line_per_command(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "make a backup now" in out and "what Backup needs from you" in out
+
+
+def test_a_refusal_that_names_no_command_says_where_to_read_more(root, capsys):
+    assert cli.main(["--dir", str(root), "deleted", "t_abcdef"]) == 2
+    assert capsys.readouterr().err.splitlines()[-1] == "More: orch sync deleted --help"

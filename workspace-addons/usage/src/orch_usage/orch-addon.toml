@@ -131,6 +131,10 @@ who = "people"
 summary = "Switch accounts by itself, or only show and warn"
 who = "people"
 
+[acts.pace]
+summary = "Order subscriptions by pace, or keep the order a person set"
+who = "people"
+
 [acts.route]
 summary = "Choose how helpers get an account: one account each, or the login is switched"
 who = "people"

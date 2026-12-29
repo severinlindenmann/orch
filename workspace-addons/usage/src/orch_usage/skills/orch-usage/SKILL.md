@@ -217,7 +217,8 @@ Each look puts the subscription that loses more at its weekly reset first: the u
 weekly stop) per hour left to its own reset. The order moves only when another one loses 1.25 times as much or more, or
 when the first one has no room, and an account with 85 % or more of its 5 hours used is not moved up. API credits, gateways and
 helper tools keep their places, and a place set until a date wins until then. Every move is in the history with both
-numbers. While it is on, a place set by hand for a subscription (`orch usage order`) can move again at the next look.
+numbers. While it is on, a place set by hand for a subscription (`orch usage order`) can move again at the next look;
+the page says so after "Move here", with the button Keep my order (the person's `pace off`).
 
 `orch usage pace` also shows, for each subscription: how much of its week is used, the time to its reset, what it needs
 per hour to be used up by then, what it really uses per hour, and what will lapse; beside it how many pull requests

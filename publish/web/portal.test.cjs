@@ -18,6 +18,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
 (async()=>{try{
  await tick();
  check('P-024 separate description and warning sharing fact',()=>{const row=d.querySelector('[data-row]');assert.equal(row.querySelector('p.meta').textContent,'Campaigns and reports');assert.match(row.querySelector('.chip.warning').textContent,/without an access link/);assert.ok([...row.querySelectorAll('.chip')].some(c=>c.textContent==='3 files'))});
+ check('full test: the tags of a workspace have air between them, and no empty row without tags',()=>{const rows=[...d.querySelectorAll('.workspace-entry')];for(const r of rows){const t=r.querySelector('.workspace-tags');if(t)assert.ok(t.querySelector('.chip'))}assert.ok(d.querySelector('.workspace-tags'));assert.match(read('publish/web/admin.css'),/\.workspace-tags\{[^}]*margin-top:8px/);assert.ok(rows.every(r=>[...r.querySelectorAll('.row')].every(x=>x.children.length)))});
  check('P-027 workspace and app icons remain different',()=>{assert.notEqual(w.icon('workspace'),w.icon('app'));assert.ok(d.querySelector('#main-nav [data-icon=workspace]'));assert.ok(d.querySelector('#main-nav [data-icon=app]'))});
  check('ORCH-5655 the page the server sends has no link to another admin page and no code for one',()=>{assert.equal(d.querySelector('#other-portal'),null);assert.doesNotMatch(read('publish/web/portal.html')+read('publish/web/portal.js'),/other-portal|admin-url/)});
  check('ORCH-3049 running version in the sidebar; a newer one shows the line to run, never a button that installs',()=>{

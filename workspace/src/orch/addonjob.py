@@ -20,7 +20,6 @@ import os
 import re
 import secrets
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -309,7 +308,7 @@ def _update_running() -> bool:
 def launch(root: Path, names, orch_bin: str, env: dict) -> dict:
     """Start `orch addon add <names> --yes --job` detached in `root` and return the job at once. Refused
     while a job is live or orch updates. The job file exists before this returns."""
-    from orch import addons, pagelaunch, pagesession
+    from orch import addons, pagelaunch, pagesession, procs
 
     names = list(dict.fromkeys(names or []))
     if not names or any(not isinstance(n, str) or not addons.NAME_RE.fullmatch(n) for n in names):
@@ -328,19 +327,15 @@ def launch(root: Path, names, orch_bin: str, env: dict) -> dict:
             fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         except (Refused, OSError):
             fd = None
-        kw: dict = {"start_new_session": True}
-        if sys.platform == "win32":
-            kw = {"creationflags": 0x00000008 | 0x00000200}  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         child = {**pagesession.child_env(env, orch_bin), ENV: job["id"]}
         try:
             p = _popen(
                 [*pagesession.argv0(orch_bin), "addon", "add", *job["names"], "--yes", "--job"],
                 cwd=str(root),
                 env=child,
-                stdin=subprocess.DEVNULL,
                 stdout=fd if fd is not None else subprocess.DEVNULL,
                 stderr=subprocess.STDOUT if fd is not None else subprocess.DEVNULL,
-                **kw,
+                **procs.background_popen_kwargs(),
             )
         except OSError:
             with contextlib.suppress(OSError):

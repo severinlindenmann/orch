@@ -635,6 +635,15 @@ def _sources(tickets: list[dict], ls: dict, running: bool) -> list[dict]:
 RUNS_READ = 200  # the newest run lines the page reads in full
 
 
+def _unlisted(root: Path, tid: str) -> str:
+    """A run's ticket that is in no list, by the page it belongs to: Automation starts the helpers that answer in Chat
+    and in Manager, on their own hidden tickets. A bare id would show as an empty cell."""
+    t = orchcli.call(root, "ticket", "show", tid, by=False)
+    if not isinstance(t, dict) or t.get("id") != tid:
+        return "A deleted ticket"
+    return "Manager" if t.get("manager") is True else "Chat"
+
+
 def _runs(root: Path) -> list[dict]:
     """The newest RUNS_READ run lines, oldest first, and before them the newest older line of every ticket (of
     each of its scripts, for a group): a repeat every 5 minutes fills RUNS_READ lines in hours, and a daily
@@ -672,26 +681,28 @@ SHOW = 5  # rows a table shows before "Show more"
 ROWS = 100  # rows a table carries at most (the contract's limit); the rest is "+N more"
 
 
-def files_words(tot: dict) -> str:
-    """Run files nobody opened, in words: "2 not opened, 5 unknown"; "unknown" when nothing is measured."""
-    f = tot["files"]
-    if not any(f.values()):
-        return "none"
-    parts = [
-        f"{f['unopened']} not opened" if f["unopened"] else "",
-        f"{f['unknown']} unknown" if f["unknown"] else "",
-    ]
-    return ", ".join(x for x in parts if x) or "all opened"
-
-
-def _count(n: int, word: str) -> str:
+def count(n: int, word: str) -> str:
     return f"{n} {word}" if n == 1 else f"{n} {word}s"
 
 
-def _files_cell(tot: dict) -> str:
-    """files_words with the word "files" in it, for a cell read without its column name."""
-    w = files_words(tot)
-    return {"none": "no files", "all opened": "all files opened"}.get(w, f"files: {w}")
+def files_words(tot: dict) -> str:
+    """The files the runs left, in words: "3 files, 1 not opened". Whether a file was opened is not always known;
+    then only their number is said."""
+    f = tot["files"]
+    n = sum(f.values())
+    if not n:
+        return "no files"
+    if f["unopened"]:
+        return f"{count(n, 'file')}, {f['unopened']} not opened"
+    return count(n, "file") if f["unknown"] else "all files opened"
+
+
+def tickets_words(tot: dict) -> str:
+    """What became of the findings' tickets, without the zeros: "1 fixed, 2 open tickets"."""
+    parts = [(tot[k], k) for k in ("fixed", "open", "dropped") if tot[k]]
+    if not parts:
+        return "no tickets"
+    return ", ".join(f"{n} {k}" for n, k in parts) + (" ticket" if parts[-1][0] == 1 else " tickets")
 
 
 def roles_table(root: Path, tickets: list[dict]) -> dict | None:
@@ -710,7 +721,7 @@ def roles_table(root: Path, tickets: list[dict]) -> dict | None:
         tot = roles.totals(root, t, by_id, rl)
         skipped = tot["by_outcome"].get("skipped", 0)
         # every cell names its own number: at phone width the row is one line without the column names (ORCH-5369)
-        runs_w = _count(tot["runs"], "run") + (f" ({skipped} skipped)" if skipped else "")
+        runs_w = count(tot["runs"], "run") + (f" ({skipped} skipped)" if skipped else "")
         if tot["scripts"]:
             runs_w += ": " + ", ".join(f"{k} {v}" for k, v in sorted(tot["scripts"].items()))
         rows.append(
@@ -718,11 +729,9 @@ def roles_table(root: Path, tickets: list[dict]) -> dict | None:
                 "cells": {
                     "role": _name(t),
                     "runs": clean(runs_w, 120),
-                    "findings": _count(tot["findings"], "finding"),
-                    "tickets": f"tickets: {tot['fixed']} fixed, {tot['open']} open, {tot['dropped']} dropped"
-                    if tot["tickets"]
-                    else "no tickets",
-                    "files": _files_cell(tot),
+                    "findings": count(tot["findings"], "finding"),
+                    "tickets": tickets_words(tot),
+                    "files": files_words(tot),
                 },
                 "link": t["id"],
             }
@@ -749,7 +758,15 @@ def build(root: Path, now: datetime | None = None) -> dict:
     now = now or datetime.now(UTC)
     tickets = orchcli.tickets(root)
     by_id = {t["id"]: t for t in tickets}
-    title = lambda tid: _name(by_id[tid]) if tid in by_id else clean(tid)
+    unlisted: dict[str, str] = {}
+
+    def title(tid: str) -> str:
+        if tid in by_id:
+            return _name(by_id[tid])
+        if tid not in unlisted:
+            unlisted[tid] = _unlisted(root, tid)
+        return unlisted[tid]
+
     ws = zone(workspace_tz(root))
     events = _events(tickets, now, now + timedelta(days=7), ws)
     runs = _runs(root)

@@ -322,6 +322,12 @@ def _count_name(name: str) -> bool:
     return bool(words) and words[-1] in _COUNT_NAMES and set(words[:-1]) <= _COUNT_WORDS
 
 
+# ORCH-6622: orch's own run id (runs.py: `r_` and 8 random letters) and the number of one of its calls
+# (`r_pw4xq26r:1`, the helper spend log): the random letters may spell "pw" or "key". Only this shape:
+# the whole id, `:` with no blank, at most three digits, then only what closes
+# a field, as after a count (_COUNT_CLOSE).
+_RUN_ID = re.compile(r"r_[a-z0-9]{8}")
+_CALL_NUMBER = re.compile(r"[0-9]{1,3}+(?=[`\"']?+\.?+(?:\s|\Z|[,;|)\]}](?:[\s`\"',;|)\]}]|\Z)))")
 _BLANK = re.compile(r"[ \t\r]*+")
 _SHAPE_REST = 400
 
@@ -486,6 +492,14 @@ def _no_secret_shape(text: str, head) -> int | None:
     nl = text.find("\n", pos, pos + _SHAPE_REST + 1)
     end = nl if nl != -1 else min(len(text), pos + _SHAPE_REST)
     whole = nl != -1 or end == len(text)  # the line ends inside the window
+    if (
+        _RUN_ID.fullmatch(head.group(1))
+        and text[pos - 1] == ":"
+        and (m := _CALL_NUMBER.match(text, pos, end))
+    ):
+        rest = text[m.end() : end].lstrip(" \t\r")
+        if (whole or rest) and (not rest or rest[0] in _COUNT_CLOSE):
+            return m.end()
     colon = head.group("sep") == ":"  # the value is the rest of the line
     last = _last_word(head.group(1))
     password = _PASSWORD_WORD.search(last) is not None

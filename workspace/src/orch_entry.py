@@ -228,6 +228,30 @@ def is_tool_hook(argv: list[str]) -> bool:
 
 NOT_FINISHED = "orch is still updating or its last update did not finish. Try again in a moment; "
 
+PUT_BACK = "The last update did not finish, so orch is the version before again."
+
+
+def put_back_unfinished() -> bool:
+    """orch does not start and no update runs: an update was cut off (power loss, killed) before the new orch
+    had shown that it starts. The version before still lies beside it, with the code that puts it back
+    (orch.keepold; ORCH-6576). True: it is back. Copied into the stand-in."""
+    helper = Path(sys.prefix + ".orch-backup-bin") / "keepold.py"
+    if not helper.is_file():
+        return False
+    import runpy
+
+    try:
+        return runpy.run_path(str(helper))["put_back_unfinished"](sys.prefix) is True
+    except Exception:  # noqa: BLE001 - then the caller says what to do
+        return False
+
+
+def run_again(argv: list[str]):
+    """The same command with the orch that is back. The words go to stderr: stdout stays the command's own."""
+    print(PUT_BACK, file=sys.stderr, flush=True)
+    os.execv(sys.executable, [sys.executable, "-I", "-P", "-m", "orch", *argv])
+
+
 STAND_IN_MAIN = """
 
 def main():
@@ -245,7 +269,9 @@ def main():
         homes = home_candidates()
         if any(updating(home) for home in homes):
             text = still_updating(homes)
-        else:  # no update runs, yet orch's files are missing: say what to do (R8.4)
+        else:  # no update runs, yet orch's files are missing: put them back or say what to do (R8.4)
+            if put_back_unfinished():
+                run_again(argv)
             text = NOT_FINISHED + REINSTALL
     except Exception:  # noqa: BLE001 - the stand-in never shows a traceback
         pass
@@ -276,6 +302,8 @@ STAND_IN_PARTS = (
     home_candidates,
     alive,
     updating,
+    put_back_unfinished,
+    run_again,
 )
 
 
@@ -290,13 +318,13 @@ def stand_in_source() -> str:
         f'"""orch\'s stand-in while a reinstall replaces orch ({STAND_IN_TAG})."""\n'
         "import os\nimport stat\nimport sys\nimport time\nfrom pathlib import Path\n\n"
         f"MAX_AGE = {MAX_AGE!r}\nREINSTALL = {reinstall!r}\n"
-        f"NOT_FINISHED = {NOT_FINISHED!r}\n\n\n"
+        f"NOT_FINISHED = {NOT_FINISHED!r}\nPUT_BACK = {PUT_BACK!r}\n\n\n"
     )
     parts = [inspect.getsource(f) for f in (*STAND_IN_PARTS, is_record_hook, is_tool_hook)]
     return head + "\n\n".join(parts) + STAND_IN_MAIN
 
 
-STAND_IN_TAG = "orch_entry stand-in v6; no package owns it"
+STAND_IN_TAG = "orch_entry stand-in v7; no package owns it"
 STAND_IN_PTH = "zz-orch-stand-in.pth"
 
 
@@ -403,14 +431,20 @@ def main():
         tell = "--json" not in argv and sys.stderr.isatty()
         if not wait_out(homes, limit, tell):
             return refuse_updating(argv, still_updating(homes))
+    cli_main = None
     try:
         from orch.cli import main as cli_main
 
         return cli_main()
-    except (ImportError, AttributeError, FileNotFoundError) as e:
-        if not half_installed(e):
+    except Exception as e:
+        half = half_installed(e)
+        if not half and (cli_main is not None or is_tool_hook(argv)):
             raise
         if is_tool_hook(argv):
             return 0
+        if put_back_unfinished():
+            run_again(argv)
+        if not half:
+            raise
         again = REINSTALL_WIN if sys.platform == "win32" else REINSTALL_POSIX
         return refuse_updating(argv, NOT_FINISHED + again)

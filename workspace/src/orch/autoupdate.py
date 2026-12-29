@@ -365,7 +365,7 @@ def _fail_reason(root: Path) -> str:
 
 def _settle(root: Path, st: dict, now: float) -> str:
     """The update this tick started earlier has ended (or still runs): keep its outcome as the note."""
-    from orch import addons, pagelaunch, services, updateinfo
+    from orch import addons, pagelaunch, services, updateinfo, winfinish
 
     a = st.get("attempt") or {}
     pid, at = a.get("pid"), a.get("at")
@@ -410,6 +410,8 @@ def _settle(root: Path, st: dict, now: float) -> str:
         )
         if (a.get("ref") or "main") != "main":  # a branch: skip this commit, take the next newer one
             st.update(next=now + BRANCH_CHECK_EVERY, failed_sha=a.get("to_sha"))
+        elif winfinish.NO_START in _read("auto-update-note.json").get("reason", ""):
+            st.update(next=now + _every(), failed_sha=a.get("to_sha"))  # it will not start next time either
         else:
             st.update(next=now + RETRY_FAILED)
     if a.get("requests"):  # asked by another workspace (ORCH-3016): it gets the outcome
