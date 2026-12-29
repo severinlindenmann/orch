@@ -434,6 +434,7 @@ def start(
     retire=False: an additive start (orch Companion) never stops anything, not even a retired add-on's
     process."""
     with locked():
+        startguard.step("getting ready")  # waiting for another start or stop had its own limit
         return _start(root, only, envs or {}, retire)
 
 
@@ -514,6 +515,7 @@ def _stop_low(root: Path, only: set[str] | None) -> None:
             continue
         mods = _services(root) if mods is None else mods
         if e["addon"] in mods:
+            startguard.step(f"restarting {e['addon']}")
             with contextlib.suppress(Exception):  # it keeps running as it is; the start below reports it
                 _call(root, e["addon"], mods[e["addon"]], "stop", restart=True)
 
@@ -533,6 +535,7 @@ def _start(
     entries = [
         e for e in before if e["workspace"] != str(root) or (only is not None and e["addon"] not in only)
     ]
+    handled: set[str] = set()
     for name, m in _services(root).items():
         if only is not None and name not in only:
             continue
@@ -580,6 +583,15 @@ def _start(
                     **({"files": files} if isinstance(files, str) else {}),
                 }
             )
+            handled.add(name)
+            # at once, with the not yet handled ones as they were: a start that gives up later
+            # (startguard) leaves what already runs on the list
+            rest = [
+                e
+                for e in before
+                if e["workspace"] == str(root) and e["addon"] not in handled and e not in entries
+            ]
+            _save(entries + rest)
     _save(entries)
     _remember_ports(
         {r["addon"]: p for r in rows if r.get("running") and (p := _url_port(r.get("url")))}, root
@@ -590,6 +602,7 @@ def _start(
 
 def stop(root: Path, only: set[str] | None = None, restart: bool = False) -> list[dict]:
     with locked():
+        startguard.step("stopping")
         return _stop(root, only, restart)
 
 
@@ -605,6 +618,7 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
     for name, m in _services(root).items():
         if only is not None and name not in only:
             continue
+        startguard.step(f"stopping {name}")
         res = _call(root, name, m, "stop", restart=restart)
         row = {"addon": name, "stopped": bool(res.get("stopped"))}
         if "error" in res:

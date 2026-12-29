@@ -158,7 +158,7 @@ def _services_cmd(args, root: Path) -> None:
             names = [r["addon"] for r in stopped if r.get("stopped")]
             failed = _failed_rows(stopped)
             if names or not failed:
-                print(f"Stopped in {root.name}: " + (", ".join(names) or "nothing was running"))
+                print(f"Stopped in {root.name}: " + (", ".join(names) or "nothing was running"), flush=True)
             for r in failed:
                 print(f"Could not stop {r['addon']} in {root.name}: {r['error']}")
         if _failed_rows(stopped):

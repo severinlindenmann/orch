@@ -8,6 +8,8 @@ import subprocess
 import sys
 import textwrap
 
+import pytest
+
 from orch import procs, services, startguard
 
 
@@ -73,3 +75,20 @@ def test_each_step_gets_its_own_time_and_the_end_stops_the_watch(tmp_path, monke
     startguard.step("after the end")  # not armed: nothing to watch
     time.sleep(0.8)
     assert fired == []
+
+
+def test_an_addon_already_started_is_listed_when_a_later_one_hangs(tmp_path, monkeypatch):
+    (tmp_path / ".orch").mkdir()
+    monkeypatch.setattr(services, "_services", lambda root: {"a": {}, "b": {}})
+    monkeypatch.setattr(services, "_retire", lambda root: [])
+    monkeypatch.setattr(services, "_files_digest", lambda m: None)
+
+    def call(root, name, m, sub, launch=None, restart=False):
+        if name == "a":
+            return {"running": True, "pid": os.getpid()}
+        raise KeyboardInterrupt  # stands for the process ending here
+
+    monkeypatch.setattr(services, "_call", call)
+    with pytest.raises(KeyboardInterrupt):
+        services.start(tmp_path)
+    assert [e["addon"] for e in services.running()] == ["a"]

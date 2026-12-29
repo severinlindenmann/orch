@@ -19,6 +19,7 @@ from pathlib import Path
 
 # above every limit inside a step: 180 s for the services lock, 60 s for one add-on's start
 LIMIT = 240.0
+SAY_LIMIT = 10.0  # for writing the message and the note
 
 _lock = threading.Lock()
 _watch: dict | None = None  # {"root", "json", "step", "timer"} while a start is watched
@@ -69,6 +70,10 @@ def _took(seconds: float) -> str:
 def _give_up(root: Path, name: str, as_json: bool) -> None:
     """Say why and end the process. Written straight to the file descriptors: the waiting thread may hold
     Python's own lock on stdout."""
+    # a full pipe or a paused console window can block the words below: the command ends all the same
+    last = threading.Timer(SAY_LIMIT, os._exit, (2,))
+    last.daemon = True
+    last.start()
     note = root / ".orch" / "run" / "start-stuck.log"
     saved = False
     with contextlib.suppress(OSError):
