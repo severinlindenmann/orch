@@ -220,6 +220,15 @@ def read_ok(root: Path, file: Path, who: str, date: str, until: str, addresses: 
     }  # fmt: skip
 
 
+def ok_file(root: Path, name: str) -> Path:
+    """The customer's letter or mail, as it was kept."""
+    ok = _pick(load(root), name)[1]["ok"]
+    p = folder(root) / "ok" / Path(ok["file"]).name
+    if not p.is_file():
+        raise Refused(f"The file is not there any more: {p}")
+    return p
+
+
 def ok_counts(ok: dict) -> bool:
     return ok["back_ms"] is None and not wire.over(ok["until"], now_ms())
 
@@ -299,9 +308,10 @@ def _refresh(root: Path, st: dict) -> None:
     for c in st["customers"].values():
         i = items.get(c["computer"])
         c["joined"], c["online"] = i is not None, bool(i and i["online"])
-        c["last_seen"] = i and i["last_seen"]
+        c["last_seen"], c["switch"] = i and i["last_seen"], _switch(i)
         if not i:
             continue
+        c["name"] = str(i.get("name") or "")[:80]
         if i["sign_key"] != c.get("sign_key"):
             c.update({"sign_key": i["sign_key"], "checked": False, "seal": None, "seal_ms": 0})
         if i.get("seal"):
@@ -310,6 +320,26 @@ def _refresh(root: Path, st: dict) -> None:
                 seal, ms = trust.computer_seal(i["seal"], key, c["computer"])
                 if ms > c.get("seal_ms", 0):
                     c.update({"seal": seal, "seal_ms": ms})
+
+
+def _switch(i: dict | None) -> dict | None:
+    """What the computer told the relay about its switch (reach-link.md §2.1): only shown, nothing is decided by it."""
+    s = (i or {}).get("switch")
+    if not isinstance(s, dict) or not isinstance(s.get("on"), bool):
+        return None
+    return {"on": s["on"], "since": s["since"] if isinstance(s.get("since"), str) else None}
+
+
+def look(root: Path) -> str | None:
+    """Everything new, for a person who looks. The reason when the relay did not answer: what is kept is then old."""
+    try:
+        collect(root)
+        with _state(root) as st:
+            if st["customers"]:
+                _refresh(root, st)
+    except Refused as e:
+        return str(e)[:300]
+    return None
 
 
 def _on_step(root: Path, st: dict, env: object) -> None:

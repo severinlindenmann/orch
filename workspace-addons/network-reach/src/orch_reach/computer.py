@@ -543,10 +543,13 @@ class Computer:
                 self._answer(s["running"], "failed", "interrupted")
         self.tidy()
 
+    def is_on(self) -> bool:
+        s = self.settings()
+        return s["on"] is True and bool(s["until"]) and not wire.over(s["until"], self.clock())
+
     def tidy(self) -> None:
         """Called again and again: the sandbox of a ticket whose reach is over goes, also when nobody says so."""
-        now, s = self.clock(), self.settings()
-        off = s["on"] is not True or not s["until"] or wire.over(s["until"], now)
+        now, off = self.clock(), not self.is_on()
         st, rev = self._read("state.json"), self._logins()["rev"]
         for tid, t in st.get("tickets", {}).items():
             if (off or now >= t["ends_ms"] or wire.over(t["until"], now)) and tid not in self._running:

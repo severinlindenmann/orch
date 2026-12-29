@@ -24,6 +24,13 @@ class FakeRelay:
         self.blobs, self.ws_seal, self.offline, self.posts = {}, None, False, []
         self.lock = threading.RLock()
 
+    def key_of(self, root):
+        """The key the workspace folder has now: the click-through starts this relay before orch made one."""
+        from orch import signkey
+
+        key = signkey.public_key(root)
+        self.sign_key = msgsig.b64url(key) if key else ""
+
     def _signed(self, env):
         return msgsig.read_strict_json(msgsig.b64url_decode_strict(env["signed"]))
 
@@ -77,6 +84,8 @@ class FakeRelay:
             raise refuse(401)
         if what == "seal-key":
             self.computers[device]["seal"] = body["envelope"]
+        elif what == "switch":
+            self.computers[device]["switch"] = {"on": body["on"], "since": "2027-01-02T00:00:00Z"}
         elif what == "place":
             return self._place()
         elif what == "requests":

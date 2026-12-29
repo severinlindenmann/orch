@@ -108,6 +108,7 @@ def keep_up(c: Computer, relay: Relay) -> None:
     if k["workspace"].get("seal_sent") != k["seal"][0]["created_ms"]:
         relay.call("PUT", "/v1/reach/computer/seal-key", {"envelope": trust.computer_statement(k)})
         c.workspace_is(k["workspace"]["sign_key"], seal_sent=k["seal"][0]["created_ms"])
+    tell_switch(c, relay)
     place = relay.call("GET", "/v1/reach/computer/place")
     ws, key = k["workspace"], (place.get("sign_key") or {}).get("public_key")
     if key != ws["sign_key"]:
@@ -122,6 +123,20 @@ def keep_up(c: Computer, relay: Relay) -> None:
         return  # not signed by that key: the one from before stays, and the loop goes on
     if ms > ws.get("seal_ms", 0):
         c.workspace_is(key, seal=seal, seal_ms=ms)
+
+
+def tell_switch(c: Computer, relay: Relay, timeout: float = 45) -> None:
+    """The workspace's people see whether it is on here. Told once per change; nothing is decided by it."""
+    ws, on = c._read("keys.json")["workspace"], c.is_on()
+    if ws.get("switch_told") is on:
+        return
+    try:
+        relay.call("PUT", "/v1/reach/computer/switch", {"on": on}, timeout)
+    except Refused as e:
+        if getattr(e, "status", None) == 404:  # a relay from before this: nothing else depends on it
+            return
+        raise
+    c.workspace_is(ws["sign_key"], switch_told=on)
 
 
 # ------------------------------------------------------------------ the two codes

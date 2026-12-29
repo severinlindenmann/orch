@@ -47,7 +47,11 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             ws TEXT NOT NULL, computer TEXT NOT NULL, name TEXT NOT NULL, id TEXT NOT NULL UNIQUE,
             action TEXT NOT NULL, size INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT, back INTEGER);
         CREATE INDEX IF NOT EXISTS reach_log_ws ON reach_log(ws, seq);",
-    )
+    )?;
+    for col in ["switched INTEGER", "switched_at INTEGER"] {
+        store::add_column(c, "reach_computers", col)?;
+    }
+    Ok(())
 }
 
 /// Called before `mac::purge`, which drops the messages and files a day old.
@@ -182,6 +186,7 @@ pub fn router() -> Router<AppState> {
         .route("/v1/reach/computer/join", post(join))
         .route("/v1/reach/computer/place", get(place))
         .route("/v1/reach/computer/seal-key", put(computer_seal_key))
+        .route("/v1/reach/computer/switch", put(computer_switch))
         .route("/v1/reach/computer/requests", get(computer_requests))
         .route("/v1/reach/computer/ack", post(computer_ack))
         .route("/v1/reach/computer/results", post(computer_send))
@@ -346,17 +351,20 @@ async fn leave(
 
 fn list_json(c: &Connection, ws: Option<&str>) -> rusqlite::Result<Vec<Value>> {
     c.prepare(
-        "SELECT r.id, r.name, r.sign_key, r.seal, r.created_at, r.last_seen, r.ws, w.name
+        "SELECT r.id, r.name, r.sign_key, r.seal, r.created_at, r.last_seen, r.ws, w.name, r.switched, r.switched_at
          FROM reach_computers r JOIN workspaces w ON w.id=r.ws WHERE ?1 IS NULL OR r.ws=?1 ORDER BY r.created_at",
     )?
     .query_map([ws], |r| {
         let key = hex::decode(r.get::<_, String>(2)?).unwrap_or_default();
         let seal: Option<String> = r.get(3)?;
         let seen: Option<i64> = r.get(5)?;
+        let on: Option<bool> = r.get(8)?;
+        let since: Option<i64> = r.get(9)?;
         Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "sign_key": B64URL.encode(&key),
             "seal": seal.and_then(|s| serde_json::from_str::<Value>(&s).ok()),
             "added_at": fmt_time(r.get(4)?), "last_seen": seen.map(fmt_time),
             "online": seen.is_some_and(|s| now() - s < ONLINE_SECS),
+            "switch": on.map(|on| json!({"on": on, "since": since.map(fmt_time)})),
             "workspace": {"id": r.get::<_, String>(6)?, "name": r.get::<_, String>(7)?}}))
     })?
     .collect()
@@ -460,6 +468,26 @@ async fn computer_seal_key(
         params![r.id, env.to_string(), ms],
     )?;
     Ok(StatusCode::CREATED)
+}
+
+/// `PUT /v1/reach/computer/switch` `{on}`: what the person there chose, for the workspace to show. It allows nothing.
+async fn computer_switch(
+    State(app): State<AppState>,
+    method: Method,
+    uri: Uri,
+    h: HeaderMap,
+    body: Bytes,
+) -> Res<Json<Value>> {
+    let c = app.db.lock().unwrap();
+    let r = computer(&app, &c, &h, &method, &uri, &body)?;
+    let on = parse_body(&body)?["on"]
+        .as_bool()
+        .ok_or_else(|| bad("on"))?;
+    c.execute(
+        "UPDATE reach_computers SET switched=?2, switched_at=?3 WHERE id=?1 AND switched IS NOT ?2",
+        params![r.id, on, now()],
+    )?;
+    Ok(Json(json!({"on": on})))
 }
 
 // ---------- messages ----------

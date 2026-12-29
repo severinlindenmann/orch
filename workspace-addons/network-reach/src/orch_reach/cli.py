@@ -53,6 +53,7 @@ def _parser() -> argparse.ArgumentParser:
     cmd("code", "a person: a new code for the customer's computer; the old computer is out", "?")
     a = cmd("check", "a person: compare the two codes with the person at the customer's computer")
     a.add_argument("code_b", nargs="?", help="code B, as the person there reads it to you")
+    cmd("ok-file", "where the customer's letter or mail is kept", "?")
     cmd("taken-back", "a person: the customer took the written ok back; everything ends", "?")
     cmd("remove", "a person: remove the customer's computer; the record stays", "?")
     a = cmd("allow", "a person: allow it for one ticket")
@@ -128,30 +129,48 @@ def _day(ms: int) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000))
 
 
+def _about(root: Path, tid: str) -> dict:
+    """How a person knows the ticket. One that was deleted keeps its id."""
+    from orch import tickets
+
+    try:
+        t = tickets.load(root, tid)
+    except Refused:
+        return {"ticket": tid, "key": tid, "title": ""}
+    return {"ticket": tid, "key": t.get("key") or tid, "title": str(t.get("title") or "")[:200]}
+
+
 def _status(root: Path) -> dict:
-    ws.collect(root)
+    away = ws.look(root)
     st = ws.load(root)
+    code = ws.waiting_code(st)
     customers = [
         {
             "customer": n, "joined": c.get("joined", False), "checked": c["checked"], "answers": c.get("online", False),
             "last_seen": c.get("last_seen"), "ok_until": c["ok"]["until"], "ok_counts": ws.ok_counts(c["ok"]),
-            "ok_from": c["ok"]["from"], "addresses": c["ok"]["addresses"],
+            "ok_from": c["ok"]["from"], "ok_date": c["ok"]["date"], "ok_name": c["ok"]["name"],
+            "ok_back_ms": c["ok"]["back_ms"], "addresses": c["ok"]["addresses"],
+            "computer": ws.escaped(c.get("name") or ""), "switch": c.get("switch"),
+            "code_a": code[1] if code and code[0] == n else None,
         }
         for n, c in st["customers"].items()
     ]  # fmt: skip
     tickets = [
-        {"ticket": t, **{k: a[k] for k in ("customer", "by", "at_ms", "ends_ms")}}
+        {**_about(root, t), **{k: a[k] for k in ("customer", "by", "at_ms", "ends_ms")}}
         for t, a in st["allows"].items()
         if a["ended_ms"] is None
     ]
     rows = sorted(st["requests"].items(), key=lambda x: -x[1]["at_ms"])
     keep = ("ticket", "customer", "command", "state", "reason", "at_ms")
-    last = [{"id": i, **{k: r.get(k) for k in keep}} for i, r in rows if r["action"] == "reach.run"][:10]
-    return {"customers": customers, "allowed": tickets, "commands": last}
+    last = [
+        {"id": i, **{k: r.get(k) for k in keep}, "key": _about(root, r["ticket"])["key"]}
+        for i, r in [x for x in rows if x[1]["action"] == "reach.run"][:10]
+    ]
+    return {"customers": customers, "allowed": tickets, "commands": last, "away": away}
 
 
 def _status_text(s: dict) -> str:
-    out = []
+    out = [f"{s['away']} This is what was known before:"] if s["away"] and s["customers"] else []
     for c in s["customers"]:
         if not c["ok_counts"]:
             how = "the written ok is over"
@@ -159,6 +178,8 @@ def _status_text(s: dict) -> str:
             how = "its computer has not joined yet"
         elif not c["checked"]:
             how = "the two codes were not compared yet"
+        elif c["switch"] and not c["switch"]["on"]:
+            how = f"switched off there (since {c['switch']['since'] or 'an unknown time'})"
         elif c["answers"]:
             how = "its computer answers"
         else:
@@ -167,7 +188,7 @@ def _status_text(s: dict) -> str:
             f"{c['customer']}: {how}. Ok from {c['ok_from']} until {c['ok_until']}: {', '.join(c['addresses'])}"
         )
     out += [
-        f"Allowed for {a['ticket']} ({a['customer']}) by {a['by']} until {_day(a['ends_ms'])}"
+        f"Allowed for {a['key']} ({a['customer']}) by {a['by']} until {_day(a['ends_ms'])}"
         for a in s["allowed"]
     ]
     out += [
@@ -266,6 +287,9 @@ def do(argv: list[str]) -> tuple[str, dict, int]:
     if a.what == "check":
         _person(root, a.by, "compare the codes")
         return _check(root, a.code_b), {"ok": True}, 0
+    if a.what == "ok-file":
+        p = ws.ok_file(root, a.customer)
+        return str(p), {"path": str(p), "name": ws._pick(ws.load(root), a.customer)[1]["ok"]["name"]}, 0
     if a.what == "taken-back":
         _person(root, a.by, "note that")
         return (

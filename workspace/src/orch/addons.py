@@ -3341,12 +3341,27 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     if "refresh" in verbs and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
     try:
-        return subprocess.run(cmd, cwd=root, env=env).returncode
+        return subprocess.run(cmd, cwd=root, env=env, **_persons_click(name, env)).returncode
     finally:
         if argv[:1] not in (["needs"], ["view"]):
             from orch import needs
 
             needs.ask_again(root, name)  # the command may have settled what it said it needs (ORCH-5741)
+
+
+def _persons_click(name: str, env: dict[str, str]) -> dict:
+    """The pipe with the page's one-time person grant (renew.hand_over) goes on to the add-on it is for:
+    without it the add-on takes the person's click for a helper's (ORCH-5235). Only to orch's own add-ons."""
+    from orch import renew
+
+    fd = env.get(renew.GRANT_ENV + "_FD", "")
+    if not fd.isdigit() or os.name == "nt" or name not in SHIPPED_ADDONS or _outside(name):
+        return {}
+    try:
+        os.fstat(int(fd))
+    except OSError:  # used up by this command already
+        return {}
+    return {"pass_fds": (int(fd),)}
 
 
 def _start_detached(root: Path, name: str, cmd: list[str], env: dict[str, str]) -> int:

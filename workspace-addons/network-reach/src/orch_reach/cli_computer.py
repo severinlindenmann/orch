@@ -78,6 +78,14 @@ def _next(c: computer.Computer) -> str:
     )
 
 
+def _tell(c: computer.Computer) -> None:
+    """The switch, told right away when the relay answers; else `orch-reach run` tells it."""
+    from . import link
+
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        link.tell_switch(c, link.Relay.of(c), 5)
+
+
 def run(argv: list[str], c: computer.Computer) -> None:
     from . import link, wire
 
@@ -114,9 +122,11 @@ def run(argv: list[str], c: computer.Computer) -> None:
     elif a.what == "on":
         c.turn_on()
         print("On. Commands of the connected workspace may reach the addresses on your list.")
+        _tell(c)
     elif a.what == "off":
         c.turn_off()
         print("Off. Nothing runs, and what commands had stored here is deleted.")
+        _tell(c)
     elif a.what == "log":
         p = c.folder / "log.txt"
         lines = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
