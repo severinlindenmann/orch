@@ -91,11 +91,18 @@ those answers first: turning the sandbox off and on takes in every answer that s
 wrote. When you are not sure of one, leave the sandbox on and let the helper ask that question again.
 A pull request orch ever made a Merge card for is merged only by a person's own click while the sandbox is on, and those
 from that time also after you turn it off: the merge queue checks it and asks with a new card, also when the card was taken
-back or is gone from the ticket. The same when its repository was renamed since the card was made.
+back or is gone from the ticket. When its repository was renamed since the card was made, the queue finds that out only
+while the sandbox is on; what it found then holds after you turn it off too.
 "Merge when green" counts while the sandbox is on only when orch on this computer recorded who switched it on, not when a
-helper wrote it into the ticket's file. What was on when you turned the sandbox on, or at the update, stays on. One switched
-on on another computer works there; here the ticket says that it does not count: turn it off and on again here if you want
-it here too. orch's settings are closed to a helper, so it cannot make its sandbox stricter either.
+helper wrote it into the ticket's file. What was on when you turned the sandbox on, or at the update to the first version
+that records it, stays on, also one a helper had written there by then: look at which tickets have it on. One switched on
+on another computer works there. Here it counts once you allow it yourself with **Allow** (signed in on the dashboard, or
+`orch sync approve` in your own terminal); otherwise the ticket says that it does not count: turn it off and on again here
+if you want it here too.
+Not promised: on a ticket where you switched "Merge when green" on, the helper chooses which pull requests the ticket
+names. Any of them that is green and has no Merge card can then be merged without asking you, also one that is not the
+helper's own. Leave the switch off where you want to say yes to each one.
+orch's settings are closed to a helper, so it cannot make its sandbox stricter either.
 A helper that needs a closed folder or address asks for it with `orch ask <ticket> "<why>" --folder <path>` (or
 `--address <name>`) and goes on with its other steps. The ticket shows what it was stopped at. **Allow for this ticket**
 is a person's click only (someone who may start work); it holds for that ticket until it is done, and **Take back** ends it
