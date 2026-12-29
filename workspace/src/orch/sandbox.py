@@ -1,5 +1,5 @@
-"""Helper sandbox, step 1 (ORCH-4379, plan ORCH-4110): the setting, the start line, the refusal under
-`required`. Nothing is enforced yet: every engine says "not limited yet" until its own step builds it.
+"""Helper sandbox (ORCH-4379, plan ORCH-4110): the setting, the start line, the refusal under `required`. The
+engines limit (sandboxrun): macOS and Linux do, a system without one says "not limited yet".
 
 The setting is kept per machine in the orch home, keyed by the workspace's real path, never in the
 workspace (like the permission mode): a committed .orch/config.toml or a helper editing workspace files cannot
@@ -39,11 +39,12 @@ _LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
 _HOST = re.compile(rf"^(?=.{{1,253}}\Z){_LABEL}(\.{_LABEL})*(:[0-9]{{1,5}})?\Z")
 _TID = re.compile(r"^t_[a-z0-9]{1,32}\Z")
 
-# One engine per system: the step that builds it sets `limits` once every escape test passes there.
+# One engine per system, in the module named here (sandboxrun says what it must offer): the step that builds
+# it sets `limits` once every escape test passes there.
 ENGINES = {
-    "darwin": {"system": "macOS", "engine": "Seatbelt", "limits": False},
-    "linux": {"system": "Linux", "engine": "bubblewrap", "limits": False},
-    "win32": {"system": "Windows", "engine": "AppContainer", "limits": False},
+    "darwin": {"system": "macOS", "engine": "Seatbelt", "limits": True, "module": "sandbox_macos"},
+    "linux": {"system": "Linux", "engine": "bubblewrap", "limits": True, "module": "sandbox_linux"},
+    "win32": {"system": "Windows", "engine": "AppContainer", "limits": False, "module": "sandbox_windows"},
 }
 
 
@@ -128,6 +129,20 @@ def _save(root: Path, change) -> None:
         config._write_private(p, doc)
 
 
+def chat_id(root: Path) -> str | None:
+    """The Chat's ticket as noted when the sandbox was first switched on, or when the Chat was made later.
+    Never from the ticket files: a helper could make its own ticket the Chat, which may do more."""
+    tid = _mine(root).get("chat")
+    return tid if isinstance(tid, str) else None
+
+
+def note_chat(root: Path, tid: str) -> None:
+    """orch made the Chat's ticket. Nothing to note while the sandbox was never on here."""
+    with contextlib.suppress(Refused, OSError):
+        if "chat" in _mine(root):
+            _save(root, lambda mine: mine.update(chat=tid))
+
+
 def _workspace(mine: dict) -> dict:
     return {k: mine.get(k, v) for k, v in {**DEFAULT, "hosts": []}.items()}
 
@@ -168,6 +183,22 @@ def _effective(mine: dict, tid: str | None) -> dict:
 def effective(root: Path | None, tid: str | None = None) -> dict:
     """What is in force for a run of this ticket: the stricter of the workspace and the ticket."""
     return _effective(_mine(root) if root is not None else {}, tid)
+
+
+def any_on(root: Path) -> bool:
+    """The sandbox is on for the workspace or for one of its tickets."""
+    mine = _mine(root)
+    return any(d.get("mode", "off") != "off" for d in (mine, *mine.get("tickets", {}).values()))
+
+
+def limiting(root: Path | None, tid: str | None = None) -> bool:
+    """Is a helper of this ticket limited here: the sandbox is not off and this system has an engine?"""
+    if not engine()["limits"]:
+        return False
+    try:
+        return effective(root, tid)["mode"] != "off"
+    except Refused:  # settings nobody can read: never taken for off
+        return True
 
 
 def looser(s: dict, than: dict) -> bool:
@@ -260,6 +291,8 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
             f"{engine()['system']}: "
             "it would stop every helper start. Ask the person on your ticket with orch ask."
         )
+    from orch import tickets
+
     name = key.split(".", 1)[1]
     clear = bool(tid) and str(value).strip().lower() == CLEAR
     new = None if clear else _parse(key, value)
@@ -272,6 +305,8 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
                 'themselves: orch ask <ticket> "Loosen the sandbox?" --run '
                 + shlex.quote(f"orch config set {key} {shlex.quote(str(value))}{target}")
             )
+        if name == "mode" and new not in (None, "off") and "chat" not in mine:
+            mine["chat"] = tickets.general_id(root)  # no helper was limited before, so the files say it
         if not tid:
             mine[name] = new
             return
@@ -311,7 +346,10 @@ def start_line(
         + " (data can still leave through them)",
         "open": "any address",
     }[s["network"]]
-    meant = f"Sandbox {s['mode']}{whose}. Files: only the workspace and this ticket's copy. Network: {net}."
+    meant = (
+        f"Sandbox {s['mode']}{whose}. Files: only the workspace and this ticket's copy. Network: {net}. "
+        "orch commands: for this ticket only."
+    )
     if elsewhere:
         return (
             f"{meant} Not limited: this helper works on a spare computer, where orch cannot limit it, so it "
@@ -348,21 +386,23 @@ def prompt_lines(root: Path | None, tid: str | None = None) -> list[str]:
     """For the helper's start text: only when the sandbox is not off."""
     if effective(root, tid)["mode"] == "off":
         return []
-    return [start_line(root, tid) + " Never try to get around it; ask the person on your ticket instead."]
+    from orch import sandbox_allow
+
+    return [
+        start_line(root, tid)
+        + " Never try to get around it; ask the person on your ticket instead. Write what you find beside "
+        "your work on this ticket (orch log): you cannot make or change other tickets."
+        + (sandbox_allow.prompt_line(root, tid) if tid and limiting(root, tid) else "")
+    ]
 
 
-def wrap(argv: list[str], root: Path, tid: str | None = None) -> list[str]:
-    """The command line that runs `argv` inside this computer's engine. Step 1 has no engine: unchanged.
-    The steps that build an engine (Seatbelt, bubblewrap, AppContainer) put it here, and the escape tests
-    (sandboxescape) prove it before `limits` is set."""
-    return list(argv)
-
-
-def check_bind(root: Path, rec: dict, tid: str, name: str) -> None:
-    """A session that runs already (rec: its run record) takes over ticket tid (sessions.bind): only when the
+def check_bind(root: Path, run: str | None, tid: str, name: str) -> None:
+    """A session that runs already (its run) takes over ticket tid (sessions.bind): only when the
     ticket asks for nothing stricter than the session was started with; a running program cannot be limited
-    afterwards. No limits on its record: it was started with the sandbox off."""
-    began = {**DEFAULT, **(rec.get("sandbox_limits") or {})}
+    afterwards. No limits known for it: it was started with the sandbox off."""
+    from orch import runtoken
+
+    began = runtoken.limits_of(run) or DEFAULT
     if looser(began, than=effective(root, tid)):
         raise Refused(
             f"The {name} runs with a looser sandbox than this ticket allows, so it cannot be bound to it. "
@@ -381,7 +421,11 @@ def may_go_on(root: Path, tid: str) -> bool:
 
 
 def check_start(root: Path, tid: str | None, platform: str | None = None, elsewhere: bool = False) -> None:
-    """`required` and the computer the helper works on cannot limit it: no start."""
+    """`required` and the computer the helper works on cannot limit it, or a helper starts one with a looser
+    sandbox than its own (runtoken): no start."""
+    from orch import runtoken
+
+    runtoken.check_start(root, tid)
     e = engine(platform)
     if effective(root, tid)["mode"] != "required" or (e["limits"] and not elsewhere):
         return

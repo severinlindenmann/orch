@@ -9,7 +9,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from orch import runs, runs_live, runwatch, tickets
+from orch import confirmscreen, runs, runs_live, runwatch, tickets
 
 OWNER_SCREEN = (Path(__file__).parent / "fixtures" / "confirm" / "hook-confirm-orch-2197.txt").read_text(
     "utf-8"
@@ -187,7 +187,7 @@ def _long(screen: str, first_row: str, rows: int = 71) -> str:
 def test_a_command_longer_than_the_rows_read_is_unclear_never_a_blind_allow():
     # ORCH-2352: the title and the top border are above the rows read; the hook line is still among them.
     # Before, this gave command None, reason None and unclear False: Allow once with nothing to read.
-    assert runs_live.CONFIRM_TAIL < 71
+    assert confirmscreen.CONFIRM_TAIL < 71
     p = runs_live.confirm_prompt(_long(OWNER_SCREEN, "\n S=/private/tmp/claude-502/"))
     assert p is not None and p["question"] == "Do you want to proceed?"
     assert p["unclear"] is True and p["command"] is None and p["reason"] is None
@@ -218,7 +218,7 @@ def test_n1_a_title_of_its_own_near_the_end_of_a_long_command_never_picks_what_t
     # the real title and top border are above the rows read; the command ends in its own dashes, title, line
     # and a harmless call. Before: command "ls -la" with the real hook reason and Allow once.
     padded = _long(OWNER_SCREEN, "\n S=/private/tmp/claude-502/").replace(_LAST_ROW, _LAST_ROW + _FAKE_END, 1)
-    assert "ls -la" in "\n".join(padded.split("\n")[-runs_live.CONFIRM_TAIL :])
+    assert "ls -la" in "\n".join(padded.split("\n")[-confirmscreen.CONFIRM_TAIL :])
     assert _blind(runs_live.confirm_prompt(padded))
     # the same with no hook (before: command "ls -la", no reason, Allow once)
     assert _blind(
@@ -253,7 +253,7 @@ def test_n3_a_long_hook_reason_with_a_row_of_dashes_is_not_answered_blind():
     long_reason = OWNER_SCREEN.replace(
         "\n opt-in guard in .claude/hooks)", "\n opt-in guard in .claude/hooks)" + reason, 1
     )
-    tail = "\n".join(long_reason.split("\n")[-runs_live.CONFIRM_TAIL :])
+    tail = "\n".join(long_reason.split("\n")[-confirmscreen.CONFIRM_TAIL :])
     assert "Hook PreToolUse" not in tail and "-" * 40 in tail
     assert _blind(runs_live.confirm_prompt(long_reason))
 

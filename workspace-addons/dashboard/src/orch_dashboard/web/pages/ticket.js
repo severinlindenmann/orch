@@ -2089,6 +2089,56 @@ function ticketQuestion(t, q, next = false) {
     h('h2', {}, request ? clean(request.title) : facts ? facts.title : words), facts ? window.QuestionCard.factRows(document, facts) : null, theirs ? h('p', {className:'preserve-lines', 'data-plain':q.kind === 'relay:answer' ? null : '', 'data-key':'request-words-' + q.id}, clean(theirs)) : null, request ? requestWhole(q) : null, typeof questionCommandRows === 'function' && !request ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
     card || ideas.length || snapshot || request ? null : ticketAfterAnswer(t));
 }
+// ORCH-4383 (owner picked look A, 28 Dec): the folders and addresses the sandbox stopped the helper at, on one card at
+// the top, each with its own Allow for this ticket. What is shown comes from orch (t.sandbox, looked up outside the
+// sandbox), the helper adds its reason only. In a shared copy, and with an older orch, the plain question shows.
+// A folder comes and goes without a change of the ticket: what a look asked for here found stands until the ticket changes.
+const sandboxLooks = new Map();
+const sandboxOf = t => { const seen = sandboxLooks.get(t.id); return seen && seen.revision === t.revision ? seen.sandbox : t.sandbox; };
+async function sandboxLook(id) {
+  const now = await loadFullTicket(id);
+  if (now) sandboxLooks.set(id, {revision:now.revision, sandbox:now.sandbox});
+  render();
+}
+const sandboxAsk = (t, q) => q.kind === 'sandbox:allow' && !snapshot && array(sandboxOf(t)?.stopped).some(x => x.question === q.id);
+const sandboxName = x => x.kind === 'folder' ? 'Folder “' + clean(String(x.shown).split(/[\\/]/).pop()) + '”' : 'Address ' + clean(x.shown);
+async function sandboxAct(op, args, done) {
+  const r = await act(op, args);
+  window.orch.toast(r.ok ? done : r.text || 'That did not work. Try again.', r.ok ? 'ok' : 'error');
+  if (r.ok) render(); else await sandboxLook(args.ticket);
+}
+function ticketStopped(t) {
+  const rows = array(sandboxOf(t)?.stopped);
+  if (snapshot || !rows.length || t.status === 'done') return null;
+  const row = x => {
+    const key = 'sandbox-' + x.question;
+    const say = (answer, done) => sandboxAct('answer', {ticket:t.id, question:x.question, digest:x.digest, answer}, done);
+    const no = word => ticketButton(word, 'ghost sm', () => say("Don't allow", 'Not allowed. The helper goes on without it.'), {'data-key':key + '-no', 'aria-label':word + ': ' + name});
+    const folder = x.kind === 'folder', name = x.state === 'changed' ? 'A request that was changed' : sandboxName(x);
+    const facts = x.state === 'changed' ? 'Its words are not the ones orch wrote, so it can’t be allowed. Your helper can ask again.'
+      : x.state === 'never' ? clean(x.note)
+      : x.state === 'gone' ? clean(x.shown) + ' · orch can’t find this folder any more. Was it moved, or is its disk unplugged?'
+      : folder ? clean(x.shown) + ' · look only, it can’t change or delete anything · opens when the helper starts next'
+      : 'Internet · what the helper knows from this ticket can also be sent there';
+    const buttons = x.state === 'ok' ? [ticketButton('Allow for this ticket', 'outline sm', () => say('Allow for this ticket', folder ? 'Allowed. It opens when the helper starts next.' : 'Allowed for this ticket'), {'data-key':key + '-yes', 'aria-label':'Allow for this ticket: ' + name}), no('Don’t allow')]
+      : x.state === 'gone' ? [ticketButton('Check again', 'outline sm', () => sandboxLook(t.id), {'data-key':key + '-again', 'aria-label':'Check again: ' + name}), no('Don’t allow')]
+      : [no('OK, hide this')];
+    return h('div', {className:'card-row', role:'group', 'aria-label':name, 'data-key':key}, h('div', {className:'grow'}, h('h3', {}, name), h('p', {className:'meta'}, facts),
+      h('p', {className:'meta'}, x.state === 'never' || x.state === 'changed' ? 'Your helper goes on without it.' : 'Your helper says: “' + clean(x.why) + '”')), h('div', {className:'actions'}, buttons));
+  };
+  return h('section', {className:'card attention', 'aria-labelledby':'sandbox-ask-' + t.id, 'data-key':'sandbox-ask-' + t.id},
+    h('div', {className:'card-h'}, h('div', {className:'grow'}, h('p', {className:'eyebrow'}, 'Your answer'), h('h2', {id:'sandbox-ask-' + t.id}, 'May your helper use ' + (rows.length === 1 ? 'this' : 'these') + ' for this ticket?'),
+      h('p', {className:'meta'}, 'orch stopped it at ' + (rows.length === 1 ? '1 place' : rows.length + ' places') + ' outside this workspace. It goes on with the other tasks meanwhile.'))),
+    rows.map(row), h('div', {className:'card-row'}, h('p', {className:'meta'}, 'Only for this ticket, until it is done. If you don’t allow it, your helper goes on without it.')));
+}
+function ticketAllowed(t) {
+  const rows = array(sandboxOf(t)?.allowed);
+  if (snapshot || !rows.length || t.status === 'done') return null;
+  return h('section', {className:'story-section', 'data-key':'sandbox-allowed-' + t.id}, h('div', {className:'section-head'}, h('h2', {}, 'Allowed for this ticket'), h('span', {className:'meta'}, 'Ends when the ticket is done')),
+    h('div', {className:'card'}, rows.map(x => h('div', {className:'card-row', role:'group', 'aria-label':sandboxName(x), 'data-key':'sandbox-held-' + x.question}, h('div', {className:'grow'}, h('h3', {}, sandboxName(x)),
+      h('p', {className:'meta'}, (x.kind === 'folder' ? clean(x.shown) + ' · look only' : 'Internet') + ' · allowed by ' + (name(x.by) || 'you') + ', ' + time(x.at))),
+      ticketButton('Take back', 'ghost sm', () => sandboxAct('answer.take_back', {ticket:t.id, question:x.question}, x.kind === 'folder' ? 'Taken back. A helper that works now keeps it until it stops.' : 'Taken back'), {'data-key':'sandbox-back-' + x.question, 'aria-label':'Take back: ' + sandboxName(x)})))));
+}
 // ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
 // question is about), as the Review card and the phone show it.
 function ticketQuestionFacts(q) {
@@ -3475,7 +3525,7 @@ function detail(t) {
   ticketLookups.delete(t.id);
   if (typeof setupShown === 'function' && setupShown(t)) return setupPage(t);  // ORCH-6421: just made, orch sets it up
   if (typeof pinnedOpened === 'function' && t.pinned === true) setTimeout(() => pinnedOpened(t), 0);  // ORCH-6227: looked at now
-  const openQuestions = questions(t), selected = ticketSelectedTab(t);
+  const openQuestions = questions(t).filter(q => !sandboxAsk(t, q)), selected = ticketSelectedTab(t);
   const run = state.runs?.[t.id], sessions = array(t.sessions);
   const parent = window.DashHelpers.parentOf(tickets(), t), children = window.DashHelpers.childrenOf(tickets(), t);
   loadArtifacts(t, selected === 'files');
@@ -3508,6 +3558,7 @@ function detail(t) {
     ticketPreviewServices(t),
     t.status === 'done' ? null : settingsFileCard(),
     fresh && !openQuestions.length && ticketNoHelperTool() && !settingsFileProblem() ? ticketTwoWays(t) : null,
+    ticketStopped(t),
     t.status !== 'done' && openQuestions.length ? (planQ ? ticketPlan(t, planQ, children) : ticketQuestion(t, openQuestions[0], true)) : null,
     t.status !== 'done' ? openQuestions.slice(1).map(q => ticketQuestion(t, q)) : null,
     t.waiting_on?.workspace ? ticketStartWhenAwayCard(t) : ticketStartWhenCard(t),
@@ -3524,6 +3575,7 @@ function detail(t) {
     typeof browsePeekHost === 'function' ? browsePeekHost(t.id, 'ticket') : null,
     typeof screenHost === 'function' ? screenHost(t.id) : null,  // the workspace's one browser, watch or control (ORCH-4536)
     ticketProgressBeside(t, review || planQ ? null : overviewTasksLine(t)),
+    ticketAllowed(t),
     typeof ticketChosen === 'function' ? ticketChosen(t) : null,  // ORCH-6421
     planQ ? null : ticketParts(t, children),
     addonRows(t), typeof ticketAddonPanels === 'function' ? ticketAddonPanels(t) : null, ticketLinks(t),

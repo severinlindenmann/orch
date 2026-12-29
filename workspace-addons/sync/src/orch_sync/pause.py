@@ -402,14 +402,11 @@ def resolve(root, path, keep, args=None, *, now=None):
             elif paths.ARTIFACT.fullmatch(path) and keep == "theirs" and mine is not None and mine != data:
                 # No overwrite even on retries or two choices on the same day.
                 suffix = f" (mine {now[:10]})"
-                original = Path(path)
-                backup = str(original.with_name(original.stem[:60] + suffix + original.suffix[:20]))
+                backup = paths.beside(path, suffix, 60)
                 n = 1
                 while repo.safe(root, backup).exists() and repo.safe(root, backup).read_bytes() != mine:
                     n += 1
-                    backup = str(
-                        original.with_name(original.stem[:55] + suffix + f" {n}" + original.suffix[:20])
-                    )
+                    backup = paths.beside(path, f"{suffix} {n}", 55)
                 step.write(root, backup, mine)
             decisions = cli.read(root, "choices")
             if (

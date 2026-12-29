@@ -498,6 +498,35 @@ async fn a_name_is_taken_once() {
 }
 
 #[tokio::test]
+async fn a_connection_moves_to_the_team_account_in_one_step() {
+    let c = Case::crm().await;
+    let a = c.t.add_ws("A").await;
+    let plain = json!({"config": {"url": "https://other.example/mcp"}});
+    c.admin("PUT", "/admin/api/shared/mcp/docs", plain).await;
+    let given = format!("/admin/api/shared/assign/{}", a.id);
+    c.admin("PUT", &given, json!({"mcp": ["docs"]})).await;
+    let docs = format!("{LIST}/docs");
+    // an address the relay does not take leaves everything as it was
+    let bad = json!({"url": "https://other.example/mcp?key=1", "replace": true});
+    assert_eq!(c.admin("PUT", &docs, bad).await.0, 422);
+    let had = c.admin("GET", "/admin/api/shared", json!(null)).await.1;
+    assert_eq!(had["mcp"], json!(["docs"]));
+    assert_eq!(had["assign"][&a.id]["mcp"], json!(["docs"]));
+    let good = json!({"url": URL, "replace": true});
+    let (status, list) = c.admin("PUT", &docs, good).await;
+    assert_eq!(status, 200);
+    let now = c.admin("GET", "/admin/api/shared", json!(null)).await.1;
+    assert_eq!(now["mcp"], json!([]));
+    assert_ne!(now["assign"][&a.id]["mcp"], json!(["docs"]));
+    let one = list["items"].as_array().unwrap().iter();
+    let one = one.clone().find(|i| i["name"] == "docs").unwrap();
+    assert_eq!(
+        (&one["on"], &one["workspaces"]),
+        (&json!(false), &json!([]))
+    );
+}
+
+#[tokio::test]
 async fn a_new_address_starts_from_nothing() {
     let c = Case::signed_in().await;
     let a = c.t.add_ws("A").await;

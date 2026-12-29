@@ -31,6 +31,7 @@ get it.
 | `add <name> -- <program>` or `add <name> --url <https address>` | Adds or changes a server. `--block <tool>` keeps one of its tools from helpers; `--block-none` lifts that. `--label` gives it a short name | Anyone. Added by a person at a terminal, it has its OK at once |
 | `import` | Lists the servers set up inside a helper tool | Anyone |
 | `import <name>` | Moves those servers into the workspace (`--from`, `--as`, `--signs-in-here`) | A person |
+| `block <name> <tool> ...` | Keeps tools of a server the relay admin shares from helpers here. Without a tool it lists what the server offers; `--none` lifts it | Anyone. `--none`: a person |
 | `remove <name>` | Removes a server you added to the workspace | Anyone |
 | `ok <name> --seen <version>` | Gives the OK. `list` shows the version | A person |
 | `signin <name>` | Signs in once for every helper tool. `--token` pastes a key instead; `--start` and `--finish` sign in from another device | A person |

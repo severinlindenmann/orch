@@ -49,7 +49,8 @@ Both entries of a name are listed; the loser has `shadowed: true`. Usage shows b
 - **In a helper run** (ORCH-4618, `mcpdoor.py`): the helper tool gets one address on 127.0.0.1 per connection, with a key that
   counts for this run only. orch starts the program or calls the https server itself, adds and renews the sign-in, and
   writes one line per tool call to `.orch/run/mcp-calls/<run>.jsonl`: `{at, run, ticket, server, tool, args (a keyed
-  hash), result: ok|error|refused|no-answer, ms}`, never contents.
+  hash), result: ok|error|refused|no-answer, ms}`, never contents. A server the relay admin signed in to once for the team
+  is called through the relay instead; its lines also hold `call` and `code` (`mcp-shared.md`, section 7).
 - **Starting.** Every connection orch passes to an agent (workspace and admin) starts as
   `orch secret exec <profile> -- <argv>` (or with no profile, `<argv>` directly), so no key sits in a config file or on a
   command line. Harness connections are started by the agent tool itself, as before.

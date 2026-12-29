@@ -592,6 +592,14 @@ value to its original file with mode 0600 and owner `orch-relay`. Existing 32-by
 are never replaced: copy those as hex with `od -An -tx1 /etc/orch-relay/master.key | tr -d ' \n'`; the relay also reads
 that hex text directly when restored. Without the same master key, all stored messages are lost.
 
+## A connection with one team account
+On the admin page: Shared tools, Add a tool, Connection, One team account. You sign in to the service once and the relay
+keeps the sign-in; no workspace ever holds it. The connection has a page of its own. After the sign-in all tools are off:
+turn on the ones helpers may use, then the workspaces that get it. A group never gets it by itself. On the same page you
+take it away from one workspace, stop it for everyone or sign out, and calls that run then are cut. Last calls shows who
+called which tool and how it ended, never what was asked. Use an account made for this, with few rights. The rules are in
+`contracts/mcp-shared.md`.
+
 ## Groups
 Each workspace is in one group (Private, Work, ...). A group's defaults say which kinds of shared tools its members get
 (skills, secrets, MCP), and `talk` lets members message each other. Turning a default on grants all items of that kind to

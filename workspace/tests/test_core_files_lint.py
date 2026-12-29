@@ -24,8 +24,8 @@ LARGER = {
     "chat_groups.py": 4400,
     "phone_view.py": 4200,
     "record.py": 2900,
-    "cli.py": 3300,
-    "runs_live.py": 3900,
+    "cli.py": 3280,
+    "runs_live.py": 3800,
     "review.py": 3000,
 }
 

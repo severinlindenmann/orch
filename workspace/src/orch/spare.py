@@ -95,7 +95,12 @@ _popen = subprocess.Popen  # tests replace nothing here: they put their own `ssh
 
 # ---------------------------------------------------------------- what runs on the spare computer (POSIX sh)
 
-_BASE = 'b="$HOME/orch-spare"; mkdir -p "$b" || exit 3\n'
+# A computer kept for another job says so with this file; then it takes no session (contracts/reach.md §1).
+_BASE = (
+    'if [ -e "$HOME/.orch-no-spare" ]; then\n'
+    '  echo "it is kept for another job and shares no computing power" >&2; exit 3; fi\n'
+    'b="$HOME/orch-spare"; mkdir -p "$b" || exit 3\n'
+)
 _LIVE = (
     'live() { p=$(cat "$1/.live" 2>/dev/null); case "$p" in ""|*[!0-9]*) p=0;; esac\n'
     '  [ "$p" -gt 1 ] && kill -0 "$p" 2>/dev/null && return 0\n'

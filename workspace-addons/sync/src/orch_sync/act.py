@@ -17,8 +17,14 @@ WHY = {
     "File exceeds 25 MB": "too big, stays on this computer",
     "busy": "in use, sync tries again",
     "the local file cannot be synced; it was kept as it is": "stays on this computer",
-    paths.ODD_NAME: "its name has a character sync can't send (like ä or &): rename it to sync it",
+    paths.ODD_NAME: "its name has a character sync can't send (like : or ?): rename it to sync it",
+    paths.LONG_NAME: "its name is too long to sync: give it a shorter one",
+    paths.KEPT_NAME: "named like a key, password or lock file, stays on this computer",
+    paths.NO_TICKET: "its ticket is no longer here, so it stays on this computer",
+    paths.SAME_NAME: "another file has the same name except for capital letters or accents: rename it to sync it",
 }
+LISTED = 50  # so many files a page lists by name; the rest is a number
+SAID = 5  # so many the command line names
 SECRET_WHY = "may contain a password or access key"
 PUBLIC = "pending-public"  # run/sync/pending-public.json: a public address waiting for the person's choice
 NO_ADDRESS = "Sync can't use this address: https or ssh, without a password"
@@ -88,7 +94,17 @@ def _not_synced(root, state):
         else:
             out.append({"name": line[:120], "why": ""})
     out += [{"name": Path(p).name[:120], "why": _left_why(root, p)} for p in left_out_names(root)]
-    return out[:50]
+    return out
+
+
+def not_synced_text(root, state):
+    """What the last pass kept here, for the command line: the first five by name, each with its reason."""
+    kept = _not_synced(root, state)
+    if not kept:
+        return ""
+    named = "; ".join(plain(f["name"]) + (f" ({f['why']})" if f["why"] else "") for f in kept[:SAID])
+    more = f"; and {len(kept) - SAID} more" if len(kept) > SAID else ""
+    return f"Not synced, {len(kept)} file{'' if len(kept) == 1 else 's'}: {named}{more}."
 
 
 def _left_why(root, path):
@@ -142,6 +158,7 @@ def status(root, settings):
         else "never"
     )
     public = pending_public(root)
+    kept = _not_synced(root, state)
     # an address the person never confirmed (settings.json is agent-writable) is never shown as theirs (no pre-fill)
     confirmed = bool(settings.get("remote")) and cli.address_confirmed(root, settings["remote"])
     return {
@@ -157,7 +174,8 @@ def status(root, settings):
         # only while the status shows it: a pause, a running sync or off keeps its own line
         "problem": problems.status_line(result["last_error"]) if shown in ("offline", "problem") else None,
         "paused_needs": _paused_needs(root) if result["paused"] else 0,
-        "not_synced": _not_synced(root, state),
+        "not_synced": kept[:LISTED],
+        "not_synced_more": max(0, len(kept) - LISTED),
         "public": cli.safe_address(public["remote"]) if public else None,
         "remote_allowed": result["remote_allowed"],
         "running": result["running"],
@@ -443,6 +461,10 @@ def act(root, settings, args):
     verb, target = args.verb, args.target
     if verb.startswith("copy-"):
         return copy_act(root, verb, target, args.by)
+    if verb in ("keep-mine", "keep-theirs", "include", "leave-out", "delete-them"):
+        from .needs import file_of
+
+        target = file_of(root, target)
     if verb == "status":
         return status(root, settings)
     if verb == "check":

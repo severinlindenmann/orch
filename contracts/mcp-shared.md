@@ -1,7 +1,7 @@
 # Shared MCP servers: calls through the relay (ORCH-5189)
 
 **The relay's side is built**: the admin's sign-in and its renewal (ORCH-5190), the calls, the ticked tools and the log
-(ORCH-5191; admin routes in `relay-api.md`). The workspace's side is not built yet. This is the contract for ORCH-5190 to 5194, the plan the owner picked on ORCH-4623: the relay admin
+(ORCH-5191; admin routes in `relay-api.md`). So is the workspace's (ORCH-5192, `workspace/src/orch/mcpshared.py`). This is the contract for ORCH-5190 to 5194, the plan the owner picked on ORCH-4623: the relay admin
 signs in to an MCP server once with a team account, ticks tools and workspaces, and helpers in those workspaces use the
 server through the relay. No workspace ever holds that sign-in.
 
@@ -205,7 +205,8 @@ with `=?`; else `=?base64?<base64 of UTF-8>?=`. The same for `Mcp-Name`. All of 
   counts as unreadable. A result with `isError: true` goes on as it is: code `null`, log `error`.
 - **The sign-in is taken out** of every name and text, after reading the JSON and **before** anything is cut to length:
   every access token that may still be valid, also earlier ones, the renewal token, the client secret, the fixed key, each
-  replaced by `[hidden]`. A fixed key has at least 16 characters.
+  replaced by `[hidden]`, also in a number (a fixed key may be digits alone). A fixed key has at least 16 characters.
+  The real server's session id goes the same way when it has 16 characters or more.
 - **A question for the person** (`input_required`, or a request of an older server; its `ping` is answered) ends the call:
   `asks_person`.
 - An error of the server becomes a tool error with its message, at most 2,000 characters. Its number and `data` are
@@ -285,7 +286,7 @@ workspace; `{text}` is the server's, with only the sign-in taken out.
 | one call, as sent by the workspace | 1 MB (1,048,576 bytes) | `413` |
 | one answer, every byte read from the server | 16 MB (16,777,216 bytes) | cut, `answer_too_big` |
 | one tool call, from arriving to its answer, renewal and connecting included | 5 minutes; progress does not extend it | cut, `maybe_done` |
-| tool calls at once | 4 per workspace, 16 per relay | `busy`, nothing waits in line |
+| tool calls at once; one whose helper hung up counts until the server's session it was opening is there or given up | 4 per workspace, 16 per relay | `busy`, nothing waits in line |
 | tool calls a minute | 60 per workspace, over all servers | `rate_limited` |
 | messages of every kind a minute | 300 per workspace | `429` |
 | the body of a message arrives | within 30 seconds | `408`, the connection is closed |
@@ -317,6 +318,7 @@ ms, sent, received, args, count}`.
 
 **Workspace** (`.orch/run/mcp-calls/<run>.jsonl`, `inventory.md`): the line it writes today plus `call` (the id from
 `X-Orch-Call`, `null` when none arrived) and `code`; `result` may also be `unknown`. Run and ticket stand only here.
+Its `result` follows the code (5.2), so a `signin_needed` after a `401` is `refused` here and `unknown` on the relay.
 
 The call id joins the two. The two `args` use different keys and cannot be compared.
 

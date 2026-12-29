@@ -107,6 +107,29 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/lessons
         run: uv run pytest -q -n 2
+      # The closed sandbox of network reach (ORCH-5233): without bubblewrap and Ubuntu's own profile its tests skip.
+      - uses: ./.github/actions/apt-install
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' }}
+        with:
+          packages: bubblewrap apparmor-profiles
+      - name: "reach: let bubblewrap make its spaces"
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' }}
+        run: |
+          p=bwrap-userns-restrict
+          { sudo cp "/usr/share/apparmor/extra-profiles/$p" /etc/apparmor.d/ && sudo apparmor_parser -r "/etc/apparmor.d/$p"; } ||
+            echo "::warning::bubblewrap has no profile here: the sandbox tests are skipped."
+      - name: "reach: install"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/network-reach
+        run: uv sync
+      - name: "reach: ruff"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/network-reach
+        run: uv run ruff check . && uv run ruff format --check .
+      - name: "reach: tests"
+        if: ${{ !cancelled() }}
+        working-directory: workspace-addons/network-reach
+        run: uv run pytest -q -n 2
       - name: "fleet: install"
         if: ${{ !cancelled() }}
         working-directory: workspace-addons/fleet
@@ -250,7 +273,7 @@ jobs:
       # what the tests meet, shown in the log: Git for Windows' own autocrlf and Python's default text encoding
       - run: git config --system --get core.autocrlf || true
       - run: uv run python -c "import locale; print(locale.getpreferredencoding(False))"
-      - run: uv run pytest -q tests/test_windows.py tests/test_view_time.py
+      - run: uv run pytest -q tests/test_windows.py tests/test_view_time.py tests/test_names.py
   services:
     if: inputs.services
     strategy:

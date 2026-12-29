@@ -28,6 +28,7 @@ from orch import history, net, procs, statefile
 from orch import home as orch_home
 
 from . import paths, repo
+from .incoming import _fold
 
 SETTINGS = "run/sync/copy.json"  # {folder, since}: there = on
 STATE = "run/sync/copy-state.json"  # last_ok, last_try, last_error, counts
@@ -45,6 +46,7 @@ ICLOUD = "Library/Mobile Documents/com~apple~CloudDocs"
 _USER = os.environ.get("USER") or "-"
 DISKS = ("/Volumes", f"/media/{_USER}", f"/run/media/{_USER}")  # where macOS and Linux show a plugged-in disk
 KEEP = 14  # how many daily copies stay
+NAMED = 50  # so many files left out are kept by name; the count has them all
 EVERY = 24 * 3600
 RETRY = 3600  # after a failed try
 LATE = 3 * 24 * 3600  # no good copy for this long: a Needs row
@@ -412,7 +414,7 @@ def status(root):
         "on": bool(s),
         "folder": s["folder"] if s else None,
         "since": s.get("since") if s else None,
-        **{k: state.get(k) for k in ("last_ok", "last_try", "files", "bytes", "left_out")},
+        **{k: state.get(k) for k in ("last_ok", "last_try", "files", "bytes", "left_out", "left_out_names")},
         "last_error": error or state.get("last_error"),
         # the same without a command
         "problem": problem or error or state.get("problem") or state.get("last_error"),
@@ -469,7 +471,7 @@ def _local_only(name):
 
 def _files(root, left_out):
     """(relative path, path) of everything the copy holds. Links are never followed."""
-    base = repo.safe(root, "")
+    base = repo.wide(repo.safe(root, ""), always=True)
     counter = base / COUNTER
     if counter.is_file() and not repo.is_link(counter):
         yield COUNTER, counter
@@ -638,7 +640,12 @@ def _copy(root, now, stop):
     )  # last: now it counts
     _save(root, INDEX, {"id": rec["id"], "files": marks})
     _tidy(box, target, have)
-    return {"files": len(files), "bytes": sum(f[1] for f in files), "left_out": len(left_out)}
+    return {
+        "files": len(files),
+        "bytes": sum(f[1] for f in files),
+        "left_out": len(left_out),
+        "left_out_names": [paths.shown(Path(rel).name) for rel in left_out[:NAMED]],
+    }
 
 
 def run(root, now=None, stop=lambda: False):
@@ -665,10 +672,15 @@ def run(root, now=None, stop=lambda: False):
     return status(root)
 
 
+def _in_workspace(root, filename):
+    base = repo.safe(root, "")
+    return bool({base, repo.wide(base, always=True)} & {*Path(filename).parents})
+
+
 def _why(e, root):
     if isinstance(e, repo.Refused):
         return str(e)
-    if isinstance(e, PermissionError) and e.filename and repo.safe(root, "") in Path(e.filename).parents:
+    if isinstance(e, PermissionError) and e.filename and _in_workspace(root, e.filename):
         from .act import plain
 
         name = plain(Path(e.filename).name)  # a file name may hold control characters
@@ -876,7 +888,8 @@ def restore(root, folder, code, day=None):
             f"{missing} files of this copy are not here yet. Let the cloud drive finish downloading, then try again. "
             "Nothing was changed."
         )
-    failed, kept, moved = [], [], []
+    failed, kept, moved, renamed = [], [], [], []
+    taken = set()  # the names this restore used, as other systems compare them
     stage = Path(tempfile.mkdtemp(dir=base, prefix=".tmp-restore-"))
     try:
         ready = []
@@ -914,11 +927,19 @@ def restore(root, folder, code, day=None):
             try:
                 place = repo.safe(root, rel)
                 if rel not in replaced and place.exists():
-                    kept.append(rel)
-                    continue
+                    if _fold(rel) not in taken:
+                        kept.append(rel)
+                        continue
+                    # two files of the copy, one name on this disk (Plan and plan from Linux): both come back
+                    n = 2
+                    while place.exists():
+                        place = repo.safe(root, paths.beside(rel, f" ({n})"))
+                        n += 1
+                    renamed.append([rel, place.name])
                 place.parent.mkdir(parents=True, exist_ok=True)
                 procs.replace(tmp, place)
                 moved.append(rel)
+                taken.add(_fold(rel.rpartition("/")[0] + "/" + place.name))
             except (OSError, repo.Refused):
                 failed.append(rel)
     finally:
@@ -929,6 +950,7 @@ def restore(root, folder, code, day=None):
         "tickets": sum(bool(paths.TICKET.fullmatch(r)) for r in moved),
         "failed": failed,
         "kept": kept,
+        "renamed": renamed,
         "synced": synced,
         "starter_removed": starter_removed,
         "code": _old_code(root, moved),

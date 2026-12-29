@@ -1373,7 +1373,7 @@ async fn pass_on(job: Arc<Job>, latch: Arc<Latch>, line: Line2) -> Done {
             (peer, access, h)
         }
         None => return Code::Unreachable.into(),
-        Some((_, s)) => match opened(app, s, peer, access).await {
+        Some((_, s)) => match opened(&job, s, peer, access).await {
             Ok((peer, access, o)) => {
                 let h = wire::older_headers(&o.version, o.session.as_deref());
                 (peer, access, h)
@@ -1384,6 +1384,11 @@ async fn pass_on(job: Arc<Job>, latch: Arc<Latch>, line: Line2) -> Done {
     // what may not come back: known now, because a sign-in that ends meanwhile is forgotten here but still works there
     let mut hide = shared::hidden(app, server);
     hide.push(access.bare().into());
+    let up = headers.iter().find(|h| h.0 == "mcp-session-id");
+    hide.extend(
+        up.map(|h| h.1.clone())
+            .filter(|s| s.len() >= shared::KEY_MIN),
+    );
     let msg = wire::ask_msg("tools/call", params);
     let id = msg["id"].clone();
     *line.lock().unwrap() = Some((peer.clone(), headers.clone(), id.clone()));
@@ -1517,17 +1522,21 @@ async fn read_answer(
 }
 
 /// The real server's session of this one, opened by its first tool call. On a task of its own: a helper that hangs up
-/// leaves none behind that nobody knows.
+/// leaves none behind that nobody knows. That task keeps the call's place, so hanging up again and again does not open more
+/// at once than the limit lets in.
 async fn opened(
-    app: &AppState,
+    job: &Job,
     s: &Arc<Session>,
     peer: Peer,
     access: Access,
 ) -> Result<(Peer, Access, Opened), Done> {
+    let app = &job.app;
     let (mut peer, mut access) = (peer, access);
     for again in [true, false] {
         let (s2, p, a) = (s.clone(), peer.clone(), access.clone());
-        let job = tokio::spawn(async move {
+        let place = job.place.clone();
+        let opening = tokio::spawn(async move {
+            let _place = place;
             let mut up = s2.up.lock().await;
             if let Some((_, o)) = &*up {
                 return Ok(o.clone());
@@ -1540,7 +1549,7 @@ async fn opened(
             *up = Some((a, o.clone()));
             Ok(o)
         });
-        match job.await.unwrap_or(Err(0)) {
+        match opening.await.unwrap_or(Err(0)) {
             Ok(o) => return Ok((peer, access, o)),
             Err(401) => {}
             Err(_) => return Err(Code::Unreachable.into()),

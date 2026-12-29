@@ -216,7 +216,7 @@ def test_focus_gets_the_readable_log_of_a_one_step_run(proj):
     log = proj / ".orch" / "run" / "logs" / "t_x-r_1.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("\n".join(CLAUDE_LINES) + "\n", encoding="utf-8")
-    rows = runwatch.log_tail(proj, {"log": str(log.relative_to(proj))}, 20)
+    rows = runwatch.log_tail(proj, {"log": log.relative_to(proj).as_posix()}, 20)
     assert "● Bash(orch ticket show t_1)" in rows and "Reading the ticket." in rows
     assert not any('"type"' in r for r in rows)
 
@@ -225,21 +225,21 @@ def _log(proj):
     log = proj / ".orch" / "run" / "logs" / "t_x-r_1.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("Reading the ticket.\n", encoding="utf-8")
-    return log, {"log": str(log.relative_to(proj))}
+    return log, {"log": log.relative_to(proj).as_posix()}
 
 
 def test_a_log_another_program_holds_for_a_moment_still_shows(proj, monkeypatch):
     """Windows, ORCH-6590: a virus scan holds a new file for a moment. Focus said "no log" for it."""
     log, rec = _log(proj)
-    tries = []
+    tries, read = [], runwatch.runs.log_bytes
 
-    def held(path, *a, **k):
+    def held(path, last):
         tries.append(path)
         if len(tries) < 3:
             raise PermissionError(13, "held by another program")
-        return open(path, *a, **k)
+        return read(path, last)
 
-    monkeypatch.setattr(runwatch, "open", held, raising=False)
+    monkeypatch.setattr(runwatch.runs, "log_bytes", held)
     monkeypatch.setattr(runwatch, "LOG_HELD_WAITS", (0, 0, 0), raising=False)
     assert runwatch.log_tail(proj, rec, 20) == ["Reading the ticket."]
     tries.clear()
@@ -247,7 +247,7 @@ def test_a_log_another_program_holds_for_a_moment_still_shows(proj, monkeypatch)
     assert runwatch.log_tail(proj, rec, 20) == []  # held for longer: no log now, never an error
     log.unlink()
     tries.clear()
-    monkeypatch.setattr(runwatch, "open", open, raising=False)
+    monkeypatch.setattr(runwatch.runs, "log_bytes", read)
     monkeypatch.setattr(runwatch.time, "sleep", lambda s: tries.append(s))
     assert runwatch.log_tail(proj, rec, 20) == [] and not tries  # no log yet: no wait either
 
