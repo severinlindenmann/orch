@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import tempfile
 import time
 import urllib.parse
 from pathlib import Path
@@ -824,14 +825,17 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
     if not ((row or {}).get("can_send") or {}).get("files"):
         files = []  # the admin's rule lets no file through: the text still goes
     sent = 0
-    for i, f in enumerate(files):
+    for i, (name, data) in enumerate(files):
         try:
-            scan_blob(f.read_bytes(), root=root, name=f.name)
+            scan_blob(data, root=root, name=name)
         except (Refused, OSError):
             continue  # a secret in the file: it stays here, the rest goes
         try:
             fid = _result_id(tid, hand_over, n, f"file{i}")
-            send_file(root, to, f, f"{RESULT_FILE}{title}", tid, hand_over, mid=fid)
+            with tempfile.TemporaryDirectory(prefix="orch-result-") as tmp:
+                f = Path(tmp) / name  # a copy of what was read: the ticket's own file may change meanwhile
+                f.write_bytes(data)
+                send_file(root, to, f, f"{RESULT_FILE}{title}", tid, hand_over, mid=fid)
             sent += 1
         except Refused as e:
             if _unreachable(e):

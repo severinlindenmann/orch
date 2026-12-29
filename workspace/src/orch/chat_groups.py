@@ -725,13 +725,51 @@ def _artifact_contained(path: Path, real: Path, root: Path) -> None:
         raise Refused(LINKED)
 
 
+def _parts_inside(path: Path, root: Path) -> tuple[str, ...] | None:
+    """The parts of `path` below the workspace's folder, None when it does not lead through it. Followed one
+    link at a time, so a link from outside into the workspace counts; the folder is known by what it is on the
+    disk, not by its spelling (other letters on a Mac)."""
+    at, *todo = Path(os.path.abspath(path)).parts
+    for _ in range(1000):  # links in a circle end here
+        with contextlib.suppress(OSError):
+            if todo and os.path.samefile(at, root):
+                return tuple(todo)
+        if not todo:
+            return None
+        step = os.path.join(at, todo.pop(0))
+        if os.path.islink(step):
+            step, *more = Path(os.path.abspath(os.path.join(at, os.readlink(step)))).parts
+            todo = [*more, *todo]
+        at = step
+    raise Refused(f"{path} is not a file.")
+
+
+def _read_unlinked(path: Path, root: Path, parts: tuple[str, ...]) -> bytes:
+    """A file of this workspace (`parts` below its folder), read by safefile: no link is followed."""
+    from orch import safefile
+
+    low = [x.casefold() for x in parts]
+    try:
+        if len(low) >= 5 and low[:2] == [".orch", "tickets"] and low[3] == "artifacts":
+            data = safefile.read_ticket_file(Path(root), parts[2], "artifacts", "/".join(parts[4:]), FILE_MAX)
+        else:
+            data = safefile.open_file_ref(Path(root), "/".join(parts), FILE_MAX)
+    except safefile.TooLarge:
+        raise Refused("The file is bigger than 25 MB, so it was not shared. Share a smaller file.") from None
+    if data is None:
+        raise Refused(f"{path} can't be shared (not a plain file of this workspace).")
+    return data
+
+
 def read_shared(path: Path, root: Path, confined: bool) -> bytes:
     """The bytes of a file to share. An agent's share (confined) stays in this workspace and goes through
     safefile.open_file_ref: the RELATIVE parts are checked for secrets and hidden folders, then each folder is
     walked with no-follow from the root and the final file is checked (regular, one link). A person's click
     (not confined) may name any file: the real path is opened with O_NOFOLLOW and the open file must be a
-    regular file with one link that still is what the path names (same device and inode)."""
-    from orch import safefile
+    regular file with one link that still is what the path names (same device and inode). With the helper
+    sandbox on, a file named in this workspace is read without following any link: a helper may have put one
+    there to a file that is closed to it."""
+    from orch import sandbox
 
     path = Path(path)
     if confined:
@@ -740,18 +778,12 @@ def read_shared(path: Path, root: Path, confined: bool) -> bytes:
         except ValueError:
             raise Refused("A file outside this workspace is only shared after a person's click.") from None
         _refuse_path(_path_rule(parts))
-        try:
-            data = safefile.open_file_ref(Path(root), "/".join(parts), FILE_MAX + 1)
-        except safefile.TooLarge:
-            raise Refused(
-                "The file is bigger than 25 MB, so it was not shared. Share a smaller file."
-            ) from None
-        if data is None:
-            raise Refused(f"{path} can't be shared (not a plain file of this workspace).")
-        return data
+        return _read_unlinked(path, root, parts)
     real = path.resolve()
     _artifact_contained(path, real, root)
     _refuse_path(path_rule(path, root, artifacts_ok=True))  # a person's click: ticket artifacts are open
+    if sandbox.any_on(root) and (parts := _parts_inside(path, root)):
+        return _read_unlinked(path, root, parts)
     try:
         fd = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except OSError:
@@ -3292,7 +3324,7 @@ def _phone_file(root: Path, gid: str, msg: dict, att: dict, final: bool) -> None
     """One file of a phone text to every member: read from the ticket (already saved there), checked like a
     member's file, uploaded as the host's own (a phone's upload is open to this workspace only). What can't
     be passed on is said in the group with its reason."""
-    from orch import relay
+    from orch import relay, safefile
 
     oid, blob_id = _file_oid(msg["id"], str(att.get("blob_id"))), att.get("blob_id")
     with _state(root) as st:
@@ -3303,10 +3335,13 @@ def _phone_file(root: Path, gid: str, msg: dict, att: dict, final: bool) -> None
     except Refused:
         name = "file"
     try:
-        saved = relay._v3_state(root).get("saved", {}).get(f"{msg['id']}:{blob_id}")
-        if saved and (root / saved).is_file():
-            raw = (root / saved).read_bytes()
-        else:
+        saved = str(relay._v3_state(root).get("saved", {}).get(f"{msg['id']}:{blob_id}")).split("/")
+        raw = None
+        if len(saved) == 5 and saved[:2] == [".orch", "tickets"] and saved[3] == "files":
+            with contextlib.suppress(safefile.TooLarge):
+                raw = safefile.read_ticket_file(root, saved[2], "files", saved[4], FILE_MAX)
+        # a helper may write that folder: only the very bytes the phone sent go on, else fetched again
+        if raw is None or hashlib.sha256(raw).hexdigest() != str(att.get("sha256")).lower():
             raw = relay._fetch_blob(root, blob_id, att.get("size"), att.get("sha256"))
         if raw is None:
             raise Refused("It could not be downloaded. Send it again.")
