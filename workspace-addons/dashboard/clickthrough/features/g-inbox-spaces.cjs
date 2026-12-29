@@ -42,7 +42,11 @@ module.exports = {
     await row(s.bad).waitFor();
     must(/Blocked by Gatekeeper/.test(await keeper.innerText()) && /Words aimed at an AI helper/.test(await keeper.innerText()), 'the blocked mail does not say why it is blocked');
     must(/Put in Marketing/.test(await row(s.fits).innerText()), 'the mail about flyers proposes no space');
-    must(await row(s.two).getByRole('button', { name: /Newspaper advert/ }).count() === 1, 'a space that is not sure does not offer its two tickets');
+    // the page's copy may be older than the tickets just made: the button then says the key only, and the title comes by
+    // itself with the next copy, without a reload (ORCH-6690)
+    const second = row(s.two).getByRole('button', { name: /Newspaper advert/ });
+    await second.waitFor({ timeout: 15000 }).catch(() => {});
+    must(await second.count() === 1, 'a space that is not sure does not offer its two tickets');
     await shot('inbox-spaces');
 
     // read it, then let it through: it leaves the Gatekeeper and waits like any other
