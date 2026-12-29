@@ -107,7 +107,13 @@ def _join_text(got: dict, name: str) -> str:
 def _check(root: Path, typed: str | None) -> str:
     if typed is None:
         end = time.monotonic() + 100
-        while not (w := ws.waiting_code(ws.load(root))):
+        while not (w := ws.waiting_code(st := ws.load(root))):
+            if at := ws.checks_from(st):
+                clock = time.strftime("%H:%M", time.localtime(at / 1000 + 60))  # the full minute after it
+                raise Refused(
+                    f"There were {ws.CHECKS_PER_HOUR} checks in one hour, the most for all customers together. The next "
+                    f"one works from {clock}. Then start again there: orch-reach check"
+                )
             if time.monotonic() > end:
                 raise Refused(
                     "The customer's computer did not start the check. There it needs: orch-reach check. Then run this again."
