@@ -1257,6 +1257,132 @@ window.DOCS_SAMPLE = {
    "group": "orch"
   },
   {
+   "id": "sandbox",
+   "icon": "box",
+   "title": "The helper sandbox",
+   "one": "Off until you turn it on. Then a helper can't open the rest of your home folder, and you choose which addresses it reaches.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You turn it on for the workspace",
+     "detail": "It counts from each helper's next start. Only you can make it looser or turn it off."
+    },
+    {
+     "who": "orch",
+     "text": "orch checks if it can limit helpers on this computer",
+     "detail": "It can on macOS and Linux. The ticket says at every start what is limited.",
+     "decision": true,
+     "branch": [
+      {
+       "if": "Windows, or the helper works on a spare computer",
+       "then": "It starts without these limits and the ticket says so"
+      },
+      {
+       "if": "The same, and you set the sandbox to required",
+       "then": "No helper starts",
+       "stop": true
+      },
+      {
+       "if": "Linux without the program bubblewrap",
+       "then": "No helper starts; the ticket says how to install it",
+       "stop": true
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "orch closes your other files, and the addresses you leave out",
+     "detail": "Open stay the workspace, the ticket's own copy of a project, and installed programs. Addresses: any one (as long as you change nothing), its AI service and your list, or its AI service only."
+    },
+    {
+     "who": "helper",
+     "text": "The helper works on its own ticket",
+     "detail": "With orch it can read other tickets. It can't change them, start a helper, change your settings or write to another workspace."
+    },
+    {
+     "who": "helper",
+     "text": "Does it need a closed folder or address?",
+     "decision": true,
+     "detail": "It asks on the ticket, says why, and goes on with its other steps.",
+     "branch": [
+      {
+       "if": "A hidden folder, your whole home folder, a system folder or an orch workspace",
+       "then": "orch refuses the question: no ticket can open these"
+      }
+     ]
+    },
+    {
+     "who": "you",
+     "text": "You press Allow for this ticket, or Don't allow",
+     "detail": "An address opens at once. A folder opens when the helper starts next, and only to look: it can't change anything there. Take back closes it again.",
+     "branch": [
+      {
+       "if": "You press Don't allow",
+       "then": "It goes on without it and can't ask again on this ticket"
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "The ticket is Done: what you allowed for it ends",
+     "detail": "It stays closed when you open the ticket again.",
+     "end": true
+    }
+   ],
+   "good": [
+    "It does not stop data from leaving: what a helper can read, it can send to any address it may reach, its AI service included.",
+    "Files in the workspace stay open to the helper, a .env file too. The workspace's kept keys are closed, so it can't use them.",
+    "It never gets your GitHub sign-in. To let it push, store a GitHub token for this workspace's repositories only.",
+    "A helper gets your subscription's sign-in without the part that renews it. If orch can't hand it over for your helper tool yet, no helper starts and the ticket says so; an API key still works.",
+    "Windows is not covered yet: there a helper can still open every file you can and reach any address."
+   ],
+   "related": [
+    "helper-run",
+    "questions",
+    "safety",
+    "copies"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch config set sandbox.mode on",
+      "turn it on; off turns it off, required starts no helper without it"
+     ],
+     [
+      "orch config set sandbox.network list",
+      "the AI service and your list; off is the AI service only, open is any address"
+     ],
+     [
+      "orch config set sandbox.hosts <a.example,b.example>",
+      "your list of addresses"
+     ],
+     [
+      "orch config set sandbox.network off --ticket <id>",
+      "stricter for one ticket"
+     ],
+     [
+      "orch answer <id> <question> --take-back",
+      "close again what you allowed"
+     ],
+     [
+      "orch secret add github-sandbox --type token",
+      "the GitHub token helpers get in the sandbox"
+     ]
+    ],
+    "files": [
+     [
+      "<orch home>/sandbox.json",
+      "the setting, outside the workspace folder"
+     ],
+     [
+      "<orch home>/sandbox-allow.json",
+      "what you allowed, per ticket"
+     ]
+    ]
+   },
+   "group": "orch"
+  },
+  {
    "id": "mcp-servers",
    "icon": "link",
    "title": "MCP servers",
