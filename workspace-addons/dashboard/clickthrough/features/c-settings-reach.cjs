@@ -66,7 +66,7 @@ elif what == 'command':
 
 module.exports = {
   name: 'Settings Computers: a computer in a customer’s network, from the ok to its removal',
-  covers: ['reach.add', 'reach.check', 'reach.end', 'reach.ok', 'reach.code', 'reach.remove'],
+  covers: ['reach.add', 'reach.check', 'reach.allow', 'reach.end', 'reach.ok', 'reach.code', 'reach.remove'],
   async run({ page, open, reload, act, must, orch, orchAsPerson, python, workspace, home, standins, until, addonOn, addonOff, shot }) {
     const r = standins.relay, k = key => page.locator(`[data-key="${key}"]`), dlg = page.locator('dialog[open]');
     const tests = path.resolve(__dirname, '../../../network-reach/tests');
@@ -126,7 +126,12 @@ module.exports = {
 
     // one ticket, its commands, and one nobody answers
     const tid = JSON.parse(orch('ticket', 'new', 'Check the stock export', '--json')).id;
-    orchAsPerson('network-reach', 'allow', tid, 'Muster AG');
+    await reload();
+    await k('reach-allow-Muster AG').click();
+    await dlg.getByLabel('Ticket').selectOption(tid);
+    await shot('allow');
+    await act('reach.allow', () => dlg.getByRole('button', { name: 'Allow', exact: true }).click());
+    await says('reach-Muster AG', /Check the stock export.*Allowed by.*Another ticket/);
     there('command', tid, 'psql -h db.intern -c "select count(*) from stock"', 'db.intern:5432');
     there('command', tid, 'curl https://wiki.intern/', 'wiki.intern:443');
     python(['import sys', 'from pathlib import Path', 'from orch_reach import workspace as ws', 'root = Path(sys.argv[1])',

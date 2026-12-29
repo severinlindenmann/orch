@@ -62,6 +62,11 @@ def test_a_new_customer_goes_to_the_add_on_with_the_file_and_the_file_is_gone_af
         ("reach.code", {"customer": "--json"}, ["code", "--json", "--", "--json"]),
         ("reach.check", {"code": "123 456"}, ["check", "--json", "--", "123 456"]),
         ("reach.remove", {"customer": "Muster AG"}, ["remove", "--json", "--", "Muster AG"]),
+        (
+            "reach.allow",
+            {"ticket": "--days=9", "customer": "Muster AG"},
+            ["allow", "--json", "--", "--days=9", "Muster AG"],
+        ),
     ],
 )
 def test_every_value_is_one_word_and_never_an_option(ws, calls, op, args, words):
@@ -79,6 +84,8 @@ def test_every_value_is_one_word_and_never_an_option(ws, calls, op, args, words)
         ("reach.ok", {**OK, "from": "a\nb"}),
         ("reach.check", {}),
         ("reach.end", {"ticket": 5}),
+        ("reach.allow", {"customer": "Muster AG"}),
+        ("reach.allow", {"customer": "Muster AG", "ticket": "t_abc123", "days": 90}),
     ],
 )
 def test_a_wrong_shape_is_refused_before_a_grant_is_made(ws, calls, monkeypatch, op, args):
