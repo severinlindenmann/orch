@@ -444,6 +444,8 @@ def prompt_line(root: Path, tid: str) -> str:
 def view(root: Path, ticket: dict) -> dict | None:
     """{"stopped": [...], "allowed": [...]} for the page, None when there is neither. The states are looked up
     now, outside the sandbox."""
+    from orch import people
+
     tid, stopped, held = ticket["id"], [], []
     if ticket.get("status") not in OVER:
         for q in ticket.get("questions") or []:
@@ -455,7 +457,7 @@ def view(root: Path, ticket: dict) -> dict | None:
                 continue
             state, why = _closed(root, it["what"])[:2] if it["kind"] == "folder" else ("ok", None)
             stopped.append({"question": q["id"], **it, "shown": _shown(it), "state": state, "note": why})
-        held = [{**r, "shown": _shown(r)} for r in allowed(root, tid)]
+        held = [{**r, "shown": _shown(r), "by": people.show(root, r["by"])} for r in allowed(root, tid)]
     return {"stopped": stopped, "allowed": held} if stopped or held else None
 
 
