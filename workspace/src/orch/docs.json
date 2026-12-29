@@ -1264,7 +1264,7 @@
     {
      "who": "orch",
      "text": "orch closes your other files, and the addresses you leave out",
-     "detail": "Open stay the workspace, the ticket's own copy of a project, and installed programs. Addresses: any one (as long as you change nothing), its AI service and your list, or its AI service only."
+     "detail": "Open stay the workspace (only to look into, when the helper works in a copy of it), the ticket's own copy of a project, and installed programs. Addresses: any one (as long as you change nothing), its AI service and your list, or its AI service only."
     },
     {
      "who": "helper",
@@ -1303,7 +1303,7 @@
    ],
    "good": [
     "It does not stop data from leaving: what a helper can read, it can send to any address it may reach, its AI service included.",
-    "Files in the workspace stay open to the helper, a .env file too. The workspace's kept keys are closed, so it can't use them.",
+    "The helper can read the files in the workspace, a .env file too. It can't read the workspace's kept keys, messages or recorded conversations.",
     "It never gets your GitHub sign-in. To let it push, store a GitHub token for this workspace's repositories only.",
     "A helper gets your subscription's sign-in without the part that renews it. If orch can't hand it over for your helper tool yet, no helper starts and the ticket says so; an API key still works.",
     "Windows is not covered yet: there a helper can still open every file you can and reach any address."
