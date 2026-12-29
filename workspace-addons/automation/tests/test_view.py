@@ -6,6 +6,7 @@ import jsonschema
 import pytest
 from conftest import T, add_ticket
 
+from orch_automation import runner
 from orch_automation.cli import main
 from orch_automation.loop import Scheduler
 from orch_automation.view import build
@@ -133,6 +134,32 @@ def test_notice_says_next_run_when_running(ws, monkeypatch):
     assert "button" not in v
 
 
+def test_a_paused_workspace_promises_no_next_run(ws, monkeypatch, capsys):
+    """R8.6: `orch pause` stops every repeat, so the page and `orch automation status` say that, not "On. Next: "."""
+    from orch_automation import cli, service
+
+    monkeypatch.setattr(service, "running_pid", lambda root, clean=False: 1)
+    add_ticket(ws, "t_hour0001", ext={"automation": {"recurring": True, "cron": "0 * * * *"}})
+    (ws / ".orch" / "run").mkdir(parents=True, exist_ok=True)
+    (ws / ".orch" / "run" / "paused.json").write_text('{"by": "human:anna"}')
+    v = build(ws, T(8))
+    check(v)
+    assert v["notice"].startswith("Automation is paused") and v["notice_tone"] == "warn"
+    (rep,) = blocks(v, "table")
+    assert rep["rows"][0]["cells"]["next"] == "Paused"
+    # ORCH-5387: the week of coming times is a promise too (it shows with two or more repeats)
+    add_ticket(ws, "t_day00001", ext={"automation": {"recurring": True, "cron": "30 6 * * *"}})
+    assert blocks(build(ws, T(8)), "calendar") == []
+    (empty,) = [x for x in blocks(build(ws, T(8)), "list") if x["title"] == "Recent starts"]
+    assert empty["empty"]["text"] == "Use Start now to run one sooner."
+    (ws / ".orch" / "run" / "paused.json").unlink()
+    assert len(blocks(build(ws, T(8)), "calendar")) == 1
+    (ws / ".orch" / "run" / "paused.json").write_text('{"by": "human:anna"}')
+    monkeypatch.chdir(ws)
+    assert cli.main(["status"]) == 0
+    assert "paused: nothing starts by itself" in capsys.readouterr().out
+
+
 def test_no_notice_row_when_running_with_nothing_planned(ws, monkeypatch):
     from orch_automation import service
 
@@ -159,6 +186,7 @@ def test_no_notice_row_when_running_with_nothing_planned(ws, monkeypatch):
         ("0 9 1 * *", "Every month on day 1 at 09:00"),
         ("0 9 31 * *", "Every month on day 31 (the last day in shorter months) at 09:00"),
         ("0 9 1 1 *", "On a custom plan (0 9 1 1 *)"),
+        ("*/1 * * * *", "Every minute"),
     ],
 )
 def test_cron_in_plain_words(cron, words):
@@ -536,6 +564,18 @@ def test_week_strip_comes_first_and_only_with_two_schedules(ws, monkeypatch):
     (week,) = blocks(v, "calendar")
     assert len(week["days"]) == 7 and any(d["items"] for d in week["days"])
     assert len(blocks(v, "table")[0]["rows"]) == 2
+
+
+def test_no_week_strip_while_automation_is_stopped(ws, monkeypatch):
+    """#6600: every Next time said Paused, and Coming up still listed the times of the whole week."""
+    from orch_automation import service
+
+    _two(ws, monkeypatch)
+    monkeypatch.setattr(service, "running_pid", lambda root, clean=False: None)
+    v = build(ws, T(7))
+    check(v)
+    assert "stopped" in v["notice"] and not blocks(v, "calendar")
+    assert [r["cells"]["next"] for r in blocks(v, "table")[0]["rows"]] == ["Paused", "Paused"]
 
 
 def test_one_schedule_has_no_week_strip(ws, monkeypatch):
@@ -922,3 +962,72 @@ def test_recent_starts_say_how_the_helper_run_went(ws):
     _helper_repeat(ws, [{**run, "minutes": 12}])
     (recent,) = [b for b in blocks(build(ws, T(9)), "table") if b.get("title") == "Recent starts"]
     assert [r["cells"]["result"] for r in recent["rows"]] == ["Done in 12 min"]  # ORCH-3745: not "Started"
+
+
+def test_a_repeats_linked_tickets_show_the_status_words_of_the_word_list():
+    from orch_automation import view
+
+    t = {"id": "t_a", "title": "Weekly report", "status": "ready"}
+    kids = [{"id": "t_b", "title": "One run", "status": "dropped", "parent": "t_a"}]
+    assert [x["status"]["label"] for x in view._linked(t, [t, *kids])] == ["To do", "Won't do"]
+
+
+def _finished_helper_repeat(ws, code):
+    """A repeat whose helper run ended: core's run record (no outcome in it) and automation's own finished line,
+    written with the time of the start, a few seconds before the helper began."""
+    add_ticket(
+        ws,
+        "t_rec00009",
+        title="Daily helper",
+        runs=[
+            {
+                "id": "r_aaaaaaaa",
+                "agent": "claude",
+                "started": "2026-11-02T08:00:05Z",
+                "ended": "2026-11-02T08:30:00Z",
+                "minutes": 30,
+            }
+        ],
+        ext={
+            "automation": {
+                "recurring": True,
+                "cron": "0 8 * * *",
+                "agent": "claude",
+                "last_run": "2026-11-02T08:00:00Z",
+            }
+        },
+    )
+    runner.history(ws, "t_rec00009", "2026-11-02T08:00:00Z", 1800, code)
+    v = build(ws, T(9))
+    check(v)
+    (row,) = blocks(v, "table")[0]["rows"]
+    (recent,) = [b for b in blocks(v, "table") if b.get("title") == "Recent starts"]
+    return row["cells"]["last"], [r["cells"]["result"] for r in recent["rows"]]
+
+
+def test_last_time_says_stopped_when_the_helper_run_was_stopped(ws):
+    # stopped by its time limit, or ended at once: Recent starts said "Stopped", Last time said "Done"
+    assert _finished_helper_repeat(ws, 1) == ("Stopped \u00b7 Mon 08:30", ["Stopped"])
+
+
+def test_last_time_says_done_when_the_helper_run_ended_well(ws):
+    assert _finished_helper_repeat(ws, 0) == ("Done \u00b7 Mon 08:30", ["Done in 30 min"])
+
+
+@pytest.mark.parametrize(
+    ("hidden", "name"),
+    [({"general": True}, "Chat"), ({"manager": True}, "Manager"), (None, "A deleted ticket")],
+)
+def test_recent_starts_name_a_run_whose_ticket_is_in_no_list(ws, monkeypatch, hidden, name):
+    """Automation starts the helper that answers in Chat: that run belongs to Chat's own hidden ticket, which no list
+    holds. Its row showed no name at all (full test, 28 Dec); the same for a ticket deleted since."""
+    from orch_automation import orchcli
+
+    if hidden:
+        add_ticket(ws, "t_hidden01", title="General", **hidden)
+    monkeypatch.setattr(orchcli, "tickets", lambda root: [])  # like core: a hidden ticket is in no list
+    runner.history(ws, "t_hidden01", "2026-11-04T08:00:00Z", 70, 0)
+    v = build(ws, T(9))
+    check(v)
+    (row,) = blocks(v, "table", "Recent starts")[0]["rows"]
+    assert row["cells"]["ticket"] == name and "link" not in row

@@ -143,6 +143,7 @@ def _spec(root: Path, rec: dict, wid: str | None = None, strict: bool = True) ->
         log=log,
         auto=bool(rec.get("auto")),
         env=env,
+        closes_itself=rec.get("closes_itself") is True,
         external=ext["entry"] if ext else None,
         external_path=Path(ext["path"]) if ext and ext.get("path") else None,
     )
@@ -434,6 +435,10 @@ def _emit(args, data: dict, text: str) -> int:
 
 def _file_trouble(e: OSError) -> str:
     """One plain sentence for a file orch could not read or change."""
+    from orch.errors import disk_full
+
+    if full := disk_full(e):  # the core's sentence: no other program is in the way
+        return str(full)
     what = f" {Path(str(e.filename)).name}" if e.filename else ""
     why = e.strerror or type(e).__name__
     return (
@@ -530,7 +535,7 @@ def _why_stopped(root: Path, drv, spec, since: float) -> str:
     if not lines:
         return ""
     last = lines[-1].strip()[:200]
-    out = f" Its log ends with: {last}"
+    out = f" Its log ends with: {last}{'' if last.endswith(('.', '!', '?')) else '.'}"
     if drv.name == "launchd" and any("Operation not permitted" in ln for ln in lines):
         out += (
             " macOS did not let it use its folder: move the workspace or the program out of Documents, Desktop, "
@@ -542,6 +547,18 @@ def _why_stopped(root: Path, drv, spec, since: float) -> str:
             "or allow it in System Settings, Privacy & Security, Local Network."
         )
     return out
+
+
+def _sign_in_note(drv, spec, rec: dict) -> str | None:
+    """After a start that did not run because nobody is signed in at the computer (Windows, ORCH-6669)."""
+    if not drv.status(spec).signed_out:
+        return None
+    then = (
+        "It starts when you sign in there."
+        if rec.get("auto")
+        else f"Sign in there, then start it: orch services start {rec['id']}"
+    )
+    return f"{rec['name']} is not running: {watch.SIGN_IN_WHY}. {then}"
 
 
 def _no_log_why(root: Path, drv, spec, since: float) -> str:
@@ -577,7 +594,72 @@ def _external_note(drv, spec) -> str | None:
     return note
 
 
+def _share_port_note(root: Path, rec: dict) -> str | None:
+    """services add: the command names a port of the range folders are shared on, but the service was given no
+    --port, so orch does not know the port is in use (ORCH-5305: a share then lost its port to such a service)."""
+    if rec.get("port") is not None:
+        return None
+    from . import share
+
+    try:
+        ports = set(share.settings(root)["ports"])
+    except Refused:  # sharing is not set up here: no range to compare with
+        return None
+    named = {int(n) for a in rec["command"] for n in re.findall(r"(?<![\w.])\d{4,5}(?![\w.])", a)}
+    hit = sorted(named & ports)
+    if not hit:
+        return None
+    return (
+        f"Its command names port {hit[0]}, one of the ports orch shares folders on (share_ports), but it was added "
+        f"without --port, so orch cannot see that it uses the port. Add it again with --port {hit[0]}: "
+        f"orch services remove {rec['id']}, then the same orch services add with --port {hit[0]}."
+    )
+
+
+def _person_only_at_login() -> None:
+    """ORCH-5172: a job that starts at login runs outside any helper run, and orch pause does not stop it."""
+    from orch import tickets
+
+    if tickets.agent_tool() or os.environ.get("ORCH_RUN"):
+        raise Refused(
+            "Only a person makes a service start at login. Add it without --auto, or ask them on your "
+            "ticket with orch ask."
+        )
+
+
+def _own(root: Path, rec: dict) -> bool:
+    """A service the helper's own ticket made. An adopted job is the person's own, whoever took it over."""
+    made_by, tid = rec.get("made_by"), os.environ.get("ORCH_TICKET")
+    if rec.get("adopted") is not None or not tid or not isinstance(made_by, dict):
+        return False
+    try:
+        return made_by.get("ticket") == _ticket_key(root, tid)
+    except Refused:
+        return False
+
+
+def _may_end(root: Path, what: str, by: str | None = None) -> None:
+    """ORCH-6228: ending what is not the helper's own goes through the core's helper-shell guard (a person, a test
+    workspace, or no helper and no remote sign-in: allowed). Manifest `checks_own_stop`: the core asks nothing."""
+    try:
+        from orch import service_guard
+    except ImportError:
+        raise Refused("Could not check who may stop services. Update orch and try again.") from None
+    try:
+        service_guard.require_change(root, by)
+    except Exception as e:
+        if e.__class__.__name__ != "Refused":
+            raise
+        raise Refused(
+            f"While helpers or remote sign-in are active, a helper may stop, restart or remove only the services "
+            f"of its own ticket, and {what}. Use orch ask to ask the person to do it from their own terminal "
+            "or a card."
+        ) from None
+
+
 def cmd_add(args, root: Path) -> int:
+    if args.auto:
+        _person_only_at_login()
     sid = store.check_id(args.id)
     if store.exists(root, sid):
         raise Refused(f"There is already a service {sid}. Pick another id, or remove it first.")
@@ -590,6 +672,8 @@ def cmd_add(args, root: Path) -> int:
         "auto": bool(args.auto),
         "created_at": store.now(),
     }
+    if args.closes_itself:
+        rec["closes_itself"] = True
     port = store.check_port(args.port)
     if port is not None:
         rec["port"] = port
@@ -605,11 +689,11 @@ def cmd_add(args, root: Path) -> int:
     spec = _spec(root, rec, wid)
     _refuse_protected(drv, spec)
     store.create(root, rec)  # refused when a second add of the same id got there first
-    old_log = store.set_aside_old_log(root, sid, wid)  # a re-used id starts with an empty log (ORCH-1131)
-    spec.log.parent.mkdir(parents=True, exist_ok=True)
     try:
+        old_log = store.set_aside_old_log(root, sid, wid)  # a re-used id starts with an empty log (ORCH-1131)
+        spec.log.parent.mkdir(parents=True, exist_ok=True)
         drv.install(spec)
-    except Refused:
+    except (Refused, OSError):  # nothing half-added stays: the id is free for the next try
         store.delete(root, sid)
         raise
     store.mark(root, sid, False)
@@ -626,6 +710,8 @@ def cmd_add(args, root: Path) -> int:
         nxt = f"Added {rec['name']}; it is running."
     elif verdict == "starting":
         nxt = f"Added {rec['name']}; it was started and is still starting. Check later: orch services list"
+    elif args.start and (waits := _sign_in_note(drv, spec, rec)):
+        nxt = f"Added {rec['name']}. {waits}"
     elif args.start:
         nxt = (
             f"Added {rec['name']} and started it, but it did not stay running."
@@ -636,7 +722,8 @@ def cmd_add(args, root: Path) -> int:
         nxt = f"Added {rec['name']}. Start it: orch services start {sid}"
     if old_log is not None:
         nxt += f"\nIt starts with an empty log; the log of the earlier service {sid} was moved to {_shown_log(root, old_log)}."
-    return _emit_kept(args, drv, {"service": row, "next": nxt}, nxt, _external_note(drv, spec))
+    note = " ".join(x for x in (_external_note(drv, spec), _share_port_note(root, rec)) if x) or None
+    return _emit_kept(args, drv, {"service": row, "next": nxt}, nxt, note)
 
 
 def _emit_kept(args, drv, data: dict, text: str, note: str | None = None) -> int:
@@ -654,6 +741,10 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
     if verb == "adopt":
         return cmd_adopt(args, root, sid)
     rec = store.get(root, sid)
+    if verb in ("stop", "restart", "remove") and not _own(root, rec):
+        _may_end(root, f"{rec['name']} is not one of them", getattr(args, "by", None))
+    if verb == "auto-on":
+        _person_only_at_login()
     if verb in ("important-on", "important-off"):  # only the record changes: no driver, the job keeps running
         want = verb == "important-on"
         if bool(rec.get("important")) != want:
@@ -670,6 +761,7 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
             row = _row(root, rec, None)
         return _emit(args, {"service": row, "next": nxt}, nxt)
     if verb == "remove" and rec.get("adopted") is not None:  # orch did not make its entry: only forget it
+        watch.drop_question(root, rec)
         store.delete(root, rec["id"])
         nxt = f"{rec['name']} is no longer managed by orch; the job itself is left as it is on this computer."
         return _emit(args, {"removed": rec["id"], "forgotten": True, "next": nxt}, nxt)
@@ -693,6 +785,7 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
     if verb == "remove":
         spec = _spec(root, rec, wid, strict=False)
         drv.uninstall(spec)
+        watch.drop_question(root, rec)
         try:
             store.delete(root, sid)
         except OSError as e:  # the job is gone, its record is not: say so instead of a silent half-remove
@@ -729,7 +822,7 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
     if verdict == "starting":
         nxt = f"{rec['name']} is still starting. Check later: orch services list"
     elif verdict is not None and (verdict == "stopped" or row["state"] != "running"):
-        nxt = (
+        nxt = _sign_in_note(drv, spec, rec) or (
             f"{rec['name']} did not stay running."
             f"{_why_stopped(root, drv, spec, started) or _no_log_why(root, drv, spec, started)}"
             f" Read its log: orch services log {sid}"
@@ -742,7 +835,16 @@ def cmd_leave(args, root: Path) -> int:
     service tool for this workspace, so nothing of orch keeps running or starts again at the next sign-in, and the
     orch tool folder can be removed (ORCH-3664: a running keeper held it on Windows). The logs stay. Adopted jobs were
     not made by orch: they are left as they are. Any service that cannot be removed: exit 2 with the one next step."""
+    _may_end(root, "this would remove every service")
     recs, bad = store.load_all(root)
+    if getattr(args, "look", False):  # `orch addon remove services` asks what stays; nothing is changed
+        left = [r["name"] for r in recs if r.get("adopted") is None]
+        nxt = (
+            f"Still on this computer: {', '.join(left)}."
+            if left
+            else "No services are left on this computer."
+        )
+        return _emit(args, {"left": left, "next": nxt}, nxt)
     if bad:
         raise Refused(
             f"{bad} service file(s) in {store.records_dir(root)} cannot be read, so orch cannot remove their"
@@ -787,15 +889,28 @@ def cmd_log(args, root: Path) -> int:
     if args.json:
         print(json.dumps({"id": rec["id"], "lines": lines}, ensure_ascii=False))
         return 0
-    print("\n".join(lines) if lines else no_log_text(rec))
+    print("\n".join(lines) if lines else no_log_text(rec, _is_failing(root, rec)))
     return 0
 
 
-def no_log_text(rec: dict) -> str:
-    """What to say when there is nothing to show: an adopted job whose own log orch cannot find keeps none here."""
+def _is_failing(root: Path, rec: dict) -> bool:
+    """Whether the list shows this service as Failing now; False when that cannot be read (the log still answers)."""
+    try:
+        return _state(root, _driver(), rec, _workspace_id(root))["state"] == "failing"
+    except (Refused, OSError):
+        return False
+
+
+def no_log_text(rec: dict, failing: bool = False, page: bool = False) -> str:
+    """What to say when there is nothing to show, for `orch services log` and the Services page (one text,
+    ORCH-5664). An adopted job whose own log orch cannot find keeps none here. A failing service with an empty
+    log gives no reason: say so and the next step (ORCH-2525), on the page its Restart button."""
     a = _adopted(rec)
     if a and not _has_own_log(a):
         return "orch keeps no log for this job."
+    if failing and not a:
+        step = "Try Restart." if page else f"Try: orch services restart {rec['id']}"
+        return f"{rec['name']} is not running and wrote no log, so no reason is known. {step}"
     return f"{rec['name']} has not written anything yet."
 
 
@@ -963,6 +1078,7 @@ def cmd_checker(args, root: Path) -> int:
         text = f"The regular check runs: every {service.EVERY_SECS} seconds (pid {pid})."
         return _emit(args, {"running": True, "pid": pid}, text)
     if args.cmd == "stop":
+        _may_end(root, "the regular check belongs to no ticket")
         stopped = service.stop(root)
         text = "The regular check stopped." if stopped else "The regular check was not running."
         keep = _still_running(root)
@@ -1147,6 +1263,7 @@ def main(argv=None) -> int:
     s.add_argument("--cwd")
     s.add_argument("--auto", action="store_true")
     s.add_argument("--start", action="store_true")
+    s.add_argument("--closes-itself", action="store_true")
     s = p("share")
     s.add_argument("folder")
     s.add_argument("--ticket", required=True)
@@ -1157,7 +1274,7 @@ def main(argv=None) -> int:
     for verb in ("restart", "remove"):
         p(verb).add_argument("id")
     p("status")
-    sub.add_parser("watch", help=argparse.SUPPRESS)
+    sub.add_parser("watch")  # no help text: argparse then leaves it out of the list
     for name in ("auto", "important"):
         s = p(name)
         s.add_argument("id")
@@ -1170,7 +1287,7 @@ def main(argv=None) -> int:
     s.add_argument("--by")
     p("view")
     p("needs")
-    p("leave")
+    p("leave").add_argument("--look", action="store_true")
     want_json = "--json" in argv
     try:
         args = ap.parse_args(argv)
@@ -1187,6 +1304,10 @@ def main(argv=None) -> int:
     try:
         return run(args)
     except Refused as e:
+        with contextlib.suppress(Exception):  # the core counts it with its words and its command (#6821)
+            from orch import refusals
+
+            refusals.hand(e, ap, argv)
         return _fail(args, str(e))
     except BrokenPipeError:  # the reader went away (orch ... | head): as before
         raise

@@ -6,10 +6,10 @@ final class ConversationUITests: XCTestCase {
 
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES"] + extra
         app.launch()
         // -openChat lands on the workspace page (General row + topics): open General when that is what we asked for.
-        if !extra.contains("-openTicket"), let g = Optional(app.buttons["general-ws_pilatus001"]), g.waitForExistence(timeout: 15) { g.tap() }
+        if !extra.contains("-openTicket"), let g = Optional(app.buttons["general-ws_pilatus001"]), g.waitToTap(timeout: 15) { g.tap() }
         return app
     }
     /// Waits for an element; on failure the message carries the screen's accessibility tree (CI logs are quiet).
@@ -31,16 +31,36 @@ final class ConversationUITests: XCTestCase {
         XCTAssertFalse((field.value as? String ?? "").contains("totals"), "the field is empty again")
     }
 
-    func testHeaderUsesWorkspaceNameAndRoundIconActions() {
+    /// ORCH-4238: iOS (or the person) ends the app in the middle of a text; it is in the field after the next start.
+    func testATypedTextIsStillThereAfterTheAppWasKilled() {
+        let app = launch(["-openChat", "ws_pilatus001"])
+        let field = el(app, "composer-field")
+        must(app, field, "composer-field")
+        field.tap(); field.typeText("Half a thought about the totals")
+        Thread.sleep(forTimeInterval: 2)   // written half a second after the last letter; a busy CI Mac is slower
+        app.terminate()
+
+        let again = XCUIApplication()
+        again.launchArguments += ["-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES", "-openChat", "ws_pilatus001"]
+        again.launch()
+        let general = again.buttons["general-ws_pilatus001"]
+        if general.waitToTap(timeout: 15) { general.tap() }
+        let kept = el(again, "composer-field")
+        must(again, kept, "composer-field after the restart")
+        let there = expectation(for: NSPredicate(format: "value CONTAINS 'Half a thought about the totals'"), evaluatedWith: kept)
+        wait(for: [there], timeout: 10)
+        XCTAssertTrue(el(again, "composer-send").exists, "and can be sent")
+    }
+
+    func testHeaderSaysGeneralChatAndHasRoundIconActions() {
         let app = launch(["-openChat", "ws_pilatus001"])
         let title = el(app, "chat-title")
         must(app, title, "chat title")
-        XCTAssertFalse(title.label.contains("helper"), "workspace name is the title (P10.12p)")
-        XCTAssertNotEqual(title.label, "Chat")
+        XCTAssertEqual(title.label, "General chat", "one name on the row, the chat and the web app (ORCH-6216)")
         let history = el(app, "chat-history"), info = el(app, "chat-info")
-        must(app, history, "Earlier"); must(app, info, "Info")
-        XCTAssertEqual(history.label, "Earlier")
-        XCTAssertFalse(history.staticTexts["Earlier"].exists)
+        must(app, history, "Older messages"); must(app, info, "Info")
+        XCTAssertEqual(history.label, "Older messages")
+        XCTAssertFalse(history.staticTexts["Older messages"].exists)
         XCTAssertEqual(history.frame.width, 44, accuracy: 1)
         XCTAssertEqual(history.frame.height, 44, accuracy: 1)
         XCTAssertEqual(info.frame.width, history.frame.width, accuracy: 1)
@@ -50,19 +70,22 @@ final class ConversationUITests: XCTestCase {
     }
 
     func testQuestionUndoThenAnswered() {
-        let app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q", "-undoSeconds", "6"])   // 6 s: a busy CI Mac was slower than 3 s to tap Undo
-        let timestamp = el(app, "answer-TIMESTAMP")
-        XCTAssertTrue(timestamp.waitForExistence(timeout: 20))
+        let app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q", "-undoSeconds", "12"])   // 12 s: a busy CI Mac was slower than 6 s to tap Undo
+        let timestamp = el(app, "request-option-timestamp")
+        XCTAssertTrue(timestamp.waitToTap(timeout: 20))
         timestamp.tap()
         let undo = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'undo-'")).firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "the undo window shows")
-        XCTAssertTrue(app.staticTexts["Answered"].exists, "ORCH-3434 pick A: the card reads Answered on the tap, Undo under it")
-        XCTAssertFalse(el(app, "answer-DATE").exists, "the other options leave with the tap")
+        XCTAssertEqual(el(app, "request-chosen").label, "TIMESTAMP", "the tapped answer shows at once, Undo under it")
+        XCTAssertFalse(el(app, "request-option-date").exists, "the other options leave with the tap")
         undo.tap()
-        XCTAssertTrue(el(app, "answer-DATE").waitForExistence(timeout: 5), "back to the open question")
-        el(app, "answer-DATE").tap()
-        XCTAssertTrue(el(app, "question-show-other").waitForExistence(timeout: 20), "answered card with Show other options")
-        XCTAssertTrue(app.staticTexts["Answered"].exists)
+        XCTAssertTrue(el(app, "request-option-date").waitToTap(timeout: 5), "back to the open question")
+        el(app, "request-option-date").tap()
+        let state = app.staticTexts["request-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 30), "the card says it is answered")
+        XCTAssertTrue(state.label.hasPrefix("Answered"), state.label)
+        XCTAssertTrue(app.staticTexts["DATE"].exists, "with the second answer")
+        XCTAssertFalse(app.staticTexts["TIMESTAMP"].exists, "the undone one was not sent")
     }
 
     /// ORCH-3430: under a General text the line says where it went; Move picks a place, Undo takes it back, and after the
@@ -83,7 +106,7 @@ final class ConversationUITests: XCTestCase {
         el(app, "move-to-chat").tap()
         let undo = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-undo-'")).firstMatch
         must(app, undo, "Undo", timeout: 5)
-        XCTAssertTrue(app.staticTexts["Kept in Chat"].exists, "the line says the Move at once")
+        XCTAssertTrue(app.staticTexts["Kept in General chat"].exists, "the line says the Move at once")
         undo.tap()
         must(app, line, "the old line is back after Undo", timeout: 5)
         XCTAssertTrue(line.label.contains("Added to Quarterly numbers"))
@@ -99,7 +122,7 @@ final class ConversationUITests: XCTestCase {
         must(app, card, "the Where does this go? card")
         XCTAssertTrue(app.staticTexts["Where does this go?"].exists)
         let keep = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-pick-' AND identifier ENDSWITH '-chat'")).firstMatch
-        must(app, keep, "Keep in Chat on the card")
+        must(app, keep, "Keep in General chat on the card")
         keep.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-undo-'")).firstMatch.waitForExistence(timeout: 5), "the card's pick has Undo too")
     }

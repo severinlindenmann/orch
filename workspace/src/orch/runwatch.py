@@ -8,12 +8,13 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import time
 from pathlib import Path
 
-from orch import modelpick, runs, runs_live, tickets
+from orch import modelpick, runs, runs_live, termserver, ticketindex, tickets
 
 SCREEN_LINES = 40
 SCREEN_MAX_LINES = 500
@@ -415,7 +416,7 @@ def waiting_on(root: Path, rec: dict | None, ticket: dict | None, table: list | 
         asks = live.get("asks") if isinstance(live.get("asks"), str) else None
         ok = {"kind": "person", "what": "the person's OK on the screen"}
         out.append({**ok, "asks": asks} if asks else ok)
-    if rec and runs.state(rec) == "alive":
+    if runs.snapshot(root, rec=rec).alive:
         for c in tool_commands(rec.get("agent_pid"), table):
             out.append(
                 {
@@ -457,7 +458,7 @@ def signal(rec: dict | None, waits: list[dict]) -> str:
     idle = at its prompt with nothing to wait on: the one that may be stuck."""
     if not rec:
         return "none"
-    st = runs.state(rec)
+    st = runs.snapshot(None, rec=rec).state
     if st == "dead":
         return "ended"
     if st == "maybe-stale":
@@ -475,7 +476,7 @@ HELPER_WORDS = {
     "working": "Working",
     "starting": "Starting",
     "you": "Needs you",
-    "waiting": "On hold",  # never a bare "Waiting": the owner's word for a waiting ticket is Needs you
+    "waiting": "Waiting",  # owner, ORCH-4858: for something that is not you (that is Needs you)
     "idle": "Idle",
     "stuck": "Blocked",  # owner, ORCH-2626: one word, Blocked
     "limit": "Stopped: usage limit",  # ORCH-643: noted by the watcher (limitstop); it continues by itself
@@ -523,12 +524,12 @@ def helper_state(sig: str, waits: list[dict], idle_seconds: int | None) -> dict 
         else:
             key = "waiting"
             # plain words for what it does (ORCH-407), never the program's name
-            # ORCH-2347: "On hold" beside "Running a command" read as two states; the line says what it is
-            # on hold for
+            # ORCH-2347: "Waiting" beside "Running a command" reads as two states; the line says what it
+            # waits for
             cmds = [f"{_hold_for(_doing(w))} · {span(w.get('seconds'))}" for w in waits if _is_cmd(w)]
             other = [w["what"] for w in waits if not _is_cmd(w) and w.get("what") and not _time_passed(w)]
             # a time wait already says "until 07:50": "Waiting until 07:50", never "Waiting for until 07:50";
-            # a time that has passed is no reason to be on hold (ORCH-1465 follow-up)
+            # a time that has passed is no reason to wait (ORCH-1465 follow-up)
             if other:
                 lead = "Waiting " if all(x.startswith("until ") for x in other) else "Waiting for "
                 cmds.append(lead + ", ".join(other))
@@ -589,7 +590,7 @@ def _doing(w: dict) -> str:
 
 
 def _hold_for(did: str) -> str:
-    """What a helper on hold waits for, from what its own command does: 'Running tests' -> 'Waiting for its
+    """What a waiting helper waits for, from what its own command does: 'Running tests' -> 'Waiting for its
     own command: running tests'. Words that already say Waiting stay as they are."""
     if did.startswith("Waiting"):
         return did
@@ -665,10 +666,13 @@ def line(info: dict) -> str:
         idle = f" (quiet for {span(info['idle_seconds'])})" if info.get("idle_seconds") is not None else ""
         return "Waiting on: " + ", ".join(waits) + idle + "."
     if waits and sig == "working":
-        return "Running: " + ", ".join(w["what"] for w in info["waiting_on"] if w["kind"] == "command") + "."
+        commands = [w["what"] for w in info["waiting_on"] if w["kind"] == "command"]
+        # at work with no command of its own: say what the ticket waits on, never "Running: ." (ORCH-5106)
+        return ("Running: " + ", ".join(commands) if commands else "Waiting on: " + ", ".join(waits)) + "."
     return ""
 
 
+@ticketindex.reuse()  # every helper asks for its sub-tickets: one look at the ticket files for all of them
 def list_runs(root: Path) -> list[dict]:
     """Every run this workspace knows (alive or ended without finishing), newest first."""
     records = runs_live.records(root)
@@ -693,7 +697,7 @@ def list_runs(root: Path) -> list[dict]:
                 "model": model,
                 "mode": rec.get("mode"),
                 "by": rec.get("by"),
-                "state": runs.state(rec),
+                "state": runs.snapshot(root, rec=rec).state,
                 "live_state": (rec.get("live") or {}).get("state"),
                 "started_at": rec.get("started_at"),
                 **info,
@@ -736,6 +740,8 @@ def list_text(rows: list[dict], line: list[dict] | None = None) -> str:
 
 
 LOG_TAIL_BYTES = 64 * 1024  # how much of a one-step run's log is read for its last lines
+# Windows: a virus scanner or a sync program holds a new file for a moment; how long log_tail waits for it
+LOG_HELD_WAITS = (0.05, 0.1, 0.2)
 
 
 def log_tail(root: Path, rec: dict, lines: int = SCREEN_LINES) -> list[str]:
@@ -751,14 +757,20 @@ def log_tail(root: Path, rec: dict, lines: int = SCREEN_LINES) -> list[str]:
     with contextlib.suppress(OSError, ValueError):
         if not path.resolve().is_relative_to((root / ".orch" / "run" / "logs").resolve()):
             return []
-    try:
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            start = max(0, f.tell() - LOG_TAIL_BYTES)
-            f.seek(start)
-            data = f.read()
-    except OSError:
-        return []
+    for wait in (*LOG_HELD_WAITS, None):
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                start = max(0, f.tell() - LOG_TAIL_BYTES)
+                f.seek(start)
+                data = f.read()
+            break
+        except PermissionError:  # another program holds it for a moment: that is not "no log"
+            if wait is None:
+                return []
+            time.sleep(wait)
+        except OSError:
+            return []
     raw = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if start:
         raw = raw[1:]  # the first line was cut by the read
@@ -782,7 +794,7 @@ def screen(root: Path, tid: str, lines: int = SCREEN_LINES) -> dict:
     name = runs_live.ref(root, tid)
     if rec and rec.get("mode") != "live":
         if not rec.get("log"):
-            raise Refused(f"The agent on {name} works one step at a time, so there is no screen to show.")
+            raise Refused(f"The helper on {name} works one step at a time, so there is no screen to show.")
         rows = log_tail(root, rec, lines)
         return {
             "ticket": tid,
@@ -912,10 +924,10 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
     todo = []
     out: dict[str, dict] = {}
     for tid in dict.fromkeys(tids):
-        if not tickets._ID_RE.fullmatch(tid or ""):
+        if not tickets.ID_RE.fullmatch(tid or ""):
             continue
         rec = runs.read(root, tid)
-        if not rec or runs.state(rec) != "alive":
+        if not runs.snapshot(root, rec=rec).alive:
             continue
         if rec.get("mode") == "live":
             todo.append(tid)
@@ -923,17 +935,34 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
             out[tid] = {"lines": log_tail(root, rec, n), "log": True}
     if not todo or not runs_live.tmux_bin():
         return out
+    if len(termserver.servers(root)) > 1:  # after a tmux update: one call for each server
+        by: dict[str, list[str]] = {}
+        for tid in todo:
+            by.setdefault(termserver.where(root, tid), []).append(tid)
+        for server, some in by.items():
+            _tails_in(root, server, some, n, out)
+    else:
+        _tails_in(root, None, todo, n, out)
+    return out
+
+
+def _tails_in(root: Path, server: str | None, todo: list[str], n: int, out: dict[str, dict]) -> None:
+    """tails() for the sessions of one terminal server, into `out`."""
+    kw = {"server": server} if server else {}
+    # the mark carries a word made for this call: a screen that shows the mark's own text (a helper reading
+    # orch's code, or the output of this call) cuts nothing and is never taken for another session's screen
+    mark = f"{_TAIL_MARK}{secrets.token_hex(8)} "
     for _ in range(len(todo)):  # tmux stops a chain at the first session that is gone: drop it, read the rest
         args: list[str] = []
         for tid in todo:
-            args += ["display-message", "-p", _TAIL_MARK + tid, ";"]
+            args += ["display-message", "-p", mark + tid, ";"]
             args += ["capture-pane", "-e", "-p", "-J", "-S", f"-{n + 50}", "-t", runs_live.target(tid), ";"]
         try:
-            r = runs_live.tmux(root, *args[:-1], timeout=5)
+            r = runs_live.tmux(root, *args[:-1], timeout=5, **kw)
         except (OSError, subprocess.TimeoutExpired):
-            return out
+            return
         got: list[str] = []
-        for part in r.stdout.split(_TAIL_MARK)[1:]:
+        for part in r.stdout.split(mark)[1:]:
             tid, _, body = part.partition("\n")
             if tid in todo:
                 got.append(tid)
@@ -948,7 +977,6 @@ def tails(root: Path, tids: list[str], lines: int = SCREEN_LINES) -> dict[str, d
         todo = todo[len(got) :]
         if not todo:
             break
-    return out
 
 
 _RAW_GLYPH = re.compile(r"^((?:\x1b\[[0-9;]*m)*)(\s*[>\u276f\u203a]\s?)")

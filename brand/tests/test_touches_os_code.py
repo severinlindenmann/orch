@@ -100,14 +100,14 @@ NAME = re.compile(r"\b(?:github|needs|vars|inputs|steps)(?:\.[A-Za-z_]+)+")
 
 
 def gh_eval(expr: str, ctx: dict[str, str]) -> bool:
-    """A GitHub expression of ci.yml (==, !=, &&, ||, !, startsWith, cancelled) over plain strings; unset = ''."""
+    """A GitHub expression of ci.yml (==, !=, &&, ||, !, contains, startsWith, cancelled) over plain strings; unset = ''."""
     expr = expr.strip()
     if expr.startswith("${{"):
         expr = expr[3:-2]
     py = NAME.sub(lambda m: repr(ctx.get(m.group(0), "")), expr)
     py = py.replace("&&", " and ").replace("||", " or ").replace("cancelled()", "False")
     py = re.sub(r"!(?!=)", " not ", py).replace("startsWith", "str.startswith")
-    return bool(eval(py, {"__builtins__": {}, "str": str}))  # our own workflow text
+    return bool(eval(py, {"__builtins__": {}, "str": str, "contains": lambda a, b: b in a}))  # our own text
 
 
 def ci_line(pattern: str) -> str:
@@ -168,4 +168,6 @@ def test_the_cli_smoke_stays_on_every_pull_request_that_touches_the_cli():
 def test_the_os_code_list_has_one_home():
     # ci.yml asks the script; no second file list for "os code" in a workflow
     assert CI.count("touches_os_code.py --base") == 1
-    assert "procs" not in CI and "winacl" not in CI
+    # (the filter `wall` names the orch modules the browser add-on imports, ORCH-4971: not a list of os code)
+    rest = re.sub(r"^ +wall: \[.*\]$", "", CI, flags=re.MULTILINE)
+    assert "procs" not in rest and "winacl" not in rest

@@ -125,7 +125,7 @@ def test_a_plain_init_with_no_agent_says_ready_first(proj, run, monkeypatch, aga
         assert run("init")[0] == 0
     code, out, _ = run("init")  # no terminal, no agent on this computer
     assert code == 0 and out.startswith(init.READY + "\n")
-    assert init.NO_AGENT in out and init.CAN_USE not in out and init.CONSENT in out
+    assert init.NO_AGENT in out and init.DETAILS in out
     assert init.optional_line(["dashboard"]) in out
     assert out.rstrip().endswith('Next: orch ticket new "<title>"')  # never another init
 
@@ -144,10 +144,23 @@ def test_init_json_stays_one_document(proj, run, monkeypatch):
 
 
 def test_recommended_turns_on_and_offers_nothing_more(proj, run, monkeypatch):
-    monkeypatch.setattr(init, "recommended", lambda *a, **k: ["dashboard"])
+    from orch import addons
+
+    monkeypatch.setattr(init, "recommended", lambda *a, **k: ["dashboard", "focus"])
+    monkeypatch.setattr(addons, "discover", lambda: {"focus": {"dashboard": {"label": "Live"}}})
     code, out, _ = run("init", "--recommended", "--yes")
-    assert code == 0 and out.startswith(init.READY) and "Turned on: dashboard" in out
+    assert code == 0 and out.startswith(init.READY)
+    assert "Turned on   Dashboard, Live\n" in out  # as the page names them
     assert "Optional    " not in out and out.rstrip().endswith('Next: orch ticket new "<title>"')
+
+
+def test_next_is_the_dashboard_only_for_a_person_with_it_on(proj, run, monkeypatch):
+    from orch import addons
+
+    monkeypatch.setattr(addons, "active", lambda root: {"dashboard": {}})
+    assert run("init")[1].rstrip().endswith("Next: open the dashboard: orch login")
+    monkeypatch.setenv("CLAUDECODE", "1")  # a helper cannot sign in for the person
+    assert "orch login" not in run("init")[1]
 
 
 def _one_recommended(monkeypatch):
@@ -177,6 +190,26 @@ def test_declined_at_a_terminal_ready_first_then_nothing_turned_on(proj, run, mo
     assert code == 2 and out.startswith(init.READY) and init.NO_AGENT in out
     assert "Not confirmed, so no add-on was turned on. Local tickets work here" in err
     assert [a for a in asked if a.startswith("None found here")]  # the optional agent question, declined
+
+
+@pytest.mark.parametrize(
+    ("typed", "yes"),
+    [("\n", True), ("y\n", True), ("Yes\n", True), ("no\n", False), ("what\n", False), ("", False)],
+)
+def test_enter_means_yes_for_the_recommended_ones(proj, run, monkeypatch, typed, yes):
+    from orch import addons
+
+    _one_recommended(monkeypatch)
+    turned = []
+    monkeypatch.setattr(addons, "add", lambda root, n, **k: turned.append(n))
+    monkeypatch.setattr(term, "is_terminal", lambda f: True)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "")
+    monkeypatch.setattr("sys.stdin.readline", lambda: typed)
+    code, out, err = run("init", "--recommended", "--no-starter")
+    assert "Turn these on? [Y/n]" in err
+    # "" is a closed input: nobody said yes
+    assert turned == (["x"] if yes else []) and code == (0 if yes else 2)
+    assert ("Turned on   " in out and "Next: " in out) if yes else "Not confirmed" in err
 
 
 def test_no_agent_at_a_terminal_the_question_comes_after_ready(proj, run, monkeypatch, capsys):

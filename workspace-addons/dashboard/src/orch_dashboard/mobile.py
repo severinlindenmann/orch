@@ -177,6 +177,30 @@ def _contact_take_back(a):
     return ["relay", "always", "take-back"], [], [gid]
 
 
+def _request_reason(a):
+    """ORCH-6261: "Add a reason" under a request declined here: `orch relay reason <ticket> "<line>"` (the owner)."""
+    acts = _actions()
+    acts._only(a, ("ticket", "text"))
+    text = acts._text(a.get("text"), "reason")
+    if len(text) > 200:
+        raise _bad("A reason is one line of up to 200 characters.")
+    return ["relay", "reason", acts._tid(a.get("ticket"))], [], [text]
+
+
+# the two rights of a workspace card on the Relay page, as actions of the Always list
+ALWAYS_ACTIONS = ("make_ticket", "start_ticket")
+
+
+def _contact_give_always(a):
+    """Relay page, what a workspace may do here (ORCH-4462): `orch relay always add <ws> <action>` for one
+    workspace and one of the card's two rights. A signed-in person's click only (PERSON_GRANT_OPS)."""
+    _actions()._only(a, ("peer", "action"))
+    action = a.get("action")
+    if not (isinstance(action, str) and action in ALWAYS_ACTIONS):
+        raise _bad("Choose what to allow.")
+    return ["relay", "always", "add"], [], [_contact_peer(a.get("peer")), action]
+
+
 def _contact_withdraw(a):
     """Contacts (ORCH-1203): Stop trusting a contact at once; its messages wait again."""
     _actions()._only(a, ("peer",))
@@ -187,6 +211,68 @@ def _contact_withdraw(a):
 # the same path as the terminal (ORCH-2748: the token is never in an argv, so never in the process list).
 def _relay_connect(root, orch_bin, args, session):
     return _actions().paste_connect(root, orch_bin, args, session, "relay", "line")
+
+
+def workspace_name(root: Path, ws_id: str) -> str:
+    """The name of a connected workspace from the saved list (no network), "" when it is not known (ORCH-5470).
+    A name from the relay is data: one cleaned line."""
+    try:
+        from orch import relay
+        from orch.text import clean_untrusted
+
+        name = " ".join(clean_untrusted(relay.name_of(root, ws_id), 60).split())
+    except Exception:  # noqa: BLE001 - an older orch core or an unreadable list: no name
+        return ""
+    return "" if name == ws_id else name
+
+
+def relay_refused(root: Path, name: str) -> str:
+    """Settings > Relay (ORCH-5547): why the relay does not accept this workspace here any more (it moved to another
+    computer, or was unlinked), as the last call heard it (no network). "" while it is accepted."""
+    if name != "relay":
+        return ""
+    try:
+        from orch import relay
+
+        return (relay.key_refused(root) or "")[:300]
+    except Exception:  # noqa: BLE001 - an older orch core: it cannot say
+        return ""
+
+
+def start_rule(root: Path, name: str, w: dict) -> dict:
+    """Settings > Relay, one workspace's row (ORCH-6262): its id, whether it may ask this workspace at all, whether
+    its requests start by themselves, and the ids Take back ends. {} when that cannot be read: a row with no choice."""
+    ws = w.get("id")
+    if name != "relay" or not (isinstance(ws, str) and PEER.fullmatch(ws)):
+        return {}
+    try:
+        from orch import grants
+
+        rule = grants.start_rule(root, ws)
+    except Exception:  # noqa: BLE001 - an older orch core or an unreadable list
+        return {}
+    may = w.get("accepts_from") if isinstance(w.get("accepts_from"), dict) else {}
+    return {
+        "id": ws,
+        "may_ask": any(may.get(k) for k in ("text", "files", "delegate")),
+        "starts": rule["starts"] is True,
+        "grants": [g for g in rule["grants"] if GRANT_ID.fullmatch(g)],
+    }
+
+
+def peer_file(root: Path, mid: str) -> tuple[str, bytes] | None:
+    """ORCH-5126: the file another workspace sent with message `mid`: (the name to save it under, its bytes),
+    or None when it cannot be had (not a file, gone from the relay, not what the message says). Core's one
+    fetch, the one behind `orch relay download`; nothing is written into the workspace for a click."""
+    try:
+        from orch import relay
+        from orch.errors import Refused
+    except ImportError:
+        return None
+    try:
+        return relay.received_file(root, mid)
+    except (Refused, OSError, ValueError, KeyError):
+        return None
 
 
 def web_app_detail(root: Path, name: str) -> dict | None:
@@ -254,20 +340,34 @@ _WEBHOOKS: dict = {}
 WEBHOOK_ID = re.compile(r"wh_[a-z0-9]{10}")
 
 
+def _webhooks_made(root: Path) -> int:
+    """When this workspace last made a webhook (orch relay webhook new): the kept lists then lack it."""
+    from orch import webhooklog
+
+    return webhooklog.made_at(root)
+
+
 def load_webhooks(root: Path, orch_bin: str | None, fresh: bool = False) -> dict | None:
     from .data import run_orch  # late: data imports this file
 
     key = (orch_bin, str(root))
     hit = _WEBHOOKS.get(key)
-    if hit and not fresh and time.monotonic() - hit[0] < WEBHOOKS_TTL:
+    if hit and not fresh and time.monotonic() - hit[0] < WEBHOOKS_TTL and hit[2] == _webhooks_made(root):
         return hit[1]
+    made = _webhooks_made(root)  # before the read: one made during it is asked for again
     d = run_orch(orch_bin, ["relay", "webhook", "view", "--json"], root, timeout=20.0)
     if not isinstance(d, dict):
         return (
             hit[1] if hit else None
         )  # the relay took too long: the last answer, if any, rather than nothing
-    _WEBHOOKS[key] = (time.monotonic(), d)
+    _WEBHOOKS[key] = (time.monotonic(), d, made)
     return d
+
+
+def forget_webhooks() -> None:
+    """After a write (Turn off): every page's next read asks again, not only the page that clicked (it sends
+    `fresh`); another open page was given the kept list with the deleted webhook for up to a minute."""
+    _WEBHOOKS.clear()
 
 
 def _webhook_off(a):
@@ -285,6 +385,17 @@ MOBILE_STDIN_OPS = {
 }
 
 
+# ORCH-4980: talking to phones and connected workspaces is work on tickets; the connection itself, who is trusted and
+# the webhooks are the owner's (actions.EVERYONE_OPS).
+EVERYONE_MOBILE_OPS = frozenset(
+    {
+        *("message.send", "relay.reply", "relay.topic"),
+        *("group.say", "group.share", "group.add", "group.remove"),
+    }
+)
+
+
+MOBILE_REPLY_OPS = ("relay.reply",)  # an answer to one of their messages, written by the person
 MOBILE_OPS = {
     "group.say": _group_say,
     "group.share": _group_share,
@@ -296,7 +407,9 @@ MOBILE_OPS = {
     "message.send": _relay_send,
     "contact.accept": _contact_accept,  # the Contacts block (ORCH-1203)
     "contact.withdraw": _contact_withdraw,
+    "request.reason": _request_reason,
     "contact.take_back": _contact_take_back,  # chat info: Take back an Always (ORCH-2538)
+    "contact.give_always": _contact_give_always,  # the Relay page's Always allow (ORCH-4462)
 }
 
 
@@ -490,7 +603,7 @@ def mark_chat_history(t: dict) -> None:
 
 def settled_labels(root: Path | None, tid: str) -> dict[str, str]:
     """{question id: label} for a ticket's questions a device answered and the relay settled, before this
-    workspace checked the answer itself (message-standard.md §12.4: "Answered on the phone · from the relay").
+    workspace checked the answer itself (message-standard.md §12.4: "Answered on the phone · sent").
     Empty with an older core or no relay add-on."""
     if root is None:
         return {}

@@ -3,6 +3,7 @@ module only reads the arguments and prints."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 
@@ -373,7 +374,7 @@ def _reports_text(res: dict) -> str:
             t = c["ticket"] or {}
             tail = f'  (answer: orch answer {t.get("key") or t.get("id")} {q["id"]} "<answer>")'
         elif q:
-            tail = f"  (answered: {q['answer']})"
+            tail = f"  (answered: {q['said']})"
         out.append(f"{(c.get('at') or '')[:16]}  {c['text']}{tail}")
     return "\n".join(out)
 
@@ -384,13 +385,20 @@ def _work(args, root: Path, cmd: str, by: str) -> bool:
     if cmd == "send":
         r = spaces_work.send(root, args.space, args.item, by, model=args.model, agent=args.agent)
         made = f"Made the to-do {args.item} into {r['key']}. " if r["made"] else ""
-        _out(args, {"ok": True, **r}, f"{made}Sent a helper off on {r['key']}. Its work shows on the ticket.")
+        kept = spaces_work.kept_words(args.item, r["kept"])
+        _out(
+            args,
+            {"ok": True, **r},
+            f"{made}Sent a helper off on {r['key']}. Its work shows on the ticket.{kept}",
+        )
         return True
     if cmd == "run":
         return _run_now(args, root, by)
     if cmd == "unrun":
         r = spaces_work.take_out(root, args.space, args.item, by)
-        _out(args, {"ok": True, **r}, "Taken out of Run now: " + ", ".join(r["taken"]))
+        said = ["Taken out of Run now: " + ", ".join(r["taken"])]
+        said += [f"{k} still waits {words} and starts later" for k, words in r["waits"].items()]
+        _out(args, {"ok": True, **r}, "\n".join(said))
         return True
     if cmd == "hold":
         import os
@@ -403,6 +411,9 @@ def _work(args, root: Path, cmd: str, by: str) -> bool:
                 agent = adapters.chosen(root)
             except Refused:
                 agent = "generic"
+        for ref in args.tickets:  # ORCH-4721: a lead orch started sends helpers off, one per ticket
+            with contextlib.suppress(FileNotFoundError):  # an unknown ticket is said by hold itself
+                runs.one_ticket(root, tickets.resolve(root, ref))
         r = spaces_work.hold(root, args.space, args.tickets, by, agent, claimant=runs.claimant())
         lines = []
         if r["held"]:

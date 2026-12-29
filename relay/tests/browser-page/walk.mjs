@@ -110,8 +110,8 @@ await step('write and read', async () => {
   check(await waitFor(async () => (await pp.getByText('Tulips are on the list now.').count()) > 0, 20000), 'the helper\'s reply shows without reloading');
   check(await fits(pp), 'the chat fits the phone');
   const mine = pp.locator('.msg-row.mine', { hasText: 'Add tulips too, please.' }).first();
-  const settled = await waitFor(async () => /Sent/.test(await mine.innerText()), 10000);
-  check(settled, 'her text says Sent once the workspace took it: ' + (await mine.innerText()).replace(/\s+/g, ' '));
+  const settled = await waitFor(async () => /Delivered/.test(await mine.innerText()), 10000);
+  check(settled, 'her text says Delivered once the workspace took it: ' + (await mine.innerText()).replace(/\s+/g, ' '));
   await shot(pp, 'android-chat');
   await pp.locator('[data-back]').first().tap();
   check(await pp.locator('#tabbar').isVisible(), 'Back returns to the list with the bottom bar');

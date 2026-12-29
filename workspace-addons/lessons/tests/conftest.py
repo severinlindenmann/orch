@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -41,6 +42,10 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.setenv("ORCH_ROOT", str(root))
     for k in ("ORCH_RUN", "ORCH_AGENT"):
         monkeypatch.delenv(k, raising=False)
+    from orch import adapters
+
+    for k in set(os.environ) - set(adapters.human_environ(os.environ)) - set(adapters.RUN_ENV):
+        monkeypatch.delenv(k, raising=False)  # a test run started by a helper speaks as the person too
     return root
 
 

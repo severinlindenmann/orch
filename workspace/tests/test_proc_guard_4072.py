@@ -55,3 +55,51 @@ def test_sweep_stops_a_real_leftover_program_with_its_group(tmp_path):
         if p.poll() is None:
             p.kill()
             p.wait(5)
+
+
+def _child(*argv):
+    return subprocess.Popen([sys.executable, "-c", *argv], start_new_session=True)
+
+
+def test_end_own_waits_for_a_helper_that_ends_and_stops_one_that_does_not():
+    """ORCH-6169: only the programs it is told about, and only children of this process."""
+    soon, never, other = (
+        _child("import time; time.sleep(0.4)"),
+        _child("import time; time.sleep(60)"),
+        _child("import time; time.sleep(60)"),
+    )
+    grand = subprocess.run(  # a program somebody else started: its parent is gone
+        ["sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!"], capture_output=True, text=True, check=True
+    )
+    stranger = int(grand.stdout)
+    try:
+        assert proc_guard.end_own([soon.pid, never.pid, stranger, os.getpid()], wait_s=2) == [never.pid]
+        os.kill(stranger, 0)
+        assert other.poll() is None
+        with pytest.raises(ProcessLookupError):
+            os.kill(never.pid, 0)
+    finally:
+        other.kill()
+        other.wait()
+        os.kill(stranger, 9)
+
+
+def test_a_helper_a_test_started_is_gone_when_the_test_is_over(proj, new_ticket, request):
+    """The clean-up every test has (conftest `_helpers_end_with_their_test`), looked at after it ran."""
+    from orch import runs
+
+    tid = new_ticket()
+    rec = runs.claim(proj, tid, "human:t", "fake", "oneshot")
+    p = _child("import time; time.sleep(1)")
+    runs.set_process(proj, tid, rec["run"], p.pid)
+    left.append(p.pid)
+
+
+left: list[int] = []
+
+
+def test_the_helper_of_the_test_before_is_gone():
+    if not left:
+        pytest.skip("runs after the test before it")
+    with pytest.raises(ProcessLookupError):
+        os.kill(left.pop(), 0)

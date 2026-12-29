@@ -4,6 +4,7 @@ the decoy tests prove that nothing but this workspace's own, exactly-named copie
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -227,6 +228,59 @@ def test_rmtree_nofollow_refuses_a_top_that_is_a_link(tmp_path):
     link.symlink_to(t)
     assert not worktrees.rmtree_nofollow(link)
     assert (t / "f").read_text() == "keep" and link.is_symlink()
+
+
+def test_the_windows_walk_empties_a_folder_deeper_than_260_characters(tmp_path, monkeypatch):
+    """Windows (long paths off, the default) refuses a plain path over 260 characters; only the long form
+    (\\\\?\\...) reaches it. The walk asked "is this a link?" with the plain path: the refusal counted as
+    "a link", so a deep folder (node_modules) was never emptied and the copy stayed in the trash for good.
+    Here the long form is a path with two leading slashes (the same file on POSIX)."""
+    import shutil
+
+    real = os.lstat
+
+    def lstat(p, *a, **k):
+        text = os.fspath(p)
+        if len(text) > 260 and not text.startswith("//"):
+            raise FileNotFoundError(3, "The system cannot find the path specified", text)
+        return real(p, *a, **k)
+
+    top = tmp_path / "trash"
+    deep = top
+    while len(str(deep)) < 300:
+        deep /= "node_modules_part"
+    deep.mkdir(parents=True)
+    (deep / "a.js").write_text("x")
+    monkeypatch.setattr(worktrees, "_long", lambda p: p if p.startswith("//") else "/" + os.path.abspath(p))
+    monkeypatch.setattr(os, "lstat", lstat)
+    monkeypatch.setattr(shutil.rmtree, "avoids_symlink_attacks", False)  # take the Windows walk
+    assert worktrees.rmtree_nofollow(top) is True
+
+
+def test_the_windows_walk_still_never_follows_a_link(tmp_path, monkeypatch):
+    import shutil
+
+    target = tmp_path / "outside"
+    target.mkdir()
+    (target / "precious.txt").write_text("keep")
+    top = tmp_path / "trash"
+    (top / "sub").mkdir(parents=True)
+    (top / "sub" / "escape").symlink_to(target)
+    monkeypatch.setattr(shutil.rmtree, "avoids_symlink_attacks", False)
+    assert worktrees.rmtree_nofollow(top) is True
+    assert (target / "precious.txt").read_text() == "keep"
+
+
+def test_the_long_form_of_a_share_names_unc(monkeypatch):
+    """`\\\\?\\` in front of `\\\\server\\share` is no path at all: with the copies on a share (a company
+    profile kept on a server) nothing could be listed and nothing was ever deleted."""
+    import ntpath
+    import types
+
+    monkeypatch.setattr(worktrees, "os", types.SimpleNamespace(name="nt", path=ntpath))
+    assert worktrees._long(r"\\server\share\orch-wt\x") == r"\\?\UNC\server\share\orch-wt\x"
+    assert worktrees._long(r"C:\Users\me\orch-wt\x") == r"\\?\C:\Users\me\orch-wt\x"
+    assert worktrees._long(r"\\?\C:\x") == r"\\?\C:\x"
 
 
 def test_remove_only_for_ticket_ids_and_never_raises(repo):
@@ -740,6 +794,29 @@ def test_transcripts_and_trust_of_a_removed_copy_go_and_nothing_else(repo):
     assert set(doc["projects"]) == {str(p2.resolve()), str(repo.resolve())}
 
 
+def test_the_trust_entry_in_an_accounts_own_folder_goes_too(repo, tmp_path, monkeypatch):
+    """ORCH-5763: a start on a stored subscription marks the copy in that account's tool folder as well."""
+    home = tmp_path / "acct-home"
+    monkeypatch.setenv("HOME", str(home))
+    p, p2 = make(repo, 0), make(repo, 1)
+    files = [home / ".claude-swap-backup" / "sessions" / n / ".claude.json" for n in ("1-a", "11-b")]
+    for f in files:
+        f.parent.mkdir(parents=True)
+        entries = {str(q.resolve()): {"hasTrustDialogAccepted": True} for q in (p, p2)}
+        f.write_text(json.dumps({"theme": "dark", "projects": entries}))
+    unrelated = home / ".claude-swap-backup" / "sessions" / "2-c" / ".claude.json"
+    unrelated.parent.mkdir()
+    unrelated.write_text('{"projects": {}}')  # this account never saw the copy: not written at all
+    close(repo, repo.tids[0], "done")
+    for f in files:
+        assert json.loads(f.read_text()) == {
+            "theme": "dark",
+            "projects": {str(p2.resolve()): {"hasTrustDialogAccepted": True}},
+        }
+        assert [x.name for x in f.parent.iterdir()] == [".claude.json"]  # no lock, no temporary file left
+    assert unrelated.read_text() == '{"projects": {}}'
+
+
 def test_a_malformed_claude_json_is_left_untouched(repo):
     t = repo.tids[0]
     make(repo, 0)
@@ -1153,7 +1230,7 @@ def test_retry_live_run_keeps_stale_lock(repo):
         worktrees.retry(repo, t)
     assert lock.exists() and p.is_dir()
     runs.release(repo, t, rec["run"])
-    assert any("approval" in note for note in worktrees.retry(repo, t))
+    assert any("need your OK" in note for note in worktrees.retry(repo, t))
     assert p.exists() and not lock.exists()
     target, _, _ = worktrees.approval_target(repo, t)
     assert worktrees.approve_copy(repo, t, target)["state"] == "merged"
@@ -1815,3 +1892,146 @@ def test_uninstall_with_no_copies_leaves_no_copies_folder(repo, run):
     code, out, _ = run("uninstall")
     assert code == 0 and not copy.exists() and not copy.parent.exists()
     assert branches(repo) == [] and "Still there" not in out
+
+
+# ---------------------------------------------------------------- ORCH-5141: five bugs found by reading
+
+
+def test_a_copy_deleted_by_hand_is_made_again_at_the_next_start(repo):
+    """git still lists a copy whose folder a person deleted, and refused to make it again ("a missing but
+    already registered worktree"): the start then worked in the project folder. Its branch is kept."""
+    t = repo.tids[0]
+    p = make(repo, 0)
+    (p / "work.txt").write_text("saved\n")
+    git(p, "add", "-A")
+    git(p, "commit", "-qm", "work")
+    shutil.rmtree(p)
+    e = worktrees.create(repo, t)
+    assert e and Path(e["path"]) == p and (p / "code.py").is_file()
+    assert (p / "work.txt").read_text() == "saved\n"  # the same branch, with what was committed on it
+
+
+def test_the_note_of_a_trash_folder_deleted_by_hand_goes(repo):
+    """A removed copy that changed after it was saved stays for the person to look at. Once they deleted it,
+    Settings kept saying "1 removed copy changed after being saved" for ever: its note never went."""
+    make(repo, 0)
+    close(repo, repo.tids[0])
+    (entry,) = trash(repo)
+    age_trash(repo)
+    (entry / "late.txt").write_text("written after the copy was removed\n")
+    assert worktrees.empty_trash(repo) is False and worktrees.usage(repo)["changed"] == 1
+    shutil.rmtree(entry)
+    assert worktrees.empty_trash(repo) is True
+    assert worktrees.usage(repo)["changed"] == 0 and pending(repo)["trash"] == []
+    shutil.rmtree(entry.parent)  # no trash folder at all: a note left behind goes as well
+    worktrees._trash_note(repo, repo.tids[0], entry.name)
+    assert worktrees.empty_trash(repo) is True and pending(repo)["trash"] == []
+
+
+def test_a_note_of_a_trash_folder_that_is_there_stays(repo):
+    make(repo, 0)
+    close(repo, repo.tids[0])
+    (entry,) = trash(repo)
+    assert worktrees.empty_trash(repo) is False  # inside the day it waits
+    assert [i["name"] for i in pending(repo)["trash"]] == [entry.name]
+
+
+def test_a_done_ticket_opened_again_no_longer_says_its_work_waits(repo):
+    """Home showed "Apply the changes?" for a ticket in work again, and the click was refused ("Mark this
+    ticket done before bringing it back"). What keeps the copy and its branch does not change."""
+    from orch import needs
+
+    t = repo.tids[0]
+    p = make(repo, 0)
+    (p / "new.txt").write_text("work\n")
+    tickets.set_status(repo, t, "done", "human:test")
+    worktrees.sweep(repo)
+    assert tickets.load(repo, t)["work"]["bring_back"]["state"] == "waiting"
+    assert [r["ticket"] for r in needs.core_rows(repo) if r["kind"] == "copies:bring-back"] == [t]
+
+    tickets.set_status(repo, t, "active", "human:test")
+    assert "bring_back" not in tickets.load(repo, t)["work"]
+    assert [r for r in needs.core_rows(repo) if r["kind"] == "copies:bring-back"] == []
+    worktrees.sweep(repo)
+    assert p.is_dir() and branches(repo) == ["+", f"orch/{t}"]  # the copy and its work stay
+    assert worktrees._unmerged_done_work(repo, t)  # the keep rule still knows this work waits
+
+    tickets.set_status(repo, t, "done", "human:test")  # Done again: judged anew, the row is back
+    worktrees.sweep(repo)
+    assert tickets.load(repo, t)["work"]["bring_back"]["state"] == "waiting"
+    assert [r["ticket"] for r in needs.core_rows(repo) if r["kind"] == "copies:bring-back"] == [t]
+
+
+def test_a_done_ticket_that_is_dropped_keeps_saying_its_work_waits(repo):
+    """Only opening it again withdraws the answer: a dropped Done ticket's work still waits (kept)."""
+    t = repo.tids[0]
+    p = make(repo, 0)
+    (p / "new.txt").write_text("work\n")
+    tickets.set_status(repo, t, "done", "human:test")
+    worktrees.sweep(repo)
+    tickets.set_status(repo, t, "dropped", "human:test")
+    assert tickets.load(repo, t)["work"]["bring_back"]["state"] == "waiting" and p.is_dir()
+
+
+def test_no_cleanup_is_started_once_nothing_is_left_to_clean(repo, monkeypatch):
+    """The copies folder keeps its own .owner file and an empty trash, and the notes file stays (empty):
+    that counted as "something to clean", so every start, run end and status change started a cleanup
+    process, for ever."""
+    called = []
+    monkeypatch.setattr(worktrees, "_spawn_clean", lambda r, flag: called.append(flag))
+    t0, t1 = repo.tids[0], repo.tids[1]
+    make(repo, 0)
+    close(repo, t0)  # dropped: the copy goes to the trash, its merged branch goes
+    p = make(repo, 1)
+    (p / "new.txt").write_text("work\n")
+    close(repo, t1, "done")  # brought back, then removed
+    assert (repo / "new.txt").is_file() and branches(repo) == []
+    called.clear()
+    worktrees.schedule_sweep(repo)
+    assert called == ["--background"]  # two folders wait in the trash
+    assert empty(repo)
+    d = worktrees.copies_dir(repo)
+    assert sorted(x.name for x in d.iterdir()) == [".owner", ".trash"]
+    assert (repo / worktrees.REGISTRY_PENDING).is_file()
+    called.clear()
+    worktrees.schedule_sweep(repo)
+    assert called == []
+    make(repo, 2)  # a copy is there again
+    worktrees.schedule_sweep(repo)
+    assert called == ["--background"]
+
+
+def test_uninstall_names_the_removed_copies_that_still_wait_in_the_trash(repo, run):
+    """R8.5: a closed ticket's copy waits a day in the trash, which nothing empties once orch is gone from
+    the folder; `orch uninstall` left it there (a whole copy of the project) without a word."""
+    t = repo.tids[0]
+    p = make(repo, 0)
+    (p / "ignored.log").write_text("only here\n")
+    close(repo, t)
+    (waiting,) = trash(repo)
+    code, out, err = run("uninstall")
+    assert code == 0, out + err
+    assert waiting.is_dir()  # still inside its day: not deleted
+    assert f"({waiting.parent})." in out and "Delete that folder when you no longer need" in out
+
+
+def test_emptying_another_projects_trash_keeps_the_notes_of_this_one(repo, tmp_path):
+    """A lost note would start the day of waiting again and forget what changed before."""
+    make(repo, 0)
+    close(repo, repo.tids[0])
+    notes = pending(repo)["trash"]
+    assert notes
+    other = tmp_path / "gone"
+    other.mkdir()
+    assert worktrees._empty_trash_in(repo, other, time.monotonic() + 60, grace=False) is True
+    assert pending(repo)["trash"] == notes
+
+
+def test_making_a_copy_leaves_a_persons_missing_worktree_on_gits_list(repo, tmp_path):
+    """Their folder may be on a drive that is not plugged in."""
+    away = tmp_path / "usb"
+    git(repo, "worktree", "add", "-q", "-b", "mine", str(away))
+    shutil.rmtree(away)
+    make(repo, 0)
+    assert str(away.resolve()) in git(repo, "worktree", "list", "--porcelain")
+    git(repo, "worktree", "prune")

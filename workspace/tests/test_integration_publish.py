@@ -1,8 +1,10 @@
 """Optional: runs the real orch-publish server binary. ORCH_PUBLISH_BIN=<path to the built binary>."""
 
+import hashlib
 import json
 import os
 import random
+import shutil
 import socket
 import subprocess
 import time
@@ -152,6 +154,70 @@ def test_app_variables_against_real_server(proj, run, tmp_path, monkeypatch):
         assert urllib.request.urlopen(f"{base}/a/envdemo/").read().decode() == "-"
         assert run("publish", "delete", "envdemo")[0] == 0
         assert not (data / "app-env" / "envdemo.json").exists()
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def test_a_150_mb_plain_link_downloads_unchanged_with_curl(proj, run, tmp_path):
+    """ORCH-5069: what a print shop does. Its end and the rights: publish/tests/rawfiles.rs."""
+    curl = shutil.which("curl")
+    if not curl:
+        pytest.skip("needs curl")
+    port, aport, admin = free_port(), free_port(), "adm" + "x" * 40
+    env = {
+        **os.environ,
+        "PUBLISH_DATA_DIR": str(tmp_path / "data"),
+        "PUBLISH_ADMIN_TOKEN": admin,
+        "PUBLISH_LISTEN": f"127.0.0.1:{port}",
+        "PUBLISH_ADMIN_LISTEN": f"127.0.0.1:{aport}",
+        "PUBLISH_PUBLIC_URL": f"http://127.0.0.1:{port}",
+    }
+    base, log = f"http://127.0.0.1:{port}", tmp_path / "server.log"
+    with log.open("wb") as fh:
+        proc = subprocess.Popen([BIN], env=env, stdout=fh, stderr=fh)
+    try:
+        for _ in range(50):
+            try:
+                urllib.request.urlopen(base + "/health", timeout=1)
+                break
+            except OSError:
+                time.sleep(0.1)
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{aport}/admin/api/workspaces",
+            method="POST",
+            data=json.dumps({"name": "T", "rights": {"files": True, "raw": True}}).encode(),
+            headers={"X-Orch-Admin": admin, "Content-Type": "application/json"},
+        )
+        ws = json.load(urllib.request.urlopen(req))
+        turn_on(proj, "publish")
+        assert run("publish", "connect", base, "--workspace", ws["id"], "--token", ws["token"])[0] == 0
+        block = random.Random(5069).randbytes(1024 * 1024)
+        want = hashlib.sha256()
+        with (proj / "Buch 1.pdf").open("wb") as fh:
+            for i in range(150):
+                piece = i.to_bytes(4, "big") + block[4:]
+                fh.write(piece)
+                want.update(piece)
+        code, out, err = run("publish", "file", "Buch 1.pdf", "--raw", "--hours", "1", "--yes", "--json")
+        assert code == 0, out + err
+        res = json.loads(out)
+        assert res["link"].endswith("/Buch%201.pdf")
+        got = tmp_path / "got"
+        got.mkdir()
+
+        def fetch(*args):
+            return subprocess.run([curl, "-fsS", *args, res["link"]], cwd=got, capture_output=True)
+
+        # the name comes from the address, as in the simplest script; the first 40 MB, then the rest
+        assert fetch("-r", "0-41943039", "-o", "part.pdf").returncode == 0
+        assert fetch("-C", "-", "-o", "part.pdf").returncode == 0
+        assert fetch("-OJ").returncode == 0
+        for name in ("part.pdf", "Buch 1.pdf"):
+            assert hashlib.sha256((got / name).read_bytes()).hexdigest() == want.hexdigest(), name
+        assert run("publish", "delete", res["id"])[0] == 0
+        assert fetch("-o", "gone.pdf").returncode == 22, "stopped: 404"
+        assert res["id"] not in log.read_text(), "the id is the link's secret: in no log"
     finally:
         proc.terminate()
         proc.wait(timeout=10)

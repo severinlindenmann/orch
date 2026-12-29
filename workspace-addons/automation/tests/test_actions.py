@@ -77,6 +77,7 @@ def test_stale_revision_is_refused(ws, monkeypatch):
     t = sched(ws)
     stale = {**t, "revision": 0}
     monkeypatch.setattr(orchcli, "tickets", lambda root: [stale])
+    monkeypatch.setattr(orchcli, "ticket", lambda root, tid: stale)
     with pytest.raises(Bad, match="Try again"):
         act(ws, "off", "t_rec00001")
     assert "paused" not in ext(ws, "t_rec00001")
@@ -261,6 +262,44 @@ def test_copy_creates_an_open_ticket_through_core_cli(ws, tmp_path, monkeypatch)
     assert all(row["by"] == "human:tester" for row in copied["history"])
 
 
+@pytest.mark.parametrize("title", ["Küche prüfen", "Launch 🚀"])
+def test_copy_keeps_umlauts_and_emoji_when_the_computer_is_not_utf8(ws, title):
+    """ORCH-5450: orch reads and prints UTF-8, but the texts went out in the computer's own code page (Windows).
+    A new Python in the plain C locale stands in for it: the code page is fixed when Python starts."""
+    import os
+    import subprocess
+    import sys
+
+    add_ticket(ws, "t_plain001", title=title, note=f"Note: {title}")
+    code = (
+        "import json, locale, sys\n"
+        "from pathlib import Path\n"
+        "from orch_automation import orchcli\n"
+        "from orch_automation.actions import act\n"
+        "ws = Path(sys.argv[1])\n"
+        "made = act(ws, 'copy', 't_plain001', by='human:tester')['ticket']\n"
+        "texts = json.dumps({'title': orchcli.ticket(ws, made)['title']}, ensure_ascii=False)\n"
+        "answer = orchcli.call(ws, 'ticket', 'new', '--texts-stdin', stdin=texts)\n"
+        "print(json.dumps([locale.getencoding(), made, answer['title']]))\n"
+    )
+    env = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+    p = subprocess.run(
+        [sys.executable, "-c", code, str(ws)],
+        check=False,
+        env=env,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    assert p.returncode == 0, p.stderr
+    encoding, made, answered = json.loads(p.stdout)
+    assert encoding.lower().replace("-", "") != "utf8"  # else this test proves nothing
+    copied = json.loads((ws / ".orch" / "tickets" / f"{made}.json").read_text(encoding="utf-8"))
+    assert (copied["title"], copied["note"]) == (title, f"Note: {title}")
+    assert answered == title  # orch's answer is read as UTF-8 too
+
+
 def test_run_now_without_a_helper_says_so_in_plain_words(ws):
     sched(ws)
     (ws / "noagent").write_text("x")
@@ -428,3 +467,13 @@ def test_review_refuses_plainly_when_there_is_nothing_to_allow(ws):
         review(ws, "allow-script", "t_rec00001")
     with pytest.raises(Bad, match="runs no script"):
         act(ws, "allow-script", "t_rec00001", value="0" * 64)
+
+
+def test_act_takes_the_ticket_number_a_person_sees(ws, capsys):
+    """The skill says `orch automation act run -- <ticket>`; it refused DM1-12 (full test, 28 Dec), `repeat` takes it."""
+    add_ticket(ws, "t_rec00001", key="DM1-12", ext={"automation": {"recurring": True, "cron": "0 8 * * *"}})
+    assert main(["--dir", str(ws), "act", "off", "--json", "--", "dm1-12"]) == 0
+    assert json.loads(capsys.readouterr().out)["ticket"] == "t_rec00001"
+    assert ext(ws, "t_rec00001")["paused"] is True
+    assert main(["--dir", str(ws), "act", "off", "--json", "--", "DM1-99"]) == 2
+    assert "There is no ticket DM1-99." in json.loads(capsys.readouterr().out)["error"]

@@ -148,7 +148,25 @@ def test_before_merge_is_asked_right_before_the_merge_and_can_stop_it(monkeypatc
     assert not o.ok and o.status == "held" and "it was closed" in o.line and merges == []
     assert asked == ["a" * 40] and order == ["room", "back"]  # asked after the wait for room
     o = prwait.run_one(src.url, True, src=src, before_merge=lambda head: None)
+    # the line a person reads has no brackets with the numbers of the checks (full test, 28 Dec)
+    assert o.line.startswith(f"Merged {src.url} on green checks; ") and "(" not in o.line.split(";")[0]
     assert o.ok and o.status == "merged" and len(merges) == 1
+
+
+def test_one_missed_answer_about_the_changes_does_not_drop_a_green_run(monkeypatch):
+    merges = []
+    monkeypatch.setattr(_Green, "take", lambda self, kind, what: True)
+    monkeypatch.setattr(prwait.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        prwait, "_run", lambda argv, t=30: merges.append(argv) or subprocess.CompletedProcess(argv, 0)
+    )
+    answers = [None, []]
+    monkeypatch.setattr(_Green, "landed", lambda self, head, base: answers.pop(0))
+    src = _Green()
+    assert prwait.run_one(src.url, True, src=src).status == "merged" and len(merges) == 1
+    answers = [None] * prwait.READ_TRIES  # GitHub never says: not merged
+    o = prwait.run_one(src.url, True, src=src)
+    assert o.status == "checks passed" and "did not say" in o.line and len(merges) == 1 and not answers
 
 
 def test_a_dropped_connection_is_retried_and_other_errors_are_not(monkeypatch):
@@ -887,6 +905,58 @@ def test_a_red_group_whose_rerun_github_refuses_is_red_as_it_ended():
     assert not v.green and not v.retried and "lint FAILURE" in v.why and src.n == 3
 
 
+def _stopped_group(monkeypatch, brand, final=True, after="SUCCESS", other=None):
+    """Group #7019 (27 Dec): brand ended at its time limit, final failed over it, and GitHub called the whole
+    run "cancelled". Run 66 is an older one of the same commit that run 77 replaced."""
+    monkeypatch.setattr(prwait.shutil, "which", lambda name: "/fake/gh")
+    src, reran, clock = prwait.Live(PR), [], [0.0]
+
+    def row(name, state):
+        link = f"https://github.com/{src.repo}/actions/runs/77/job/1"
+        return {**_c(name, state), "link": link}
+
+    def look():
+        src.last = [row("brand", after if reran else brand), row("light", "SUCCESS")]
+        src.last += [row("final", after if reran else "FAILURE")] if final else []
+        src.last += [row("contracts", other)] if other else []
+        return src.last, ""
+
+    def gh(argv, timeout=30):
+        if argv[1:3] == ["run", "rerun"]:
+            reran.append(argv[3])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    ended = {"event": "pull_request", "status": "completed", "conclusion": "cancelled"}
+    monkeypatch.setattr(prwait, "_run", gh)
+    src.look, src.view = look, lambda: {"headRefOid": HEAD}
+    src.head_runs = lambda head: [{**ended, "id": 77}, {**ended, "id": 66}]
+    src.is_draft, src.required = lambda: False, lambda: ["final"] if final else []
+    src.take, src.say = lambda kind, what: True, lambda text: None
+    src.sleep = lambda secs: clock.append(clock.pop() + secs)
+    src.elapsed = lambda: clock[0]
+    return prwait.wait(src, queue=True), reran
+
+
+@pytest.mark.parametrize(("brand", "final"), [("CANCELLED", True), ("TIMED_OUT", True), ("CANCELLED", False)])
+def test_a_group_with_only_a_cancelled_or_timed_out_job_runs_it_once_more(monkeypatch, brand, final):
+    """#7025: no run of the group had "failed", so nothing ran again and its pull request left the queue with
+    nothing to fix. The older, replaced run is left alone."""
+    v, reran = _stopped_group(monkeypatch, brand, final)
+    assert reran == ["77"]
+    assert v.green and v.retried == (["brand", "final"] if final else ["brand"])
+
+
+def test_a_group_with_a_real_failure_beside_the_cancelled_job_is_still_red(monkeypatch):
+    v, reran = _stopped_group(monkeypatch, "CANCELLED", other="FAILURE")
+    assert reran == ["77"]  # its one more try, as for every red group
+    assert not v.green and not v.unknown and "contracts FAILURE" in v.why
+
+
+def test_a_group_cancelled_again_after_its_one_more_try_is_red(monkeypatch):
+    v, reran = _stopped_group(monkeypatch, "CANCELLED", after="CANCELLED")
+    assert reran == ["77"] and not v.green
+
+
 def test_counting_a_retry_never_breaks_the_wait_when_the_orch_folder_is_refused(monkeypatch):
     """ORCH-1118: a refused orch folder (Refused, not OSError) made the queue's one re-run break the wait."""
     from orch import addons, checkretry
@@ -958,3 +1028,93 @@ def test_live_look_ends_the_wait_once_the_run_finished(monkeypatch):
     src.gh_json = lambda *args: answers.get(args[1])
     checks, open_runs = src.look()
     assert open_runs == "" and checks[0]["bucket"] == "pass" and src.last == checks
+
+
+SIGNED_OUT = "You are not logged into any GitHub hosts. To log in, run: gh auth login\n"
+
+
+def _gh_says(monkeypatch, status_text):
+    """gh is here but shows nothing; `gh auth status` answers with `status_text`."""
+
+    def run(argv, timeout=30):
+        return subprocess.CompletedProcess(
+            argv, 1, "", status_text if argv[1:3] == ["auth", "status"] else "no"
+        )
+
+    monkeypatch.setattr(prwait, "_run", run)
+    monkeypatch.setattr(prwait.shutil, "which", lambda name: "/bin/gh")
+
+
+def test_gh_not_signed_in_is_said_with_the_way_to_sign_in(proj, new_ticket, run, monkeypatch):
+    tid = new_ticket()
+    assert run("ref", "add", tid, PR)[0] == 0
+    _gh_says(monkeypatch, SIGNED_OUT)
+    code, out, err = run("ref", "wait", tid)
+    assert code == 1
+    assert "GitHub isn't signed in on this computer" in out + err
+    assert "Next: gh auth login" in out + err and "fix it, push" not in out + err
+    assert not tickets.load(proj, tid)["refs"][0].get("state")  # the pull request itself has no new state
+
+
+# what gh 2.102 says with a stored sign-in while GitHub cannot be reached
+UNREACHABLE = (
+    "X Failed to log in to github.com account someone\n- The token in hosts.yml is invalid.\n"
+    "- To re-authenticate, run: gh auth login -h github.com\n"
+)
+
+
+@pytest.mark.parametrize("said", ["error connecting to api.github.com", UNREACHABLE])
+def test_a_pull_request_github_does_not_show_keeps_its_sentence(monkeypatch, said):
+    _gh_says(monkeypatch, said)
+    o = prwait.run_one(PR, merge=False)
+    assert (o.status, o.ok) == ("", False) and "did not show" in o.line
+
+
+def _seen_then_lost(lost_polls, last):
+    """A queue group whose checks run for 20 minutes, then GitHub answers `lost_polls` looks with nothing."""
+    going = [_c("build", "PENDING"), _c("lint", "SUCCESS")]
+    polls = [going] * 20 + [[]] * lost_polls + [[_c("build", last), _c("lint", "SUCCESS")]]
+    return prwait.Replay({"repo": "acme/app", "isDraft": False, "required": [], "polls": polls})
+
+
+def test_one_empty_answer_after_the_checks_were_seen_is_not_no_checks():
+    """ORCH-4786: group #5734 showed 73 checks for 22 minutes; one failed read closed it as "no checks after
+    1413s", because that long after the start any empty answer counted as none."""
+    v = prwait.wait(_seen_then_lost(3, "SUCCESS"), queue=True)
+    assert v.green, v.why
+    v = prwait.wait(_seen_then_lost(3, "FAILURE"))
+    assert not v.green and not v.unknown and "build FAILURE" in v.why
+
+
+def test_one_empty_answer_past_the_hour_does_not_end_the_wait_for_a_machine():
+    """ORCH-4786 with ORCH-5099: the wait for a machine goes on when one look past the hour is dropped."""
+    done = [_c("lint", "SUCCESS")]
+    waiting = [*done, _c("smoke (macos-15)", "QUEUED") | {"bucket": "pending"}]
+    end = [*done, _c("smoke (macos-15)", "SUCCESS")]
+    polls = [waiting] * 65 + [[]] + [waiting] * 5 + [end]
+    src = prwait.Replay({"repo": "acme/app", "isDraft": False, "required": [], "polls": polls})
+    v = prwait.wait(src, queue=True)
+    assert v.green, v.why
+    assert src.t > prwait.TIMEOUT_SECS
+
+
+def test_checks_that_never_come_back_end_at_the_time_limit_as_unknown():
+    src = _seen_then_lost(500, "SUCCESS")
+    v = prwait.wait(src)
+    assert not v.green and v.unknown and "did not list the checks at the last look" in v.why
+    assert any("just now; looking again" in text for _, text in src.said)
+
+
+def test_a_failed_read_of_the_checks_is_told_apart_from_no_checks(monkeypatch):
+    monkeypatch.setattr(prwait.shutil, "which", lambda name: "/usr/bin/gh")
+    src = prwait.Live("https://github.com/acme/app/pull/1")
+    monkeypatch.setattr(src, "view", lambda: None)
+    for out, err, unread in (
+        ("", "HTTP 502: Bad Gateway", True),
+        ("<html>", "", True),
+        ("", "no checks reported on the 'x' branch", False),
+        ("[]", "", False),
+    ):
+        got = subprocess.CompletedProcess([], 1, out, err)
+        monkeypatch.setattr(prwait, "_run", lambda argv, timeout=30, got=got: got)
+        assert src.look()[0] == [] and src.unread is unread

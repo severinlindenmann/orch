@@ -417,11 +417,12 @@ def test_artifact_list_from_the_real_core_for_a_ticket_with_only_artifacts(tmp_p
 
     from orch_dashboard import ticketfiles
 
-    pytest.importorskip("cryptography")  # the real CLI runs in a subprocess; this venv may lack the core deps
     command = tmp_path / "orch-core"
     src = Path(__file__).resolve().parents[3] / "workspace" / "src"
     command.write_text(
-        f"#!{sys.executable}\nimport sys\nsys.path.insert(0, {str(src)!r})\n"
+        f"#!{sys.executable}\nimport pathlib, sys\nsys.path.insert(0, {str(src)!r})\n"
+        # the child trusts the faked home as this process does: else its ORCH_HOME under /tmp is refused
+        f"from orch import addons\naddons.real_home = lambda: pathlib.Path({os.environ['HOME']!r})\n"
         "from orch.cli import main\nraise SystemExit(main())\n"
     )
     command.chmod(0o700)
@@ -894,14 +895,15 @@ def test_event_handler_flushes_initial_and_changed_revision_without_a_listener(w
     thread = threading.Thread(target=handler._events)
     thread.start()
     try:
-        assert initial.wait(1)
+        assert initial.wait(10)
         (ws / ".orch/tickets/new.json").write_text("{}")
-        assert changed.wait(1)
+        # the watcher rests 16 times as long as its last look took: on a busy runner that is over a second
+        assert changed.wait(10)
         assert frames[0].startswith(b"event: rev\ndata: ")
         assert frames[0] != frames[1]
     finally:
         revisions.close()
-        thread.join(1)
+        thread.join(10)
     assert revisions.clients == 0
 
 
@@ -981,6 +983,13 @@ def test_a_link_never_uses_an_address_the_server_supplies(act_server, act_orch, 
     assert rows[0]["link"] is None and rows[0]["copy"] is False  # no saved address: no link
 
 
+def test_a_plain_link_has_no_key_and_ends_in_the_name(act_server, act_orch, ws):
+    """ORCH-5069: built here from the saved address, like every other link."""
+    f = {"id": "f_a", "name": "Buch 1/ü.pdf", "raw": True, "url": "https://evil.example/d/x"}
+    rows = _links_with(act_server, act_orch, ws, {"url": "https://pub.example.test"}, [f])
+    assert rows[0]["link"] == "https://pub.example.test/d/f_a/Buch%201%2F%C3%BC.pdf" and rows[0]["copy"]
+
+
 def test_a_saved_sub_path_is_kept_and_odd_addresses_are_refused(act_server, act_orch, ws):
     rows = _links_with(act_server, act_orch, ws, {"url": "https://pub.example.test/orch/"}, [FILE])
     assert rows[0]["link"] == "https://pub.example.test/orch/f/f_a#k=secretsecretsecret1"
@@ -1030,6 +1039,64 @@ def test_links_say_so_when_the_sharing_server_cannot_be_reached(monkeypatch, tmp
     assert data.load_links(tmp_path, "orch") == {"links": [], "apps": [], "unreachable": True}
     monkeypatch.setattr(data, "run_orch", lambda *a, **k: {"files": []})
     assert data.load_links(tmp_path, "orch") == {"links": [], "apps": []}
+
+
+def test_links_with_publish_down_never_wait_for_its_retries(monkeypatch, tmp_path):
+    """ORCH-5704: `publish whoami` tries for many seconds while publish is down, so the page stood on Loading for 15 s.
+    The quick list says it at once; whoami is asked only when the list gave nothing (publish off or not connected)."""
+    from orch_dashboard import data
+
+    file = {"id": "f_abc123", "name": "lunch-menu.txt", "size": 3, "expires_at": None}
+    asked = []
+
+    def run_orch(orch_bin, args, root, timeout=5.0):
+        asked.append(args[:2])
+        if args[:2] == ["publish", "list"]:
+            return {"files": [file], "apps": [], "unreachable": True, "as_of": None}
+        raise AssertionError(f"asked {args} while publish is down")
+
+    monkeypatch.setattr(data, "run_orch", run_orch)
+    out = data.load_links(tmp_path, "orch")
+    assert out["unreachable"] is True and [f["name"] for f in out["links"]] == ["lunch-menu.txt"]
+    assert asked == [["publish", "list"]]
+
+
+def test_links_with_no_publish_server_at_the_saved_address_come_in_time(ws, monkeypatch):
+    """ORCH-5704: the core's own publish calls, with nothing at the saved address: under 3 seconds, marked
+    unreachable (whoami, with its retries, took longer than that alone)."""
+    import socket
+    import time
+
+    from orch import publish
+    from orch.errors import Refused
+
+    from orch_dashboard import data
+
+    with socket.socket() as s:  # a port nothing listens on once this is closed
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    secrets = ws / ".orch" / "secrets"
+    secrets.mkdir(parents=True, exist_ok=True)
+    saved = {"url": f"http://127.0.0.1:{port}", "workspace": "ws_abcdef0123", "token": "t"}
+    (secrets / "publish.json").write_text(json.dumps(saved))
+    core = {
+        "addon list": lambda: [{"name": "publish", "active": True}],
+        "publish whoami": lambda: publish.whoami(ws),
+        "publish list": lambda: publish.list_all(ws, publish.VIEW_TIMEOUT, quick=True),
+    }
+
+    def run_orch(orch_bin, args, root, timeout=5.0):
+        try:
+            return core[" ".join(args[:2])]()
+        except Refused:
+            return None
+
+    monkeypatch.setattr(data, "run_orch", run_orch)
+    start = time.monotonic()
+    out = data.load_links(ws, "orch")
+    took = time.monotonic() - start
+    assert out == {"links": [], "apps": [], "unreachable": True}, f"after {took:.1f} s"
+    assert took < 3, f"{took:.1f} s"
 
 
 def test_links_keep_the_last_list_when_one_read_gets_no_answer(monkeypatch, tmp_path):
@@ -1506,7 +1573,8 @@ def test_talk_route_answers_an_unchanged_conversation_with_304_and_packs_a_big_o
 def test_a_public_app_on_its_own_host_copies_that_host(monkeypatch, tmp_path):
     """ORCH-4019: the publish server gives an app with a host of its own (travel.example.org) that host as its
     address, without /a/<name>. Copy link gives it (with the saved view token when the app needs one); anything
-    more than the bare https host, or a private app, still gets no link."""
+    more than the bare https host still gets no link. ORCH-5665: a private-network app on its own host
+    (ORCH-4443) has that host as its link too, with the same checks."""
     from orch_dashboard import data
 
     tok = "t" * 24
@@ -1528,7 +1596,24 @@ def test_a_public_app_on_its_own_host_copies_that_host(monkeypatch, tmp_path):
         {"name": "pathy", "reach": "public", "auth": False, "url": "https://travel.example.org/x"},
         {"name": "plain-http", "reach": "public", "auth": False, "url": "http://travel.example.org"},
         {"name": "no-token", "reach": "public", "auth": True, "url": "https://keyed.example.org"},
-        {"name": "inside", "reach": "private", "auth": False, "url": "https://travel.example.org"},
+        {"name": "inside", "reach": "private", "auth": False, "url": "https://inside.example.org"},
+        {
+            "name": "inside-keyed",
+            "reach": "private",
+            "auth": True,
+            "url": "https://inkey.example.org",
+            "link": f"https://inkey.example.org/?token={tok}",
+        },
+        {"name": "inside-no-token", "reach": "private", "auth": True, "url": "https://inkey.example.org"},
+        {"name": "inside-pathy", "reach": "private", "auth": False, "url": "https://inside.example.org/x"},
+        {"name": "inside-http", "reach": "private", "auth": False, "url": "http://inside.example.org"},
+        {
+            "name": "inside-other",
+            "reach": "private",
+            "auth": True,
+            "url": "https://inkey.example.org",
+            "link": f"https://evil.example.org/?token={tok}",
+        },
         {
             "name": "other-host",
             "reach": "public",
@@ -1547,7 +1632,12 @@ def test_a_public_app_on_its_own_host_copies_that_host(monkeypatch, tmp_path):
     assert out["travel"]["copy"] is True and out["travel"]["link"] == "https://travel.example.org"
     assert out["travel"]["url"] == "https://travel.example.org"
     assert out["keyed"]["copy"] is True and out["keyed"]["link"] == f"https://keyed.example.org/?token={tok}"
-    for name in ("pathy", "plain-http", "no-token", "inside", "other-host"):
+    assert out["inside"]["copy"] is True and out["inside"]["link"] == "https://inside.example.org"
+    assert out["inside"]["reach"] == "private"
+    assert out["inside-keyed"]["copy"] is True
+    assert out["inside-keyed"]["link"] == f"https://inkey.example.org/?token={tok}"
+    bad = ("pathy", "plain-http", "no-token", "other-host")
+    for name in (*bad, "inside-no-token", "inside-pathy", "inside-http", "inside-other"):
         assert out[name]["copy"] is False and out[name]["link"] is None, name
 
 

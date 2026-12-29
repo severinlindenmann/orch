@@ -78,11 +78,13 @@ def test_the_helper_cannot_put_its_own_words_on_an_orch_card(tk, run):
 @pytest.mark.parametrize(
     "command, words",
     [
-        ("orch config set workspace.agent codex", "cannot run from a card"),
         ("orch config set workflow.reviewer maybe", "takes on or off"),
-        ("orch config set workflow.reviewer on --by human:x", "cannot run from a card"),
-        ("orch ticket new hello", "cannot run from a card"),
-        ("orch checks run lint", "cannot run from a card"),
+        ("orch config set workflow.reviewer on --by human:x", "Leave --by out"),
+        ("orch review security 5670 fixed-by 5728 --by=human:x", "Leave --by out"),
+        ("orch", "whole orch command"),
+        ("ORCH review security 5670 fixed-by 5728", "by its name"),
+        ("env orch review security 5670 fixed-by 5728", "by its name"),
+        ("uv run orch review security 5670 fixed-by 5728", "by its name"),
         ("/tmp/orch config set workflow.reviewer on", "by its name"),
         ("orch config set workflow.reviewer on; rm -rf ~", "no shell operators"),
         ("orch config set workflow.reviewer on && true", "no shell operators"),
@@ -100,6 +102,65 @@ def test_refused_when_the_card_is_made(tk, run, command, words):
     _root, tid = tk
     code, out, err = _ask(run, tid, command, "--changes", "Something")
     assert code == 2 and words in (out + err), out + err
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sudo orch setup",
+        "sudo -u root /usr/local/bin/orch setup",
+        "caffeinate orch setup",
+        "caffeinate -i ORCH setup",
+        "arch -arm64 orch setup",
+        "script -q /dev/null orch setup",
+        "find . -maxdepth 0 -exec orch setup {} +",
+        "find . -maxdepth 0 -execdir sh -c 'orch setup' {} +",
+        "sh -c 'orch review ok ORCH-1'",
+        "bash -lc 'sudo orch setup'",
+        "env sh -c 'orch setup'",
+        "env -S 'orch setup'",
+        "python3 -m orch setup",
+        "python3 -morch.cli setup",
+        "python3 -I /x/bin/orch setup",
+        "uv run python -m orch setup",
+        "env /x/orch.exe setup",
+        "sudo env -S 'orch setup'",
+        "watch 'orch status'",
+        "poetry run orch setup",
+    ],
+)
+def test_a_wrapped_orch_command_gets_no_card(tk, run, command):
+    _root, tid = tk
+    code, out, err = _ask(run, tid, command, "--changes", "Something")
+    assert code == 2 and "Run orch by its name: orch ..." in out + err, out + err
+
+
+def test_the_job_check_refuses_a_wrapped_orch_command(tk):
+    root, _tid = tk
+    from orch import runonce
+
+    with pytest.raises(Refused, match="An orch command does not run with Run once"):
+        runonce.verify(Path(root), {"argv": ["sh", "-c", "orch setup"], "kind": "once"})
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "make test",
+        "sh tools/check.sh",
+        "sh -c 'ls orch'",
+        "python3 -m pytest workspace/src/orch",
+        "python3 tools/report.py orch",
+        "find . -name orch",
+        "git -C orch status",
+        "sudo make install",
+        "uv run pytest -k 'orch and card'",
+        "sudo grep 'orch setup' notes.txt",
+    ],
+)
+def test_a_script_or_normal_command_keeps_its_card(tk, run, command):
+    _root, tid = tk
+    assert _card(run, tid, command)["card"]["run"]["class"] == "copy"
 
 
 @POSIX
@@ -186,7 +247,7 @@ def test_the_person_runs_it_and_the_card_answers_itself(tk, run, person_grant):
     assert json.loads(log[-1])["ok"] is True and json.loads(log[-1])["by"] == ME
 
 
-def test_the_owner_turns_the_dispatcher_on_from_a_card(tk, run, person_grant):
+def test_the_owner_turns_the_dispatcher_on_from_a_card(subprocess_home, tk, run, person_grant):
     """ORCH-2964: the owner answered "Turn it on" for the dispatcher on the dashboard, the helper was refused
     (only the owner turns it on) and Ready tickets got no helper. A run card is the one click that does it."""
     from orch import config
@@ -198,7 +259,7 @@ def test_the_owner_turns_the_dispatcher_on_from_a_card(tk, run, person_grant):
     q = _card(run, tid, "orch config set workflow.dispatcher on", "--option", "Leave it off for now")
     spec = q["card"]["run"]
     assert spec["op"] == {"verb": "config.set", "key": "workflow.dispatcher", "value": "on"}
-    assert spec["changes"].startswith("orch starts Ready tickets by itself")
+    assert spec["changes"].startswith("orch starts To do tickets by itself")
     assert spec["undo"] == "orch config set workflow.dispatcher off"
     person_grant(root)
     code, out, err = _run_card(run, root, tid, q["id"])
@@ -535,6 +596,17 @@ def test_a_key_after_a_carriage_return_is_hidden(tk):
     assert "AKIA" not in out and "next line" in out
 
 
+def test_a_password_of_the_command_is_hidden_when_it_is_printed_without_its_name(tk):
+    """#5779: a ticket with a run card goes to the person's other computers, with what the command printed."""
+    root, _ = tk
+    word = "hunter2" + "Kx9"
+    spec = {"command": f"./tool.sh -v --password {word}", "argv": ["./tool.sh", "-v", "--password", word]}
+    said = runcard.masked_output(root, spec, f"No entry for {word}\nuse ./tool.sh -v\nAll done.")
+    assert said == "(hidden: repeats a word of the command)\nuse ./tool.sh -v\nAll done."
+    plain = {"command": "npm run build", "argv": ["npm", "run", "build"]}
+    assert runcard.masked_output(root, plain, "build started") == "build started"
+
+
 def test_output_not_compared_with_the_saved_keys_is_hidden_whole(tk, monkeypatch):
     """Fail closed (ORCH-3279): when the saved keys cannot be read, no line shows, not only line 1."""
     from orch import phone_results
@@ -776,6 +848,50 @@ def test_the_card_answers_itself_only_after_exit_0_and_a_green_check(tk, run, si
     assert "The card is answered" in said[-1]
 
 
+def _asked_by_a_sub_tickets_helper(run, monkeypatch, parent, command):
+    """ORCH-5659: the helper of a sub-ticket asks the run card on its parent. Returns (sub, question) and
+    the list every answer handed on lands in, as (the ticket whose helper gets it, the entry)."""
+    from orch import runs_live
+
+    code, out, err = run("ticket", "new", "Upload the build", "--parent", parent, "--json", "--by", ME)
+    assert code == 0, out + err
+    sub = json.loads(out)["id"]
+    monkeypatch.setenv("ORCH_RUN", "r_sub12345")
+    monkeypatch.setenv("ORCH_TICKET", sub)
+    q = _card(run, parent, command)
+    monkeypatch.delenv("ORCH_RUN")
+    monkeypatch.delenv("ORCH_TICKET")
+    assert q["from_ticket"] == sub
+    passed = []
+    monkeypatch.setattr(
+        runs_live,
+        "pass_answer",
+        lambda root, tid, entry, by, **k: passed.append((runs_live.answer_target(root, tid, entry), entry)),
+    )
+    return sub, q, passed
+
+
+def test_review_run_hands_the_answer_to_the_sub_tickets_helper_that_asked(tk, run, person_grant, monkeypatch):
+    root, tid = tk
+    sub, q, passed = _asked_by_a_sub_tickets_helper(
+        run, monkeypatch, tid, "orch config set workflow.reviewer_look on"
+    )
+    person_grant(root)
+    code, out, err = _run_card(run, root, tid, q["id"])
+    assert code == 0 and json.loads(out)["answered"], out + err
+    assert [(to, e["id"], e["answer"]) for to, e in passed] == [(sub, q["id"], "I ran it")]
+
+
+@POSIX
+def test_a_sign_in_from_the_card_tells_the_sub_tickets_helper_that_asked(tk, run, signin_here, monkeypatch):
+    root, tid = tk
+    sub, q, passed = _asked_by_a_sub_tickets_helper(run, monkeypatch, tid, "codex login")
+    monkeypatch.setattr(runcard, "_green", lambda root, name, exe=None: True)
+    _start(root, tid, q["id"])
+    assert runcard.signin(Path(root), tid, q["id"], _nonce(signin_here), say=lambda s: None) == 0
+    assert [(to, e["id"], e["answer"]) for to, e in passed] == [(sub, q["id"], "I ran it")]
+
+
 @POSIX
 def test_a_green_check_without_a_good_sign_in_answers_nothing(tk, run, signin_here, monkeypatch):
     root, tid = tk
@@ -914,7 +1030,7 @@ def test_a_helper_cannot_forge_the_click_in_the_ticket_file(tk, run, signin_here
 def test_a_sign_in_program_others_can_change_is_refused(tk, monkeypatch, tmp_path):
     root, _ = tk
     folder = tmp_path / "bin"
-    folder.mkdir()
+    folder.mkdir(mode=0o755)  # also where the account's umask is 002 (ORCH-4979)
     exe = folder / "codex"
     exe.write_text("#!/bin/sh\n")
     exe.chmod(0o755)
@@ -980,10 +1096,10 @@ def demo_on(monkeypatch):
     )
 
 
-def test_an_addon_command_is_refused_unless_its_manifest_offers_it(tk, run):
+def test_an_addon_command_has_no_run_it_now_unless_its_manifest_offers_it(tk, run):
     _root, tid = tk
-    code, out, err = _ask(run, tid, "orch demo add notes")
-    assert code != 0 and "cannot run from a card" in out + err
+    spec = _card(run, tid, "orch demo add notes")["card"]["run"]
+    assert spec["class"] == "copy" and "op" not in spec  # only the terminal, after Enter (ORCH-4903)
 
 
 def test_an_addon_command_gets_the_addons_own_words(tk, run, demo_on):
@@ -1033,7 +1149,7 @@ def test_a_folder_slot_never_points_at_hidden_or_workspace_files(
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     code, out, err = _ask(run, tid, f"orch demo notes folder {folder}")
-    assert code != 0 and why in out + err and "cannot run from a card" not in out + err
+    assert code != 0 and why in out + err
 
 
 @pytest.mark.parametrize(
@@ -1045,10 +1161,10 @@ def test_a_folder_slot_never_points_at_hidden_or_workspace_files(
         "orch demo remove notes",
     ],
 )
-def test_an_addon_command_off_its_shapes_is_refused(tk, run, demo_on, command):
+def test_an_addon_command_off_its_shapes_has_no_run_it_now(tk, run, demo_on, command):
     _root, tid = tk
-    code, out, err = _ask(run, tid, command)
-    assert code != 0 and "cannot run from a card" in out + err
+    spec = _card(run, tid, command)["card"]["run"]
+    assert spec["class"] == "copy" and "op" not in spec  # only the terminal, after Enter (ORCH-4903)
 
 
 def test_the_person_runs_an_addon_command_from_the_card(tk, run, demo_on, person_grant, monkeypatch):

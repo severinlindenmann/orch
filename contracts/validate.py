@@ -6,7 +6,7 @@ chat-groups.schema.json and the host rules in cg_rules), and the transcription A
 against transcription-api.schema.json, the relay's reading of each answer, the result-key HKDF). Every examples/<kind>/ folder needs at least one valid-* and one invalid-* file.
 
 Run: uv run --python ">=3.11" --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py [<kind> ...]
-With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone) only those draft-02 checks run.
+With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone, reach, phone-find, mcp-shared) only those draft-02 checks run.
 """
 import base64
 import hashlib
@@ -88,7 +88,7 @@ V = {
     "pull-requests-ext": validator("addons/pull-requests/ext"),
     "factory-proposal": validator("addons/factory/proposal"),
     "lessons-list": validator("addons/lessons/list"),
-    "context-item": validator("addons/context/item"),
+    "fleet-file": validator("addons/fleet/fleet-file"),
 }
 # The [workspace] agent + [agents.<name>] part of .orch/config.toml: a $def of agent-adapter.schema.json.
 _adapters = json.loads((HERE / "agent-adapter.schema.json").read_text(encoding="utf-8"))
@@ -1490,7 +1490,7 @@ def kind_human():
 
 
 # --- proposals (proposal.md) -----------------------------------------------------------------------------------------
-CHECKUP_ALLOWED = {("record", "query"), ("record", "tail"), ("record", "counts"), ("insights", "propose"), ("ticket", "list"),
+CHECKUP_ALLOWED = {("record", "query"), ("record", "tail"), ("record", "counts"), ("skills", "propose"), ("ticket", "list"),
                    ("ticket", "show"), ("conn", "list"), ("log", None), ("check", None)}
 SHELL_META = re.compile(r"[;&|`$<>\\\n(){}*?~]")
 
@@ -1525,7 +1525,7 @@ def change_sha256(change):
 
 
 def proposal_from_draft(draft, ctx):
-    """`orch insights propose` builds the stored proposal; the agent's draft supplies only its own fields. 'refused:<why>'."""
+    """`orch skills propose` builds the stored proposal; the agent's draft supplies only its own fields. 'refused:<why>'."""
     if _msgs(_w("proposal", "draft"), draft):
         return "refused:invalid"
     if ctx.get("checkup") is None:
@@ -1850,6 +1850,22 @@ def kind_inbox_phone():
             _expect(f"inbox-phone relay {c['name']} request", ok, c.get("error") != "invalid")
 
 
+def kind_phone_find():
+    """Find a ticket (ORCH-5923, vectors/phone-find-v1.json): every phone request, the body the relay stores for it and
+    every answer against the schemas."""
+    vm, vp, v2 = _w("message"), _w("phone-api", "send_request"), _w("message-v2")
+    vec = _vec("phone-find-v1.json")
+    for c in vec["requests"]:
+        _expect(f"phone-find request {c['name']}", not _msgs(vp, c["request"]), c["expect"] == 201)
+        if "stored_body" in c:
+            m = {"schema": "orch.msg/1", "id": "m_ff00000000000001", "from": "ph_iphone0001", "to": c["request"]["to"],
+                 "type": "text", "created_at": "2026-12-25T10:00:00Z", "body": c["stored_body"]}
+            _expect(f"phone-find stored {c['name']}", _msgs(vm, m), [])
+            _expect(f"phone-find from a workspace {c['name']}", bool(_msgs(vm, {**m, "from": "ws_pilatus001"})), True)
+    for c in vec["answers"]:
+        _expect(f"phone-find answer {c['name']}", not _msgs(v2, c["message"]), c["ok"])
+
+
 # --- message standard (message-standard.md, message-v2.schema.json, vectors/message-standard-v1.json; §12 below) -----
 # These functions are the contract's model of each rule (what must come out), not the relay's code: the relay and the
 # workspace keep the records durable and atomic (§6.4); the model says which answer each case must get.
@@ -1862,7 +1878,7 @@ MS_NEXT = {  # state value -> values it may move to (§6.2)
 }
 MS_WHERE_WORDS = {"workspace": "in the workspace", "phone": "on the phone", "browser": "in the browser", "other_workspace": "in another workspace", "orch": "by orch"}
 MS_PAIR = {"message": "text", "files": "files", "request": "text", "open_chat": "talk", "make_ticket": "delegate", "start_ticket": "start"}
-MS_COMMANDS = ("open_chat", "make_ticket", "start_ticket")
+MS_COMMANDS = ("open_chat", "make_ticket", "start_ticket", "stop_ticket")
 MS_CTRL = r"[\u0000-\u0009\u000b-\u001f\u007f-\u009f​-‏  ‪-‮⁦-⁩﻿]"
 
 
@@ -1913,7 +1929,7 @@ def ms_rest(text, summary):
 def ms_params_sha(m):
     c = m["command"]
     p = {"subtype": m["subtype"], "target": c["target"], "chat": m["chat"]}
-    for k in ("title", "task", "ticket", "members", "limits"):
+    for k in ("title", "task", "ticket", "members", "limits", "run"):
         if k in c:
             p[k] = c[k]
     return hashlib.sha256(json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
@@ -1970,6 +1986,8 @@ def ms_authorize(c):
     if m.get("chat") and c.get("members") is not None and sender not in c["members"]:
         return "refused_not_member"
     kind = sender.split("_")[0] if not sender.startswith("webhook:") else "webhook"
+    if "stop_ticket" in acts and kind != "ph":
+        return "refused_pair"  # only a person's own device stops a helper (ORCH-5928)
     for a in acts:
         if kind == "ws":
             if MS_PAIR[a] not in c.get("pair", {}).get(f"{sender}>{m['to']}", []):
@@ -1993,6 +2011,9 @@ def ms_authorize(c):
         return "refused_params"
     if "expires_at" in cmd and cmd["expires_at"] <= now:
         return "refused_expired"
+    if m["subtype"] == "stop_ticket":
+        # never a card, never an Always: who may start work here may stop it (the relay does not know: may_start absent)
+        return "run" if c.get("may_start", True) else "refused_right"
     if any(ms_grant_fits(g, sender, m, now) for g in c.get("grants", [])):
         return "run"
     if kind == "ws":
@@ -2037,6 +2058,8 @@ def ms_state_writer(c):
         if not known:
             return "unknown_ticket"
         return "ok" if known["owner"] == who == m["ticket"]["owner"] else "not_owner"
+    if sub == "found":  # the workspace a phone asked answers about its own tickets
+        return "ok" if who == m["from"] and re.fullmatch(MS_WS, who) else "not_owner"
     return "unknown_subtype"
 
 
@@ -2426,8 +2449,8 @@ def ms_fanout_targets(c):
         if isinstance(r, str):
             return r
         inb, dev, sub = r
-        if m["kind"] == "state" and m["subtype"] == "grant":
-            sub = set()  # an Always is never told to another system
+        if m["kind"] == "state" and m["subtype"] in ("grant", "found"):
+            sub = set()  # an Always and a phone's search are never told to another system
     if not by_relay:
         inb = inb - {frm}
     return {"inboxes": sorted(inb),
@@ -2575,7 +2598,7 @@ def ms_fold_relay(events):
     label = words.get(v, "Open" if v == "open" else "Read")
     if v in ("answered", "allowed", "refused") and w:
         label = f"{label} {MS_WHERE_WORDS[w]}"
-    cur["label"] = label + (" · from the relay" if cur["from_relay"] else "")
+    cur["label"] = label + (" · sent" if cur["from_relay"] else "")
     return cur
 
 
@@ -2634,22 +2657,56 @@ MS_SUB_STATE = {"item": ("of", "value", "where", "rev", "at"), "read": ("reader"
 MS_SUB_RECEIVES = {"update": "updates", "receipt": "updates", "result": "results", "digest": "results"}
 
 
+def ms_secret_mark(text):
+    """Does `text` name a file key (`#k=`) or an app view token (`apv_`) in any spelling: any ASCII case, any `%XX`
+    escape decoded again and again? Still changing after 8 rounds of decoding counts as a mark (fail closed)."""
+    t = text.encode("utf-8")
+    for rnd in range(9):
+        low = t.lower()
+        if b"#k=" in low or b"apv_" in low:
+            return True
+        u = re.sub(rb"%([0-9A-Fa-f]{2})", lambda x: bytes([int(x.group(1), 16)]), t)
+        if u == t:
+            return False
+        t = u
+    return True
+
+
+def ms_sub_text(text):
+    """§12.7 (ORCH-5632): a text of a subscriber event never holds a file key or an app view token. Every word
+    (split at a space) with such a mark is cut at its first `?`, `#` or `%`: a link keeps its address. A word that is
+    no link up to there, or still holds a mark, reads "link". A text without a mark stays as it is."""
+    if not ms_secret_mark(text):
+        return text
+    words = []
+    for w in text.split(" "):
+        if ms_secret_mark(w):
+            cut = re.split(r"[?#%]", w, maxsplit=1)[0]
+            w = cut if "://" in cut and not ms_secret_mark(cut) else "link"
+        words.append(w)
+    return " ".join(words)
+
+
 def ms_sub_event(c):
     """§12.7 (D5): a subscriber event is the stored `orch.msg/2` item, reduced: ids, links, kind, subtype, summary and
     `via`; of state only the value line, the read mark, or the ticket's title and status. Never details, attachments,
-    options, a task, an answer's words, a grant or `body`. None = no event for this subscriber."""
+    options, a task, an answer's words, a grant or `body`, and never a file key or an app view token in the summary or
+    the title (`ms_sub_text`). None = no event for this subscriber."""
     m, rec = c["message"], c.get("receives", [])
     if ms_cutover(m) != "ok" or not re.fullmatch(MS_WS, m["from"]) or re.fullmatch(MS_WS, m["to"]):
         return None  # only what a workspace sent to its person or to a chat
     kind, sub = m["kind"], m["subtype"]
     out = {k: m[k] for k in MS_SUB_KEEP if k in m}
+    if isinstance(out.get("summary"), str):
+        out["summary"] = ms_sub_text(out["summary"])
     if kind == "state":
         st = m["state"]
         if sub == "ticket":
             if "updates" not in rec:
                 return None
             tv = st["ticket_view"]
-            out["state"] = {"ticket_view": {k: tv[k] for k in ("title", "status") if k in tv}, "rev": st["rev"], "at": st["at"]}
+            light = {k: ms_sub_text(tv[k]) if isinstance(tv[k], str) else tv[k] for k in ("title", "status") if k in tv}
+            out["state"] = {"ticket_view": light, "rev": st["rev"], "at": st["at"]}
         elif sub in MS_SUB_STATE:
             if sub == "item" and c.get("of_kind") == "request" and "questions" not in rec:
                 return None
@@ -2983,7 +3040,7 @@ def rp_card(body, expect):
 
 
 def rp_statement(c):
-    """relay-partners.md section 6: read a hello, accept or state statement; 'ok' or the refusal code."""
+    """relay-partners.md section 6: read a hello, accept, state or link statement; 'ok' or the refusal code."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -2998,7 +3055,9 @@ def rp_statement(c):
         return "bad_field"
     if type(m["created_ms"]) is not int or not 0 <= m["created_ms"] <= 2**53 - 1:
         return "bad_field"
-    if any(not isinstance(v, str) for k, v in m.items() if k not in ("v", "created_ms")):
+    if "ver" in m and (type(m["ver"]) is not int or m["ver"] < 1):
+        return "bad_field"
+    if any(not isinstance(v, str) for k, v in m.items() if k not in ("v", "created_ms", "ver")):
         return "bad_field"
     try:
         Ed25519PublicKey.from_public_bytes(key).verify(sig, b"orch-sig-v1\x00" + c["purpose"].encode() + b"\x00" + b)
@@ -3060,169 +3119,26 @@ def kind_relay_partners():
         validate_relay_fed.check(f, _expect, _rp_b64, _rp_json)
 
 
-# ---------------------------------------------------------------------------------------------------------------------
-# Context item (contracts/addons/context/README.md, orch.context/1): the contract's model of reading, writing, sending
-# and receiving one item file. The Context add-on and the later Send from Personal run replay vectors/context-item-v1.json.
-
-CX_ORDER = ("id", "kind", "title", "from", "sent_at", "source", "source_id", "added_at", "added_by", "tickets",
-            "proposed", "choice", "choice_by", "choice_at", "via", "via_from", "via_name", "via_message", "via_item")
-CX_TEXT = ("title", "from", "source", "source_id", "via_name")  # always written as JSON strings
-CX_LISTS = ("tickets", "proposed")
-CX_LOCAL = ("tickets", "proposed", "choice", "choice_by", "choice_at", "via", "via_from", "via_name", "via_message",
-            "via_item")  # never leave the workspace; dropped from a received header too
-CX_TEXT_MAX = 256 * 1024
-CX_KEY = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-CX_ID = re.compile(r"^cx_[a-z0-9]{10}$")
-CX_LIST = re.compile(r"^\[\s*([A-Za-z0-9_]+(\s*,\s*[A-Za-z0-9_]+)*)?\s*\]$")
+def kind_reach():
+    for folder, name in (("reach-request", "request"), ("reach-run-body", "run_body"), ("reach-end-body", "end_body"),
+                         ("reach-result", "result"), ("reach-result-body", "result_body")):
+        check = _w("reach", name)
+        _examples(folder, lambda d, check=check: _msgs(check, d))
+    _core_clean("reach")
 
 
-def cx_parse(text):
-    """One item file -> (header, raw, body) or an error word. `raw` keeps each key's value as written, so unknown
-    keys are written back unchanged."""
-    if text.startswith("﻿"):
-        text = text[1:]
-    text = text.replace("\r\n", "\n")
-    if not text.startswith("---\n"):
-        return "no_header"
-    end = text.find("\n---\n", 3)
-    if end < 0:
-        if text.endswith("\n---"):
-            end, body = len(text) - 4, ""
-        else:
-            return "no_header"
-    else:
-        body = text[end + 5:]
-    header, raw = {}, {}
-    for line in text[4:end].split("\n") if end > 4 else []:
-        if ": " not in line and not line.endswith(":"):
-            return "bad_line"
-        key, _, val = line.partition(":")
-        val = val.strip()
-        if not CX_KEY.match(key):
-            return "bad_key"
-        if key in header:
-            return "duplicate_key"
-        raw[key] = val
-        if val.startswith('"'):
-            try:
-                val = json.loads(val)
-            except ValueError:
-                return "bad_string"
-            if not isinstance(val, str):
-                return "bad_string"
-        elif key in CX_LISTS:
-            m = CX_LIST.match(val)
-            if not m:
-                return "bad_list"
-            val = [v.strip() for v in val[1:-1].split(",") if v.strip()]
-        header[key] = val
-    if len(body.encode("utf-8")) > CX_TEXT_MAX:
-        return "text_too_long"
-    return header, raw, body
+def kind_mcp_shared():
+    import validate_mcp_shared  # its own file: a second reading of a whole route (ORCH-5189)
 
-
-def cx_write(header, raw, body):
-    """Header + text -> the file text orch writes: known keys in CX_ORDER, free text as JSON strings, lists only when
-    not empty, then unknown keys as they were written, in their order."""
-    lines = []
-    for k in CX_ORDER:
-        if k not in header:
-            continue
-        v = header[k]
-        if k in CX_LISTS:
-            if v:
-                lines.append(f"{k}: [{', '.join(v)}]")
-        elif k in CX_TEXT:
-            lines.append(f"{k}: {json.dumps(v, ensure_ascii=False)}")
-        else:
-            lines.append(f"{k}: {v}")
-    lines += [f"{k}: {raw[k]}" for k in raw if k not in CX_ORDER]
-    return "---\n" + "\n".join(lines) + "\n---\n" + body
-
-
-def cx_send(text, *, message_id, sender, to, chat, created_at, blob):
-    """The item as it leaves: its file without the local keys, and the one v2 file message that carries it."""
-    header, raw, body = cx_parse(text)
-    h = {k: v for k, v in header.items() if k not in CX_LOCAL}
-    r = {k: v for k, v in raw.items() if k not in CX_LOCAL}
-    out = cx_write(h, r, body)
-    data = out.encode("utf-8")
-    msg = {"schema": "orch.msg/2", "id": message_id, "from": sender, "to": to, "chat": chat, "created_at": created_at,
-           "kind": "message", "subtype": "file", "summary": header["title"],
-           "attachments": [{"kind": "file", "id": blob, "name": f"{header['id']}.md", "mime": "text/markdown",
-                            "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}],
-           "body": {"context": {"schema": "orch.context/1", "item": header["id"], "kind": header["kind"]}}}
-    return out, msg
-
-
-def cx_receive(msg, text, *, new_id, now, via_name, stored=()):
-    """A received message (+ its first attachment's text) -> the new local item file, `"duplicate"`, or None when it
-    is not an item (it then stays a normal file message in Chat). `stored` = (via_message, via_from, via_item) of the
-    items already here."""
-    ctx = (msg.get("body") or {}).get("context")
-    att = msg.get("attachments") or []
-    if not isinstance(ctx, dict) or ctx.get("schema") != "orch.context/1" or not att:
-        return None
-    item = ctx.get("item")
-    if not isinstance(item, str) or not CX_ID.match(item) or att[0].get("name") != f"{item}.md":
-        return None
-    if hashlib.sha256(text.encode("utf-8")).hexdigest() != att[0].get("sha256"):
-        return None
-    got = cx_parse(text)
-    if isinstance(got, str):
-        return None
-    header, raw, body = got
-    if header.get("id") != item:
-        return None
-    for vm, vf, vi in stored:
-        if vm == msg["id"] or (vf, vi) == (msg["from"], item):
-            return "duplicate"
-    h = {k: v for k, v in header.items() if k not in CX_LOCAL}
-    r = {k: v for k, v in raw.items() if k not in CX_LOCAL}
-    h.update({"id": new_id, "added_at": now, "added_by": "orch", "choice": "open", "via": "workspace",
-              "via_from": msg["from"], "via_name": via_name, "via_message": msg["id"], "via_item": item})
-    return cx_write(h, r, body)
-
-
-def kind_context_item():
-    """Context item (contracts/addons/context/README.md, vectors/context-item-v1.json): every item file in
-    addons/context/files reads, is named after its id and fits item.schema.json; every parse case; the travel case
-    (send -> one v2 file message that fits message-v2.schema.json -> the received file, byte for byte); every receive
-    case (local keys dropped, not an item, duplicates)."""
-    vi, vm = V["context-item"], _w("message-v2")
-    vec = _vec("context-item-v1.json")
-    files = HERE / "addons" / "context" / "files"
-    for f in sorted(files.glob("cx_*.md")):
-        got = cx_parse(f.read_text(encoding="utf-8"))
-        if isinstance(got, str):
-            fails.append(f"context-item {f.name}: unreadable ({got})")
-            continue
-        _expect(f"context-item {f.name} id is the file name", got[0].get("id"), f.stem)
-        _expect(f"context-item {f.name} fits the schema", _msgs(vi, got[0]), [])
-        _expect(f"context-item {f.name} writes back the same", cx_write(got[0], got[1], got[2]),
-                f.read_text(encoding="utf-8"))
-    for c in vec["parse"]:
-        got = cx_parse(c["text"] + "x" * c.get("pad", 0))
-        if "error" in c:
-            _expect(f"context-item parse {c['name']}", got, c["error"])
-        else:
-            _expect(f"context-item parse {c['name']}", (got[0], got[2]) if not isinstance(got, str) else got,
-                    (c["header"], c["body"]))
-    t = vec["travel"]
-    out, msg = cx_send((HERE / "addons" / "context" / t["source"]).read_text(encoding="utf-8"), **t["send"])
-    _expect("context-item travel sent file", out, t["sent_file"])
-    _expect("context-item travel message", msg, t["message"])
-    _expect("context-item travel message fits message-v2", _msgs(vm, msg), [])
-    _expect("context-item travel summary rule", ms_summary(msg["summary"]), "ok")
-    _expect("context-item travel received file", cx_receive(msg, out, **t["receive"]),
-            (HERE / "addons" / "context" / t["received"]).read_text(encoding="utf-8"))
-    for c in vec["receive"]:
-        _expect(f"context-item receive {c['name']} message fits message-v2", _msgs(vm, c["message"]), [])
-        got = cx_receive(c["message"], c["text"], stored=[tuple(x) for x in c.get("stored", [])], **t["receive"])
-        _expect(f"context-item receive {c['name']}", got, c["want"])
+    for folder, name in (("refresh", "refresh"), ("request", "request"), ("answer", "answer"), ("log", "log_line")):
+        check = _w("mcp-shared", name)
+        _examples(f"mcp-shared-{folder}", lambda d, check=check: _msgs(check, d))
+    validate_mcp_shared.check(_vec("mcp-shared-v1.json"), HERE, lambda n: _w("mcp-shared", n), _expect, fails.append)
 
 
 KINDS = {
+    "mcp-shared": kind_mcp_shared,
+    "reach": kind_reach,
     "review-card": kind_review_card,
     "activity": kind_activity,
     "secrets": kind_secrets,
@@ -3239,10 +3155,10 @@ KINDS = {
     "tool-alert": kind_tool_alert,
     "sorted-phone": kind_sorted_phone,
     "inbox-phone": kind_inbox_phone,
+    "phone-find": kind_phone_find,
     "phone-discard": kind_phone_discard,
     "message-standard": kind_message_standard,
     "relay-partners": kind_relay_partners,
-    "context-item": kind_context_item,
 }
 
 
@@ -3320,6 +3236,41 @@ for case in vec["must_fail"]:
     try:
         decrypt(case["key_b64url"], bytes.fromhex(case["blob_hex"]))
         fails.append(f"vector {case['name']}: decrypted but must fail")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def open_pieces(key_b64, blob):
+    """Reader rules of crypto.md "Blob format v2"."""
+    key = base64.urlsafe_b64decode(key_b64 + "=" * (-len(key_b64) % 4))
+    if blob[:4] != b"OPF2":
+        raise ValueError("bad magic")
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    inner = AESGCM(AESGCM(key).decrypt(blob[4:16], blob[16:64], b"OPF2"))
+    at = 68 + struct.unpack(">I", blob[64:68])[0]
+    head = json.loads(inner.decrypt(bytes(12), blob[68:at], blob[:68]))
+    size, piece = head["size"], 1 << 20
+    if type(size) is not int or size < 0 or len(blob) != at + size + 16 * -(-size // piece):
+        raise ValueError("size mismatch")
+    bind = hashlib.sha256(blob[:at]).digest()
+    parts = range(at, len(blob), piece + 16)
+    return head, b"".join(inner.decrypt((i + 1).to_bytes(12, "big"), blob[a : a + piece + 16], bind) for i, a in enumerate(parts))
+
+
+vec2 = json.loads((HERE / "vectors" / "publish-blob-v2.json").read_text(encoding="utf-8"))
+for gname in ("good", "good_with_note", "good_empty"):
+    g = vec2[gname]
+    try:
+        h, body = open_pieces(g["key_b64url"], bytes.fromhex(g["blob_hex"]))
+        if body.decode() != g["content_utf8"] or json.dumps(h, ensure_ascii=False, separators=(",", ":")) != g["header_json"]:
+            fails.append(f"vector v2 {gname}: header or content differs")
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"vector v2 {gname}: {e!r}")
+for case in vec2["must_fail"]:
+    try:
+        open_pieces(case["key_b64url"], bytes.fromhex(case["blob_hex"]))
+        fails.append(f"vector v2 {case['name']}: opened but must fail")
     except Exception:  # noqa: BLE001
         pass
 
@@ -3473,6 +3424,7 @@ PHONE_ROUTES = [
     ("POST", r"/v1/phone/invitations/redeem", "redeem_request", {200: "redeem_response"}),
     ("POST", r"/v1/phone/transcribe(\?.*)?", None, {200: "transcribe_response"}),
     ("PUT", r"/v1/me/pins", "pins_put_request", {200: "pins_response"}),  # ORCH-3542 Start tab
+    ("PUT", r"/v1/me/spaces", "spaces_put_request", {200: "spaces_response"}),  # ORCH-4228 Spaces on the phone
 ]
 NEW_PHONE_PATHS = ["/v1/phone/blobs", "/v1/phone/speech/", "/v1/phone/settings", "/v1/phone/invitations/redeem", "/v1/phone/groups/"]
 _seen_new = set()
@@ -3518,7 +3470,7 @@ def build_phone_text(phone, req):
     body = {"client_id": req["client_id"]} if "client_id" in req else {}
     if req.get("general") is True:
         body["general"] = True
-    for k in ("text", "attachments", "voice", "location", "feedback", "load", "join"):
+    for k in ("text", "attachments", "voice", "location", "feedback", "load", "load_file", "join"):
         if k in req:
             body[k] = req[k]
     m["body"] = body
@@ -3573,6 +3525,34 @@ for case in mvec["patch"]:
         fails.append(f"mute vector patch {case['name']}: expected {'ok' if case['ok'] else 'refused'}")
 
 
+def news_push(case):
+    """relay-api.md, What rings: only "Done" (a result whose ticket page says done) needs the ticket's news on."""
+    m = case["message"]
+    b = m["body"]
+    status = m.get("status") or b.get("ticket_view", {}).get("status")
+    finished = m["type"] == "text" and b.get("update", {}).get("kind") == "result" and status == "done"
+    return case["news"] or not finished
+
+
+def news_words(push):
+    n, key = push.get("news"), push.get("key")
+    if type(n) is not int or n < 1 or not re.fullmatch(r"[A-Z0-9]{2,4}-[1-9][0-9]{0,8}", str(key or "")):
+        return None
+    return f"News in {key}" if n == 1 else f"{n} new lines in {key}"
+
+
+tnvec = json.loads((HERE / "vectors" / "ticket-news-v1.json").read_text(encoding="utf-8"))
+for case in tnvec["cases"]:
+    if news_push(case) != case["push"]:
+        fails.append(f"ticket-news vector {case['name']}: expected push={case['push']}")
+for case in tnvec["words"]:
+    if news_words(case["push"]) != case["body"]:
+        fails.append(f"ticket-news vector words {case['name']}: expected {case['body']!r}")
+for case in tnvec["patch"]:
+    if (not phone_errors("ticket_news_request", case["request"])) != case["ok"]:
+        fails.append(f"ticket-news vector patch {case['name']}: expected {'ok' if case['ok'] else 'refused'}")
+
+
 # Review question (relay-api.md, Review question): the question validates; the cases are fixed outcomes.
 rqvec = json.loads((HERE / "vectors" / "review-question-v1.json").read_text(encoding="utf-8"))
 check("message", rqvec["question"], True, "review-question vector: question")
@@ -3587,6 +3567,14 @@ for v in dfvec["valid"]:
 for v in dfvec["invalid"]:
     bad = {**dfvec["valid"][0]["message"], "body": {**dfvec["valid"][0]["message"]["body"], **v["body"]}}
     check("message", bad, False, f"question-decision-first vector invalid {v['name']}")
+
+# Why an answer is suggested (relay-api.md, Questions; ORCH-6361): additive, one bounded line.
+bcvec = json.loads((HERE / "vectors" / "question-because-v1.json").read_text(encoding="utf-8"))
+for v in bcvec["valid"]:
+    check("message", v["message"], True, f"question-because vector valid {v['name']}")
+for v in bcvec["invalid"]:
+    bad = {**bcvec["valid"][0]["message"], "body": {**bcvec["valid"][0]["message"]["body"], **v["body"]}}
+    check("message", bad, False, f"question-because vector invalid {v['name']}")
 
 # Ticket proposal question (relay-api.md, Ticket proposal question).
 pqvec = json.loads((HERE / "vectors" / "proposal-question-v1.json").read_text(encoding="utf-8"))
@@ -3687,17 +3675,36 @@ for case in prvec["phone"]:
     if _proposal_card(case["events"]) != case["card"]:
         fails.append(f"proposal-result vector phone {case['name']}: card should be {case['card']}")
 
+def _holds_secret_mark(s):
+    """Reference twin of the relay's phone.rs holds_secret_mark (the push, vectors/push-text-v1.json): an app
+    view token (apv_) or a file key (#k=) in any spelling: any ASCII case, any %XX escape decoded again and
+    again; still changing after 8 rounds of decoding counts as a mark."""
+    t = s.encode("utf-8", "surrogatepass")
+    for _ in range(9):
+        low = t.lower()
+        if b"#k=" in low or b"apv_" in low:
+            return True
+        u = re.sub(rb"%([0-9A-Fa-f]{2})", lambda m: bytes([int(m.group(1), 16)]), t)
+        if u == t:
+            return False
+        t = u
+    return True
+
+
 def speech_text(body, limit):
-    """Reference (relay-api.md, Speech): summary else text; a word holding ://, token= or #k= (after
-    dropping * and `) -> 'link'; drop * ` #; one space per whitespace run;
+    """Reference (relay-api.md, Speech): summary else text; a word holding ://, token= or a view token or file
+    key in any spelling (after dropping * and `) -> 'link'; drop * ` #; one space per whitespace run;
     longer than limit: cut after the last . ! ? that is followed by a space within the limit, else before the last
     space within the limit, else hard at the limit."""
     src = (body.get("speak") or {}).get("summary") or body["text"]
-    # a word with a link anywhere ("(https://…)"), a view token or a file key is "link" (ORCH-3693)
+    # a word with a link anywhere ("(https://…)"), a view token or a file key is "link" (ORCH-3693); a token or
+    # key with no link around it, in any spelling, is the push's check on the word as written and as spoken (ORCH-5472)
     words = []
     for w in src.split():
-        probe = re.sub(r"[*`]", "", w).lower()
-        if "://" in probe.replace("#", "") or "token=" in probe or "#k=" in probe:
+        written = re.sub(r"[*`]", "", w)
+        probe = written.lower()
+        if ("://" in probe.replace("#", "") or "token=" in probe
+                or _holds_secret_mark(written) or _holds_secret_mark(written.replace("#", ""))):
             words.append("link")
         elif re.sub(r"[*`#]", "", w):
             words.append(re.sub(r"[*`#]", "", w))
@@ -3929,6 +3936,20 @@ def cg_targeted(m):
     return m.get("type") in ("delegate", "question") or "shared_ticket" in b
 
 
+def cg_host_note(m):
+    """The host's own quiet note for one member alone (busy, a refused file): it may come without group.seq."""
+    b = m.get("body") or {}
+    g = b.get("group") if isinstance(b.get("group"), dict) else {}
+    u = b.get("update")
+    return (
+        m.get("type") == "text"
+        and isinstance(u, dict)
+        and u.get("kind") == "note"
+        and b.get("by") == g.get("host")
+        and not any(k in b for k in ("origin", "group_event", "task", "own_seq", "to_person"))
+    )
+
+
 def cg_quiet(m):
     """Copies to phones are pushed only for: questions, approval_needed, member_added for no one (quiet), task done /
     failed, closed, and texts addressed to the person (body.to_person). Everything else is quiet (update.kind note)."""
@@ -3960,7 +3981,7 @@ def cg_rules(m, ctx=None):
             out.append("host message: group.id must be grp_ + the message's ticket (the host ticket)")
         if cg_targeted(m) and "seq" in g:
             out.append("a targeted host message (delegate, question, shared_ticket) carries no group.seq")
-        if not cg_targeted(m) and "seq" not in g:
+        if not cg_targeted(m) and not cg_host_note(m) and "seq" not in g:
             out.append("a group-wide host message needs group.seq")
         if m.get("type") == "question" and b.get("question_kind") != "info":
             out.append("a host question to a member must be question_kind info")
@@ -4243,6 +4264,16 @@ for f in cg_files:
 for prefix in ("valid-", "invalid-"):
     if not any(f.name.startswith(prefix) for f in cg_files):
         fails.append(f"vectors/chat-groups: needs at least one {prefix}* vector")
+
+# The phone tests read copies of some vector files (the test bundle cannot reach this folder). A copy
+# that is not the same file tests an older contract and stays green (ORCH-3693 added speech cases the
+# copy never got), so every copy with a file of the same name here must be that file.
+_phone_copies = HERE.parent / "mobile" / "OrchMobileTests" / "Fixtures"
+for _copy in sorted(_phone_copies.glob("*.json")):
+    _src = HERE / "vectors" / _copy.name
+    if _src.exists() and _copy.read_bytes() != _src.read_bytes():
+        fails.append(f"vectors/{_copy.name}: the phone copy in mobile/OrchMobileTests/Fixtures differs "
+                     f"(copy the file there and run the phone tests)")
 
 # Message envelope v1 (msgsig.md): the phone tests read a copy that must be the same file,
 # and every case family the contract names is there. The behaviour itself runs in the three languages' tests.

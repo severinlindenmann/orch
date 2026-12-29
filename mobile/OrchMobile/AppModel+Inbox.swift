@@ -25,7 +25,7 @@ extension AppModel {
     var inboxWorkspaces: [(id: String, name: String)] {
         let known = workspaces.isEmpty ? pairedWorkspaces.map { ($0.id, $0.displayName) } : workspaces.map { ($0.id, OrchMobile.displayName($0.name)) }
         let have = inboxSnapshots
-        return known.sorted { (have[$0.0] != nil ? 0 : 1, $0.1) < (have[$1.0] != nil ? 0 : 1, $1.1) }.map { (id: $0.0, name: $0.1) }
+        return known.filter { !isHiddenHere($0.0) }.sorted { (have[$0.0] != nil ? 0 : 1, $0.1) < (have[$1.0] != nil ? 0 : 1, $1.1) }.map { (id: $0.0, name: $0.1) }
     }
 
     /// The view of one workspace as the person should see it now (their chosen actions shown as done).
@@ -36,7 +36,7 @@ extension AppModel {
 
     /// Waiting items over every workspace: the tab's badge.
     var inboxWaitingCount: Int {
-        inboxSnapshots.reduce(0) { n, e in n + InboxRules.overlay(e.value.view, inboxPending.filter { $0.workspace == e.key }).waiting }
+        inboxSnapshots.reduce(0) { n, e in isHiddenHere(e.key) ? n : n + InboxRules.overlay(e.value.view, inboxPending.filter { $0.workspace == e.key }).waiting }
     }
 
     /// The open tickets of a workspace the phone knows (newest work first), for Other ticket.

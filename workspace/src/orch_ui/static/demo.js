@@ -11,6 +11,12 @@
     {label: 'Answered on another device', title: 'Include the draft invoices?', text: 'Task: Choose which invoices belong in the export.', options: [{text: 'Yes', suggested: true}, {text: 'No'}], result: {status: 409, other: {text: 'No', who: 'Marco', via: 'phone'}}},
     {label: 'Try again after an error', title: 'Save a copy of the report?', text: 'Task: Keep a copy with this week’s invoices.', options: [{text: 'Yes', suggested: true}, {text: 'No'}], result: {status: 503, message: 'Could not save your answer. Try again.'}},
     {label: 'Plain: under a question the page already shows (ticket page)', title: 'The supplier can deliver on Tuesday or Thursday. Which day?', text: '', plain: true, because: 'The supplier has a van free that day.', options: [{text: 'Tuesday', suggested: true}, {text: 'Thursday'}]},
+    {label: 'A decision as a list of facts (the Start of a Factory order)', title: 'Start this order?', text: '',
+      facts: {rows: [['Takes', ['About 2 hours, about $12, 3 minutes of you']], ['Goal', ['Customers book a time online without an account']],
+        ['Done when', ['Customers can choose a service and a free time', 'A booking shows a clear confirmation']], ['Asks you', ['After build and before it goes live']],
+        ['Not included', ['Payments, customer accounts']], ['Unsure', ["Bookings go to Anna's calendar"]]],
+      more: [['Tasks', ['Booking form and free times (builder)']], ['Time limit', ['2 hours 30 minutes']], ['Goes live', ['Merges the reviewed page (undo: A revert task)']]]},
+      options: [{text: 'Start', primary: true}, {text: 'Edit'}, {text: 'Not now'}]},
     {label: 'Long answers', title: 'Who should receive the invoice summary?', text: 'Task: Share the export. Some invoices include private customer details.', options: [
       {text: 'Send only to the finance team, with customer details included for reconciliation.', suggested: true},
       {text: 'Share with all team leads, with customer names and email addresses removed.'},
@@ -30,7 +36,7 @@
     // A fresh state per reset also isolates any already-in-flight fake response.
     let controller;
     function mount() {
-      controller = window.QuestionCard.mount(host, {ticket: 'demo-' + (i + 1), id: 'answer', title: item.title, text: item.text, because: item.because, options: item.options}, {
+      controller = window.QuestionCard.mount(host, {ticket: 'demo-' + (i + 1), id: 'answer', title: item.title, text: item.text, because: item.because, facts: item.facts, options: item.options}, {
         plain: item.plain === true,
         send: () => new Promise(resolve => setTimeout(() => resolve(item.result || {status: 200, who: 'Marco', via: 'dashboard'}), 300))
       });

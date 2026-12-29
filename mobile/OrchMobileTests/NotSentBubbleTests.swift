@@ -46,7 +46,7 @@ final class NotSentBubbleTests: XCTestCase {
         XCTAssertEqual(m.outbox.items.filter { $0.failure != nil }.map(\.text), ["second"])
     }
 
-    /// Retry sends only the one picked; when it is refused again the bubble says the new reason, and VoiceOver hears it once.
+    /// Try again sends only the one picked; when it is refused again the bubble says the new reason, and VoiceOver hears it once.
     func testRetryRefusedAgainSaysTheNewReason() async throws {
         let m = await paired()
         await m.mock!.queueSendFailures([422, 422])
@@ -93,11 +93,11 @@ final class NotSentBubbleTests: XCTestCase {
         item.failure = "This phone may not reach that workspace."; item.failureStatus = 403
         XCTAssertEqual(NotSentNote.text(for: item), NotSentNote.text(status: 403))
         XCTAssertFalse(NotSentNote.spoken(NotSentNote.text(for: item)).contains("may not reach"), "never the relay's own text")
-        XCTAssertEqual(NotSentNote.banner(workspace: "Pilatus"), "A message to Pilatus was not sent. Open the chat to retry it.")
-        XCTAssertEqual(NotSentNote.banner(workspace: nil), "A message was not sent. Open the chat to retry it.")
+        XCTAssertEqual(NotSentNote.banner(workspace: "Pilatus"), "A message to Pilatus was not sent. Open the chat to try again.")
+        XCTAssertEqual(NotSentNote.banner(workspace: nil), "A message was not sent. Open the chat to try again.")
     }
 
-    /// Large text: the sentence wraps onto more lines inside the bubble's width instead of being cut, and Retry / Discard keep 44 pt.
+    /// Large text: the sentence wraps onto more lines inside the bubble's width instead of being cut, and Try again / Discard keep 44 pt.
     func testLargeTextWrapsTheSentence() {
         let width: CGFloat = 260
         func height(_ size: DynamicTypeSize) -> CGFloat {
@@ -108,7 +108,7 @@ final class NotSentBubbleTests: XCTestCase {
             return fit.height
         }
         let normal = height(.large), big = height(.accessibility5)
-        XCTAssertGreaterThanOrEqual(normal, 44, "Retry and Discard are 44 pt tall")
+        XCTAssertGreaterThanOrEqual(normal, 44, "Try again and Discard are 44 pt tall")
         XCTAssertGreaterThan(big, normal, "larger text takes more lines; nothing is cut")
     }
 }

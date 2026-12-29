@@ -57,6 +57,37 @@ enum WorkspaceAlias {
         UserDefaults.standard.set(aliases, forKey: "workspaceAlias")
         UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "workspaceAliasRevision") &+ 1, forKey: "workspaceAliasRevision")
     }
+    /// The names the person gave belong to the pairing: gone with it (ORCH-5267).
+    static func clear() { UserDefaults.standard.removeObject(forKey: "workspaceAlias") }
+}
+
+/// ORCH-4240: TestFlight builds only. Sends the smoothness report by itself after a freeze, to one of the person's own
+/// workspaces; off until they turn it on.
+struct FreezeReportSettings: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(FreezeReports.toKey) private var to = ""
+    var body: some View {
+        let choices = model.workspaceSummaries.map { (id: $0.id, name: WorkspaceAlias.name(for: $0.workspace)) }
+        let name = choices.first { $0.id == to }?.name
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle("Send it after a freeze", isOn: Binding(get: { name != nil }, set: { to = $0 ? (choices.first?.id ?? "") : "" }))
+                .themeFont(17).tint(Theme.brand).disabled(choices.isEmpty).accessibilityIdentifier("freeze-reports")
+            // the place is named also with one workspace, where there is nothing to pick
+            Text("At most once a day, to the Inbox of \(name ?? choices.first?.name ?? "a workspace"), through your relay.")
+                .themeFont(13).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if name != nil, choices.count > 1 {
+                // a menu, as in Voice settings: the navigationLink style is plain text outside a List and cannot be tapped
+                HStack {
+                    Text("Workspace").themeFont(17)
+                    Spacer(minLength: 8)
+                    Picker("Workspace", selection: $to) {
+                        ForEach(choices, id: \.id) { Text($0.name).tag($0.id).accessibilityIdentifier("freeze-to-\($0.id)") }
+                    }.pickerStyle(.menu).tint(Theme.muted).labelsHidden().accessibilityIdentifier("freeze-reports-workspace")
+                }.frame(minHeight: 44).accessibilityElement(children: .combine)
+            }
+        }.padding(16).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+    }
 }
 
 struct SettingsView: View {
@@ -85,7 +116,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     section("Notifications") { MuteAllSettings() }
                     ModelMessage()
-                    section("WORKSPACES") {
+                    section("Workspaces") {
                         VStack(spacing: 0) {
                             HStack {
                                 Text("Connection").themeFont(17)
@@ -95,50 +126,33 @@ struct SettingsView: View {
                             }.padding(16).frame(minHeight: 52).accessibilityElement(children: .ignore)
                                 .accessibilityLabel("Connection, \(statusText)").accessibilityIdentifier("settings-connection")
                             ShellDivider()
-                            ForEach(model.workspaceSummaries) { summary in
-                                NavigationLink { WorkspaceSettingsView(workspaceId: summary.id) } label: {
-                                    HStack(spacing: 12) {
-                                        WorkspaceBadge(name: WorkspaceAlias.name(for: summary.workspace), icon: summary.workspace.icon, color: summary.workspace.color, size: 42)
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text(WorkspaceAlias.name(for: summary.workspace)).themeFont(17)
-                                            TimelineView(.everyMinute) { context in Text(model.status(lastSeen: summary.workspace.lastSeen, now: context.date).text(now: context.date)) }.themeFont(13).foregroundStyle(Theme.muted)
-                                        }
-                                        Spacer(); ShellChevron()
-                                    }.padding(16).frame(minHeight: 64).contentShape(Rectangle())
-                                }.buttonStyle(PressStyle()).accessibilityIdentifier("settings-ws-\(summary.id)")
-                                ShellDivider().padding(.leading, 16)
-                            }
+                            NavigationLink { WorkspacesSettingsView() } label: {
+                                TimelineView(.everyMinute) { context in
+                                    let all = model.workspaceSummaries.map { (name: WorkspaceAlias.name(for: $0.workspace), status: model.status(of: $0.id, now: context.date)) }
+                                    row("square.grid.2x2", SettingsRules.workspaces(all.count), SettingsRules.workspacesLine(all)) { ShellChevron() }
+                                }
+                            }.buttonStyle(PressStyle()).accessibilityIdentifier("settings-workspaces")
+                            ShellDivider().padding(.leading, 16)
                             Button { addWorkspace = true } label: {
                                 HStack { Text("Add workspace"); Spacer(); Image(systemName: "plus") }.themeFont(17)
                                     .foregroundStyle(Theme.brand).padding(.horizontal, 16).frame(minHeight: 52).contentShape(Rectangle())
                             }.buttonStyle(PressStyle()).accessibilityIdentifier("add-workspace")
                         }
                     }
-                    section("PREFERENCES") {
+                    section("This phone") {
                         VStack(spacing: 0) {
-                            NavigationLink { VoiceSettingsView() } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "mic").themeFont(20)
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text("Voice").themeFont(17)
-                                        Text("Voice and languages").themeFont(13).foregroundStyle(Theme.muted)
-                                    }
-                                    Spacer(); ShellChevron()
-                                }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
-                            }.buttonStyle(PressStyle()).accessibilityIdentifier("voice-settings")
+                            NavigationLink { VoiceSettingsView() } label: { row("mic", "Voice", "Voice and languages") { ShellChevron() } }
+                                .buttonStyle(PressStyle()).accessibilityIdentifier("voice-settings")
                             ShellDivider().padding(.leading, 16)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Toggle("Accepted workspaces only", isOn: Binding(get: { model.signedOnly }, set: { model.setSignedOnly($0) }))
-                                    .themeFont(17).tint(Theme.brand).accessibilityIdentifier("accepted-only")
-                                Text("Messages from a workspace you have not accepted are not shown").themeFont(13).foregroundStyle(Theme.muted)
+                            HStack(spacing: 14) {
+                                icon("archivebox")
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Toggle("Archive old chats automatically", isOn: Binding(get: { model.archive.autoDays > 0 },
+                                        set: { model.setAutoArchive(days: $0 ? 7 : 0) }))
+                                        .themeFont(17).tint(Theme.brand).accessibilityIdentifier("auto-archive")
+                                    Text("A new message brings them back.").themeFont(13).foregroundStyle(Theme.muted)
+                                }
                             }.padding(16).frame(minHeight: 52)
-                        }
-                    }
-                    section("CHATS") {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Toggle("Archive old chats automatically", isOn: Binding(get: { model.archive.autoDays > 0 },
-                                set: { model.setAutoArchive(days: $0 ? 7 : 0) }))
-                                .themeFont(17).tint(Theme.brand).frame(minHeight: 44).padding(16).accessibilityIdentifier("auto-archive")
                             if model.archive.autoDays > 0 {
                                 ShellDivider().padding(.leading, 16)
                                 NavigationLink { AutoArchiveDaysView() } label: {
@@ -147,43 +161,34 @@ struct SettingsView: View {
                                 }.buttonStyle(PressStyle()).accessibilityIdentifier("auto-archive-days")
                                     .accessibilityLabel("Archive after").accessibilityValue("\(model.archive.autoDays) days")
                             }
-                            Text("Finished chats move to Archived after a while. A new message brings them back.")
-                                .themeFont(13).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
-                        }
-                    }
-                    if let fingerprint = PhoneKey.fingerprint() {
-                        section("THIS PHONE") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Fingerprint").themeFont(17)
-                                Text(fingerprint).themeFont(15, design: .monospaced).foregroundStyle(Theme.text)
-                                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                                Text("Your workspaces show this when they accept this phone. Check that it matches.")
-                                    .themeFont(13).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
-                            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                                // One id on the combined element only: an id on the inner Text too shows up twice (duplicate-id UI test).
-                                .accessibilityElement(children: .combine).accessibilityIdentifier("phone-fingerprint")
+                            ShellDivider().padding(.leading, 16)
+                            NavigationLink { SecuritySettingsView() } label: { row("lock", SettingsRules.security, SettingsRules.securityLine) { ShellChevron() } }
+                                .buttonStyle(PressStyle()).accessibilityIdentifier("security-settings")
                         }
                     }
                     if PerfLog.enabled {
-                        section("TEST BUILD") {
-                            if let perfReport {
-                                ShareLink(item: perfReport) {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: "gauge.with.dots.needle.33percent").themeFont(20)
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text("Share smoothness report").themeFont(17)
-                                            Text("Where this phone stuttered or froze. No message text.").themeFont(13).foregroundStyle(Theme.muted)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                        }
-                                        Spacer()
-                                    }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
-                                }.buttonStyle(PressStyle()).accessibilityIdentifier("share-smoothness-report")
-                            } else {
-                                HStack { ProgressView(); Text("Preparing the smoothness report…").themeFont(15).foregroundStyle(Theme.muted) }
-                                    .padding(16).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                            }
-                        }.task { perfReport = await PerfLog.shared.exportFile() }
+                        section("Test build") {
+                            VStack(spacing: 0) {
+                                if let perfReport {
+                                    ShareLink(item: perfReport) {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: "gauge.with.dots.needle.33percent").themeFont(20)
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text("Share smoothness report").themeFont(17)
+                                                Text("Where this phone stuttered or froze. No message text.").themeFont(13).foregroundStyle(Theme.muted)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
+                                            Spacer()
+                                        }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
+                                    }.buttonStyle(PressStyle()).accessibilityIdentifier("share-smoothness-report")
+                                } else {
+                                    HStack { ProgressView(); Text("Preparing the smoothness report…").themeFont(15).foregroundStyle(Theme.muted) }
+                                        .padding(16).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                                }
+                                ShellDivider().padding(.leading, 16)
+                                FreezeReportSettings()
+                            }.task { perfReport = await PerfLog.shared.exportFile() }
+                        }
                     }
                     Button { confirmSignOut = true } label: {
                         Text("Sign out").themeFont(17).foregroundStyle(Theme.danger).padding(.horizontal, 12)
@@ -210,17 +215,105 @@ struct SettingsView: View {
             }.onChange(of: confirmSignOut) { _, shown in
                 guard shown else { return }
                 if reduceMotion { proxy.scrollTo("signout-card", anchor: .bottom) }
-                else { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("signout-card", anchor: .bottom) } }
+                else { withAnimation(Motion.smooth) { proxy.scrollTo("signout-card", anchor: .bottom) } }
             }
         }.background(Theme.bg.ignoresSafeArea()).foregroundStyle(Theme.text)
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
             .sheet(isPresented: $addWorkspace) { AddWorkspaceView().presentationDetents([.medium, .large]) }
+    }
+    private func icon(_ symbol: String) -> some View {
+        Image(systemName: symbol).themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.muted).frame(width: 28).accessibilityHidden(true)
+    }
+    /// One line of Settings: what it is, how it stands, and what is at its end.
+    private func row<End: View>(_ symbol: String, _ title: String, _ line: String, @ViewBuilder end: () -> End) -> some View {
+        HStack(spacing: 14) {
+            icon(symbol)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).themeFont(17)
+                Text(line).themeFont(13).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }.multilineTextAlignment(.leading)
+            Spacer(minLength: 0); end()
+        }.padding(16).frame(minHeight: 52).contentShape(Rectangle())
     }
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Eyebrow(text: title)
             content().background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
         }
+    }
+}
+
+/// The words of the Settings lines that stand for a screen behind them (ORCH-6362).
+enum SettingsRules {
+    static let security = "Security"
+    static let securityLine = "Accepted workspaces only, fingerprint"
+    static func workspaces(_ count: Int) -> String { count == 0 ? "No workspaces" : count == 1 ? "1 workspace" : "\(count) workspaces" }
+    /// "All online", "8 online · Home not reachable", "6 online · 3 not reachable"; without a connection the phone does not know.
+    static func workspacesLine(_ all: [(name: String, status: WorkspaceStatus)]) -> String {
+        guard !all.isEmpty else { return "Add one with an invitation" }
+        if all.contains(where: { $0.status == .offline }) { return WorkspaceStatus.offline.text() }
+        let away = all.filter { !$0.status.isOnline }, online = all.count - away.count
+        guard !away.isEmpty else { return all.count == 1 ? "Online" : "All online" }
+        let names = away.count == 1 ? "\(away[0].name) not reachable" : "\(away.count) not reachable"
+        return online == 0 ? names : "\(online) online · " + names
+    }
+}
+
+/// Settings > Workspaces: each with how it stands; a tap opens its own settings.
+struct WorkspacesSettingsView: View {
+    @AppStorage("workspaceAliasRevision") private var aliasRevision = 0
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        let _ = aliasRevision
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(model.workspaceSummaries) { summary in
+                    NavigationLink { WorkspaceSettingsView(workspaceId: summary.id) } label: {
+                        HStack(spacing: 12) {
+                            WorkspaceBadge(name: WorkspaceAlias.name(for: summary.workspace), icon: summary.workspace.icon, color: summary.workspace.color, size: 42)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(WorkspaceAlias.name(for: summary.workspace)).themeFont(17)
+                                TimelineView(.everyMinute) { context in Text(model.status(of: summary.id, now: context.date).text(now: context.date)) }.themeFont(13).foregroundStyle(Theme.muted)
+                            }
+                            Spacer(); ShellChevron()
+                        }.padding(16).frame(minHeight: 64).contentShape(Rectangle())
+                    }.buttonStyle(PressStyle()).accessibilityIdentifier("settings-ws-\(summary.id)")
+                    if summary.id != model.workspaceSummaries.last?.id { ShellDivider().padding(.leading, 16) }
+                }
+            }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)).padding(16)
+        }.background(Theme.bg.ignoresSafeArea()).foregroundStyle(Theme.text)
+            .navigationTitle("Workspaces").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Settings > Security: which workspaces may write here, and the fingerprint they compare.
+struct SecuritySettingsView: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                ModelMessage()
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Accepted workspaces only", isOn: Binding(get: { model.signedOnly }, set: { model.setSignedOnly($0) }))
+                        .themeFont(17).tint(Theme.brand).accessibilityIdentifier("accepted-only")
+                    Text("Messages from a workspace you have not accepted are not shown").themeFont(13).foregroundStyle(Theme.muted)
+                }.padding(16).frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+                if let fingerprint = PhoneKey.fingerprint() {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Fingerprint").themeFont(17)
+                        Text(fingerprint).themeFont(15, design: .monospaced).foregroundStyle(Theme.text)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        Text("Your workspaces show this when they accept this phone. Check that it matches.")
+                            .themeFont(13).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                        // One id on the combined element only: an id on the inner Text too shows up twice (duplicate-id UI test).
+                        .accessibilityElement(children: .combine).accessibilityIdentifier("phone-fingerprint")
+                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+                }
+            }.padding(16)
+        }.background(Theme.bg.ignoresSafeArea()).foregroundStyle(Theme.text)
+            .navigationTitle(SettingsRules.security).navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -238,7 +331,7 @@ struct WorkspaceSettingsView: View {
             VStack(alignment: .leading, spacing: 22) {
                 ModelMessage()
                 VStack(alignment: .leading, spacing: 10) {
-                    Eyebrow(text: "NAME")
+                    Eyebrow(text: "Name")
                     TextField("Workspace name", text: $name).themeFont(17).padding(16)
                         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)).accessibilityLabel("Workspace name")
                         .submitLabel(.done).onSubmit { WorkspaceAlias.set(name, for: workspaceId) }
@@ -251,7 +344,7 @@ struct WorkspaceSettingsView: View {
                         MuteChoices { changeMute($0) }
                     } label: {
                         HStack {
-                            Text("Notifications").foregroundStyle(Theme.text)
+                            Text("Notifications").foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.7)
                             Spacer()
                             Text(value).foregroundStyle(Theme.muted).lineLimit(1).minimumScaleFactor(0.8)
                             Image(systemName: "chevron.up.chevron.down").themeFont(13).foregroundStyle(Theme.muted).accessibilityHidden(true)
@@ -296,6 +389,8 @@ struct AutoArchiveDaysView: View {
                     if days != ArchiveStore.dayChoices.last { ShellDivider().padding(.leading, 16) }
                 }
             }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)).padding(16)
+            Text("Finished chats move to Archived after a while. A new message brings them back. General chat stays: only its old messages move to Older messages.")
+                .themeFont(13).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 32)
         }.background(Theme.bg.ignoresSafeArea()).foregroundStyle(Theme.text)
             .navigationTitle("Archive after").navigationBarTitleDisplayMode(.inline)
     }
@@ -326,13 +421,13 @@ struct VoiceSettingsView: View {
                             Toggle("Start recording right away", isOn: $autoMic).themeFont(17).tint(Theme.brand)
                                 .onChange(of: autoMic) { _, _ in model.haptic(.tick) }
                                 .accessibilityIdentifier("auto-mic")
-                            Text("New topic opens with the microphone on").themeFont(13).foregroundStyle(Theme.muted)
+                            Text("New ticket opens with the microphone on").themeFont(13).foregroundStyle(Theme.muted)
                         }.padding(16).frame(minHeight: 52)
                     }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                     Text("Defaults for all chats").themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 16)
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    Eyebrow(text: "VOICE BUDGET")
+                    Eyebrow(text: "Voice budget")
                     row("Monthly limit (USD)") {
                         Picker("Monthly limit (USD)", selection: Binding(get: { model.settings.ttsCapUsd }, set: { update(SettingsPatch(ttsCapUsd: $0)) })) {
                             ForEach([0, 5, 10, 20, 50], id: \.self) { amount in
@@ -350,10 +445,12 @@ struct VoiceSettingsView: View {
     }
     /// A Settings row: label left, value and menu right.
     private func row<Control: View>(_ label: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack {
-            Text(label).themeFont(17)
-            Spacer(minLength: 8)
-            control().pickerStyle(.menu).tint(Theme.muted).labelsHidden()
+        let menu = control().pickerStyle(.menu).tint(Theme.muted).labelsHidden().fixedSize()
+        // The menu does not say how tall it is once its words wrap: it stood over the rows below. It keeps one line.
+        return ViewThatFits(in: .horizontal) {
+            HStack { Text(label).themeFont(17); Spacer(minLength: 8); menu }
+            VStack(alignment: .leading, spacing: 4) { Text(label).themeFont(17); menu.dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+                .padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
         }.padding(.horizontal, 16).frame(minHeight: 52).accessibilityElement(children: .combine)
     }
     /// ORCH-3434: the switch or menu changes on the tap; only a "no" from the server takes it back (with Try again).

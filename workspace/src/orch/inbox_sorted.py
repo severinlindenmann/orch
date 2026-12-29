@@ -34,12 +34,14 @@ REASONS = {
     "reply": "a reply to a message sent from the ticket",
     "their_ticket": "their ticket is linked to it",
     "waiting": "the one ticket waiting on them",
+    "together": "sent together with their request",
     "new": "named no ticket: a new ticket",
     "chat": "named no ticket: kept in Chat",
     "refused": "not let in",
     # ORCH-3061: put on a ticket later (inbox_place): guessed from the content, or put there by a person
     "guess": "guessed from the content",
     "put": "put here by hand",
+    "space": "sorted by its space",  # ORCH-6223: inbox_space
     # ORCH-3062: one point of a call transcript (inbox_points), not on a ticket yet: it stays with the call
     "point": "a point from a call",
     # ORCH-4001: the Inbox. A drop waits there (no ticket, no helper); Delete moves it to the bin for 7 days;
@@ -54,6 +56,9 @@ DECISIONS = ("route", "place")  # how: the router on arrival, or put on a ticket
 # ORCH-3059: lines ABOUT an item that never move it: a guess where it belongs (a small model, or the program
 # when it already knows) and a person's "right" / "wrong" for that guess. items() reads them as `guess`.
 GUESS_LINES = ("suggest", "mark")
+# ORCH-6223: what the Gatekeeper (inbox_keeper) found, or that a person let it through; it moves nothing
+KEEPER_LINES = ("keeper",)
+ABOUT_LINES = GUESS_LINES + KEEPER_LINES
 GUESS_WHY_MAX = 120
 
 # ORCH-4001: a Delete, its Undo or the 14-day clean-up says nothing about whether a guess was right
@@ -214,10 +219,13 @@ def record(
     return _append(root, entry, ("decision", "ticket", "reason"))
 
 
-def place(root: Path, item: dict, ticket: dict | None, reason: str, *, by: str) -> dict | None:
+def place(
+    root: Path, item: dict, ticket: dict | None, reason: str, *, by: str, attached: list[str] | None = None
+) -> dict | None:
     """ORCH-3061: item (a row of items()) was put on `ticket` ({id, key}) later; this line says where it is
     now. The item's own fields are kept, so the newest line reads alone. The same again writes nothing.
-    ORCH-3060: `ticket` None = a person kept it in Chat (reason "chat")."""
+    ORCH-3060: `ticket` None = a person kept it in Chat (reason "chat"). ORCH-5453: `attached` = the names its
+    files got on that ticket; it belongs to this line only (a later move or Undo never carries it on)."""
     if reason not in REASONS:
         raise ValueError(f"unknown reason {reason!r}")
     entry: dict = {
@@ -243,15 +251,21 @@ def place(root: Path, item: dict, ticket: dict | None, reason: str, *, by: str) 
         "batch",
         "secret",
         "sent_for",
+        "relay_message",
+        "space",
+        "hops",
     ):
         if k in item:
             entry[k] = item[k]
-    return _append(root, entry, ("decision", "ticket", "reason"))
+    if attached:
+        entry["attached"] = list(attached)
+    return _append(root, entry, ("decision", "ticket", "reason", "batch", "space"))
 
 
 def add_drop(root: Path, entry: dict) -> dict | None:
     """ORCH-4001: one item dropped into the Inbox arrives (reason "drop", no ticket). `entry` holds its
-    fields, already cleaned by inbox_drop. The same item again (a retry: same content hash) writes nothing."""
+    fields, already cleaned by inbox_drop. The same item again (a retry: same content hash) writes nothing;
+    sent again after it went to the bin, it arrives anew (`arrival`)."""
     if not re.fullmatch(r"m_[a-z0-9]{16}", str(entry.get("id") or "")):
         raise ValueError("a drop needs an item id")
     line = {
@@ -274,6 +288,8 @@ def add_drop(root: Path, entry: dict) -> dict | None:
         "batch",
         "secret",
         "sent_for",
+        "relay_message",
+        "hops",
     ):
         if k in entry:
             line[k] = entry[k]
@@ -305,12 +321,12 @@ def _append(root: Path, entry: dict, same: tuple[str, ...]) -> dict | None:
     """Add one line under the list's lock. None (nothing written) when the newest line of the same kind
     (a move, or a guess line) already says the same in `same`, or the list is busy or cannot be written."""
     path = _month_file(root, entry["at"])
-    guess_line = entry["decision"] in GUESS_LINES
+    kind = _kind(entry)
     try:
         with procs.file_lock(_dir(root) / ".lock", wait=5.0) as got:
             if not got:
                 return None  # busy for 5 s: the item is still on its ticket; the list misses this one line
-            last = _last(root, entry["id"], lambda e: (e.get("decision") in GUESS_LINES) == guess_line)
+            last = _last(root, entry["id"], lambda e: _kind(e) == kind)
             if last is not None and all(last.get(k) == entry.get(k) for k in same):
                 return None
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -325,6 +341,24 @@ def _append(root: Path, entry: dict, same: tuple[str, ...]) -> dict | None:
     except OSError:
         return None
     return entry
+
+
+def _kind(e: dict) -> str:
+    d = e.get("decision")
+    return "guess" if d in GUESS_LINES else "keeper" if d in KEEPER_LINES else "move"
+
+
+def keeper(root: Path, item: dict, verdict: str, reasons: list[str], *, by: str) -> dict | None:
+    """ORCH-6223: keep what the Gatekeeper found for one item (safe, blocked), or a person's let_through."""
+    entry = {
+        "schema": SCHEMA,
+        "id": item["id"],
+        "at": tickets.now(),
+        "decision": "keeper",
+        "keeper": {"verdict": verdict, "reasons": list(reasons)},
+        "by": _line(by, 80),
+    }
+    return _append(root, entry, ("decision", "keeper"))
 
 
 def _last_byte(path: Path) -> bytes:
@@ -342,23 +376,33 @@ def _last(root: Path, mid: str, kind=lambda e: True) -> dict | None:
     return None
 
 
+def arrival(lines: list[dict]) -> int:
+    """Which of an item's decisions (oldest first) is its arrival: the first, or the last time a drop was sent
+    again from the bin (ORCH-5465)."""
+    drops = [i for i, e in enumerate(lines) if e.get("decision") == "route" and e.get("reason") == "drop"]
+    return drops[-1] if drops else 0
+
+
 def items(root: Path) -> list[dict]:
-    """Every item once, newest arrival first: its newest decision (where it is now) plus `came_at` (the first
-    decision's time) and `earlier` (the earlier decisions, oldest first)."""
+    """Every item once, newest arrival first: its newest decision (where it is now) plus `came_at` (when it
+    arrived) and `earlier` (the earlier decisions, oldest first)."""
     seen: dict[str, list[dict]] = {}
     for p in _files(root):
         for e in _read(p):
             seen.setdefault(e["id"], []).append(e)
     out = []
     for lines in seen.values():
-        hist = [e for e in lines if e.get("decision") not in GUESS_LINES]
+        hist = [e for e in lines if e.get("decision") not in ABOUT_LINES]
         if not hist:
             continue  # a guess about an item the list does not hold (a hand edit): nothing to show
         cur = dict(hist[-1])
-        cur["came_at"] = hist[0]["at"]
+        cur["came_at"] = hist[arrival(hist)]["at"]
         cur["earlier"] = hist[:-1]
         if g := _guess_of(lines):
             cur["guess"] = g
+        for e in lines:  # the newest wins
+            if e.get("decision") == "keeper" and isinstance(e.get("keeper"), dict):
+                cur["keeper"] = e["keeper"]
         out.append(cur)
     out.sort(key=lambda e: (e["came_at"], e["id"]), reverse=True)
     return out
@@ -380,7 +424,7 @@ def _guess_of(lines: list[dict]) -> dict | None:
     moved = [
         e
         for e in after
-        if e.get("decision") not in GUESS_LINES
+        if e.get("decision") not in ABOUT_LINES
         and history.is_person_line(e)
         and e.get("reason") not in NOT_A_VERDICT
     ]
@@ -406,6 +450,7 @@ def guess(
     *,
     by: str = "orch",
     cost_usd: float | None = None,
+    forward: list[dict] | None = None,
 ) -> dict | None:
     """ORCH-3059: keep a guess where an item belongs (suggest only: the item stays where it is). `ticket`
     is {id, key} or None ("no ticket fits"); `score` 0-100 how sure; `by` "orch" when the program knew
@@ -426,6 +471,8 @@ def guess(
     }
     if cost_usd is not None:
         entry["cost_usd"] = round(float(cost_usd), 6)
+    if forward:  # ORCH-6211: the workspaces proposed to forward it to; never sent without a person
+        entry["guess"]["forward"] = [{"id": w["id"], "name": _line(w["name"], 60)} for w in forward]
     return _append(root, entry, ("decision", "guess"))
 
 

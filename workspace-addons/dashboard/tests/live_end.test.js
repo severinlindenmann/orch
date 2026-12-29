@@ -53,8 +53,14 @@ test('a helper whose login changed counts as hung even while it says working', (
 });
 
 test('the one question before End, in plain words; the terminal keeps nothing', () => {
-  assert.deepEqual(liveEndWords('Manager', 'manager'), {ask:'End Manager?', why:'It stops now. Its conversation is kept: continue it later, or reopen it from History.', done:'Manager ended. Its conversation is in History.'});
+  assert.deepEqual(liveEndWords('Chat helper', 'chat'), {ask:'End Chat helper?', why:'It stops now. Its conversation is kept: continue it later, or reopen it from History.', done:'Chat helper ended. Its conversation is in History.'});
+  assert.match(liveEndWords('Manager', 'manager').why, /the next one starts new/);  // ORCH-4696
   assert.deepEqual(liveEndWords('', 'terminal'), {ask:'End the plain terminal?', why:'The terminal closes. Its output is not kept.', done:'Plain terminal closed.'});
+  const groups = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/livegroups.js'), 'utf8');
+  assert.match(groups, /stopped \? 'Write to continue' :/);  // the whole line fits the box on a phone
+  // a tool that keeps no conversation: History is empty, so nobody is sent there
+  assert.equal(liveEndWords('Chat helper', 'chat', false).done, 'This session ended.');
+  assert.match(source, /m\.kind === 'terminal' \|\| await liveEndKept\(id\)/);
   assert.equal(liveEndWords('', '').ask, 'End this session?');
 });
 
@@ -133,4 +139,10 @@ test('ORCH-3976: Plain terminal 2 and Empty helper 3 end and start only themselv
   assert.deepEqual(plain(e3.startOp), ['session.new', {kind:'empty', session:'t_emp333'}]);
   const one = liveEndModel({id:'t_ter111', kind:'terminal', number:1, status:'idle', lines:[]});
   assert.deepEqual(plain(one.endOp), ['session.end', {kind:'terminal'}]);
+});
+
+test('ORCH-5536: before the sessions list answered, End on Empty helper 2 still knows its number', () => {
+  assert.match(source, /x && x\.running \? \{id:x\.id, kind:x\.kind \|\| '', number:x\.number, status:'working', lines:\[\]\}/);
+  const layer = fs.readFileSync(path.join(web, 'pages/live-layer.js'), 'utf8');
+  assert.match(layer, /live, kind:x\.kind, number:x\.number, running,/);
 });

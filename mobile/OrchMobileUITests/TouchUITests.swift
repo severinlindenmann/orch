@@ -6,7 +6,7 @@ import XCTest
 extension ConversationUITests {
     private func touchApp(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES"] + extra
         app.launch()
         return app
     }
@@ -94,8 +94,12 @@ extension ConversationUITests {
         if app.keyboards.firstMatch.exists { chat.swipeDown() }   // the first swipe may only close the keyboard
         let seek = any(app, "voice-seek")
         need(app, seek, "the memo's waveform")
-        for _ in 0..<8 where !(seek.isHittable && seek.frame.midY > app.frame.height * 0.3 && seek.frame.midY < app.frame.height * 0.6) {
-            if seek.frame.midY > app.frame.height * 0.6 { chat.swipeUp() } else { chat.swipeDown() }
+        // Short drags at the left edge, beside the bubbles: a whole swipe goes past the memo and back again, now that the
+        // chat also holds its earlier days (ORCH-6216).
+        for _ in 0..<12 where !(seek.isHittable && seek.frame.midY > app.frame.height * 0.2 && seek.frame.midY < app.frame.height * 0.6) {
+            let from = chat.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.3))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: seek.frame.midY > app.frame.height * 0.6 ? -110 : 110)),
+                       withVelocity: .default, thenHoldForDuration: 0.2)
         }
         XCTAssertTrue(seek.isHittable, "the waveform is on screen")
         let before = seek.frame.minY, position = seek.value as? String

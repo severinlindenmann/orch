@@ -1,3 +1,4 @@
+<!-- From outside the team? "What and why" and "Evidence" are enough. Say so if an AI wrote it (CONTRIBUTING.md). -->
 ## What and why
 
 Closes #

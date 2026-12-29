@@ -9,7 +9,7 @@ final class ComposerVisibleUITests: XCTestCase {
 
     private func launch(_ extra: [String], size: String?) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakePhoto", "YES", "-fakeLocation", "YES"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakePhoto", "YES", "-fakeLocation", "YES"] + extra
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
         return app
@@ -44,7 +44,7 @@ final class ComposerVisibleUITests: XCTestCase {
         assertComposerHittable(app, "after closing the + sheet in \(where_)")
         el(app, "composer-attach").tap()
         let loc = app.buttons["media-location"]
-        XCTAssertTrue(loc.waitForExistence(timeout: 10)); loc.tap()
+        XCTAssertTrue(loc.waitToTap(timeout: 10)); loc.tap()
         let share = app.buttons["media-send"]
         XCTAssertTrue(share.waitForExistence(timeout: 15))
         closeSheet(app)
@@ -55,16 +55,16 @@ final class ComposerVisibleUITests: XCTestCase {
         let label = size ?? "default"
         var app = launch(["-openChat", "ws_pilatus001"], size: size)
         let general = app.buttons["general-ws_pilatus001"]
-        XCTAssertTrue(general.waitForExistence(timeout: 20)); general.tap()
+        XCTAssertTrue(general.waitToTap(timeout: 20)); general.tap()
         plusAndLocation(app, "General (\(label))")
         app.terminate()
 
         app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_q3sum1"], size: size)
         plusAndLocation(app, "topic (\(label))")
         let card = el(app, "artifact-a_bbbbbbbbbbbb")
-        XCTAssertTrue(card.waitForExistence(timeout: 20)); card.tap()
+        XCTAssertTrue(card.waitToTap(timeout: 20)); card.tap()
         let close = app.buttons["artifact-close"]
-        XCTAssertTrue(close.waitForExistence(timeout: 15)); close.tap()
+        XCTAssertTrue(close.waitToTap(timeout: 15)); close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 10))
         XCTAssertTrue(el(app, "artifact-looks-good").waitForNonExistence(timeout: 10), "viewer gone after dismiss")
         assertComposerHittable(app, "after closing the artifact viewer in the topic (\(label))")

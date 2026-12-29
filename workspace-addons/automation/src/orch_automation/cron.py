@@ -56,10 +56,21 @@ def last_due(expr: str, now: datetime, tz: tzinfo | None = None) -> datetime | N
         return None
 
 
+def _ran_already(expr: str, planned: datetime, since: datetime, tz: tzinfo | None) -> bool:
+    """ORCH-4802: the night the clocks go back, the hour from 02:00 comes twice. A rule with fixed hours
+    ('30 2 * * *') means that time of day once: a planned time whose clock reading is not after the one at
+    `since` has had its run. A rule that repeats within the day (hour with * or /) keeps running."""
+    hour = expr.split()[1]
+    if "*" in hour or "/" in hour:
+        return False
+    zone = tz or UTC
+    return planned.astimezone(zone).replace(tzinfo=None) <= since.astimezone(zone).replace(tzinfo=None)
+
+
 def is_due(expr: str, since: datetime, now: datetime, tz: tzinfo | None = None) -> bool:
     """True if a scheduled time lies in (since, now]. Any number of missed times still means one run."""
     prev = last_due(expr, now, tz)
-    return prev is not None and since < prev <= now
+    return prev is not None and since < prev <= now and not _ran_already(expr, prev, since, tz)
 
 
 def next_after(expr: str, now: datetime, tz: tzinfo | None = None) -> datetime | None:
@@ -67,6 +78,12 @@ def next_after(expr: str, now: datetime, tz: tzinfo | None = None) -> datetime |
         return None
     local = now.astimezone(tz or UTC)
     try:
-        return min(croniter(e, local).get_next(datetime) for e in _exprs(expr)).astimezone(UTC)
+        runs = [croniter(e, local) for e in _exprs(expr)]
+        found = [r.get_next(datetime) for r in runs]
+        # the second pass of the repeated hour is no next run: nothing starts then (_ran_already)
+        for i, r in enumerate(runs):
+            while _ran_already(expr, found[i], now, tz):
+                found[i] = r.get_next(datetime)
+        return min(found).astimezone(UTC)
     except _NEVER:
         return None

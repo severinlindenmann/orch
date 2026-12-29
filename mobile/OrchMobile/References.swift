@@ -86,7 +86,7 @@ enum RefRow: Equatable, Identifiable {
                 if let found = lookup(t) {
                     out.append(.ticket(id: id, label: found.title, known: true))
                 } else {
-                    out.append(.ticket(id: id, label: ref.title ?? "Another topic", known: false))
+                    out.append(.ticket(id: id, label: ref.title ?? "Another ticket", known: false))
                 }
             case .artifact?:
                 guard let name = ref.name else { continue }

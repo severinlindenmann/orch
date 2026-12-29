@@ -30,7 +30,7 @@
   }
   document.addEventListener('DOMContentLoaded', () => {
     demo('#term-watch', true);
-    demo('#term-typing', true, ui => ui.setTyping(true));
+    demo('#term-typing', true, ui => { ui.el.inert = true; ui.setTyping(true); ui.el.inert = false; });  // typing takes the focus, and Safari then opens the page down here
     demo('#term-loading', null);
     demo('#term-off', false);
     demo('#term-closed', true, ui => ui.end('none'));

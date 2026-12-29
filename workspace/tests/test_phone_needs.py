@@ -5,7 +5,7 @@ saved answer is old."""
 import json
 import os
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -72,10 +72,44 @@ def test_a_marked_row_is_sent_once_and_again_only_when_it_comes_back(tmp_path, w
         "Usage: Lead runs out soon. At today's pace Lead lasts about 3 hours, until today 18:00."
     )
     assert phone_needs.sync(tmp_path, NOW) == []  # quiet while it lasts
-    wired["save"]([])  # gone from a fresh answer: forgotten
+    wired["save"]([])  # gone from a fresh answer
     assert phone_needs.sync(tmp_path, NOW) == []
     wired["save"]([row("usage:runs-out:2026-12-04T16:00:00Z")])  # back later: a new row
     assert len(phone_needs.sync(tmp_path, NOW)) == 1
+
+
+def test_a_row_missing_from_one_answer_and_back_with_the_same_id_is_not_sent_again(tmp_path, wired):
+    """ORCH-5595: Usage keeps a warning's start time, and so its id, when it clears and returns within 10
+    minutes (one look that could not read the numbers). The phone heard it already."""
+    state = tmp_path / ".orch" / "secrets" / "needs-alerts.json"
+    wired["save"]([row()])
+    assert len(phone_needs.sync(tmp_path, NOW)) == 1
+    wired["save"]([])  # missing from one fresh answer
+    assert phone_needs.sync(tmp_path, NOW + timedelta(minutes=1)) == []
+    assert json.loads(state.read_text(encoding="utf-8"))[row()["id"]]["gone"] == "2026-12-04T15:01:00Z"
+    wired["save"]([row()])  # back, same id
+    assert phone_needs.sync(tmp_path, NOW + timedelta(minutes=5)) == []
+    assert len(wired["sent"]) == 1
+    assert "gone" not in json.loads(state.read_text(encoding="utf-8"))[row()["id"]]  # the wait starts anew
+    wired["save"]([])  # gone for good: forgotten a day after it was first missing, the file stays small
+    assert phone_needs.sync(tmp_path, NOW + timedelta(hours=1)) == []
+    assert row()["id"] in json.loads(state.read_text(encoding="utf-8"))
+    assert phone_needs.sync(tmp_path, NOW + timedelta(hours=1) + phone_needs.FORGET_AFTER) == []
+    assert json.loads(state.read_text(encoding="utf-8")) == {}
+
+
+def test_a_held_row_that_flickers_is_counted_once_for_the_summary(tmp_path, wired, monkeypatch):
+    """ORCH-5595: the same in quiet hours: missing for one answer and back, it is one held warning."""
+    from orch import notify
+
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: True)
+    for rows_now in ([row()], [], [row()]):
+        wired["save"](rows_now)
+        assert phone_needs.sync(tmp_path, NOW) == []
+    monkeypatch.setattr(notify, "in_quiet", lambda root, now=None: False)
+    assert notify.sync(tmp_path, NOW)
+    (m,) = wired["sent"]
+    assert m["body"]["text"] == "While it was quiet: 1 budget warning. Open orch to see them."
 
 
 def test_nothing_is_sent_or_kept_while_the_relay_is_off_or_no_phone_is_paired(tmp_path, wired):

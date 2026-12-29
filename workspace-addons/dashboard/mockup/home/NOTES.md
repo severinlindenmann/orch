@@ -83,23 +83,27 @@ Home: the question is body text; answering moves the card out, the next one in, 
   ticket (Start now greyed, the sentence under it), Live (Start a helper, a chat and the manager greyed; Open a terminal
   stays) and Usage (its banner; `Sign in` opens the dashboard at `#sign-in`).
 - `?login=approve` (#1549): a workspace check file that is new or changed waits for the person: the red banner says
-  "The <name> waits for you to approve it" and its one button is `Approve`. The window shows what the check runs in
-  full (with Copy) and Approve sends the CLI's own `orch checks approve <name> --hash <h>` with the content the page
+  "The <name> waits for you to allow it" and its one button is `Allow`. The window shows what the check runs in
+  full (with Copy) and Allow sends the CLI's own `orch checks approve <name> --hash <h>` with the content the page
   showed; `?renew=approve&step=approve-done` is the success line, `?renew=approve&step=approve-changed` the file that
-  changed after the page showed it (nothing approved, the rows are read again). No terminal command on the row.
+  changed after the page showed it (nothing allowed, the rows are read again). No terminal command on the row.
 - The `Renew` button is the renew step (ORCH-46). Until it is in the product, the same place shows `Check again`
   (word list #8; it runs every check once more and a toast says the new state), and `Try again` for a connection that
   cannot be reached; both outlined (one filled button per view).
 
 ## Why no helper starts (17 Nov 2026, ORCH-266)
 
+- `home.html?addon-record`: one amber banner at the top when this computer's record of the add-ons that are on was
+  damaged (ORCH-5696): "The record of your add-ons was damaged. These are off now: Relay, Publish." and `Turn on again`
+  (Settings, Add-ons). It goes by itself once they are on again or removed here. With nothing off here it says "All
+  add-ons of this workspace are still on. Turning one on again repairs it." and `Open add-ons`.
 - `home.html?line`: one amber banner at the top while tickets wait in line and orch names a reason, as one short
   line and never the list of waiting tickets (ORCH-1100, owner picked design B on 20 Nov 2026): "Helper limit
   reached." with `Allow more helpers` (Settings › Helper), "Computer too busy to start more work.", "Usage limit
   reached." or "Disk almost full."; any other reason is shown as orch words it. Nothing shows for the short pause
   between two starts, when nothing waits, or in a shared copy.
 
-- ORCH-1741 (owner 23 Nov, "39 things wait on you"): a ticket in Review whose pull request waits in the merge queue (or that a helper is repairing for the queue) is no result row and no count: one quiet line "N in the merge queue, nothing to do" under the list. It comes back as a result to check when the queue gives up on the pull request. A ticket never shows two rows: an open question or "passed its checks but was not merged" takes the place of its result row; the Check card also says why the Reviewer left it and what to do (ORCH-3457: "Look at the pictures: Close it if it looks right, or press Keep working."). Merged work with nothing open and a security review with an ok close by themselves.
+- ORCH-1741 (owner 23 Nov, "39 things wait on you"): a ticket in Review whose pull request waits in the merge queue (or that a helper is repairing for the queue) is no result row and no count: one quiet line "N wait to be merged, nothing to do" under the list (ORCH-5734: the same words as on Review, true with no merge queue too). It comes back as a result to check when the queue gives up on the pull request. A ticket never shows two rows: an open question or "passed its checks but was not merged" takes the place of its result row; the Check card also says why the Reviewer left it and what to do (ORCH-3457: "Look at the pictures: Close it if it looks right, or press Keep working."). Merged work with nothing open and a security review with an ok close by themselves.
 
 ## Polish pass (25 Nov 2026, ORCH-2086)
 
@@ -115,7 +119,7 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - Home needs area: one quiet notice line "New contact: Marketing, connected by your admin. Their messages are on the
   Relay page." with source "Relay" and a quiet "OK" button (same row pattern as `need-notice`). Added because RP8 B
   lets a contact the admin connected show up without a click. Relay task questions use the RP4 words
-  ("Allow this task", "Always allow tasks from <name>", "Decline"); see `relay/relay.html`.
+  ("Allow this task", "Always allow tasks from <name>", "Decline"; since ORCH-6254 "Do it", "Decline"); see `relay/relay.html`.
 
 ## 28 Nov 2026 (ORCH-2431, parked tickets)
 
@@ -128,7 +132,7 @@ Home: the question is body text; answering moves the card out, the next one in, 
 
 ## Home after the walk of 28 Nov (O-01 D, CX-01, W-017, W-054 A)
 
-- `home.html`: blocked work first ("Blocked now": one line and one action per row: a sign-in that stopped, a service work depends on, a helper that could not start, a merge that waits, a helper that waits for an OK). Questions and results are one line that opens Review ("8 questions and 18 results wait in Review"); no question or result card on Home. The numbers are one row. Finished is the five newest titles with one short result each. No "What changed", "In progress" or "Not started" card.
+- `home.html`: blocked work first ("Blocked now": one line and one action per row: a sign-in that stopped, a service work depends on, a helper that could not start, a merge that waits, a helper that is gone with tasks open on a started ticket (Continue, ORCH-5709), a helper that waits for an OK). Questions and results are one line that opens Review ("8 questions and 18 results wait in Review"); no question or result card on Home. The numbers are one row. Finished is the five newest titles with one short result each. No "What changed", "In progress" or "Not started" card.
 - Helpers (CX-01): a finished ticket with nothing running reads "Finished" with Open ticket; one whose process still runs says "Ticket finished; helper still running" and keeps Stop; a run that cannot be read says "Not known".
 - Preview controls: Loaded, Loading, Day one (the Start here card, ORCH-4898), Blocked, Nothing blocked. `?paused` shows the calm line of a paused automation, `?line` the full start line, `?login=soon` a login that runs out soon (quiet row at the foot).
 - The rows use the product's own page sheet (`pages/home.css`), linked like `chat.html` links its page sheet.
@@ -140,9 +144,52 @@ Home: the question is body text; answering moves the card out, the next one in, 
   "Update now" that opens Settings > About & updates. Same banner as the note after an update; it has no "Got it" and
   goes away when the update ran.
 
+## ORCH-4802
+
+- Needs you: an open question stands before finished results, so the three rows never hide what holds up work (uxcore-1).
+- A result row is headed by its ticket; the second line says what waits ("Result ready" and its first sentence, or the card's own need) (uxcore-5).
+- Comment opens the result's card on Review with the comment box open and focused (uxcore-9).
+- Monitor's hold row says why new helpers wait and what happens next, with Open Monitor (uxcore-12).
+- Phone: More leaves out the pages that are tabs at the bottom (uxcore-13, open home.html at 390 and tap More).
+
+## 22 Dec 2026 (ORCH-4920, owner picked A): what stands still
+
+- `home.html?stands`: Blocked now gets one row each, only while it lasts: "No helper has started for 1 h 40 min." (tickets
+  wait, a place is free, no start for 15 minutes; `Start the next one`) and "The merge queue has merged nothing for
+  3 h 10 min." (pull requests wait, no merge for 90 minutes; `Open Pull requests`). The row takes the place of the line
+  banner.
+- The heading counts them: "31 things need you · 8 blocked", the number of the Blocked now card on every day.
+- Health carries the numbers on every day ("Helpers: 4 working, 2 in line", "Merge queue: 6 waiting, last merge 12 min
+  ago"), red while the row shows.
+- The foot line and Review say the same: "57 wait to be merged · longest 19 h", no longer "nothing to do".
+
+## Up to three short answers in a Needs you row (22 Dec, ORCH-4890, owner pick A)
+
+- The first Needs you row is a plain question with three short answers: one click answers it (5 s Undo), the suggested one
+  says Suggested. Long answers, more than three, cards and anything about money keep "Open to decide" (second row).
+
 ## 22 Dec 2026 (ORCH-4898, Start here on the first day; owner picked A)
 
 - "Day one" (`?state=empty`): the Start here card with three steps (orch is set up, Sign in your helper, Write your first
   ticket) until the first ticket exists; `&helper=ready` shows it with the helper signed in. The next open step has the
   one filled button. The sign-in is a step here, so Blocked now does not repeat it. No setting; the card goes by itself.
 - Not drawn here: "Set up a helper" (no helper on this computer) and "orch is checking the sign-in." (no button yet).
+
+## 23 Dec 2026 (ORCH-5108, a ticket file orch cannot read)
+
+- `?broken` (here and on `board/list.html`): one banner above the page names the broken ticket file and how to fix it, in
+  the CLI's own sentence; it goes away when the file is whole again or deleted. Up to three files, then "And 2 more".
+- `ticket/*.html?missing=broken`: the ticket's own page says it can't be read and why, instead of "This ticket is not here".
+- 26 Dec 2026 (ORCH-6227, owner picked draft D4): the Pinned card after Needs you: only what is new on pinned tickets, the
+  closed ones first with `Got it`; the quiet ones in one line. No card while nothing is pinned; a ticket with a row in
+  Needs you is not repeated (it has the pin mark there) and a pinned one is left out of Working now.
+
+## The page never waits for one part (28 Dec 2026, ORCH-6428)
+
+- `home.html?late=part`: one part of the page takes too long. The page is there, that part shows what it said last, and
+  the top bar says "Still loading: Settings" (two or more: "Still loading: Settings and 1 more").
+- `home.html?late=all`: right after a restart, an update or a long quiet time the page shows the copy of before at once
+  and says "Loading new changes" until the new one is there, by itself.
+- On a phone a long name ends with an ellipsis: the top bar stays one line, so the page never moves down.
+- Both use the calm word of ORCH-3772 (small amber dot, longer words in the hover text), never a banner.
+- `home.html?slow`: Health says "Slow: Settings, 15 s" for 15 minutes when a part took more than 10 seconds.

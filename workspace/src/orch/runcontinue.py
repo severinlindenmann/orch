@@ -5,8 +5,9 @@ starts on its saved conversation, in one go, so the page never has a message que
 without the message.
 - Only a person; refused while a helper works on the ticket (then Send is a plain `orch run send`).
 - The continuation is the ticket's newest saved conversation on this computer (tool, session id). If there
-  is none, orch refuses with the reason; it never starts fresh by itself (the page offers Start fresh as
-  its own click).
+  is none, orch refuses with the reason (the page offers Start fresh as its own click). A conversation that
+  is over (its ticket was finished, or it was idle for a day: runs._session_over) is not refused: the helper
+  starts fresh from the ticket with the message.
 - The client id makes a retry safe: the same id never queues twice; a second tab gets "Already continuing".
 - A start that orch puts in line keeps the message queued (it goes in when the helper starts); any other
   refusal takes the message back, so its words stay in the box.
@@ -128,7 +129,7 @@ def run(root: Path, tid: str, by: str, text: str, cid: str, background: bool = F
         if was:
             return {**was, "again": True}
         rec = runs.read(root, tid)
-        if rec and runs.state(rec) == "alive":
+        if runs.snapshot(root, rec=rec).alive:
             raise Refused("The helper already works on this ticket. Your message goes to it with Send.")
         last = last_session(root, tid, t)
         if last is None:
@@ -244,15 +245,10 @@ def _hand_over(root: Path, tid: str, by: str, cid: str, item: dict, agent: str) 
 def _spawn_start(root: Path, tid: str, by: str, cid: str, agent: str) -> int:
     """`python -I -P -m orch.runcontinue` (no code from the workspace folder), its own session, no input or
     output of ours; the environment is the caller's, so the helper gets what a start here would give it."""
-    extra = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
-        if os.name == "nt"
-        else {"start_new_session": True}
-    )
     return subprocess.Popen(
         [sys.executable, "-I", "-P", "-m", "orch.runcontinue", str(root), tid, cid, agent, by],
-        cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        close_fds=True, **extra,
+        cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        **procs.background_popen_kwargs(),
     ).pid  # fmt: skip
 
 
@@ -271,7 +267,7 @@ def start_later(root: Path, tid: str, cid: str, agent: str, by: str) -> dict:
         rec = runs.read(root, tid)
         if isinstance(e, runs.Busy) and e.extra.get("pending"):
             answer.update(state="queued", line=str(e))
-        elif rec and runs.state(rec) == "alive":  # another start won meanwhile: that helper reads the message
+        elif runs.snapshot(root, rec=rec).alive:  # another start won meanwhile: that helper reads the message
             answer.update(state="starting")
         else:
             line = str(e) if isinstance(e, Refused) else "orch could not start it here."
@@ -296,6 +292,8 @@ def text_of(res: dict) -> str:
         return "Your message waits; the helper starts with it when a helper place is free."
     if res.get("again"):
         return "Already sent: the helper goes on with it."
+    if res.get("resumed") is False:  # ORCH-4721: it was finished or idle for a day
+        return "The helper starts fresh from the ticket with your message."
     return "The helper goes on with the earlier conversation and your message."
 
 

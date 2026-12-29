@@ -4,7 +4,10 @@ never an error.
 
 A release is a merge of a `release/part<N>` pull request: the number N is what a person reads ("orch 16").
 The install records the number next to its commit (installed.json); the newest one is read from the install
-source (GitHub API, or the git folder of a local source)."""
+source (GitHub API, or the git folder of a local source).
+
+The record is written at the end of an update and can be stale or missing. A source zip from GitHub names
+its own commit (built.txt), and that names the code that runs before the record does."""
 
 from __future__ import annotations
 
@@ -14,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from orch import addons
+from orch import addons, updatenotes
 from orch.services import _printable
 
 RELEASE_MERGE = re.compile(
@@ -248,14 +251,48 @@ def release_line() -> list[tuple[int | str, str]] | None:
     return sorted(seen.items(), key=lambda x: vkey(x[0]), reverse=True)
 
 
-def installed() -> dict:
-    """{"sha", "release"} of this install (None for what is not recorded)."""
+# Filled in by `git archive` (.gitattributes export-subst): the commit and its subject line. A git or folder
+# install and a checkout keep the placeholders, which are no commit.
+BUILT = Path(__file__).with_name("built.txt")
+
+
+def built() -> dict:
+    """{"sha", "release"} the installed code says about itself (None for what it does not say)."""
+    try:
+        lines = BUILT.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        lines = []
+    sha = addons._sha_or_none(lines[0]) if lines else None
+    return {"sha": sha, "release": release_in(lines[1:2]) if sha else None}
+
+
+def recorded() -> dict:
+    """{"sha", "release"} as the last finished update wrote them (installed.json)."""
     try:
         d = json.loads((addons.home() / "installed.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         d = None
     d = d if isinstance(d, dict) else {}
     return {"sha": addons._sha_or_none(d.get("sha")), "release": as_version(d.get("release"), stored=True)}
+
+
+def unfinished() -> bool:
+    """New code is installed, but its update never got as far as recording it (its project step failed or
+    was killed, or an add-on install brought newer code): the update is still to be run."""
+    own, got = built()["sha"], recorded()["sha"]
+    return bool(own and got and own != got)
+
+
+def installed() -> dict:
+    """{"sha", "release"} of this install (None for what is not known): what the code says about itself,
+    else the record."""
+    got = recorded()
+    own = built()
+    if own["sha"] is None:
+        return got
+    # a release recorded for another commit says nothing about this one
+    kept = got["release"] if got["sha"] == own["sha"] else None
+    return {"sha": own["sha"], "release": own["release"] or kept}
 
 
 def installed_since(at: float) -> bool:
@@ -266,7 +303,9 @@ def installed_since(at: float) -> bool:
         d = json.loads((addons.home() / "installed.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    p = d.get("pending") if isinstance(d, dict) else None
+    if not isinstance(d, dict):
+        return False
+    p = d.get("pending")
     if addons._sha_or_none(d.get("sha")) or not isinstance(p, dict):
         return False
     t = p.get("at")
@@ -336,6 +375,9 @@ def release_now(sha: str | None) -> int | str | None:
     """The release the install source has at this commit (read from its history): 33 or "33.1"."""
     if not sha:
         return None
+    own = built()
+    if own["sha"] == sha and own["release"]:
+        return own["release"]  # no network: the installed code says it
     msgs = _fetch_messages("at", sha)
     return release_in(msgs) if msgs else None
 
@@ -358,7 +400,9 @@ def _compute_held(held: dict, have: dict) -> dict:
     if vkey(n) > vkey(held["left"]):
         out["update_available"] = True
         if have["sha"]:
-            out["changes"] = changes_from(_fetch_messages("between", have["sha"], sha) or [])
+            out["changes"] = updatenotes.coming(sha) + changes_from(
+                _fetch_messages("between", have["sha"], sha) or []
+            )
     return out
 
 
@@ -382,6 +426,16 @@ def _commit_at(ref: str, at: int) -> str | None:
     return None
 
 
+def _resolve_release(sha: str) -> None:
+    """The install source told the commit of an update but not its history, so the commit was saved without
+    its release number: look the number up now (a commit's history is kept, so this asks GitHub once). No
+    answer, or no release in that history (a development build): the record stays as it is."""
+    msgs = _fetch_messages("at", sha)
+    rel = release_in(msgs) if msgs else None
+    if rel is not None:
+        addons._save_installed(sha, rel)
+
+
 def resolve_pending() -> None:
     """An update GitHub did not answer recorded only the ref and time it installed: look up that commit and
     its release number now, and save them (orch then shows the right release again)."""
@@ -391,8 +445,13 @@ def resolve_pending() -> None:
         return
     if not isinstance(d, dict):
         return
+    have = addons._sha_or_none(d.get("sha"))
+    if have:
+        if as_version(d.get("release"), stored=True) is None:
+            _resolve_release(have)
+        return
     p = d.get("pending")
-    if addons._sha_or_none(d.get("sha")) or not isinstance(p, dict):
+    if not isinstance(p, dict):
         return
     ref, at = p.get("ref"), p.get("at")
     if not isinstance(ref, str) or not isinstance(at, int) or isinstance(at, bool):
@@ -419,12 +478,19 @@ def _compute() -> dict:
     }
     if not newest_sha:
         return out
-    rel = release_now(newest_sha)
+    history = _fetch_messages("at", newest_sha)
+    rel = release_in(history) if history else None
     out["newest"] = {"sha": newest_sha, "release": rel, "label": label(rel, newest_sha, ref)}
-    if have["sha"] and have["sha"] != newest_sha:
+    if history is None:  # the newest commit was read, its release number was not: asked again soon
+        out["incomplete"] = True
+    again = unfinished()
+    if have["sha"] and (have["sha"] != newest_sha or again):
         out["update_available"] = True
-        msgs = _fetch_messages("between", have["sha"], newest_sha)
-        out["changes"] = changes_from(msgs or [])
+        msgs = _fetch_messages("between", recorded()["sha"] if again else have["sha"], newest_sha)
+        if msgs is None:  # ... and so is a change list that could not be read (ORCH-5608)
+            out["incomplete"] = True
+        # what to check before updating leads the list (ORCH-4446)
+        out["changes"] = updatenotes.coming(newest_sha) + changes_from(msgs or [])
         out["behind"] = len(_pr_titles(msgs or []))  # how many changes wait (Home says so when it is many)
     elif not have["sha"]:
         out["update_available"] = None  # unknown: nothing recorded about the installed commit
@@ -442,7 +508,7 @@ def look_every() -> int:
 def _key() -> list:
     """What the answer depends on: another source, branch, installed commit or hold asks again."""
     have = installed()
-    return [addons.repo(), addons.ref(), have["sha"], have["release"], addons.pinned() or None]
+    return [addons.repo(), addons.ref(), have["sha"], have["release"], addons.pinned() or None, unfinished()]
 
 
 def _fresh(got: dict | None, max_age: float) -> bool:
@@ -450,15 +516,20 @@ def _fresh(got: dict | None, max_age: float) -> bool:
 
     if got is None:
         return False
-    limit = min(max_age, RETRY_FAILED) if ghlook.failed(got) else max_age
+    value = got.get("value")
+    half = isinstance(value, dict) and value.get("incomplete")  # no release number or no change list
+    limit = min(max_age, RETRY_FAILED) if ghlook.failed(got) or half else max_age
     return ghlook.age(got) < limit
 
 
 def info(use_cache: bool = True, max_age: float | None = None) -> dict:
     """The installed and the newest version with what changed, shared by every workspace and command of this
     computer (ghlook). A release install asks its source about once a day, a development build every 15
-    minutes; use_cache=False asks now (the automatic update's own look). A failed look keeps the last good
-    answer and is tried again after an hour; while GitHub holds us back nothing is asked."""
+    minutes. A failed look keeps the last good answer and is tried again after an hour, as is an answer
+    without its release number or change list ("incomplete"); while GitHub holds us back nothing is asked.
+
+    use_cache=False asks now and gives only what this look read (the automatic update's own look): when it
+    fails, `newest` is None, never the last good answer, so nobody acts on an old one (ORCH-5608)."""
     from orch import ghlook
 
     if max_age is None:
@@ -470,14 +541,18 @@ def info(use_cache: bool = True, max_age: float | None = None) -> dict:
     asked = time.time()
     with _lock, ghlook.looking():
         got = ghlook.shared_get(SHARED, key)
-        if got is not None and ghlook.age(got) <= time.time() - asked:
+        if (
+            got is not None
+            and ghlook.age(got) <= time.time() - asked
+            and (use_cache or not ghlook.failed(got))
+        ):
             return got["value"]  # another process looked while this one waited for it
         value = {**_compute(), "checked_at": int(time.time())}
         good = value.get("newest") is not None
         ghlook.shared_put(
             SHARED, _key(), value, good=good
         )  # the key again: _compute may resolve a pending install
-        kept = ghlook.shared_get(SHARED, _key())
+        kept = ghlook.shared_get(SHARED, _key()) if use_cache else None
         if not good and kept is not None and kept.get("good"):
             return kept["value"]  # a failed look shows the last good answer (its checked_at says how old)
         return value

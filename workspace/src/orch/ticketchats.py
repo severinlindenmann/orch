@@ -62,7 +62,15 @@ def is_chat_line(e) -> bool:
 # request (the router's "Work on it / No", ORCH-2575), of a task it wants to give or start (Allow once /
 # Always / No) and of a held webhook call (Release / Drop, ORCH-4404): owner 30 Nov, ORCH-2538: they show in
 # the dashboard chat like on the phone.
-CHAT_QUESTION_KINDS = (None, "plain", "relay:request", "relay:allow", "relay:webhook-hold")
+CHAT_QUESTION_KINDS = (
+    None,
+    "plain",
+    "relay:request",
+    "relay:answer",
+    "relay:allow",
+    "relay:webhook-hold",
+    "relay:loop",
+)
 
 
 def _open_questions(t: dict) -> list[dict]:
@@ -223,7 +231,7 @@ def mark_read(
             raise Refused("A time looks like 2026-11-21T08:00:00Z.")
         seen = len(lines) if not at else sum(1 for e in lines if _when(e["at"]) <= when)
     mark = {"at": when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "lines": seen}
-    with tickets._locked(root, "chat-reads"):
+    with tickets.locked(root, "chat-reads"):
         d = net.read_json(_reads_path(root), {})
         d = d if isinstance(d, dict) else {}
         mine = d.get(r) if isinstance(d.get(r), dict) else {}

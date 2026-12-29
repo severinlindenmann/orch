@@ -11,7 +11,6 @@ from . import authority, commands, orchcli
 from .render import clean
 from .store import Refused, Store
 
-PERSON = commands.PERSON
 TARGET = re.compile(
     r"(t_[a-z0-9]{6,16}):s([1-9][0-9]{0,3}):(ws_[a-z0-9]{6,32}):(-|[0-9]{1,2}(?:,[0-9]{1,2}){0,11})"
 )
@@ -121,7 +120,7 @@ def _read(store, order, name):
     from .pageapi import MAX_IMAGE, _read_regular
 
     try:
-        data = _read_regular(store.path(f"stops/{order}/{name}"), MAX_IMAGE)
+        data = _read_regular(store.path(f"stops/{order}/{name}"), MAX_IMAGE, store.root)
     except (OSError, Refused):
         return None
     return data if len(data) <= MAX_IMAGE else None
@@ -167,14 +166,15 @@ def scan_stop(root, order, n):
 
 
 def ask(root, order, n, ws, items, by, pictures=True):
-    if not isinstance(by, str) or not PERSON.fullmatch(by):
-        raise Refused("Only a person's click asks another workspace. Agents never do.", "refused")
+    if not commands.is_person(by):
+        raise Refused("Only a person's click asks another workspace. Helpers never do.", "refused")
     from . import flow
 
+    person = orchcli.person_here(root, by)  # only a person adds a workspace to a chat (deliver)
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
-        tickets = orchcli.tickets(root)
+        tickets = orchcli.own_tickets(root)
         d = flow.started_state(root, store, ticket, tickets)
         order = d["tid"]
         e = d["open"]
@@ -225,7 +225,7 @@ def ask(root, order, n, ws, items, by, pictures=True):
             _note(root, sid, f"{NOT_DELIVERED} · {clean(str(error), 200)}")
             _drop(root, sid)
             raise
-        state, said = deliver(root, sid, ws, who["name"], by)
+        state, said = deliver(root, sid, ws, who["name"], by, person)
         if state == "failed":
             raise Refused(said, "refused")
         store.journal_append({"type": "asked", "order": order, "why": f"ask s{n} {ws} {sid}"})
@@ -256,7 +256,7 @@ def _history_texts(ticket):
     ]
 
 
-def deliver(root, sid, ws, name, by=None):
+def deliver(root, sid, ws, name, by=None, person=False):
     """The steps that need the relay, each recorded on the ask ticket when done, so a retry (the watcher's next pass,
     `orch factory reconcile`) goes on where it stopped: the card, each saved picture, the question. Returns
     (state, text): delivered | queued (the relay was not reachable, it goes on later) | partial (some went out and
@@ -265,7 +265,7 @@ def deliver(root, sid, ws, name, by=None):
     lines = _history_texts(t)
     saved = [x[len(SAVED) :] for x in lines if x.startswith(SAVED)]
     sent = [x[len(SENT) :] for x in lines if x.startswith(SENT)]
-    by = by if isinstance(by, str) and PERSON.fullmatch(by) else "agent:factory"
+    by = by if commands.is_person(by) else "agent:factory"
 
     def went():
         have = [x for x in lines if x == CARD or x.startswith(SENT)]
@@ -278,7 +278,7 @@ def deliver(root, sid, ws, name, by=None):
 
     try:
         if CARD not in lines:
-            orchcli.call(root, "relay", "group", "add", sid, ws, write=True, by=by)
+            orchcli.call(root, "relay", "group", "add", sid, ws, write=True, by=by, person=person)
             _note(root, sid, CARD)
             lines.append(CARD)
         for path in saved:

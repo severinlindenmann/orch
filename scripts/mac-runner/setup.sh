@@ -39,6 +39,13 @@ OWNER=${SUDO_USER:-}; [ -n "$OWNER" ] && [ "$OWNER" != root ] || { echo "Run it 
 PLIST=/Library/LaunchDaemons/io.orch.mac-runner.plist; LOOP=/Library/LaunchDaemons/io.orch.mac-runner-loop.plist
 SRC=$(cd "$(dirname "$0")" && pwd)
 
+# a running job is never killed by a rerun: step 1 stops the loop and every program of the runner user, which would
+# fail the job in the middle (the edge runner's setup has the same rule). ORCH_SETUP_FORCE=1 stops it anyway.
+if [ "${ORCH_SETUP_FORCE:-}" != 1 ] && pgrep -U "$U" -f 'Runner\.Worker' >/dev/null 2>&1; then
+  echo "A CI job is running on this Mac right now; run setup again when the runner is idle (or: sudo ORCH_SETUP_FORCE=1 bash $0)." >&2
+  exit 1
+fi
+
 # A change of a user record can wait for a macOS window ("... would like to administer your computer") when sudo
 # was started by a program that has not been allowed that (seen live 22 Nov: a helper's sudo waited forever).
 # Each change gets two minutes; then setup stops and says what to do.
@@ -79,7 +86,8 @@ unlock_rm() { # a job can lock files or put access rules on them: clear that (ne
   [ -e "$1" ] || [ -L "$1" ] || return 0
   # only what the runner user owns: a hard link a job made to someone else's file is that file (rm only takes the
   # name away), so root never changes its locks or rules
-  find -P "$1" -user "$U" -exec chflags -h nouchg,nouappnd {} + \( -type f -o -type d -o -type l \) -exec chmod -h -N {} + 2>/dev/null || true
+  find -P "$1" -user "$U" -exec chflags -h nouchg,nouappnd {} + 2>/dev/null || true
+  find -P "$1" -user "$U" \( -type f -o -type d -o -type l \) -exec chmod -h -N {} + 2>/dev/null || true
   rm -rf "$1" && [ ! -e "$1" ] && [ ! -L "$1" ]
 }
 # a stopped check of an earlier version left the Simulators aside here; they are made again when needed
@@ -92,7 +100,8 @@ if [ -d "/Users/$U" ] && [ ! -L "/Users/$U" ]; then
   # the home of an older setup: nothing uses it any more (a job left nothing in it that runs: the loop stopped it all)
   # macOS puts "everyone deny delete" on a home; clear it (and the runner user's own rules and locks) first, never
   # following a link
-  find -P "/Users/$U" -user "$U" -exec chflags -h nouchg,nouappnd {} + \( -type f -o -type d -o -type l \) -exec chmod -h -N {} + 2>/dev/null || true
+  find -P "/Users/$U" -user "$U" -exec chflags -h nouchg,nouappnd {} + 2>/dev/null || true
+  find -P "/Users/$U" -user "$U" \( -type f -o -type d -o -type l \) -exec chmod -h -N {} + 2>/dev/null || true
   if ! rm -rf "/Users/$U" 2>/dev/null; then
     # what macOS keeps goes to root with no access, so no job can leave anything there for a later job
     chown -h root:wheel "/Users/$U"; chmod -h 000 "/Users/$U"

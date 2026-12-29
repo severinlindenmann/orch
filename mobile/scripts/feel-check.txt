@@ -1,0 +1,7 @@
+Feel check (2 minutes after installing):
+1. Scroll a long chat up and down: no stutter, nothing jumps.
+2. Swipe back from the left edge in a chat and in a group room.
+3. Swipe a row away to hide it: it follows your finger and the gap closes.
+4. Record a voice memo (tap to start and stop, then once by holding).
+5. Leave the app, come back after a minute: new things show at once, nothing flickers.
+Something felt wrong? Settings > Test build > Share smoothness report.

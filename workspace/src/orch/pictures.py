@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import struct
 import zlib
 from itertools import accumulate
@@ -228,6 +229,12 @@ def near(a: list[int] | None, b: list[int] | None, same_size: bool = False) -> b
     )
 
 
+# (path, inode, size, modified, changed) -> (sha256, picture size). The dashboard hashed every picture of
+# every Review card again on each state build, twice per card (ORCH-5741).
+_READ: dict[tuple, tuple] = {}
+READ_MAX = 4000
+
+
 class _Prints:
     """Fingerprints of the files one check looks at: sha256, size and (when needed) the thumbnail, the
     thumbnails remembered in .orch/cache/picture-prints.json by sha256."""
@@ -250,12 +257,20 @@ class _Prints:
 
     def _read(self, path: Path) -> dict | None:
         try:
-            if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
+            st = path.lstat()  # a link is no regular file here
+            if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_BYTES:
                 return None
-            data = path.read_bytes()
+            key = (str(path), st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+            had = _READ.get(key)
+            if had is None:
+                data = path.read_bytes()
+                had = (hashlib.sha256(data).hexdigest(), size(data))
+                if len(_READ) >= READ_MAX:
+                    _READ.clear()
+                _READ[key] = had
         except OSError:
             return None
-        return {"sha": hashlib.sha256(data).hexdigest(), "size": size(data), "path": path}
+        return {"sha": had[0], "size": had[1], "path": path}
 
     def thumb(self, path: Path) -> list[int] | None:
         info = self.get(path)

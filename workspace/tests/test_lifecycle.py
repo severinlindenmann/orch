@@ -9,7 +9,7 @@ import pytest
 import test_run_wrap
 from conftest import CONTRACTS
 
-from orch import phone_view, runs, runs_live, tickets
+from orch import choices, phone_view, runs, runs_live, tickets
 from orch.errors import Refused
 
 gen = test_run_wrap.gen  # the generic fake agent as the folder's agent (a fixture)
@@ -120,8 +120,9 @@ def test_run_stop_with_waiting_input_holds_it_from_the_automation(proj, run):
     for i in items:
         i["delivered_at"] = tickets.now()
     runs._pending_write(proj, tid, items)
-    _stop_a_run(proj, run, tid)  # a second stop, nothing waiting: no hold
-    assert not runs_live._held_path(proj, tid).exists()
+    _stop_a_run(proj, run, tid)  # a second stop, nothing waiting: no input is held
+    # ORCH-5709: the file stays as the mark that a person stopped this helper (nothing continues it by itself)
+    assert json.loads(runs_live._held_path(proj, tid).read_text(encoding="utf-8")) == {"ids": []}
     assert json.loads(run("run", "status", tid, "--json")[1])["stop_held_ids"] == []
 
 
@@ -352,7 +353,7 @@ def test_a_working_ticket_with_no_agent_is_settled_by_the_next_status_check(proj
     tickets.set_status(proj, tid, "active", "human:t")  # e.g. a phone text moved it, no agent came
     t = tickets.load(proj, tid)
     t["updated_at"] = runs._iso(time.time() - 5 * 60)
-    tickets._write(proj, t)
+    tickets.write(proj, t)
     run("run", "status", tid, "--json")  # the dashboard asks this every few seconds
     assert _status(proj, tid) == "ready"
 
@@ -388,6 +389,25 @@ def test_answering_the_agents_question_starts_the_agent_again(proj, run, gen, on
     prompt = log.read_text(encoding="utf-8")
     assert "Answered q1: Blue" in prompt
     assert tickets.load(proj, tid)["checklist"][0]["done"] is True  # the agent went on with the work
+
+
+@pytest.mark.parametrize("said", ["Yes", "Not now"])
+def test_the_answer_to_a_helpers_yes_question_starts_it_again_at_once(
+    proj, run, gen, one_step, monkeypatch, said
+):
+    """ORCH-6426: the yes before sharing or sending is its own kind of question. Its answer started nothing,
+    so an ended helper only came back with the look for tickets left behind, about a minute later."""
+    log = gen()
+    tid = _new(run)
+    run("check", "add", tid, "Share the page", "--by", "human:t")
+    monkeypatch.setattr(choices, "_find", lambda t, oid: {"id": oid, "yes": "Shared only after your yes."})
+    _, q = choices.ask_yes(proj, tid, "publish.link", "The page is ready.", "agent:fake")
+    assert _status(proj, tid) == "waiting" and runs.read(proj, tid) is None
+    code, _, err = run("answer", tid, q["id"], said, "--by", "human:t")
+    assert code == 0, err
+    assert runs.read(proj, tid) is not None
+    _wait(proj, tid)
+    assert f"Answered q1: {said}" in log.read_text(encoding="utf-8")
 
 
 def test_the_agents_next_show_prints_the_new_answer_first_and_picks_it_up(proj, run, gen, one_step):
@@ -488,17 +508,17 @@ def test_an_answer_while_the_agent_runs_goes_in_as_input_no_second_agent(proj, r
 # ---------------------------------------------------------------- fb4: Continue on a finished ticket
 
 
-def test_continue_on_a_review_ticket_keeps_the_live_session_for_the_hour(proj, run, monkeypatch):
+def test_continue_on_a_review_ticket_keeps_the_live_session_for_ten_minutes(proj, run, monkeypatch):
     monkeypatch.setattr(runs_live, "_close", lambda root, rec, interrupt: None)
     monkeypatch.setattr(runs_live, "start_waiting", lambda root: None)
     monkeypatch.delenv("ORCH_RUN_IDLE_SECONDS", raising=False)
     tid = _new(run)
     rec = runs.claim(proj, tid, "human:t", "claude", "live", pid=os.getpid())
-    rec["live"] = {"state": "idle", "since": runs._iso(time.time() - 30 * 60)}
+    rec["live"] = {"state": "idle", "since": runs._iso(time.time() - 8 * 60)}
     runs._write(proj, rec)
     tickets.set_status(proj, tid, "review", "human:t")
-    assert runs_live.cleanup(proj) == []  # 30 min idle on a Review ticket: still open
-    rec["live"]["since"] = runs._iso(time.time() - 61 * 60)
+    assert runs_live.cleanup(proj) == []  # 8 min idle on a Review ticket: still open
+    rec["live"]["since"] = runs._iso(time.time() - 11 * 60)  # ORCH-4721: it ends at Review
     runs._write(proj, rec)
     assert runs_live.cleanup(proj) == [tid]
 

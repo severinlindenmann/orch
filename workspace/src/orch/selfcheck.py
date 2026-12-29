@@ -31,7 +31,7 @@ KEEP_DAYS = 14
 Runner = Callable[[list[str], Path], tuple[int, str]]
 
 
-def run_orch(argv: list[str], root: Path) -> tuple[int, str]:
+def run_orch(argv: list[str], root: Path, timeout: float | None = None) -> tuple[int, str]:
     try:
         from orch import procs
 
@@ -43,7 +43,7 @@ def run_orch(argv: list[str], root: Path) -> tuple[int, str]:
             text=True,
             encoding="utf-8",  # orch and its add-ons print UTF-8, whatever the code page (ORCH-2968)
             errors="replace",
-            timeout=TIMEOUT,
+            timeout=timeout or TIMEOUT,
             env={**os.environ, "NO_COLOR": "1"},
         )
     except subprocess.TimeoutExpired as e:
@@ -80,16 +80,18 @@ def _json(out: str):
 
 
 def _http(url: str, body: dict | None = None, origin: str | None = None) -> int:
-    """The answer code of a GET (or a JSON POST) to this computer; 0 when nothing answers."""
+    """The answer code of a GET (or a JSON POST) to this computer; 0 when nothing answers. Never through
+    HTTP_PROXY: a company proxy cannot reach a page on this computer."""
     from urllib.error import HTTPError
-    from urllib.request import Request, urlopen
+    from urllib.request import ProxyHandler, Request, build_opener
 
     headers = {"Content-Type": "application/json", **({"Origin": origin} if origin else {})}
-    if body is not None:  # like the page's own fetch: a page server may refuse a POST without it (Insights)
+    if body is not None:  # like the page's own fetch: a page server may refuse a POST without it
         headers["Sec-Fetch-Site"] = "same-origin"
     data = json.dumps(body).encode() if body is not None else None
+    opener = build_opener(ProxyHandler({}))
     try:
-        with urlopen(Request(url, data=data, headers=headers), timeout=15) as r:  # noqa: S310 - loopback only
+        with opener.open(Request(url, data=data, headers=headers), timeout=15) as r:  # loopback only
             return r.status
     except HTTPError as e:
         return e.code
@@ -177,7 +179,7 @@ def _declared(root: Path, run: Runner, name: str, entry: dict) -> str | None:
 
 
 def _page(root: Path, run: Runner, a: dict, base: str | None = None, answers=_answers) -> str | None:
-    """One add-on page. An add-on with its own page server (Insights, Usage) is shown in a frame and has no
+    """One add-on page. An add-on with its own page server (Usage, Skills) is shown in a frame and has no
     view to pull: its running server must answer on its page (ORCH-1582); when it does not run here (it starts
     when opened), its command must load. A dashboard tab without a page server: the view it pulls."""
     name = a["name"]

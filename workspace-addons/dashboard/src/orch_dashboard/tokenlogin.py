@@ -181,6 +181,21 @@ def _clear_cookies(h) -> list[str]:
     return out
 
 
+def _shown_sessions(h, dl) -> list[dict]:
+    """The signed-in browsers this person may see and sign out: the owner every one, anyone else only the ones they
+    signed in themselves (ORCH-4980)."""
+    rows = dl.list_sessions(h.root)
+    if not h._other_person():
+        return rows
+    tok = current(h, need_page=False) or {}
+    who = (tok.get("door"), tok.get("person"))
+    return [
+        r
+        for r in rows
+        if r["sid"] == tok.get("sid") or (who[1] is not None and (r["door"], r.get("person")) == who)
+    ]
+
+
 def list_get(h) -> None:
     """GET /session/list: the signed-in browsers (Settings > Sign-in). Never a secret."""
     from . import people
@@ -193,7 +208,7 @@ def list_get(h) -> None:
     me = people.load(h.root)["me"]
     mine = own_sid(h)
     rows = []
-    for r in dl.list_sessions(h.root):
+    for r in _shown_sessions(h, dl):
         rows.append(
             {
                 "sid": r["sid"],
@@ -234,7 +249,16 @@ def end_post(h) -> None:
     if body is None:
         return _text(h, 400, "That request could not be read.")
     mine = own_sid(h)
-    if body.get("all") is True:
+    if h._other_person():  # their own devices only: the owner's sign-in is not theirs to end (ORCH-4980)
+        sids = {r["sid"] for r in _shown_sessions(h, dl)}
+        if body.get("all") is not True:
+            sids &= {body.get("sid")} if isinstance(body.get("sid"), str) else set()
+        if not sids:
+            return _text(
+                h, 403, "Only the owner can sign out other people's devices, so ask the owner to do it."
+            )
+        ended, own = sum(dl.logout(h.root, sid) for sid in sorted(sids)), mine in sids
+    elif body.get("all") is True:
         ended, own = dl.end_all(h.root), True
         # the shared page session too (ORCH-3220): browsers signed in before session records hold it
         sess = getattr(h, "session", None)
@@ -278,6 +302,14 @@ def me_get(h) -> None:
         out = {"login": "link", "person": listed["me"]}
     else:
         out = {"login": None, "person": None}
+    if h._other_person():  # ORCH-4980: the page greys what only the owner may do, from the server's own list
+        from . import actions
+
+        out["may"] = {
+            "ops": sorted(actions.EVERYONE_OPS),
+            "acts": sorted(actions.EVERYONE_ACTS),
+            "why": actions.OWNER_ONLY,
+        }
     out["people"] = listed["people"]
     out["sign_in_page"] = (
         _dashlogin() is not None

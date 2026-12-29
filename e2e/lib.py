@@ -23,6 +23,8 @@ V2_NEEDS_SERVERS = {"V2-P6", "V2-M1", "A22", "A23"}  # v2 scenarios that start t
 
 def scenario(sid: str, slow: bool = False, local_only: bool = False):
     def deco(fn):
+        if sid in REGISTRY:  # the second would replace the first, which then never runs (#6956)
+            raise ValueError(f"two scenarios are called {sid}: give one of them a free id")
         REGISTRY[sid] = {"fn": fn, "slow": slow, "local_only": local_only}
         return fn
 
@@ -256,6 +258,7 @@ def start_local(e, tmp: Path, bins: dict, used: set[int]) -> tuple[Server, Serve
     e.pids.append(rproc.pid)
     pub = Server("publish", f"http://127.0.0.1:{pp}", f"http://127.0.0.1:{pa}", Admin(f"http://127.0.0.1:{pa}", tok_p), pproc, pd)
     rel = Server("relay", f"http://127.0.0.1:{rp}", f"http://127.0.0.1:{ra}", Admin(f"http://127.0.0.1:{ra}", tok_r), rproc, rd)
+    pub.env = pub_env  # kept so P12 can start a second one with the normal file limit
     rel.env = rel_env  # kept so a harness can stop and restart the relay (V3-SIM)
     for s in (pub, rel):
         if not wait_http(s.url + "/health"):

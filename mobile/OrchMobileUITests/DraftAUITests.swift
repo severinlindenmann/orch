@@ -7,7 +7,7 @@ final class DraftAUITests: XCTestCase {
 
     private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-undoSeconds", "1"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-undoSeconds", "1"] + extra
         app.launch()
         return app
     }
@@ -53,7 +53,7 @@ final class DraftAUITests: XCTestCase {
     func testAtPickerListsTheChatsWorkspaces() {
         let app = launch(["-mockTeamChat", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
         let field = app.textViews["composer-field"].exists ? app.textViews["composer-field"] : app.textFields["composer-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        XCTAssertTrue(field.waitToTap(timeout: 15))
         field.tap(); field.typeText("@")
         XCTAssertTrue(app.descendants(matching: .any)["mention-picker"].waitForExistence(timeout: 5))
         app.buttons["mention-ws_sales00001"].tap()
@@ -84,7 +84,7 @@ final class DraftAUITests: XCTestCase {
         app.buttons["room-ws_pilatus001"].tap(); XCTAssertTrue(app.buttons["general-ws_pilatus001"].waitForExistence(timeout: 10)); try snap(app, "02-workspace-chats")
         app.terminate()
         app = launch(); let search = app.textFields["chat-search"]
-        XCTAssertTrue(search.waitForExistence(timeout: 15)); search.tap(); search.typeText("Q3"); try snap(app, "03-search")
+        XCTAssertTrue(search.waitToTap(timeout: 15)); search.tap(); search.typeText("Q3"); try snap(app, "03-search")
         app.terminate()
         app = launch(["-mockLong", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
         let details = app.buttons["details-m_longreport000001"]
@@ -97,11 +97,11 @@ final class DraftAUITests: XCTestCase {
         app.buttons["answer-more"].tap(); sleep(1); try snap(app, "08-more-always")
         app.terminate()
         app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'answer-'")).firstMatch.waitForExistence(timeout: 15)); try snap(app, "09-question-buttons")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'request-option-'")).firstMatch.waitForExistence(timeout: 15)); try snap(app, "09-question-buttons")
         app.terminate()
         app = launch(["-mockTeamChat", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
         let field = app.textViews["composer-field"].exists ? app.textViews["composer-field"] : app.textFields["composer-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 15)); field.tap(); field.typeText("@")
+        XCTAssertTrue(field.waitToTap(timeout: 15)); field.tap(); field.typeText("@")
         XCTAssertTrue(app.descendants(matching: .any)["mention-picker"].waitForExistence(timeout: 5)); try snap(app, "10-at-picker-keyboard")
         app.terminate()
         app = launch(["-mockTeamChat", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q", "-openInfo", "YES"])
@@ -112,14 +112,13 @@ final class DraftAUITests: XCTestCase {
         XCTAssertTrue(app.buttons["info-media"].waitForExistence(timeout: 15)); app.buttons["info-media"].tap(); sleep(1); try snap(app, "13-media-links-files")
         app.terminate()
         app = launch()
-        XCTAssertTrue(app.buttons["new-chat"].waitForExistence(timeout: 15)); app.buttons["new-chat"].tap()
-        if app.buttons["nt-type"].waitForExistence(timeout: 10) { app.buttons["nt-type"].tap() }
+        XCTAssertTrue(app.buttons["new-chat"].waitToTap(timeout: 15)); app.buttons["new-chat"].tap()
+        if app.buttons["nt-type"].waitToTap(timeout: 10) { app.buttons["nt-type"].tap() }
         sleep(1); try snap(app, "14-new-chat-type-keyboard")
         app.terminate()
-        // ORCH-3999: Start lists only workspaces with a dashboard or pins; a tapped request answer shows with its ticks
-        app = launch()
-        let startTab = app.tabBars.buttons["Start"]
-        XCTAssertTrue(startTab.waitForExistence(timeout: 15)); startTab.tap(); sleep(5); try snap(app, "15-start")
+        // ORCH-5922: the pinned pages and the dashboard sit on their workspace's screen
+        app = launch(["-open", "workspace:ws_reports001"])
+        XCTAssertTrue(app.buttons["start-dashboard-ws_reports001"].waitForExistence(timeout: 15)); sleep(5); try snap(app, "15-pinned-pages")
         app.terminate()
         app = launch(["-mockFeed", "YES", "-open", "general:ws_pilatus001"])
         let start = app.buttons["request-option-start"]

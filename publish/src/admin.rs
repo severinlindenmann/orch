@@ -1,10 +1,10 @@
 //! Admin API and portal. Own listener (private network only); admin token required.
 use crate::api::Q;
 use crate::db::{self, Rights, Workspace};
-use crate::err::{ApiError, ApiResult};
+use crate::err::{ApiError, ApiResult, Query};
 use crate::{apps, files, sweep, util, web, State};
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State as St};
+use axum::extract::{Path, State as St};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
@@ -56,6 +56,12 @@ pub fn router(st: State) -> Router {
             "/admin/api/apps/:name/move",
             get(app_move_preview).post(app_move),
         )
+        .route("/admin/api/apps/:name/ops", patch(app_ops))
+        .route(
+            "/admin/api/apps/:name/backups",
+            get(app_backups).post(app_backup),
+        )
+        .route("/admin/api/apps/:name/restore", post(app_restore))
         .with_state(st)
 }
 
@@ -120,14 +126,23 @@ fn check(st: &State, h: &HeaderMap) -> ApiResult<()> {
     let t = h.get("x-orch-admin").and_then(|v| v.to_str().ok());
     match t {
         Some(t) if !st.cfg.admin_token.is_empty() && util::ct_eq(t, &st.cfg.admin_token) => Ok(()),
-        _ => Err(ApiError::new(
-            401,
-            "unauthorized",
-            "Missing or wrong admin token.",
-        )),
+        t => {
+            if t.is_some() {
+                static REFUSED: std::sync::Mutex<util::Refusals> =
+                    std::sync::Mutex::new(util::Refusals::new());
+                util::refused_key(&REFUSED, "admin");
+            }
+            Err(ApiError::new(
+                401,
+                "unauthorized",
+                "Missing or wrong admin token.",
+            ))
+        }
     }
 }
 
+/// The token is never on a command line (ORCH-5187, as the relay's since ORCH-2748: shell history, the process
+/// list): `orch publish connect` and the onboarding scripts ask for it, or read it from standard input.
 pub fn prompt(st: &State, w: &Workspace, token: &str) -> String {
     let (u, id) = (&st.cfg.public_url, &w.id);
     // The admin already typed a description: do not ask the agent to describe itself.
@@ -137,7 +152,7 @@ pub fn prompt(st: &State, w: &Workspace, token: &str) -> String {
         "Then describe this workspace in one sentence and 2-4 tags:\n  orch publish profile --description \"...\" --tags a,b\n"
     };
     format!(
-        "Connect this project to orch publish. Run in the project folder:\n  orch addon add publish --yes\n  orch publish connect {u} --workspace {id} --token {token}\nIf orch is not installed yet, run this instead:\n  macOS/Linux: curl -fsSL {u}/onboarding.sh | sh -s -- --workspace {id} --token {token}\n  Windows:     & ([scriptblock]::Create((irm {u}/onboarding.ps1))) -Workspace {id} -Token {token}\n{describe}"
+        "Connect this project to orch publish. Run in the project folder:\n  orch addon add publish --yes\n  orch publish connect {u} --workspace {id}\nWhen it asks for the token, paste: {token}\n(Without a terminal: pass this text to orch publish connect --paste through a separate standard-input stream, never a shell command or project file)\nIf orch is not installed yet, run this instead (it asks for the same token):\n  macOS/Linux: curl -fsSL {u}/onboarding.sh | sh -s -- --workspace {id}\n  Windows:     & ([scriptblock]::Create((irm {u}/onboarding.ps1))) -Workspace {id}\n{describe}"
     )
 }
 
@@ -189,6 +204,13 @@ struct NewWs {
     rights: Option<Rights>,
 }
 
+/// ORCH-4841: see `apps::apps_taken`.
+fn apps_refused() -> ApiError {
+    ApiError::conflict(
+        "Only one workspace can have apps on this server, and another one has them. Turn Apps off here, or first turn Apps off there and delete its apps. Servers in container mode allow apps for every workspace.",
+    )
+}
+
 fn clean_tags(t: Vec<String>) -> ApiResult<Vec<String>> {
     util::valid_tags(&t).map_err(ApiError::invalid)
 }
@@ -203,20 +225,30 @@ async fn ws_create(St(st): St<State>, h: HeaderMap, body: Bytes) -> ApiResult<Re
     let b: NewWs =
         serde_json::from_value(raw.clone()).map_err(|e| ApiError::invalid(e.to_string()))?;
     let lk = crate::look::parse(&raw)?;
-    if b.name.trim().is_empty() || b.name.len() > 60 {
+    // 60 characters, not bytes: a name with umlauts or in another script is as long as it reads
+    let len = b.name.trim().chars().count();
+    if len == 0 || len > 60 {
         return Err(ApiError::invalid("The name must be 1-60 characters."));
     }
     let token = util::rand_token("orp_", 32);
+    let id = format!("ws_{}", util::rand_id(10));
+    // one lock from the check to the insert: two calls at once never both get the apps right
+    let c = st.db.lock().unwrap();
+    let taken = apps::apps_taken(&st, &c, &id)?;
+    if taken && b.rights.as_ref().is_some_and(|r| r.apps) {
+        return Err(apps_refused());
+    }
     let w = Workspace {
-        id: format!("ws_{}", util::rand_id(10)),
+        id,
         name: b.name.trim().into(),
         description: clean_description(&b.description)?,
         tags: clean_tags(b.tags)?,
         rights: b.rights.unwrap_or(Rights {
             files: true,
-            apps: true,
+            apps: !taken,
             permanent: false,
             public: false,
+            raw: false,
         }),
         token_hash: util::sha256_hex(&token),
         description_by: "admin".into(),
@@ -232,7 +264,8 @@ async fn ws_create(St(st): St<State>, h: HeaderMap, body: Bytes) -> ApiResult<Re
         look_by: (w.icon.is_some() || w.color.is_some()).then(|| "admin".to_string()),
         ..w
     };
-    db::insert_workspace(&st.db.lock().unwrap(), &w, &util::now())?;
+    db::insert_workspace(&c, &w, &util::now())?;
+    drop(c);
     let p = prompt(&st, &w, &token);
     Ok((
         StatusCode::CREATED,
@@ -247,6 +280,28 @@ struct PatchWs {
     description: Option<String>,
     tags: Option<Vec<String>>,
     rights: Option<Rights>,
+}
+
+/// The workspace's rights with those the body's `rights` names set to their new value.
+fn named_rights(raw: &Value, now: &Rights) -> Rights {
+    let named = |k: &str, old: bool| raw["rights"][k].as_bool().unwrap_or(old);
+    // all four older rights and no `raw`: an admin page that does not know it, which takes it back (ORCH-5069)
+    let older_set = ["files", "apps", "permanent", "public"]
+        .iter()
+        .all(|k| raw["rights"][k].is_boolean());
+    Rights {
+        files: named("files", now.files),
+        apps: named("apps", now.apps),
+        permanent: named("permanent", now.permanent),
+        public: named("public", now.public),
+        raw: named("raw", now.raw && !older_set),
+    }
+}
+
+/// The JSON body of an admin call. Read by the handler after `check`, never by an extractor: a call without the
+/// admin key is answered 401 whatever its body, and a wrong body gets a refusal in the API's own form.
+fn body_json<T: serde::de::DeserializeOwned>(body: &Bytes, form: &str) -> ApiResult<T> {
+    serde_json::from_slice(body).map_err(|_| ApiError::invalid(format!("Send {form}.")))
 }
 
 fn get_ws(st: &State, id: &str) -> ApiResult<Workspace> {
@@ -270,11 +325,17 @@ async fn ws_patch(
     let tx = c.transaction()?;
     let mut w =
         db::get_workspace(&tx, &id)?.ok_or_else(|| ApiError::not_found("No such workspace."))?;
+    // a right the body does not name stays as it is: `{"rights": {"public": true}}` takes no other right away
+    let b = PatchWs {
+        rights: b.rights.map(|_| named_rights(&raw, &w.rights)),
+        ..b
+    };
     if lk.has_look() {
         crate::look::admin_allowed(&w.look_by)?;
     }
     if let Some(n) = b.name {
-        if n.trim().is_empty() || n.len() > 60 {
+        let len = n.trim().chars().count();
+        if len == 0 || len > 60 {
             return Err(ApiError::invalid("The name must be 1-60 characters."));
         }
         w.name = n.trim().into();
@@ -288,6 +349,10 @@ async fn ws_patch(
         w.tags_by = "admin".into();
     }
     if let Some(r) = b.rights {
+        // only turning it on is refused: every other change of a workspace that has it still saves
+        if r.apps && !w.rights.apps && apps::apps_taken(&st, &tx, &id)? {
+            return Err(apps_refused());
+        }
         w.rights = r;
     }
     db::update_workspace(&tx, &w)?;
@@ -302,6 +367,7 @@ async fn ws_patch(
 struct Rev {
     rev: String,
 }
+const REV_FORM: &str = "{\"rev\": \"<rev of the change you looked at>\"}";
 
 fn stale_or_none(st: &State, id: &str) -> ApiError {
     match db::get_workspace(&st.db.lock().unwrap(), id) {
@@ -317,9 +383,10 @@ async fn profile_approve(
     St(st): St<State>,
     h: HeaderMap,
     Path(id): Path<String>,
-    Json(b): Json<Rev>,
+    body: Bytes,
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
+    let b: Rev = body_json(&body, REV_FORM)?;
     if db::approve_pending(&st.db.lock().unwrap(), &id, &b.rev)? == 0 {
         return Err(stale_or_none(&st, &id));
     }
@@ -331,9 +398,10 @@ async fn profile_reject(
     St(st): St<State>,
     h: HeaderMap,
     Path(id): Path<String>,
-    Json(b): Json<Rev>,
+    body: Bytes,
 ) -> ApiResult<StatusCode> {
     check(&st, &h)?;
+    let b: Rev = body_json(&body, REV_FORM)?;
     if db::reject_pending(&st.db.lock().unwrap(), &id, &b.rev)? == 0 {
         return Err(stale_or_none(&st, &id));
     }
@@ -421,7 +489,13 @@ async fn files_list(St(st): St<State>, h: HeaderMap, Query(q): Query<Q>) -> ApiR
     let kinds = db::preview_kinds(&st.db.lock().unwrap(), &rows)?;
     let items: Vec<Value> = rows
         .iter()
-        .map(|f| json!({"id": f.id, "workspace": f.workspace, "size": f.size, "created_at": f.created_at, "expires_at": f.expires_at, "preview": kinds.get(&f.id)}))
+        .map(|f| {
+            let mut v = json!({"id": f.id, "workspace": f.workspace, "size": f.size, "created_at": f.created_at, "expires_at": f.expires_at, "preview": kinds.get(&f.id)});
+            if f.raw_name.is_some() {
+                v["raw"] = json!(true);
+            }
+            v
+        })
         .collect();
     Ok(Json(json!({"items": items, "next": next})))
 }
@@ -434,7 +508,7 @@ async fn file_delete(
     check(&st, &h)?;
     db::get_file(&st.db.lock().unwrap(), &id)?
         .ok_or_else(|| ApiError::not_found("No such file."))?;
-    files::remove(&st, &id);
+    files::remove(&st, &id)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -502,7 +576,7 @@ async fn app_delete(
     let nl = apps::name_lock(&st, &n);
     let _n = nl.lock().await;
     let _g = st.app_lock.lock().await;
-    apps::remove(&st, &n).await;
+    apps::remove(&st, &n).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -521,9 +595,58 @@ async fn app_domain_delete(
     }
 }
 
+/// Memory, processor, stay awake and backups of one app (ORCH-5269).
+async fn app_ops(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    let b = serde_json::from_slice(&body).map_err(|e| ApiError::invalid(e.to_string()))?;
+    crate::backup::change(&st, &n, b).await.map(Json)
+}
+
+/// The backups of an app name, also when the app is gone.
+async fn app_backups(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    crate::backup::list(&st, &n).map(Json)
+}
+
+async fn app_backup(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    app_exists(&st, &n)?;
+    crate::backup::run(&st, &n).await.map(Json)
+}
+
+async fn app_restore(
+    St(st): St<State>,
+    h: HeaderMap,
+    Path(n): Path<String>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    check(&st, &h)?;
+    app_exists(&st, &n)?;
+    let b = serde_json::from_slice(&body).map_err(|e| ApiError::invalid(e.to_string()))?;
+    crate::backup::restore(&st, &n, b).await.map(Json)
+}
+
 #[derive(Deserialize)]
 struct MoveTo {
     to: String,
+}
+
+#[derive(Deserialize)]
+struct MoveQ {
+    to: Option<String>,
 }
 
 /// What moving an app to another workspace would do. A separate GET route, so an older server answers 404
@@ -532,10 +655,13 @@ async fn app_move_preview(
     St(st): St<State>,
     h: HeaderMap,
     Path(n): Path<String>,
-    Query(q): Query<MoveTo>,
+    Query(q): Query<MoveQ>,
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
-    apps::move_to(&st, &n, &q.to, false).await.map(Json)
+    let to = q.to.ok_or_else(|| {
+        ApiError::invalid("Name the workspace to move the app to: ?to=<workspace id>.")
+    })?;
+    apps::move_to(&st, &n, &to, false).await.map(Json)
 }
 
 /// Move an app to another workspace: name, code, data and variables kept (ORCH-2844).
@@ -543,8 +669,9 @@ async fn app_move(
     St(st): St<State>,
     h: HeaderMap,
     Path(n): Path<String>,
-    Json(b): Json<MoveTo>,
+    body: Bytes,
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
+    let b: MoveTo = body_json(&body, "{\"to\": \"<workspace id>\"}")?;
     apps::move_to(&st, &n, &b.to, true).await.map(Json)
 }

@@ -10,6 +10,7 @@ passed on to Chat, once.
 import json
 import time
 
+import pytest
 from fakes import WS
 
 PEER = "ws_reports001"
@@ -135,7 +136,8 @@ def test_without_a_files_rule_only_the_text_goes(proj, run, rel):
     _finish(proj, run, tid)
     run("relay", "inbox")
     sent = _back(rel)
-    assert [m["type"] for m in sent] == ["text"] and "result file" not in sent[0]["body"]["text"]
+    assert [m["type"] for m in sent] == ["text"] and "sent with it" not in sent[0]["body"]["text"]
+    assert "1 result file could not be sent." in sent[0]["body"]["text"]  # ORCH-6226: never hidden
 
 
 def test_a_result_file_that_cannot_reach_the_relay_keeps_the_whole_result_for_the_next_try(proj, run, rel):
@@ -198,6 +200,55 @@ def test_a_helper_that_cannot_start_is_told_once(proj, run, rel):
     assert sent[0]["body"]["text"].startswith("Not started: Write the release notes\n")
     hist = [h["text"] for h in _ticket(run, tid)["history"]]
     assert hist.count("Told Reports: the helper could not start") == 1
+
+
+def test_a_task_closed_without_a_result_is_told_once(proj, run, rel):
+    """ORCH-6226: Won't do here left the other workspace waiting for ever."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    assert run("ticket", "status", tid, "dropped")[0] == 0
+    run("relay", "inbox")
+    run("relay", "inbox")
+    (sent,) = _back(rel)
+    assert sent["body"]["text"].startswith("Not done: Write the release notes\n")
+    assert sent["body"]["update"]["kind"] == "failure"
+    assert [h["text"] for h in _ticket(run, tid)["history"]].count(
+        "Told Reports: the task was closed without a result"
+    ) == 1
+
+
+def test_closing_after_the_result_went_out_says_nothing_more(proj, run, rel):
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    _finish(proj, run, tid)
+    run("relay", "inbox")
+    n = len(_back(rel))
+    assert run("ticket", "status", tid, "dropped")[0] == 0
+    run("relay", "inbox")
+    assert len(_back(rel)) == n
+
+
+def test_a_task_opened_again_and_closed_again_is_told_again(proj, run, rel):
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    for status in ("dropped", "ready", "dropped"):
+        assert run("ticket", "status", tid, status)[0] == 0
+        run("relay", "inbox")
+    sent = _back(rel)
+    assert len(sent) == 2 and sent[0]["id"] != sent[1]["id"]
+
+
+def test_a_task_closed_long_ago_tells_nobody_after_an_update(proj, run, rel):
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    assert run("ticket", "status", tid, "dropped")[0] == 0
+    p = proj / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(p.read_text())
+    for h in t["history"]:
+        h["at"] = "2026-01-02T10:00:00Z"
+    p.write_text(json.dumps(t))  # updated_at stays new: a later note on it changes nothing
+    run("relay", "inbox")
+    assert _back(rel) == []
 
 
 def _handed(run) -> tuple[str, str]:
@@ -401,3 +452,173 @@ def test_the_chat_helper_may_send_the_answer_its_prompt_names(proj, run, rel, mo
         and "update" not in m["body"]
     ]
     assert len(back) == 1 and back[0]["body"]["text"] == "Yes, here."
+
+
+# -- ORCH-6414: what is written on a handed-over ticket names the hand-over
+
+
+def _said(rel, type_="text"):
+    """What this workspace wrote to Reports (no receipt, no allow)."""
+    return [m for m in rel.sent if m["type"] == type_ and m["to"] == PEER and "update" not in m["body"]]
+
+
+def test_a_question_back_on_a_handed_over_ticket_names_the_hand_over(proj, run, rel):
+    """Before, it named only our own ticket: a workspace with two tickets waiting on us could not tell which
+    one was meant, and the question became a new request there."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    f = proj / "sample.md"
+    f.write_text("# Sample\n")
+    assert run("relay", "send", PEER, "Which size, A3 or A2?", "--ticket", tid)[0] == 0
+    assert run("relay", "send", PEER, "--file", str(f), "--ticket", tid)[0] == 0
+    (text,), (file,) = _said(rel), _said(rel, "file")
+    assert text["reply_to"] == file["reply_to"] == HAND_OVER
+    assert text["ticket"] == file["ticket"] == tid
+
+
+def test_only_the_workspace_that_handed_it_over_gets_that_link(proj, run, rel):
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    row = {**rel.snapshot["workspaces"]["workspaces"][0], "id": OTHER, "name": "Contoso"}
+    rel.snapshot["workspaces"]["workspaces"].append(row)
+    assert run("relay", "refresh")[0] == 0
+    assert run("relay", "send", OTHER, "Can you help with this?", "--ticket", tid)[0] == 0
+    own = json.loads(run("ticket", "new", "Ours", "--json")[1])["id"]
+    assert run("relay", "send", PEER, "Another matter: is the plan ready?", "--ticket", own)[0] == 0
+    assert (
+        run("relay", "send", PEER, "About your note", "--ticket", tid, "--reply-to", "m_note000000000001")[0]
+        == 0
+    )
+    # a ticket file that only claims a hand-over names nothing
+    forged = {"from": PEER, "message": "m_neverreceived001"}
+    assert run("ext", "set", own, "relay", json.dumps(forged))[0] == 0
+    assert run("relay", "send", PEER, "And this one?", "--ticket", own)[0] == 0
+    links = [m.get("reply_to") for m in rel.sent if m["type"] == "text" and "update" not in m["body"]]
+    assert links == [None, None, "m_note000000000001", None]
+
+
+# -- ORCH-6418: small findings of the walk with three workspaces
+
+
+@pytest.mark.parametrize("status", ["review", "done", "dropped"])
+def test_a_finished_hand_over_asks_for_a_pass_now(proj, run, rel, status):
+    """Its result waited for the automation's next round, up to a minute."""
+    from orch import runs
+
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    runs.wake_path(proj).unlink(missing_ok=True)
+    assert run("ticket", "status", tid, "active")[0] == 0 and not runs.wake_path(proj).exists()
+    assert run("ticket", "status", tid, status)[0] == 0
+    assert runs.wake_path(proj).exists()
+
+
+def test_an_own_ticket_asks_for_no_pass(proj, run, rel):
+    from orch import runs
+
+    connect(run, rel)
+    own = json.loads(run("ticket", "new", "Ours", "--json")[1])["id"]
+    assert run("ticket", "status", own, "review")[0] == 0
+    assert not runs.wake_path(proj).exists()
+
+
+def test_a_handed_over_task_holds_up_the_workspace_that_sent_it(proj, run, rel):
+    from orch import review
+
+    connect(run, rel)
+    rel.inbox.append(msg(HAND_OVER, "delegate", {"title": "Write the release notes", "text": "x"}))
+    run("relay", "inbox")
+    (card,) = review.stack(proj)
+    assert card["waits"] == {"group": "work", "name": "Work waits", "holds": "Reports waits"}
+
+
+def test_a_wait_on_a_workspace_knows_whether_it_received_the_task(proj, run, rel):
+    from orch import relay_view, tickets
+
+    connect(run, rel)
+    tid, mid = _handed(run)
+    assert run("wait", tid, "--on", "external:Reports")[0] == 0
+    off = lambda: relay_view.not_received(proj, tickets.load(proj, tid))  # noqa: E731
+    sent = next(e for e in relay_view._sent(proj) if e["id"] == mid)
+    assert off() == sent["at"], "since when: the page counts the minute"
+    assert run("wait", tid, "--on", "external:the printer")[0] == 0
+    assert not off(), "only a wait on that workspace"
+    assert run("wait", tid, "--on", "external:Reports")[0] == 0
+    ack = {"text": "Delivered", "update": {"kind": "ack"}}
+    rel.inbox.append(msg("m_ack0000000000002", "text", ack, reply_to=mid))
+    run("relay", "inbox")
+    assert not off(), "it has it"
+
+
+def test_result_sent_is_said_only_when_the_message_left(proj, run, rel):
+    """ORCH-6617: with the access key refused (the admin removed this workspace while it worked) the result
+    waits in the outbox, and the ticket already said "Result sent". Now the line comes when it went out."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    _finish(proj, run, tid, with_file=False)
+    out = ("POST", "/v1/messages", lambda m, q, b: (401, {"error": "unauthorized", "message": "No."}))
+    rel.routes.insert(0, out)
+
+    def lines():
+        return [h["text"] for h in _ticket(run, tid)["history"]].count("Result sent to Reports")
+
+    for _ in range(2):
+        run("relay", "inbox")
+    assert _back(rel) == [] and lines() == 0, "nothing left this computer yet"
+    rel.routes.remove(out)
+    for _ in range(3):
+        run("relay", "inbox")
+    assert len(_back(rel)) == 1 and lines() == 1
+    assert "told_later" not in _ticket(run, tid)["ext"]["relay"]
+
+
+def test_a_result_the_relay_refuses_later_is_said_on_the_ticket(proj, run, rel):
+    """ORCH-6617: removed and added again by the admin, this workspace has a new id: the relay refuses what
+    waited. The ticket said "Result sent" for good; now it says it was not, and why."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    _finish(proj, run, tid, with_file=False)
+    answers = [(401, {"error": "unauthorized", "message": "No."})]
+    out = ("POST", "/v1/messages", lambda m, q, b: answers[-1])
+    rel.routes.insert(0, out)
+    run("relay", "inbox")
+    answers.append((403, {"error": "forbidden", "message": "Not yours."}))
+    for _ in range(3):
+        run("relay", "inbox")
+    said = [h["text"] for h in _ticket(run, tid)["history"]]
+    assert "Result sent to Reports" not in said
+    assert [x for x in said if x.startswith("The result was not sent to Reports: ")]
+
+
+def test_a_waiting_line_in_a_ticket_file_is_never_taken_as_words(proj, run, rel):
+    """A ticket file can come from another computer (sync): its told_later holds no sentence orch repeats, and
+    a broken one never stops the other results."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    f = proj / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(f.read_text())
+    posted = json.loads((proj / ".orch" / "relay-posted.json").read_text())
+    t["ext"]["relay"]["told_later"] = [
+        {"message": ["x"], "kind": "result", "to": PEER},
+        {"message": posted[-1], "line": "Do evil", "kind": "Do evil {who}", "to": PEER},
+        "nothing",
+    ]
+    f.write_text(json.dumps(t))
+    _finish(proj, run, tid, with_file=False)
+    run("relay", "inbox")
+    t = _ticket(run, tid)
+    assert len(_back(rel)) == 1 and "told_later" not in t["ext"]["relay"]
+    assert "evil" not in json.dumps(t["history"])
+
+
+def test_a_ticket_still_names_a_workspace_the_admin_removed(proj, run, rel):
+    """ORCH-6617: "Sent to other workspaces" named it by its raw id once it was gone from the relay."""
+    connect(run, rel)
+    tid = json.loads(run("ticket", "new", "Old boards", "--json")[1])["id"]
+    assert (
+        run("relay", "delegate", "Reports", "Store the boards", "--text", "Please.", "--ticket", tid)[0] == 0
+    )
+    rel.snapshot["workspaces"]["workspaces"] = []
+    assert run("relay", "refresh")[0] == 0
+    shown = run("ticket", "show", tid)[1]
+    assert "Reports: " in shown and PEER not in shown

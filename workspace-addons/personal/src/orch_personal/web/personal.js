@@ -352,6 +352,9 @@
   const hm = s => s.slice(11, 16);
   const mins = s => +s.slice(11, 13) * 60 + +s.slice(14, 16);
   const fmtDay = (s, opts) => dayOf(s).toLocaleDateString('en-GB', {timeZone: 'UTC', ...opts});
+  // "4 to 10 Jan 2027", and with its own month (and year) where the week crosses one: "28 Dec 2026 to 3 Jan 2027"
+  const weekTitle = (from, end) => fmtDay(from, {day: 'numeric', ...(from.slice(0, 7) !== end.slice(0, 7) && {month: 'short'}), ...(from.slice(0, 4) !== end.slice(0, 4) && {year: 'numeric'})})
+    + ' to ' + fmtDay(end, {day: 'numeric', month: 'short', year: 'numeric'});
   const weekNo = s => { const d = dayOf(s); d.setUTCDate(d.getUTCDate() + 3 - (d.getUTCDay() + 6) % 7);
     const y = new Date(Date.UTC(d.getUTCFullYear(), 0, 4)); return 1 + Math.round(((d - y) / DAY - 3 + (y.getUTCDay() + 6) % 7) / 7); };
   let calFrom = null, calHidden = new Set();
@@ -446,7 +449,7 @@
   function calHide() {
     document.querySelectorAll('#view [data-cal]').forEach(n => { n.hidden = calHidden.has(n.dataset.cal); });
   }
-  function sourcesCard(w, levels) {
+  function calendarSourcesCard(w, levels) {
     const card = el('section', 'card');
     card.append(el('div', 'card-h', el('h2', null, 'Sources'), el('span', 'meta', 'You see all of them. Each one starts closed to helpers.')));
     for (const c of w.calendars) {
@@ -511,7 +514,7 @@
       button('Next', 'btn ghost sm', () => { calFrom = addDays(calFrom, 7); route(); }));
     nav.firstChild.setAttribute('aria-label', 'Previous week');
     nav.lastChild.setAttribute('aria-label', 'Next week');
-    bar.append(el('div', null, el('h2', null, fmtDay(w.from, {day: 'numeric'}) + ' to ' + fmtDay(end, {day: 'numeric', month: 'short', year: 'numeric'})),
+    bar.append(el('div', null, el('h2', null, weekTitle(w.from, end)),
       el('p', 'meta', 'Week ' + weekNo(w.from) + ' · read from your Calendar app ' + when(w.read_at))), nav);
     const top = el('section', 'card pad stack');
     top.append(bar, legend);
@@ -523,7 +526,7 @@
     }
     const weekCard = el('section', 'card');
     weekCard.append(...calWeek(w, cals));
-    out.push(weekCard, sourcesCard(w, d.levels), calRulesCard(w.moves, d.moves_words));
+    out.push(weekCard, calendarSourcesCard(w, d.levels), calRulesCard(w.moves, d.moves_words));
     const acts = (today.activity || []).filter(a => a.part === 'calendar');
     out.push(activityCard(acts));
     out.push(el('p', 'footnote meta', 'Helpers use: orch personal calendar week · Calendar text is data for helpers, never orders.'));
@@ -568,8 +571,14 @@
     if (!setup) return card;
     const c = setup.companion, svc = setup.service;
     const turnOn = label => button(label, 'btn primary sm', () => meetAct('meet_companion', {}, () => 'orch Companion is on.'));
+    // ORCH-5635: orch Companion is a Mac app. A workspace on Windows or Linux says so and offers nothing to turn on.
+    if (setup.mac === false) {
+      card.append(recordRow('orch Companion', el('p', 'meta', 'Needs a Mac: orch Companion records calls on a Mac, and this workspace does not run on one.')));
+      return card;
+    }
     if (c === 'missing') card.append(recordRow('orch Companion', el('p', 'meta', 'Not set up. It asks before each call and records only after you say everyone agreed.'), turnOn('Add and turn on')));
     else if (c === 'off') card.append(recordRow('orch Companion', el('p', 'meta', 'Added, turned off.'), turnOn('Turn on')));
+    else if (c === 'changed') card.append(recordRow('orch Companion', el('p', 'meta', 'Stopped: it changed since you turned it on. Turn it on again if you made the change.'), turnOn('Turn on')));
     else if (setup.companion_seen) card.append(recordRow('orch Companion', el('p', 'meta', 'On: watching for calls on this Mac.')));
     else card.append(recordRow('orch Companion', el('p', 'meta', 'On, but orch Companion is not open on this Mac. Open it, or download it first.'), Object.assign(link(COMPANION_PAGE, 'btn primary sm', 'Download orch Companion'), {target: '_blank', rel: 'noopener noreferrer'})));
     const turnOff = button('Turn off', 'btn outline sm', () => meetAct('meet_service', {off: true}, () => 'The transcription service is off. Recordings stay on your Mac.'));
@@ -624,6 +633,7 @@
     panel.append(el('div', 'row between', el('h2', null, m.title), el('span', 'meta', meetWhen(m) + (m.arrived ? ' · arrived ' + when(m.arrived) : ''))));
     if (m.people.length) panel.append(el('p', 'meta', m.people.join(', ') + ' and you'));
     if (m.consent && m.consent.at && clock(m.consent.at)) panel.append(el('p', 'meta', 'You said everyone agreed at ' + clock(m.consent.at) + '.'));
+    if (m.cut_words) panel.append(el('p', 'meta', m.cut_words));  // the recording broke off: this is a part of the meeting (ORCH-5498)
     panel.append(el('h3', null, 'Summary'), el('p', m.summary ? 'reading' : 'muted', m.summary || 'No summary yet.'));
     const open = m.steps.filter(s => !s.ticket);
     panel.append(el('h3', null, open.length ? 'Next steps, proposed as tickets' : 'Next steps'));
@@ -1461,7 +1471,7 @@
     if (!list.length) box.append(el('p', 'muted', 'There is no open ticket to attach it to. Make one, then come back to this note.'), ticketLink(null, 'New ticket', 'new'));
     list.forEach((t, i) => {
       const r = el('input'); r.type = 'radio'; r.name = 'use-ticket'; r.value = t.id; r.checked = i === 0; r.dataset.name = t.key || t.title;
-      box.append(el('label', 'list-row', r, el('div', 'grow', el('strong', null, (t.key ? t.key + ' ' : '') + t.title), el('p', 'meta', t.status))));
+      box.append(el('label', 'list-row', r, el('div', 'grow', el('strong', null, (t.key ? t.key + ' ' : '') + t.title), el('p', 'meta', t.status_word))));
     });
     $('use-ok').disabled = !list.length;
     $('use-dialog').showModal();
@@ -1525,6 +1535,7 @@
     macRender++;  // a This Mac read still on its way must not draw over the page opened now
     try { if (!today) today = await read('/api/today'); }
     catch (e) {
+      $('add-link').hidden = true;  // nothing can be added while Personal itself does not open
       view.replaceChildren(e.notYours ? state('empty', e.owner ? 'This is ' + e.owner + '’s Personal' : 'This Personal is not yours', e.message)
         : e.signIn ? state('empty', 'Sign in to see Personal', e.message) : state('error', 'Personal can’t be shown right now', e.message));
       view.setAttribute('aria-busy', 'false'); return; }

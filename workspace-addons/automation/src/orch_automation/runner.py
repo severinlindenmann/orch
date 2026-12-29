@@ -5,12 +5,13 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import sys
 import tempfile
 import time
 import tomllib
 from pathlib import Path
 
-from . import runfiles
+from orch import runfiles
 
 GITIGNORE = "state.json\nstate.lock\nruns.jsonl\nlisten.json\noutcomes.jsonl\nfindings.jsonl\n"
 
@@ -22,7 +23,7 @@ def sdir(root: Path) -> Path:
     for p in (root / ".orch", root / ".orch" / "addons", d):
         if p.is_symlink():
             raise RuntimeError(
-                f"{p} is a symbolic link; the scheduler does not use it. Remove it and try again."
+                f"{p} is a symbolic link; automation does not use it. Remove it and try again."
             )
     d.mkdir(parents=True, exist_ok=True)
     gi = d / ".gitignore"
@@ -33,10 +34,12 @@ def sdir(root: Path) -> Path:
 
 
 def load_config(root: Path) -> dict:
-    """The [automation] table of .orch/config.toml: interval, inbox_every, reports_every; and core's [diag] report_tickets. The agent is [workspace] agent (core)."""
+    """The [automation] table of .orch/config.toml: interval, inbox_every, reports_every; core's [diag] report_tickets and [workflow] watchdog. The agent is [workspace] agent (core)."""
     p = root / ".orch" / "config.toml"
-    try:  # always UTF-8 (the Windows default code page would misread it); a file that is not: the defaults
-        whole = tomllib.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    # always UTF-8 (the Windows default code page would misread it), with or without a byte order mark (the
+    # core reads it so too); a file that is not: the defaults
+    try:
+        whole = tomllib.loads(p.read_text(encoding="utf-8-sig")) if p.is_file() else {}
     except (tomllib.TOMLDecodeError, OSError, UnicodeDecodeError):
         whole = {}
     t = whole.get("automation")
@@ -44,6 +47,13 @@ def load_config(root: Path) -> dict:
     # core's [diag] report_tickets: new problem reports become tickets (orch diag tickets each reports_every s)
     core = whole.get("diag")
     cfg["report_tickets"] = isinstance(core, dict) and core.get("report_tickets") is True
+    # core's [workflow] watchdog: a failure opens one ticket with a helper on it (orch doctor watchdog)
+    flow = whole.get("workflow")
+    cfg["watchdog"] = isinstance(flow, dict) and flow.get("watchdog") is True
+    # or the Manager's task wants to know what it sees; core decides again whether a ticket opens
+    mgr = whole.get("manager")
+    if isinstance(mgr, dict) and mgr.get("on") is True and mgr.get("task_watchdog", "tell") != "off":
+        cfg["watchdog"] = True
     for k, d in (("interval", 60), ("inbox_every", 60), ("reports_every", 120)):
         try:
             cfg[k] = max(1, int(cfg.get(k, d)))
@@ -82,6 +92,11 @@ def _read_for_update(d: Path) -> dict:
     if isinstance(st, dict):
         return st
     _replace(p, d / "state.json.broken")
+    print(
+        "Automation could not read its state.json and started a new one; the old file is kept as "
+        "state.json.broken in .orch/addons/automation.",
+        file=sys.stderr,
+    )
     return {}
 
 
@@ -160,15 +175,25 @@ def update_state(root: Path, tid: str, **kw) -> None:
         if not got:
             raise RuntimeError("The automation state is busy in another process. Try again in a moment.")
         st = _read_for_update(d)
-        st.setdefault(tid, {}).update(kw)
+        mine = st.setdefault(tid, {})
+        if kw and all(k in mine and mine[k] == v for k, v in kw.items()):
+            return  # it says so already: the whole file was written again per ticket and pass (ORCH-5741)
+        mine.update(kw)
         save_state(root, st)
 
 
 def history(
-    root: Path, tid: str, at: str, took: int, code: int, script: str | None = None, run: int | None = None
+    root: Path,
+    tid: str,
+    at: str,
+    took: int,
+    code: int,
+    script: str | None = None,
+    run: int | None = None,
+    crashed: bool = False,
 ) -> None:
     """One line per finished run in runs.jsonl (the dashboard view reads it); a group's script adds its name, a run
-    started with a number (roles.begin) its number."""
+    started with a number (roles.begin) its number, a helper that ended with an error `crashed`."""
     if run is None:
         cur = (load_state(root).get(tid) or {}).get("current_run") or {}
         run = cur.get("run") if cur.get("at") == at and isinstance(cur.get("run"), int) else None
@@ -179,6 +204,14 @@ def history(
         "exit": code,
         **({"run": run} if run else {}),
         **({"script": script} if script else {}),
+        **({"crashed": True} if crashed else {}),
     }
-    with runfiles.open_append(sdir(root) / "runs.jsonl") as f:
+    append_run(root, line)
+
+
+def append_run(root: Path, line: dict) -> None:
+    """Add one line to runs.jsonl, under the lock roles.trim_runs holds while it writes the file again: a run that
+    ends at that moment is not lost. A lock that cannot be had never costs the line."""
+    d = sdir(root)
+    with file_lock(d / "state.lock"), runfiles.open_append(d / "runs.jsonl") as f:
         f.write(json.dumps(line) + "\n")

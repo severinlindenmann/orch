@@ -216,3 +216,91 @@ async fn webhooks_once_refused_by_limit_is_not_consumed() {
     assert_eq!(post(&t, &url, "ok").await.status(), 410);
     assert_eq!(stored(&t, &id), 1);
 }
+
+/// ORCH-4843: what is stored next to the body (the query and the kept headers) counts against the day's bytes too.
+#[tokio::test]
+async fn webhooks_query_and_kept_headers_count_as_bytes() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    t.app
+        .webhook_bytes_per_day
+        .store(100, std::sync::atomic::Ordering::Relaxed);
+    let (id, url) = make(&t, &a, "permanent").await;
+    let long = "a".repeat(101);
+    let r = post(&t, &format!("{url}&note={long}"), "").await;
+    assert_eq!(r.status(), 429);
+    let r = t
+        .http
+        .post(&url)
+        .header("X-Orch-Note", &long)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 429);
+    assert_eq!(stored(&t, &id), 0);
+    // a header that is not kept costs nothing
+    let r = t
+        .http
+        .post(&url)
+        .header("X-Other", &long)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 202);
+}
+
+/// ORCH-4843: at most 200 plain webhooks that still take calls; a used `once` one makes room.
+#[tokio::test]
+async fn webhooks_are_capped_per_workspace() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
+    let (_, url) = make(&t, &a, "once").await;
+    {
+        let c = t.app.db.lock().unwrap();
+        for i in 0..199 {
+            c.execute(
+                "INSERT INTO webhooks(id,workspace,mode,token_hash,created_at) VALUES(?1,?2,'permanent','x',0)",
+                rusqlite::params![format!("wh_fill{i:06}"), a.id],
+            )
+            .unwrap();
+        }
+    }
+    let body = || Some(json!({"mode": "permanent"}));
+    let (s, v) = t.call(&a, "POST", "/v1/webhooks", body()).await;
+    assert_eq!(s, 422, "{v}");
+    assert!(v["message"].as_str().unwrap().contains("at most 200"));
+    assert_eq!(t.call(&b, "POST", "/v1/webhooks", body()).await.0, 201);
+    assert_eq!(post(&t, &url, "ok").await.status(), 202);
+    assert_eq!(t.call(&a, "POST", "/v1/webhooks", body()).await.0, 201);
+}
+
+/// ORCH-4802: a link preview's HEAD neither delivers nor uses up a one-time address, and tells a stranger
+/// nothing: a real address, a wrong token and an unknown address all answer alike.
+#[tokio::test]
+async fn webhooks_head_delivers_nothing_and_uses_nothing_up() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let (_, url) = make(&t, &a, "once").await;
+    let unknown = format!("{}/webhook/wh_0000000000?token=whk_x", t.base);
+    for u in [
+        url.clone(),
+        url.replace("token=whk_", "token=whk_x"),
+        unknown,
+    ] {
+        assert_eq!(t.http.head(&u).send().await.unwrap().status(), 204, "{u}");
+    }
+    assert!(t.inbox(&a).await.is_empty());
+    let id = url
+        .split("/webhook/")
+        .nth(1)
+        .unwrap()
+        .split('?')
+        .next()
+        .unwrap();
+    assert_eq!(stored(&t, id), 0);
+    let r = t.http.post(&url).body("real").send().await.unwrap();
+    assert_eq!(r.status(), 202);
+    let again = t.http.post(&url).body("again").send().await.unwrap();
+    assert_eq!(again.status(), 410); // used once, by the real call
+    assert_eq!(t.inbox(&a).await.len(), 1);
+}

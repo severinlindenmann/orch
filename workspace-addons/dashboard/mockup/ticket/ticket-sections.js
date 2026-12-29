@@ -15,7 +15,9 @@
     done:['Completion note: the page now says Sunday 9:00 – 13:00.']
   };
   // W-030 / O-09 (owner, 28 Nov): the files beside the one that shows itself are rows: a data file and the presentation itself
-  const extra = {review:[{name:'survey-answers.json', kind:'Code', size:'4 KB', when:'12:25'}, {name:'survey-deck.pptx', kind:'Presentation', size:'48 KB', when:'12:26'}],
+  const extra = {review:[{name:'survey-answers.json', kind:'Code', size:'4 KB', when:'12:25'}, {name:'survey-deck.pptx', kind:'Presentation', size:'48 KB', when:'12:26'},
+    // ORCH-5860: a file another workspace sent has its own group and names who sent it, it is no result of the helper
+    {name:'regions.csv', kind:'Table', size:'1 KB', when:'12:24', tag:'From another workspace', who:'Fernscout'}],
     // ORCH-3461 (owner picked A, 8 Dec): a sub-ticket's file shows on its parent in the same groups, with a From link to it
     working:[{name:'workshop-story.md', kind:'Note', size:'3 KB', when:'11:40', from:'NEWS-14 Write the workshop story'}]};
   let previewContent, taskNames = [];
@@ -99,15 +101,15 @@
     // size, date; the column heads sort; a click on a row opens the file viewer. No tiles, no preview pane.
     if(helperFiles){const f=files[kind];
       const listed=[{name:f.name,kind:f.meta.split(' · ')[0],size:'12 KB',when:'12:26',tag:f.tasks.length?'Evidence for task '+(f.tasks[f.tasks.length-1]+1):'Result',who:'Helper',opens:true},
-        ...more.map(x=>({...x,tag:'Result',who:'Helper'})),...(mine?[{name:'Shipping costs.png',kind:'Picture',size:'210 KB',when:'12:28',tag:'Added by you',who:'You'}]:[])];
+        ...more.map(x=>({tag:'Result',who:'Helper',...x})),...(mine?[{name:'Shipping costs.png',kind:'Picture',size:'210 KB',when:'12:28',tag:'Added by you',who:'You'}]:[])];
       // O-10 improved (owner, 28 Nov): grouped like an explorer (Result, Evidence for tasks, Added by you), who added each
       // file and from which helper run, and a List / Big preview switch (?files=preview opens the big preview here)
       const mid=el('div','files-mid'),head=el('div','files-head'),rowsBox=el('div','files-list');
-      const group=x=>x.tag==='Result'?'Result':x.tag==='Added by you'?'Added by you':'Evidence for tasks';
-      const draw=()=>{const out=[];['Result','Evidence for tasks','Added by you'].forEach(g=>{const inG=listed.filter(x=>group(x)===g);if(!inG.length)return;const gh=el('h3','files-group-h',g);gh.append(el('span','meta',String(inG.length)));out.push(gh);
+      const group=x=>x.tag==='Result'?'Result':['Added by you','From another workspace'].includes(x.tag)?x.tag:'Evidence for tasks';
+      const draw=()=>{const out=[];['Result','Evidence for tasks','Added by you','From another workspace'].forEach(g=>{const inG=listed.filter(x=>group(x)===g);if(!inG.length)return;const gh=el('h3','files-group-h',g);gh.append(el('span','meta',String(inG.length)));out.push(gh);
         inG.forEach(x=>{const r=el('div','files-row');r.setAttribute('role','button');r.tabIndex=0;r.dataset.who=x.who;if(x.opens)r.dataset.ticketPreview='';
         const nm=el('div','files-name'),title=el('span','',x.name);title.append(el('span','tag',x.tag));const src=x.from?el('span','sub'):null;if(src){const a=el('a','files-from','From '+x.from+' ›');a.href='#';a.onclick=e=>e.stopPropagation();src.append(a);}
-        nm.append(el('span','','▫'),title,...(src?[src]:[]),el('span','sub',x.who==='You'?'You added it':'Helper run of today 12:20'),el('span','sub phone',[x.kind,x.size,x.when,x.who].join(' · ')));
+        nm.append(el('span','','▫'),title,...(src?[src]:[]),el('span','sub',x.who==='You'?'You added it':x.who==='Helper'?'Helper run of today 12:20':'Sent by '+x.who),el('span','sub phone',[x.kind,x.size,x.when,x.who].join(' · ')));
         r.append(nm,el('span','kindcol cut',x.kind),el('span','num',x.size),el('span','cut',x.when),el('span','cut',x.who));
         r.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();r.click();}};out.push(r);});});rowsBox.replaceChildren(...out);};
       let sorted='changed',dir=-1;
@@ -138,7 +140,10 @@
     if(!empty&&activity){const day=el('section','history-day');day.append(el('h3','history-day-h','Today'));
       const lines=[...activity.children].map(d=>d.textContent.replace(/\s+/g,' ').trim()).filter(Boolean).reverse();
       lines.forEach(line=>{const m=/^(\d+:\d+)\s*(.*)$/.exec(line)||[null,'',line],text=m[2],who=/^(You|Anna|Ben)\b/.test(text)?'person':/^Helper\b/.test(text)?'helper':'';
-        if(who){const a=el('article','history-msg'+(who==='person'?' mine':''));const hd=el('div','history-msg-h');hd.append(el('b','',text.split(/\s/)[0]),el('span','grow'),el('time','meta',m[1]));a.append(hd,el('p','',text.replace(/^\S+\s*/,'')));day.append(a);}
+        // ORCH-5126: what another workspace sent to this ticket is its message, with a Workspace tag ("<name>: <words>")
+        const peer=/^(Fernscout): (.*)$/.exec(text);
+        if(peer){const a=el('article','history-msg');const hd=el('div','history-msg-h');hd.append(el('b','',peer[1]),el('span','tag','Workspace'),el('span','grow'),el('time','meta',m[1]));a.append(hd,el('p','',peer[2]));day.append(a);}
+        else if(who){const a=el('article','history-msg'+(who==='person'?' mine':''));const hd=el('div','history-msg-h');hd.append(el('b','',text.split(/\s/)[0]),el('span','grow'),el('time','meta',m[1]));a.append(hd,el('p','',text.replace(/^\S+\s*/,'')));day.append(a);}
         else{const ev=el('div','history-event'),ln=el('div','history-event-line');const dot=el('span','history-dot');dot.setAttribute('aria-hidden','true');ln.append(dot,el('p','grow',text),el('time','meta',m[1]));ev.append(ln);day.append(ev);}});
       convBox.append(day);}else convBox.append(el('p','muted','Nothing said or done on this ticket yet.'));
     const convFoot=el('div','history-foot');convFoot.append(el('span','meta','Newest at the bottom.'));const write=el('a','btn ghost sm','Write in Ticket chat');write.href='#chat';convFoot.append(write);
@@ -205,6 +210,10 @@
   }
   if (new URLSearchParams(location.search).has('missing')) {
     const main=document.querySelector('main'), section=el('section','not-found');
-    section.append(el('h1','','This ticket is not here')); const link=el('a','btn primary','Go to Tickets');link.href='../board/list.html';section.append(link);main?.replaceChildren(section);
+    // ?missing: no such ticket; ?missing=broken: its file cannot be read (ORCH-5108)
+    const broken=new URLSearchParams(location.search).get('missing')==='broken';
+    section.append(el('h1','',broken?'This ticket can’t be read':'This ticket is not here'));
+    if(broken)section.append(el('p','muted','The ticket file .orch/tickets/t_00yr24.json is broken (not valid JSON): fix the JSON by hand, or delete the file to drop the ticket.'));
+    const link=el('a','btn primary','Go to Tickets');link.href='../board/list.html';section.append(link);main?.replaceChildren(section);
   }
 })();

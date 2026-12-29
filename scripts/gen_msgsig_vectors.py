@@ -1028,7 +1028,7 @@ doc = {
     "writes a number that is not whole so it can be signed (value is the number as decimal text).",
     "constants": {
         "tag": "orch-sig-v1",
-        "purposes": ["msg", "report", "key-rotate", "key-withdraw"],
+        "purposes": ["msg", "push", "report", "key-rotate", "key-withdraw"],
         "max_signed_bytes": 262144,
         "max_depth": 32,
         "future_skew_ms": 5 * MIN,

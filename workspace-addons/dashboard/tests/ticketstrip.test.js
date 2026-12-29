@@ -18,9 +18,9 @@ function ctx(extra = {}) {
     array:v => Array.isArray(v) ? v : [], iconEl:n => n, clean:v => String(v ?? ''), name:v => String(v || '').replace(/^(human|agent):/, ''),
     el:(tag, cls, t) => h(tag, {className:cls}, t), fragment:(...children) => h('fragment', {}, children),
     card:(key, title, suffix, children) => h('section', {'data-key':key}, title, suffix, children), emptyRow:t => h('p', {}, t),
-    questions:t => (t.questions || []).filter(q => q.answer == null), capitalise:v => v, date:v => String(v || ''), dueText:t => String(t.due || ''), time:v => kit.UI.stamp(v), ticketTabs:new Map(), addons:() => [], tickets:() => [], ticketOf:() => null,
+    questions:t => (t.questions || []).filter(q => q.answer == null), capitalise:v => v, date:v => String(v || ''), dueText:t => String(t.due || ''), time:v => kit.UI.stamp(v), ticketTabs:new Map(), addons:() => [], tickets:() => [], ticketsAndDropped:extra.tickets || (() => []), ticketOf:() => null,
     statusChip:() => h('span', {}, 'x'), chip:t => h('span', {}, t), href:id => '#ticket/' + id, MOVE_CHOICES:[], moveTicket(){}, button:label => h('button', {}, label), loadArtifacts(){}, ticketArtifactPreview:() => null, agentBar:() => null,
-    surface:v => v, inlineField:(t, f) => h('span', {}, String(t[f] ?? '')), ticketHistoryPanel:() => null, artifactsPanel:() => null, ticketParts:() => null, taskRows:() => null, addTaskRow:() => null, artifactCount:() => 0,
+    surface:v => v, inlineField:(t, f) => h('span', {}, String(t[f] ?? '')), ticketHistoryPanel:() => null, artifactsPanel:() => null, ticketParts:() => null, taskRows:() => null, addTaskRow:() => null, 
     linksCard:() => null, fieldSections:() => null, selectTicketTab(){}, ticketLinks:() => null, addonRows:() => null, mountQuestion(){}, state:{runs:{}}, snapshot:false, repeatsAddon:() => null, act:async () => ({ok:true}),
     fetch:() => new Promise(() => {}), ...extra};
   vm.createContext(c); vm.runInContext(source, c); vm.runInContext(startSource, c); return c;
@@ -318,6 +318,37 @@ test('Prepare waiting for the helper sign-in (ORCH-3774): one plain line, no Sta
   assert.ok(!nodes(s).some(n => n.attrs.className === 'spinner'));
   assert.equal(text(sentenceOf(c.detail({...base, status:'open', prepare:{state:'waiting', at:'x', why}}))), 'In line to be prepared. Start still works.', 'only the sign-in flag changes the line');
 });
+test('ORCH-4886: the sign-in is said once: under the greyed Start with its Sign in, not in the line under the title too', () => {
+  const codex = {name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, renew:true};
+  const c = ctx({state:{runs:{}, logins:{items:[codex]}, settings:{agents:[{name:'codex', label:'Codex', found:true, chosen:true}]}}, signInAction:(item, key) => h('button', {'data-key':key}, 'Sign in')});
+  const why = 'Waits for the sign-in: Codex is not signed in yet';
+  for (const patch of [{status:'open', prepare:{state:'waiting', at:'x', signin:true, why}},
+    {status:'waiting', sessions:[{id:'s'}], waiting_on:{kind:'external', ref:why, signin:true}}]) {
+    const tree = c.detail({...base, ...patch}), strip = text(nodes(tree).find(n => /(^| )strip( |$)/.test(n.attrs.className || '')));
+    assert.equal(sentenceOf(tree), undefined, patch.status);
+    assert.equal(strip.match(/not signed in yet/g).length, 1, strip);
+    assert.match(strip, /Your helper is not signed in yet\. Helpers start no new work until you sign in\.Sign in/);
+  }
+  assert.ok(sentenceOf(c.detail({...base, status:'waiting', waiting_on:{kind:'external', ref:'the supplier'}})), 'another wait keeps its line');
+});
+test('ORCH-4992: while Start is greyed (helper not signed in) no line under the title says to press it', () => {
+  const codex = {name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, renew:true};
+  const line = (state, patch) => text(sentenceOf(ctx({state}).detail({...base, ...patch})));
+  const out = {runs:{}, logins:{items:[codex]}}, ok = {runs:{}, logins:{items:[{...codex, state:'works'}]}};
+  const done = [{id:'c1', text:'Read the page', done:true}, {id:'c2', text:'Change it'}], sent = [{id:'c1', text:'Use the new logo', origin:'change_request'}];
+  for (const [patch, off, on] of [
+    [{status:'open'}, 'No helper has worked on it yet.', 'Your helper begins when you press Start helper.'],
+    [{status:'ready'}, 'Not started. No helper has worked on it yet.', 'Not started. Your helper begins when you press Start helper.'],
+    [{status:'ready', checklist:done}, 'No helper is working on it right now.', 'No helper is working on it right now. Press Start helper to go on.'],
+    [{status:'ready', sessions:[{id:'s'}], checklist:sent}, 'Sent back. Your helper makes a new version when it starts.', 'Sent back. Your helper makes a new version when it starts; press Continue to begin now.'],
+    [{status:'open', prepare:{state:'not_prepared', at:'x'}}, 'Not prepared yet.', 'Not prepared yet. Start still works.'],
+    [{status:'open', prepare:{state:'waiting', at:'x'}}, 'In line to be prepared.', 'In line to be prepared. Start still works.'],
+  ]) {
+    assert.equal(line(out, patch), off);
+    assert.equal(line(ok, patch), on);
+  }
+  assert.match(line(out, {status:'open', prepare:{state:'prepared', at:'2026-11-19T09:41:00Z'}}), /^☰ Prepared [^.]+\.$/);
+});
 test('What I found: folded line with counts, sources with web links only, Could not open in sight with one action', () => {
   const c = ctx();
   const found = {sources:[{name:'MKT-214 Spring newsletter', link:'https://acme.example/browse/MKT-214', opened:true, lines:'One mail with the garden range.'},
@@ -500,6 +531,22 @@ test('ORCH-2140 W2: a saved ticket with no helper tool set up shows Two ways to 
   assert.ok(tool.some(n => n.attrs?.['data-key'] === 'ticket-start'));
 });
 
+test('ORCH-5110: a settings file that cannot be read is named with its fix, never "No helper is set up yet"', () => {
+  const StartChoiceState = require('../../../workspace/src/orch_ui/static/start-choice-state.js');
+  const file_problem = {file:'.orch/config.toml', line:1, text:'The settings file .orch/config.toml cannot be read: line 1 is not valid.', fix:'Correct line 1, or remove the line you added last.'};
+  const installed = [{name:'claude', label:'Claude', found:true, status:'ready'}];  // a tool can be there: still no start
+  for (const t of [{status:'open'}, {status:'open', agents:installed}, {status:'active', checklist:[{id:'c1', text:'Book', done:true, at:'2026-11-14T11:00:00Z'}]}]) {
+    const c = ctx({state:{runs:{}, settings:{agents:t.agents || [], file_problem}}}); c.window.StartChoiceState = StartChoiceState;
+    const all = nodes(c.detail({...base, key:'ORCH-7', ...t}));
+    const card = all.find(n => n.attrs?.['data-key'] === 'settings-file-problem');
+    assert.match(text(card), /config\.toml cannot be read: line 1 is not valid\..*Correct line 1/);
+    assert.ok(!all.some(n => /No helper is set up yet|Set up a helper/.test(text(n))), t.status);
+    assert.ok(!all.some(n => n.attrs?.['data-key'] === 'ticket-start'), 'no Start that would be refused');
+  }
+  const done = ctx({state:{runs:{}, settings:{agents:[], file_problem}}}); done.window.StartChoiceState = StartChoiceState;
+  assert.ok(!nodes(done.detail({...base, key:'ORCH-7', status:'done'})).some(n => n.attrs?.['data-key'] === 'settings-file-problem'));
+});
+
 // ORCH-2388: with no helper tool the page drew a greyed Start squeezed beside its reason (a question open, or work
 // under way) and said "press Start helper" where no Start was. Now: no Start in any state, one way out, true words.
 test('ORCH-2388: no helper tool: never a Start that cannot work; Set up a helper where the Two ways card is not shown; the line names no button', () => {
@@ -544,6 +591,41 @@ test('ORCH-3735: a ticket with a task done or in progress never says Not started
   assert.equal(text(keyed(fresh, 'ticket-sentence')), 'Not started. Your helper begins when you press Start helper.');
 });
 
+test('ORCH-6585: a helper that stopped halfway is named, with Continue helper, never Not started', () => {
+  const todo = {id:'c1', text:'Ask the printer'}, runs = [{id:'r_abc123', agent:'claude', started:'2026-11-14T10:00:00Z', ended:'2026-11-14T10:01:00Z', minutes:1}];
+  const page = (patch, c = ctx({state:{runs:{}}})) => { const all = nodes(c.detail({...base, status:'ready', sessions:[], checklist:[todo], runs, ...patch})); return {
+    line:text(keyed(all, 'ticket-sentence')), cost:text(keyed(all, 'ticket-start-cost')), start:text(keyed(all, 'ticket-start')), pill:text(all.find(n => /^status-/.test(n.attrs?.['data-key'] || '')))}; };
+  for (const patch of [{}, {status:'open'}, {checklist:[]}, {checklist:[{id:'c0', text:'Read it', done:true}, todo]}, {runs:[{id:'r_abc123', agent:'claude', started:'2026-11-14T10:00:00Z'}]}]) {
+    const p = page(patch);
+    assert.equal(p.line, 'The helper stopped before it was finished.');
+    assert.equal(p.cost, 'Press Continue helper to go on. This uses paid helper time');
+    assert.match(p.start, /Continue helper/);
+    assert.doesNotMatch(p.pill, /Not started/);
+  }
+  // nothing ran, every task is done, or the run only prepared the ticket: as before
+  for (const patch of [{runs:[]}, {runs, prepare:{state:'prepared', at:'2026-11-14T10:01:00Z', run:'r_abc123'}}, {checklist:[{...todo, done:true}]}]) {
+    const p = page(patch);
+    assert.doesNotMatch(p.line, /stopped/);
+    assert.match(p.start, /Start helper/);
+    assert.equal(p.cost, 'A start uses paid helper time');
+  }
+  assert.doesNotMatch(page({}, ctx({state:{runs:{t_one:{running:true}}}})).line, /stopped/);
+});
+
+test('ORCH-6585: a replaced ticket names the ticket that replaces it, with a link; one that is not here is read once', () => {
+  const old = {...base, status:'dropped', superseded_by:'t_new', history:[{at:'2026-11-14T11:05:00Z', by:'human:Anna', text:'Status open -> dropped'}]};
+  const read = [], fullMissing = new Set(), here = {t_new:{id:'t_new', key:'STU-174', title:'New price list'}};
+  const line = (t, more) => { const all = nodes(ctx({state:{runs:{}}, fullMissing, loadFullTicket:id => read.push(id), ticketOf:() => undefined, ...more}).detail(t)); return {text:text(keyed(all, 'ticket-sentence')), link:keyed(all, 'ticket-replaced-by')}; };
+  const known = line(old, {ticketOf:id => here[id]});
+  assert.match(known.text, /^Replaced by STU-174 New price list · \S/);
+  assert.equal(known.link.attrs.href, '#ticket/t_new'); assert.equal(text(known.link), 'STU-174 New price list');
+  assert.deepEqual(read, []);
+  const away = line(old);
+  assert.match(away.text, /^Replaced by another ticket/); assert.equal(away.link.attrs.href, '#ticket/t_new'); assert.deepEqual(read, ['t_new']);
+  fullMissing.add('t_new'); line(old); assert.equal(read.length, 1, 'never asked again and again');
+  assert.doesNotMatch(line({...old, superseded_by:null}).text, /Replaced/);
+});
+
 test("ORCH-3735: Won't do and Done tickets show Reopen, never Start helper or the paid-time line", () => {
   for (const status of ['dropped', 'done']) {
     for (const sessions of [[], [{id:'s'}]]) {
@@ -567,4 +649,42 @@ test('ORCH-3735: the one filled button is the next step: the start while it can 
   const out = ctx({state:{runs:{}, logins:{claude:{signed_in:false}}}, ...live}); out.window.LiveLayer = {open(){}};
   out.window.DashHelpers = {...helpers, helperStartReason:() => 'Claude is not signed in yet.'};
   assert.ok(!filled(nodes(out.detail({...base, status:'ready', sessions:[]}))).includes('start'));
+});
+
+test('ORCH-4802: Open in Live is never the filled button while no helper runs; no cost line under a start that cannot be pressed', () => {
+  const live = {liveFocusButton:() => h('button', {}, 'Open'), liveLayerName:() => 'Live'};
+  const view = (c, t) => { c.window.LiveLayer = {open(){}}; const all = nodes(c.detail({...base, ...t}));
+    return {open:all.find(n => n.attrs?.['data-key'] === 'ticket-open-layer'), cost:all.find(n => n.attrs?.['data-key'] === 'ticket-start-cost')}; };
+  for (const t of [{status:'waiting', questions:[{id:'q', text:'Which day?'}]}, {status:'ready', sessions:[]}, {status:'active'}]) {
+    const got = view(ctx({state:{runs:{}}, ...live}), t);
+    assert.match(got.open.attrs.className, /\boutline\b/, t.status);
+  }
+  assert.ok(!view(ctx({state:{runs:{}}, ...live}), {status:'waiting', questions:[{id:'q', text:'Which day?'}]}).cost, 'a question first: no paid-time line');
+  const out = ctx({state:{runs:{}}, ...live});
+  out.window.DashHelpers = {...helpers, helperStartReason:() => 'Claude is not signed in yet.'};
+  const got = view(out, {status:'ready', sessions:[]});
+  assert.ok(!got.cost, 'a start that cannot be pressed shows no cost');
+  assert.match(got.open.attrs.className, /\boutline\b/);
+});
+
+test('ORCH-4802: What was asked and Done when keep the reading width on a wide screen', () => {
+  const tree = ctx().detail({...base, status:'review', note:'Please do this.', description:'A long ask. '.repeat(40), done_when:'The site shows the new hours.'});
+  const has = (key, cls) => new RegExp('(^| )' + cls + '( |$)').test(key.attrs.className || '');
+  const all = nodes(tree);
+  assert.ok(has(all.find(n => n.attrs?.['data-key'] === 'ticket-note'), 'reading'));
+  assert.ok(has(all.find(n => n.attrs?.['data-key'] === 'description'), 'reading'));
+  assert.ok(has(all.find(n => /(^| )review-check( |$)/.test(n.attrs?.className || '')), 'reading'));
+});
+
+test('ORCH-4802: in Review the drop place is under the result, not above it, and the two buttons are pinned', () => {
+  const c = ctx({window:{DashHelpers:helpers, orch:{}, UI:{...kit.UI, ...require('./kit_state.js'), composer:() => null, statusIcon:name => h('svg', {className:'st ' + name})}}, mounts:new Map()});
+  const tree = c.detail({...base, status:'review', summary:'Done.'});
+  const strip = nodes(tree).find(n => /(^| )strip( |$)/.test(n.attrs.className || '')), all = nodes(tree);
+  assert.ok(!nodes(strip).some(n => n.attrs?.['data-ticket-drop']), 'no drop place above the result');
+  assert.equal(all.filter(n => n.attrs?.['data-ticket-drop']).length, 1, 'still one drop place on the page');
+  assert.ok(all.findIndex(n => /review-card/.test(n.attrs?.className || '')) < all.findIndex(n => n.attrs?.['data-ticket-drop']));
+  const actions = all.find(n => n.attrs?.['data-key'] === 'review-actions-t_one');
+  assert.match(actions.attrs.className, /\bcard-pinned-actions\b/);
+  const open = nodes(c.detail({...base, status:'ready'})).find(n => /(^| )strip( |$)/.test(n.attrs?.className || ''));
+  assert.ok(nodes(open).some(n => n.attrs?.['data-ticket-drop']), 'every other state keeps it under the buttons');
 });

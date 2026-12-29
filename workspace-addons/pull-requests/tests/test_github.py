@@ -391,3 +391,20 @@ def test_the_writes_say_whether_github_took_them(monkeypatch):
     for g, want in ((ok, True), (bad, False)):
         assert g.rerun_job(REPO, 1) is want and g.rerun_failed(REPO, 2) is want
         assert g.set_variable(REPO, "V", "1") is want and g.close(URL) is want
+
+
+@pytest.mark.parametrize("refused, want", [(False, True), (True, False)])
+def test_cancel_runs_stops_only_what_still_runs(monkeypatch, refused, want):
+    head = "a" * 40
+    runs = [{"id": i, "event": "pull_request", "workflow_id": i, "status": s, "conclusion": ""}
+            for i, s in ((1, "completed"), (2, "queued"), (3, "in_progress"))]  # fmt: skip
+
+    def answer(a):
+        if a[0] == "api":
+            return 0, json.dumps({"workflow_runs": runs})
+        return (1 if refused and a[2] == "2" else 0), ""
+
+    g = gh(monkeypatch, answer)
+    assert g.cancel_runs(REPO, head) is want
+    assert [c for c in g.calls if c[0] == "run"] == [("run", "cancel", i, "--repo", REPO) for i in ("2", "3")]
+    assert gh(monkeypatch, lambda a: (1, "")).cancel_runs(REPO, head) is False

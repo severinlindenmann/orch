@@ -51,3 +51,18 @@ def test_export_with_a_planted_secret_prints_nothing_and_names_the_line(proj, ru
     assert code != 0 and out == ""
     assert "a GitHub token on line" in err and "nothing was shown" in err
     assert TOKEN not in err
+
+
+def test_export_names_every_wait_not_only_the_first(proj, run):
+    """ORCH-5144: a ticket that waits for a time and also for another ticket (`orch wait --also`) said only
+    "until <time>" in the handover, so the next agent did not know what else wakes it."""
+    run("init", "--yes")
+    key = json.loads(run("ticket", "new", "Write the launch post", "--json")[1])["key"]
+    other = json.loads(run("ticket", "new", "Get the pictures", "--json")[1])
+    assert run("wait", key, "--until", "2030-01-01T10:00")[0] == 0
+    assert run("wait", key, "--also", "--on", "ticket:" + other["key"])[0] == 0
+    out = run("ticket", "export", key)[1]
+    line = next(ln for ln in out.splitlines() if ln.startswith("- Waiting on: "))
+    assert "until 2030-01-01" in line and f"ticket {other['id']}" in line, line
+    assert run("wait", other["key"], "--on", "external:the printer")[0] == 0  # one wait: as before
+    assert "- Waiting on: external the printer\n" in run("ticket", "export", other["key"])[1]

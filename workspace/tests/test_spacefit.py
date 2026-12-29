@@ -128,3 +128,13 @@ def test_words_drop_short_and_common_ones():
 def test_a_space_cannot_be_called_auto(proj, run):
     code, _, err = run("space", "new", "Auto", *BY)
     assert code == 2 and "cannot be called auto" in err
+
+
+def test_one_word_of_a_ticket_title_is_never_enough(proj, run):
+    """ORCH-4850: a word gets rarer with every other ticket, so from about 22 open tickets one was enough."""
+    sp = space(run, "Marketing")
+    new(run, "Fix the zeppelin hangar door", "--space", sp["id"])
+    for i in range(30):
+        new(run, f"Chore number{i} about topic{i}")
+    assert "space" not in new(run, "Order a new hangar", "--space", "auto")
+    assert new(run, "Paint the zeppelin hangar", "--space", "auto")["space"] == sp["id"]

@@ -140,9 +140,16 @@ def test_happy_path(ws, run):
     core(ws, "answer", order, q, "Ship it", "--by", "human:anna")
     shipping = run("next", order)
     assert shipping["step"] == "ship" and "Merges" in shipping["does"]
-    run("ship", order)
-    assert run("next", order)["step"] == "done"
+    # shipped, but core takes no Done without a summary: said at once, and the same command finishes it (ORCH-5115)
+    refused = run("ship", order, code=2)["error"]
+    assert "recorded as shipped" in refused and "no summary" in refused
+    nxt = run("next", order)
+    assert nxt["step"] == "done" and f"orch factory ship {order}" in nxt["finish"]
+    core(ws, "ticket", "summary", order, "The booking page is live.")
+    assert run("ship", order) == {"order": order, "step": "done", "status": "done"}
+    assert "finish" not in run("next", order) and run("next", order)["step"] == "done"
     assert core(ws, "ticket", "show", order)["ext"]["factory"]["stage"] == "shipped"
+    assert run("show", order)["stage"] == "shipped"
     types = [r["type"] for r in Store(ws).journal_read()]
     assert types.count("shipped") == 1 and types.count("started") == 1
 
@@ -177,7 +184,7 @@ def test_agent_start_is_ignored(ws, run, proposal):
     log = [
         h["text"]
         for h in core(ws, "ticket", "show", order)["history"]
-        if "ignored the agent answer" in h["text"]
+        if "ignored the helper's answer" in h["text"]
     ]
     assert len(log) == 1
     run("crew", "add", order, "booking-form", code=2)
@@ -261,6 +268,7 @@ def test_a_shipped_order_takes_no_more_crew_and_a_draft_needs_an_order(ws, run):
     core(ws, "answer", order, ask_stop(ws, run, order, "build"), "Continue", "--by", "human:anna")
     finish_crew(ws, run, order, "release")
     core(ws, "answer", order, ask_stop(ws, run, order, "ship"), "Ship it", "--by", "human:anna")
+    core(ws, "ticket", "summary", order, "The booking page is live.")
     run("ship", order)
     assert run("crew", "add", order, "release", code=2)["code"] == "not_allowed"
     assert run("ship", order, code=2)["code"] == "not_allowed"
@@ -703,7 +711,7 @@ def test_start_text_shows_what_matters(ws, run):
         "Pauses: build, ship",
         "Team: manager claude, builder codex, reviewer claude",
         "Time limit: 2 h 30 min active",
-        "Goes live: Merges the reviewed page into develop. (undo: A revert task.)",
+        "Goes live: Merges the reviewed page into develop (undo: A revert task)",
         "Handover: photos → ws_design0001",
         "Unsure: Bookings go to Anna's calendar",
     ):
@@ -1127,7 +1135,7 @@ def test_start_text_keeps_the_shape_the_home_card_reads():
 
     p = json.loads((CONTRACTS / "examples/factory-proposal/valid-run.json").read_text())
     text = render.start_text(p, 1)
-    m = re.match(r"^Start '(.+?)'\? ~([^.]+?)\. Goal: (.+?)\. Done means: ", text, re.DOTALL)
+    m = re.match(r"^Start '(.+?)'\? ~([^.]+?)\. Goal: (.+?)\.? Done means: ", text, re.DOTALL)
     assert m, text[:200]
     assert m.group(1) == render.clean(p["title"])
     assert m.group(3) == render.clean(p["goal"]).rstrip(". ")

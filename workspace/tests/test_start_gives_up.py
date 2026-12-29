@@ -23,8 +23,8 @@ def test_on_windows_an_addon_start_goes_through_the_bounded_run(tmp_path, monkey
     monkeypatch.setattr(procs, "run_within", run_within)
     monkeypatch.setattr(services, "WINDOWS", True)
     got = services._call(tmp_path, "dashboard", {"run": "x_addon"}, "start")
-    assert got == {"error": "'dashboard start' did not answer within 60 seconds."}
-    assert seen["timeout"] == 60 and seen["encoding"] == "utf-8"
+    assert got == {"error": "'dashboard start' did not answer within 120 seconds."}
+    assert seen["timeout"] == services.START_LIMIT and seen["encoding"] == "utf-8"
 
 
 def _stuck(tmp_path, as_json: bool) -> subprocess.CompletedProcess:

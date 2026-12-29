@@ -450,7 +450,7 @@ async fn phone_uploads_have_limits_and_read_rules() {
             [orch_relay::util::now() - 91 * 86400],
         )
         .unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now()).unwrap();
+        orch_relay::store::purge(&c, &t.app.key, t.dir.path(), orch_relay::util::now()).unwrap();
     }
     assert_eq!(phone_blob(&t, &p, &bid).await.0, 404);
 }
@@ -585,7 +585,7 @@ async fn settings_defaults_patch_and_monthly_usage() {
     assert_eq!(s, 200);
     assert_eq!(
         v,
-        json!({"speak": "auto", "swiss_german": false, "tts_cap_usd": 10, "tts_used_usd_month": 0, "mute_all_until": null, "group_mutes": [],
+        json!({"speak": "auto", "swiss_german": false, "tts_cap_usd": 10, "tts_used_usd_month": 0, "mute_all_until": null, "group_mutes": [], "ticket_news": [],
             "msg": {"versions": [1], "actions": ["message", "files", "request"]}})
     );
     let (s, v) = t
@@ -1047,7 +1047,7 @@ async fn upload_quota_per_phone_per_day_and_unused_uploads_expire() {
             [&p.0],
         )
         .unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now()).unwrap();
+        orch_relay::store::purge(&c, &t.app.key, t.dir.path(), orch_relay::util::now()).unwrap();
     }
     assert_eq!(phone_blob(&t, &p, &uid).await.0, 404);
     assert_eq!(phone_blob(&t, &p, &nid).await.0, 200);
@@ -1171,9 +1171,14 @@ async fn parallel_uploads_never_pass_the_quota_one_in_flight_per_phone() {
     assert_eq!(first.await.unwrap().0, 201);
     // 20 MB used; 25 MB announced would pass the day's limit, 10 MB fits
     let (tx, over) = slow_upload(&t, &p, 25 * 1024 * 1024);
+    // refused on the announced size, before the body: no byte is sent and the upload stays open (`tx` lives on)
+    // until the relay's own answer is here
+    let (s, v) = tokio::time::timeout(std::time::Duration::from_secs(10), over)
+        .await
+        .expect("the relay answers before the body")
+        .unwrap();
+    assert_eq!((s, v["error"].as_str()), (429, Some("rate_limited")));
     drop(tx);
-    // refused before the body: the answer is 429 (a client may see the closed connection instead, 0)
-    assert!(matches!(over.await.unwrap().0, 429 | 0));
     let n: i64 = t
         .app
         .db

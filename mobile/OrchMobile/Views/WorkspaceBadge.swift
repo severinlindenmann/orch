@@ -39,7 +39,10 @@ struct WorkspaceBadge: View {
                 Image("look-\(icon)").resizable().renderingMode(.template).scaledToFit()
                     .frame(width: size * (size <= 20 ? 0.75 : 0.52), height: size * (size <= 20 ? 0.75 : 0.52))
             } else {
-                Text(s.letter).themeFont(size * 0.44, .semibold)
+                // It follows the text size like every text, and is fitted into the badge, which has one size. Not a fixed
+                // font and not `dynamicTypeSize(...)`: the accessibility audit flags both on a text.
+                Text(s.letter).themeFont(size * 0.44, .semibold).lineLimit(1).minimumScaleFactor(0.3)
+                    .frame(width: size * 0.8, height: size * 0.8)
             }
         }
         .foregroundStyle(tone)

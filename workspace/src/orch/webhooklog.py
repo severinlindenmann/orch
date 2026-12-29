@@ -26,6 +26,7 @@ from orch.text import clean_untrusted
 
 LOG = "webhook-log.json"
 GONE = "webhook-gone.json"  # webhooks turned off here: {id: {at, ticket}}
+MADE = "webhook-made.json"  # when a webhook was last made here
 SEEN = "webhook-lists.json"  # the last good relay lists, for an offline page
 LOCK = "webhook-log.lock"
 KEEP_SECS = 3 * 24 * 3600
@@ -160,6 +161,11 @@ def _relay_lists(root: Path) -> tuple[str, list | None, list | None, bool]:
     """(relay state, incoming, outgoing, outgoing shown). Both lists are read at once with a short timeout."""
     from orch import relay
 
+    # no setup at all = never connected: nothing to reach, so not "offline". A setup that cannot be
+    # read is not that: the calls below refuse and it reads as "offline", with the last lists
+    if not (net.secrets_dir(root) / "relay.json").exists():
+        return "not-connected", [], [], False
+
     def subs():
         try:
             return net.items(relay._api(root, "GET", "/v1/subscribers", timeout=TIMEOUT)[1])
@@ -182,6 +188,21 @@ def _relay_lists(root: Path) -> tuple[str, list | None, list | None, bool]:
     except (Refused, OSError):
         pass
     return "ok", incoming, outgoing, outgoing is not None
+
+
+def made(root: Path) -> None:
+    """A webhook was just made here: the dashboard reads the relay's lists again. Never stops the command."""
+    try:
+        _edit(root, MADE, lambda d: d.update(at=_iso(_now()), n=int(d.get("n") or 0) + 1))
+    except (Refused, OSError, ValueError, TypeError):
+        pass
+
+
+def made_at(root: Path) -> int:
+    try:
+        return _p(root, MADE).stat().st_mtime_ns
+    except OSError:
+        return 0
 
 
 def _ticket(root: Path, tid) -> dict:

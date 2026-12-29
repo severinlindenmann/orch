@@ -24,8 +24,8 @@ Python 3.12, uv. Add-ons talk to the core only through the `orch` CLI (`--json`)
 ## Folder layout
 ```
 workspace-addons/
-  dashboard/  pyproject.toml  src/orch_dashboard/{orch-addon.toml, __main__.py, server.py, service.py, blocks.js, snapshot.py, skills/orch-dashboard/}  tests/
-  automation/  pyproject.toml  src/orch_automation/{orch-addon.toml, ext.schema.json, __main__.py, loop.py, runner.py, view.py, service.py, skills/orch-automation/}  tests/
+  dashboard/  pyproject.toml  src/orch_dashboard/{orch-addon.toml, __main__.py, server.py, service.py, snapshot.py, web/ (the page: app.js, blocks.js, pages/, ...), skills/orch-dashboard/, ...}  tests/
+  automation/  pyproject.toml  src/orch_automation/{orch-addon.toml, ext.schema.json, __main__.py, loop.py, runner.py, view.py, service.py, skills/orch-automation/, ...}  tests/
 ```
 `pyproject.toml` registers `[project.entry-points."orch.addons"] <name> = "<module>"`. `orch addon add dashboard|automation`
 installs (if needed) and turns the add-on on in this workspace.
@@ -37,7 +37,7 @@ installs (if needed) and turns the add-on on in this workspace.
 | `orch addon add ./my-addon` | Same for a local folder, labelled "local (not checked by orch)". Change anything in the folder later and it is off until you add it again (`orch update` tells you: "changed on disk") |
 | `orch addon list [--json]` | What is installed and what is on here |
 | `orch addon remove automation [--purge]` | Off in this workspace: stops its process, removes its skill and AGENTS.md entry, tab and ticket rows. Ticket data (`ext.automation`) stays in the files, hidden; `--purge` also deletes `.orch/addons/automation/` and the `[automation]` settings |
-| `orch addon uninstall automation` | Uninstalls it (only when it is off here; not for publish/relay, which are part of orch) |
+| `orch addon uninstall factory` | Uninstalls it from this computer (only when it is off here). A Built in add-on (automation, publish, relay, ...) is part of orch: you can turn it off, but not remove it |
 
 Built-in add-ons install from where orch itself came from (the repo and branch of the install, e.g. `ORCH_REF=develop`), so orch and its add-ons always match.
 
@@ -46,7 +46,7 @@ a `.orch/addons.json` that arrives with a git clone activates nothing (the comma
 of consent lives on this machine under `~/.orch-tool/` (`contracts/addon-manifest.md`). `ORCH_HOME` is honoured only for a plain folder under the real home.
 
 ![No add-ons](images/addons-none.png)
-![Automation on: the Schedule tab](images/addons-scheduler.png)
+![Automation on: the Automation page with the coming week and the repeats](images/readme/dashboard-schedule.png)
 
 ## Commands
 | Command | Does |
@@ -63,7 +63,7 @@ of consent lives on this machine under `~/.orch-tool/` (`contracts/addon-manifes
 
 Automation pass (only while active in this workspace; exits when turned off):
 1. Ticket waiting with `waiting_on.kind = time` and `until <= now`, status not done/dropped → `orch wait <id> --clear`, run agent.
-2. `ext.automation.recurring` with `cron` due (5-field, UTC) → run agent. Missed runs (machine off) → one catch-up run.
+2. `ext.automation.recurring` with `cron` due (5-field, read in the repeat's own `tz`, else `[workspace] tz`, else UTC; `orch automation repeat` saves a `tz`: `--tz`, else `[workspace] tz`, else this computer's) → run agent. Missed runs (machine off) → one catch-up run.
 3. `orch relay inbox --json` (only if the relay add-on is on here and set up; otherwise no inbox pass). Run agent for an allowed `start`/`delegate`, or an `answer`/`webhook` for a ticket waiting on it.
 4. Run = the workspace's chosen agent (`workspace.agent`) with prompt `Continue orch ticket <id>. Read .agents/skills/orch/SKILL.md first.`;
    runs start through `orch run start` (one run per ticket at a time); logs in `.orch/run/logs/`; `orch log … --by agent:automation`; `ext.automation.last_run`.
@@ -97,4 +97,5 @@ of the steps above. `e2e/run.sh agents` runs the real-agent scenarios (claude, c
 - Dashboard: page tests per block type and for loading/stale/error states; Playwright click-through in e2e. CI: `workspace-addons/**`, `workspace/**`, `contracts/**`.
 
 ## Not included
-Add-on HTML/JS, git-URL installs, login, multi-workspace dashboard, run limits or budgets.
+An add-on's own HTML or JS inside a dashboard page (its own page, if it has one, opens in a frame), and updates of add-ons from a git link by themselves
+(`orch addon outdated` shows them, `orch addon update <name>` installs one).

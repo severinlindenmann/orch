@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class InstallTest(unittest.TestCase):
-    def run_install(self, service, origin=None, existing=None, env_origin=None):
+    def run_install(self, service, origin=None, existing=None, env_origin=None, link=None):
         with tempfile.TemporaryDirectory(prefix='orch-deploy-') as directory:
             root = Path(directory)
             config = root / 'etc' / f'orch-{service}'
@@ -16,6 +16,11 @@ class InstallTest(unittest.TestCase):
             (root / 'etc/systemd/system').mkdir(parents=True)
             if existing is not None:
                 (config / 'env').write_text(existing)
+            target = root / 'file-of-root'
+            if link:
+                target.write_text('secret\n')
+                target.chmod(0o640)
+                (config / link).symlink_to(target)
             bindir = root / 'commands'
             bindir.mkdir()
             for command in ('id', 'useradd', 'chown', 'systemctl', 'kiri', 'runuser', 'stat'):
@@ -54,6 +59,7 @@ exec /usr/bin/install "$@"
             self.installed = sorted(p.name for p in (root / 'opt/orch/bin').glob('*')) + sorted(
                 p.name for p in (root / 'etc/systemd/system').glob('*update*'))
             self.update_mode = (root / 'opt/orch/bin/orch-server-update').stat().st_mode & 0o777 if self.installed else 0
+            self.target = (target.read_text(), target.stat().st_mode & 0o777) if link else None
             return result, files
 
     def test_custom_origin_and_stock_caddy(self):
@@ -66,6 +72,28 @@ exec /usr/bin/install "$@"
                 self.assertNotIn('severin.io', ''.join(files.values()))
                 self.assertIn('/etc/caddy/Caddyfile', result.stdout)
                 self.assertNotIn('reverse_proxy 100.64.', files[f'{service}.caddy'])
+
+    def test_a_link_in_the_settings_folder_stops_the_installer(self):
+        """ORCH-5170: root must not write, chown or chmod through a link the service user planted."""
+        for service, names in (('relay', ('env', 'master.key', 'admin-token', 'relay.caddy')),
+                               ('publish', ('env', 'admin-token', 'app-env.key', 'publish.caddy'))):
+            for name in names:
+                with self.subTest(service=service, name=name):
+                    result, _ = self.run_install(service, 'https://sandbox.example.com', link=name)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f'orch-{service}/{name} is a link', result.stderr)
+                    self.assertEqual(self.target, ('secret\n', 0o640))
+                    self.assertEqual(self.installed, [])
+
+    def test_the_settings_folder_belongs_to_root(self):
+        """So nobody can plant a link between the look and the write; the look comes again after the hand-over."""
+        for service in ('relay', 'publish'):
+            script = (ROOT / service / 'deploy/install.sh').read_text()
+            folder = f'install -d -o root -g orch-{service} -m 0750 /etc/orch-{service}\n'
+            after = script.split(folder)
+            self.assertEqual(len(after), 2)
+            self.assertTrue(after[1].startswith('no_links\n'))
+            self.assertNotRegex(after[0], rf'install -d -o orch-{service}[^\n]* /etc/')
 
     def test_update_command_and_daily_look_are_installed(self):
         for service in ('relay', 'publish'):

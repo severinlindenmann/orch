@@ -1,6 +1,6 @@
 # Inventory: skills, connections, keys (`orch.inventory/1`)
 
-What a workspace can use, with where it comes from, by name. Insights and the check-up read it; the
+What a workspace can use, with where it comes from, by name. Usage and the check-up read it; the
 counts (counts.md) join it so that something never used shows as "not seen" instead of disappearing.
 
 Schema: `inventory.schema.json` (`$defs/inventory`, `connection`, `conn_page`, `mcp_file`). Examples: `examples/inventory/`,
@@ -37,20 +37,24 @@ The agent tool's own skill folders come from its adapter (`skill_dirs`, agents/c
 ORCH-1819) and a tool that is no orch adapter (Copilot CLI, under `generic`). Such places carry `manage_in`: the
 connection is still `harness`, only that tool turns it on or off.
 
-Both entries of a name are listed; the loser has `shadowed: true`. Insights shows both with the active one marked.
+Both entries of a name are listed; the loser has `shadowed: true`. Usage shows both with the active one marked.
 
 ## Connections
 
 - **This workspace** (`.orch/mcp.json`, may be committed): `servers.<name>` = `{command: [argv], profile?, label?}` or
   `{url: "https://…", profile?, label?}`. No `env`, no headers: a key comes only through `profile`.
+  `blocked_tools?` (ORCH-4595): exact names of tools helpers do not get. An admin entry may carry it too. orch's MCP
+  door leaves them out of the server's tool list and refuses a call to one (ORCH-4618).
   A program may carry `signin: "computer"` (ORCH-4622): it opens its own browser to sign in; shown, never handed over.
-  `blocked_tools?` (ORCH-4595): exact names of tools helpers do not get. An admin entry may carry it too. A helper tool
-  that cannot block single tools is not handed that server.
+- **In a helper run** (ORCH-4618, `mcpdoor.py`): the helper tool gets one address on 127.0.0.1 per connection, with a key that
+  counts for this run only. orch starts the program or calls the https server itself, adds and renews the sign-in, and
+  writes one line per tool call to `.orch/run/mcp-calls/<run>.jsonl`: `{at, run, ticket, server, tool, args (a keyed
+  hash), result: ok|error|refused|no-answer, ms}`, never contents.
 - **Starting.** Every connection orch passes to an agent (workspace and admin) starts as
   `orch secret exec <profile> -- <argv>` (or with no profile, `<argv>` directly), so no key sits in a config file or on a
   command line. Harness connections are started by the agent tool itself, as before.
 - **Allowed actions.** `.orch/mcp.json` `allow.<name>` = `"*"` or a list of action names, for connections of every source.
-  A connection without an entry has **no** action allowed in orch-started runs; the Used tab and Insights show "Not allowed
+  A connection without an entry has **no** action allowed in orch-started runs; the Used tab and Usage show "Not allowed
   by this workspace" with a one-click Allow (writes the entry, with a `conn.allow` proof). An `allow` entry an agent writes into
   `.orch/mcp.json` by hand counts only when it matches a grant the core recorded with a proof (`<orch home>/human-settings.json`,
   key `conn.allow.<name>`); otherwise the action stays not allowed. When a person narrows the list in the file, the core
@@ -64,7 +68,7 @@ Both entries of a name are listed; the loser has `shadowed: true`. Insights show
 ## Versions (content hashes)
 
 `version` = `sha256:` + 64 hex. The record stores the version at the time of use (activity.md `used.version`), so a changed
-skill starts a new line in Insights and a proposal can be rolled back to an exact version (proposal.md).
+skill starts a new line in Usage and a proposal can be rolled back to an exact version (proposal.md).
 - **Skill**: walk the skill folder; skip names starting with `.` (`.orch-shared`, `.orch-copy`, `.DS_Store`) and symlinks;
   sort files by their relative POSIX path (byte order of UTF-8); for each, feed `path` + `\0` + sha256-hex of the file
   bytes + `\n` into one sha256.

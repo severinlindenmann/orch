@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import counts_memo, inventory, record
+from orch import counts_days, counts_memo, inventory, record
 from orch.errors import Refused
 
 SUBCOMMANDS = ("tail", "query", "counts", "settings", "delete-detail", "hook")
@@ -73,17 +73,6 @@ _PREFIX = "rc1."
 _MAX_CURSOR = 4096
 POLL_SECONDS = 1.0
 PING_SECONDS = 15.0
-
-
-def _ticket_title(root, tid: str) -> str:
-    """The ticket's title for the proof card (plain text, capped; the card shows it as text only)."""
-    from orch import tickets
-
-    try:
-        t = tickets.load(root, tid).get("title")
-    except Refused:
-        return tid
-    return t[:200] if isinstance(t, str) and t.strip() else tid
 
 
 class RecordError(Refused):
@@ -290,19 +279,22 @@ def dispatch(args, root: Path) -> bool:
         return True
     if args.sub not in _BUILT:
         raise Refused(f"`orch record {args.sub}` is not built yet.")
-    if not args.json:
-        raise RecordError("Use --json.")
+    from orch import record_words
+
+    def out(got: dict, words) -> None:  # words for a person, the contract's shape with --json (ORCH-6599)
+        _emit(got) if args.json else print(words(got))
+
     try:
         if args.sub == "tail":
             _tail_cli(args, root)
         elif args.sub == "query":
-            _emit(query(root, args))
+            out(query(root, args), record_words.query)
         elif args.sub == "settings":
-            _emit(settings(root))
+            out(settings(root), record_words.settings)
         elif args.sub == "delete-detail":
-            _emit(delete_detail(root, args))
+            out(delete_detail(root, args), record_words.deleted)
         else:
-            _emit(counts(root, args))
+            out(counts(root, args), record_words.counts)
     except record.RecordRefused as e:
         _show_alert(e.alert)
         raise RecordError(str(e), e.code) from None
@@ -550,6 +542,10 @@ def _when(event: dict) -> datetime:
     return _time(event["at"], "at")
 
 
+_LOOK_MANY = 200  # from this many runs on, events_since looks at their times side by side
+_LOOK_WORKERS = 8
+
+
 def events_since(root: Path, since: datetime) -> list[dict]:
     """Every event of every run written since `since` (orch.feed, ORCH-4231), read on the checked path. Only
     run files (or their pending writes) changed since then are opened: a plain look at their times picks them,
@@ -557,15 +553,33 @@ def events_since(root: Path, since: datetime) -> list[dict]:
     record query` tells about it."""
     base = record.record_dir(root)
     edge = since.timestamp() - 60  # a line's time is set before its write lands
-    picked = []
-    for run in _known(root):
-        for path in (base / "runs" / f"{run}.jsonl", base / "pending" / run):
+    try:
+        pending = set(os.listdir(base / "pending"))  # one look, not one per run (ORCH-4755)
+    except OSError:
+        pending = set()
+    runs_dir, pending_dir = os.fspath(base / "runs"), os.fspath(base / "pending")
+
+    def new(run: str) -> bool:
+        paths = [os.path.join(runs_dir, f"{run}.jsonl")]
+        if run in pending:
+            paths.append(os.path.join(pending_dir, run))
+        for path in paths:
             try:
                 if os.lstat(path).st_mtime >= edge:
-                    picked.append(run)
-                    break
+                    return True
             except OSError:
                 continue
+        return False
+
+    known = _known(root)
+    if len(known) < _LOOK_MANY:
+        picked = [run for run in known if new(run)]
+    else:
+        # file times that left the computer's memory wait for the disk: 6,000 one after another took 14 s
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=_LOOK_WORKERS) as pool:
+            picked = [run for run, yes in zip(known, pool.map(new, known), strict=True) if yes]
     by_run, _ = _events(root, picked, None, tell=False)
     return [e for events in by_run.values() for e in events]
 
@@ -668,17 +682,27 @@ def _tail_cli(args, root: Path) -> None:
         since=args.since if args.since is not None else args.after,
         follow=args.follow,
     )
-    started = False
+    from orch import record_words
+
+    started = said = False
     try:
         for line in (
             stream
         ):  # a bad argument fails before the first line (plain error); later errors are stream lines
             started = True
-            _emit(line)
+            if args.json:
+                _emit(line)
+            elif words := record_words.stream_line(line):
+                said = True
+                print(words, flush=True)
+        if not args.json:
+            print("Next: orch record query" if said else "Nothing is recorded yet.\nNext: orch run list")
     except (RecordError, record.RecordRefused) as e:
         _show_alert(e.alert if isinstance(e, record.RecordRefused) else None)
         code = e.code
         if not started:
+            raise RecordError(str(e), code) from None
+        if not args.json:
             raise RecordError(str(e), code) from None
         _emit({"type": "error", "error": str(e), "code": code})
         raise SystemExit(2) from None
@@ -818,6 +842,12 @@ def settings(root: Path) -> dict:
 
 
 # --- delete-detail (a person only) ---
+DELETE_PERSON_ONLY = (
+    "Only a person deletes the stored detail of a ticket, on the dashboard or in their own terminal. "
+    "Ask the owner on your ticket with orch ask."
+)
+
+
 def delete_detail(root: Path, args) -> dict:
     """Delete the detail of one ticket: the detail files its own lines point at whose name is this ticket's
     own (I4), and its own files no line points at (orphans, found by their stored ticket/kind/id); a person's
@@ -826,20 +856,23 @@ def delete_detail(root: Path, args) -> dict:
     `unreadable` = runs that could not be read (their run file, or their detail folder a link or not a folder:
     skipped, never a veto; their detail stays), `skipped` = single files that are not safe (a link, FIFO or
     hardlink at the name: only that file stays, its run's other files go); both said plainly on stderr. Lines,
-    counts and the detail of other tickets stay. Order: an agent is refused before anything else
+    counts and the detail of other tickets stay. Order: who is no person by the proof (a
+    terminal outside a helper run, or the page's one-time grant) is refused before anything else
     (needs_person); a ticket that does not exist is not_found (a deleted ticket's detail goes with retention:
-    accepted); then the proof (needs_person); the detail folder itself not being safe refuses with nothing
-    deleted; the audit line (`deleted`: the runs that are going to lose detail) is written BEFORE anything is
-    deleted (it cannot be written: not_available, nothing deleted)."""
-    from orch import tickets
+    accepted); the detail folder itself not being safe refuses with nothing deleted; the audit line
+    (`deleted`: the runs that are going to lose detail) is written BEFORE anything is deleted (it cannot be
+    written: not_available, nothing deleted)."""
+    from orch import ownerpick, tickets
 
+    who = tickets.acting_by(args)
+    if not ownerpick.person_here(root, who):  # a name in --by alone is no proof: what goes does not come back
+        raise RecordError(DELETE_PERSON_ONLY, "needs_person")
     try:
         tid = tickets.resolve(root, args.ticket)
     except Refused:
         tid = None
     if not isinstance(tid, str) or not _TICKET.fullmatch(tid) or not tickets.ticket_path(root, tid).is_file():
         raise RecordError("That ticket does not exist.", "not_found")
-    who = tickets.acting_by(args)
     mine: dict[tuple[str, str], None] = {}
     pointed: dict[tuple[str, str], None] = {}
     unreadable: dict[str, None] = {}
@@ -920,6 +953,27 @@ def prune(root: Path, fold, now: str | None = None) -> dict:
     when = now or _today().strftime("%Y-%m-%dT%H:%M:%SZ")
     drain_spooled(root)  # ORCH-3657: a finished run's waiting lines must not keep it from retention
     return record.apply_retention(root, when, config.record_keep_days(root), config.record_max_mb(root), fold)
+
+
+def prune_details(root: Path, now: str, live: frozenset[str] = frozenset(), **how) -> dict:
+    """The daily retention, with the effective settings (ORCH-5937): the detail folders, and the run files
+    of old runs that nothing here reads any more, each folded into counts/<day>.json first (#6658,
+    counts_days.py), so the counts stay the same. `how`: held, dry_run and rest of record.apply_retention."""
+    from orch import config
+
+    if not how.get("dry_run"):
+        drain_spooled(root)
+    return record.apply_retention(
+        root,
+        now,
+        config.record_keep_days(root),
+        config.record_max_mb(root),
+        lambda run, events: counts_days.fold(root, run_model(run, events, root=root), events[0]["at"]),
+        details_only=True,
+        live=live,
+        may_go=counts_days.may_go(root, lambda run, read: not _problems(run, read)),
+        **how,
+    )
 
 
 DELETE_NOT_SAVED = "The deletion could not be noted in the record, so nothing was deleted. Try again later."
@@ -1254,7 +1308,8 @@ def counts(root: Path, args) -> dict:
     models = []
     drain_spooled(root)
     seen: dict = {}  # what each agent tool's collector reports, asked once per tool
-    summaries, unavailable = _summaries(root, _known(root), args.ticket)
+    known = _known(root)
+    summaries, unavailable = _summaries(root, known, args.ticket)
     flagged = {p["run"] for p in unavailable}
     for run, summary in summaries.items():
         if not day_from <= summary["day"] <= day_to:  # outside the window: only its first line (_since)
@@ -1265,6 +1320,9 @@ def counts(root: Path, args) -> dict:
         )
         model["first"] = summary["first"]
         models.append(model)
+    folded, day_problems = counts_days.read(root, day_from, day_to, known, args.ticket)
+    models += folded
+    unavailable += [p for r in day_problems for p in _problems(None, r)]
     since, meta_problem = _since(root, models)
     unavailable += meta_problem
     runs = [m for m in models if day_from <= m["day"] <= day_to]

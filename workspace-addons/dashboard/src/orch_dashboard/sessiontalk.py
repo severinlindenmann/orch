@@ -20,6 +20,7 @@ land on a shared screen or in a screenshot (R5.2).
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from orch_dashboard import notices
@@ -33,7 +34,7 @@ SHOW_MAX = 20000  # characters of one answer Show all can show (the scrub's own 
 TOO_LONG = "The rest of this answer is too long to show here."
 CMD = 4000  # characters of a shown command
 CARDS = 20  # subagent cards shown, the newest (ORCH-3564)
-_CACHE: dict[tuple, dict] = {}
+_CACHE: dict[tuple, tuple[dict, float | None]] = {}  # key -> (answer, kept until: see talk)
 _CACHE_MAX = 32
 NONE = {"available": False, "turns": [], "more": False}
 
@@ -286,8 +287,11 @@ def talk(root: Path, tid: str) -> dict:
     except Exception:  # noqa: BLE001 - an unknown ticket or an odd file is simply no conversation
         return dict(NONE)
     key = (str(root), tid, *cur, st.st_mtime_ns, st.st_size)
-    if key in _CACHE:
-        return _CACHE[key]
+    kept = _CACHE.get(key)
+    # kept while the file is unchanged, but not past the time a running card in it is let go (notices.running):
+    # a helper stopped while its own helper ran never writes the file again, and the card said "running" for good
+    if kept is not None and (kept[1] is None or time.time() < kept[1]):
+        return kept[0]
     h = session_steps.read(cur[0], cur[1], root=root)
     if not h["found"]:
         return dict(NONE)
@@ -339,7 +343,14 @@ def talk(root: Path, tid: str) -> dict:
             turns.append({"w": "y", "text": _cut(safe(it["text"])), "at": it.get("at")})
         else:
             turns.append(_answer(root, tid, it, steps, seen, safe))
-    notices.running(cards, _launched(root, tid), safe)
+    agents = _launched(root, tid)
+    now = time.time()
+    notices.running(cards, agents, safe, now)
+    ends = [
+        a["since"] + notices.RUNNING_MAX
+        for a in agents.values()
+        if isinstance(a.get("since"), (int, float)) and a["since"] + notices.RUNNING_MAX >= now
+    ]
     first = turns[0].get("at") if turns else None
     # a card from before the turns shown is left out with them, unless it still runs
     turns += [
@@ -350,7 +361,7 @@ def talk(root: Path, tid: str) -> dict:
     out = {"available": True, "turns": turns, "more": h["cut"] or len(groups) > TURNS}
     if len(_CACHE) >= _CACHE_MAX:
         _CACHE.clear()
-    _CACHE[key] = out
+    _CACHE[key] = (out, min(ends) if ends else None)
     return out
 
 

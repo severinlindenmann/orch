@@ -5,6 +5,7 @@ port proves it knows the nonce (HMAC of a fresh challenge; the nonce itself is n
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -12,14 +13,17 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
 
-from . import runfiles
-from .runfiles import alive, valid_pid
+from orch import runfiles
+from orch.runfiles import alive, valid_pid
+
+from .remote import PORT_KEY  # [dashboard] port of .orch/config.toml: the dashboard always uses it
 from .server import DEFAULT_PORT
 
 NONCE_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -51,40 +55,30 @@ def mac(nonce: str, challenge: str) -> str:
     return hmac.new(nonce.encode(), challenge.encode(), hashlib.sha256).hexdigest()
 
 
-def ident(port: int, challenge: str) -> dict | None:
+def ident(port: int, challenge: str, wait: float = 2.0) -> dict | None:
     """The server's answer to a challenge: {"pid", "mac"} from GET /ready?c=<challenge>, or None. Straight to
     127.0.0.1, never through HTTP_PROXY (ORCH-3703: behind a company proxy the dashboard was never found)."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=2) as r:
+        with opener.open(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=wait) as r:
             data = json.loads(r.read(1024))
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
 
 
-ANSWER_WAIT = 10.0
-
-
-def _wait_answer(port: int, pid: object) -> None:
-    """Until the new server answers /ready at all (at most ANSWER_WAIT s, while the server pid from the ready file
-    lives; on Windows the started process can be a launcher with another pid): a slow computer can take more than
-    one 2-second try for its first answer. Any answer ends the wait at once, so a wrong nonce or pid is still
-    refused right away by the check that follows."""
-    end = time.monotonic() + ANSWER_WAIT
-    while (
-        time.monotonic() < end
-        and valid_pid(pid)
-        and alive(pid)
-        and ident(port, secrets.token_hex(16)) is None
-    ):
-        time.sleep(0.25)
+ANSWER_WAIT = 10.0  # s: how long a stop or a sign-in link asks a busy, recorded dashboard again
+# A start of a new server: for its port (the ready file), then for its first answer. The first start on Windows after
+# `orch addon add` or `orch update` reads everything for the first time and answered only after more than 12 s
+# (ORCH-6462). An answer, right or wrong, ends the wait at once.
+READY_WAIT = 30.0
+FIRST_ANSWER_WAIT = 60.0
 
 
 SLOW = "slow"  # the process is the recorded one, but its server gave no answer in time (busy computer)
 
 
-def _check(root: Path, pid: int, port: int, nonce: str, started: str | None) -> bool | str:
+def _check(root: Path, pid: int, port: int, nonce: str, started: str | None, wait: float = 2.0) -> bool | str:
     """True when it is ours (see _is_ours); SLOW when the process is the recorded one (pid, start time, command)
     and the server only gave no answer; else False."""
     if not (valid_pid(pid) and alive(pid) and started and runfiles.proc_start(pid) == started):
@@ -94,7 +88,7 @@ def _check(root: Path, pid: int, port: int, nonce: str, started: str | None) -> 
         if not runfiles.runs_args(cmd, ["-m", "orch_dashboard", "--dir", str(root.resolve()), "serve"]):
             return False
     c = secrets.token_hex(16)
-    got = ident(port, c)
+    got = ident(port, c, wait)
     if got is None:
         return SLOW
     if got.get("pid") != pid or not isinstance(got.get("mac"), str):
@@ -111,12 +105,15 @@ def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -
     return _check(root, pid, port, nonce, started) is True
 
 
-def _is_ours_patient(root: Path, rec: dict) -> bool | str:
-    """_check, asked again while the server only answers slowly (at most ANSWER_WAIT s): a stop never signals a
-    process whose server did not prove the nonce."""
-    end = time.monotonic() + ANSWER_WAIT
+def _is_ours_patient(root: Path, rec: dict, wait: float | None = None) -> bool | str:
+    """_check, asked again while the server only answers slowly (at most `wait` s, default ANSWER_WAIT): a stop
+    never signals a process whose server did not prove the nonce. Each try stays open for the time that is left:
+    a server that builds its first state answered after up to 5 s, and a try dropped after 2 s never heard it
+    (ORCH-6486)."""
+    end = time.monotonic() + (ANSWER_WAIT if wait is None else wait)
     while True:
-        got = _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"])
+        left = max(2.0, end - time.monotonic())
+        got = _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"], left)
         if got != SLOW or time.monotonic() >= end:
             return got
         time.sleep(0.25)
@@ -178,9 +175,6 @@ def _preferred_port() -> int | None:
     return int(v) if v.isascii() and v.isdigit() and 1024 <= int(v) < SYSTEM_PORTS else None
 
 
-PORT_KEY = "port"  # [dashboard] port of .orch/config.toml: this workspace's dashboard always uses it
-
-
 def kept_port(root: Path) -> int | None:
     """The port set with `orch dashboard start --port <n>` (kept across restarts), or None. A broken value
     raises remote.Invalid with the reason."""
@@ -209,10 +203,7 @@ def keep_port(root: Path, port: object) -> int | None:
         config.set_key(root, remote.TABLE, PORT_KEY, None)
         return None
     n = remote._port(port)
-    table = config.read(root).get(remote.TABLE)
-    # the saved port, also when the rest of the setting cannot be used now (no private network address here)
-    saved = table.get("listen_port") if isinstance(table, dict) and table.get("listen") else None
-    if saved == n:
+    if remote.saved_ports(root)[1] == n:
         raise remote.Invalid(
             f"Port {n} is the one other computers use; choose another port for this computer."
         )
@@ -287,19 +278,25 @@ def start(root: Path, port: int | None = None) -> dict:
     ]
     from orch.procs import service_start  # ORCH-2409: the one door for a long-running start
 
-    with runfiles.open_append(d / "server.log") as out:
-        proc = service_start(
-            root,
-            cmd,
-            start=subprocess.Popen,
-            cwd=root,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "ORCH_ROOT": str(root.resolve()), "ORCH_DASHBOARD_NONCE": nonce},
-            **background_popen_kwargs(),
-        )
+    # there before the process is (still empty): another start or stop at this moment leaves it alone (_starting)
+    runfiles.open_append(ready).close()
     try:
-        end = time.time() + 15
+        with runfiles.open_append(d / "server.log") as out:
+            proc = service_start(
+                root,
+                cmd,
+                start=subprocess.Popen,
+                cwd=root,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                env={**os.environ, "ORCH_ROOT": str(root.resolve()), "ORCH_DASHBOARD_NONCE": nonce},
+                **background_popen_kwargs(),
+            )
+    except BaseException:
+        runfiles.remove(ready)
+        raise
+    try:
+        end = time.time() + READY_WAIT
         info = None
         while info is None:
             info = runfiles.read_json(ready)
@@ -307,13 +304,17 @@ def start(root: Path, port: int | None = None) -> dict:
                 if proc.poll() is not None:
                     raise RuntimeError("The dashboard did not start. See .orch/run/dashboard/server.log")
                 if time.time() > end:
-                    raise RuntimeError("The dashboard did not start within 15 seconds.")
+                    raise RuntimeError(f"The dashboard did not start within {READY_WAIT:.0f} seconds.")
                 time.sleep(0.1)
         pid, bound = info.get("pid"), info.get("port")
         started = runfiles.proc_start(pid) if valid_pid(pid) else None
-        if isinstance(bound, int):
-            _wait_answer(bound, pid)
-        if not isinstance(bound, int) or not _is_ours(root, pid, bound, nonce, started):
+        rec = {"pid": pid, "port": bound, "nonce": nonce, "started": started}
+        ours = isinstance(bound, int) and _is_ours_patient(root, rec, FIRST_ANSWER_WAIT)
+        if ours == SLOW:  # silence says nothing about who has the port: never "something else"
+            raise RuntimeError(
+                f"The dashboard did not answer within {FIRST_ANSWER_WAIT:.0f} seconds; try again: orch start"
+            )
+        if ours is not True:
             raise RuntimeError(f"Something else answers on port {bound}; the dashboard was not started.")
     except RuntimeError:
         if proc.poll() is None:
@@ -343,7 +344,9 @@ def stop(root: Path) -> str:
     rec = _record(root)
     hint = rec["port"] if rec else None
     res = "not running"
-    if rec:
+    if rec and not alive(rec["pid"]):  # it crashed or the computer restarted: nothing runs (ORCH-5249)
+        runfiles.remove(_dir(root) / "server.json")
+    elif rec:
         seen: list = []
 
         def verified() -> bool:
@@ -490,14 +493,21 @@ def workspace_dashboards(root: Path) -> list[int] | None:
     return sorted(set(out))
 
 
+# s: a start is over by then (the ready file, then the first answer); an older file is a leftover
+START_WAIT = READY_WAIT + FIRST_ANSWER_WAIT + 15
+
+
 def _starting(cmd: str, root: Path) -> bool:
-    """A start of this workspace still waits for this server (its ready file is there): another start or stop
-    running at the same moment never ends it (it is not in server.json yet)."""
-    m = re.search(r" --ready-file (\S+)", cmd)
+    """A start of this workspace still waits for this server (its ready file is there, made before the process):
+    another start or stop running at the same moment never ends it (it is not in server.json yet)."""
+    m = re.search(r" --ready-file (.+?/ready-[^/\s]+\.json)(?: |$)", cmd)  # the folder may have spaces
     if not m:
         return False
     f = Path(m.group(1))
-    return f.parent == _dir(root) and f.name.startswith("ready-") and f.exists()
+    try:
+        return f.parent == _dir(root) and time.time() - f.lstat().st_mtime < START_WAIT
+    except OSError:
+        return False
 
 
 def _gone(pid: int, born: str, timeout: float = EXIT_WAIT) -> bool:
@@ -519,19 +529,34 @@ def end_others(root: Path, keep: int | None = None) -> list[int]:
 
     root = root.resolve()
     ended: list[tuple[int, str]] = []
+
+    def same(pid: int, born: str) -> bool:
+        return runfiles.proc_start(pid) == born and _dashboard_of(root, pid)
+
     for pid in workspace_dashboards(root) or []:
         if pid in (keep, os.getpid()):
             continue
         born = runfiles.proc_start(pid)
-        if born and stop_tree(
-            pid,
-            verified=lambda pid=pid, born=born: runfiles.proc_start(pid) == born and _dashboard_of(root, pid),
-        ):
+        if born and stop_tree(pid, verified=lambda pid=pid, born=born: same(pid, born)):
             ended.append((pid, born))
     end = time.monotonic() + EXIT_WAIT  # one deadline for all of them: a pile of 45 never waits minutes
-    for pid, born in ended:
-        _gone(pid, born, max(0.0, end - time.monotonic()))
+    left = [(pid, born) for pid, born in ended if not _gone(pid, born, max(0.0, end - time.monotonic()))]
+    for pid, born in left:
+        # A server has no handler for the stop signal: one that is still there has it blocked for good (a copy that
+        # got stuck, see one_way_to_start) and would keep the port for ever (ORCH-6496)
+        if os.name != "nt" and same(pid, born):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+            _gone(pid, born)
     return [pid for pid, _ in ended]
+
+
+def one_way_to_start() -> None:
+    """The server starts every program the same way (ORCH-6496). On Linux Python picks posix_spawn for some and
+    vfork for others. posix_spawn holds a lock of the C library until the new program runs, and a vfork copy of
+    this process waits for that lock with every signal blocked. A server that was stopped at that moment left the
+    copy waiting for ever, with the server's command line and its port. Python's own switch turns posix_spawn off."""
+    subprocess._USE_POSIX_SPAWN = False
 
 
 SUPERSEDED_EVERY = 30.0  # s between two looks
@@ -550,10 +575,22 @@ def superseded(root: Path, me: int | None = None) -> bool:
     return bool(alive(pid) and runfiles.proc_start(pid) == rec["started"] and _dashboard_of(root, pid))
 
 
+def folder_gone(root: Path) -> bool:
+    """True when the workspace folder this server was started for is not there any more (moved or deleted)."""
+    try:
+        (root / ".orch").lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:  # not readable right now: never guess
+        return False
+    return False
+
+
 def watch_superseded(root: Path, srv, every: float = SUPERSEDED_EVERY, grace: float = SUPERSEDED_GRACE):
     """A background dashboard that is no longer the recorded one shuts down by itself (ORCH-3967: dashboards
-    piled up beside each other and an old one kept the remote port). Only for a server a start made (it has a
-    nonce); a server a person runs in the foreground is left alone."""
+    piled up beside each other and an old one kept the remote port). So does one whose folder is gone at two looks
+    in a row (ORCH-5507: after a move it kept the port, and `orch stop` in the new place cannot find it). Only
+    for a server a start made (it has a nonce); a server a person runs in the foreground is left alone."""
     import threading
 
     if not os.environ.get("ORCH_DASHBOARD_NONCE"):
@@ -562,13 +599,16 @@ def watch_superseded(root: Path, srv, every: float = SUPERSEDED_EVERY, grace: fl
 
     def run():
         time.sleep(grace)
+        missing = 0  # looks in a row that did not find the folder: one may be a disk that is just waking up
         while True:
+            missing = missing + 1 if folder_gone(root) else 0
             try:
                 gone = superseded(root)
             except Exception:  # noqa: BLE001 - a look that fails is no reason to end
                 gone = False
-            if gone:
-                print("A newer dashboard of this workspace runs; this one ends.", flush=True)
+            if gone or missing > 1:
+                why = "A newer dashboard of this workspace runs" if gone else "The workspace folder is gone"
+                print(f"{why}; this one ends.", flush=True)
                 # the process ends even when a thread that is not a daemon still runs after the serve loop
                 threading.Timer(EXIT_AFTER, os._exit, (0,)).start()
                 srv.shutdown()

@@ -10,7 +10,7 @@ const HC_KEYS = [['Ctrl or Cmd + K', 'Search your chats'], ['Ctrl or Cmd + Shift
   ['Up', 'In an empty box: your last message back'], ['Enter', 'Send'], ['Shift + Enter', 'New line'], ['Esc', 'Close a menu or the card']];
 const HC_STARTERS = [['Things that wait', 'What is waiting on me?'], ['From your tickets', 'What is due this week?'],
   ['Your helpers', 'Sum up what my helpers did yesterday'], ['Bigger work', 'Help me plan something bigger']];
-const hcUi = {conv:null, one:new Map(), card:null, ver:Object.create(null), renaming:false, rated:Object.create(null), seen:new Map(), sent:new Set()};
+const hcUi = {conv:null, one:new Map(), card:null, ver:Object.create(null), renaming:false, rated:Object.create(null), seen:new Map(), sent:new Set(), cards:0};
 const hcStore = (() => { try { return window.localStorage || null; } catch { return null; } })();
 const hcRead = (key, fallback) => { try { return JSON.parse(hcStore?.getItem(key) || 'null') ?? fallback; } catch { return fallback; } };
 const hcWrite = (key, value) => { try { hcStore?.setItem(key, JSON.stringify(value)); } catch { /* private window: kept for this page only */ } };
@@ -38,21 +38,24 @@ function hcMessages(cid) {
   const seen = new Set(older.map(m => m.id));
   return [...older, ...today.filter(m => !seen.has(m.id))];
 }
-// An older chat (its first message is not today's) is read once from /api/chat/one/<id>, and again when it has more.
+// An older chat (its first message is not today's) is read once from /api/chat/one/<id>, and again when it has more or
+// a connection card in it changed (Delete, Undo, a refused Show): the texts stay on the page while it is read again.
+chatKeyChanged = () => { hcUi.cards += 1; };
 async function hcLoad(cid) {
   if (!/^m_[a-z0-9]{10,64}$/.test(cid)) return;
   const row = hcRow(cid), one = hcUi.one.get(cid);
   if (chatObjects(state?.chat?.messages).some(m => m.id === cid)) return;  // it started today: today's texts hold it
-  if (one && (one.status === 'loading' || (one.status === 'ready' && hcMessages(cid).length >= (row?.count || 0)))) return;
+  if (one && (one.status === 'loading' || one.again || (one.status === 'ready' && one.cards === hcUi.cards && hcMessages(cid).length >= (row?.count || 0)))) return;
   if (one?.status === 'error' && Date.now() - one.at < 15000) return;
-  hcUi.one.set(cid, {status:'loading', at:Date.now()});
+  const cards = hcUi.cards, keep = one?.status === 'ready' && one.cards !== cards ? one : null;
+  hcUi.one.set(cid, keep ? {...keep, again:true} : {status:'loading', at:Date.now()});
   try {
     const res = await fetch('/api/chat/one/' + cid, {cache:'no-store'});
     if (!res.ok) throw new Error('chat');
     const data = await res.json();
     if (!data || !Array.isArray(data.messages)) throw new Error('chat');
-    hcUi.one.set(cid, {status:'ready', data, at:Date.now()});
-  } catch { hcUi.one.set(cid, {status:'error', at:Date.now()}); }
+    hcUi.one.set(cid, {status:'ready', data, cards, at:Date.now()});
+  } catch { hcUi.one.set(cid, keep ? {...keep, cards} : {status:'error', at:Date.now()}); }
   render();
 }
 // Try again keeps both answers: a second try (again_of) is a version of the first, shown "1 of 2" with arrows.
@@ -94,7 +97,7 @@ function hcListRow(c, open) {
     busy ? h('span', {className:'chat-hist-dot working', role:'img', 'aria-label':'Your helper is working'}) : null,
     chatText('span', 'truncate grow', c.title), draft ? chatText('span', 'meta chat-hist-draft', 'Draft') : null, hcChip(c.made));
 }
-function hcList() {
+function hcList(below = false) {
   const open = hcSelected(), q = String(chatUi.search || '').trim().toLowerCase();
   const rows = hcRows().filter(c => !q || String(c.title).toLowerCase().includes(q));
   const pinned = rows.filter(c => c.pinned), rest = rows.filter(c => !c.pinned), parts = [];
@@ -105,7 +108,7 @@ function hcList() {
     if (day !== last) { parts.push(h('h2', {className:'chat-hist-day', 'data-key':'hc-day-' + day}, day)); last = day; }
     parts.push(hcListRow(c, open));
   }
-  if (!hcRows().length) parts.push(chatText('p', 'meta chat-hist-none', 'No chats yet. Your chats show up here, the newest on top.'));
+  if (!hcRows().length) { if (!below) parts.push(chatText('p', 'meta chat-hist-none', 'No chats yet. Your chats show up here, the newest on top.')); }
   else if (!rows.length) parts.push(h('p', {className:'meta chat-hist-none', role:'status'}, 'No chats found for “' + clean(chatUi.search) + '”. ',
     h('button', {type:'button', className:'btn ghost sm', 'data-hc':'search-clear'}, 'Show all chats')));
   return h('nav', {className:'chat-hist-list', 'aria-label':'Your chats', 'data-key':'hc-list'}, parts);
@@ -115,7 +118,9 @@ chatList = function () {
   const aside = hcListWithoutChats();
   if (!state?.chat || !Array.isArray(state.chat.chats) || !aside?.querySelector) return aside;
   const helper = aside.querySelector('[data-key="row-chat"]');
-  helper?.replaceWith(hcList());
+  // "No chats yet" only when nothing is listed below either (or still loading there)
+  const below = [...aside.querySelectorAll('.chat-list-row')].some(r => r !== helper) || !!aside.querySelector('[data-key="dm-pending"]');
+  helper?.replaceWith(hcList(below));
   // New chat starts a chat with your helper; workspaces and groups keep their own way in (the list below)
   const add = aside.querySelector('[data-key="new-chat"]');
   if (add) { add.removeAttribute('data-chat-action'); add.setAttribute('data-hc', 'new'); }
@@ -137,6 +142,7 @@ function hcMenu(cid, row) {
       real ? item('pin', row.pinned ? 'Unpin' : 'Pin', 'pin') : null,
       real ? item('link', 'Copy link', 'link') : null,
       item('keyboard', 'Keyboard', 'keys'),
+      hcNext.never || chatConversation().some(m => hcNextRow(m)) ? item('spark', hcNext.never ? 'Show next steps again' : 'Never show next steps', 'next-never') : null,
       real ? item('x', 'Delete chat', 'delete', {danger:true}) : null));
 }
 const hcHeaderWithoutChats = chatHeader;
@@ -193,6 +199,34 @@ chatAnswerTools = (m, ctx) => {
       h('button', {type:'button', className:'chip outline', 'data-hc':'ask', 'data-text':q, 'data-key':'hc-follow-' + i}, clean(q)))) : null);
 };
 
+// ---------------------------------------------------------------- what is next (ORCH-6356, the owner's pick: draft E): under
+// the newest ticket card, once the ticket is Done, at most two quiet next steps. A click only writes the ask into the
+// box. x hides them for this ticket, "Never show next steps" in the chat's menu for good (this browser only).
+const HC_NEXT = 'orch.chat.next';
+const hcNext = Object.assign({never:false, hidden:[]}, hcRead(HC_NEXT, {}));
+function hcNextSteps() {
+  const on = name => array(state?.addons).some(a => a?.name === name && a.active !== false);  // R1.1: nothing about a part that is off
+  const page = ['Make it a page', key => 'Turn the result of ' + key + ' into one page with pictures.'];
+  if (!on('publish')) return [page, ['Make it a table', key => 'Show the result of ' + key + ' as a table with the options side by side.']];
+  return [['Share by link', key => 'Give me a private link to the result of ' + key + ' that I can send. Only people with the link should see it.'],
+    on('relay') ? ['Collect answers', key => 'Make a page about the result of ' + key + ' where people can answer. Give me a private link for it and bring the answers back to the ticket.'] : page];
+}
+// The tickets of an answer: its ticket cards, and a proposal that was made into a ticket.
+const hcTicketRefs = m => chatObjects(m.refs).map(r => r.kind === 'proposal' ? r.made : r.kind === 'ticket' ? r : null).filter(r => r?.id);
+function hcNextRow(m) {
+  if (hcNext.never || !m?.id) return null;
+  const ref = hcTicketRefs(m).at(-1), ticket = ref && ticketOf(ref.id);
+  if (ticket?.status !== 'done' || array(hcNext.hidden).includes(ticket.id)) return null;
+  const newest = chatConversation().filter(x => x.by !== 'you' && hcTicketRefs(x).length).at(-1);
+  if (newest?.id !== m.id) return null;
+  const key = clean(ref.key || ticket.key);
+  return h('div', {className:'chat-next', role:'group', 'aria-label':'What you could do next', 'data-key':'hc-next-' + m.id},
+    chatText('span', 'meta', 'Next:'),
+    hcNextSteps().map(([label, ask], i) => h('button', {type:'button', className:'btn ghost sm', 'data-hc':'next', 'data-id':m.id, 'data-text':ask(key), 'data-key':'hc-next-' + i}, label)),
+    h('button', {type:'button', className:'btn ghost icon sm', 'data-hc':'next-hide', 'data-id':ticket.id, 'data-key':'hc-next-hide', 'aria-label':'Hide next steps for this ticket', title:'Hide for this ticket'}, iconEl('x')),
+    h('span', {className:'meta chat-next-said', role:'status', 'data-key':'hc-next-said'}, hcUi.nextSaid?.id === m.id && hcUi.box?.composer?.field?.value.includes(hcUi.nextSaid.text) ? 'Added to your message. Nothing happens until you press Send.' : ''));
+}
+
 // ---------------------------------------------------------------- a message (draft E): yours a bubble on the right,
 // the helper's answer plain text in the reading column with its tools under it. The parts are chat.js's own.
 const hcMessageWithoutChats = chatMessage;
@@ -209,7 +243,7 @@ chatMessage = function (m, previous, g, index, readOnly, lastMine, after = null)
     m.text ? chatBody(m.text, {helper:true, summary:m.summary, who:CHAT_HELPER, when:chatWhen(m.at, true), key}) : null,
     chatRefs(m.refs, key, m.id, readOnly), chatFileCards(m.files, key),
     m.sorted ? chatSorted(m, snapshot) : null, m.share ? chatText('span', 'chat-file-chip', m.share.title || m.share.kind) : null,
-    readOnly ? null : chatAnswerTools(m, {key, index}), after);
+    readOnly || snapshot ? null : hcNextRow(m), readOnly ? null : chatAnswerTools(m, {key, index}), after);
 };
 // Your last message and no answer, nobody working on it: one line with Try again (the helper is asked again).
 chatStalled = last => !hcOn() || !last?.id ? null : h('div', {className:'chat-stalled', role:'status', 'data-key':'hc-stalled'},
@@ -315,6 +349,7 @@ chatBoxMounted = (id, composer, host) => {
   field.addEventListener('input', () => {
     if (field.value === '/') { field.value = ''; hcOpenPlus(); }
     hcDrafts[hcDraftKey()] = field.value; hcSaveDrafts();
+    if (hcUi.nextSaid && !field.value.includes(hcUi.nextSaid.text)) { hcUi.nextSaid = null; render(); }  // taken out again
   });
   field.addEventListener('keydown', event => {
     if (event.key === 'ArrowUp' && !field.value) {
@@ -347,13 +382,22 @@ chatAboveBox = () => {
   const offline = typeof navigator === 'object' && navigator.onLine === false;
   const note = offline ? h('div', {className:'banner attn', role:'status', 'data-key':'hc-offline'}, iconEl('cloud'), h('p', {className:'grow'}, 'You are offline. Your message goes out by itself when you are back.')) : null;
   if (!mine.length) return note;
-  const why = offline ? 'Not sent yet' : 'Sends when the helper is free';
-  return h('div', {className:'chat-waiting', 'data-key':'hc-waiting', role:'status'}, note, mine.map(q =>
+  const no = mine.find(q => q.refused);  // the reason of the first one that was refused
+  const refused = no ? h('div', {className:'banner error', role:'status', 'data-key':'hc-refused'}, h('p', {className:'grow'}, 'Not sent: ' + clean(no.refused).replace(/[.\s]*$/, '.') + ' Edit it and send it again.')) : null;
+  const why = q => q.refused ? 'Not sent' : offline ? 'Not sent yet' : 'Sends when the helper is free';
+  return h('div', {className:'chat-waiting', 'data-key':'hc-waiting', role:'status'}, note, refused, mine.map(q =>
     h('div', {className:'chat-waiting-row', 'data-key':'hc-wait-' + q.id},
-      iconEl('clock'), h('span', {className:'grow truncate'}, clean(q.text)), chatText('span', 'meta', why),
+      iconEl('clock'), h('span', {className:'grow truncate'}, clean(q.text)), chatText('span', 'meta', why(q)),
       h('button', {type:'button', className:'btn ghost sm', 'data-hc':'wait-edit', 'data-id':q.id}, 'Edit'),
       h('button', {type:'button', className:'btn ghost sm', 'data-hc':'wait-remove', 'data-id':q.id}, 'Remove'))));
 };
+// The @ picks in these words, and picks put back into the box on Edit (chatwork.js).
+let hcPicks = text => [], hcPutPicks = picks => {};
+// One message in the line: its picks wait with it, so it goes out exactly as it would have at once.
+function hcWait(chat, text) {
+  const mentions = hcPicks(text);
+  hcQueue.push({id:hcNewId(), chat, text, ...(mentions.length ? {mentions} : {}), at:new Date().toISOString()}); hcSaveQueue();
+}
 const hcBusy = () => !!state?.chat?.running || (typeof navigator === 'object' && navigator.onLine === false);
 const hcNewId = () => 'm_' + Array.from({length:16}, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('');
 chatSayArgs = args => {
@@ -373,12 +417,15 @@ chatSend = async function () {
   if (!hcOn() || chatGroup()) return hcSendWithoutChats();
   const text = String(chatUi.drafts.chat || '').trim(), files = array(chatUi.outFiles);
   if (text && !files.length && hcBusy() && hcSelected() !== 'new') {
-    hcQueue.push({id:hcNewId(), chat:hcSelected(), text, at:new Date().toISOString()}); hcSaveQueue();
+    hcWait(hcSelected(), text);
     chatUi.drafts.chat = ''; hcDrafts[hcDraftKey()] = ''; hcSaveDrafts(); render();
     return {ok:true, text:''};
   }
+  const key = hcDraftKey();  // the chat it is sent in: the person may open another one while it goes out
+  const failed = chatUi.failed.length;
   const r = await hcSendWithoutChats();
-  if (r?.ok !== false) { hcDrafts[hcDraftKey()] = ''; hcSaveDrafts(); hcAfterNew(); }
+  const unsent = chatUi.failed.length > failed;  // it stands in the chat with Try again: no new chat to open
+  if (r?.ok !== false) { hcDrafts[key] = ''; hcSaveDrafts(); if (unsent) hcUi.lastNew = false; else hcAfterNew(); }
   return r;
 };
 // A new chat gets its place in the list from its first message: open it there.
@@ -389,13 +436,19 @@ function hcAfterNew() {
   hcUi.conv = 'pending';
   setTimeout(() => { if (hcUi.conv === 'pending') { hcUi.conv = null; render(); } }, 15000);
 }
+const HC_RETRY_MS = 15000;  // a message the server could not take now: the next try (ORCH-5239)
 async function hcFlush() {
-  if (hcBusy() || !hcQueue.length || hcUi.flushing) return;
-  const q = hcQueue[0];
+  const q = hcQueue.find(x => !x.refused);
+  if (hcBusy() || !q || hcUi.flushing || Date.now() < (hcUi.retryAt || 0)) return;
   hcUi.flushing = true;
   try {
-    const r = await window.orchAct('chat.say', {text:q.text, chat:q.chat, id:q.id});
-    if (r?.ok || r?.status === 422) { hcQueue.shift(); hcSaveQueue(); }  // sent, or refused for good: never stuck
+    const picks = array(q.mentions).map(m => ({kind:m.kind, id:m.id}));
+    const r = await window.orchAct('chat.say', {text:q.text, chat:q.chat, id:q.id, ...(picks.length ? {mentions:picks} : {})});
+    const i = hcQueue.indexOf(q);  // it may have been removed meanwhile
+    if (r?.ok) { if (i >= 0) hcQueue.splice(i, 1); }
+    else if ([400, 403, 422].includes(r?.status)) q.refused = String(r.text || 'orch did not take it').slice(0, 300);  // for good: it stays with its reason, the next one goes
+    else { hcUi.retryAt = Date.now() + HC_RETRY_MS; setTimeout(render, HC_RETRY_MS); }  // every drawing asks: without a pause it is sent without end
+    hcSaveQueue();
   } finally { hcUi.flushing = false; render(); }
 }
 
@@ -424,7 +477,6 @@ chatPage = function () {
     if (cid !== 'new') hcLoad(cid);
     hcMarkSeen(cid);
     queueMicrotask?.(() => { hcSwapDraft(); hcFlush(); });
-    hcTabTitle();
   }
   return out;
 };
@@ -434,19 +486,28 @@ function hcMarkSeen(cid) {
   hcUi.seen.set(cid, row.last_at);
   window.orchAct?.('chat.seen', {chat:cid}, {quiet:true});
 }
-// An answer while you are elsewhere: a dot in the tab's title too.
-function hcTabTitle() {
-  if (typeof document !== 'object' || !document.title) return;
-  const any = hcRows().some(c => c.unread && c.id !== hcSelected());
-  const base = document.title.replace(/^● /, '');
-  document.title = any ? '● ' + base : base;
-}
+// An answer while you are elsewhere (ORCH-5724): the dot shows on every page, at Chat in the menu, on the phone's More
+// and in the tab's title (app.js asks chatBadge and chatTitleMark on each draw), and goes when the chat is opened.
+// The chat on screen is being read; one just marked as seen is not new again while the mark is on its way.
+chatNewAnswer = function () {
+  if (!Array.isArray(state?.chat?.chats)) return false;
+  const onChat = typeof route === 'function' && route().kind === 'chat';
+  const open = onChat && (hcHashId() || hcOn()) ? hcSelected() : null;
+  return hcRows().some(c => c.unread && c.id !== open && hcUi.seen.get(c.id) !== c.last_at);
+};
+const hcBadgeWithoutAnswers = chatBadge;
+chatBadge = function () {
+  const count = hcBadgeWithoutAnswers();
+  if (!chatNewAnswer()) return count;
+  const dot = h('span', {className:'chat-hist-dot', role:'img', 'aria-label':'New answer'});
+  return count ? h('span', {className:'nav-marks', 'aria-label':count.textContent + ' unread, New answer'}, dot, count) : dot;
+};
 
 // ---------------------------------------------------------------- what the person does
 function hcSelect(cid) {
   hcUi.card = null; hcUi.renaming = false;
   chatUi.open = 'chat'; chatUi.listOpen = false;
-  if (cid === 'new') { hcUi.conv = 'new'; if (location.hash !== '#chat') location.hash = '#chat'; else render(); }
+  if (cid === 'new') { hcUi.conv = 'new'; if (location.hash !== '#chat') chatGoTop(); else render(); }
   else { hcUi.conv = cid; location.hash = '#chat/' + cid; }
   setTimeout(() => document.querySelector('.chat-page [data-thread="chat"]')?.focus?.(), 0);
 }
@@ -462,7 +523,7 @@ async function hcDelete(cid) {
   const row = hcRow(cid);
   if (!row) return;
   if (!(await chatOperation('chat.delete', {chat:cid}, 'Could not delete the chat.'))) return;
-  if (hcSelected() === cid) { hcUi.conv = 'new'; location.hash = '#chat'; }
+  if (hcSelected() === cid) { hcUi.conv = 'new'; chatGoTop(); }
   window.orch.toast('Chat deleted.', 'ok', async () => {
     if (await chatOperation('chat.delete', {chat:cid, undo:true}, 'Could not bring the chat back.')) { hcUi.conv = cid; location.hash = '#chat/' + cid; }
   });
@@ -512,8 +573,26 @@ async function hcClick(event) {
   if (a === 'ask') {  // a follow-up question goes out on its own: what is typed in the box stays there
     const text = b.dataset.text || '', cid = hcSelected();
     if (!text) return;
-    if (hcBusy()) { hcQueue.push({id:hcNewId(), chat:cid, text, at:new Date().toISOString()}); hcSaveQueue(); render(); return; }
+    if (hcBusy()) { hcWait(cid, text); render(); return; }
     await chatOperation('chat.say', chatSayArgs({text}), 'Not sent. Try again.');
+    return;
+  }
+  if (a === 'next') {
+    const f = hcUi.box?.composer?.field, text = b.dataset.text || '';
+    // "Run a command" uses the same box: back to the chat first, a sentence never lands on the command line
+    document.querySelector('.chat-page [data-clw="cmd-off"]')?.click();
+    if (!f || !text || document.querySelector('.chat-page .composer-command')) return;
+    if (!f.value.includes(text)) f.value = f.value.trim() ? f.value.trimEnd() + '\n\n' + text : text;
+    hcUi.nextSaid = {id, text};
+    f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); render();
+    return;
+  }
+  if (a === 'next-hide') { hcNext.hidden = [...array(hcNext.hidden).filter(x => x !== id), id].slice(-200); hcWrite(HC_NEXT, hcNext); render(); document.querySelector('.chat-page [data-key="chat-title"]')?.focus?.(); return; }
+  if (a === 'next-never') {
+    hcNext.never = !hcNext.never;
+    if (!hcNext.never) hcNext.hidden = [];
+    hcWrite(HC_NEXT, hcNext); render();
+    window.orch.toast(hcNext.never ? 'Next steps are off. The chat’s menu turns them on again.' : 'Next steps show again when a ticket is done.', 'ok');
     return;
   }
   if (a === 'card-close') { hcUi.card = null; render(); return; }
@@ -525,7 +604,7 @@ async function hcClick(event) {
     const i = hcQueue.findIndex(q => q.id === id);
     if (i < 0) return;
     const [q] = hcQueue.splice(i, 1); hcSaveQueue();
-    if (a === 'wait-edit') { const f = hcUi.box?.composer?.field; if (f) { f.value = q.text; f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); } }
+    if (a === 'wait-edit') { const f = hcUi.box?.composer?.field; if (f) { hcPutPicks(array(q.mentions)); f.value = f.value.trim() ? q.text + '\n\n' + f.value : q.text; f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); } }
     render();
   }
 }

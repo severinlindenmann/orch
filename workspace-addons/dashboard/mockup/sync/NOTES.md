@@ -71,5 +71,16 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 - The choice (Off / On this computer only / Another computer or your own storage, the address, Sync now) is edited in
   one place: the add-on's own Settings page (`../settings/addon-detail-backup.html`). Settings › General has one row
   that says where the copy goes and links there.
+- ORCH-5101: "Another computer or your own storage" is offered only when Backup can save it on this computer
+  (`remote_allowed` of its status, a preview today); an address already in use keeps its row.
 
 - ORCH-3746 (UX audit 10 Dec): the Empty state is now Backup off: the master page-empty card with one Turn on backup button (no quiet line beside the page Settings button). The unread-setting notice stays in the page code (pageNotice).
+
+## ORCH-5508: the encrypted copy on the Backup page
+
+- sync.html `?copy=on` (with "On this computer only"): the opening line and the destination card name the encrypted
+  copy, its place and its last time. "No backup on another device." shows only while the copy is off.
+- `?copy=failed`: the copy's problem is on this page, as the master error banner with Try again; the line says
+  "the last good copy is from …" instead of a calm "last time".
+- `?copy=damaged`: the key is damaged, so Try again never helps: the banner names the way on (choose the folder again:
+  a new copy with a new recovery code) and its one button opens Backup settings.

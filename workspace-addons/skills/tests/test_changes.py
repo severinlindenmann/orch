@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from orch_skills import changes, cli, model
+from orch_skills import changes, cli, model, shared
 
 
 def _relay(ws, taken, offered=None):
@@ -72,6 +72,29 @@ def test_removed_refused_and_gone_skills_are_not_news(ws, capsys):
     _relay(ws, {}, offered={"removed-here": 1, "refused-here": 2})
     assert _needs(ws, capsys) == []
     assert changes.tags(ws) == {}
+
+
+def test_a_new_skill_removed_before_the_ok_leaves_the_note_at_once(ws, capsys):
+    """ORCH-5457: remove writes only the removed list, so the names of the last relay update still hold the skill;
+    the note must not name it while no relay update has run. A second new skill is still named."""
+    _relay(ws, {"kept": 1})
+    _needs(ws, capsys)
+    for name in ("sales-offer", "price-list"):  # the relay update put both here, with the shared mark
+        folder = ws / ".agents/skills" / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: d\n---\n", encoding="utf-8")
+        (folder / shared.MARK).write_text("{}")
+    _relay(ws, {"kept": 1, "sales-offer": 1, "price-list": 1})
+    assert "Sales offer (new)" in _needs(ws, capsys)[0]["text"]
+    assert shared.remove(ws, "sales-offer") is True  # no relay update after this
+    rows = _needs(ws, capsys)
+    assert [r["text"] for r in rows] == [
+        "Your admin shared 1 new or changed skill since you last looked: Price list (new). See them on the Skills page."
+    ]
+    assert rows[0]["title"] == "Shared skills: 1 new since you last looked"
+    assert changes.tags(ws) == {"price-list": "new"}
+    assert shared.remove(ws, "price-list") is True
+    assert _needs(ws, capsys) == []
 
 
 def test_arrivals_are_written_into_the_history_once(ws, capsys):

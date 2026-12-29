@@ -80,13 +80,17 @@ def record_hook_command(tool: str | None = None) -> str:
 
 def can_import(root: Path | None) -> bool:
     """The hook's interpreter and flags (same argv up to `work-check`) can import orch (not so for a pip
-    --user or PYTHONPATH install)."""
-    try:
-        argv = orch_argv("--version")
-        r = subprocess.run(argv, cwd=root, capture_output=True, timeout=10)
-    except (ValueError, OSError, subprocess.SubprocessError):
-        return False
-    return r.returncode == 0
+    --user or PYTHONPATH install). Out of time says only that the computer is busy: asked once more, with
+    more time (ORCH-6531)."""
+    for seconds in (10, 40):
+        try:
+            r = subprocess.run(orch_argv("--version"), cwd=root, capture_output=True, timeout=seconds)
+        except subprocess.TimeoutExpired:
+            continue
+        except (ValueError, OSError, subprocess.SubprocessError):
+            return False
+        return r.returncode == 0
+    return False
 
 
 _IMPORT_OK: dict = {}

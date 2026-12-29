@@ -250,7 +250,7 @@ MODEL_PROMPT = (
 
 def _day(root: Path) -> dict:
     d = net.read_json(_p(root, CAP_FILE), {})
-    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    today = tickets.local_day()
     if not isinstance(d, dict) or d.get("day") != today:
         d = {"day": today, "calls": 0, "usd": 0.0}
     return d
@@ -270,18 +270,7 @@ def _answer(root: Path, prompt: str) -> tuple[str, float | None]:
     """(answer text, dollars) from the workspace's tool on its small model: no tools, empty folder."""
     from orch import inbox_suggest
 
-    got = adapters.answer_argv(adapters.chosen(root), prompt, root)
-    if got is None:
-        raise Refused("this helper tool gives no short answer without tools")
-    argv, fmt = got
-    out = inbox_suggest._run(argv)
-    if fmt == "text":
-        return out, None
-    d = json.loads(out)
-    if not isinstance(d, dict) or d.get("is_error") is True:
-        raise ValueError("the answer was an error")
-    cost = d.get("total_cost_usd")
-    return str(d.get("result") or ""), float(cost) if isinstance(cost, (int, float)) else None
+    return inbox_suggest.ask(root, prompt)
 
 
 def model_reasons(root: Path, shown: str) -> list[str]:
@@ -289,27 +278,33 @@ def model_reasons(root: Path, shown: str) -> list[str]:
     d = _day(root)
     if int(d.get("calls") or 0) >= MODEL_MAX_DAY or float(d.get("usd") or 0) >= USD_MAX_DAY:
         return ["check_cap"]
+    reasons, usd = judge(root, MODEL_PROMPT, shown)
+    _count(root, usd)
+    return reasons
+
+
+def judge(root: Path, template: str, shown: str) -> tuple[list[str], float | None]:
+    """(reasons, dollars) for one model check of `shown` with a `{tag}`/`{text}` prompt; no cap here: the
+    caller counts. [] only for a clean safe (ORCH-6223: the Inbox Gatekeeper uses it too)."""
     import secrets as _s
 
     tag = _s.token_hex(4)
     try:
-        text, usd = _answer(root, MODEL_PROMPT.format(tag=tag, text=shown))
+        text, usd = _answer(root, template.format(tag=tag, text=shown))
     except Exception:  # noqa: BLE001 - any failure holds the call (fail closed)
-        _count(root, None)
-        return ["check_failed"]
-    _count(root, usd)
+        return ["check_failed"], None
     m = re.search(r"\{.*\}", text or "", re.S)
     try:
         got = json.loads(m.group(0)) if m else None
     except ValueError:
         got = None
     if not isinstance(got, dict) or got.get("verdict") not in ("safe", "suspicious"):
-        return ["check_failed"]
+        return ["check_failed"], usd
     reasons = got.get("reasons") if isinstance(got.get("reasons"), list) else []
     if got["verdict"] == "safe" and not reasons:
-        return []
+        return [], usd
     picked = [k for k in MODEL_REASONS if k in {str(r) for r in reasons}]
-    return picked or ["model_flagged"]
+    return picked or ["model_flagged"], usd
 
 
 def rate(root: Path, raw: str) -> dict:
@@ -393,6 +388,7 @@ def check_call(root: Path, mid: str, wid: str, tid: str, raw: str, by: str) -> d
     {"checked": True, "verdict": "suspicious", "reasons": [...], "held": <question id or None>}. The same
     message gives the same answer again (a pass that crashed after the check asks once more); a stored
     "safe" counts only for the same text, webhook and ticket. The card is made under the lock, once."""
+    tickets.mark_outside(root, tid)  # checked or not: the call's text goes to this ticket
     if not is_checked(root, wid):
         return {"checked": False}
     digest = _digest(raw)
@@ -422,8 +418,9 @@ def check_call(root: Path, mid: str, wid: str, tid: str, raw: str, by: str) -> d
 
 
 def _hold(root: Path, wid: str, tid: str, raw: str, reasons: list[str], by: str) -> dict:
-    """The card for a held call (or a dropped one past OPEN_MAX). The ticket keeps waiting on its webhook:
-    asking would make it wait on the card instead, and a later call would then wake nothing."""
+    """The card for a held call (or a dropped one past OPEN_MAX). The ticket keeps waiting on what it waited
+    on (its webhook, a time): asking would make it wait on the card instead, and a later call or the time
+    would then wake nothing."""
     t = tickets.load(root, tid)
     if _open_cards(t) >= OPEN_MAX:
         tickets.apply_op(
@@ -438,7 +435,7 @@ def _hold(root: Path, wid: str, tid: str, raw: str, reasons: list[str], by: str)
     wait = t.get("waiting_on") if isinstance(t.get("waiting_on"), dict) else None
     shown = shown_text(raw)
     cut = len(clean_untrusted(str(raw), SHOWN_MAX + 1)) > SHOWN_MAX
-    show = not tickets._asks_for_secret(shown)
+    show = not tickets.asks_for_secret(shown)
     try:
         _, q = tickets.ask(
             root, tid, _card_text(wid, shown, cut, reasons, show), [RELEASE, DROP], None, by, kind=KIND
@@ -447,7 +444,7 @@ def _hold(root: Path, wid: str, tid: str, raw: str, reasons: list[str], by: str)
         _, q = tickets.ask(
             root, tid, _card_text(wid, shown, cut, reasons, False), [RELEASE, DROP], DROP, by, kind=KIND
         )
-    if wait and wait.get("kind") == "external":
+    if tickets.plain_wait(wait):  # ORCH-5473: a time or any other wait it set, not only its webhook
 
         def back(tk):
             if tk.get("status") == "waiting":

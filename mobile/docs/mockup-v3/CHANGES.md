@@ -1,3 +1,36 @@
+# 25 Dec The search also asks the computers (ORCH-5923, owner's pick A on ORCH-5778)
+- Search: under the phone's own hits comes **Older, from your computers**: tickets the phone no longer holds, each with its key, workspace and "Done 14 Mar". The phone's hits are there at once; the others join when a computer answers ("Asking Fernscout…"). A tap opens the ticket and loads its page.
+- Said by name in one line: a computer that is off ("Bakery Huber is off, so its older tickets are not searched."), one that did not answer (with **Try again**), one that needs an orch update; a server that needs an update.
+- Bottom bar: Needs you, **Tickets**, Workspaces, Inbox. Tickets lists **Pinned** and the 20 most recently changed tickets of all workspaces (**Recent**); one tap opens one and Back returns there.
+- Its search shows **On this phone** first, then Older, from your computers.
+- **Pin this ticket** / **Unpin**: on the ticket's info page, or by holding a row in Tickets. Pins stay on this phone.
+- Seen in `phone/` under "2 · Search".
+
+# 25 Dec Answer on the notification, stop a helper (ORCH-5927, ORCH-5928)
+- **Lock screen:** a question with two or three short options shows them as buttons when the notification is held, plus "Open the ticket". Face ID asks before an answer counts. Then the notification reads **Answered: Yes** / "Tap to take it back." for 8 s; after that "<workspace> is told.". Any other question (long options, details behind it, a permission) has no buttons and opens the app.
+- **Chat:** while a helper works, **Working ›** stands top right (picture phone-8). It opens a sheet: "The helper is working", what it does, since when and on which computer, and **Stop**. Then "Stopping…", then "Stopped at 14:03" with "What is done stays done." and **Continue**. Computer off: "Will stop when the computer is back.". Section 21 of the index has every state. Only who may start a ticket from the phone sees it.
+
+# 25 Dec Every file of a ticket opens on the phone, links open over the chat (ORCH-5924, ORCH-5925, ORCH-5926; the owner's picks of ORCH-5778)
+- Media, links and files, **Photos**: a picture that is still only on the computer is a dashed tile with a down arrow and its name. A tap opens the viewer at once with "Fetching it from the computer…", then the picture. Before the tap nothing of it leaves the computer; no message, no notification.
+- **Files**: one card per file with its letters, its size and what a tap does: Open (PDF, text), Play (video, sound), Share (a spreadsheet, a zip: "opens in another app"). A file that is still on the computer has the down arrow; one that stays there says why ("It may hold a password or key, so it stays on the computer.").
+- A file named in a message of the ticket is a link also when it is still on the computer.
+- When it does not come, the viewer says it in one sentence with Try again: "Computer not reachable. Try again.", "This computer needs a newer orch to send it.", "This relay needs an update to send single files.", "It is too big to send. Open it on the computer.", "This file is no longer on the ticket."
+- A web address in a chat, a question, a ticket or its links opens as a page over the chat: **Done** returns to the same line, Safari is one tap away in the page's own bar.
+- The relay web app shows the same names under "On the computer" on the ticket; a PDF opens in a new tab, video and sound play in the page. Seen in "Mini GPS" > Chat info > Media and Files.
+
+# 25 Dec Needs you, the first place in the bottom bar (ORCH-5922)
+- Bottom bar: **Needs you** (with a count), Workspaces, Inbox. The app opens on Needs you. The Start tab is gone.
+- Needs you lists every workspace's questions, requests and commands under **Holds up work** (oldest first), then **Results to check**. A question is answered on its card and the card slides out; "Open the result" opens the ticket, where Accept and Ask for changes are. Empty: "Nothing needs you."
+- A workspace's dashboard and pinned pages are one row on its screen. Hiding a workspace from Start is no longer on the phone.
+- The All / Needs your OK / Unread filters of a long Workspaces list are gone; the slim rows from six workspaces on stay.
+
+# 25 Dec News of a ticket (ORCH-5921)
+- A ticket you wrote in or started on the phone has one quiet line under its status: "Until it is done and you have seen it, or 7 days after your last line." and the button **News on**. One tap turns it off ("News off", a second tap takes it back while the ticket is open). Tickets you only opened have no line. It stays unread in the list until you have seen it.
+- Settings, Mute all: "You get a notification for questions, results to check, and tickets you wrote in or started here."
+
+# 24 Dec One word: Try again and Confirm (ORCH-5420)
+- A message that was not sent offers **Try again** and Discard (was Retry); the file viewer's button says **Confirm publishing** (was Approve publishing).
+
 # 17 Dec Key mark on whole links, keep a typed key (ORCH-3550)
 - Send of a typed message that holds a password or token (not an answer, never a voice memo) opens **This message holds a key** first (picture A1): Name (suggested, editable), **Keep it as a key and send** (the chat shows `[key <name>]`, the value goes only to the workspace's keys; "Only this ticket's helper may use it" in a ticket chat) and **Remove it and send** (`[removed]`). Two different keys, or a key inside a web address: Remove only. An older workspace that cannot keep it out of its files: Remove only. Try it in "Checks on develop" with a text holding sk_live_ and 24 letters.
 - A message from your workspace that holds a link opening without sign-in (a shared file with its key, an app with its token; your own phones only, ORCH-3539) gets one chip under it: a key and "Opens without sign-in", the same chip row as ticket and pull request chips. Seen in "Checks on develop".
@@ -155,3 +188,150 @@ seconds it reads "Computer not reachable" (warning colour), or "Computer not rea
 older page is shown. Info → Files lists every file of the ticket: the ones the phone may get download when tapped, the
 others (PDF, Office, zip, a file the secret check cannot read) show as a row with a computer icon, the name and "On the
 computer only. Open it on the dashboard." — never a download.
+
+## 25 Dec Spaces on the phone (ORCH-4228, owner pick A of three drafts)
+
+A workspace's open Spaces sit on top of its screen, before its chats: icon, name, what waits ("2 waiting", "3 helpers
+working", "Nothing waits", "Computer not reachable") and the goal. A Space opens with its goal and counts and two parts
+side by side: **Chat**, the one chat with its lead helper, with reports ("Finished") and the questions of its tickets as
+cards, and **Needs you**, the same cards as the Needs you place, only of this Space. "Write your own" goes to the message
+box of the Chat part. On Needs you a question names its Space instead of its key. To-dos, notes and files of a Space are
+not on the phone. A Space of an older workspace keeps its one row of questions among the chats.
+
+## 26 Dec Read all and Hide on this phone (ORCH-6215)
+
+A swipe to the left on a workspace shows two buttons: **Read all** (every chat of it is read, with Undo for a few
+seconds) and **Hide** (on this phone only). A long press offers the same two. A hidden workspace is gone from Workspaces,
+Needs you, Tickets, the search, the counts and the notifications of this phone; "2 hidden on this phone" at the end of
+the list opens to say what hiding does and brings each one back with Show. All hidden: the line is open. In the web app
+the same two are in the ⋯ of a chat row, "Hide in this browser".
+
+## 26 Dec a strict walk through the app (ORCH-6217)
+
+No new look. A ticket is called **Ticket** on every screen, as the tab and docs/wording.md say ("topic" of 12 Nov is
+gone: New ticket, Ticket started, Make ticket, Ticket info). A link to another ticket opens in the tab the person is in,
+and Back returns to where it was tapped. Tickets > Recent goes on to the oldest one when its end is reached. Before the
+first load came no screen says that nothing waits: it shows the reason with Try again, or a spinner. An address in your
+own message can be tapped (underlined). A long press on a message offers Reply. A result on Needs you says when it came.
+A long chat shows only the rows on screen, and a text just sent is never left under the message box. A workspace row
+that says "Needs your OK" names the ticket that asks. Found tickets come newest first. One clock everywhere: 09:31. A
+text of three short lines is no longer folded.
+
+## 26 Dec General chat (ORCH-6216, owner: "fast, permanent and consistent")
+
+"Your helper" is **General chat**: the first row of its workspace, always there (no Archive, no Delete). The chat is
+titled "General chat" with "<workspace> · Online" under it and runs over all its days; a day line stands between them.
+It opens at its newest message from what the phone kept, also without a connection, and older messages join at the top
+while scrolling. With "Archive old chats automatically" on, messages older than the setting (3, 7, 14 or 30 days) stand
+behind a row at the top, **Older messages** with their number; the clock in the header opens the same list, and its
+search reads every day. The newest own text says its state in a word: Waiting, Sent, Delivered (the computer has it),
+Read (a helper has it); "is working…" shows only while a helper has it.
+
+## 26 Dec Where Hide, General chat and the walk meet (ORCH-6217)
+
+- Hiding a workspace hides its General chat too: it is in no list, no search and no count until the workspace is back.
+- A General chat with only old messages says so and offers **Older messages**; it is never an empty screen.
+- A search hit in an archived General message opens that day under Older messages. A ticket link there opens in the
+  same sheet, and Back returns to the day.
+- Web app: **New ticket** and **Start ticket** (was: New topic). "Nothing here yet" shows only when nothing older waits.
+- The arrow to the newest message goes away at the end of a very long General chat too, and what is there counts as read.
+
+## 26 Dec Tickets by day, and New ticket at the thumb (ORCH-6217, owner's pick "both")
+
+- Under Pinned the tickets stand by the day of their last change: Today, Yesterday, then "Mon 21 Dec". "Recent" is gone.
+- A row: title with the time at the right, key and workspace, then the state with a dot in its colour (the same colours as
+  everywhere: Working green, Needs your OK and Ready for review amber, Stopped red, the others grey).
+- A round button at the thumb starts a ticket. The new chat opens in Tickets, and Back returns to the list. It is away
+  while searching.
+
+## 26 Dec Four small things: waiting, links, videos, answers with a file (ORCH-6276, ORCH-6277, ORCH-6291)
+
+- A ticket says **Needs your OK** only while a question or request is open for the person. One that waits for a time, another
+  ticket or a pull request says **Waiting**, in grey, and stands below the ones at work.
+- The page over the chat that a link opens has a readable site name: from iOS 26 on its bar takes its colour from the page.
+- A workspace's page shows the workspace's name in the bar beside the back button, as the mockup does. The large name under the
+  bar was never drawn on iOS 26.
+- A video or a sound can be marked **Looks good** once it is there. A file that can only be handed on has no such button.
+- After an answer both the phone and the web app say "Answered on the phone · sent" (was: "from the relay") until the
+  workspace confirms, then "<workspace> is working…" (the dashboard said "is thinking…").
+- **+** works while answering in own words: up to 10 pictures or files stand above the box, each with a remove button. They go
+  first; the answer names them ("See pot.jpg") and leaves only when they have arrived.
+
+## 27 Dec Reading empties Needs you (ORCH-6352)
+
+**Read all** on a workspace, and the new **Mark as read** on a ticket (under its entry on Needs you, and in the long press
+of its row), take its entries off Needs you and out of the red number. Nothing is answered: the question stands in the
+ticket with its buttons, and on the computer. Undo brings them back. A new or changed question comes back by itself.
+At the end of Needs you one quiet line, "2 read, still open", shows them again. Only opening a ticket takes nothing away.
+
+## 27 Dec A filter on Tickets that stays (ORCH-6353)
+
+On top of Tickets: **All, Active, Needs you**, and a menu with the workspaces (one, several or all). The last choice is
+there after a restart; there is no setting for it. Active leaves out Done and Won't do. When the filter leaves nothing,
+the page says which filter hides how many tickets, with **Show all tickets**. The search looks through every ticket,
+also in a workspace hidden on this phone, and says so on the row ("hidden on this phone").
+
+## 27 Dec What you answered to a result stays in the chat (ORCH-6358)
+
+- **Accept** leaves one quiet line in the ticket's chat: "✓ You accepted this · 09:35". **Ask for changes** leaves your
+  words as your own message. Both are there after a restart, and never twice. Only what this phone answered is shown.
+- **The top of the ticket** says "✓ Accepted" right after Accept, until the computer answers (ORCH-6383). The web app too.
+- **Search** goes by words: "customer bern" finds "Reply to the customer in Bern". Every word must be there, in any order;
+  capitals and accents do not matter. It is the computers' rule.
+- **Largest letters:** "Workspaces" gets smaller instead of breaking; the workspaces on New ticket stand one under the other
+  when a word of a name does not fit.
+- **A question in a chat** ends in one row, as on Needs you: Write your own, Discard, the date. One under the other only
+  when the letters are too large.
+- **Settings:** every heading in sentence case ("Preferences").
+- The relay web app keeps the same line and message in the ticket chat (`relay/web-app/ticket-accepted.html`).
+
+## 27 Dec Needs you as one walk (ORCH-6361)
+
+- **Accept on the card:** a result that is one picture or one page stands on its card (`#/needs?one`), large enough to
+  check. A tap opens it in full. **Accept** goes out after 5 seconds; Undo takes it back until then, also when the app is
+  closed meanwhile. A page longer than the card, or one with more pages, says **Open in full** first. Several files, a PDF
+  or a web link keep **Open the result**.
+- **On to the next:** after an answer in a chat a bar above the message box names the next one that needs you. **Next**
+  opens it, the X closes the bar.
+- **Nothing needs you** (`#/needs?nothing`): what is worked on now with its step, and what was finished today, three of each
+  at most. "Computer not reachable" stands in place of the step. When there is nothing at all, only the one line.
+- **Why an answer is suggested:** "Suggested: TIMESTAMP. The old files carry a time of day." No reason, no line.
+- The relay web app has the same (`relay/web-app/needs-result.html`, `ticket-next.html`, `needs-nothing.html`), without the
+  5 seconds of Undo: closing the browser tab would lose the answer.
+
+## 27 Dec A computer that is not reachable, the head of a ticket, the Inbox bar, short Settings (ORCH-6362, the owner's picks of ORCH-6354)
+- **Tickets:** a working ticket says its step, "Working · step 2 of 4: Read the export file". Its computer is not reachable: "Computer not reachable" in amber instead. Other tickets as before.
+- **In the ticket:** "Computer not reachable · Home" under the title, and above the message box "Not reachable since 05:57. It reads your text when it is back." The banner is gone. A finished ticket keeps "Done". While it is not reachable nothing says Working: the button top right reads **Stop**, and Chat info and the chats of the workspace say "Computer not reachable" too.
+- **The title** of a ticket takes two lines. The row "In this chat …" with **Add** comes only when a second workspace takes part; **Add to this chat** is always in Chat info.
+- **Files and links · 7** stands in the row with the steps and opens everything of the ticket, newest first (the screen Media, links and files, first tab **All**). Nothing shared: no button. No steps: the row has only this button.
+- **Inbox:** with items picked, only the bar at the bottom has buttons, and it names the ticket: "2 picked, for PIL-412 Kitchen offer Meier". New ticket and Delete are behind its "…".
+- **Settings** fits on one screen: "9 workspaces" / "8 online · Home not reachable" opens the list, **Security** opens Accepted workspaces only and the fingerprint.
+- The relay web app: the same in its list and ticket (`relay/web-app/ticket-not-reachable.html`), Add as an icon in the head, and the workspaces of Settings behind one line.
+
+## 27 Dec Dashboard and pinned pages above the chats (ORCH-6216, owner: "feels a bit out of place")
+
+On a workspace's screen the row with Dashboard and the pinned pages stands right under the header, above General chat,
+as the mockup already draws it. It never stands between General chat and the other chats. General chat stays the first
+chat.
+
+## 28 Dec Send the smoothness report after a freeze (ORCH-4240, test builds only)
+
+**Settings**, at the end under "Test build" (only in TestFlight builds, so not drawn in the mockup): below "Share smoothness
+report" the switch **Send it after a freeze**, off until the person turns it on, with "At most once a day, to the Inbox of
+Marketing, through your relay." On, with more than one workspace, a line **Workspace** picks which one.
+
+## 28 Dec Small faults of the full test (ORCH-6552)
+
+Nothing new on a page; what was wrong now follows what the mockup already says.
+- **Search:** a ticket shows the same unread number as in its workspace, and its line starts "Today", not "today".
+- **A new ticket that still starts** says "Getting started…" once in its row. Its info button comes with the ticket (before,
+  it opened General chat's info).
+- **Numbered lists** go on after a line in between (1., 2., 3.), they no longer start at 1 again.
+- **Groups:** an answer the server did not take says "Not sent · Try again" on the card, as in every other chat. A group that
+  is not on this phone has the round back button.
+- **Older messages:** "Finished groups" stands on the same ground as the days.
+- **Largest letters:** the letter of a badge grows with the text and stays inside its badge, slim rows of Workspaces and
+  "Muted until …" are there in full, the caption of an Inbox tile stops growing before a word breaks.
+  The icons in round buttons and at the start of a row stop growing with their button. Settings, Voice: a menu keeps its
+  words on one line, under its name when both do not fit. New ticket by voice scrolls, so Edit shows the words.
+- **Result viewer:** Cancel takes the pins off a PDF too. "Details" is as large as a finger.

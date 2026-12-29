@@ -6,8 +6,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 PERF = Path(__file__).resolve().parents[2] / "e2e" / "perf"
 
@@ -63,7 +67,7 @@ def test_the_merge_queue_fails_on_failed_reads_and_regressions_only():
 
 def test_every_menu_addon_page_is_measured():
     pt = _page_times()
-    assert {"factory", "files", "insights", "skills", "usage", "focus"} <= set(pt.PAGE_ADDONS)
+    assert {"factory", "files", "skills", "usage", "focus"} <= set(pt.PAGE_ADDONS)
     script = (PERF / "measure_dash.cjs").read_text(encoding="utf-8")
     for page in ("#docs", "#settings", "#chat", "#review", "#home"):
         assert f"'{page}'" in script
@@ -97,6 +101,15 @@ def _develop_files(tmp_path):
         p.write_text(json.dumps({"dash": {"rows": [_row(k, v) for k, v in run.items()]}}), encoding="utf-8")
         paths.append(str(p))
     return paths
+
+
+def test_a_page_that_is_not_there_is_no_fast_page():
+    """The Live row opened '#live', no page of the dashboard: it timed "Page not found" every night."""
+    root = Path(__file__).resolve().parents[2]
+    script = (root / "e2e" / "perf" / "measure_dash.cjs").read_text(encoding="utf-8")
+    app = (root / "workspace-addons/dashboard/src/orch_dashboard/web/app.js").read_text(encoding="utf-8")
+    assert "'#live'" not in script
+    assert "'data-key':'not-found'" in app and '[data-key="not-found"]' in script  # the page's own mark
 
 
 def test_the_blocked_queue_groups_pass_against_develops_three_newest_runs(tmp_path):
@@ -205,3 +218,108 @@ def test_the_reads_share_one_running_dashboard():
     assert 'measure(ws, orch, out / f"pages-{n}.json", stop=False)' in src
     # once after the last read, and in measure() when asked
     assert src.count('baseline.sh([orch, "stop"]') == 2
+
+
+# ORCH-4786: the single reads of queue group #5739 (run 51050391308), red on Factory and, run again, on
+# Personal; develop's slowest middle of its three newest runs was 1.07 s and 1.01 s.
+_DEV_5739 = {"dash": {"rows": [_row("Factory", 1069), _row("Personal", 1012)]}}
+_FIRST = {"Factory": (833, 2139, 1740, 1108, 2143), "Personal": (898, 1161, 1407, 769, 1506)}
+_SECOND = {"Factory": (912, 2574, 911, 2333, 1120), "Personal": (771, 1817, 2159, 1860, 2262)}
+
+
+def _both(pt, first, second):
+    runs = [{k: v[i] for k, v in part.items()} for part in (first, second) for i in range(5)]
+    take, taken = _reads(*runs)
+    dash = pt.sampled(take, lambda d: pt._against(d, _DEV_5739))
+    return pt.confirmed(dash, take, _DEV_5739), taken
+
+
+def test_a_page_slow_in_one_measurement_only_does_not_turn_the_group_red():
+    pt = _page_times()
+    dash, taken = _both(pt, _FIRST, _SECOND)
+    assert taken == list(range(1, 11))
+    assert pt._against(dash, _DEV_5739) == []  # Factory first, Personal second: neither was slow twice
+    assert {r["page"]: r["ms"] for r in dash["rows"]}["Factory"] == 1120
+
+
+def test_a_page_slow_in_both_measurements_still_fails():
+    pt = _page_times()
+    slow = {**_SECOND, "Factory": (1700, 2574, 911, 2333, 1690)}
+    dash, _ = _both(pt, _FIRST, slow)
+    bad = pt._against(dash, _DEV_5739)
+    assert len(bad) == 1 and bad[0].startswith("Factory: 1.74 s")
+
+
+def test_the_second_measurement_runs_only_after_a_miss_and_keeps_failed_reads():
+    pt = _page_times()
+    fine = {"rows": [_row("Factory", 900)]}
+    assert pt.confirmed(fine, lambda n: 1 / 0, _DEV_5739) is fine
+    broken = {"rows": [_row("Factory", 900, failed=[("/addon/factory/api", 502)])]}
+    dash = pt.confirmed({"rows": [_row("Factory", 1740)]}, lambda n: broken, _DEV_5739)
+    assert pt._against(dash, _DEV_5739)[0] == "Factory: /addon/factory/api answered 502"
+
+
+# ORCH-4836: GitHub's machines differ up to 2x in speed; on the same commit the red machine was up to 1.54x
+# slower.
+def _develop_run(tmp_path, name, seconds, rows):
+    d = tmp_path / name
+    d.mkdir()
+    (d / "page-times.json").write_text(json.dumps({"dash": {"rows": [_row(k, v) for k, v in rows.items()]}}))
+    if seconds is not None:
+        (d / "calibration.json").write_text(json.dumps({"work": 1, "seconds": seconds}))
+    return str(d / "page-times.json")
+
+
+def test_a_slower_machine_stays_green_and_a_really_slower_page_still_fails(tmp_path, monkeypatch):
+    pt = _page_times()
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(pt.perf_calibrate, "measure", lambda: 3.0)
+    newest = _develop_run(tmp_path, "newest", 2.0, {"Factory": 1200, "Files": 2000})
+    older = _develop_run(tmp_path, "older", 2.0, {"Factory": 1000, "Files": 1800})
+    develop = pt.develop_here(tmp_path / "out", newest, [older])
+    assert json.loads((tmp_path / "out" / "calibration.json").read_text())["seconds"] == 3.0
+    assert pt._against({"rows": [_row("Factory", 1800), _row("Files", 3000)]}, develop) == []  # both 1.5x
+    # 2x, on top of the machine
+    bad = pt._against({"rows": [_row("Factory", 3600), _row("Files", 3000)]}, develop)
+    assert len(bad) == 1 and bad[0].startswith("Factory: 3.60 s")
+
+
+def test_a_develop_run_without_its_machines_speed_is_compared_as_it_is(tmp_path, monkeypatch):
+    pt = _page_times()
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(pt.perf_calibrate, "measure", lambda: 3.0)
+    old = _develop_run(tmp_path, "old", None, {"Factory": 1200})
+    develop = pt.develop_here(tmp_path / "out", old, [])
+    assert pt._against({"rows": [_row("Factory", 1800)]}, develop)[0].startswith("Factory: 1.80 s")
+    # the nightly has nothing to compare with and still keeps its machine's speed for the queue
+    assert pt.develop_here(tmp_path / "nightly", None, []) is None
+    assert (tmp_path / "nightly" / "calibration.json").is_file()
+
+
+def _quiet(per_second: list[float | None]) -> dict:
+    """quiet() for a dashboard that uses these processor seconds (the last one stays)."""
+    js = (
+        "const {quiet} = require(process.argv[1]), use = JSON.parse(process.argv[2]); let i = 0, sum = 0;"
+        "const used = () => { const u = use[Math.min(i, use.length - 1)]; if (u === null) return null;"
+        " sum += i ? u : 0; i++; return sum; };"
+        "quiet(used, async () => {}).then(r => console.log(JSON.stringify(r)));"
+    )
+    r = subprocess.run(
+        ["node", "-e", js, str(PERF / "quiet.cjs"), json.dumps(per_second)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(r.stdout)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="no node here")
+def test_the_idle_minute_starts_when_no_build_runs():
+    """ORCH-4942: a build still running when the minute began was measured as idle time."""
+    assert _quiet([0, 0.05]) == {"waited": 5, "calm": True}  # at rest already
+    assert _quiet([0, *[1.0] * 9, 0.05]) == {"waited": 14, "calm": True}  # 9 s of a build, then 5 s of rest
+    assert _quiet([0, 0.05, 0.05, 1.0, 0.05]) == {"waited": 8, "calm": True}  # a build that starts meanwhile
+    assert _quiet([0, 0.9]) == {"waited": 60, "calm": False}  # never at rest: measured anyway
+    assert _quiet([None]) == {"waited": 0, "calm": None}  # Windows: no reading, as before

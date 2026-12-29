@@ -80,7 +80,7 @@ struct MobileModeBanner: View {
     private func banner(now: Date) -> some View {
         let items = model.workspaces
             .filter { workspaceId == nil || $0.id == workspaceId }
-            .compactMap { w in MobileModeBannerState.of(w, now: now).map { (w.id, $0) } }
+            .compactMap { w in MobileModeBannerState.of(model.current(w), now: now).map { (w.id, $0) } }
         ForEach(items, id: \.0) { id, state in
             HStack(spacing: 10) {
                 Circle().fill(state.dotColor).frame(width: 7, height: 7).accessibilityHidden(true)

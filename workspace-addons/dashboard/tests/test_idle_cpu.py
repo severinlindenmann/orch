@@ -12,6 +12,7 @@ The share of a processor itself is measured on a real dashboard at 10,000 ticket
 import itertools
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -109,46 +110,43 @@ def test_without_a_state_cache_the_watcher_keeps_looking(tmp_path, monkeypatch):
 
 
 def test_the_watcher_looks_less_often_while_nothing_changes(tmp_path, monkeypatch):
-    """One look costs 20 ms here (a big workspace): after a change the watcher rests 8 times that, after a few
+    """One look costs 20 ms here (a big workspace): after a change the watcher rests 16 times that, after a few
     looks that found nothing 24 times that, so quiet looks stay a few percent of a processor.
-    Every rest is checked against what that look really cost (ORCH-3433): on a busy Mac (or under background
-    priority) the 20 ms sleep takes about 100 ms, the watcher rightly rests 24 times that, and fixed numbers
-    failed although the watcher did what it should."""
+    The watcher reads a clock only the looks and its own rests move, and the change is written by the look that
+    then finds it: with real time a loaded runner made a short rest look like a quiet one (ORCH-3433, ORCH-6522)."""
+    clock = [1000.0]
+    monkeypatch.setattr(events, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(events, "ATTENTION", float("inf"))
+    change, found_by = threading.Event(), []
 
     class Slow(Counted):
-        def __init__(self, root):
-            super().__init__(root)
-            self.took = []
-
         def fingerprint(self, ticket_files=None):
-            began = time.monotonic()
-            time.sleep(0.02)
-            try:
-                return super().fingerprint(ticket_files)
-            finally:
-                self.took.append(time.monotonic() - began)
+            if change.is_set() and not found_by:
+                found_by.append(len(self.looks))  # this look is the first to see the file
+                (self.root / ".orch" / "tickets" / "t_bbbbbb.json").write_text("{}")
+            clock[0] += 0.02
+            return super().fingerprint(ticket_files)
 
-    monkeypatch.setattr(events, "ATTENTION", 60)
     rev = Slow(_ws(tmp_path))
     rev.on_change = lambda _tid: None
+    # the rests the watcher asks for, by the number of looks before each
+    rests, wait = {}, rev.condition.wait
+
+    def noted(timeout=None):
+        rests[len(rev.looks)] = timeout
+        clock[0] += timeout
+        return wait(0.005)
+
+    rev.condition.wait = noted
     assert rev.join()
     try:
-        # about 3 s when a 20 ms sleep takes 20 ms; the deadline only stops a watcher that never rests short
         assert _until(lambda: len(rev.looks) >= events.QUIET_LOOKS + 4, 60)
-        last = len(rev.looks) - 1
-        for i in (last - 2, last - 1):  # each quiet rest is at least 24 times what the look before it cost
-            gap = rev.looks[i + 1] - rev.looks[i]
-            assert gap >= events.QUIET_FACTOR * rev.took[i], (
-                f"quiet look {gap:.2f} s after one of {rev.took[i]:.3f} s"
-            )
-        (rev.root / ".orch" / "tickets" / "t_bbbbbb.json").write_text("{}")
-        n = len(rev.looks)
-        assert _until(lambda: len(rev.looks) >= n + 3, 60)
-        after = rev.looks[n + 2] - rev.looks[n + 1]  # the look after the one that saw the change
-        cost = rev.took[n + 1]
-        assert after < events.QUIET_FACTOR * cost, (
-            f"after a change the next look comes sooner ({after:.2f} s after a look of {cost:.3f} s)"
-        )
+        assert rests[events.QUIET_LOOKS + 2] == pytest.approx(events.QUIET_FACTOR * 0.02)
+        change.set()
+        assert _until(lambda: found_by and len(rev.looks) >= found_by[0] + 3, 60)
+        # after the look that found the change, and after the next one: the next look comes sooner again
+        for n in (found_by[0] + 1, found_by[0] + 2):
+            assert rests[n] == pytest.approx(events.REST_FACTOR * 0.02)
     finally:
         rev.leave()
         rev.close()
@@ -207,6 +205,28 @@ def test_builds_get_a_quarter_of_the_time_once_the_burst_is_used(tmp_path, monke
         cache.close()
     gaps = [b - a for a, b in itertools.pairwise(builds[2:])]  # between background builds
     assert min(gaps) >= 0.2 / state_cache.BUILD_SHARE - 0.1, f"builds {gaps} apart"
+
+
+def test_a_build_that_keeps_two_processors_busy_costs_both(tmp_path, monkeypatch):
+    """ORCH-5741: the budget counted a build's time, but it reads side by side: at 10,000 tickets the dashboard used
+    more than half a processor where its budget says a quarter."""
+    cpu = [0.0]
+
+    def build(*a, **kw):
+        time.sleep(0.05)
+        cpu[0] += 0.4
+        return {"tickets": [], "rev": "r"}
+
+    monkeypatch.setattr(state_cache, "load_state", build)
+    monkeypatch.setattr(state_cache.time, "process_time", lambda: cpu[0])
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.get()
+    cache.kick()
+    try:
+        assert _until(lambda: not cache.busy, 5)
+        assert cache.credit <= state_cache.BUILD_BURST - 0.35
+    finally:
+        cache.close()
 
 
 def test_a_burst_of_changes_builds_as_fast_as_before(tmp_path, monkeypatch):
@@ -462,3 +482,17 @@ def test_a_changed_ticket_waits_for_the_budgeted_build_while_nobody_acts(tmp_pat
         assert patched == ["t_aaaaaa"] and kicks == [1, 1]
     finally:
         cache.close()
+
+
+def test_coming_back_to_an_open_tab_counts_like_a_reload(server, monkeypatch):
+    """ORCH-5935: a tab nobody clicked for a while got slow builds until it was reloaded. The read a page sends
+    when it is shown or picked again says so, and a plain poll still does not."""
+    import urllib.request
+
+    seen, real = [], state_cache.StateCache.active
+    monkeypatch.setattr(state_cache.StateCache, "active", lambda self: seen.append(1) or real(self))
+    for headers, counted in (({"X-Orch-Poll": "1"}, 0), ({"X-Orch-Poll": "1", "X-Orch-Back": "1"}, 1)):
+        seen.clear()
+        req = urllib.request.Request(server + "/api/state?have=abc", headers=headers)
+        urllib.request.urlopen(req, timeout=30).read()
+        assert len(seen) == counted, headers

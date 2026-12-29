@@ -436,15 +436,71 @@ def _kill(p, lock) -> bool:
     return ok
 
 
+def _wait_unreaped(p, timeout) -> bool:
+    """Wait until git has ended WITHOUT reaping it, so its process group can still be killed safely
+    afterwards (_kill). True = git has ended (or was reaped by the plain wait below); False = the time ran
+    out. POSIX: os.waitid(WNOWAIT) where Python has it, else a kqueue exit event (macOS before Python 3.13).
+    Windows, and a POSIX with neither: a plain wait, which reaps. There a child git left behind is only
+    stopped when it holds git's output (taskkill cannot walk the tree of a git that is gone)."""
+    pid = getattr(p, "pid", None)
+    if os.name != "nt" and isinstance(pid, int) and pid > 1 and p.returncode is None:
+        end = None if timeout is None else time.monotonic() + timeout
+        if hasattr(os, "waitid"):
+            try:
+                if end is None:
+                    os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+                    return True
+                delay = 0.0005
+                while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is None:
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        return False
+                    time.sleep(min(delay, left))
+                    delay = min(delay * 2, 0.05)
+                return True
+            except OSError:  # ECHILD: somebody reaped it already; the plain wait below settles it
+                pass
+        else:
+            import select
+
+            if hasattr(select, "kqueue"):
+                try:
+                    kq = select.kqueue()
+                    try:
+                        ev = select.kevent(
+                            pid,
+                            filter=select.KQ_FILTER_PROC,
+                            flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                            fflags=select.KQ_NOTE_EXIT,
+                        )
+                        return bool(
+                            kq.control([ev], 1, None if end is None else max(0.0, end - time.monotonic()))
+                        )
+                    finally:
+                        kq.close()
+                except ProcessLookupError:  # no event for a git that has already ended (it is ours, unreaped)
+                    return True
+                except OSError:
+                    pass
+    try:
+        p.wait(timeout)
+    except subprocess.TimeoutExpired:
+        return False
+    return True
+
+
 def _stream(argv, cwd, env_, timeout, data, max_bytes):
     """(rc, stdout, stderr) reading stdout WHILE git runs: past `max_bytes` the child is killed at once
     (rc TOO_LONG); on timeout it is killed and subprocess.TimeoutExpired is raised. stderr is drained on a
     thread and only its first STDERR_KEEP bytes are kept, so a chatty git cannot fill the pipe or memory.
-    Order (portable, nothing platform-specific to wait with): wait for both readers to reach EOF, bounded
-    by the timeout; then ALWAYS kill git's whole process group before git is reaped; then reap. If a reader
-    is still running after that, the call FAILS (124) with no output: data is only returned once every
-    reader is finished. Windows: no Job object; the tree goes with `taskkill /T /F` (full path); without a
-    findable taskkill the call fails closed (124)."""
+    Order: wait for both readers to reach EOF, bounded by the timeout; give git the rest of its time to end
+    by itself, without reaping it (_wait_unreaped); then ALWAYS kill git's whole process group before git
+    is reaped; then reap. So on POSIX nothing git started in its group outlives the call, also after a
+    normal end (what detaches into its own session, like git's background clean-up, is not in the group).
+    If a reader is still running after that, the call FAILS (124) with no output: data is only returned
+    once every reader is finished. Windows: no Job object; after a normal end git is gone and only a child
+    that still holds git's output is stopped (the call then times out); the tree goes with `taskkill /T /F`
+    (full path); without a findable taskkill the call fails closed (124)."""
     p = _spawn(
         argv,
         cwd=cwd,
@@ -504,12 +560,11 @@ def _stream(argv, cwd, env_, timeout, data, max_bytes):
         if not timed_out and not over.is_set():
             # EOF on the pipes is not "git has finished" (a write or merge may still be ending): give git
             # the rest of its time to exit by itself before the kill below
-            try:
-                p.wait(None if end is None else max(0.0, end - time.monotonic()))
-            except subprocess.TimeoutExpired:
+            # (ORCH-5597: without reaping it, or the kill below would skip what git left running)
+            if not _wait_unreaped(p, None if end is None else max(0.0, end - time.monotonic())):
                 timed_out = True
     finally:
-        killed = _kill(p, lock)  # always: also after a normal end, while git is still unreaped
+        killed = _kill(p, lock)  # always: also after a normal end, while git is still unreaped (POSIX)
         with lock:
             try:
                 p.wait(timeout=10)  # never unbounded: a git that survives the kill must not hold the caller
@@ -987,6 +1042,37 @@ def run_bytes(
     if argv is None:
         return extra[0], b"", extra[1]
     return _raw_bytes(argv, cwd, timeout, None, root, extra or None, max_bytes)
+
+
+# ---------------------------------------------------------------- a copy's own origin (ORCH-5363)
+
+_BRANCH = re.compile(r"(?!.*(\.\.|//|@\{|\.lock$))[A-Za-z0-9_][A-Za-z0-9._/+-]{0,199}")
+
+
+def origin(what: str, branch: str, cwd: Path, timeout: float = 300) -> tuple[int, str]:
+    """`fetch` the newest `branch` of origin into origin/<branch>, or `push` the branch of that name: (exit
+    code, error text). With the person's own login for that remote, and without hooks or a file watcher: a
+    pre-push hook could run code that just came back from another computer. Never forced, never a prompt."""
+    if what not in ("fetch", "push") or not _BRANCH.fullmatch(branch):
+        return REFUSED, f"{branch} is not a branch name orch can {what}"
+    ref = f"refs/heads/{branch}"
+    words = {
+        "fetch": ["fetch", "-q", "--no-tags", "--no-recurse-submodules", "origin"],
+        "push": ["push", "-q", "--no-verify", "--recurse-submodules=no", "-u", "origin"],
+    }[what]
+    spec = f"+{ref}:refs/remotes/origin/{branch}" if what == "fetch" else f"{ref}:{ref}"
+    quiet = ["-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false"]
+    try:
+        r = subprocess.run(
+            ["git", *quiet, *words, spec], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
+            encoding="utf-8", errors="replace", timeout=timeout,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return 124, f"git {what} took longer than {int(timeout)} s"
+    except OSError as e:
+        return CANNOT_START, str(e)
+    return r.returncode, r.stderr.strip()
 
 
 # ---------------------------------------------------------------- outside add-ons (ORCH-4320)

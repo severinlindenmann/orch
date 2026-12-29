@@ -22,10 +22,12 @@ import secrets
 import threading
 import time
 from functools import partial
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs
+
+from orch.httpaccept import PageServer
 
 from . import api, store
 from . import calendar as cal_mod
@@ -628,6 +630,8 @@ def _upload_finish(root: Path, who: api.Who, args: dict) -> dict:
 
 def _open_tickets(root: Path) -> list[dict]:
     """Open tickets for Use in a ticket: read straight from the ticket files (plain JSON, R1.3), newest first."""
+    from orch.tickets import STATUS_WORDS
+
     rows = []
     for f in (root / ".orch" / "tickets").glob("t_*.json"):
         try:
@@ -642,6 +646,7 @@ def _open_tickets(root: Path) -> list[dict]:
                 "key": str(t.get("key") or ""),
                 "title": str(t.get("title") or "")[:120],
                 "status": str(t.get("status") or ""),
+                "status_word": STATUS_WORDS.get(str(t.get("status") or ""), str(t.get("status") or "")),
                 "updated": str(t.get("updated_at") or t.get("created_at") or ""),
             }
         )
@@ -649,8 +654,6 @@ def _open_tickets(root: Path) -> list[dict]:
     return rows[:30]
 
 
-def make_server(root: Path, port: int = DEFAULT_PORT, vouch=None, read_vouch=None) -> ThreadingHTTPServer:
+def make_server(root: Path, port: int = DEFAULT_PORT, vouch=None, read_vouch=None) -> PageServer:
     root = root.resolve()
-    return ThreadingHTTPServer(
-        ("127.0.0.1", port), partial(Handler, root=root, vouch=vouch, read_vouch=read_vouch)
-    )
+    return PageServer(("127.0.0.1", port), partial(Handler, root=root, vouch=vouch, read_vouch=read_vouch))

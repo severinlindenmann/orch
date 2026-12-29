@@ -64,6 +64,10 @@ module.exports = {
     await shot('work-live', work);
     // Stop: the helper is a stand-in here, so orch says no helper runs (the click and the answer are what count)
     await act('run.interrupt', () => line.locator('[data-clw="stop"]').click(), { refused: true });
+    const toast = page.locator('.ui-toast').filter({ hasText: 'nothing to stop' });
+    await toast.waitFor({ timeout: 5000 }).catch(() => {});
+    await shot('stop-nothing-runs', null, [[1280, 800], [390, 844]]);
+    must(await toast.count() === 1, 'Stop does not say in whole words that nothing runs: ' + (await page.locator('.ui-toast').allInnerTexts()).join(' | '));
 
     // the answer comes: the steps fold to one line, a click opens them again
     answered = true;

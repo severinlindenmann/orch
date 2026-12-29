@@ -12,7 +12,7 @@ final class AcceptShotsUITests: XCTestCase {
     }
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"] + extra
         app.launch()
         return app
     }
@@ -35,9 +35,11 @@ final class AcceptShotsUITests: XCTestCase {
         try shot(app, "workspace-after-accept"); app.terminate()
 
         app = launch(["-startTab", "settings"])
+        XCTAssertTrue(app.buttons["security-settings"].waitForExistence(timeout: 15))
+        app.revealWhole(app.buttons["security-settings"]); app.buttons["security-settings"].tap()
         let fp = app.descendants(matching: .any)["phone-fingerprint"].firstMatch
         for _ in 0..<6 where !fp.isHittable { app.swipeUp() }
-        XCTAssertTrue(fp.exists)
+        XCTAssertTrue(fp.waitForExistence(timeout: 5))
         try shot(app, "settings-fingerprint"); app.terminate()
     }
 }

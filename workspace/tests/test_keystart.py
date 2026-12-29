@@ -230,7 +230,8 @@ def test_codex_gets_the_key_in_its_own_environment_and_its_spend_is_unknown(ws, 
     assert f"Runs on OpenAI credit: {WHY}." in hist
     end = [h for h in hist if h.startswith("Spend on OpenAI credit unknown")]
     assert end and "tokens" in end[0]  # no dollars in Codex's output: unknown, never 0
-    assert [r["usd"] for r in _spend_rows(ws)] == [None, None]
+    # two turns: its task is still open after the first, so it is sent on once (ORCH-4721)
+    assert [r["usd"] for r in _spend_rows(ws)] == [None] * 4
     for p, data in _all_workspace_bytes(ws):
         assert CX_KEY.encode() not in data, f"the key is in {p}"
     assert "CODEX_API_KEY" not in os.environ  # the starter's own environment never held it

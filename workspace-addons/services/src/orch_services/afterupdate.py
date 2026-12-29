@@ -97,6 +97,8 @@ def _one(root: Path, drv, rec: dict, wid: str, code: str | None) -> str | None:
     if not up and (watch.missing_folder(root, rec) or _finished(drv, rec, spec, st, watch._watch(state))):
         settled()
         return None
+    if not up and st.signed_out:  # ORCH-6669: nothing can start now; looked at again in a later round
+        return None
     # noted before acting, so a check that ends half way goes on in the next round
     left = left or TRIES
     store.update_state(root, sid, again=left - 1, renew=up, **({"code": code} if code else {}))

@@ -10,7 +10,7 @@ final class ArchiveUITests: XCTestCase {
     private func start(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
         if app.state != .notRunning { app.terminate() }
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-uitest"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-uitest"] + extra
         app.launchEnvironment["ORCH_UITEST_TOAST_SECONDS"] = "30"   // the 5 s undo toast is too short for a slow CI runner
         app.launch()
         return app
@@ -127,9 +127,10 @@ final class ArchiveUITests: XCTestCase {
         let app = start(["-startTab", "settings"])
         let toggle = el(app, "auto-archive")
         XCTAssertTrue(toggle.waitForExistence(timeout: 20))
+        app.revealWhole(toggle, margin: 100)   // above the tab bar: the settings text over it can grow a line
         toggle.tap()
         let days = el(app, "auto-archive-days")
-        XCTAssertTrue(days.waitForExistence(timeout: 5)); days.tap()
+        XCTAssertTrue(days.waitForExistence(timeout: 5)); app.revealWhole(days, margin: 100); days.tap()
         shot(app, "5-auto-days")
         el(app, "auto-archive-14").tap()
         app.navigationBars.buttons.firstMatch.tap()

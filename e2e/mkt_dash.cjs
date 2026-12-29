@@ -1,15 +1,17 @@
 // ORCH-4319 browser half of A-MKT2 (the Marketplace, draft B of ORCH-3575): Settings > Add-ons like a person.
 // usage: PW_DIR=<node_modules dir> node mkt_dash.cjs dash <dashboard url> <sign-in link> <shots dir> <plan json>
 //        PW_DIR=<node_modules dir> node mkt_dash.cjs text <shots dir> <name> <text file>
-// dash: the plan is [{name, label, tier}] in order. For each: Add on its row (the add list opens with it ticked, Add,
-// Yes), its switch is on, its page opens (#addon/<name>, when it has one), then it goes again: Remove (From orch) or
-// its switch off (Built in: no Remove). Pictures of the list and of each step at 1280 and 390. Prints one JSON line.
+// dash: the plan is [{name, label, tier}] in order. For each: Add on its row (the window asks about this one add-on:
+// Turn on <name>; a built-in one that is here but off: its switch), its switch is on, its page opens (#addon/<name>,
+// when it has one), then it goes again: Remove (From orch) or its switch off (Built in: no Remove). Pictures of the list
+// and of each step at 1280 and 390. Prints one JSON line.
 // text: a CLI transcript drawn as a page, pictures at 1280 and 390 (the CLI half of the journeys).
 const path = require('path');
 const fs = require('fs');
 const { chromium } = require(path.join(process.env.PW_DIR, 'playwright'));
 const headless = require('./headless.cjs');  // the keychain options (ORCH-615)
 const { signIn } = require('./signin.cjs');
+const { addReport } = require('./add_report.cjs');
 const WAIT = 60000, RUN = 420000;  // an add is one install and one restart of orch: minutes on a busy computer
 const SIZES = [[1280, 800], [390, 844]];
 
@@ -36,11 +38,13 @@ async function text(dir, name, file) {
 }
 
 async function dash(base, launch, dir, plan) {
-  const out = { rows: {}, steps: [], errors: [] };
+  const out = { rows: {}, repeats: [], steps: [], errors: [] };
   const b = await headless.launch(chromium);
   const page = await (await b.newContext()).newPage();
   await page.setViewportSize({ width: 1280, height: 800 });
   page.on('pageerror', e => out.errors.push(e.message));
+  let loads = 0;  // full page loads: a reload closes the add window
+  page.on('load', () => loads++);
   const key = k => page.locator(`[data-key="${k}"]`);
   await signIn(page, launch, WAIT);
   // back to Settings > Add-ons: an add-on page (a frame of its own server) can keep the old page's load open, so
@@ -64,10 +68,12 @@ async function dash(base, launch, dir, plan) {
     await key('settings-why-' + name).waitFor({ timeout: WAIT });
   };
   await home();
-  // the Marketplace: every add-on of the plan has a row that says where it comes from
+  // the Marketplace: every add-on of the plan has a row under the heading that says where it comes from, and the row
+  // does not say it again (ORCH-4802)
   for (const a of plan) {
-    const src = await key('settings-src-' + a.name).textContent({ timeout: WAIT }).catch(() => null);
-    out.rows[a.name] = src;
+    const group = page.locator('[data-tier-group]').filter({ has: key('settings-row-' + a.name) });
+    out.rows[a.name] = await group.locator('.mkt-group-h h3').textContent({ timeout: WAIT }).catch(() => null);
+    if (await key('settings-src-' + a.name).count()) out.repeats.push(a.name);
   }
   await shoot(page, dir, 'list', true);
   await key('settings-filter-none').click();
@@ -77,16 +83,31 @@ async function dash(base, launch, dir, plan) {
     const step = { name: a.name, added: false, on: false, page: null, gone: false };
     out.steps.push(step);
     await home();
-    const add = key('settings-add-' + a.name);
-    await add.waitFor({ timeout: WAIT });
-    await add.click();
-    const dlg = page.locator('dialog[open]');
-    await dlg.getByRole('button', { name: /^Add \d+ add-ons?$/ }).click();
-    await dlg.getByRole('button', { name: 'Yes, add it' }).click();
-    await dlg.locator('h2', { hasText: /add-ons? (is|are) on/ }).waitFor({ timeout: RUN })
-      .catch(async () => { throw new Error(`${a.name}: the add did not finish:\n` + (await dlg.innerText()).slice(0, 400)); });
+    // a built-in one that an earlier run left here (off, it cannot be removed) has its switch instead of Add
+    const add = key('settings-add-' + a.name), off = key('settings-switch-' + a.name);
+    await add.or(off).first().waitFor({ timeout: WAIT });
+    if (a.tier === 'built-in' && await off.count()) {
+      await off.click();
+      await page.locator('dialog[open]').getByRole('button', { name: 'Turn on', exact: true }).click();
+      for (const end = Date.now() + RUN; (await off.getAttribute('aria-checked').catch(() => '')) !== 'true' && Date.now() < end;) await page.waitForTimeout(1000);
+    } else {
+      const before = loads;
+      await add.click();
+      const dlg = page.locator('dialog[open]');
+      // the window asks about this one add-on; its button names it like the heading, "Turn on Browser?" (ORCH-6599)
+      const asks = (await dlg.locator('h2', { hasText: /^Turn on .+\?$/ }).innerText({ timeout: WAIT })).trim();
+      await dlg.getByRole('button', { name: asks.slice(0, -1), exact: true }).click();
+      await dlg.locator('h2', { hasText: /add-ons? (is|are) on/ }).waitFor({ timeout: RUN })
+        .catch(async () => {
+          // the window can be gone (the page loaded again, ORCH-6457): addReport waits for no element
+          const r = await addReport(page, a.name, loads - before);
+          await shoot(page, dir, `${a.name}-add-failed`).catch(() => {});
+          console.error(r.full + (out.errors.length ? `\npage errors: ${out.errors.join(' | ').slice(0, 400)}` : ''));
+          throw Object.assign(new Error(r.line), { addFailed: true });
+        });
+      await dlg.getByRole('button', { name: 'Close' }).click();
+    }
     step.added = true;
-    await dlg.getByRole('button', { name: 'Close' }).click();
     await home();
     const sw = key('settings-switch-' + a.name);
     await sw.waitFor({ timeout: WAIT });
@@ -130,4 +151,4 @@ async function dash(base, launch, dir, plan) {
 
 const [mode, ...rest] = process.argv.slice(2);
 (mode === 'text' ? text(rest[0], rest[1], rest[2]) : dash(rest[0], rest[1], rest[2], JSON.parse(rest[3])))
-  .catch(e => { console.error(e.stack || String(e)); process.exit(1); });
+  .catch(e => { console.error(e.addFailed ? 'ADD-FAILED ' + e.message : e.stack || String(e)); process.exit(1); });

@@ -9,6 +9,7 @@ import json
 import os
 import shlex
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -316,14 +317,22 @@ def gw_ws(proj, run, subprocess_home, standin, tmp_path, monkeypatch):
     shutil.rmtree(root, ignore_errors=True)
 
 
+def _wrapping(tid):
+    """Is the wrapper of this ticket's run still at work? One that ended and waits to be reaped is not."""
+    ps = subprocess.run(["ps", "-axww", "-o", "stat=,command="], capture_output=True, text=True, check=True)
+    return any("_wrap" in x and tid in x and not x.lstrip().startswith("Z") for x in ps.stdout.splitlines())
+
+
 def _wait(root, tid, timeout=30):
+    """The history once the run is over: its last line is written and its wrapper has ended. The wrapper
+    writes the ticket index once more after that line: a look at every file could meet its temporary one."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if runs.read(root, tid) is None:
             hist = [h.get("text", "") for h in tickets.load(root, tid).get("history", [])]
             if any(
                 h.startswith(("Spent ", "Spend on ", "The agent stopped", "The helper stopped")) for h in hist
-            ):
+            ) and not _wrapping(tid):
                 return hist
         time.sleep(0.05)
     raise AssertionError(f"run on {tid} did not end")
@@ -426,7 +435,7 @@ def test_a_picked_key_that_is_not_here_starts_as_usual_with_a_note(gw_ws, monkey
     picked: dict = {}
     notes: list = []
     runs._ask_addons(root, tid, "agent:automation", "oneshot", "claude", False, notes, False, picked)
-    assert picked == {"account": "Databricks EU", "key": "usage-gateway-zzzzzz", "why": ""}
+    assert picked == {"account": "Databricks EU", "key": "usage-gateway-zzzzzz", "why": "", "by": "usage"}
     with pytest.raises(Refused, match="no key named"):
         keystart.check(root, "claude", picked, picked=True)
 

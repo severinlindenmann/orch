@@ -13,7 +13,6 @@ Pure: no files, no clock, no processes. Stops and rule switches are clicks the d
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from . import words as w
@@ -69,25 +68,27 @@ def _tile(n: dict[str, Any], big: str, unit: str, sub: str | None, chart: dict[s
     return n
 
 
-def numbers(c: dict[str, Any]) -> list[dict[str, Any]]:
-    """The Lean four (q11): processor busy, memory pressure, disk free (+ days to full), helpers."""
+def numbers(c: dict[str, Any], hold: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """The Lean four (q11): processor busy, memory pressure, disk free (+ days to full), helpers.
+
+    While new helpers wait for the processor or the memory, that tile says so: the hold has its own rule (load per
+    core, pressure), so the number on the tile alone can look fine."""
     cpu, mem = c.get("cpu") or {}, c.get("memory") or {}
     disk = w.main_disk(c)
-    total = float(mem.get("total_gb") or 0)
-    mem_pct = 100.0 * float(mem.get("used_gb") or 0) / total if total else 0
+    busy, mem_pct = cpu.get("busy"), w.memory_pct(mem)
     pressure = {"high": "under pressure", "medium": "a bit tight"}.get(mem.get("pressure") or "", None)
     out = [
         _number(
             "Processor",
-            f"{_pct(cpu.get('busy'))}%",
-            cpu.get("busy") or 0,
-            w.cpu_tone(cpu.get("busy")),
+            "—" if busy is None else f"{_pct(busy)}%",
+            busy or 0,
+            w.cpu_tone(busy),
             cpu.get("trend"),
         ),
         _number(
             "Memory",
-            w.memory_value(mem) if total else "—",
-            mem_pct,
+            "—" if mem_pct is None else w.memory_value(mem),
+            mem_pct or 0,
             w.memory_tone(mem),
             mem.get("trend"),
             note=f"Memory is {pressure}" if pressure else None,
@@ -121,14 +122,23 @@ def numbers(c: dict[str, Any]) -> list[dict[str, Any]]:
     if h.get("trend"):
         out[-1]["trend"] = [int(x) for x in h["trend"]][-60:]
         out[-1]["trend_label"] = "Helpers running, last hour"
-    _tile(out[0], str(_pct(cpu.get("busy"))), "%", "busy", {"key": "cpu", "max": 100, "limit": PCT_LIMIT})
+    _tile(
+        out[0],
+        "—" if busy is None else str(_pct(busy)),
+        "" if busy is None else "%",
+        None if busy is None else "busy",
+        {"key": "cpu", "max": 100, "limit": PCT_LIMIT},
+    )
     _tile(
         out[1],
-        str(_pct(mem_pct)) if total else "—",
-        "%" if total else "",
-        (w.memory_value(mem) + " used") if total else None,
+        "—" if mem_pct is None else str(_pct(mem_pct)),
+        "" if mem_pct is None else "%",
+        None if mem_pct is None else w.memory_value(mem) + " used",
         {"key": "mem", "max": 100, "limit": PCT_LIMIT},
     )
+    for tile, value in ((out[0], busy), (out[1], mem_pct)):
+        if value is None and tile["tone"] == w.CALM:  # memory pressure alone still warns
+            tile["state"] = w.UNKNOWN
     if disk:
         size = float(disk.get("total_gb") or 0)
         free = float(disk.get("free_gb") or 0)
@@ -154,6 +164,10 @@ def numbers(c: dict[str, Any]) -> list[dict[str, Any]]:
         f"{wait} wait to start" if wait else None,
         {"key": "helpers", "max": 4, "limit": None},
     )
+    if (hold or {}).get("on") and c.get("id") == "this" and hold.get("why") != "disk":
+        tile = out[0 if hold.get("why") == "processor" else 1]
+        if tile["tone"] != w.FULL:  # "Nearly full" already explains it
+            tile.update(tone=w.FULL, state="Helpers wait")
     return out
 
 
@@ -275,8 +289,15 @@ def feed(status: dict[str, Any], cid: str) -> list[dict[str, Any]]:
 
 
 def rules(status: dict[str, Any]) -> dict[str, Any]:
-    rows = []
+    """The Rules card. A rule for another computer shows only when that computer is connected (ORCH-5054); the card
+    says in one line how many wait."""
+    others = {c.get("id") for c in status.get("computers") or []} - {"this"}
+    rows, hidden = [], 0
     for r in status.get("rules") or []:
+        comp = r.get("computer") or "this"
+        if comp != "this" and not (others if comp == "others" else comp in others):
+            hidden += 1
+            continue
         state = r.get("state") or "off"
         pill, tone = STATE_PILL.get(state, STATE_PILL["off"])
         row = {
@@ -290,9 +311,7 @@ def rules(status: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(r.get("when"), str) and isinstance(r.get("then"), str)
                 else str(r.get("describe") or "")
             ),
-            "who": "Built in"
-            if r.get("builtin")
-            else (f"Set up by the helper on {r['made_by']}" if r.get("made_by") else ""),
+            "who": "" if r.get("builtin") or not r.get("made_by") else f"Set up by the helper on {r['made_by']}",
         }
         last = r.get("last")
         if last and last.get("text"):
@@ -307,7 +326,14 @@ def rules(status: dict[str, Any]) -> dict[str, Any]:
     on = sum(1 for r in rows if r["state"] == "on")
     trying = sum(1 for r in rows if r["state"] == "trying")
     meta = f"{on} on" + (f", {trying} trying" if trying else "")
-    return {"rows": rows, "meta": meta, "count": len(rows)}
+    out = {"rows": rows, "meta": meta, "count": len(rows)}
+    if hidden:
+        one = hidden == 1
+        out["more"] = (
+            f"{hidden} more {'rule is' if one else 'rules are'} for another computer. "
+            f"{'It shows' if one else 'They show'} here once one is connected."
+        )
+    return out
 
 
 def overview(status: dict[str, Any]) -> list[dict[str, Any]]:
@@ -329,16 +355,20 @@ def overview(status: dict[str, Any]) -> list[dict[str, Any]]:
             cards.append(card)
             continue
         cpu, mem = c.get("cpu") or {}, c.get("memory") or {}
-        total = float(mem.get("total_gb") or 0)
-        mem_pct = 100 * float(mem.get("used_gb") or 0) / total if total else 0
+        busy, mem_pct = cpu.get("busy"), w.memory_pct(mem)
         bars = [
             {
                 "label": "Processor",
-                "value": f"{_pct(cpu.get('busy'))}%",
-                "pct": _pct(cpu.get("busy")),
-                "tone": w.cpu_tone(cpu.get("busy")),
+                "value": w.UNKNOWN if busy is None else f"{_pct(busy)}%",
+                "pct": None if busy is None else _pct(busy),
+                "tone": w.cpu_tone(busy),
             },
-            {"label": "Memory", "value": f"{_pct(mem_pct)}%", "pct": _pct(mem_pct), "tone": w.memory_tone(mem)},
+            {
+                "label": "Memory",
+                "value": w.UNKNOWN if mem_pct is None else f"{_pct(mem_pct)}%",
+                "pct": None if mem_pct is None else _pct(mem_pct),
+                "tone": w.memory_tone(mem),
+            },
         ]
         for d in c.get("disks") or []:
             used = 100 - w.disk_free_pct(d)
@@ -351,7 +381,9 @@ def overview(status: dict[str, Any]) -> list[dict[str, Any]]:
         card["bars"] = bars
         tone = w.worst(*(b["tone"] for b in bars))
         card["tone"] = tone
-        if tone == w.CALM:
+        if tone == w.CALM and w.missing_numbers(c):
+            card["pill"], card["tone"] = "Numbers missing", "unknown"
+        elif tone == w.CALM:
             card["pill"] = "Working"
         else:
             worst_bar = next(b for b in bars if b["tone"] == tone)
@@ -367,7 +399,7 @@ def build(status: dict[str, Any]) -> dict[str, Any]:
         cid = c["id"]
         views[cid] = {
             "sentence": w.sentence(status, c),
-            "numbers": numbers(c) if c.get("up", True) else [],
+            "numbers": numbers(c, status.get("hold")) if c.get("up", True) else [],
             "details": details(c) if c.get("up", True) else [],
             "helpers": helpers(status, cid),
             "can_go": can_go(status, cid),
@@ -447,6 +479,7 @@ def from_api(
         if a.get("proposal") and a.get("verb") == "stop" and a.get("ticket")
     }
     holding = status.get("holding") or []
+    held = {h.get("target") for h in holding}
     comps = []
     for c in status.get("computers") or []:
         mine = (c.get("id") or "this") == "this"  # the history is this computer's: another one shows no trend
@@ -488,6 +521,7 @@ def from_api(
                         if d.get("orch") and free_c
                         else {}
                     ),
+                    "held": f"disk:{d.get('id')}" in held if mine else f"disk:{c.get('name')}/{d.get('id')}" in held,
                 }
                 for d in c.get("disks") or []
             ],
@@ -508,11 +542,7 @@ def from_api(
     if holding:
         why = str(holding[0].get("why") or "")
         hold.update(
-            why="disk"
-            if "disk" in why.lower()
-            else "processor"
-            if re.search(r"\b(processor|cpu|load)\b", why, re.IGNORECASE)
-            else "memory",
+            why=w.hold_cause(why),
             since=holding[0].get("since"),
             waiting=int(status.get("waiting") or 0),
         )
@@ -537,6 +567,13 @@ def from_api(
                 "stop": top,
             }
         )
+    by_itself = {  # the folders a rule cleans now: only a rule that is on, never one on a try run
+        (r.get("then") or {}).get("entry")
+        for r in (rules_doc or {}).get("rules") or []
+        if (r.get("then") or {}).get("do") == "clean"
+        and (r.get("state") or "on") == "on"
+        and (r.get("computer") or "this") == "this"
+    }
     can = [
         {
             "computer": "this",
@@ -544,7 +581,7 @@ def from_api(
             "target": f.get("entry"),
             "count": f.get("count") or 0,
             "gb": f.get("can_go_gb") or 0,
-            "auto": f.get("entry") in ("test-homes", "pytest-temp"),
+            "auto": f.get("entry") in by_itself,
         }
         for f in status.get("folders") or []
         if f.get("cleanable") and (f.get("can_go_gb") or 0) > 0
@@ -554,7 +591,7 @@ def from_api(
     acts = list((actions_doc or {}).get("actions") or [])
     last: dict = {}
     for a in sorted(acts, key=lambda a: a.get("at") or ""):
-        if a.get("do") in charts.DID:
+        if a.get("do") in charts.DID and not a.get("intent"):
             last[a.get("rule")] = {"at": a.get("at"), "text": charts.action_line(a, titles)}
     rules_in = []
     for r in (rules_doc or {}).get("rules") or []:
@@ -564,7 +601,9 @@ def from_api(
                 "title": r.get("title") or r["id"],
                 "builtin": str(r["id"]).startswith("b-"),
                 "state": r.get("state") or "on",
-                "describe": r.get("describe"),
+                # the page never shows the command line's technical line (`rules.describe`) of a real rule
+                "describe": w.rule_sentence(r) if "watch" in r else r.get("describe"),
+                "computer": r.get("computer") or "this",
                 "made_by": r.get("made_by_ticket") or None,
                 "last": last.get(r["id"]),
             }
@@ -589,6 +628,6 @@ def from_api(
                 "text": charts.action_line(a, titles),
             }
             for a in acts
-            if a.get("do") in charts.DID and a.get("rule")
+            if a.get("do") in charts.DID and a.get("rule") and not a.get("intent")
         ],
     }

@@ -15,20 +15,29 @@ Which workspace tests: every changed test file, and every test file that imports
 workspace/src/orch (`orch.<module>` or `from orch import ..., <module>`). A change to what all tests share
 (conftest, fakes, pyproject, uv.lock), a changed module no test imports, or test files bigger than one part runs
 one hash part of the suite (--part 1/BROAD_PARTS) instead: a sample in about 4 minutes; the queue group runs all.
+The changed test files run by name next to that sample (ORCH-4834), unless they alone are bigger than one part; the
+sample leaves out every file that ran whole before it (ORCH-4872).
 
 The group set (--group, ORCH-1177): the before-merge checks of a merge queue group, run on this computer in a clean
 copy of the group commit (the queue's local check, ORCH-1123/1124). Every text check, brand wording, contracts,
 ruff check and format check of the workspace and of every add-on CI checks, the whole-tree rule tests and the
-workspace tests that read the changed code (or a 1/4 sample; --all-tests: every not-slow one), then the suites of the
-add-ons the group touched; at most WORKERS test workers. The rest runs after the merge (ORCH-1120). It stops at the
+workspace tests that are changed or name a changed file (--all-tests: every not-slow one), then the suites of the
+add-ons the group touched; at most WORKERS test workers. The brand tests and the smokes run next to the others; a
+"step times:" line says how long the longest steps took. The rest runs after the merge (ORCH-1120). It stops at the
 first red and ends with one line: "local check: PASS (...)" or "local check: FAIL at <step> (...)"; exit 0 green,
-1 red, 2 a smoke still running past its limit (TIMEOUT line: GitHub checks the group). The failed step's name
-goes to the file named by ORCH_CHECK_FAILED when that is set.
+1 red, 2 GitHub checks the group: it changes what only GitHub can check, workspace code or a contract (which tests
+that can break cannot be told, ORCH-6563), or a smoke still runs past its limit (TIMEOUT line). The failed step's name
+goes to the file named by ORCH_CHECK_FAILED when that is set. A step red only in single tests runs those once more, one
+after the other (second_try, ORCH-6597): green then goes on, and the last line and ORCH_CHECK_AGAIN name them.
 
 Usage: python3 scripts/ci_light.py --base origin/develop --plan   prints the steps as JSON, runs nothing
        python3 scripts/ci_light.py --base origin/develop          runs the steps in order, stops at the first red
+       python3 scripts/ci_light.py --base origin/develop --parts  the jobs CI splits the steps over: ["all"], or
+                                                                  ["core", "dashboard"] and "add-ons" (ORCH-4872; --part runs one)
        python3 scripts/ci_light.py --rules                        only the whole-tree rule checks (seconds; the
                                                                   merge queue's precheck on a group's tree)
+       node scripts/spare_mac.cjs light --base origin/develop     the same steps on a spare Mac (--steps: the plan it
+                                                                  hands over, as the copy there has no git history)
        python3 scripts/ci_light.py --base <base> --group [--plan]  the group set
 Plain Python, no packages.
 """
@@ -37,10 +46,12 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -53,9 +64,11 @@ BROAD_PARTS = 4  # the sample is one part of this many (workspace/tests/ci_parts
 # picked test files bigger than one sample part (by text size): the sample instead. Measured 18 Nov: worktrees.py
 # picks 12 files, 13 % of the suite, 947 tests.
 MAX_SHARE = 1 / BROAD_PARTS
-# what every workspace test reads: a change here can break any of them
+# what every workspace test reads: a change here can break any of them. Every Python file of workspace/tests that
+# is not a test file is such a helper (conftest imports proc_guard, agent_guard and svc_guard; before ORCH-5140 a
+# change of one of them ran no workspace test at all).
 BROAD = re.compile(
-    r"^workspace/(pyproject\.toml|uv\.lock|tests/(conftest|fakes|ci_parts|_orch_test_guard)\.py|tests/fakes/.*"
+    r"^workspace/(pyproject\.toml|uv\.lock|tests/(?!test_)[^/]+\.py|tests/fakes/.*"
     r"|src/orch/__init__\.py)$"
 )
 TEST_FILE = re.compile(r"^workspace/tests/(test_[^/]+\.py)$")
@@ -81,6 +94,7 @@ RULE_TESTS = (
     "test_core_names_no_addon.py",
     "test_no_ui_import.py",
     "test_record_io.py",
+    "test_addon_power_limit.py",  # every detached start of an add-on is known (reads workspace-addons/, ORCH-4834)
 )
 # Every rule test by its name, so a new one runs on each pull request by itself (owner 19 Nov: of 20 red queue
 # groups, 7 were tool names and others history lint, core names, skills lint and spawn argv): a file named
@@ -92,6 +106,9 @@ RULE_NODES = (
     "test_cli_status_start.py::test_no_function_reimports_a_module_level_orch_name",
     # core text names no add-on: both red queue groups of 21 Nov that ORCH-1180 measured (61ada1974, c4bc60751)
     "test_addons.py::test_core_text_names_no_addon",
+    # they list everything through the parser or a helper, which tree_walk_nodes does not follow (ORCH-4834)
+    "test_cli_help_text.py::test_every_listed_screen_has_examples_and_a_next_step",
+    "test_power_limit.py::test_every_detached_orch_start_is_known_and_orchs_own_go_through_the_budget",
 )
 # A rule test inside any other file is found by itself (ORCH-1124: the queue's local check passed group 2402 of 21 Nov,
 # GitHub failed it on test_pagesession_remote.py::test_no_same_computer_limit_is_left_in_the_product): a top-level
@@ -112,7 +129,9 @@ E2E_SMOKE = re.compile(r"^(workspace/|workspace-addons/|e2e/|install\.sh$)")  # 
 # smoke-offline: e2e-smoke.yml's set without W0 (it installs GitHub's develop, not the group, and needs the internet)
 E2E_SMOKE_STEP = {"name": "e2e smoke", "cwd": ".", "cmd": "e2e/run.sh smoke-offline --mode local", "background": True}
 # What only GitHub's group run can check (ORCH-1124): the Rust servers and the phone app (relay.yml, publish.yml,
-# mobile.yml, and what those read: contracts, tokens.css, the page templates), the Windows installer, and the
+# mobile.yml, and what those read: contracts, the shared styles and icons a server program holds (ORCH-5182), the page
+# templates, the relay admin page's demo data that relay/tests/portal-polish.cjs runs on, ORCH-5337), the Windows
+# installer, and the
 # services add-on, whose job also runs a real Linux service and its browser click-through (SVC-1); on this Mac that
 # would go through launchd, which is the real user's. Group 2445 of 22 Nov passed here and was red there in SVC-1.
 # A group that changes one of them ends with exit 2 = broken: the local check sends it to GitHub, unchecked here.
@@ -122,7 +141,7 @@ E2E_SMOKE_STEP = {"name": "e2e smoke", "cwd": ".", "cmd": "e2e/run.sh smoke-offl
 # workspace tests. brand/tests/test_ci_group_set.py fails when server or phone code names a contract not listed.
 SERVER_CONTRACTS = (
     r"contracts/(look|relay-api|relay-signin|publish-api|crypto|msgsig|tool-alert|blocks|chat-groups|transcription"
-    r"|message-standard|relay-partners|mcp-return)[^/]*$"
+    r"|message-standard|relay-partners|mcp-return|mcp-shared|common)[^/]*$"
     r"|contracts/(message|message-v2|phone-api|workspaces|subscriber-event)\.schema\.json$"
     r"|contracts/(look|vectors|review|examples/message)/|contracts/examples/ticket/valid-refs\.json$"
 )
@@ -132,28 +151,35 @@ SERVER_CONTRACTS = (
 W2W = (
     r"workspace/src/orch/builtin/relay/|workspace/src/orch/(relay|chat|msg|phone_)[^/]*\.py$"
     r"|workspace/src/orch/(cli_chat|people|cli_people|ticketchats)\.py$|workspace-addons/automation/src/"
-    r"|contracts/(relay-api|message|phone-api)[^/]*$|e2e/scenarios_w2w\.py$|e2e/fixtures/w2w-agent/"
+    r"|contracts/(relay-api|message|phone-api)[^/]*$|e2e/scenarios_w2w\.py$|e2e/dash_chat_lines\.cjs$|e2e/fixtures/w2w-agent/"
     r"|\.github/workflows/e2e-w2w\.yml$"
 )
 GITHUB_ONLY = re.compile(
     r"^(relay/|publish/|mobile/|transcription/|install\.ps1$|workspace-addons/services/|e2e/walkthrough/"
-    r"|e2e/scenarios_services\.py$|e2e/dash_services_tab\.cjs$|workspace/src/orch_ui/static/tokens\.css$"
-    r"|workspace/src/orch/templates/|" + W2W + "|" + SERVER_CONTRACTS + ")"
+    r"|e2e/scenarios_services\.py$|e2e/dash_services_tab\.cjs$"
+    r"|workspace/src/orch_ui/static/((tokens|components|widgets|motion)\.css|icons\.js)$"
+    r"|workspace/src/orch/templates/|workspace-addons/dashboard/mockup/relay/portal-demo\.js$|" + W2W + "|" + SERVER_CONTRACTS + ")"
 )
+# What no picker can bound (ORCH-6563): most workspace tests drive the command line and import none of the code they
+# break (pull request 7139: tickets_files.py broke test_refusals.py, the group passed on a sample, develop turned red).
+# So a group that changes anything under workspace/ but test files, or a contract, is checked on GitHub, which runs
+# every test. Not with --all-tests, which runs the whole not-slow suite here.
+UNPICKABLE = re.compile(r"^(contracts/|workspace/(?!tests/test_[^/]+\.py$))")
 GITHUB_ONLY_EXIT = 2  # the local check's code for broken: the group is checked on GitHub as before
-# Focus or Insights, or a script the page smoke itself runs (group 2409 of 21 Nov: red in e2e/focus_d/ on GitHub),
+# Focus or Usage, or a script the page smoke itself runs (group 2409 of 21 Nov: red in e2e/focus_d/ on GitHub),
 # or the dashboard's own code: Focus is served by the dashboard (its Chat, sessions, live panes), and group 2718 of
 # 23 Nov changed only the dashboard's Chat data and was red on GitHub in the Focus Chat step
 GROUP_PAGE_SMOKE = re.compile(
-    r"^(workspace-addons/(focus|insights)/|workspace-addons/dashboard/src/"
-    r"|e2e/(focus_insights|focus_d/|headless\.cjs$|dash_[^/]+\.cjs$))"
+    r"^(workspace-addons/(focus|usage)/|workspace-addons/dashboard/src/"
+    r"|e2e/(focus_insights|focus_d/|headless\.cjs$|dash_[^/]+\.cjs$)"
+    r"|docs/wording\.md$)"  # its plain words are banned on every page (dash_page_health, ORCH-6151)
 )
 # Playwright in a folder of the check's own home, never a global install on a shared Mac. The browser goes to
 # PLAYWRIGHT_BROWSERS_PATH when the runner sets it (then it is kept between checks); else it is downloaded into the
-# throwaway home each time (about a minute; only groups that touch Focus or Insights run this)
+# throwaway home each time (about a minute; only groups that touch Focus or Usage run this)
 PAGE_SMOKE_PARTS = ("pages", "focus-1", "focus-2")  # e2e/focus_insights_smoke.cjs --part, together all of it
 PAGE_SMOKE_STEP = {
-    "name": "Focus and Insights pages load in a browser",
+    "name": "Focus and Usage pages load in a browser",
     "cwd": ".",
     "cmd": 'P="$HOME/.orch-check-pw" && npm install -s --no-audit --no-fund --prefix "$P" playwright@'
     + PLAYWRIGHT
@@ -299,6 +325,28 @@ def pick_tests(files: list[str], texts: dict[str, str]) -> tuple[list[str], bool
     return sorted(picked), False
 
 
+def own_tests(files: list[str], texts: dict[str, str]) -> list[str]:
+    """The changed test files themselves, which run next to the sample of a broad change: the sample is always the
+    same part, so it misses most of them (ORCH-4834). Bigger than one part together (a sweep over the suite): none,
+    it would cost another 4 minutes or more; of 464 pull requests merged 8-22 Dec the most was 7.5 % of the suite."""
+    own = sorted({m.group(1) for f in files if (m := TEST_FILE.match(f)) and m.group(1) in texts})
+    total = sum(len(x) for x in texts.values()) or 1
+    return own if sum(len(texts[n]) for n in own) / total <= MAX_SHARE else []
+
+
+def left_out(ran: list[str]) -> str:
+    """The sample's --ignore words for the test files that ran whole before it, so nothing runs twice (ORCH-4872: about
+    a quarter of them). Whole files only: a file with a test run by its node id stays in, as pytest's --deselect
+    matches by prefix and could drop another test."""
+    return "".join(" " + shlex.quote(f"--ignore=tests/{t}") for t in ran if "::" not in t)
+
+
+# With xdist (ORCH-4872): one after another they took 130-168 s on GitHub, most of it waiting for a shell or a lock
+BRAND_RUN = (
+    "uv run -q --no-project --python '>=3.11' --with pytest --with pytest-xdist python -m pytest -q -n {}"
+    " -p no:cacheprovider brand/tests"
+)
+BRAND_CMD = BRAND_RUN.format("auto")
 GENERATED = {
     "name": "generated files are current (shipped_addons.json)",
     "cwd": "workspace",
@@ -319,7 +367,7 @@ def plan(
     docs: the changed add-on files that are only documentation (docs_only): they run orch's docs test instead of
     their add-on's suite."""
     steps: list[dict] = [
-        {"name": "brand: words, tokens, CI time limits", "cwd": ".", "cmd": "python -m pytest -q brand/tests"},
+        {"name": "brand: words, tokens, CI time limits", "cwd": ".", "cmd": BRAND_CMD},
         {"name": "style rules", "cwd": ".", "cmd": "python scripts/check_style.py"},
     ]
     if any(f.startswith(("workspace/", "workspace-addons/")) for f in files):
@@ -343,21 +391,25 @@ def plan(
         )
     if any(f.startswith("workspace/") for f in files):
         tests, broad = pick_tests(files, texts)
-        tests = [t for t in tests if t not in rule_tests(texts)]  # they ran in the step above
+        if broad:
+            tests = own_tests(files, texts)
+        rules = rule_tests(texts)
+        tests = [t for t in tests if t not in rules]  # they ran in the step above
+        if tests:
+            what = "this pull request changed" if broad else "that read the changed code"
+            steps.append(
+                {
+                    "name": f"workspace: {'the ' if broad else ''}{len(tests)} test file(s) {what}",
+                    "cwd": "workspace",
+                    "cmd": "uv run pytest -q -n auto --budget 90 " + " ".join(shlex.quote(f"tests/{t}") for t in tests),
+                }
+            )
         if broad:
             steps.append(
                 {
                     "name": f"workspace: test sample (part 1/{BROAD_PARTS}; the queue group runs all)",
                     "cwd": "workspace",
-                    "cmd": f"uv run pytest -q -n auto --part 1/{BROAD_PARTS} --budget 90",
-                }
-            )
-        elif tests:
-            steps.append(
-                {
-                    "name": f"workspace: {len(tests)} test file(s) that read the changed code",
-                    "cwd": "workspace",
-                    "cmd": "uv run pytest -q -n auto --budget 90 " + " ".join(shlex.quote(f"tests/{t}") for t in tests),
+                    "cmd": f"uv run pytest -q -n auto --part 1/{BROAD_PARTS} --budget 90" + left_out(rules + tests),
                 }
             )
     if docs:
@@ -398,14 +450,16 @@ def plan(
             )
         steps.append({"name": f"add-on {name}", "cwd": f"workspace-addons/{name}", "cmd": cmd})
     clicks = sorted({m.group(1) for f in files if (m := CLICK.match(f))})
-    # The Focus and Insights page smoke (e2e/focus_insights_smoke.cjs, with the whole Focus click-through: about
+    # The Focus and Usage page smoke (e2e/focus_insights_smoke.cjs, with the whole Focus click-through: about
     # 6 minutes) is not a step here: it runs in the queue group (addons.yml page-smoke, ORCH-1118 q6).
     if clicks:  # the browser only when a click-through of this pull request needs it (about a minute)
         steps.append(
             {
                 "name": "headless Chromium for the page tests",
                 "cwd": ".",
-                "cmd": f"npm install -g -s playwright@{PLAYWRIGHT} && playwright install --with-deps chromium",
+                # on a spare Mac (scripts/spare_mac.cjs) run.cjs brings its own Playwright, and nobody installs packages
+                "cmd": f'[ -n "$ORCH_SPARE_MAC_FROM" ] || {{ npm install -g -s playwright@{PLAYWRIGHT}'
+                " && playwright install --with-deps chromium; }",
             }
         )
     if clicks:  # deleted ones are left out: run.cjs refuses a name it does not know
@@ -420,6 +474,34 @@ def plan(
             }
         )
     return steps
+
+
+# A broad core change that also touches the dashboard took about 12 minutes in one job (rule tests 1.4-1.9, sample
+# 5-6, dashboard 4.5, brand and set-up; ORCH-4872): only then CI runs the steps as jobs side by side. Everything else
+# keeps its one machine. Three jobs, not two: with a few other add-ons touched, two still left one at 13 minutes.
+SAMPLE = "workspace: test sample"
+PARTS = ("core", "dashboard", "add-ons")
+
+
+def part_name(step: dict) -> str:
+    """The job of one step when they are split. dashboard: its suite, its click-throughs with the browser they need,
+    and the rule tests (they keep core under 10 minutes). add-ons: the other add-ons' suites. core: all the rest."""
+    if step["cwd"] == "workspace-addons/dashboard":
+        return "dashboard"
+    if step["name"].startswith(("dashboard: ", "headless Chromium", "rule tests")):
+        return "dashboard"
+    return "add-ons" if step["cwd"].startswith("workspace-addons/") else "core"
+
+
+def parts(steps: list[dict]) -> list[str]:
+    """The light jobs these steps run in."""
+    split = any(s["name"].startswith(SAMPLE) for s in steps) and any(s["name"] == "add-on dashboard" for s in steps)
+    return [p for p in PARTS if any(part_name(s) == p for s in steps)] if split else ["all"]
+
+
+def part_of(steps: list[dict], part: str) -> list[dict]:
+    """The steps of one light job. The parts together are always every step."""
+    return steps if part == "all" else [s for s in steps if part_name(s) == part]
 
 
 def rules_plan(texts: dict[str, str]) -> list[dict]:
@@ -437,21 +519,28 @@ def rules_plan(texts: dict[str, str]) -> list[dict]:
 
 
 # -- the group set (--group) -----------------------------------------------------------------------------------
-WORKERS = 8  # test workers at most: this Mac is a 12-core machine other helpers share (ORCH-1123)
+BRAND_WORKERS = 4  # of the brand tests in the group set, which run next to the other steps
+WORKERS = 8  # test workers at most when the host has no slots; else its worker budget (host_slot, ORCH-4863)
 ADDON_JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 ADDON_DIR = re.compile(r"^\s+working-directory:\s*workspace-addons/([A-Za-z0-9_-]+)\s*$")
+WINDOWS_JOB = re.compile(r"^    runs-on:\s*windows-")  # a job on GitHub's Windows machine: not this computer's set
 ADDON_PYTEST = re.compile(r"^\s+(?:- )?run:\s*uv run pytest\b.*?-n\s+(\S+)")  # a step line or a run: under a named step
 SHARED_ADDON_TEST = "workspace-addons/_orch_test_guard.py"  # every add-on's tests import it
 
 
 def ci_addons(text: str) -> dict[str, int]:
     """{add-on folder: test workers} for every add-on job of addons.yml: CI's own -n, at most WORKERS (auto =
-    WORKERS). Plain text over the block style of our workflow files, like check_ci_timeouts.py."""
+    WORKERS). A job on GitHub's Windows machine is left out. Plain text over the block style of our workflow files, like check_ci_timeouts.py."""
     found: dict[str, int] = {}
     name = None
+    windows = False  # factory-windows (-n auto) overwrote the Linux factory job's -n 2 (ORCH-5140)
     for line in text.splitlines():
         if ADDON_JOB.match(line):
-            name = None
+            name, windows = None, False
+        elif WINDOWS_JOB.match(line):
+            name, windows = None, True
+        elif windows:
+            continue
         elif d := ADDON_DIR.match(line):
             name = d.group(1)
             found.setdefault(name, WORKERS)
@@ -468,6 +557,29 @@ def _workers(n: int) -> int:
 def github_only(files: list[str]) -> list[str]:
     """The changed files only GitHub's group run can check (GITHUB_ONLY), in order."""
     return [f for f in files if GITHUB_ONLY.match(f)]
+
+
+def handed_pattern(all_tests: bool = False) -> str:
+    """The paths whose groups this check hands to GitHub."""
+    return GITHUB_ONLY.pattern if all_tests else f"{GITHUB_ONLY.pattern}|{UNPICKABLE.pattern}"
+
+
+def tell_queue(files: list[str], all_tests: bool = False) -> None:
+    """Tell the merge queue (file ORCH_CHECK_GITHUB_ONLY, when it set one) which paths only GitHub can check and
+    which files of this group are the reason, so it keeps such pull requests in groups of their own: a phone or
+    server change held up to nine others at GitHub (ORCH-1124, 25 Dec: 8 of 8 groups). Extra: never fails."""
+    out = os.environ.get("ORCH_CHECK_GITHUB_ONLY")
+    if not out:
+        return
+    try:
+        Path(out).write_text(json.dumps({"pattern": handed_pattern(all_tests), "files": files}), encoding="utf-8")
+    except OSError as e:
+        print(f"local check: the paths only GitHub checks were not written ({e})", flush=True)
+
+
+def windows_files(why: list[str]) -> list[str]:
+    """The files windows_parts' reasons name ("<path>: <line>" or "<path> changed")."""
+    return list(dict.fromkeys(r.split(": ", 1)[0].removesuffix(" changed") for r in why))
 
 
 def windows_parts(base: str) -> list[str]:
@@ -505,9 +617,13 @@ def group_plan(
         {"name": "Windows paths", "cwd": ".", "cmd": "python3 scripts/check_windows_paths.py"},
         {"name": "contract vectors", "cwd": ".", "cmd": f"python3 scripts/check_contracts.py --base {q(base)}"},
         {
+            # next to the others with a few workers (ORCH-1124): alone and one after another it was 119-173 s of every
+            # group on this Mac, most of it waiting; few, because the rule tests run at the same time on all workers
             "name": "brand wording and tokens",
             "cwd": ".",
-            "cmd": "uv run -q --no-project --with pytest python -m pytest -q -p no:cacheprovider brand/tests",
+            "cmd": BRAND_RUN.format(min(BRAND_WORKERS, WORKERS)),
+            "background": True,
+            "again": BRAND_RUN.format(0).removesuffix(" brand/tests"),
         },
         {
             "name": "contracts",
@@ -540,6 +656,7 @@ def group_plan(
                 "name": "workspace: tests (not slow)",
                 "cwd": "workspace",
                 "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow"',
+                "again": AGAIN,
             }
         )
     else:
@@ -557,7 +674,7 @@ def group_plan(
                 "node --check src/orch_dashboard/web/app.js && node --check src/orch_dashboard/web/blocks.js"
                 " && node --test tests/*.test.js ../../workspace/src/orch_ui/tests/*.test.mjs && " + cmd
             )
-        steps.append({"name": f"add-on {name}: tests", "cwd": f"workspace-addons/{name}", "cmd": cmd})
+        steps.append({"name": f"add-on {name}: tests", "cwd": f"workspace-addons/{name}", "cmd": cmd, "again": AGAIN})
     if any(E2E_SMOKE.match(f) for f in files):
         steps.append(dict(E2E_SMOKE_STEP))
     if any(GROUP_PAGE_SMOKE.match(f) for f in files):
@@ -565,43 +682,62 @@ def group_plan(
     return steps
 
 
+def with_users(files: list[str], texts: dict[str, str]) -> list[str]:
+    """The changed workspace test files and, over as many steps as it takes, the test files that import one of them."""
+    want = {m.group(1).removesuffix(".py") for f in files if (m := TEST_FILE.match(f))}
+    more = set(want)
+    while more:
+        rx = re.compile(rf"^\s*(?:from|import)\s+(?:{'|'.join(map(re.escape, sorted(more)))})\b", re.MULTILINE)
+        more = {n.removesuffix(".py") for n, text in texts.items() if rx.search(text)} - want
+        want |= more
+    return sorted(f"{n}.py" for n in want if f"{n}.py" in texts)
+
+
+def naming(files: list[str], texts: dict[str, str]) -> set[str]:
+    """The workspace test files that name what changed outside workspace/: they read it as a file, so no import says
+    so (ORCH-6563). An add-on: every test that reads workspace-addons/. Else the file's name, and a script's module."""
+    words: set[str] = set()
+    for f in files:
+        if f.startswith(("workspace/", "contracts/")):
+            continue
+        if f.startswith("workspace-addons/"):
+            words.add("workspace-addons")
+            continue
+        p = Path(f)
+        words.add(p.name)
+        if p.suffix == ".py" and "_" in p.stem:
+            words.add(p.stem)
+    if not words:
+        return set()
+    rx = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, sorted(words)))})(?![\w])")
+    return {n for n, text in texts.items() if rx.search(text)}
+
+
 def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
     """The workspace tests of the group set (ORCH-1123): every not-slow workspace test took 12-21 min here, no faster
-    than GitHub (ORCH-1180), so before the merge only what the group can break runs, the rest after it:
-    the rule tests over the whole tree (always, about 15 s), then the test files that read the changed code, or the
-    1/BROAD_PARTS hash sample when the change is broad (what all tests share, an unknown module, contracts, or more
-    than one part). A group that changes nothing under workspace/ or contracts/ runs the rule tests only."""
+    than GitHub (ORCH-1180), so before the merge only what can be told runs here: the rule tests over the whole tree
+    (always, about 15 s), then the test files the group changed, those that use them and those that name a changed
+    file outside workspace/ (naming). A group that changes workspace code or a contract never gets this far: GitHub
+    checks it (UNPICKABLE, ORCH-6563)."""
     rules = rule_tests(texts)
     steps = [
         {
             "name": "workspace: rule tests over the whole tree",
             "cwd": "workspace",
             "cmd": f"uv run pytest -q -n {WORKERS} " + " ".join(shlex.quote(f"tests/{t}") for t in rules),
+            "again": AGAIN,
         }
     ]
-    core = [f for f in files if f.startswith("workspace/")]
-    broad = any(f.startswith("contracts/") for f in files)
-    tests: list[str] = []
-    if core and not broad:
-        tests, broad = pick_tests(core, texts)
-    if broad:
-        steps.append(
-            {
-                "name": f"workspace: test sample (part 1/{BROAD_PARTS}; the rest runs after the merge)",
-                "cwd": "workspace",
-                "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" --part 1/{BROAD_PARTS}',
-            }
-        )
-        return steps
     whole = {r.split("::")[0] for r in rules if "::" not in r}
-    tests = [t for t in tests if t not in whole]
+    tests = sorted({*with_users(files, texts), *naming(files, texts)} - whole)
     if tests:
         steps.append(
             {
-                "name": f"workspace: {len(tests)} test file(s) that read the changed code",
+                "name": f"workspace: {len(tests)} test file(s) this group changed or that read a changed file",
                 "cwd": "workspace",
                 "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" '
                 + " ".join(shlex.quote(f"tests/{t}") for t in tests),
+                "again": AGAIN,
             }
         )
     return steps
@@ -611,6 +747,34 @@ def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
 # the check's own limit is 15). The e2e smoke takes about 2 min; groups 2579 and 2582 of 22 Nov hit this limit on
 # this Mac while the same smoke on the same commit passed here in 108 s later and on GitHub: not a red of the group.
 BACKGROUND_SECS = 10 * 60
+
+
+# A step with "again" (the pytest command without its files) is watched by scripts/pytest_again: when only single tests
+# failed, they run once more, one after the other (ORCH-6597). On 28 Dec three different tests of two groups were red
+# once each at load 23 to 35 and none of them was the group's fault.
+AGAIN = "uv run pytest -q -n 0"
+AGAIN_DIR = ROOT / "scripts" / "pytest_again"
+AGAIN_SECS = 3 * 60  # a second try still running then proves nothing: red
+
+
+def _read_again(path: Path) -> dict:
+    try:
+        got = json.loads(path.read_text(encoding="utf-8"))
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def failed_tests(code: int | str, path: Path) -> list[str]:
+    """The tests a red step can run once more; [] when it is red for anything else too."""
+    got = _read_again(path) if code == 1 else {}
+    return list(got.get("failed") or []) if got.get("only_tests") else []
+
+
+def passed_now(code: int | None, path: Path, tests: list[str]) -> bool:
+    """The second try ended green and every one of the tests ran and passed (one that was skipped did not)."""
+    got = _read_again(path) if code == 0 else {}
+    return bool(got.get("only_tests")) and not got.get("failed") and set(tests) <= set(got.get("passed") or [])
 
 
 def _kill(p: subprocess.Popen) -> None:
@@ -645,19 +809,80 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
     """Run the steps in order; stop at the first red. Last line: PASS or FAIL. 0 green, 1 red, 2 a smoke past its limit.
     A step with background=True starts before the others and runs next to them; its output is printed when it ends.
     Every step runs in a process group of its own, so a red anywhere (or the check being stopped) stops everything
-    still running, servers and browsers included. A background step running BACKGROUND_SECS is red."""
+    still running, servers and browsers included. A background step running BACKGROUND_SECS is red.
+    A step with "again" that is red only in single tests runs those once more (second_try); one that runs next to the
+    others does so when the step in front has ended, never beside it."""
     start, n = time.monotonic(), len(steps)
     order = {id(s): i for i, s in enumerate(steps, 1)}
     back: list[list] = []  # [step, process, log, started]
     running: list[subprocess.Popen] = []
+    notes = Path(tempfile.mkdtemp(prefix="orch-again-"))  # what scripts/pytest_again wrote, one file per step
+    twice: dict[str, list[str]] = {"green": [], "red": []}  # tests that failed first: how their second try ended
+    took_s: dict[str, float] = {}  # step name -> seconds; a step next to the others: when it was first seen ended
+
+    def times() -> None:
+        """One line, longest first: a slower check says by itself which step it was (the queue logs it)."""
+        most = sorted(took_s.items(), key=lambda x: -x[1])[:8]
+        if most:
+            out("step times: " + ", ".join(f"{name} {secs:.0f} s" for name, secs in most))
 
     def spawn(s: dict, **kw) -> subprocess.Popen:
-        p = subprocess.Popen(s["cmd"], shell=True, cwd=ROOT / s["cwd"], env=env, stdin=subprocess.DEVNULL,
+        cmd, e = s["cmd"], env
+        if s.get("again"):
+            note(s).unlink(missing_ok=True)
+            path = os.pathsep.join(x for x in (str(AGAIN_DIR), env.get("PYTHONPATH")) if x)
+            e = {**env, "ORCH_AGAIN_FILE": str(note(s)), "PYTHONPATH": path}
+            # its warnings (hundreds of lines about temp folders) pushed the failed tests out of the kept output
+            cmd += " -p orch_again --disable-warnings"
+        p = subprocess.Popen(cmd, shell=True, cwd=ROOT / s["cwd"], env=e, stdin=subprocess.DEVNULL,
                              start_new_session=True, **kw)  # fmt: skip
         running.append(p)
         return p
 
+    def note(s: dict) -> Path:
+        return notes / f"{order[id(s)]}.json"
+
+    def second_try(s: dict, code: int | str) -> bool:
+        """The step is red only in single tests and all of them pass when they run once more, alone."""
+        tests = failed_tests(code, note(s)) if s.get("again") else []
+        if not tests:
+            return False
+        full = [t if s["cwd"] == "." else f"{s['cwd']}/{t}" for t in tests]
+        out(f"== {s['name']}: {len(tests)} test(s) failed, once more one after the other: {', '.join(full)}")
+        cmd = f"{s['again']} -x " + " ".join(shlex.quote(t) for t in tests)
+        once = {**s, "cmd": cmd}
+        order[id(once)] = order[id(s)]
+        began, p = time.monotonic(), spawn(once)
+        try:
+            got = p.wait(timeout=AGAIN_SECS)
+        except subprocess.TimeoutExpired:
+            _kill(p)
+            got = None
+            out(f"(the second try still ran after {AGAIN_SECS} s)")
+        took_s[f"{s['name']} (second try)"] = time.monotonic() - began
+        ok = passed_now(got, note(once), tests)
+        twice["green" if ok else "red"] += full
+        if env.get("ORCH_CHECK_AGAIN"):
+            try:
+                Path(env["ORCH_CHECK_AGAIN"]).write_text(json.dumps(twice), encoding="utf-8")
+            except OSError as e:
+                out(f"(could not write ORCH_CHECK_AGAIN: {e})")
+        out(f"{s['name']}: " + ("passed on the second try" if ok else "red on the second try too"))
+        return ok
+
+    def settle() -> int | None:
+        """The steps next to the others that ended red in single tests: their second try. An exit code when red."""
+        for b in list(back):
+            if b[1].poll() and failed_tests(b[1].poll(), note(b[0])):
+                code = ended(b)
+                if not second_try(b[0], code):
+                    return red(b[0], code)
+                back.remove(b)
+                b[2].close()
+        return None
+
     def red(s: dict, code: int | str) -> int:
+        times()
         for b in back:
             _kill(b[1])
         for b in back:  # what each smoke said, also when it was stopped
@@ -689,6 +914,7 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
             code = "timeout"
         if code is None:
             return None
+        took_s.setdefault(b[0]["name"], time.monotonic() - b[3])
         out(f"== [{order[id(b[0])]}/{n}] {b[0]['name']} (ran next to the others, {time.monotonic() - start:.0f} s in)")
         out(_tail(b[2], 10_000))
         return code
@@ -710,7 +936,7 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
             if s.get("background"):
                 continue
             out(f"== [{order[id(s)]}/{n}] {s['name']}  $ (cd {s['cwd']} && {s['cmd']})")
-            p = spawn(s)
+            p, began = spawn(s), time.monotonic()
             while p.poll() is None:  # a smoke that turns red stops this step at once, not when it ends
                 try:
                     p.wait(timeout=1)
@@ -721,22 +947,33 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
                     # green waits for its turn below, however long this step takes (groups 2579, 2582 and 2628 of
                     # 22 Nov: a green e2e smoke was called red, exit 0, when a long step passed its 600 s mark)
                     done = b[1].poll()
+                    if done is not None:
+                        took_s.setdefault(b[0]["name"], time.monotonic() - b[3])
                     late = done is None and time.monotonic() - b[3] > BACKGROUND_SECS
+                    if done and failed_tests(done, note(b[0])):
+                        continue  # single tests: tried once more when this step has ended (settle)
                     if done is not None and done != 0 or late:
                         _kill(p)
                         return red(b[0], ended(b))
-            if p.returncode != 0:
+            took_s[s["name"]] = time.monotonic() - began
+            if p.returncode != 0 and not second_try(s, p.returncode):
                 return red(s, p.returncode)
-        while back:
-            code = ended(back[0])
-            if code is None:
+            if (code := settle()) is not None:
+                return code
+        while back:  # all of them, not the first in line: a red one is told at once and under its own name
+            for b in list(back):
+                code = ended(b)
+                if code is None:
+                    continue
+                if code != 0 and not second_try(b[0], code):
+                    return red(b[0], code)
+                back.remove(b)
+                b[2].close()
+            if back:
                 time.sleep(1)
-                continue
-            b = back.pop(0)
-            b[2].close()
-            if code != 0:
-                return red(b[0], code)
-        out(f"local check: PASS ({n} steps, {time.monotonic() - start:.0f} s)")
+        times()
+        more = f"; passed on the second try: {', '.join(twice['green'])}" if twice["green"] else ""
+        out(f"local check: PASS ({n} steps, {time.monotonic() - start:.0f} s){more}")
         return 0
     finally:
         for p in running:  # an error, a stop or a red: no step of this check outlives it
@@ -746,6 +983,7 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
                 b[2].close()
             except OSError:
                 pass
+        shutil.rmtree(notes, ignore_errors=True)
         if old is not None:
             signal.signal(signal.SIGTERM, old)
 
@@ -773,10 +1011,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--all-tests", action="store_true", help="--group: every not-slow workspace test, not the picked ones"
     )
+    ap.add_argument("--steps", type=json.loads, help="run these steps (the JSON of --plan) instead of working them out")
+    ap.add_argument("--parts", action="store_true", help="print the names of the jobs the steps run in, run nothing")
+    ap.add_argument("--part", choices=("all", *PARTS), default="all", help="only the steps of this job")
     a = ap.parse_args(argv)
-    slot = None if a.plan else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
+    if a.group and not a.plan and (code := hand_to_github(a.base, a.all_tests)) is not None:
+        return code  # before the test slot: such a group waited up to 6.7 minutes for one to run nothing
+    slot = None if a.plan or a.parts else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
     try:
-        return _main(a)
+        with contextlib.nullcontext() if a.plan or a.parts else own_temp():
+            return _main(a)
     finally:
         if slot is not None:
             slot.release()
@@ -784,7 +1028,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def host_slot(first: bool = False):
     """One host test slot for the whole set (orch.hostslots, ORCH-4007): its pytest runs use it (they run below
-    this process) and WORKERS comes down to the host's budget. The merge queue's own check waits first in line.
+    this process) and WORKERS is the host's worker budget. The merge queue's own check waits first in line.
     Never on GitHub's machines; a failure here only prints a line."""
     global WORKERS
     if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
@@ -796,25 +1040,81 @@ def host_slot(first: bool = False):
             sys.path.insert(0, str(ROOT / "workspace" / "src"))
             from orch import hostslots
         d = hostslots.folder()
-        WORKERS = max(1, min(WORKERS, hostslots.limits(d)["workers"]))
+        WORKERS = hostslots.limits(d)["workers"]
         say = lambda line: print(line, flush=True)  # noqa: E731
-        return hostslots.acquire("tests", "ci_light " + ROOT.name, say=say, d=d, first=first)
+        return hostslots.acquire("tests", "ci_light " + ROOT.name, say=say, d=d, first=first, workers=WORKERS)
     except Exception as e:  # noqa: BLE001 - the check runs anyway
         print(f"local check: host test slot not used ({e.__class__.__name__}: {e})", flush=True)
         return None
 
 
+def hand_to_github(base: str, all_tests: bool = False) -> int | None:
+    """GITHUB_ONLY_EXIT when this group can only be checked on GitHub (the queue is told why), else None."""
+    files = changed(base)
+    only = github_only(files)
+    if not all_tests:
+        only = [f for f in files if f in only or UNPICKABLE.match(f)]
+    tell_queue(only, all_tests)
+    if only:  # first: nothing else is read or run for a group GitHub checks
+        print(f"local check: GitHub only: the group changes {', '.join(only[:3])}", flush=True)
+        return GITHUB_ONLY_EXIT
+    win = windows_parts(base)
+    if win:
+        tell_queue(windows_files(win), all_tests)
+        print(f"local check: GitHub only: the group runs the Windows parts ({win[0]})", flush=True)
+        return GITHUB_ONLY_EXIT
+    return None
+
+
+TEMP = "/tmp"  # where it is there; Windows: the system's own
+
+
+def drop_folder(d: Path) -> bool:
+    """Remove a folder this check made; True when it is gone. On a Mac a test can leave a locked or guarded file."""
+    shutil.rmtree(d, ignore_errors=True)
+    if d.exists() and sys.platform == "darwin":
+        # two walks: at the end of one, macOS find runs the last chmod before the last chflags. Never through a link
+        for what in (
+            ["-exec", "chflags", "-h", "nouchg,nouappnd", "{}", "+"],
+            ["(", "-type", "f", "-o", "-type", "d", ")", "-exec", "chmod", "-N", "{}", "+"],
+            ["-type", "d", "-exec", "chmod", "u+rwx", "{}", "+"],
+        ):
+            subprocess.run(["/usr/bin/find", "-P", str(d), *what], check=False, stderr=subprocess.DEVNULL)
+        shutil.rmtree(d, ignore_errors=True)
+    return not d.exists()
+
+
+@contextlib.contextmanager
+def own_temp():
+    """A temp folder of this check alone, gone at its end (ORCH-6619): all test runs of a computer shared one pytest
+    folder in the system's temp folder. In /tmp: short (a socket's path may have 104 letters on a Mac) and no dot folder
+    above it (services never share from one, so their tests are red there). Inside the one the queue's check made
+    (localcheck.py), which removes it also when this is killed. GitHub's machines give every job its own."""
+    if os.environ.get("GITHUB_ACTIONS"):
+        yield
+        return
+    names = ("TMPDIR", "TMP", "TEMP")
+    before = {k: os.environ.get(k) for k in names}
+    given = Path(tempfile.gettempdir())
+    if given.name.startswith("orch-check-"):
+        d = Path(tempfile.mkdtemp(prefix="", dir=given))
+    else:
+        d = Path(tempfile.mkdtemp(prefix="orch-check-", dir=TEMP if os.access(TEMP, os.W_OK) else None))
+    try:
+        os.environ.update(dict.fromkeys(names, str(d)))
+        tempfile.tempdir = None  # asked again: from the names above
+        yield
+    finally:
+        for k, v in before.items():
+            os.environ.pop(k, None) if v is None else os.environ.update({k: v})
+        tempfile.tempdir = None
+        if not drop_folder(d):
+            print(f"local check: could not remove {d}", flush=True)
+
+
 def _main(a) -> int:
     if a.group:
         files = changed(a.base)
-        only = github_only(files)
-        if only and not a.plan:  # first: nothing else is read or run for a group GitHub checks
-            print(f"local check: GitHub only: the group changes {', '.join(only[:3])}", flush=True)
-            return GITHUB_ONLY_EXIT
-        win = [] if a.plan else windows_parts(a.base)
-        if win:
-            print(f"local check: GitHub only: the group runs the Windows parts ({win[0]})", flush=True)
-            return GITHUB_ONLY_EXIT
         addons = ci_addons((ROOT / ".github/workflows/addons.yml").read_text(encoding="utf-8"))
         steps = group_plan(files, addons, a.base, a.labels, None if a.all_tests else test_texts())
         if a.plan:
@@ -822,11 +1122,17 @@ def _main(a) -> int:
             return 0
         return run_group(steps, step_env(dict(os.environ)))
     addons = addons_known()
-    if a.rules:
+    if a.steps is not None:
+        steps = a.steps
+    elif a.rules:
         steps = rules_plan(test_texts())
     else:
         files = changed(a.base)
         steps = plan(files, test_texts(), addons, addon_test_texts(addons), docs_only(files, a.base))
+    if a.parts:
+        print(json.dumps(parts(steps)))
+        return 0
+    steps = part_of(steps, a.part)
     if a.plan:
         print(json.dumps(steps, indent=1))
         return 0

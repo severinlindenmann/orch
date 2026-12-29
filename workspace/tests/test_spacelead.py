@@ -9,6 +9,7 @@ from pathlib import Path
 
 import jsonschema
 import pytest
+from fakes import helper_on
 
 from orch import history, modelpick, runs, runs_live, sessions, spacelead, spaces, tickets
 from orch.errors import Refused
@@ -46,7 +47,7 @@ def fake_start(monkeypatch):
         return {"run": "r_x", "notes": []}
 
     monkeypatch.setattr(runs, "start", start)
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid in [s[0] for s in started])
+    helper_on(monkeypatch, lambda root, tid: tid in [s[0] for s in started])
     stopped = []
 
     def stop(root, tid, hold=False):
@@ -283,6 +284,7 @@ def test_a_report_card_answers_the_tickets_own_question(proj, space, run):
         "recommended": "Swiss",
         "answered": False,
         "answer": None,
+        "said": None,
     }
     # the card's button is the ticket's normal answer: the same operation as on Review
     tickets.answer(proj, card["ticket"]["id"], q["id"], "Swiss", H, "dashboard")
@@ -301,6 +303,24 @@ def test_reports_text_names_the_answer_command(proj, space, run):
     assert code == 0 and f'orch answer {key} q1 "<answer>"' in out
     code, out, _ = run("space", "lead", "show", "World Trip")
     assert "1 report waits for its next start" in out
+
+
+def test_reports_show_the_words_typed_with_an_answer(proj, space, run, monkeypatch, person_grant):
+    """ORCH-6526: typed words can overrule the pick, so the lead's report list says both."""
+    monkeypatch.setattr(runs_live, "pass_answer", lambda *a, **k: None)
+    tid = in_space(run, space)
+    ok(run, "ask", tid, "Which airline?", "--option", "Swiss", "--option", "Edelweiss")
+    person_grant(proj)
+    words = json.dumps({"text": "skip the flight\nand take the train"})
+    code, out, err = run(
+        "review", "answer", tid, "q1", "--verdict", "ok", "--picked", "Swiss", "--note", words, "--by", H
+    )
+    assert code == 0, out + err
+    told = "Swiss (in their words: skip the flight and take the train)"
+    q = ok(run, "space", "reports", "World Trip")["cards"][0]["question"]
+    assert q["answer"] == "Swiss" and q["said"] == told
+    code, out, _ = run("space", "reports", "World Trip", *BY)
+    assert code == 0 and f"(answered: {told})" in out
 
 
 def test_no_reports_yet(proj, space, run):
@@ -354,3 +374,13 @@ def test_a_fresh_lead_run_starts_with_the_leads_own_text(proj, space):
     tid = spacelead.ensure(proj, space["id"], H)
     p = runs.plan(proj, tid, agent="claude", mode="oneshot")["prompt"]
     assert 'lead helper of the space "World Trip"' in p and "--propose" in p
+
+
+@pytest.mark.parametrize("status", ["review", "done"])
+def test_a_ticket_finished_with_patch_reports_once(proj, space, run, status):
+    """ORCH-5449: orch ticket patch (and the Board) moved it without telling the lead."""
+    tid = in_space(run, space)
+    for _ in range(2):  # the second time it is finished already: nothing new
+        rev = tickets.load(proj, tid)["revision"]
+        ok(run, "ticket", "patch", tid, "--if-revision", str(rev), json.dumps({"status": status}))
+    assert [h["report"]["event"] for h in lead_lines(proj, space["id"])] == ["finished"]

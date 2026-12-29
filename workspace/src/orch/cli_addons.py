@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from orch import addongit, addonjob, addonown, addons, history, nextstep
+from orch import addongit, addonjob, addonown, addons, addontemplates, history, nextstep, winfinish
 from orch.errors import Refused
 
 
@@ -40,6 +40,12 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--purge", action="store_true", help="also delete its data folder and settings")
     x = a.add_parser("uninstall", parents=[common], help="uninstall an add-on")
     x.add_argument("name")
+    x = a.add_parser(
+        "dismiss",
+        parents=[common],
+        help="put away the Home row about an add-on that is part of another one now",
+    )
+    x.add_argument("name")
     x = a.add_parser("list", parents=[common], help="the add-ons and whether each is on here")
     x.add_argument("--catalog", action="store_true", help=argparse.SUPPRESS)  # installation choices
     x = a.add_parser("outdated", parents=[common], help="add-ons from a link that have a newer version")
@@ -55,6 +61,13 @@ def add_parsers(sub, common) -> None:
     x.add_argument("name")
     x.add_argument("--from-skill", metavar="SKILL", help="the skill in .agents/skills it is made from")
     x.add_argument("--title", help="its name on screen (at most 24 characters)")
+    x.add_argument(
+        "--template",
+        metavar="LOOK",
+        help="what its page starts as: "
+        + ", ".join(addontemplates.NAMES)
+        + f" (default {addontemplates.DEFAULT})",
+    )
     x = a.add_parser(
         "try", parents=[common], help="run a command of an add-on made here once, before it is turned on"
     )
@@ -88,7 +101,7 @@ def _add_many(args, root: Path, names: list[str]) -> None:
         raise Refused("Add an add-on from a folder on its own.")
     with addons.batch_install(root, names):
         for n in names:
-            addons.add(root, n, args.yes)
+            addons.add(root, n, args.yes, asked=names)
 
 
 def _card_lines(c: dict) -> str:
@@ -205,7 +218,7 @@ def _open_sessions(root: Path) -> list[tuple[str, str]]:
         from orch import runs, runs_live
 
         for rec in runs_live.records(root):
-            if rec.get("mode") != "live" or runs.state(rec) != "alive":
+            if rec.get("mode") != "live" or not runs.snapshot(root, rec=rec).alive:
                 continue
             name = runs_live._session_name(root, rec["ticket"])
             hidden = name != runs_live.ref(root, rec["ticket"])  # Chat, the Manager: no ticket to name
@@ -232,6 +245,12 @@ def dispatch(args, root: Path) -> bool:
     if args.cmd != "addon":
         return False
     sub = getattr(args, "sub", None)
+    if sub == "dismiss":
+        from orch import addonmoved
+
+        done = addonmoved.dismiss(root, args.name)
+        _out(args, done, "Put away. You can turn it on later in Settings, Add-ons.")
+        return True
     if sub == "list":
         rows = addons.listing(root, catalog=args.catalog)
         have = [r for r in rows if r["installed"]]
@@ -258,11 +277,18 @@ def dispatch(args, root: Path) -> bool:
         text = "\n".join(
             f"  {r['name']:<{w}}{_on_word(r):<6}{where(r):<{tw}}{r['description']}" for r in have
         )
+        if bad := addons.consent_problem(root):  # stderr: --json stays the plain list (ORCH-5696)
+            print(f"{bad['text']} {bad['fix']}", file=sys.stderr)
+        if why := winfinish.last_failure(addons.home()):  # it said: check with orch addon list (ORCH-6570)
+            print(f"The last change did not finish. {why}", file=sys.stderr)
         text = text or "No add-ons are installed. Turn one on with: orch addon add <name>"
         if avail:
             text += "\n\nAvailable (not installed yet; add one with: orch addon add <name>)\n" + "\n".join(
                 f"  {r['name']:<{w}}{where(r):<{tw}}{r['description']}" for r in avail
             )
+        bad = addons.list_problem(root)
+        if bad:  # every row reads "off": say why, the rows stay for whoever reads the JSON (ORCH-5552)
+            print(f"{bad['text']} So every add-on shows as off. {bad['fix']}", file=sys.stderr)
         _out(args, rows, text)
     elif sub == "check":
         from orch import addoncheck
@@ -272,14 +298,17 @@ def dispatch(args, root: Path) -> bool:
             args._exit = 1
         _out(args, res, addoncheck.text(res))
     elif sub == "add":
+        addons.list_readable(root)  # before anything is installed or asked
         _add(args, root)
     elif sub == "new":
-        base = addonown.scaffold(root, args.name, args.from_skill, args.title)
+        base = addonown.scaffold(root, args.name, args.from_skill, args.title, args.template)
         rel = base.relative_to(root).as_posix()
         _out(
             args,
             {"ok": True, "name": args.name, "folder": rel},
             f"{args.name} is ready to fill in: {rel} (orch-addon.toml, main.py, skill/).\n"
+            f"Its page is the {args.template or addontemplates.DEFAULT} template with sample data. "
+            f"Others: --template {'|'.join(addontemplates.NAMES)}\n"
             f"Try a command: orch addon try {args.name} status --json",
         )
     elif sub == "try":
@@ -308,6 +337,7 @@ def dispatch(args, root: Path) -> bool:
             c = addongit.back(root, args.name, yes=args.yes)
         _out(args, {"ok": True, **c}, f"{c['name']} went back to {c['version']} ({c['short']}).")
     elif sub == "remove":
+        addons.list_readable(root)  # "not listed" reads as off and would uninstall it
         if args.name not in addons.listed(root) and addons.installed_here(args.name):
             # off here but still installed on this computer (e.g. an add-on orch no longer ships): the person
             # wants it gone, so uninstall it instead of refusing (ORCH-1369)
@@ -315,13 +345,24 @@ def dispatch(args, root: Path) -> bool:
             addons.uninstall(root, args.name)
             _out(args, {"ok": True, "uninstalled": True}, f"{args.name} is uninstalled.")
             return True
-        addons.remove(root, args.name, args.purge)
+        left = addons.remove(root, args.name, args.purge)
         # ORCH-2299: a helper session that is open stays open when an add-on goes: say so, with the way out
         still = _open_sessions(root)
         _out(
             args,
-            {"ok": True, **({"sessions_open": [n for n, _ in still]} if still else {})},
+            {
+                "ok": True,
+                **({"sessions_open": [n for n, _ in still]} if still else {}),
+                **({"left": left} if left else {}),
+            },
             f"{args.name} is turned off in this workspace."
+            + (
+                # ORCH-5502: what it handed to the computer stays, and orch uninstall cannot ask it now
+                f" Still on this computer: {', '.join(left)}. To take that away, turn it on again:"
+                f" orch addon add {args.name}"
+                if left
+                else ""
+            )
             + (
                 " A helper session stays open: " + ", ".join(f"{n} (end it: {cmd})" for n, cmd in still) + "."
                 if still

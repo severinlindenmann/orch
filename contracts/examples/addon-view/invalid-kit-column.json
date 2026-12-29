@@ -1,0 +1,11 @@
+{
+  "schema": "orch.addon-view/1",
+  "generated_at": "2026-12-23T10:00:00Z",
+  "blocks": [
+    {
+      "type": "headline",
+      "title": "x",
+      "column": 3
+    }
+  ]
+}

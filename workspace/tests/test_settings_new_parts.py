@@ -124,3 +124,45 @@ def test_ask_when_never_writes_through_a_link(proj, tmp_path):
     with pytest.raises(Refused):
         askwhen.reset(proj)
     assert outside.read_text(encoding="utf-8") == "- x\n"
+
+
+@pytest.mark.parametrize(
+    ("raw", "why"),
+    [
+        ("- Prüfe zuerst\n".encode("cp1252"), "UTF-8"),
+        (b"- mine\n" + b"x" * askwhen.MAX_BYTES, "64 KB"),
+    ],
+)
+def test_ask_when_that_cannot_be_read_is_never_shown_as_the_default(proj, run, raw, why):
+    """ORCH-5451: helpers read the file themselves, so the default list is not the one in force."""
+    p = askwhen.path(proj)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(raw)
+    now = askwhen.read(proj)
+    assert now["own"] is True and now["lines"] == [] and why in now["unreadable"]
+    assert now["by_hand"] is False
+    code, out, _ = run("config", "ask-when", "show", *H)
+    assert code == 0 and "cannot read .orch/ask-when.md" in out and why in out
+    assert "default list:" not in out and askwhen.DEFAULT[0] not in out
+    for lines in (
+        ["Money"],
+        list(askwhen.DEFAULT),
+    ):  # the default list is a change here too, never "No change"
+        with pytest.raises(Refused, match=why):
+            askwhen.save(proj, lines)
+    assert p.read_bytes() == raw
+    assert run("config", "ask-when", "reset", *P)[0] == 0  # the way out: the file is kept as a copy
+    assert (proj / ".orch" / askwhen.BACKUP).read_bytes() == raw
+    assert "unreadable" not in askwhen.read(proj)
+
+
+def test_ask_when_that_is_a_link_or_a_folder_is_named(proj, tmp_path):
+    p = askwhen.path(proj)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.symlink_to(tmp_path / "elsewhere.md")
+    assert "link" in askwhen.read(proj)["unreadable"]
+    assert askwhen.read(proj)["by_hand"] is True  # reset refuses a link: no button for it
+    p.unlink()
+    p.mkdir()
+    assert "not a file" in askwhen.read(proj)["unreadable"]
+    assert askwhen.read(proj)["by_hand"] is True

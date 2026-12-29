@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from urllib.parse import quote
 
@@ -102,6 +103,8 @@ def build(root: Path, path: str) -> dict | None:
     if kind in ("picture", "video", "audio", "pdf", "page"):
         if row["size"] > SERVE_LIMIT:
             return {**item, "state": "large", "too_big": True}
+        if kind == "page":
+            return {**item, **_web_page(root, path, row)}
         return {**item, "src": file_url(path)}
     if ext == "xlsx" or kind in ("doc", "archive"):
         key = _cache_key(row, _mtime_ns(root, path))
@@ -124,6 +127,17 @@ def build(root: Path, path: str) -> dict | None:
     if len(data) > TEXT_SHOWN or row["size"] > TEXT_SHOWN:
         out.update(state="large", shown=text.count("\n") or 1)
     return out
+
+
+def _web_page(root: Path, path: str, row: dict) -> dict:
+    """The page's own text, shown in a closed frame where nothing runs. Not its address: the Files page is
+    sandboxed, so no browser lets a file that may only be framed by this site show inside it (ORCH-6558)."""
+    data = walk.read_head(str(root), path, SERVE_LIMIT)
+    if data is None:
+        return {"state": "error"}
+    if secret_check(root, row, data):
+        return dict(PRIVATE_ITEM)
+    return {"html": extract.decode(data)} if extract.looks_text(data) else {"type": "file"}
 
 
 def secret_check(root: Path, row: dict, data: bytes) -> str | None:
@@ -190,15 +204,23 @@ def _zip_based(root: Path, path: str, row: dict, ext: str, kind: str) -> dict | 
     return {"type": "file"}
 
 
+_MD_START = re.compile(r"#{1,6}\s|[-*+]\s")
+_MD_NUMBER = re.compile(r"^(\d+)\.(?=\s)")
+
+
 def _as_plain_md(text: str) -> str:
-    """Word text shown as a note: one paragraph per line, nothing in it read as Markdown markup."""
+    """Word text shown as a note: one paragraph per line, nothing in it read as Markdown markup. Only a line the
+    note view would read as a heading or a list point gets the Markdown escape (the view drops it again); a line
+    that starts with a number or a dash is left as it is ("2024 was a good year")."""
     out = []
     for line in text.splitlines():
         line = line.strip()
         if not line:
             continue
-        if line[:1] in "#>-*+|`" or line[:2].rstrip(".").isdigit():
+        if _MD_START.match(line):
             line = "\\" + line
+        else:
+            line = _MD_NUMBER.sub(r"\1\\.", line)
         out.append(line)
     return "\n\n".join(out)
 

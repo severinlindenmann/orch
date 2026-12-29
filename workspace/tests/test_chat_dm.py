@@ -100,8 +100,9 @@ def test_record_before_send_plain_call_and_offline_recheck(dm, monkeypatch):
     root, _ = dm
     outbox = root / ".orch/outbox" / (MID + ".json")
 
-    def send(root_arg, ws, text):
+    def send(root_arg, ws, text, via=None):
         assert (root_arg, ws, text) == (root, WS, "hello")
+        assert via == "dashboard"  # ORCH-5124: the text says a person wrote it, with no terminal too
         assert chat.dm_thread(root, WS)["messages"][0]["state"] == "sending"
         net.write_json(outbox, {"id": MID}, True)
         return {"id": MID, "sent": False}
@@ -115,15 +116,32 @@ def test_record_before_send_plain_call_and_offline_recheck(dm, monkeypatch):
     relay._record_posted(root, MID)
     assert chat.dm_thread(root, WS)["messages"][0]["state"] == "sending"
     assert chat.dm_sync(root, WS)["messages"][0]["state"] == "delivered"
-    monkeypatch.setattr(relay, "send_text", lambda *args: {"id": MID, "sent": True})
+    monkeypatch.setattr(relay, "send_text", lambda *args, **k: {"id": MID, "sent": True})
     assert chat.dm_send(root, WS, "accepted")["state"] == "delivered"
+
+
+def test_the_thread_keeps_which_person_wrote_a_text(dm, monkeypatch, capsys):
+    """ORCH-6586: Anna and Lea of one workspace both stood as "You" for each other. Who wrote stays here."""
+    from orch import cli_chat
+
+    root, _ = dm
+    sent = []
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: sent.append((a, k)) or {"id": MID, "sent": True})
+    chat.dm_send(root, WS, "from Anna", by="human:Anna")
+    chat.dm_send(root, WS, "from Lea", by="human:Lea")
+    messages = chat.dm_thread(root, WS)["messages"]
+    assert [(m["by"], m["who"]) for m in messages] == [("you", "human:Anna"), ("you", "human:Lea")]
+    assert "Anna" not in repr(sent[0][1]) and sent[0][0][1:] == (WS, "from Anna")  # nothing of it leaves
+    lines = [cli_chat._dm_line(m, root, "human:Lea") for m in messages]
+    assert lines == ["Anna: from Anna", "you: from Lea"]
+    assert cli_chat._dm_line({"by": "you", "text": "an older one"}, root, "human:Lea") == "you: an older one"
 
 
 def test_a_queued_message_the_relay_refuses_later_shows_as_failed(dm, monkeypatch):
     """R3.1: queued while the relay was away, then refused when the outbox went out: Chat says "Not sent."
     with the relay's reason instead of "Sending…" for ever."""
     root, _ = dm
-    monkeypatch.setattr(relay, "send_text", lambda *a: {"id": MID, "sent": False})
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: {"id": MID, "sent": False})
     chat.dm_send(root, WS, "hello")
     assert chat.dm_sync(root, WS)["messages"][0]["state"] == "sending"
     relay._record_not_sent(root, MID, "Pilatus may not send text to Home.")
@@ -135,7 +153,7 @@ def test_refusal_is_saved_and_cleaned(dm, monkeypatch):
     root, _ = dm
     reason = "No\x1b<!--secret-->" + "x" * 300
 
-    def refuse(*args):
+    def refuse(*args, **k):
         raise Refused(reason)
 
     monkeypatch.setattr(relay, "send_text", refuse)
@@ -239,7 +257,7 @@ def test_helper_default_denies_new_commands(dm, monkeypatch, sub, args):
 def test_cli_dispatch(dm, monkeypatch, capsys):
     from orch import cli_chat
 
-    monkeypatch.setattr(relay, "send_text", lambda *args: {"id": MID, "sent": True})
+    monkeypatch.setattr(relay, "send_text", lambda *args, **k: {"id": MID, "sent": True})
     for command in (["contacts"], ["send", WS, "hi"], ["thread", WS], ["sync", WS]):
         args = cli.build_parser(show_all=True).parse_args(["chat", *command, "--json"])
         assert cli_chat.dispatch(args, dm[0])
@@ -356,12 +374,12 @@ def test_cli_spoof_and_sync_person_only(dm, monkeypatch):
 def test_retry_replaces_failed_entry(dm, monkeypatch):
     root, _ = dm
 
-    def fail(*args):
+    def fail(*args, **k):
         raise Refused("offline")
 
     monkeypatch.setattr(relay, "send_text", fail)
     failed = chat.dm_send(root, WS, "hello")
-    monkeypatch.setattr(relay, "send_text", lambda *args: {"id": MID, "sent": True})
+    monkeypatch.setattr(relay, "send_text", lambda *args, **k: {"id": MID, "sent": True})
     sent = chat.dm_send(root, WS, "hello", retry=failed["id"])
     assert chat.dm_read(root, WS)["messages"] == [sent]
     with pytest.raises(Refused):
@@ -445,7 +463,7 @@ def test_contacts_and_thread_are_person_only(dm, monkeypatch):
 def test_client_id_is_idempotent(dm, monkeypatch):
     root, _ = dm
     calls = []
-    monkeypatch.setattr(relay, "send_text", lambda *args: calls.append(args) or {"id": MID, "sent": True})
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: calls.append(a) or {"id": MID, "sent": True})
     first = chat.dm_send(root, WS, "hello", client_id=MID)
     assert chat.dm_send(root, WS, "hello", client_id=MID) == first
     with pytest.raises(Refused):
@@ -466,7 +484,7 @@ def test_round_trip_sync_all(dm, monkeypatch):
         lambda root: {"workspaces": [{"id": WS if root == a else OTHER, "can_send": {"text": True}}]},
     )
 
-    def send(root, ws, text):
+    def send(root, ws, text, via=None):
         net.write_json(
             b / ".orch/inbox" / f"{MID}.json",
             {
@@ -545,16 +563,32 @@ def test_sync_all_scans_once_for_multiple_contacts(dm, monkeypatch):
         assert chat.dm_read(root, ws)["messages"][0]["text"] == ws
 
 
+def test_a_stopped_text_says_why_on_the_command_line(dm, monkeypatch, capsys):
+    """ORCH-6537: it said only "Not sent."; the reason (here a key in the text) names what to do."""
+    from orch import cli_chat
+
+    root, _ = dm
+
+    def stopped(*a, **k):
+        raise Refused(
+            "The message has a GitHub token in its text, so nothing was sent. Remove it and send again."
+        )
+
+    monkeypatch.setattr(relay, "send_text", stopped)
+    cli_chat.dispatch(cli.build_parser(show_all=True).parse_args(["chat", "send", WS, "the key"]), root)
+    assert "Not sent: The message has a GitHub token in its text" in capsys.readouterr().out
+
+
 def test_retry_cli_client_id(dm, monkeypatch, capsys):
     import json
 
     from orch import cli_chat
 
     root, _ = dm
-    monkeypatch.setattr(relay, "send_text", lambda *a: (_ for _ in ()).throw(Refused("offline")))
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: (_ for _ in ()).throw(Refused("offline")))
     failed = chat.dm_send(root, WS, "keep me", client_id=MID)
     assert failed["state"] == "failed" and failed["error"] == "offline"
-    monkeypatch.setattr(relay, "send_text", lambda *a: {"id": MID, "sent": True})
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: {"id": MID, "sent": True})
     args = cli.build_parser(show_all=True).parse_args(
         ["chat", "send", WS, "keep me", "--retry", MID, "--client-id", "m_0123456789abcdef", "--json"]
     )
@@ -910,7 +944,7 @@ def test_unread_counts_only_their_messages_after_the_read_mark(dm, monkeypatch):
 
 
 def _taken(root, mid, run="r_abcdefgh"):
-    """The pickup list says a helper run took this passed-on text (relay.pickup_started)."""
+    """The pickup list says a helper run took this passed-on text (toread.pickup_started)."""
     p = relay._pickups_path(root)
     data = net.read_json(p, {}) if p.exists() else {}
     data[mid] = {"from": WS, "ticket": "t_abcdef", "at": "2026-11-09T10:00:00Z"}
@@ -1029,6 +1063,31 @@ def test_the_conversation_adds_what_the_relay_records_to_the_stored_thread(dm, m
     assert chat.dm_read(root, WS)["messages"] == stored  # a pure read: the stored thread is as it was
     monkeypatch.setattr(relay_view, "thread", lambda r, ws: 1 / 0)
     assert chat.dm_conversation(root, WS)["messages"] == stored  # no relay records: the thread still reads
+
+
+def test_a_text_on_its_way_stands_once_in_the_conversation(dm, monkeypatch):
+    """ORCH-6537: while a send runs (some seconds when the relay is away, for good when it was stopped half
+    way) the stored line does not know its relay id yet: the relay's record is the same text, not a second."""
+    from orch import relay_view
+
+    root, _ = dm
+    line = {"at": "2026-12-28T14:20:05Z", "by": "you", "text": "Is it dry?"}
+    stored = [
+        {**line, "id": "m_aaaaaaaaaaaaaaaa", "at": "2026-12-28T14:10:00Z", "state": "delivered"},
+        {**line, "id": "m_bbbbbbbbbbbbbbbb", "state": "sending"},
+    ]
+    net.write_json(chat._dm_path(root, WS), {"schema": "orch.chat-dm/1", "ws": WS, "messages": stored}, True)
+    waits = {"label": "Not sent yet", "tone": "warn"}
+    mine = {"by": "person", "text": "Is it dry?"}
+    extra = [
+        {**mine, "id": "m_older00000000000", "at": "2026-12-28T14:15:00Z"},  # said before: a text of its own
+        {**mine, "id": "m_rrrrrrrrrrrrrrrr", "at": "2026-12-28T14:20:06Z", "status": waits},
+        {**mine, "id": "m_ssssssssssssssss", "at": "2026-12-28T14:20:07Z", "by": "helper"},
+    ]
+    monkeypatch.setattr(relay_view, "thread", lambda r, ws: extra)
+    msgs = chat.dm_conversation(root, WS)["messages"]
+    assert [m["id"][:7] for m in msgs] == ["m_aaaaa", "m_older", "m_bbbbb", "m_sssss"]
+    assert msgs[2]["state"] == "sending" and msgs[2]["status"] == waits
 
 
 def test_a_stored_message_that_got_a_ticket_says_which_helper_run_took_it(dm, monkeypatch):
@@ -1194,3 +1253,25 @@ def test_an_imported_reply_keeps_what_it_answers(dm):
     )
     (m,) = chat.dm_sync(root, WS)["messages"]
     assert m["reply_to"] == "m_ours000000000001"
+
+
+def test_conversation_stays_readable_when_the_pair_is_taken_away(dm, monkeypatch):
+    """ORCH-5123: no longer listed: the thread stays, marked gone, under its last name; nothing goes there."""
+    root, directory = dm
+    monkeypatch.setattr(relay, "send_text", lambda *a: {"id": "m_0000000000000001", "sent": False})
+    chat.dm_send(root, WS, "hello")
+    directory["workspaces"] = []
+    (gone,) = chat.contacts(root)
+    assert (gone["ws"], gone["name"], gone["gone"], gone["count"]) == (WS, "Home", True, 1)
+    assert not any(gone["can"].values())
+    assert [m["text"] for m in chat.dm_conversation(root, WS)["messages"]] == ["hello"]
+    assert chat.dm_mark_read(root, WS)["workspace"] == WS
+    with pytest.raises(Refused, match="You may not message Home"):
+        chat.dm_send(root, WS, "still there?")
+    assert chat._contacts_list(root) == []  # never offered to the helper or a picker
+
+
+def test_a_workspace_never_written_with_is_not_kept(dm):
+    root, directory = dm
+    directory["workspaces"] = []
+    assert chat.contacts(root) == []

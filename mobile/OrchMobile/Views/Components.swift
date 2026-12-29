@@ -45,7 +45,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 48)
             .foregroundStyle(muted || !enabled ? Theme.text.opacity(0.75) : Theme.onBrand)
             .background(muted || !enabled ? Theme.surface3 : Theme.brand, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .pressFeedback(configuration.isPressed, dim: 0.8)
             .contentShape(Rectangle())
     }
 }
@@ -69,7 +69,8 @@ struct ChoiceButtonStyle: ButtonStyle {
                 .foregroundStyle(primary ? Theme.onBrand : Theme.text)
                 .background(primary ? Theme.brand : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                 .overlay { if !primary { RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.borderStrong, lineWidth: 1.5) } }
-                .opacity(configuration.isPressed ? 0.75 : faded ? 0.45 : 1)
+                .opacity(faded ? 0.45 : 1).animation(Motion.smooth, value: faded)
+                .pressFeedback(configuration.isPressed, dim: 0.75)
                 .contentShape(Rectangle())
         }
     }
@@ -97,7 +98,7 @@ struct ChoiceRow<Content: View>: View {
 
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+        configuration.label.pressFeedback(configuration.isPressed)
     }
 }
 
@@ -110,6 +111,7 @@ struct SecondaryButtonStyle: ButtonStyle {
                         in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.borderStrong))
             .contentShape(Rectangle())
+            .pressFeedback(configuration.isPressed, dim: 1)
     }
 }
 
@@ -138,7 +140,7 @@ struct WideButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 48)
             .overlay { if bordered { RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.borderStrong) } }
             .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.6 : 1)
+            .pressFeedback(configuration.isPressed, dim: 0.6)
     }
 }
 
@@ -159,6 +161,30 @@ struct Eyebrow: View {
     var body: some View {
         let _ = dynamicType
         Text(text).themeFont(11, .semibold).tracking(1.2).foregroundStyle(color).lineLimit(2).minimumScaleFactor(0.7)
+    }
+}
+
+/// The large title of a first screen when it is one long word: with the largest letters it gets smaller instead of
+/// breaking in the middle ("Worksp / aces", ORCH-6358).
+struct ScreenTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).themeFont(34, .bold).lineLimit(1).minimumScaleFactor(0.4) }
+}
+
+/// A name that never breaks inside a word (ORCH-6358): it is at least as wide as its longest word, so a row it stands
+/// in can tell that it does not fit (`ViewThatFits`). Up to `lines` lines, broken between words only.
+struct WholeWords: View {
+    let text: String
+    let size: CGFloat
+    var lines = 2
+    var body: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                ForEach(Array(Set(text.split(whereSeparator: \.isWhitespace))), id: \.self) { Text($0).themeFont(size, .semibold).fixedSize().frame(height: 0) }
+            }.hidden()
+            Text(text).themeFont(size, .semibold).lineLimit(lines).multilineTextAlignment(.center).frame(idealWidth: 1)
+        }.accessibilityElement(children: .ignore).accessibilityLabel(text)
     }
 }
 
@@ -254,7 +280,7 @@ struct JumpToLatestButton: View {
     let count: Int
     var body: some View {
         VStack(spacing: 0) {
-            Image(systemName: "arrow.down").themeFont(18)
+            Image(systemName: "arrow.down").themeFont(18).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             if count > 0 { Text("\(count)").themeFont(11, .semibold) }
         }.frame(minWidth: 44, minHeight: 44).foregroundStyle(Theme.brand)
             .background(Theme.surface3, in: Circle()).accessibilityLabel(count > 0 ? "Jump to latest, \(count) unread" : "Jump to latest")
@@ -287,6 +313,6 @@ struct PresenceDot: View {
 
 /// Voice note, memo and recording timer text: two-digit minutes and seconds ("00:01", "01:30").
 func clockText(_ seconds: Double) -> String {
-    let n = seconds.isFinite ? max(0, Int(seconds)) : 0
+    let n = seconds.isFinite ? Int(min(max(seconds, 0), MediaClock.longest)) : 0   // cut before Int(): a huge number would stop the app
     return String(format: "%02d:%02d", n / 60, n % 60)
 }

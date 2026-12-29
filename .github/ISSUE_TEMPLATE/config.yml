@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem in private
+    url: https://github.com/severinlindenmann
+    about: Please do not put the details in a public issue. Write to the address on this profile.
