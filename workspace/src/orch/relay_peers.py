@@ -1292,12 +1292,14 @@ def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
     if whole:
         card["more"] = f"({shortened(whole)})"  # the person sees that this is not all of it
     # first: not noted, no card, and the next pull tries again
-    startnote.gate(root, tid, startnote.REQUEST, to=msg.get("from"))
+    startnote.note_wait(root, tid, startnote.REQUEST, to=msg.get("from"))
     try:
         _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:request", request=card)
     except BaseException:
         with contextlib.suppress(Refused, OSError):
-            startnote.gate(root, tid, startnote.REQUEST, on=False)  # no card was asked: nothing waits for it
+            startnote.note_wait(
+                root, tid, startnote.REQUEST, on=False
+            )  # no card was asked: nothing waits for it
         raise
     return q["id"]
 
@@ -1319,7 +1321,7 @@ def _waiting_request(root: Path, tid: str) -> str | None:
     t = history.acted_ticket(root, tickets.load(root, tid))
     q = relayask.request_question(t)
     if q is None:  # a card taken out of the file is still waited for (the id of no question)
-        return startnote.REQUEST if startnote.gated(root, tid, startnote.REQUEST) else None
+        return startnote.REQUEST if startnote.waits_for(root, tid, startnote.REQUEST) else None
     return None if relayask.choice(root, tid, q) == "go" else q["id"]
 
 

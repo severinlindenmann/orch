@@ -140,7 +140,7 @@ def guarded(root: Path, t: dict) -> bool:
     t = history.acted_ticket(root, t)
     q = request_question(t)
     if q is None:  # with the sandbox on a card taken out of the file is still waited for
-        return startnote.gated(root, t.get("id"), startnote.REQUEST)
+        return startnote.waits_for(root, t.get("id"), startnote.REQUEST)
     return choice(root, t["id"], q) != "go"
 
 

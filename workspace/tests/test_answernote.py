@@ -289,7 +289,7 @@ def _request(proj, new_ticket):
     tid = new_ticket()
     ext = {"from": THEM, "origin": "workspace"}
     tickets.apply_op(proj, tid, lambda t: t.setdefault("ext", {}).update(relay=ext), by=tickets.SYSTEM)
-    startnote.gate(proj, tid, startnote.REQUEST, to=THEM)
+    startnote.note_wait(proj, tid, startnote.REQUEST, to=THEM)
     card = {"kind": "relay:request", "request": {"who": "Them"}}
     return tid, _asked(proj, tid, "They ask", (relayask.DO, relayask.DECLINE), **card)
 
@@ -463,7 +463,7 @@ def test_a_request_whose_card_could_not_be_asked_waits_for_none(proj, new_ticket
     msg = {"id": "m_x", "from": THEM, "body": {"text": "hello"}}
     with pytest.raises(Refused, match="busy"):
         relay._ask_request(proj, tid, "Them", msg, "agent:relay")
-    assert not startnote.gated(proj, tid, startnote.REQUEST)
+    assert not startnote.waits_for(proj, tid, startnote.REQUEST)
 
 
 def test_a_note_that_cannot_be_read_lets_nothing_out_and_takes_no_message_in(proj, new_ticket):

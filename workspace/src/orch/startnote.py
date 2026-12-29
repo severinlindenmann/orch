@@ -384,7 +384,7 @@ def _sums(questions: list) -> dict:
     out = {}
     for q in questions:
         if not (isinstance(q, dict) and isinstance(q.get("id"), str) and not q["id"].startswith("+")):
-            continue  # "+": orch's own entries (gate), whatever id a file gives a question
+            continue  # "+": orch's own entries (note_wait), whatever id a file gives a question
         if q.get("answer") is not None:
             out[q["id"]] = {"sum": _answer_sum(q)}
             if url := review.merge_url(q):
@@ -482,7 +482,7 @@ def answers_refused(root: Path) -> None:
     _answers_change(root, change)
 
 
-def gate(root: Path, tid: str, name: str, on: bool = True, **more) -> None:
+def note_wait(root: Path, tid: str, name: str, on: bool = True, **more) -> None:
     """While the sandbox is on: keep out of a helper's reach that this ticket waits (REQUEST, with `to`: the
     workspace that asked; PLAN). on False: it does not after all."""
 
@@ -504,7 +504,7 @@ def unreadable(root: Path) -> bool:
         return True
 
 
-def gated(root: Path, tid: object, name: str) -> bool:
+def waits_for(root: Path, tid: object, name: str) -> bool:
     if not counts(root) or _inside() or not isinstance(tid, str):
         return False
     mine = _answers(root)
@@ -514,7 +514,7 @@ def gated(root: Path, tid: object, name: str) -> bool:
 def goes_to(root: Path, tid: str, frm: object) -> bool:
     """Is `frm` the workspace whose request this ticket was made for? The ticket's file and the cards in it
     are a helper's to write, the note is not."""
-    if not gated(root, tid, REQUEST):
+    if not waits_for(root, tid, REQUEST):
         return True
     return ((_answers(root).get(tid) or {}).get(REQUEST) or {}).get("to") == frm
 
@@ -526,7 +526,7 @@ def plan_ticket(root: Path, t: dict) -> dict:
     def real(q) -> bool:
         return not isinstance(q, dict) or q.get("answer") is None or answer_here(root, t.get("id"), q)
 
-    first = t.get("plan_first") or gated(root, t.get("id"), PLAN)
+    first = t.get("plan_first") or waits_for(root, t.get("id"), PLAN)
     qs = [q if real(q) else {**q, "answer": None} for q in t.get("questions") or []]
     return {**t, "plan_first": first, "questions": qs}
 

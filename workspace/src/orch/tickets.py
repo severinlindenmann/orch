@@ -1557,7 +1557,7 @@ def create(
     if plan_first:  # ORCH-6679: noted where a helper cannot take it away
         from orch import startnote
 
-        startnote.gate(root, ticket["id"], startnote.PLAN)
+        startnote.note_wait(root, ticket["id"], startnote.PLAN)
     save(
         root, ticket
     )  # under the ticket lock; it also refuses an id that appeared meanwhile (revision differs)
