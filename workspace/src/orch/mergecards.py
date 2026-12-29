@@ -96,7 +96,7 @@ def _ask_full_check(root: Path, tid: str, url: str) -> str:
     """Put the pull request in the merge queue, which only checks one that has a Merge card. The line the new
     card says about it, or ALREADY when a group of its own was green on this commit."""
     try:
-        # --check-only: said outright, so a card answered before the add is in line never lets the queue merge.
+        # --check-only: said outright, so a card answered before the add never lets the queue merge.
         # A queue too old to know it refuses, and nothing is added
         argv = [*mergequeue.Queue(root).add_args(url, tid), "--check-only"]
     except Refused:
