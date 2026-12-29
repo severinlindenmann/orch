@@ -324,7 +324,8 @@ def _count_name(name: str) -> bool:
 
 # ORCH-6622: orch's own run id (runs.py: `r_` and 8 random letters) and the number of one of its calls
 # (`r_pw4xq26r:1`, the helper spend log): the random letters may spell "pw" or "key". Only this shape:
-# the whole id, `:` with no blank, at most three digits, then as after a count only what closes a field (_COUNT_CLOSE).
+# the whole id, `:` with no blank, at most three digits, then only what closes
+# a field, as after a count (_COUNT_CLOSE).
 _RUN_ID = re.compile(r"r_[a-z0-9]{8}")
 _CALL_NUMBER = re.compile(r"[0-9]{1,3}+(?=[`\"']?+\.?+(?:\s|\Z|[,;|)\]}](?:[\s`\"',;|)\]}]|\Z)))")
 _BLANK = re.compile(r"[ \t\r]*+")
