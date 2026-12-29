@@ -162,7 +162,11 @@ $hold = @()
 if ($tested) { $hold = @("--constraints", $tested, "--build-constraints", $tested) }
 else { Write-Host "Note: no list of tested package versions could be used, so uv picks the newest ones." }
 # Compiled now, not at the first start: a fresh PC compiled while the new dashboard built its first view (ORCH-6518).
+# uv gives compiling 60 seconds, then takes the whole install back: a slow computer gets ten minutes (ORCH-6621).
+$ownLimit = -not $env:UV_COMPILE_BYTECODE_TIMEOUT
+if ($ownLimit) { $env:UV_COMPILE_BYTECODE_TIMEOUT = "600" }
 uv tool install --reinstall --refresh --compile-bytecode @hold --python (Join-Path $pyHome.FullName "python.exe") $spec
+if ($ownLimit) { Remove-Item Env:UV_COMPILE_BYTECODE_TIMEOUT }  # this window stays as it was
 if ($testedTmp) { Remove-Item -LiteralPath $testedTmp -Force -ErrorAction SilentlyContinue }
 if ($LASTEXITCODE -ne 0) {
     throw "orch install stopped while installing orch with uv (exit code $LASTEXITCODE; its details are above). Next: read uv's lines above for the reason, then run the install line again; if they say 'untrusted mount point' (os error 448), run it once in a PowerShell window on this computer's own screen instead of over SSH."
