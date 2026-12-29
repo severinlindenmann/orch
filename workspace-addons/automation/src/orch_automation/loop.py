@@ -779,7 +779,10 @@ class Scheduler:
                 here = {x.get("id") for x in t["questions"] if isinstance(x, dict)}
                 # in place: own_questions reads it for the next one
                 acted[:] = [a for a in acted if a in here] + [q["id"]]
+                if not syncapproval.use(self.root, t["id"], q):
+                    break
                 if not orchcli.set_ext(self.root, t, acted=acted):
+                    syncapproval.use(self.root, t["id"], q, used=False)
                     break  # the ticket changed: look again next pass
                 t["revision"] = (t.get("revision") or 0) + 1
                 may = startrule.ask("try_again", t)

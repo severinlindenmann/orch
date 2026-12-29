@@ -857,6 +857,10 @@ def write(root: Path, ticket: dict) -> None:
     settle_waits(ticket)
     p = ticket_path(root, ticket["id"])
     people.stamp_lines(root, history.created_lines(ticket))  # new lines name the person and device (list on)
+    if given := history.created_answers(ticket):  # ORCH-6679: before the file, so nobody acts on it unnoted
+        from orch import startnote
+
+        startnote.answered(root, ticket["id"], given)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".tmp-{ticket['id']}-", suffix=".json")
     try:
@@ -1550,6 +1554,10 @@ def create(
     history.created("status", ticket)  # ORCH-5298: made on this computer
     if tid is not None and ticket_path(root, tid).exists():
         raise Refused(f"That ticket already exists. Open it with: orch ticket show {tid}")
+    if plan_first:  # ORCH-6679: noted where a helper cannot take it away
+        from orch import startnote
+
+        startnote.note_wait(root, ticket["id"], startnote.PLAN)
     save(
         root, ticket
     )  # under the ticket lock; it also refuses an id that appeared meanwhile (revision differs)

@@ -1331,7 +1331,7 @@ window.DOCS_SAMPLE = {
    ],
    "good": [
     "It does not stop data from leaving: what a helper can read, it can send to any address it may reach, its AI service included.",
-    "The helper can read the files in the workspace, a .env file too. It can't read the workspace's kept keys, messages or recorded conversations.",
+    "The helper can read the files in the workspace, a .env file and the messages in the inbox too. It can't read the workspace's kept keys or recorded conversations.",
     "It never gets your GitHub sign-in. To let it push, store a GitHub token for this workspace's repositories only.",
     "A helper gets your subscription's sign-in without the part that renews it. If orch can't hand it over for your helper tool yet, no helper starts and the ticket says so; an API key still works.",
     "Windows is not covered yet: there a helper can still open every file you can and reach any address."

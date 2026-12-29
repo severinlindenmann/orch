@@ -109,14 +109,16 @@ def parts_inside(path: Path, *folders: Path) -> tuple[Path, tuple[str, ...]] | N
 
 def helpers_place(path: Path, root: Path) -> tuple[Path, tuple[str, ...]] | None:
     """With the helper sandbox on: the folder limited helpers write in that `path` leads through (this
-    workspace, or its tickets' copies of projects) and the parts below it. A helper may have put a link there
+    workspace, its tickets' copies of projects, or their test folders ~/.orch-test/<ticket>-... and
+    ~/orch-wt/<ticket>-...) and the parts below it. A helper may have put a link there
     to a file that is closed to it, so such a file is read without following any. Else None."""
     from orch import sandbox, worktrees
 
     if not sandbox.any_on(root):
         return None
     copies = worktrees.copies_dir(root)
-    return parts_inside(path, Path(root), *([copies] if copies else []))
+    own = [Path.home() / d for d in (".orch-test", "orch-wt")]  # as sandbox_macos opens them (_COPIES)
+    return parts_inside(path, Path(root), *([copies] if copies else []), *own)
 
 
 def read_unlinked(folder: Path, parts: tuple[str, ...], max_bytes: int) -> bytes | None:

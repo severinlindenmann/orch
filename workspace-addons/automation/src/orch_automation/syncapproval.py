@@ -115,17 +115,32 @@ def status_here(root, ticket):
         return False
 
 
+def use(root, tid, question, used=True):
+    """With the sandbox on: note out of a helper's reach that this answer is acted on now (ORCH-6679; the
+    ticket's own `acted` list is in a file a helper writes). False: it could not be noted, so start nothing."""
+    if _core() is None:
+        return True
+    from orch import startnote
+
+    return startnote.answer_used(root, tid, question["id"], used)
+
+
 def question_here(root, tid, question):
     """May this automation question start a run on this computer (ORCH-5175, ORCH-5298)? Core's rules, on the
     ticket as it is stored: with sync on, an open question only when it was asked on this computer
-    (history.asked_here), an answered one only when its answer was given here (history.answer_proven). A question
+    (history.asked_here), an answered one only when its answer was given here (history.answer_proven). With
+    the sandbox on, also without sync, an answer counts only when orch recorded it. A question
     or an answer that came through sync decides nothing here. Never raises (an error is a no)."""
     try:
         core = _core()
         if core is None:
             return not sync_on(root)
+        from orch import startnote
+
+        if startnote.was_used(root, tid, question):
+            return False
         if not core.sync_enabled(root):
-            return True
+            return core.acted_json(root, {"id": tid, "questions": [question]})["questions"][0] is question
         from orch import tickets
 
         raw = tickets.load(root, tid)

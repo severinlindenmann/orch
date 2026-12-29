@@ -17,7 +17,15 @@ in the sandbox cannot end the note; the end of its run does.
 
 While the sandbox is on for the workspace or any of its tickets (one helper may reach the files of another
 ticket), only the note counts. With it off everywhere the files count as before; a waiting start is noted all
-the same, so it is still known when a person turns the sandbox on."""
+the same, so it is still known when a person turns the sandbox on.
+
+An answer (ORCH-6679) can send words to another workspace, start work, merge or deploy, and a helper writes
+the ticket's file. While the sandbox is on, every answer orch records is noted in `helper-answers.json`, a sum
+over what was asked and answered, by whom and when:
+{<workspace>: {<ticket>: {<question id>: {"sum", "used"?, "over"?, "merge"?, "at"?, "no"?}}}}
+Also noted: what a ticket waits for ("+request", "+plan"), so taking it out of the file does not end the wait.
+Code that acts on an answer asks `answer_here` (history.acted_ticket, history.answer_proven) and leaves one
+that is not noted. Turning the sandbox on notes the answers that stand then: until then the files counted."""
 
 from __future__ import annotations
 
@@ -30,6 +38,10 @@ from pathlib import Path
 from orch.errors import Refused
 
 FILE = "helper-starts.json"
+ANSWERS = "helper-answers.json"
+# next to a ticket's question ids: it has another workspace's request card / a plan that waits for a yes
+REQUEST, PLAN = "+request", "+plan"
+ALL = ""  # no ticket has this id: under it, that the answers were noted when the sandbox was turned on
 FIELDS = ("by", "agent", "mode", "start_opts", "retry_of", "prepare", "credit", "subscription")
 PIDS = ("pid", "pid_started", "agent_pid", "agent_pid_started")
 WORDS = ("id", "at", "by", "kind", "text", "via", "phone", "human")  # of an input: what its note covers
@@ -305,3 +317,268 @@ def messages(root: Path, tid: str, items: list[dict], read: bool = False) -> lis
             i = {k: v for k, v in i.items() if k != "wake"}
             out.append({**i, "wake": noted["wake"]} if noted.get("wake") else i)
     return out
+
+
+# ------------------------------------------------------------------ answers (ORCH-6679)
+
+_SEEN: tuple[tuple | None, dict] = (None, {})  # the file as last read; nobody changes what is in it
+
+
+def _inside() -> bool:
+    """This is a limited helper's own orch command: it cannot read the note and takes its tickets as they are.
+    What acts on an answer runs outside."""
+    from orch import runtoken
+
+    return runtoken._NOW is not None
+
+
+def _answers(root: Path) -> dict:
+    """This workspace's noted answers; {} when there are none or the file cannot be read: then none counts."""
+    from orch import config
+
+    global _SEEN
+    try:
+        p = _file().with_name(ANSWERS)
+        st = p.stat()
+        mark = (str(p), st.st_mtime_ns, st.st_size, st.st_ino)
+        if _SEEN[0] != mark:  # asked for every ticket
+            doc = json.loads(p.read_text(encoding="utf-8"))
+            _SEEN = (mark, doc if isinstance(doc, dict) else {})
+    except (OSError, ValueError, Refused):
+        return {}
+    mine = _SEEN[1].get(config._perm_key(root))
+    return mine if isinstance(mine, dict) else {}
+
+
+def _answers_change(root: Path, change) -> None:
+    """change(this workspace's answers), read and written under the one lock."""
+    from orch import config
+
+    p = _file().with_name(ANSWERS)
+    with config._writing(p.with_name(".helper-answers.lock"), p):
+        doc, top = config._read_for_write(p), config._perm_key(root)
+        mine = dict(doc[top]) if isinstance(doc.get(top), dict) else {}
+        change(mine)
+        doc[top] = mine
+        config._write_private(p, doc)
+
+
+def _answer_sum(q: dict) -> str | None:
+    from orch import history
+
+    d = history._digest("answers", q)  # what was asked, the answer, who and how; None: it proves nothing
+    more = history._digest("request", q.get("request"))  # the card of another workspace's request
+    said = json.dumps([d, more, q.get("answered_at"), q.get("person") is True])
+    return d and hashlib.sha256(said.encode()).hexdigest()
+
+
+def _noted(root: Path, tid: object, q: dict) -> dict | None:
+    mine = _answers(root).get(tid) if isinstance(tid, str) else None
+    noted = mine.get(q.get("id")) if isinstance(mine, dict) and isinstance(q.get("id"), str) else None
+    return noted if isinstance(noted, dict) and noted.get("sum") else None
+
+
+def _sums(questions: list) -> dict:
+    from orch import review
+
+    out = {}
+    for q in questions:
+        if not (isinstance(q, dict) and isinstance(q.get("id"), str) and not q["id"].startswith("+")):
+            continue  # "+": orch's own entries (note_wait), whatever id a file gives a question
+        if q.get("answer") is not None:
+            out[q["id"]] = {"sum": _answer_sum(q)}
+            if url := review.merge_url(q):
+                out[q["id"]] |= {"merge": url, "at": q.get("answered_at")}  # lost_merges
+            if isinstance(q.get("decision"), dict) and q["decision"].get("replaced_by"):
+                out[q["id"]]["over"] = True
+    return out
+
+
+def answered(root: Path, tid: str, questions: list[dict]) -> None:
+    """orch itself records these answers (tickets.write, before they are in the file)."""
+    if not questions or not counts(root):
+        return
+    new = _sums(questions)
+    olds = {(q.get("decision") or {}).get("replaces") for q in questions}
+
+    def change(mine: dict) -> None:
+        had = {k: {**v, "over": True} if k in olds else v for k, v in (mine.get(tid) or {}).items()}
+        mine[tid] = {**had, **new}
+
+    try:
+        _answers_change(root, change)
+    except (Refused, OSError) as e:
+        if _inside() or not any(str(q.get("answered_by") or "").startswith("human:") for q in questions):
+            return  # no person's answer: it only starts nothing
+        if isinstance(e, Refused):
+            raise
+        raise Refused(
+            f"Your answer is not saved: orch cannot write {ANSWERS} in its own folder ({e.strerror or e}). "
+            "Free some space or make the folder writable, then answer again."
+        ) from None
+
+
+def _in_files(root: Path) -> dict:
+    """What the ticket files say now, in the note's shape."""
+    from orch import runs, tickets
+
+    now = {}
+    for t in tickets.list_all(root, include_general=True):
+        sums = _sums(t.get("questions") or [])
+        did = []  # acted on already, as each part notes it on the ticket
+        for part in (t.get("ext") or {}).values():
+            if isinstance(part, dict):
+                for ids in (part.get("answers_done"), part.get("acted")):
+                    did += ids if isinstance(ids, list) else []  # a helper may have written anything there
+        sums = {k: {**v, "used": True} if k in did else v for k, v in sums.items()}
+        if any(isinstance(q, dict) and q.get("kind") == "relay:request" for q in t.get("questions") or []):
+            r = (t.get("ext") or {}).get("relay")
+            sums[REQUEST] = {"to": r.get("from") if isinstance(r, dict) else None}
+        if runs._plan_open(t):
+            sums[PLAN] = {}
+        if sums:
+            now[t["id"]] = sums
+    return now
+
+
+def answers_stand(root: Path) -> None:
+    """The sandbox is about to be turned on: the answers in the files now are the ones that count, but not one
+    it refused before (answers_refused). A wait, and a Merge card's answer, is not forgotten."""
+    now = _in_files(root)
+
+    def change(mine: dict) -> None:
+        for tid, had in mine.items():
+            for key, old in had.items():
+                v = (now.get(tid) or {}).get(key)
+                if v is None:
+                    if key.startswith("+") or "merge" in old or "no" in old:
+                        now.setdefault(tid, {})[key] = old
+                elif key.startswith("+") or (v.get("sum") and old.get("no") == v["sum"]):
+                    now[tid][key] = old
+                elif old.get("sum") == v.get("sum"):
+                    v |= {k: True for k in ("used", "over") if old.get(k)}
+        now[ALL] = {"+noted": {}}
+        mine.clear()
+        mine.update(now)
+
+    _answers_change(root, change)
+
+
+def answers_refused(root: Path) -> None:
+    """The sandbox is about to be turned off everywhere: an answer in a file that orch did not note stays
+    refused when it is turned on again. Not for a workspace that was on before orch noted answers:
+    there nobody can tell, and turning it off and on takes them in."""
+    if not _answers(root).get(ALL):
+        return
+    now = _in_files(root)
+
+    def change(mine: dict) -> None:
+        for tid, sums in now.items():
+            for qid, v in sums.items():
+                old = (mine.get(tid) or {}).get(qid) or {}
+                if v.get("sum") and old.get("sum") != v["sum"]:
+                    mine[tid] = {**(mine.get(tid) or {}), qid: {**old, "no": v["sum"]}}
+
+    _answers_change(root, change)
+
+
+def note_wait(root: Path, tid: str, name: str, on: bool = True, **more) -> None:
+    """While the sandbox is on: keep out of a helper's reach that this ticket waits (REQUEST, with `to`: the
+    workspace that asked; PLAN). on False: it does not after all."""
+
+    def change(mine: dict) -> None:
+        had = {k: v for k, v in (mine.get(tid) or {}).items() if k != name}
+        mine[tid] = {**had, name: more} if on else had
+
+    if counts(root):
+        _answers_change(root, change)
+
+
+def unreadable(root: Path) -> bool:
+    """The note is there and cannot be read now: nobody can tell what waits."""
+    try:
+        return not isinstance(json.loads(_file().with_name(ANSWERS).read_text(encoding="utf-8")), dict)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, Refused):
+        return True
+
+
+def waits_for(root: Path, tid: object, name: str) -> bool:
+    if not counts(root) or _inside() or not isinstance(tid, str):
+        return False
+    mine = _answers(root)
+    return name in (mine.get(tid) or {}) if mine else unreadable(root)
+
+
+def goes_to(root: Path, tid: str, frm: object) -> bool:
+    """Is `frm` the workspace whose request this ticket was made for? The ticket's file and the cards in it
+    are a helper's to write, the note is not."""
+    if not waits_for(root, tid, REQUEST):
+        return True
+    return ((_answers(root).get(tid) or {}).get(REQUEST) or {}).get("to") == frm
+
+
+def plan_ticket(root: Path, t: dict) -> dict:
+    """The ticket as whoever asks "has the person said yes to its plan?" reads it: "Show plan first" as it was
+    set, and no yes that orch did not record."""
+
+    def real(q) -> bool:
+        return not isinstance(q, dict) or q.get("answer") is None or answer_here(root, t.get("id"), q)
+
+    first = t.get("plan_first") or waits_for(root, t.get("id"), PLAN)
+    qs = [q if real(q) else {**q, "answer": None} for q in t.get("questions") or []]
+    return {**t, "plan_first": first, "questions": qs}
+
+
+def answer_here(root: Path, tid: object, q: dict) -> bool:
+    """May orch act on this answer, as the ticket's file has it? With the sandbox on only when orch noted
+    exactly this one and the person has not changed it since."""
+    if not counts(root) or _inside():
+        return True
+    noted = _noted(root, tid, q)
+    return noted is not None and not noted.get("over") and noted["sum"] == _answer_sum(q)
+
+
+def lost_merges(root: Path, rows: list[dict]) -> list[tuple[str, str]]:
+    """(pull request, when) of every noted answer on a Merge card that `rows`, the very tickets the caller
+    goes by, do not hold as noted. The newest answer decides there: a "send back" taken out of its file, or a
+    ticket a helper made drop out of the list, must not bring an older Merge back."""
+    if not counts(root) or _inside():
+        return []
+    noted = [
+        (tid, qid, v) for tid, mine in _answers(root).items() for qid, v in mine.items() if v.get("merge")
+    ]
+    of = {tid for tid, _, _ in noted}
+    here = {
+        (t["id"], q.get("id"), _answer_sum(q))
+        for t in rows
+        if t.get("id") in of
+        for q in t.get("questions") or []
+        if isinstance(q, dict)
+    }
+    return [(v["merge"], str(v.get("at") or "")) for tid, qid, v in noted if (tid, qid, v["sum"]) not in here]
+
+
+def answer_used(root: Path, tid: str, qid: str, used: bool = True) -> bool:
+    """orch acts on this answer (used False: it did not after all): once, whatever the ticket's file says
+    later. False when that could not be noted: then nothing may start on it."""
+    if not counts(root):
+        return True
+    found: list[bool] = []
+
+    def change(mine: dict) -> None:
+        got = mine.get(tid)
+        if isinstance(got, dict) and isinstance(got.get(qid), dict):
+            new = {k: v for k, v in got[qid].items() if k != "used"}
+            mine[tid] = {**got, qid: {**new, "used": True} if used else new}
+            found.append(True)
+
+    with contextlib.suppress(Refused, OSError):
+        _answers_change(root, change)
+        return bool(found)
+    return False
+
+
+def was_used(root: Path, tid: str, q: dict) -> bool:
+    return counts(root) and bool((_noted(root, tid, q) or {}).get("used"))

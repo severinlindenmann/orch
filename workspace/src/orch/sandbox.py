@@ -193,8 +193,23 @@ def effective(root: Path | None, tid: str | None = None) -> dict:
 
 def any_on(root: Path) -> bool:
     """The sandbox is on for the workspace or for one of its tickets."""
-    mine = _mine(root)
+    return _on_somewhere(_mine(root))
+
+
+def _on_somewhere(mine: dict) -> bool:
     return any(d.get("mode", "off") != "off" for d in (mine, *mine.get("tickets", {}).values()))
+
+
+def _note_answers(root: Path) -> None:
+    from orch import startnote
+
+    startnote.answers_stand(root)  # ORCH-6679: from here on only a noted answer is acted on
+
+
+def _note_refused(root: Path) -> None:
+    from orch import startnote
+
+    startnote.answers_refused(root)
 
 
 def limiting(root: Path | None, tid: str | None = None) -> bool:
@@ -313,8 +328,13 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
             )
         if name == "mode" and new not in (None, "off") and "chat" not in mine:
             mine["chat"] = tickets.general_id(root)  # no helper was limited before, so the files say it
+        was_on = _on_somewhere(mine)
+        if name == "mode" and new not in (None, "off") and not was_on:
+            _note_answers(root)
         if not tid:
             mine[name] = new
+            if was_on and not _on_somewhere(mine):
+                _note_refused(root)
             return
         all_t = dict(mine.get("tickets", {}))
         own = dict(all_t.get(tid, {}))
@@ -327,6 +347,8 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
         else:
             all_t.pop(tid, None)
         mine["tickets"] = all_t
+        if was_on and not _on_somewhere(mine):
+            _note_refused(root)
 
     _save(root, change)
     return effective(root, tid)
