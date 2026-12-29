@@ -198,6 +198,10 @@ def test_the_build_never_waits_for_the_connected_servers(ws, monkeypatch, quick_
 
 
 def test_a_part_that_ends_late_reaches_the_page_by_itself(ws, monkeypatch, quick_limits):
+    # The tickets are always in time here: when they are late too, the build ends before it asks for the spaces and
+    # names only the tickets (a GitHub machine at its limit, ORCH-6690).
+    seen = data.load_live_tickets(ws, None)
+    monkeypatch.setattr(data, "load_live_tickets", lambda *a, **k: seen)
     cache = _cache(ws)
     go, real = threading.Event(), data.load_spaces
     try:
@@ -207,7 +211,8 @@ def test_a_part_that_ends_late_reaches_the_page_by_itself(ws, monkeypatch, quick
         assert state["spaces"] == real(ws) and _late(state)["spaces"]["since"]
         go.set()
         until = time.monotonic() + 10
-        while cache.state["late"] and time.monotonic() < until:
+        # both: a build begun before the hang may be stored now, with the old spaces and nothing late
+        while (cache.state["spaces"] != [{"id": "new"}] or cache.state["late"]) and time.monotonic() < until:
             time.sleep(0.02)
         assert cache.state["spaces"] == [{"id": "new"}] and cache.state["late"] == []
     finally:
