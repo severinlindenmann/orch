@@ -549,6 +549,18 @@ def _why_stopped(root: Path, drv, spec, since: float) -> str:
     return out
 
 
+def _sign_in_note(drv, spec, rec: dict) -> str | None:
+    """After a start that did not run because nobody is signed in at the computer (Windows, ORCH-6669)."""
+    if not drv.status(spec).signed_out:
+        return None
+    then = (
+        "It starts when you sign in there."
+        if rec.get("auto")
+        else f"Sign in there, then start it: orch services start {rec['id']}"
+    )
+    return f"{rec['name']} is not running: {watch.SIGN_IN_WHY}. {then}"
+
+
 def _no_log_why(root: Path, drv, spec, since: float) -> str:
     """launchd ended the job with 78 before it ran and wrote no log: it could not open the log or the folder."""
     try:
@@ -698,6 +710,8 @@ def cmd_add(args, root: Path) -> int:
         nxt = f"Added {rec['name']}; it is running."
     elif verdict == "starting":
         nxt = f"Added {rec['name']}; it was started and is still starting. Check later: orch services list"
+    elif args.start and (waits := _sign_in_note(drv, spec, rec)):
+        nxt = f"Added {rec['name']}. {waits}"
     elif args.start:
         nxt = (
             f"Added {rec['name']} and started it, but it did not stay running."
@@ -808,7 +822,7 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
     if verdict == "starting":
         nxt = f"{rec['name']} is still starting. Check later: orch services list"
     elif verdict is not None and (verdict == "stopped" or row["state"] != "running"):
-        nxt = (
+        nxt = _sign_in_note(drv, spec, rec) or (
             f"{rec['name']} did not stay running."
             f"{_why_stopped(root, drv, spec, started) or _no_log_why(root, drv, spec, started)}"
             f" Read its log: orch services log {sid}"
