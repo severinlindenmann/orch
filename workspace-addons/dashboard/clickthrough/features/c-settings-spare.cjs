@@ -32,6 +32,8 @@ module.exports = {
 
     await k('spare-choose').click();
     must(/works without asking and can read it/.test(await dlg.innerText()), 'the sign-in window does not say what happens to the key');
+    // the window preselects the first stored key, and an earlier click-through may have left one (ORCH-6671)
+    await dlg.locator('select[name="key"]').selectOption('spare-key');
     await act('spare.use', () => dlg.getByRole('button', { name: 'Save and switch on' }).click());
     await reload();
     await k('spare-chosen').waitFor();

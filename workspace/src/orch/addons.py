@@ -4378,14 +4378,6 @@ def _write_atomic(p: Path, text: str) -> None:
         raise
 
 
-def _stored_sha() -> str | None:
-    try:
-        d = json.loads((home() / "installed.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return _sha_or_none(d.get("sha")) if isinstance(d, dict) else None
-
-
 def _save_installed(sha: str | None, release: int | str | None = None, pending: dict | None = None) -> None:
     """The commit this install came from and, when known, its release (what a person reads: 33 or "33.1").
     pending: no commit was known at install time; the ref and time it was installed from, so the commit and
@@ -4855,10 +4847,11 @@ def update(
 ) -> list[str]:
     """Reinstall orch + every installed add-on together, then refresh this project's skills and blocks.
     after_install: the install script just put a bare orch in place; put the registered add-ons back."""
-    if after_install:
-        from orch import updateinfo
+    from orch import updateinfo
 
-        sha_now = _source_sha() or _sha_or_none(updateinfo.origin_sha())  # no network: what uv recorded
+    if after_install:
+        # what the installed code says, else the source's newest, else (no network) what uv recorded
+        sha_now = updateinfo.built()["sha"] or _source_sha() or _sha_or_none(updateinfo.origin_sha())
         import time
 
         _save_installed(
@@ -4887,7 +4880,7 @@ def update(
             "time": time.time(),
             "orch": _orch_version(),
             "addons": {e["name"]: e["version"] for e in registry()},
-            "sha": _stored_sha(),
+            "sha": updateinfo.installed()["sha"],
             "release": _stored_release(),
             "notes": updatenotes.ids(),
         }
@@ -4936,15 +4929,20 @@ def update(
         _say("\n".join(setup_lines))
     if notes is not None:
         notes.extend(setup_lines)
-    sha = _source_sha()
+    # the commit of the code that now runs; the source may answer with another one (ORCH-6673)
+    sha = updateinfo.built()["sha"] or _source_sha()
     if before is not None:
         lines, _changed = _update_lines(before, found, sha)
-        from orch import updateinfo, updatenotes
+        from orch import updatenotes
 
         new_release, more = updateinfo.after_update(before.get("sha"), before.get("release"), sha, root)
         lines += more  # "Updated orch 15 → 16", then what changed
         if arrived := updatenotes.arrived(before.get("notes")):
             lines += [updatenotes.HEADING, *[f"  - {t}" for t in arrived]]
+        # No commit answer: drop the old number so it is not shown for the new code; remember what was
+        # installed so the commit and release are looked up once GitHub answers again. Written before the
+        # restart, which can take the process that started this update with it (ORCH-6673).
+        _save_installed(sha, new_release, None if sha else _pending_install(before["time"]))
         if not json_output:
             _say("\n".join(lines))
         restart_lines = _restart_updated(root)  # whatever changed: what runs is the old install
@@ -4966,7 +4964,4 @@ def update(
             if entry["name"] in found:
                 entry["version"] = found[entry["name"]]["version"]
         _save_registry(reg)
-        # No commit answer: drop the old number so it is not shown for the new code; remember what was
-        # installed so the commit and release are looked up once GitHub answers again.
-        _save_installed(sha, new_release, None if sha else _pending_install(before["time"]))
     return done

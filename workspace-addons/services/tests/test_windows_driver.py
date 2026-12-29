@@ -42,6 +42,8 @@ if verb == "/Create":
     print(f'SUCCESS: The scheduled task "{{name}}" has successfully been created.')
 elif not file.exists():
     print("ERROR: The system cannot find the file specified.", file=sys.stderr); sys.exit(1)
+elif verb == "/Run" and os.environ.get("FAKE_ST_SIGNED_OUT"):
+    pass
 elif verb == "/Run":
     ns = {{"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}}
     root = ET.fromstring(file.read_text(encoding="utf-8").split("\n", 1)[1])
@@ -382,3 +384,69 @@ def test_keeper_rotates_a_big_log_before_it_starts_the_program(tmp_path, monkeyp
     assert (tmp_path / "logs" / "svc.log.1").read_text(encoding="utf-8") == "old\n" * 50
     text = log.read_text(encoding="utf-8")
     assert "fresh run" in text and "old" not in text.replace("svc.log.1", "")
+
+
+# ---------------------------------------------------------------- nobody signed in at the computer (ORCH-6669)
+
+
+@pytest.fixture
+def signed_out(monkeypatch, st):
+    """Over SSH with nobody signed in: Task Scheduler takes /Run and starts nothing (seen on Windows 11)."""
+    from orch_services import cli, winproc
+
+    state = {"in": False}
+    monkeypatch.setattr(winproc, "signed_in", lambda: state["in"])
+    monkeypatch.setenv("FAKE_ST_SIGNED_OUT", "1")
+    monkeypatch.setattr(cli, "SETTLE_QUIET", 0.2)
+    return state
+
+
+WHY = "Windows runs a service only while you are signed in at this computer"
+ARGV = ("--", sys.executable, "-c", "pass")
+
+
+def test_add_and_start_say_that_windows_waits_for_the_sign_in(wcli, signed_out):
+    code, out = jrun(wcli, "add", "Web", "--id", "web", "--start", *ARGV)
+    assert code == 0, out
+    assert WHY in out["next"] and "did not stay running" not in out["next"]
+    assert "orch services start web" in out["next"]  # not on by itself: nothing starts it at sign-in
+    for verb in ("start", "restart"):
+        code, out = jrun(wcli, verb, "web")
+        assert code == 0 and WHY in out["next"] and "did not stay running" not in out["next"], out
+        assert out["service"]["state"] == "stopped" and WHY in out["service"]["health"]["text"]
+
+
+def test_no_keeps_stopping_question_while_nobody_is_signed_in(wcli, signed_out):
+    jrun(wcli, "add", "Web", "--id", "web", "--start", *ARGV)
+    for _ in range(5):
+        code, out = jrun(wcli, "check")
+        row = out["checked"][0]
+        assert code == 0 and not row["failing"] and not row.get("unhealthy"), out
+        assert "Asked" not in str(row.get("did"))
+    # signed in now: it was never set to start by itself, so it is stopped, not failing
+    signed_out["in"] = True
+    for _ in range(5):
+        code, out = jrun(wcli, "check")
+        assert not out["checked"][0]["failing"], out
+
+
+def test_a_service_that_starts_by_itself_says_it_starts_at_sign_in(wcli, signed_out):
+    code, out = jrun(wcli, "add", "Web", "--id", "web", "--auto", "--start", *ARGV)
+    assert code == 0 and WHY in out["next"] and "starts when you sign in" in out["next"], out
+
+
+def test_signed_in_is_unknown_off_windows():
+    from orch_services import winproc
+
+    if sys.platform != "win32":
+        assert winproc.signed_in() is None
+
+
+def test_a_sign_in_before_the_first_check_asks_nothing_and_says_why_it_is_stopped(wcli, signed_out):
+    jrun(wcli, "add", "Web", "--id", "web", "--start", *ARGV)
+    signed_out["in"] = True
+    for _ in range(5):
+        code, out = jrun(wcli, "check")
+        row = out["checked"][0]
+        assert code == 0 and not row["failing"], out
+        assert row["health"]["text"].startswith("Not started: nobody was signed in"), out

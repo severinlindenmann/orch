@@ -9,7 +9,7 @@ import os
 import sys
 from pathlib import Path
 
-from orch import addons, autostart, cardtext, config, history, look, pagelaunch, services, term
+from orch import addons, autostart, cardtext, config, history, look, pagelaunch, services, startguard, term
 from orch.errors import Refused
 
 
@@ -208,7 +208,7 @@ def _services_cmd(args, root: Path) -> None:
             names = [r["addon"] for r in stopped if r.get("stopped")]
             failed = _failed_rows(stopped)
             if names or not failed:
-                print(f"Stopped in {root.name}: " + (", ".join(names) or "nothing was running"))
+                print(f"Stopped in {root.name}: " + (", ".join(names) or "nothing was running"), flush=True)
             for r in failed:
                 print(f"Could not stop {r['addon']} in {root.name}: {r['error']}")
         if _failed_rows(stopped):
@@ -754,5 +754,8 @@ def dispatch(args, root: Path) -> bool:
         from orch import normalprio
 
         normalprio.lift_self()  # ORCH-3615: what it starts inherits this process's priority
+        with startguard.armed(root, args.json):  # ORCH-6675: never a start that does not come back
+            _services_cmd(args, root)
+        return True
     _services_cmd(args, root)
     return True

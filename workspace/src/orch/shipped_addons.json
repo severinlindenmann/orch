@@ -2380,7 +2380,9 @@
   "docs": "docs.json",
   "docs_pages": [
    {
-    "good": [],
+    "good": [
+     "On Windows a job runs only while you are signed in at the computer."
+    ],
     "icon": "box",
     "id": "services",
     "one": "Background jobs, like a preview or a watcher, kept running by the computer itself.",

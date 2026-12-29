@@ -334,6 +334,8 @@ def add(
             old.pop("leave", None)  # asked out while its group ran, then wanted again: it stays
             if ticket and (move or not old.get("ticket")):
                 old["ticket"] = ticket
+            if extra.get("check_only"):
+                old["check_only"] = True
             if first and not old.get("first"):
                 old["first"] = True
                 if old.get("state") == WAITING:
@@ -352,6 +354,8 @@ def add(
         row.update(extra, state=WAITING, why="waiting in line")
         if old and old.get("proved"):  # the commit its own queue group was green on (ORCH-6107)
             row["proved"] = old["proved"]
+        if old and old.get("check_only"):  # a person merges it: the queue only ever checks it (ORCH-6658)
+            row["check_only"] = True
         if first:
             row["first"] = True
             _to_front(rows, row)

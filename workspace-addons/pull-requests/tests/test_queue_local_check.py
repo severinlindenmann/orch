@@ -57,7 +57,7 @@ class StatusHub(FakeGitHub):
 class BuiltGit(FakeGit):
     """FakeGit that remembers which pull requests the last group commit holds (the fake check looks at it)."""
 
-    def build(self, base_sha, heads):
+    def build(self, base_sha, heads, titles=None):
         sha, inc, con = super().build(base_sha, heads)
         self.last = inc
         return sha, inc, con

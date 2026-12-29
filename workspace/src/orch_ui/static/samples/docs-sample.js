@@ -3203,7 +3203,9 @@ window.DOCS_SAMPLE = {
      "end": true
     }
    ],
-   "good": [],
+   "good": [
+    "On Windows a job runs only while you are signed in at the computer."
+   ],
    "related": [],
    "tech": {
     "cmds": [
