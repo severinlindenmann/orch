@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import time
+from types import SimpleNamespace
 
 import pytest
 from conftest import ensure_keys
@@ -1317,7 +1318,7 @@ def test_the_new_card_says_nothing_the_helper_said_about_the_old_commit(tk, run,
         (q,) = _open(_look(root))
     assert q["id"] == "q2" and "due" not in q  # a passed deadline is not asked for again
     assert (q["if_wait"], q["card"]["then"]) == ("It waits", "Release 27 goes to main.")
-    assert q["recommended"] is None and len(q["facts"]) == 1 and "New commits" in q["facts"][0]
+    assert q["recommended"] is None and len(q["facts"]) == 2 and "New commits" in q["facts"][0]
     assert q["card"]["why"].startswith("Your click merges it")  # orch's own reason (ORCH-4792)
 
 
@@ -1513,3 +1514,103 @@ def test_only_orchs_own_words_in_orchs_own_place_count():
     assert says({"why": why + ghmerge.RELEASE_WHY})
     assert not says({"preview": {"paras": ["a commit", words]}})
     assert not says({"why": why + " (only a docs fix)"}) and not says({})
+
+
+# -- ORCH-6658: a renewed card never claims a full check that did not run -----------------------------------
+def _queue_card(run, tid):
+    """The card as the merge queue asks it, after a group of its own was green."""
+    from orch import mergecards
+
+    code, _, err = run(
+        "ask", tid, f"Merge the CI change of ORCH-1? {mergecards.CLAIM}", "--link", "CI change", "--open", PR,
+        "--merge", "--then", "It is merged on GitHub with your own login.", "--by", "agent:merge-queue",
+    )  # fmt: skip
+    assert code == 0, err
+    FakeGh.current.calls.clear()
+
+
+def _queue(monkeypatch, returncode=0, stderr=""):
+    """A merge queue that is on; every `queue add` is recorded."""
+    from orch import mergecards, mergequeue
+
+    added = []
+
+    def run_add(argv, **kw):
+        added.append(argv[-6:])
+        return subprocess.CompletedProcess(argv, returncode, "", stderr)
+
+    monkeypatch.setattr(
+        mergequeue.Queue, "add_args", lambda self, u, t: ["pull-requests", "queue", "add", u, "--ticket", t]
+    )
+    monkeypatch.setattr(
+        mergecards, "subprocess", SimpleNamespace(run=run_add, SubprocessError=subprocess.SubprocessError)
+    )
+    return added
+
+
+def test_a_renewed_card_without_a_merge_queue_says_only_its_own_checks_ran(tk, run, gh):
+    from orch import mergecards
+
+    root, tid = tk
+    FakeGh.tid = tid
+    _queue_card(run, tid)
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert q["action"]["head"] == NEW
+    assert q["text"] == f"Merge the CI change of ORCH-1? {mergecards.LIGHT}"
+    assert "queue group" not in json.dumps(q)
+    assert q["facts"] == [mergecards.NO_FULL_CHECK, mergecards.NO_QUEUE]
+
+
+def test_a_new_version_is_put_in_the_queue_and_the_card_says_checked_only_after_its_group(
+    tk, run, gh, monkeypatch
+):
+    from orch import mergecards
+
+    root, tid = tk
+    FakeGh.tid = tid
+    _queue_card(run, tid)
+    added = _queue(monkeypatch)
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert added == [["queue", "add", PR, "--ticket", tid, "--check-only"]]
+    assert mergecards.CLAIM not in q["text"] and q["facts"] == [mergecards.NO_FULL_CHECK, mergecards.ASKED]
+    _look(root, 20_000.0)
+    assert len(added) == 1  # one full check for one new version
+
+    mergecards.checked(root, PR, NEW)  # the queue: the group of this version was green
+    (q,) = _open(tickets.load(root, tid))
+    assert q["id"] == "q3" and q["text"].endswith(mergecards.CLAIM) and q["action"]["head"] == NEW
+    assert q["facts"] == [mergecards.QUEUE_CHECKED] and gh.merges == []
+    mergecards.checked(root, PR, NEW)
+    assert [x["id"] for x in _open(tickets.load(root, tid))] == ["q3"]  # nothing left to say
+
+
+@pytest.mark.parametrize(
+    "stderr, said",
+    [("it is a draft", "NOT_RUNNING"), ("it was checked green in its own queue group already", "ALREADY")],
+)
+def test_a_full_check_the_queue_does_not_take_is_said(tk, run, gh, monkeypatch, stderr, said):
+    from orch import mergecards
+
+    root, tid = tk
+    FakeGh.tid = tid
+    _queue_card(run, tid)
+    _queue(monkeypatch, returncode=2, stderr=stderr)
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    if said == "ALREADY":
+        assert q["text"].endswith(mergecards.CLAIM) and mergecards.QUEUE_CHECKED in q["facts"]
+    else:
+        assert q["text"].endswith(mergecards.LIGHT)
+        assert q["facts"] == [mergecards.NO_FULL_CHECK, mergecards.NOT_RUNNING]
+
+
+def test_the_queue_leaves_a_helpers_card_for_the_version_it_checked(tk, run, gh):
+    from orch import mergecards
+
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+    mergecards.checked(root, PR, HEAD)
+    assert [q["id"] for q in _open(tickets.load(root, tid))] == ["q1"]
