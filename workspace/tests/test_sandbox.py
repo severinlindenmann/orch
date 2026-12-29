@@ -256,6 +256,8 @@ def test_the_start_line_says_what_is_limited_and_that_it_is_not_yet(proj, new_ti
     line = sandbox.start_line(proj, a, platform="darwin")
     assert line.startswith("Sandbox on. Files: only the workspace and this ticket's copy.")
     assert "its AI service and 2 more addresses (data can still leave through them)" in line
+    sandbox.set_value(proj, "sandbox.hosts", "none", True)
+    assert "Network: only its AI service. orch commands" in sandbox.start_line(proj, a, platform="darwin")
     assert "Not limited yet: orch cannot limit helpers on macOS yet" in line
     for p, name in (("linux", "Linux"), ("win32", "Windows")):
         assert f"on {name} yet" in sandbox.start_line(proj, a, platform=p)

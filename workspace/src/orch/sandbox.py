@@ -367,11 +367,14 @@ def start_line(
     whose = " (narrowed for this ticket)" if s.get("narrowed") else ""
     if s["mode"] == "off":
         return "Sandbox off: this helper can read and change every file you can and reach any address."
+    only = "only its AI service"
     net = {
-        "off": "only its AI service",
-        "list": f"only its AI service and {len(s['hosts'])} more address"
+        "off": only,
+        "list": f"{only} and {len(s['hosts'])} more address"
         + ("" if len(s["hosts"]) == 1 else "es")
-        + " (data can still leave through them)",
+        + " (data can still leave through them)"
+        if s["hosts"]
+        else only,
         "open": "any address",
     }[s["network"]]
     meant = (
