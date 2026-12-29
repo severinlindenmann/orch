@@ -985,7 +985,7 @@ def _write_question(ws, answer):
 def one_card(ws, monkeypatch):
     _write_question(ws, None)
 
-    def again(root, orch_bin, state, tids):
+    def again(root, orch_bin, state, tids, beside=None):
         return (_card_state(str(state["rev"]) + "+", True) if ASKED in tids else state), set()
 
     monkeypatch.setattr(state_cache, "patch_tickets", again)
@@ -1085,3 +1085,124 @@ def test_a_card_look_that_failed_is_tried_again(one_card):
     revs.cards, revs.on_cards, revs.clients = (lambda: [ASKED]), once_broken, 1
     revs._pause(1.2)
     assert told == [[ASKED], [ASKED]]
+
+
+# ORCH-6693: an answer given in the terminal reached the open windows seconds late while other tickets were read
+
+
+def _many(n):
+    """A copy with a card for ASKED and `n` other tickets, all older than their files."""
+    state = _card_state("held", False)
+    state["tickets"] += [{"id": f"t_other{i:03d}", "status": "active", "n": 0} for i in range(n)]
+    return state
+
+
+@pytest.fixture
+def slow_reads(ws, monkeypatch):
+    """data.patch_tickets with each ticket read taking 0.1 s; `reads` says which, in order."""
+    _write_question(ws, None)
+    reads: list[str] = []
+
+    def one(root, orch_bin, state, tid):
+        reads.append(tid)
+        time.sleep(0.1)
+        rows = [{**t, "n": t.get("n", 0) + 1} if t["id"] == tid else t for t in state["tickets"]]
+        out = {**state, "tickets": rows}
+        if tid == ASKED and data.card_closed(root, tid, "q1"):
+            out["review"] = {"cards": []}
+        return out, None
+
+    def behind(rows, state, first):
+        return [t["id"] for t in state["tickets"] if t.get("n") == 0]
+
+    monkeypatch.setattr(data, "_patch_one", one)
+    monkeypatch.setattr(data, "_behind", behind)
+    monkeypatch.setattr(data, "_index_rows", lambda root: [])
+    monkeypatch.setattr(data, "load_counts", lambda *a, **k: {})
+    monkeypatch.setattr(data, "load_sessions", lambda *a, **k: [])
+    monkeypatch.setattr(data, "shape_sessions", lambda *a, **k: [])
+    return ws, reads
+
+
+def _slow_cache(ws, state):
+    cache = state_cache.StateCache(ws, data.SELF)
+    cache.kick = lambda *a, **kw: None
+    cache.state = {"runs": {}, "needs": [], **state}
+    return cache
+
+
+def test_an_answered_card_is_read_alone(slow_reads):
+    """Its quick copy read three other changed tickets first, and the answer waited for all four."""
+    ws, reads = slow_reads
+    cache = _slow_cache(ws, _many(5))
+    _write_question(ws, "A")
+    cache.follow_cards([ASKED])
+    assert _cards(cache) == 0 and reads == [ASKED]
+
+
+def test_a_card_a_click_read_in_meanwhile_is_not_read_again(slow_reads):
+    """The watcher saw the clicked ticket's file, waited for the click's copy and then read the same ticket once more."""
+    ws, reads = slow_reads
+    cache = _slow_cache(ws, _many(0))
+    _write_question(ws, "A")
+    with cache.patching:  # a click's copy is being made
+        looks = threading.Thread(target=cache.follow_cards, args=([ASKED],))
+        looks.start()
+        time.sleep(0.2)
+        cache.state = {**cache.state, "review": {"cards": []}}
+    looks.join(5)
+    assert reads == []
+
+
+def test_an_answer_goes_before_the_other_changed_tickets(slow_reads):
+    """While clicks hold the full build back the watcher reads what else changed, and looks at the cards in between."""
+    from orch_dashboard.events import Revisions
+
+    ws, reads = slow_reads
+    revs = Revisions(ws)
+    cache = state_cache.StateCache(ws, data.SELF, revs)
+    cache.kick = lambda *a, **kw: None
+    cache.state = {"runs": {}, "needs": [], **_many(5)}
+    cache.click_at, cache.in_row = time.monotonic() + 60, True  # clicks follow each other
+    revs._cards_moved()
+    threading.Timer(0.05, _write_question, (ws, "A")).start()
+    cache._changed(None)
+    assert reads[0] != ASKED and reads.index(ASKED) == 1, reads
+    assert _cards(cache) == 0
+    assert len(reads) == 4, "the other tickets are still read in"
+
+
+def test_an_answer_does_not_wait_until_every_click_is_read_into_a_slow_build(slow_reads):
+    """The clicks answered while a build ran are read into it when it ends: with 20 of them no answer reached a
+    page for as long as that took."""
+    ws, reads = slow_reads
+    held = _many(20)
+    clicked = [t["id"] for t in held["tickets"] if t["id"] != ASKED]
+    cache = _slow_cache(ws, held)
+    gen = cache.gen
+    for tid in clicked:
+        assert cache.patch_click(tid)
+    reads.clear()
+    built = {"runs": {}, "needs": [], **_many(20), "rev": "built"}
+    landing = threading.Thread(target=cache._store_build, args=(gen, built, "s", time.monotonic()))
+    landing.start()
+    assert _wait(lambda: len(reads) >= 2)
+    _write_question(ws, "A")
+    began = time.monotonic()
+    cache.follow_cards([ASKED])
+    took = time.monotonic() - began
+    assert _cards(cache) == 0 and landing.is_alive() and took < 0.5, f"the answer waited {took:.1f} s"
+    landing.join(20)
+    assert cache.sig == "s", "the build is stored, not thrown away"
+    assert _cards(cache) == 0, "and does not bring the card back"
+    assert all(t["n"] for t in cache.state["tickets"]), "it holds every click"
+    assert max(reads.count(tid) for tid in clicked) == 1, "each clicked ticket is read once"
+
+
+def _wait(ok, seconds=5):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if ok():
+            return True
+        time.sleep(0.01)
+    return False
