@@ -10,6 +10,7 @@ import json
 import re
 import shlex
 import sys
+import tomllib
 import types
 from pathlib import Path
 
@@ -104,7 +105,8 @@ def _addon_parser(name: str, monkeypatch) -> argparse.ArgumentParser | None:
         stub = types.ModuleType("croniter")
         stub.__getattr__ = lambda name: Exception
         monkeypatch.setitem(sys.modules, "croniter", stub)
-    module = importlib.import_module(f"orch_{name.replace('-', '_')}.cli")
+    (manifest,) = src.glob("*/orch-addon.toml")  # the package's name is not always the add-on's (network-reach)
+    module = importlib.import_module(f"{tomllib.loads(manifest.read_text(encoding='utf-8'))['run']}.cli")
 
     def catch(self, *a, **k):
         raise _Caught(self)
