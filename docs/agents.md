@@ -88,8 +88,9 @@ first when a helper worked without the sandbox. An answer orch refused stays ref
 update to the first version that records answers, a workspace that had the sandbox on acts on none given before it. Read
 those answers first: turning the sandbox off and on takes in every answer that stands in the files then, also one a helper
 wrote. When you are not sure of one, leave the sandbox on and let the helper ask that question again.
-A pull request orch ever made a Merge card for is merged only by a person's own click while the sandbox is on: the merge
-queue checks it and asks with a new card, also when the card was taken back or is gone from the ticket. orch's settings are closed to it, so it cannot make its sandbox stricter either.
+A pull request orch ever made a Merge card for is merged only by a person's own click while the sandbox is on, and those
+from that time also after you turn it off: the merge queue checks it and asks with a new card, also when the card was taken
+back or is gone from the ticket. orch's settings are closed to a helper, so it cannot make its sandbox stricter either.
 A helper that needs a closed folder or address asks for it with `orch ask <ticket> "<why>" --folder <path>` (or
 `--address <name>`) and goes on with its other steps. The ticket shows what it was stopped at. **Allow for this ticket**
 is a person's click only (someone who may start work); it holds for that ticket until it is done, and **Take back** ends it

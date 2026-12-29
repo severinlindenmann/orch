@@ -86,7 +86,7 @@ def _person_merges(root: Path, gh, url: str, old: dict | None) -> bool:
 
 
 def _had_card(root: Path, url: str) -> bool:
-    """With the sandbox on: orch made a Merge card for it once, so the queue only checks it (ORCH-6686)."""
+    """orch made a Merge card for it while the sandbox was on: the queue only checks it (ORCH-6686)."""
     from orch import startnote
 
     from .runner import pr_key

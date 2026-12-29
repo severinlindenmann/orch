@@ -228,14 +228,21 @@ def test_a_note_nobody_can_read_merges_nothing_until_it_can(ws):
     assert runner.merge_cards(ws) is None
 
 
-def test_a_merge_refused_with_the_sandbox_on_stays_refused_when_it_is_off(ws):
+@pytest.mark.parametrize("pr", [{}, WORKFLOW], ids=["ordinary", "workflow"])
+@pytest.mark.parametrize("way", WAYS, ids=lambda f: f.__name__)
+def test_what_a_helper_did_to_a_card_in_the_sandbox_merges_nothing_when_it_is_off(ws, way, pr):
     _on(ws)
-    tid = _card(ws)
-    answered(ws, tid)
+    way(ws, _card(ws))
     _on(ws, "off")
     assert runner.approved_merges(ws) == {}
-    add(ws, 1, ticket=tid)
-    gh = SaidGitHub({1: dict(WORKFLOW)})
-    r, _, asked = _runner(ws, gh)
+    add(ws, 1, 2)
+    gh = SaidGitHub({1: dict(pr), 2: {}})
+    r, _, _ = _runner(ws, gh)
     r.run()
-    assert not gh.reviews and not gh.merged and states(ws) == {1: "out"} and asked
+    assert not gh.reviews and not gh.merged and states(ws) == {1: "out", 2: "merged"}
+
+
+def test_a_damaged_note_stops_no_queue_while_the_sandbox_is_off(ws):
+    startnote._file().parent.mkdir(parents=True, exist_ok=True)
+    startnote._file().with_name(startnote.MERGES).write_text("{", encoding="utf-8")
+    assert runner.merge_cards(ws) == {}

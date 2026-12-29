@@ -401,6 +401,27 @@ def test_an_answer_refused_once_stays_refused_after_off_and_on(proj, new_ticket)
     assert _by(proj, tid, qid) == history.SYNC_BY and _by(proj, tid, later) == ME
 
 
+@pytest.mark.parametrize("odd", ["a second one of that id", "an id of orch's own", "no id", "no number"])
+def test_an_odd_answer_orch_refused_stays_refused_too(proj, new_ticket, odd):
+    _on(proj)
+    tid = new_ticket()
+    qid = _asked(proj, tid)
+    _answer(proj, tid, qid, "Yes")
+    more = {"a second one of that id": {"answer": "No"}, "an id of orch's own": {"id": "+refused"}}
+    more |= {"no id": {"id": None}, "no number": {"id": "q7", "options": [float("nan")]}}
+
+    def forged_first(t):
+        t["questions"].insert(0, {**t["questions"][0], **more[odd]})
+
+    _edit(proj, tid, forged_first)
+    for value in ("on", "off", "on", "off"):
+        _on(proj, value)
+        t = tickets.load(proj, tid)
+        by = [q["answered_by"] for q in history.acted_ticket(proj, t)["questions"]]
+        assert by == [history.SYNC_BY, ME], value
+        assert history.acted_json(proj, t)["questions"][0]["answered_by"] == history.SYNC_BY, value
+
+
 # ------------------------------------------------------------------ Merge cards (ORCH-6686)
 
 PULL = "https://github.com/Acme/App/pull/7"

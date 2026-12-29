@@ -22,16 +22,17 @@ the same, so it is still known when a person turns the sandbox on.
 An answer (ORCH-6679) can send words to another workspace, start work, merge or deploy, and a helper writes
 the ticket's file. While the sandbox is on, every answer orch records is noted in `helper-answers.json`, a sum
 over what was asked and answered, by whom and when:
-{<workspace>: {<ticket>: {<question id>: {"sum", "used"?, "over"?, "merge"?, "at"?, "no"?}}}}
+{<workspace>: {<ticket>: {<question id>: {"sum", "used"?, "over"?, "merge"?, "at"?}}}}
 Also noted: what a ticket waits for ("+request", "+plan"), so taking it out of the file does not end the wait.
 Code that acts on an answer asks `answer_here` (history.acted_ticket, history.answer_proven) and leaves one
 that is not noted. Turning the sandbox on notes the answers that stand then: until then the files counted.
-One that was refused stays refused when the sandbox is turned off ("no").
+One that was refused stays refused when the sandbox is turned off ("+refused", its sums).
 
 A Merge card (ORCH-6686) holds its pull request for the person, and a helper can make it look answered, take
 it back or take it out of the file. So every pull request orch made one for is noted for good in
-`helper-merges.json`: {<workspace>: {"owner/name#12": <when>}}, with the sandbox on or off. While it is on
-the merge queue merges none of them without the person's own click (`carded`)."""
+`helper-merges.json`: {<workspace>: {"owner/name#12": <when>, "+off"?: [those made before the sandbox was
+last turned off]}}, with the sandbox on or off. While it is on the merge queue merges none of them without
+the person's own click, and none of "+off" after that (`carded`)."""
 
 from __future__ import annotations
 
@@ -50,6 +51,8 @@ MERGES = "helper-merges.json"
 _PULL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([0-9]{1,9})")
 # next to a ticket's question ids: it has another workspace's request card / a plan that waits for a yes
 REQUEST, PLAN = "+request", "+plan"
+REFUSED = "+refused"  # the answers orch refused when the sandbox was turned off
+OFF = "+off"  # in MERGES: the cards made until then
 ALL = ""  # no ticket has this id: under it, that the answers were noted when the sandbox was turned on
 FIELDS = ("by", "agent", "mode", "start_opts", "retry_of", "prepare", "credit", "subscription")
 PIDS = ("pid", "pid_started", "agent_pid", "agent_pid_started")
@@ -381,21 +384,34 @@ def _answer_sum(q: dict) -> str | None:
     return d and hashlib.sha256(said.encode()).hexdigest()
 
 
-def _entry_of(root: Path, tid: object, q: dict) -> dict:
-    mine = _answers(root).get(tid) if isinstance(tid, str) else None
-    noted = mine.get(q.get("id")) if isinstance(mine, dict) and isinstance(q.get("id"), str) else None
-    return noted if isinstance(noted, dict) else {}
-
-
 def _noted(root: Path, tid: object, q: dict) -> dict | None:
-    noted = _entry_of(root, tid, q)
-    return noted if noted.get("sum") else None
+    return _note_of(_answers(root).get(tid) if isinstance(tid, str) else None, q)
+
+
+def _note_of(mine: object, q: dict) -> dict | None:
+    noted = mine.get(q.get("id")) if isinstance(mine, dict) and isinstance(q.get("id"), str) else None
+    return noted if isinstance(noted, dict) and noted.get("sum") else None
+
+
+def _stands(noted: dict | None, q: dict) -> bool:
+    """orch noted exactly this answer and the person has not changed it since."""
+    return noted is not None and not noted.get("over") and noted["sum"] == _answer_sum(q)
+
+
+def _mark(q: dict) -> str:
+    """This one answer, also one with no sum, among the refused ones: whatever id its file gives it."""
+    said = json.dumps(q, sort_keys=True, default=str)
+    return _answer_sum(q) or hashlib.sha256(said.encode()).hexdigest()
+
+
+def _refused(mine: object) -> set[str]:
+    kept = mine.get(REFUSED) if isinstance(mine, dict) else None
+    return set(kept.get("sums") or ()) if isinstance(kept, dict) else set()
 
 
 def any_refused(root: Path, tid: object) -> bool:
     """The ticket had an answer orch refused when the sandbox was last turned off (answers_refused)."""
-    mine = _answers(root).get(tid) if isinstance(tid, str) else None
-    return isinstance(mine, dict) and any(isinstance(v, dict) and v.get("no") for v in mine.values())
+    return isinstance(tid, str) and bool(_refused(_answers(root).get(tid)))
 
 
 def _sums(questions: list) -> dict:
@@ -499,11 +515,30 @@ def _all_questions(rows: list[dict]) -> list:
     return [q for t in rows if isinstance(t.get("questions"), list) for q in t["questions"]]
 
 
+def _cards_stay(root: Path) -> None:
+    """The sandbox is about to be turned off everywhere: what a helper did to a Merge card until now frees no
+    pull request after it."""
+    from orch import config, tickets
+
+    cards_made(root, _all_questions(tickets.list_all(root, include_general=True)))
+    if not _merges(root):
+        return
+    p = _file().with_name(MERGES)
+    with config._writing(p.with_name(".helper-merges.lock"), p):
+        doc, top = config._read_for_write(p), config._perm_key(root)
+        mine = doc[top] if isinstance(doc.get(top), dict) else {}
+        doc[top] = {**mine, OFF: sorted(k for k in mine if k != OFF)}
+        config._write_private(p, doc)
+
+
 def carded(root: Path, rows: list[dict] = ()) -> set[str]:
     """Every pull request ("owner/name#12") orch ever made a Merge card for, whatever the ticket files say.
-    rows: tickets just read; a card in them that a limited helper asked for itself is noted here. Empty while
-    the sandbox is off (the files count then). Refused when the note cannot be read."""
+    rows: tickets just read; a card in them that a limited helper asked for itself is noted here. While the
+    sandbox is off the files count: then only those from before it was turned off. Refused when the sandbox is
+    on and the note cannot be read."""
     if not counts(root):
+        with contextlib.suppress(Refused):
+            return set(_merges(root).get(OFF) or ())
         return set()
     seen = _all_questions(rows)
     cards_made(root, seen)
@@ -513,7 +548,11 @@ def carded(root: Path, rows: list[dict] = ()) -> set[str]:
         for v in mine.values()
         if isinstance(v, dict) and v.get("merge")
     ]
-    return {*_merges(root), *_pulls(seen), *(f"{m[1].lower()}#{int(m[2])}" for m in answered_ if m)}
+    return {
+        *(_merges(root).keys() - {OFF}),
+        *_pulls(seen),
+        *(f"{m[1].lower()}#{int(m[2])}" for m in answered_ if m),
+    }
 
 
 def _in_files(root: Path) -> dict:
@@ -521,8 +560,12 @@ def _in_files(root: Path) -> dict:
     from orch import runs, tickets
 
     now = {}
+    noted = _answers(root)
     for t in tickets.list_all(root, include_general=True):
-        sums = _sums(t.get("questions") or [])
+        no = _refused(noted.get(t["id"]))
+        sums = _sums(
+            [q for q in t.get("questions") or [] if not (no and isinstance(q, dict) and _mark(q) in no)]
+        )
         did = []  # acted on already, as each part notes it on the ticket
         for part in (t.get("ext") or {}).values():
             if isinstance(part, dict):
@@ -552,9 +595,9 @@ def answers_stand(root: Path) -> None:
             for key, old in had.items():
                 v = (now.get(tid) or {}).get(key)
                 if v is None:
-                    if key.startswith("+") or "merge" in old or "no" in old:
+                    if key.startswith("+") or "merge" in old or REFUSED in had:
                         now.setdefault(tid, {})[key] = old
-                elif key.startswith("+") or (v.get("sum") and old.get("no") == v["sum"]):
+                elif key.startswith("+"):
                     now[tid][key] = old
                 elif old.get("sum") == v.get("sum"):
                     v |= {k: True for k in ("used", "over") if old.get(k)}
@@ -567,18 +610,22 @@ def answers_stand(root: Path) -> None:
 
 def answers_refused(root: Path) -> None:
     """The sandbox is about to be turned off everywhere: an answer in a file that orch did not note stays
-    refused when it is turned on again. Not for a workspace that was on before orch noted answers:
-    there nobody can tell, and turning it off and on takes them in."""
+    refused, now and when it is turned on again. Not for a workspace that was on before orch noted answers:
+    there nobody can tell, and turning it off and on takes them in. The pull requests with a Merge card stay
+    held for the person too (`carded`)."""
+    from orch import tickets
+
+    _cards_stay(root)
     if not _answers(root).get(ALL):
         return
-    now = _in_files(root)
+    rows = tickets.list_all(root, include_general=True)
 
     def change(mine: dict) -> None:
-        for tid, sums in now.items():
-            for qid, v in sums.items():
-                old = (mine.get(tid) or {}).get(qid) or {}
-                if v.get("sum") and old.get("sum") != v["sum"]:
-                    mine[tid] = {**(mine.get(tid) or {}), qid: {**old, "no": v["sum"]}}
+        for t in rows:
+            had = mine.get(t["id"]) or {}
+            given = [q for q in _all_questions([t]) if isinstance(q, dict) and q.get("answer") is not None]
+            if new := {_mark(q) for q in given if not _stands(_note_of(had, q), q)}:
+                mine[t["id"]] = {**had, REFUSED: {"sums": sorted(new | _refused(had))}}
 
     _answers_change(root, change)
 
@@ -638,10 +685,8 @@ def answer_here(root: Path, tid: object, q: dict) -> bool:
     if _inside():
         return True
     if not counts(root):
-        no = _entry_of(root, tid, q).get("no")
-        return not no or no != _answer_sum(q)
-    noted = _noted(root, tid, q)
-    return noted is not None and not noted.get("over") and noted["sum"] == _answer_sum(q)
+        return not any_refused(root, tid) or _mark(q) not in _refused(_answers(root)[tid])
+    return _stands(_noted(root, tid, q), q)
 
 
 def lost_merges(root: Path, rows: list[dict]) -> list[tuple[str, str]]:

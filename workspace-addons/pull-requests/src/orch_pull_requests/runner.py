@@ -3349,9 +3349,9 @@ def _unread(root: Path) -> str:
 def merge_cards(root: Path) -> dict[str, str] | None:
     """{pull request key: ticket key} for every unanswered Merge card in the workspace: a person merges those.
     None when the tickets cannot be read (the caller then merges nothing).
-    While a helper may work in the sandbox (ORCH-6686) it can make its card look answered or gone, so every
-    entry orch ever made a Merge card for is marked `check_only` too: the queue then only checks it, and merges it
-    on nothing but the person's click orch recorded (approved_merges)."""
+    A helper in the sandbox (ORCH-6686) can make its card look answered or gone, so every entry orch made a Merge
+    card for while it was on (startnote.carded) is marked `check_only` too: the queue then only checks it, and merges
+    it on nothing but the person's click orch recorded (approved_merges)."""
     from orch import review, startnote, ticketindex, tickets
 
     out = {}
@@ -3359,15 +3359,17 @@ def merge_cards(root: Path) -> dict[str, str] | None:
         if startnote.counts(root):
             rows = tickets.list_all(root, include_general=True)  # never by an index a helper may have changed
             ever = startnote.carded(root, rows)
-            held = {
+        else:
+            rows = ticketindex.load_where(root, lambda r: r["questions_open"])  # only their files (ORCH-5741)
+            ever = startnote.carded(root)
+        if ever:
+            line = [
                 r["url"]
                 for r in store.read(root)
                 if r.get("state") not in FINISHED and not r.get("check_only")
-            }
-            if held := {u for u in held if pr_key(u) in ever}:
+            ]
+            if held := {u for u in line if pr_key(u) in ever}:
                 store.only_check(root, held)
-        else:
-            rows = ticketindex.load_where(root, lambda r: r["questions_open"])  # only their files (ORCH-5741)
     except Exception:  # noqa: BLE001 - unreadable tickets: fail closed
         return None
     for t in rows:
