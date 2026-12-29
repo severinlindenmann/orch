@@ -4159,6 +4159,10 @@ def update(
         lines, _changed = _update_lines(before, found, sha)
         new_release, more = updateinfo.after_update(before.get("sha"), before.get("release"), sha, root)
         lines += more  # "Updated orch 15 → 16", then what changed
+        # No commit answer: drop the old number so it is not shown for the new code; remember what was
+        # installed so the commit and release are looked up once GitHub answers again. Written before the
+        # restart, which can take the process that started this update with it (ORCH-6673).
+        _save_installed(sha, new_release, None if sha else _pending_install(before["time"]))
         if not json_output:
             _say("\n".join(lines))
         restart_lines = _restart_updated(root)  # whatever changed: what runs is the old install
@@ -4180,7 +4184,4 @@ def update(
             if entry["name"] in found:
                 entry["version"] = found[entry["name"]]["version"]
         _save_registry(reg)
-        # No commit answer: drop the old number so it is not shown for the new code; remember what was
-        # installed so the commit and release are looked up once GitHub answers again.
-        _save_installed(sha, new_release, None if sha else _pending_install(before["time"]))
     return done

@@ -266,15 +266,27 @@ def built() -> dict:
     return {"sha": sha, "release": release_in(lines[1:2]) if sha else None}
 
 
-def installed() -> dict:
-    """{"sha", "release"} of this install (None for what is not known): what the code says about itself,
-    else the record."""
+def recorded() -> dict:
+    """{"sha", "release"} as the last finished update wrote them (installed.json)."""
     try:
         d = json.loads((addons.home() / "installed.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         d = None
     d = d if isinstance(d, dict) else {}
-    got = {"sha": addons._sha_or_none(d.get("sha")), "release": as_version(d.get("release"), stored=True)}
+    return {"sha": addons._sha_or_none(d.get("sha")), "release": as_version(d.get("release"), stored=True)}
+
+
+def unfinished() -> bool:
+    """New code is installed, but its update never got as far as recording it (its project step failed or
+    was killed, or an add-on install brought newer code): the update is still to be run."""
+    own, got = built()["sha"], recorded()["sha"]
+    return bool(own and got and own != got)
+
+
+def installed() -> dict:
+    """{"sha", "release"} of this install (None for what is not known): what the code says about itself,
+    else the record."""
+    got = recorded()
     own = built()
     if own["sha"] is None:
         return got
@@ -449,9 +461,10 @@ def _compute() -> dict:
         return out
     rel = release_now(newest_sha)
     out["newest"] = {"sha": newest_sha, "release": rel, "label": label(rel, newest_sha, ref)}
-    if have["sha"] and have["sha"] != newest_sha:
+    again = unfinished()
+    if have["sha"] and (have["sha"] != newest_sha or again):
         out["update_available"] = True
-        msgs = _fetch_messages("between", have["sha"], newest_sha)
+        msgs = _fetch_messages("between", recorded()["sha"] if again else have["sha"], newest_sha)
         out["changes"] = changes_from(msgs or [])
         out["behind"] = len(_pr_titles(msgs or []))  # how many changes wait (Home says so when it is many)
     elif not have["sha"]:
@@ -470,7 +483,7 @@ def look_every() -> int:
 def _key() -> list:
     """What the answer depends on: another source, branch, installed commit or hold asks again."""
     have = installed()
-    return [addons.repo(), addons.ref(), have["sha"], have["release"], addons.pinned() or None]
+    return [addons.repo(), addons.ref(), have["sha"], have["release"], addons.pinned() or None, unfinished()]
 
 
 def _fresh(got: dict | None, max_age: float) -> bool:
