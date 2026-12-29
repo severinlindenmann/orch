@@ -505,7 +505,7 @@ def test_a_one_step_claude_run_never_asks_which_account_it_belongs_to(proj, run,
     rec = runs.claim(proj, tid, "x", "claude")
     seen: list[dict] = []
     monkeypatch.setattr(runs, "_on_term", lambda *a: None)
-    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a, **k: (seen.append(env), (0, ""))[1])
     assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"]) == 0
     assert seen and all(e.get(ACCOUNT_SWITCH) == "1" for e in seen)
     assert ACCOUNT_SWITCH not in os.environ  # only the helper's process gets it
@@ -517,7 +517,7 @@ def test_other_tools_get_no_claude_settings(proj, run, monkeypatch):
     rec = runs.claim(proj, tid, "x", "codex")
     seen: list[dict] = []
     monkeypatch.setattr(runs, "_on_term", lambda *a: None)
-    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a, **k: (seen.append(env), (0, ""))[1])
     assert runs.wrap(proj, rec["run"], tid, "codex", ["codex"]) == 0
     assert seen and all(ACCOUNT_SWITCH not in e for e in seen)
 
@@ -537,7 +537,7 @@ def test_a_claude_run_gets_no_account_connectors_unless_turned_on(proj, run, mon
     rec = runs.claim(proj, tid, "x", "claude")
     seen: list[dict] = []
     monkeypatch.setattr(runs, "_on_term", lambda *a: None)
-    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a, **k: (seen.append(env), (0, ""))[1])
     assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"]) == 0
     assert seen and all(e.get(CONNECTORS) == ("true" if setting else "false") for e in seen)
 
@@ -564,7 +564,7 @@ def test_only_bypass_mode_switches_off_claudes_removal_question(proj, run, monke
     rec = runs.claim(proj, tid, "x", "claude")
     seen: list[dict] = []
     monkeypatch.setattr(runs, "_on_term", lambda *a: None)
-    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a, **k: (seen.append(env), (0, ""))[1])
     assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"]) == 0
     assert seen and all((e.get(REMOVAL_SWITCH) == "1") is (mode == "full") for e in seen)
     assert REMOVAL_SWITCH not in os.environ
@@ -586,7 +586,7 @@ def test_the_removal_switch_follows_each_turns_planned_mode(proj, run, monkeypat
     rec = runs.claim(proj, tid, "x", "claude")
     seen: list[dict] = []
     monkeypatch.setattr(runs, "_on_term", lambda *a: None)
-    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a: (seen.append(env), (0, ""))[1])
+    monkeypatch.setattr(runs, "_run_turn", lambda _a, _w, _s, _l, env, *a, **k: (seen.append(env), (0, ""))[1])
     assert runs.wrap(proj, rec["run"], tid, "claude", ["claude"]) == 0
     assert seen and all(REMOVAL_SWITCH not in e for e in seen)
 

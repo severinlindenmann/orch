@@ -4,6 +4,7 @@ attachments / voice / location / feedback in, the speak hint, artifact ids, ques
 (contracts/relay-api.md "Phone app v3", message.schema.json, vectors/phone-v3-v1.json)."""
 
 import json
+import os
 from pathlib import Path
 
 import jsonschema
@@ -161,7 +162,10 @@ def test_working_for_a_new_topic_once_its_run_exists(proj, run, conn):
     run("relay", "inbox")
     (t,) = tickets_listed(run)
     assert not [m for m in conn.sent if m["body"].get("update", {}).get("kind") == "working"]
-    runs.claim(proj, t["id"], "agent:claude", "claude")
+    rid = runs.claim(proj, t["id"], "agent:claude", "claude")["run"]
+    run("relay", "inbox")  # ORCH-6641: claimed, but no process yet, so the start may still fail
+    assert not [m for m in conn.sent if m["body"].get("update", {}).get("kind") == "working"]
+    runs.set_process_fields(proj, t["id"], rid, agent_pid=os.getpid())
     run("relay", "inbox")
     w = [m for m in conn.sent if m["body"].get("update", {}).get("kind") == "working"]
     assert len(w) == 1 and w[0]["reply_to"] == M1 and w[0]["ticket"] == t["id"]

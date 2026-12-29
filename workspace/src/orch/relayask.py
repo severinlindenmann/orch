@@ -440,16 +440,19 @@ def tell_working_quietly(root: Path) -> None:
 
 
 def _has_read(root: Path, tid: str, mid: str, run) -> bool:
-    """A helper is on the ticket and has the message. A live start marks what stands in its first prompt as
-    read before its window is there, so there the prompt itself must be read (`orch run input`)."""
+    """A helper is on the ticket and has the message. A start marks what it is given as read before it is
+    known to work, so a start that may still fail does not count (runs.not_there_yet)."""
+    # The input first, in ONE read, then the record (ORCH-6641): this runs beside starts, and a run that
+    # ends drops its record before it gives its input back
+    items = runs._pending_read(root, tid)
     rec = runs.read(root, tid)
     if not rec or not runs.snapshot(root, rec=rec).held:
         return False
-    if rec.get("mode") == "live" and any(i.get("via") == "start" for i in runs.undelivered(root, tid)):
+    if runs.not_there_yet(rec, items):
         return False
     pid = "p_" + mid[2:]
     # no such input there (the message was moved and got a new one): the run that took it counts
-    return runs.read_state(root, tid, [pid]).get(pid, bool(run))
+    return next((bool(i.get("delivered_at")) for i in items if i["id"] == pid), bool(run))
 
 
 def tell_working(root: Path) -> None:
