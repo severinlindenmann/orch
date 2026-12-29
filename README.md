@@ -342,6 +342,7 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
 | ⚙️ | **services** | Keep background jobs running (a web preview, a watcher) |
 | 🌐 | **browse** | Helpers read public web pages in a private browser |
 | 🗒️ | **personal** | Your notes, meetings, calendar and mail, shared with helpers only by your rules (preview) |
+| 🏢 | **network-reach** | Single commands on a computer in a customer's network, with their written ok (preview) |
 | 🔄 | **sync** | Keeps a copy of tickets and files on this or another computer; never secrets |
 | 🔒 | **publish** (built in) | Share a file or a small app by private link |
 | 🔗 | **relay** (built in) | Messages and work between workspaces, phones and webhooks |

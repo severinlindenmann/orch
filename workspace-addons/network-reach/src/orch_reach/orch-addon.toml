@@ -1,0 +1,16 @@
+# Network reach (contracts/reach.md): off by default; does nothing before a person added a customer with a written ok
+schema = "orch.addon/1"
+orch_api = 1
+name = "network-reach"
+version = "0.1.0"
+description = "Run single commands on a computer in a customer's network, with their written ok, for one ticket at a time."
+docs = "docs.json"
+run = "orch_reach"
+skill = "skills/orch-network-reach"
+agents_block = "skills/orch-network-reach/AGENTS-block.md"
+needs = true                                # ends the reach of tickets that were closed; gives no rows
+
+[about]
+group = "computer"
+can = "Use tools that answer only inside a customer's network"
+until = "Helpers cannot reach into a customer's network"

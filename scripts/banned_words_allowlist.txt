@@ -49,6 +49,16 @@ scripts/gen_mac_vectors.py
 workspace-addons/network-reach/src/orch_reach/trust.py            # network reach: the approved contract's message signatures (ORCH-5232, ORCH-5233)
 workspace-addons/network-reach/src/orch_reach/reach.schema.json   # the contract's own schema, copied
 workspace-addons/network-reach/tests/reachkit.py                  # a test workspace that signs its requests
+contracts/reach-link.md              # how a reach computer joins and calls the relay: the same message signatures (ORCH-5234)
+contracts/reach-link.schema.json
+relay/src/reach.rs                   # network reach at the relay: signed calls and requests of the approved contract (ORCH-5234)
+relay/tests/reach.rs
+workspace-addons/network-reach/src/orch_reach/computer.py         # reads the workspace's key by its field name (ORCH-5234)
+workspace-addons/network-reach/src/orch_reach/link.py
+workspace-addons/network-reach/src/orch_reach/workspace.py
+workspace-addons/network-reach/tests/relaykit.py
+workspace-addons/network-reach/tests/test_computer.py
+workspace-addons/network-reach/tests/test_workspace.py
 contracts/vectors/msgsig-v2-p256.json
 contracts/vectors/mac-check-v1.json
 # The phone's own key (ORCH-1204):
