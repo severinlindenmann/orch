@@ -132,6 +132,7 @@ module.exports = {
     await shot('allow');
     await act('reach.allow', () => dlg.getByRole('button', { name: 'Allow', exact: true }).click());
     await says('reach-Muster AG', /Check the stock export.*Allowed by.*Another ticket/);
+    must(!/Allowed by unknown/.test(await words('reach-Muster AG')), 'the allow does not say who gave it');
     there('command', tid, 'psql -h db.intern -c "select count(*) from stock"', 'db.intern:5432');
     there('command', tid, 'curl https://wiki.intern/', 'wiki.intern:443');
     python(['import sys', 'from pathlib import Path', 'from orch_reach import workspace as ws', 'root = Path(sys.argv[1])',

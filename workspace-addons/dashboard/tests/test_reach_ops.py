@@ -29,13 +29,18 @@ def calls(monkeypatch):
     def fake(cmd, **kw):
         i = cmd.index("network-reach")
         ok = [c.removeprefix("--ok=") for c in cmd if c.startswith("--ok=")]
-        seen.append((cmd[i + 1 :], Path(ok[0]).read_bytes() if ok else None, kw))
+        assert cmd[i + 2 : i + 4] == [
+            "--by",
+            "human:Anna Muster",
+        ]  # the add-on and the customer hear who it was
+        seen.append(([cmd[i + 1], *cmd[i + 4 :]], Path(ok[0]).read_bytes() if ok else None, kw))
         return subprocess.CompletedProcess(cmd, *fake.answer)
 
     fake.answer = (0, '{"code": "rj_1", "relay": "https://r", "computer": "ph_1"}', "")
     fake.seen = seen
     monkeypatch.setattr(actions, "_run", fake)
     monkeypatch.setattr(actions, "_person_env", lambda *a, **k: ({}, ()))
+    monkeypatch.setattr(actions, "actor", lambda root: "human:Anna Muster")
     return fake
 
 
