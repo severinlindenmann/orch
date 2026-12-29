@@ -25,6 +25,9 @@ picks nothing for WINVM_HOST_FULL_PAUSE seconds (default 30 min); then the commi
 WINVM_HOST_FULL_MAX such results (default 4) the same commit counts as failed. A refused start (76) is never counted;
 a real failure followed by host full on the re-run stays a failure. Tests still moving at run.sh's time limit (exit 78,
 a busy host runs the clone at background priority) are "host busy, try later" too, counted like 77 (ORCH-4532).
+A pass of the short set only (a small clone, ORCH-6529) is never green (ORCH-6645): GitHub has no yellow end result, so
+the commit keeps a 'pending' status "Not fully checked: ..." that links to NOT_FULL_URL. That link says it is final:
+the dispatcher does not run the commit again, and nothing waits for it (orch/ghmerge.py, short_windows).
 
     dispatch.py [--once] [--dry-run]       env: ORCH_REPO_DIR (git clone to fetch into), WINVM_OUT (results)
 """
@@ -54,7 +57,9 @@ HOST_SLOW_RC = 78  # run.sh: the tests were still moving at the time limit (coun
 HOST_FULL = "host full"
 HOST_STOPPED = "host stopped"
 HOST_SLOW = "host slow"
-SHORT = "SHORT SET only"  # in the text of a result from a small clone
+SHORT = "SHORT SET only"  # in the text of a failure from a small clone
+NOT_FULL = "not fully checked"  # the outcome of a small clone whose short set passed: yellow, and final
+NOT_FULL_URL = f"https://github.com/{REPO}/blob/develop/docs/ci-checks.md#windows-not-fully-checked"
 SLOT_BUSY = "slot busy"
 TRY_LATER = (SLOT_BUSY, HOST_FULL, HOST_STOPPED, HOST_SLOW)
 COUNTED = (HOST_STOPPED, HOST_SLOW)
@@ -64,7 +69,7 @@ TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPR
 
 def pick(mode: str, release_heads: list[str], develop_head: str | None, statuses: dict[str, str],
          nightly_done: str | None, now: dt.datetime, others_wait: bool = False) -> tuple[str, str] | None:
-    """The next (sha, why) to run, or None. statuses: {sha: state of CONTEXT} for the shas above (missing = none).
+    """The next (sha, why) to run, or None. statuses: {sha: status_of} for the shas above (missing = none).
     'pending' counts as not run: this one process runs one commit at a time, so a pending status it sees while
     picking was left by a run that was stopped or could not write its result. others_wait: another run waits for
     the VM slot; it goes before the nightly and develop runs, never before a release pull request."""
@@ -119,18 +124,25 @@ def develop_head() -> str | None:
 
 def status_of(sha: str) -> str | None:
     """The newest state of CONTEXT on sha, '' when it has none, None when GitHub did not answer. A failed read is
-    never 'no status': that ran an already checked commit again (ORCH-4097, d5a519ff went red after its green)."""
+    never 'no status': that ran an already checked commit again (ORCH-4097, d5a519ff went red after its green).
+    NOT_FULL for a passed short set: a pending status that is final, so pick() does not run the commit again."""
     r = gh("api", f"repos/{REPO}/commits/{sha}/statuses", "--jq",
-           f'[.[] | select(.context == "{CONTEXT}")][0].state // ""', check=False)
-    return r.stdout.strip() if r.returncode == 0 else None
+           f'[.[] | select(.context == "{CONTEXT}")][0] | "\\(.state // "") \\(.target_url // "")"', check=False)
+    if r.returncode != 0:
+        return None
+    state, _, url = r.stdout.strip().partition(" ")
+    return NOT_FULL if (state, url) == ("pending", NOT_FULL_URL) else state
 
 
 def post(sha: str, state: str, text: str) -> None:
     """Write the status; three tries. A final result that cannot be written raises: the commit then keeps its
-    'pending', which pick() treats as not run, so the next loop runs it again."""
+    'pending', which pick() treats as not run, so the next loop runs it again. NOT_FULL is written as a pending
+    status with the link that says why."""
+    final = [f"target_url={NOT_FULL_URL}"] if state == NOT_FULL else []
     for i in range(3):
-        r = gh("api", "-X", "POST", f"repos/{REPO}/statuses/{sha}", "-f", f"state={state}", "-f",
-               f"context={CONTEXT}", "-f", f"description={text[:140]}", check=False)
+        r = gh("api", "-X", "POST", f"repos/{REPO}/statuses/{sha}", "-f",
+               f"state={'pending' if final else state}", "-f", f"context={CONTEXT}", "-f",
+               f"description={text[:140]}", *(x for f in final for x in ("-f", f)), check=False)
         if r.returncode == 0:
             return
         time.sleep(10 * (i + 1))
@@ -187,8 +199,8 @@ def keep_current(repo: Path) -> bool:
 
 
 def run(sha: str, why: str, repo_dir: Path, out_root: Path) -> tuple[str, str]:
-    """Run e2e/winvm/run.sh on commit sha in a fresh clone; (outcome, one-line text), outcome 'success', 'failure'
-    or one of TRY_LATER. The scripts that run on this
+    """Run e2e/winvm/run.sh on commit sha in a fresh clone; (outcome, one-line text), outcome 'success', 'failure',
+    NOT_FULL or one of TRY_LATER. The scripts that run on this
     Mac are this dispatcher's own (its checkout, updated by deploying develop), never the tested commit's: the
     tested code only runs inside the throwaway VM. No GitHub login reaches the run."""
     subprocess.run(["git", "-C", str(repo_dir), "fetch", "-q", "origin", sha], check=True)
@@ -215,10 +227,11 @@ def outcome_of(rc: int, why: str, mins: int, short: bool = False) -> tuple[str, 
         return HOST_STOPPED, f"{why}: host full, try later (the host guard paused or stopped the Windows VM)"
     if rc == HOST_SLOW_RC:
         return HOST_SLOW, f"{why}: host busy, try later (the tests were still running at the time limit)"
-    if short:  # a small clone (run.sh): never read as the full check
-        word = "passed" if rc == 0 else f"failed (exit {rc})"
-        return ("success" if rc == 0 else "failure",
-                f"{why}: {SHORT} {word} (start, add-ons, processes, paths), small VM, {mins} min")
+    if short and rc == 0:  # a small clone (run.sh): never read as the full check
+        return NOT_FULL, (f"Not fully checked: too little memory on the test computer, only a short set "
+                          f"passed ({why}, {mins} min)")
+    if short:
+        return "failure", f"{why}: {SHORT} failed (exit {rc}) (start, add-ons, processes, paths), small VM, {mins} min"
     if rc == 0:
         return "success", f"{why}: passed in {mins} min on a fresh Windows VM"
     return "failure", f"{why}: failed (exit {rc}) in {mins} min on a fresh Windows VM"
@@ -313,7 +326,7 @@ def main() -> int:
                 if outcome in TRY_LATER:  # the first, real failure stands: a full host on the re-run never hides it
                     found = "Windows VM busy" if outcome == SLOT_BUSY else "host full"
                     outcome, text = "failure", f"{why}: failed, and the re-run found the {found}"
-                elif outcome == "success" and SHORT in text and SHORT not in first:  # it never ran what failed
+                elif outcome == NOT_FULL and SHORT not in first:  # it never ran what failed
                     outcome, text = "failure", f"{why}: failed, and the re-run could only do the short set"
                 else:
                     text += " (after one re-run)"

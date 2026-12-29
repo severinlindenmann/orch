@@ -8,6 +8,7 @@ test_ci_queue_skip.py, plus the dispatcher's pick order.
 
 import datetime as dt
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -396,10 +397,54 @@ def test_a_full_size_clone_runs_everything(tmp_path):
 
 
 def test_a_short_set_result_says_so():
-    outcome, text = _dispatch().outcome_of(0, "release pull request", 100, True)
-    assert outcome == "success" and "SHORT SET only passed" in text and len(text) <= 140
-    assert _dispatch().outcome_of(1, "nightly", 9, True)[0] == "failure"
-    assert "SHORT" not in _dispatch().outcome_of(0, "nightly", 9)[1]
+    d = _dispatch()
+    outcome, text = d.outcome_of(0, "release pull request", 100, True)
+    assert outcome == d.NOT_FULL and text.startswith("Not fully checked: too little memory")
+    assert len(text + " (after one re-run)") <= 140  # GitHub cuts the text there
+    outcome, text = d.outcome_of(1, "nightly", 9, True)
+    assert outcome == "failure" and "SHORT SET only failed" in text
+    assert d.outcome_of(0, "nightly", 9) == ("success", "nightly: passed in 9 min on a fresh Windows VM")
+
+
+def test_a_passed_short_set_is_yellow_with_its_reason_and_is_not_run_again(monkeypatch):
+    """ORCH-6645: it was green, so it looked like a full pass. GitHub has no yellow end result: a pending status with
+    the link to its reason, which the dispatcher reads back as final."""
+    d = _dispatch()
+    sent = []
+    answer = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+    monkeypatch.setattr(d, "gh", lambda *a, check=True: sent.append(a) or answer)
+    d.post("abc", d.NOT_FULL, "Not fully checked: x")
+    d.post("abc", "pending", "running")
+    d.post("abc", "success", "passed")
+    link = f"target_url={d.NOT_FULL_URL}"
+    assert "state=pending" in sent[0] and link in sent[0]
+    assert "state=pending" in sent[1] and "state=success" in sent[2]
+    assert not any(str(x).startswith("target_url") for call in sent[1:] for x in call)
+
+    answer.stdout = f"pending {d.NOT_FULL_URL}\n"
+    assert d.status_of("abc") == d.NOT_FULL
+    answer.stdout = "pending \n"
+    assert d.status_of("abc") == "pending"
+    assert d.pick("winvm", [], "d", {"d": d.NOT_FULL}, "2026-11-21", NOW) is None
+    assert d.pick("winvm", ["r"], "d", {"r": d.NOT_FULL, "d": "success"}, "2026-11-21", NOW) is None
+    assert d.pick("winvm", [], "d", {"d": "pending"}, "2026-11-21", NOW) == ("d", "develop push")
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="gh's --jq is tried with jq")
+@pytest.mark.parametrize("rows,want", [
+    ([], " "),
+    ([{"context": "other", "state": "failure", "target_url": "u"}], " "),
+    ([{"context": "windows (winvm)", "state": "success", "target_url": None}], "success "),
+    ([{"context": "windows (winvm)", "state": "pending", "target_url": "u"},
+      {"context": "windows (winvm)", "state": "success", "target_url": None}], "pending u"),
+])
+def test_the_status_read_gives_the_newest_state_and_its_link(monkeypatch, rows, want):
+    d = _dispatch()
+    seen = []
+    monkeypatch.setattr(d, "gh", lambda *a, check=True: seen.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
+    d.status_of("abc")
+    r = subprocess.run(["jq", "-r", seen[0][-1]], input=json.dumps(rows), capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0 and r.stdout.rstrip("\n") == want, r.stderr
 
 
 def test_the_short_set_names_tests_that_exist():
@@ -611,7 +656,7 @@ def test_a_busy_vm_slot_is_try_later_and_never_hides_a_real_failure(monkeypatch,
         assert state == "failure" and "the re-run found the Windows VM busy" in text
 
 
-@pytest.mark.parametrize("first_short,state", [(False, "failure"), (True, "success")])
+@pytest.mark.parametrize("first_short,state", [(False, "failure"), (True, "not fully checked")])
 def test_a_short_re_run_never_hides_a_full_runs_failure(monkeypatch, tmp_path, first_short, state):
     d = _dispatch()
     monkeypatch.setenv("WINVM_OUT", str(tmp_path))

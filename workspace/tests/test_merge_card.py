@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from conftest import ensure_keys
@@ -595,6 +596,37 @@ def test_checks_in_plain_words():
         "failed",
         "1 check failed: a",
     )
+
+
+def _windows(url: str) -> dict:
+    return {"context": "windows (winvm)", "state": "PENDING", "targetUrl": url}
+
+
+def test_a_windows_check_that_is_yellow_for_good_never_holds_a_merge_and_is_said():
+    """ORCH-6645: only the short Windows set ran. Nothing waits for it, and the card says so."""
+    link = (
+        "https://github.com/severinlindenmann/orch/blob/develop/docs/ci-checks.md#windows-not-fully-checked"
+    )
+    ok = {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS", "workflowName": "ci"}
+    yellow = _windows(link)
+    assert ghmerge.passed([ok, yellow]) and ghmerge.failed_names([ok, yellow]) == []
+    assert ghmerge.checks_state([ok, yellow]) == ("done", "The check passed, Windows not fully checked")
+    assert not ghmerge.passed([yellow])  # alone it is no green
+    assert ghmerge.checks_state([yellow])[0] == "working"
+    red = {**ok, "name": "b", "conclusion": "FAILURE"}
+    assert ghmerge.failed_names([ok, red, yellow]) == [("b", "FAILURE")]
+    # a Windows check that still runs (no link), or another check with that link, is waited for as before
+    for other in (_windows(""), {**yellow, "context": "x"}):
+        assert not ghmerge.passed([ok, other]) and ghmerge.failed_names([ok, other]) is None
+        assert ghmerge.checks_state([ok, other])[0] == "working"
+
+
+def test_the_yellow_windows_link_is_the_one_the_test_computer_writes():
+    root = Path(__file__).resolve().parents[2]
+    written = (root / "e2e" / "winvm" / "dispatch.py").read_text(encoding="utf-8")
+    assert f"blob/develop{ghmerge.NOT_FULL_ANCHOR}" in written
+    assert f'CONTEXT = "{ghmerge.WINDOWS_STATUS}"' in written
+    assert "### Windows not fully checked\n" in (root / "docs" / "ci-checks.md").read_text(encoding="utf-8")
 
 
 def test_a_doc_box_takes_status_rows_and_foot_only_in_shape():
