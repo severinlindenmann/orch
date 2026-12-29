@@ -247,9 +247,12 @@ class GitHub:
         return out
 
     def ci_waiting(self) -> dict:
-        """Jobs waiting for a machine now and the highest count of the last day (orch.cibusy)."""
-        now = cibusy.waiting(self.repo)
-        return {"now": now, "peak": recent_peak(cibusy.peaks(self.repo), datetime.now(UTC))}
+        """Jobs waiting for a machine now, the highest count of the last day and its fullest queue that is
+        news (orch.cibusy.is_full)."""
+        now, t = cibusy.waiting(self.repo), datetime.now(UTC)
+        peaks = cibusy.peaks(self.repo)
+        full = {d: v["full"] for d, v in peaks.items() if isinstance(v.get("full"), dict)}
+        return {"now": now, "peak": recent_peak(peaks, t), "full": recent_peak(full, t)}
 
     def failed_jobs(self, run_id) -> list[str]:
         d = self._json(["run", "view", str(run_id), "--json", "jobs"])
@@ -796,11 +799,19 @@ def judgement(s: dict) -> list[str]:
             f"{s['branch']}: {c['cancelled']} {c['workflow']} runs cancelled in a row, "
             f"no finished run for {gap} h (merges in a burst cancel each other)"
         )
-    peak = (s.get("ci_waiting") or {}).get("peak")
-    if peak and peak.get("n", 0) >= cibusy.LIMIT:
+    # one full run alone fills the queue and is no finding (ORCH-6694)
+    full = (s.get("ci_waiting") or {}).get("full")
+    if full:
+        n, long = full.get("runs", 0), full.get("waited", 0) >= cibusy.LONG_WAIT
+        waited = f", one of them over {full['waited'] // 3600} h" if long else ""
         out.append(
-            f"{peak['n']} jobs waited for a machine on GitHub at {safe(peak.get('at'), 30)} (limit "
-            f"{cibusy.LIMIT}): find what started so many runs at once and stop it (no restarts in a burst)"
+            f"{full['n']} jobs of {n} run{'' if n == 1 else 's'} waited for a machine on GitHub at "
+            f"{safe(full.get('at'), 30)}{waited} (limit {cibusy.LIMIT}): "
+            + (
+                "find why no machine took them"
+                if n == 1
+                else "find what started so many runs at once and stop it (no restarts in a burst)"
+            )
         )
     m = s["merge"]
     if m and m["median_h"] > MERGE_SLOW_H:
