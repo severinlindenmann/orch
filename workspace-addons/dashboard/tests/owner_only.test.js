@@ -94,6 +94,13 @@ test('Copy path and the Copy beside an address stay usable for a person who is n
   assert.match(settings, /'data-copy-text':String\(settings\.folder\)/);
 });
 
+test('full test: the page knows when who is signed in was read, also for the owner', () => {
+  const c = page({});
+  assert.equal(vm.runInContext('ownerOnly.known', c), false);
+  c.ownerOnlySet(undefined);
+  assert.equal(vm.runInContext('ownerOnly.known', c), true);
+});
+
 // ORCH-6586: on a phone no mouse shows why a control is grey.
 test('one short sentence stands where a grey button was; a switch stays and gets the sentence behind it', () => {
   const start = control(), sw = control({matches:s => s === '.switch'}), menu = control({closest:s => s.includes('menu') ? {} : null});
