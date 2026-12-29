@@ -474,6 +474,7 @@ def test_a_removed_computer_switches_off(world):
     with pytest.raises(link.Removed):
         s.run()
     assert c.settings()["on"] is False and "removed from its workspace" in log(c)[-1]
+    assert not any("Switched off by this computer's person" in x for x in log(c)), "nobody there did it"
     assert ws.load(world.root)["removed"][0]["ok"]["from"] == "Mia Muster"
 
 
