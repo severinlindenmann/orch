@@ -89,3 +89,8 @@ test('a row under Came in opens, without buttons for an item on a ticket', () =>
   assert.equal(c.opened.length, 1);
   assert.deepEqual(buttons(c.opened[0]), []);
 });
+
+test('full test: the number of a section counts its items, as the menu does, not the drops they came in', () => {
+  const c = ctx([]), list = c.inboxList([drop('b_one111', item(1), item(2)), drop('b_two222', item(3))]);
+  assert.deepEqual(all(list, n => n.attrs.className === 'count-n').map(text), ['3']);
+});

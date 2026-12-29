@@ -103,6 +103,21 @@ def test_the_filter_names_the_relay_path():
         assert not any(r.match(f) for r in hit), f
 
 
+def test_a_change_of_the_command_lines_words_runs_the_flows():
+    """#7213 changed how every refusal ends (cli.py, nextstep.py); the flows read those lines and did not run, so it
+    merged and develop was red (ORCH-6650). The four files that word what every command says start them."""
+    hit = [_glob_re(g) for g in _globs()]
+    light = _light()
+    for name in ("cli", "nextstep", "refusals", "errors"):
+        f = f"workspace/src/orch/{name}.py"
+        assert (ROOT / f).is_file(), f"{f} moved: name its new place in the filter w2w"
+        assert any(r.match(f) for r in hit), f
+        assert light.github_only([f]) == [f], f
+    # one command's own file does not: that would be two jobs more for about every tenth merge
+    for f in ("workspace/src/orch/cli_shot.py", "workspace/src/orch/cli_job.py"):
+        assert not any(r.match(f) for r in hit), f
+
+
 def test_the_local_group_check_sends_the_same_files_to_github():
     """group_check = local (ORCH-1124) cannot build the relay: a group on the relay path is checked on GitHub, where
     the flows run. Every tracked file is on both lists or on neither (relay/ was GitHub only before)."""

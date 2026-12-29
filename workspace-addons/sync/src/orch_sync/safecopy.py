@@ -1,5 +1,6 @@
-"""The encrypted copy (ORCH-4876): once a day the tickets, their files and evidence, and the chats go, encrypted, to a
-folder the person picked (iCloud Drive, OneDrive, a USB disk). Format and keys: contracts/crypto.md §5.
+"""The encrypted copy (ORCH-4876): once a day the tickets, their files and evidence, the
+Spaces and the chats go, encrypted, to a folder the person picked (iCloud Drive, OneDrive, a USB disk).
+Format and keys: contracts/crypto.md §5.
 
 - The key is made here and kept in .orch/secrets/. The person writes it down as the recovery code; with that code
   and the folder a new computer gets everything back. Without it nobody reads the copy, orch included.
@@ -39,7 +40,7 @@ LOCK = "run/sync/copy.lock"
 ASKED = "run/sync/copy-asked"  # there = the person pressed Copy now; the next copy takes it away
 KEY = "sync-copy.json"  # in .orch/secrets/: {id, code, seen}
 # own-lines: which history lines this computer's person wrote (orch.history), so they read the same after a restore
-TOPS = ("tickets", "evidence", "chat", "run/own-lines")
+TOPS = ("tickets", "spaces", "evidence", "chat", "run/own-lines")
 COUNTER = "ticket-counter.json"
 PART = 8 * 1024 * 1024  # a file is read and encrypted in parts of this size, never whole
 ICLOUD = "Library/Mobile Documents/com~apple~CloudDocs"
@@ -58,7 +59,7 @@ PART_ID = re.compile(r"[0-9a-f]{64}")
 CODE_BYTES = (
     20  # 160 random bits: 32 letters and digits, too many to guess, so no slow password step is needed
 )
-README = """This folder holds an encrypted copy of an orch workspace: tickets, their files and evidence, and chats.
+README = """This folder holds an encrypted copy of an orch workspace: tickets, their files and evidence, Spaces and chats.
 Nobody can read it without the recovery code.
 
 Get it back on a new computer: install orch, set up an empty workspace, turn on Backup, then run

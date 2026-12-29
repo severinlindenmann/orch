@@ -39,6 +39,7 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
@@ -95,20 +96,21 @@ def hand_over(env: dict, key: str, secret: str) -> int | None:
     return r
 
 
-def persons_click(addon: str, env: dict[str, str]) -> tuple[int, ...]:
-    """For `pass_fds` of an add-on's command: the pipe with the page's one-time person grant (hand_over) goes
-    on to the add-on it is for, else that takes the person's click for a helper's (ORCH-5235). Only to orch's
-    own add-ons."""
+def hand_on(addon: str, env: dict[str, str], acts: dict, verbs: list[str]) -> dict:
+    """What subprocess.run needs so the add-on that runs a signed-in person's click gets their one-time proof
+    (GRANT_ENV) too: a child inherits no descriptor by itself, so it only got its number (ORCH-6615).
+    Every command of orch's own add-ons gets it (ORCH-5235), another add-on only a verb of `acts` that is a
+    person's (who = "people")."""
     from orch import addons
 
+    own = addon in addons.SHIPPED_ADDONS and not addons._outside(addon)
+    if not own and not any(acts.get(v, {}).get("who") == "people" for v in verbs):
+        return {}
     fd = env.get(GRANT_ENV + "_FD", "")
-    if not fd.isdigit() or os.name == "nt" or addon not in addons.SHIPPED_ADDONS or addons._outside(addon):
-        return ()
     try:
-        os.fstat(int(fd))
-    except OSError:  # used up by this command already
-        return ()
-    return (int(fd),)
+        return {"pass_fds": (int(fd),)} if fd.isdecimal() and stat.S_ISFIFO(os.fstat(int(fd)).st_mode) else {}
+    except (OSError, OverflowError):  # closed already: the command that needs the proof refuses
+        return {}
 
 
 def _take_secret(key: str) -> str:

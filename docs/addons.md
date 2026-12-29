@@ -342,8 +342,8 @@ $ orch sync now
 $ orch sync needs                  # choices waiting for you
 ```
 
-**Encrypted copy.** Once a day, tickets, their files and evidence, and chats go to a folder you choose, for example in
-iCloud Drive. Only your recovery code opens it: write it down. The last 14 copies stay. Keys and settings are never copied.
+**Encrypted copy.** Once a day, tickets, their files and evidence, Spaces and chats go to a folder you choose, for
+example in iCloud Drive. Only your recovery code opens it: write it down. The last 14 copies stay. Keys and settings are never copied.
 
 ```sh
 $ orch sync copy on "<folder>"  # skip

@@ -670,6 +670,16 @@ test('ORCH-5723: no number, no watch', async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
   assert.deepEqual(timers.filter(ms => ms === 5000), []);
 });
+test('ORCH-6583: a file of a group chat is a link that saves it for a member on another computer', () => {
+  const c = context();
+  c.state = {groups:{joined:[{id:'grp_t_abc123', host:'ws_host000001', title:'Launch', members:[{ws:'ws_host000001', name:'Alpha'}],
+    log:[{id:'m_zrs13i91ge7jenen', at:'2026-12-28T09:00:00Z', shown:'Alpha (person)', text:'roof.png', file:{name:'roof.png', title:'The roof'}}]}]}};
+  const g = vm.runInContext('chatGroups()[0]', c), m = g.messages[0];
+  assert.deepEqual({...m.share}, {kind:'file', title:'The roof', name:'roof.png'});
+  const link = c.chatDmFile({id:m.id, file:{name:m.share.name}});
+  assert.equal(link.attrs.href, '/api/chat/file/m_zrs13i91ge7jenen');
+  assert.match(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/chat.js'), 'utf8'), /m\.share\?\.name \? chatDmFile/);
+});
 test('ORCH-5126: a file the other workspace sent is a link that saves it; a file sent from here stays a label', () => {
   const c = context();
   vm.runInContext(`chatDm.threads.set('${WS}', {messages:[
@@ -686,4 +696,26 @@ test('ORCH-5126: a file the other workspace sent is a link that saves it; a file
   // a shared copy of the page has no file to fetch: the chip is a label there
   c.snapshot = true;
   assert.equal(chips(c.chatDmThread())[0].tag, 'span');
+});
+
+test('full test: while the relay is away the box is free once orch keeps the text, not after all the tries', async () => {
+  const c = context(); let finish, kept = false, looks = 0; const sent = [];
+  c.setTimeout = (fn, ms) => { if (ms === 1000 && looks++ < 100) setImmediate(fn); return 1; };  // only the look in the thread
+  c.fetch = async url => ({ok:true, json:async () => url.endsWith('contacts') ? [{ws:WS,name:'Home',can:{chat:true}}] : {ws:WS,messages:kept ? [{id:sent[0].client_id, by:'you', text:'the first one', state:'queued'}] : []}});
+  c.window.orchAct = (op, a) => op === 'chat.send_ws' ? (sent.push(a), new Promise(resolve => { finish = resolve; })) : Promise.resolve({ok:true});
+  const going = c.chatDmSend('the first one');
+  for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+  assert.equal(vm.runInContext(`chatUi.sending.has('${WS}')`, c), true, 'not kept yet: the box waits');
+  kept = true;
+  await going;                                          // resolves although the relay has not answered
+  assert.equal(vm.runInContext(`chatUi.sending.has('${WS}')`, c), false);
+  const first = finish;
+  const second = c.chatDmSend('the second one');
+  first({ok:true, state:{chat_dm_result:{id:sent[0].client_id, by:'you', text:'the first one', state:'delivered'}}});
+  for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+  assert.deepEqual(sent.map(a => a.text), ['the first one', 'the second one'], 'each text goes out once');
+  assert.equal(vm.runInContext(`chatUi.sending.has('${WS}')`, c), true, 'the first one ending does not free the box of the second');
+  finish({ok:true, state:{chat_dm_result:{id:sent[1].client_id, by:'you', text:'the second one', state:'delivered'}}});
+  await second;
+  assert.equal(vm.runInContext(`chatUi.sending.has('${WS}')`, c), false);
 });

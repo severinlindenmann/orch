@@ -92,7 +92,7 @@ function shControl(r) {
   if (r.tier === 'own' && ['new', 'changed', 'broken'].includes(r.state)) return ownControl(r, busy);
   if (r.state === 'none') return h('button', {type:'button', className:'btn outline sm', 'data-action':'addon-catalog', 'data-name':r.name, 'data-key':'settings-add-' + r.name, 'aria-label':'Add ' + r.label, disabled:busy}, 'Add');
   const a = r.addon, on = r.state === 'on';
-  return h('span', {className:'mkt-sw'}, switchBusy(a), h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'),
+  return h('span', {className:'mkt-sw'}, switchBusy(a), addonOnWord(a),
     h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':on, 'aria-label':r.label + ' on or off', 'data-key':'settings-switch-' + r.name, 'data-action':'settings-addon', 'data-name':r.name, disabled:busy || settingsBusy.has('addon-' + r.name)}, on ? 'On' : 'Off'));
 }
 // What an open row shows: where it comes from and why, its settings, Remove (never for a built-in one).
@@ -109,7 +109,7 @@ function shRowBody(r) {
 function shRow(r) {
   const open = shOpen === r.name;
   const tags = [r.preview ? h('span', {className:'chip outline'}, 'Preview') : null, r.suggested && r.state === 'none' ? h('span', {className:'chip outline'}, 'Suggested') : null,
-    lkUpdates[r.name] ? h('span', {className:'chip warning', 'data-key':'settings-update-tag-' + r.name}, 'Update') : null,
+    backupNoneChip(r.addon), lkUpdates[r.name] ? h('span', {className:'chip warning', 'data-key':'settings-update-tag-' + r.name}, 'Update') : null,
     r.state === 'changed' ? h('span', {className:'chip warning', 'data-key':'own-changed-tag-' + r.name}, 'Changed') : null,
     r.state === 'new' ? h('span', {className:'chip info', 'data-key':'own-ready-tag-' + r.name}, 'Ready to turn on') : null];
   const t = SH_TIERS.find(x => x[0] === r.tier);
@@ -120,7 +120,7 @@ function shRow(r) {
       // ORCH-4802: a built-in or orch add-on stands under a heading that says so; a row names its source only otherwise
       r.tier === 'built-in' || r.tier === 'orch' ? null : settingsText('span', {className:'mkt-src', 'data-key':'settings-src-' + r.name}, r.tier === 'link' ? lkFrom(r.addon.link) : t[3])));
   return h('div', {className:'mkt-row' + (open ? ' is-open' : ''), 'data-key':'settings-row-' + r.name, 'data-find':shWords(r), hidden:!shHit(r, shQuery)},
-    h('div', {className:'mkt-row-h'}, head, shControl(r)), open ? shRowBody(r) : null);
+    h('div', {className:'mkt-row-h'}, head, shControl(r)), backupNoneLine(r.addon), open ? shRowBody(r) : null);
 }
 // the find box hides rows in place (no redraw while typing); a group with nothing left hides, and the page says so
 function shFilterRows(root) {

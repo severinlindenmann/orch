@@ -510,6 +510,7 @@ def build(data: dict, root: Path) -> dict:
             {
                 "id": row["id"],
                 "label": row["label"],
+                "full": row.get("full"),  # the whole name when the label is a shortened one
                 "type": row["type"],
                 "on": row["on"],
                 "active": bool(row.get("active")),  # the account helpers use now (the status line, ORCH-640)

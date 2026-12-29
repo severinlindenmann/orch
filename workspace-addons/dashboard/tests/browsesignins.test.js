@@ -93,3 +93,19 @@ test('a list that does not load keeps the last one', async () => {
   await s.browseSigninsLoad();
   assert.deepEqual(s.browseSignins.doc.sites, ['a.example']);
 });
+
+test('full test: only the owner asks for the sign-ins; for another person nothing is asked, so nothing is refused', async () => {
+  global.ownerOnly = {known: true, may: {ops: [], acts: [], why: 'Only the owner.'}};
+  let asked = 0; global.fetch = async () => { asked++; return {ok: true, json: async () => ({on: true, shared: true, sites: ['a.example']})}; };
+  fresh(null);
+  await s.browseSigninsLoad();
+  assert.deepEqual([asked, s.browseSignins.busy], [0, false]);
+  global.ownerOnly = {known: false, may: null};  // the page still reads who is signed in
+  fresh(null);
+  const going = s.browseSigninsLoad();
+  await tick(); assert.equal(asked, 0);
+  global.ownerOnly.known = true;
+  await going; assert.equal(asked, 1);
+  assert.deepEqual(s.browseSignins.doc.sites, ['a.example']);
+  delete global.ownerOnly;
+});

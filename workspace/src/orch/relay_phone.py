@@ -292,15 +292,20 @@ def send_working(root: Path) -> list[str]:
         if time.time() - float(w.get("at", 0)) > WORKING_DAYS * 86400 or not _ticket_exists(root, tid):
             _working_drop(root, mid)
             continue
+        items = runs._pending_read(root, tid)  # before the record, as in relayask._has_read
+        rec = runs.read(root, tid)
         if w.get("kind") == "run":
-            rec = runs.read(root, tid)
-            ready = runs.snapshot(root, rec=rec).held
+            # ORCH-6641: a claim alone is no start: its window or its process is there, or a person claimed it
+            ready = runs.snapshot(root, rec=rec).held and bool(
+                rec.get("hand") or rec.get("live") or rec.get("agent_pid")
+            )
         else:
-            item = next((i for i in runs._pending_read(root, tid) if i["id"] == "p_" + mid[2:]), None)
+            item = next((i for i in items if i["id"] == "p_" + mid[2:]), None)
             if item is None:
                 _working_drop(root, mid)
                 continue
             ready = bool(item.get("delivered_at"))
+        ready = ready and not runs.not_there_yet(rec, items)
         if not ready:
             continue
         _working_drop(root, mid)  # first: never twice
@@ -458,6 +463,19 @@ def _continue(
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
 
 
+def _to_group(root: Path, tid: str, msg: dict, final: bool) -> bool:
+    """G8: only a reply to a group copy joins the group, its files too. Transient: the relay did not take a
+    file just now, so this message comes again. Any other trouble never holds the text back."""
+    from orch import chat_groups
+
+    try:
+        return chat_groups.phone_text(root, tid, msg, final)
+    except relay.Transient:
+        raise
+    except (Refused, OSError, KeyError, TypeError, ValueError):
+        return False
+
+
 def _phone_text(root: Path, msg: dict, final: bool = False) -> tuple[str, str]:
     """With the people list on, a text is let in only from a tied phone whose person may write; whether it
     may also start a helper is checked when that run would start (runs.human_waiting, people may-start)."""
@@ -516,6 +534,8 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     if tid is not None and _relay_ext(root, tid).get("message") != mid:
         # a re-run of a text that continued a ticket: only an ack that did not go out is still sent
         _ack_once(root, mid, frm, tid, general, "Got it")
+        if not general:
+            _to_group(root, tid, msg, final)  # and a file the relay did not take the first time
         return f"added to {tid}", tid
     if tid is not None and (st := _v3_state(root)) and mid in st["described"] and mid in st["acked"]:
         # the listener made this ticket already (_take_texts): nothing twice, and a place the person gave the
@@ -553,9 +573,8 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         added = False
         with contextlib.suppress(Refused, OSError, KeyError, TypeError, ValueError):
             added = bool((chat_groups.phone_team(root, tid, msg, person) or {}).get("added"))
-        with contextlib.suppress(Refused, OSError, KeyError, TypeError, ValueError):
-            if chat_groups.phone_text(root, tid, msg):  # G8: only a reply to a group copy joins the group
-                return f"added to {tid} and the group", tid
+        if _to_group(root, tid, msg, final or isinstance(body.get("team"), dict)):  # an Add has no second try
+            return f"added to {tid} and the group", tid
         return (f"added to {tid}; added a workspace to its chat" if added else f"added to {tid}"), tid
     if tid is None:
         spoken = body.get("voice", {}).get("transcript", "") if isinstance(body.get("voice"), dict) else ""

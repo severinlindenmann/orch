@@ -617,7 +617,7 @@
   const limitWords = a => a.limits.length ? a.limits.map(l => 'Limit ' + amount(l.value, l.unit || a.unit) + ' ' + PERIOD[l.period].replace('per ', 'a ')).join(', ') : 'No limit';
   function tile(a, pos, host) {
     const c = a.credit || {}, g = a.gateway;
-    const kids = [h('div', {className: 'usage-tile-h'}, pos ? h('span', {className: 'badge', text: String(pos)}) : null, h('strong', {text: a.label}), statePill(a))];
+    const kids = [h('div', {className: 'usage-tile-h'}, pos ? h('span', {className: 'badge', text: String(pos)}) : null, h('strong', {text: a.label, title: a.full || null}), statePill(a))];
     if (a.type === 'subscription' && !g) {
       const pct = a.bars.filter(b => b.unit === '%' && typeof b.used === 'number').map(b => ({b, lim: b.limit ?? 100}))
         .sort((x, y) => y.b.used / y.lim - x.b.used / x.lim)[0];

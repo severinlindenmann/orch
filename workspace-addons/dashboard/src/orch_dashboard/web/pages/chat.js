@@ -47,7 +47,7 @@ function chatJoinedGroup(g) {
   const members = chatGroupMembers(g.members), nameOf = ws => clean(members.find(m => m.ws === ws)?.name);
   const messages = chatObjects(g.log).map(x => ({id:x.id, at:x.at, by:'ws', name:clean(x.shown), text:x.text || '',
     group_event:x.event ? {...x.event, name:x.event.name || nameOf(x.event.ws)} : null, task:x.task ? {...x.task, name:nameOf(x.task.ws) || 'Workspace'} : null,
-    share:x.file ? {kind:'file', title:x.file.title || x.file.name} : null}));
+    share:x.file ? {kind:'file', title:x.file.title || x.file.name, name:x.file.name} : null}));
   const last = messages.filter(m => m.text).pop(), card = g.card, times = chatTimes([...chatObjects(g.members).map(m => m.joined_at), ...messages.map(m => m.at)]);
   return {id:g.id, host:g.host, title:g.title, key:'', closed:g.closed || g.left, done:g.closed || g.left, readOnly:true, members, messages, last:last?.text || '', last_at:last?.at, unread:0,
     shared_ticket:card && typeof card === 'object' ? card : null, started:times[0], finished:times.at(-1)};
@@ -602,7 +602,7 @@ function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
       !g && m.sorted ? chatSorted(m, snapshot) : null,
       g && m.task ? chatTask(m.task, g, readOnly) : null,
       g && m.added_to ? h('a', {className:'chat-card', href:chatLink(g.ticket)}, 'Added to ', clean(m.added_to.key), ' › ', clean(m.added_to.label)) : null,
-      m.share ? chatText('span', 'chat-file-chip', m.share.title || m.share.kind) : null,
+      m.share?.name ? chatDmFile({id:m.id, file:{name:m.share.name}}) : m.share ? chatText('span', 'chat-file-chip', m.share.title || m.share.kind) : null,
       delivered, after));
 }
 // ORCH-3060 (owner pick: draft A): under each thing that came in, one quiet line says where it went and why, with
@@ -812,7 +812,7 @@ function chatComposer(g) {
   return h('div', {className:'chat-composer-area', 'data-toast-clear':banner ? 'box' : null, 'data-key':'composer-' + id}, chip, menu, banner,
     typeof serverSigninNotices === 'function' ? serverSigninNotices(g || {id:state?.general?.id}, {chat:true}) : null, g ? null : chatAboveBox(g),
     chatBox(id, {label:g ? 'Message the group' : 'Message your helper', attach:!g, max:g ? 2000 : 20000, blocked:!!blocked}),
-    g ? chatText('p', 'chat-context', "Everyone in this group sees what you write here. Members see the group's messages from when they joined, not the rest of the " + chatHost(g) + ' ticket.') : null);
+    g ? chatText('p', 'chat-context', "Everyone in this group sees what you write here. Members see the group's messages from when they joined and the files shared before that, not the rest of the " + chatHost(g) + ' ticket.') : null);
 }
 // The box host: the composer fills it after drawing. Without the kit (a shared copy, tests) a plain form does the same.
 function chatBox(id, o) {
@@ -1099,6 +1099,7 @@ const chatDm = {contacts:[], threads:new Map(), pending:new Map(), loading:false
   lastPeek:-Infinity, peeking:false, quiet:false, want:null, watch:null};
 // How often an open workspace thread looks for new texts (relay delivery is ~1 s; R8.3 wants the screen within 2 s).
 const CHAT_DM_POLL = 2000;
+const CHAT_DM_KEPT = 1000;  // how often a text still going out is looked up in the kept thread
 const chatDmId = id => typeof id === 'string' && /^ws_[a-z0-9]{10}$/.test(id);
 const chatDmContact = ws => chatDm.contacts.find(c => c.ws === ws);
 // "Send a message" on Relay already knows the name: the thread opens with it, before the contacts have loaded.
@@ -1514,6 +1515,18 @@ function chatDmClientId() {
   }
   return id;
 }
+// orch keeps a text on this computer before it goes out; while the relay is away the tries go on for seconds. Resolves once
+// the thread lists the text: from then on nothing can get lost and the box is free for the next one.
+async function chatDmKept(ws, id, over) {
+  for (;;) {
+    await new Promise(done => setTimeout(done, CHAT_DM_KEPT));
+    if (over()) return;
+    try {
+      const r = await fetch('/api/chat/thread/' + ws);
+      if (r.ok && chatObjects((await r.json()).messages).some(m => m.id === id)) return;
+    } catch { /* asked again */ }
+  }
+}
 async function chatDmSend(text, retryId) {
   const ws = chatUi.open;
   if (snapshot || !chatDmContact(ws)?.can?.chat || chatUi.sending.has(ws) || !text || text.length > 2000) return false;
@@ -1534,6 +1547,13 @@ async function chatDmSend(text, retryId) {
     if (field) { field.value = ''; field.style.height = ''; }
   }
   chatUi.sending.add(ws); render();
+  let over = false, held = true;
+  const free = () => { if (held) { held = false; chatUi.sending.delete(ws); render(); } };  // once: a next text holds the box itself
+  const going = chatDmGoing(ws, entry, text, () => { over = true; free(); });
+  await Promise.race([going, chatDmKept(ws, entry.id, () => over)]);
+  free();
+}
+async function chatDmGoing(ws, entry, text, ended) {
   let accepted = false;
   try {
     const result = await window.orchAct('chat.send_ws', {workspace:ws, text, client_id:entry.id, ...(entry.retry ? {retry:entry.retry} : {})});
@@ -1543,7 +1563,7 @@ async function chatDmSend(text, retryId) {
   finally {
     // Accepted: show "Delivered" now and refresh in the background. Unknown: read the thread first (it may be stored).
     if (!accepted) { await chatDmLoad(true); entry.state = 'failed'; }
-    chatUi.sending.delete(ws); render();
+    ended(); render();
     if (accepted) chatDmLoad(true);
   }
 }

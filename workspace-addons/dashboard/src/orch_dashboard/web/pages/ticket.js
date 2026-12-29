@@ -490,7 +490,7 @@ const shownThumb = (t, kind, file) => snapshot || !window.FileViewer?.thumb ? nu
 function previewText(t, kind, file, text) {
   const FV = window.FileViewer;
   if (/\.(csv|tsv)$/i.test(file.name) && FV?.parseDelimited) {
-    const rows = text.split('\n').slice(0, 7).join('\n'), data = FV.parseDelimited(rows, /\.tsv$/i.test(file.name) ? '\t' : ',');
+    const rows = text.split('\n').slice(0, 7).join('\n'), data = FV.parseDelimited(rows, window.UI?.tableSep?.(rows, file.name) || ',');
     const cols = array(data.columns).slice(0, 4), cut = row => cols.map((_, i) => String(array(row)[i] ?? '').slice(0, 24));
     return h('table', {className:'mini-table', 'data-key':'preview-table'}, h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, String(c).slice(0, 24))))),
       h('tbody', {}, array(data.rows).slice(0, 5).map(r => h('tr', {}, cut(r).map(c => h('td', {}, c))))));
@@ -521,10 +521,11 @@ function ticketPreviewTile(t, file, kind = 'artifacts') {
     if (!r.ok) return null;
     const mime = (r.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
     if (picture) return ['image/png', 'image/jpeg', 'image/webp'].includes(mime) ? {blob:await r.blob()} : null;
-    const reader = r.body.getReader(), decoder = new TextDecoder();
-    let text = '';
-    try { while (text.length < 2048) { const part = await reader.read(); if (part.done) break; text += decoder.decode(part.value, {stream:true}); } }
+    const reader = r.body.getReader(), bytes = [];
+    let cut = true;
+    try { while (bytes.length < 2048) { const part = await reader.read(); if (part.done) { cut = false; break; } bytes.push(...part.value.subarray(0, 8192)); } }
     finally { await reader.cancel(); }
+    const text = window.UI.textOf(new Uint8Array(bytes), cut);
     return {text:text.slice(0, 2048).split('\n').slice(0, 14).join('\n')};
   }).catch(() => null));
   // A finished preview is drawn at once: the page redraws often, and a tile filled later would be thrown away.
@@ -889,7 +890,7 @@ function fileListRow(t, f, s, child = null) {
   const o = s.origin(f), from = child ? 'From ' + shortName(child) : [f.kind === 'evidence' && f.task ? 'Task ' + (f.taskN || '') + ': ' + f.task : '', fileRunWords(o)].filter(Boolean).join(' · ');
   const preview = filesView() === 'preview', picked = preview && s.picked === filePickKey(f);
   const row = h('div', {className:'files-row' + (child ? ' files-child' : ''), role:'button', tabindex:'0', 'data-key':fileItemKey(f), 'aria-selected':preview ? String(picked) : null,
-    'aria-label':[(preview ? 'Show ' : 'Open ') + f.title, kind, ...tags.map(x => x[0]), child ? from : '', child ? '' : fileFromWords(f), 'added by ' + o.who].filter(Boolean).join(', ')},
+    'aria-label':[f.title, kind, ...tags.map(x => x[0]), child ? from : '', child ? '' : fileFromWords(f), 'added by ' + o.who, preview ? 'show' : 'open'].filter(Boolean).join(', ')},
     h('div', {className:'files-name'}, child && f.fileKind === 'image' && !snapshot ? h('img', {className:'files-pic', src:fileUrl(f.tid || t.id, f.kind, f.name, false, f), alt:'', loading:'lazy'}) : iconEl(fileIcon(f.name)),
       h('span', {title:f.title}, f.title, tags.map(([word, title]) => h('span', {className:'tag', title:title || null}, word)),
         !child && s.kids(f).length ? h('span', {className:'tag'}, s.kids(f).length + (s.kids(f).length === 1 ? ' picture' : ' pictures')) : null),
@@ -3717,7 +3718,9 @@ function inlineField(t, field) {
   Object.assign(node.dataset, {action:'inline', field, ticket:t.id});
   if ((MULTILINE.includes(field) || field === 'title') && /https?:\/\//i.test(raw) && window.FileViewer?.linkText) {
     const words = h('span', {className:'preserve-lines'}, window.FileViewer.linkText(raw));
-    node.textContent = 'Edit ' + FIELD_LABEL[field];
+    node.className = 'btn ghost icon xs';  // the small pencil, never a second headline under a title with a link
+    node.replaceChildren(iconEl('pencil'));
+    node.setAttribute('aria-label', 'Edit ' + FIELD_LABEL[field]);
     host.append(words, node);
   } else host.append(node);
   return host;

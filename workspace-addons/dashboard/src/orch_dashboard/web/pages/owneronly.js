@@ -43,7 +43,7 @@ const OWNER_SETTINGS = '.settings-content';
 const OWNER_FIELDS = 'button, input, select, textarea';
 
 // --- the page ---
-const ownerOnly = {may:null, seen:null};
+const ownerOnly = {may:null, seen:null, known:false};  // known: who is signed in was read
 function ownerGrey(el) {
   if (!el.disabled) { el.disabled = true; el.title = ownerOnly.may.why; }
 }
@@ -78,6 +78,7 @@ function ownerPaint() {
 // change is looked at once per frame.
 function ownerOnlySet(may) {
   ownerOnly.may = may && Array.isArray(may.ops) && Array.isArray(may.acts) ? {ops:may.ops, acts:may.acts, why:String(may.why || '')} : null;
+  ownerOnly.known = true;
   ownerOnly.seen?.disconnect();
   ownerOnly.seen = null;
   if (!ownerOnly.may) return;

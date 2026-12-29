@@ -1140,8 +1140,13 @@ async fn put_shared(
     body: Bytes,
 ) -> Res<Json<Value>> {
     guard(&app, &h)?;
-    if !shared::KINDS.contains(&kind.as_str()) || !shared::valid_name(&kind, &name) {
-        return Err(invalid("Unknown kind or bad name."));
+    if !shared::KINDS.contains(&kind.as_str()) {
+        return Err(invalid("Choose a skill, a connection or a secret."));
+    }
+    if !shared::valid_name(&kind, &name) {
+        return Err(invalid(
+            "Use letters, numbers, dots and dashes only, at most 64.",
+        ));
     }
     let (value, ret_version) = match kind.as_str() {
         "skills" => (shared::unpack_skill(&body)?, true),
@@ -1549,7 +1554,7 @@ async fn put_voice_service(
 ) -> Res<Json<Value>> {
     guard(&app, &h)?;
     let v = shared::meeting_service(&parse_body(&body)?).map_err(|_| {
-        invalid("`url` must be the service address, such as http://transcription.example:8104, and `token` the service key (ort_ and 43 characters) from orch-transcription token add.")
+        invalid("This address or key does not look right. Copy both from the transcription server.")
     })?;
     save_shared(&app, "credentials", shared::MEETING_SERVICE, &v)?;
     let c = app.db.lock().unwrap();

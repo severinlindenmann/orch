@@ -691,7 +691,7 @@ async fn deploy_inner(
     }
     if !private_reach && !auth && !w.rights.public {
         return Err(ApiError::forbidden(
-            "This workspace may not make public apps.",
+            "This workspace may not share apps without an access link. The publish admin can allow it.",
         ));
     }
     let base = format!("/a/{name}");
@@ -971,7 +971,7 @@ pub async fn settings(
     }
     if reach != "private" && !auth && !w.rights.public {
         return Err(ApiError::forbidden(
-            "This workspace may not make public apps.",
+            "This workspace may not share apps without an access link. The publish admin can allow it.",
         ));
     }
     if new_token && !auth {
@@ -1379,7 +1379,7 @@ pub async fn move_to(st: &State, name: &str, to: &str, apply: bool) -> ApiResult
     // the same rule as a deploy: an app open to everyone on the internet needs the public right
     if a.reach != "private" && a.public && !dest.rights.public {
         return Err(ApiError::forbidden(
-            "That workspace may not make public apps. Give it the public right first.",
+            "That workspace may not share apps without an access link. Give it that right first.",
         ));
     }
     let hosts: Vec<Value> = st

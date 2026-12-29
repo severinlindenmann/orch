@@ -1841,7 +1841,11 @@ def webhook_new(root: Path, mode: str, ticket: str | None, inbox: bool = False) 
         body["ticket"] = ticket
     if inbox:
         body["inbox"] = True
-    return _api(root, "POST", "/v1/webhooks", body)[1]
+    out = _api(root, "POST", "/v1/webhooks", body)[1]
+    from orch import webhooklog
+
+    webhooklog.made(root)
+    return out
 
 
 def webhook_list(root: Path) -> list[dict]:
@@ -2149,6 +2153,7 @@ from orch.relay_phone import (  # noqa: E402, F401
     _relay_ext,
     _sorted_general,
     _ticket_exists,
+    _to_group,
     _v3_path,
     _v3_save,
     _v3_state,

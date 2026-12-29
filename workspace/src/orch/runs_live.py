@@ -1118,8 +1118,7 @@ def start_live(
         )
         # the first input is the prompt: queued like any other input, pasted when the agent is ready
         with runs.locked(root, tid):
-            runs._pending_add_locked(root, tid, by, "text", p["prompt"], "start", None)
-            runs.mark_delivered_locked(root, tid, p["item_ids"])  # those are inside the prompt now
+            runs.prompt_add_locked(root, tid, by, p["prompt"], p["item_ids"])
         cmd = procs.orch_python_argv("run", "_wrap", run, "--ticket", tid, "--agent", name, "--live")
         if p["session"] and not p["resumed"]:
             cmd += ["--new-session", p["session"]]
@@ -1155,6 +1154,7 @@ def start_live(
             live={"state": "starting", "since": tickets.now()},
         )  # fmt: skip
         runs.set_process_fields(root, tid, run, permissions=p.get("permissions"))  # ORCH-818: the pane header
+        runs.notify_working(root)  # ORCH-6641: the window is there: a phone's new topic hears it now
     except BaseException:
         runs.release(root, tid, run)
         hooks_path.unlink(missing_ok=True)
@@ -1871,14 +1871,11 @@ def _give_up_locked(root: Path, rec: dict) -> None:
     prompt is dropped (the next start builds it again), and if nothing else waits, a note item is queued so
     the next start is one step too. Never lost, never a live loop."""
     tid = rec["ticket"]
+    runs._drop_start_prompts_locked(root, tid)  # what an unread prompt held waits again (ORCH-6641)
     items = runs._pending_read(root, tid, True)
     back = False
     for i in items:
-        if i.get("delivered_at"):
-            continue
-        if i.get("via") == "start":
-            i["delivered_at"] = tickets.now()
-        else:
+        if not i.get("delivered_at"):
             i["live_retry"] = True
             back = True
     runs._pending_write(root, tid, items)
@@ -3009,6 +3006,8 @@ def stop(root: Path, tid: str, hold: bool = False, run: str | None = None) -> bo
         if rec:
             if hold:
                 try:
+                    # an unread first prompt gives back what it held, so the Stop holds that too (ORCH-6641)
+                    runs._drop_start_prompts_locked(root, tid)
                     _write_held(root, tid, [i["id"] for i in runs.human_waiting(root, tid)], stopped=True)
                 except Exception:  # a corrupt queue never stops the stop
                     pass

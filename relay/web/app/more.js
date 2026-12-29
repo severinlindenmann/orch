@@ -96,9 +96,9 @@
       if (l.quiet && !l.task && !l.files && l.sender !== 'you' && l.sender !== 'other') continue;
       if (l.event) { const t = R.groupEventText(l.event, g.hostName, g.names[l.event.ws] || 'Workspace', null); if (t) items.push(`<p class="sys-line">${esc(t)}</p>`); continue; }
       if (l.task) items.push(`<p class="sys-line">${esc((g.names[l.task.ws] || 'Workspace') + ': ' + (l.task.title ? l.task.title + ' · ' : '') + R.taskLabel(l.task.status, g.names[l.task.ws] || 'Workspace'))}</p>`);
-      // the host's copy of my text has only its words: my own one knows its files and place (ORCH-6537)
+      // my own text knows all its files and its place, also a file the group did not get (ORCH-6537)
       const own = l.sender === 'you' && l.origin ? D.messages.find((it) => it.message.id === l.origin) : null, sent = (own && own.message.body) || {};
-      const files = sentFiles(l.files ? l.files.map((f) => ({ ...f, mime: f.mime || picMime(f.name) })) : sent.attachments || []) + (sent.location ? locationChip(sent.location) : '');
+      const files = sentFiles(sent.attachments && sent.attachments.length ? sent.attachments : (l.files || []).map((f) => ({ ...f, mime: f.mime || picMime(f.name) }))) + (sent.location ? locationChip(sent.location) : '');
       if (!l.text && !files) continue;
       const mine = l.sender === 'you', ws = l.sender.split(':')[1];
       const who = mine ? '' : l.sender === 'other' ? SOMEONE : (g.names[ws] || 'Workspace');
@@ -112,7 +112,7 @@
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><span class="wsb s32 x-grp" aria-hidden="true">${ic('users', 16)}</span>
       <div class="grow"><h1 class="truncate">${esc(g.title)}</h1><span class="meta truncate" data-group-members>${esc(R.stripText(g.members.map((m) => m.name)))}</span></div>
       <label class="sr-only" for="gm-${esc(g.id)}">Notifications for this group</label><select class="input x-select" id="gm-${esc(g.id)}" data-group-mute="${esc(g.key)}">${MUTES.map(([k, t]) => `<option value="${k}"${(!mute && !k) || (mute === 'forever' && k === 'forever') ? ' selected' : ''}>${esc(t)}</option>`).join('')}${mute && mute !== 'forever' ? `<option value="keep" selected>Muted until ${esc(when(mute))}</option>` : ''}</select></header>
-      <div class="b-scroll" tabindex="0" role="log" aria-label="Group ${esc(g.title)}"><div class="x-log"><p class="meta x-note">${esc('Members see the group\'s messages from when they joined. They do not see the rest of the ' + g.hostName + ' ticket.')}</p>${items.join('') || '<p class="meta">Nothing written here yet.</p>'}</div></div>
+      <div class="b-scroll" tabindex="0" role="log" aria-label="Group ${esc(g.title)}"><div class="x-log"><p class="meta x-note">${esc('Members see the group\'s messages from when they joined, and the files shared before that. They do not see the rest of the ' + g.hostName + ' ticket.')}</p>${items.join('') || '<p class="meta">Nothing written here yet.</p>'}</div></div>
       <div class="b-compose">${g.closed ? '<p class="meta x-note">This group is done. Its messages stay here.</p>' : reply ? composerHtml(wsById(g.host) || { id: g.host, name: g.hostName, last_seen: new Date().toISOString() }, null, { group: g }) : `<p class="meta x-note">${esc('You can answer once ' + g.hostName + ' wrote to you here.')}</p>`}</div>`;
   }
 
@@ -166,8 +166,21 @@
     const q = inp && all.length ? R.mentionQuery(inp.value) : null;
     const hits = q == null ? [] : R.mentionMatches(all, q);
     box.hidden = !hits.length;
-    box.innerHTML = hits.map((m, i) => `<button type="button" class="menu-item" role="option" data-mention="${esc(m.ws)}"${i === 0 ? ' aria-selected="true"' : ''}>${ic('users', 14)}${esc(m.name)}</button>`).join('');
-    if (inp) inp.setAttribute('aria-expanded', String(!!hits.length));
+    box.innerHTML = hits.map((m, i) => `<button type="button" class="menu-item" role="option" id="b-mention-${i}" data-mention="${esc(m.ws)}" aria-selected="${i === 0}">${ic('users', 14)}${esc(m.name)}</button>`).join('');
+    if (inp) { inp.setAttribute('aria-expanded', String(!!hits.length)); mentionMark(inp, box, 0); }
+  }
+  // the marked name: Enter puts it in, the arrow keys move it (as in the dashboard's Chat)
+  function mentionMark(inp, box, at) {
+    const all = [...box.querySelectorAll('[data-mention]')];
+    all.forEach((b, i) => b.setAttribute('aria-selected', String(i === at)));
+    if (all[at]) { inp.setAttribute('aria-activedescendant', all[at].id); all[at].scrollIntoView?.({ block: 'nearest' }); } else inp.removeAttribute('aria-activedescendant');
+  }
+  function mentionKey(e) {
+    const box = $('#b-thread [data-mention-list]:not([hidden])'), all = box ? [...box.querySelectorAll('[data-mention]')] : [];
+    if (!all.length || e.isComposing) return;
+    const at = Math.max(0, all.findIndex((b) => b.getAttribute('aria-selected') === 'true'));
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); mentionPick(all[at].dataset.mention); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); mentionMark(e.target, box, (at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length); }
   }
   function mentionPick(wsId) {
     const m = mentionables().find((x) => x.ws === wsId), inp = $('#b-thread [data-composer] [name=text]');
@@ -676,7 +689,7 @@
   document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-groups-done]')) V.groupsOpen = e.target.open; }, true);
   document.addEventListener('input', (e) => { if (e.target.matches('#b-thread [data-composer] [name=text]')) mentionList(); if (e.target.matches('[data-pin-text]')) { const p = V.pins.find((x) => x.n === Number(e.target.dataset.pinText)); if (p) p.text = e.target.value; } });
   document.addEventListener('keydown', (e) => {
-    if (e.target.matches('#b-thread [data-composer] [name=text]') && e.key === 'Enter') { const first = $('#b-thread [data-mention-list]:not([hidden]) [data-mention]'); if (first) { e.preventDefault(); mentionPick(first.dataset.mention); } }
+    if (e.target.matches('#b-thread [data-composer] [name=text]')) mentionKey(e);
     if (e.key === 'Escape' && V.kind === 'view' && !e.target.closest('dialog')) { if (V.pinMode) { V.pinMode = false; render(); } }
   });
   document.addEventListener('change', (e) => {
