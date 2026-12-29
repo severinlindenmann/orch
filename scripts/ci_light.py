@@ -149,7 +149,8 @@ SERVER_CONTRACTS = (
 # brand/tests/test_ci_w2w.py keeps this and the filter the same over every file of the repository.
 W2W = (
     r"workspace/src/orch/builtin/relay/|workspace/src/orch/(relay|chat|msg|phone_)[^/]*\.py$"
-    r"|workspace/src/orch/(cli_chat|people|cli_people|ticketchats)\.py$|workspace-addons/automation/src/"
+    r"|workspace/src/orch/(cli_chat|people|cli_people|ticketchats|cli|nextstep|refusals|errors)\.py$"
+    r"|workspace-addons/automation/src/"
     r"|contracts/(relay-api|message|phone-api)[^/]*$|e2e/scenarios_w2w\.py$|e2e/dash_chat_lines\.cjs$|e2e/fixtures/w2w-agent/"
     r"|\.github/workflows/e2e-w2w\.yml$"
 )
