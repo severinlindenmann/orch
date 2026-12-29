@@ -26,6 +26,16 @@ NAME, EMAIL = "orch merge queue", "merge-queue@orch.invalid"
 _PREPARE = threading.Lock()
 
 
+def commit_title(title: str | None) -> str:
+    """A pull request title as one harmless line of a commit message: it closes no issue (no "#5", "GH-5" or
+    address) and asks for nothing ("[skip ci]", "skip-checks:", an @mention)."""
+    t = "".join(c if c.isprintable() and c not in "@`" else " " for c in str(title or ""))
+    t = t.replace("[", "(").replace("]", ")")
+    # characters first, then the references, each leaving a space: nothing taken out joins its neighbours to a new one
+    t = re.sub(r"https?://\S*|\bGH-\d+|\S*#\d+|\bskip-checks\b", " ", t, flags=re.IGNORECASE)
+    return " ".join(t.split())[:200]
+
+
 class Git:
     def __init__(self, folder: Path, repo: str, url: str | None = None):
         git = shutil.which("git")
@@ -103,8 +113,11 @@ class Git:
             raise Refused(f"git did not name a commit for {ref}.")
         return sha
 
-    def build(self, base_sha: str, heads: list[tuple[int, str]]) -> tuple[str, list[int], list[int]]:
+    def build(
+        self, base_sha: str, heads: list[tuple[int, str]], titles: dict[int, str] | None = None
+    ) -> tuple[str, list[int], list[int]]:
         """Merge each (number, head sha) on top of base_sha in order. Returns (result sha, included, conflicted).
+        titles: each pull request's title goes below the first line, so an update can say what changed (ORCH-6674).
         How a file is merged (.gitattributes: docs/decisions.md keeps both sides, #6069) is read from base_sha: a
         bare copy has no work folder to read it from, and a pull request must not choose it for itself."""
         cur, included, conflicted = base_sha, [], []
@@ -117,7 +130,8 @@ class Git:
             if got.returncode == 1 or not SHA.fullmatch(tree):
                 conflicted.append(n)
                 continue
-            msg = f"Merge queue: take in #{n}"
+            said = commit_title((titles or {}).get(n))
+            msg = f"Merge queue: take in #{n}" + (f"\n\n{said}" if said else "")
             cur = self.run(*ident, "commit-tree", tree, "-p", cur, "-p", head, "-m", msg).stdout.strip()
             included.append(n)
         return cur, included, conflicted

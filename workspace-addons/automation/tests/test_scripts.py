@@ -258,6 +258,14 @@ def test_a_scripts_log_line_names_the_time_and_the_ticket(ws, person, capsys):
     )
 
 
+def test_a_script_that_never_ran_says_why_and_no_exit_code(ws, person, capsys):
+    repeat_ticket(ws, "t_scr00001", "watch", key="ORCH-7")  # the ticket came from another computer
+    assert cli.main(["--dir", str(ws), "script", "run", "t_scr00001"]) == 1
+    said = capsys.readouterr().out
+    assert "Script watch did not run: there is no script named watch on this computer." in said
+    assert "orch automation script add watch" in said and "exit code" not in said
+
+
 def test_scripts_log_stops_growing_and_keeps_its_newest_lines(ws, tmp_path):
     p = ws / ".orch/addons/automation/scripts.log"
     scripts.trim_scripts_log(p)  # no file yet
