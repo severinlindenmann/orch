@@ -84,8 +84,9 @@ While it is on, a helper's orch commands work for its own ticket only: it reads 
 ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
 answer its own question. An answer it writes into a ticket's file itself sends, starts, merges and deploys nothing: orch
 acts only on answers it recorded. An answer from before the sandbox was turned on counts, so look at the answered questions
-first when a helper worked without the sandbox. An answer orch refused stays refused when you turn the sandbox off. After an
-update to the first version that records answers, a workspace that had the sandbox on acts on none given before it. Read
+first when a helper worked without the sandbox. Stop the running helpers before you turn the sandbox off, also for a
+moment: what one that still runs writes after that counts. An answer orch refused stays refused when you turn the sandbox
+off. After an update to the first version that records answers, a workspace that had the sandbox on acts on none given before it. Read
 those answers first: turning the sandbox off and on takes in every answer that stands in the files then, also one a helper
 wrote. When you are not sure of one, leave the sandbox on and let the helper ask that question again.
 A pull request orch ever made a Merge card for is merged only by a person's own click while the sandbox is on, and those
