@@ -4106,7 +4106,15 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return space_todo(root, orch_bin, args, session)
     if op in ("spare.add", "spare.remove", "spare.use", "spare.on", "spare.off"):  # ORCH-6409
         return spare_op(root, orch_bin, op, args, session)
-    if op in reachops.OPS:  # ORCH-5235
+    if op in (
+        "reach.add",
+        "reach.ok",
+        "reach.code",
+        "reach.check",
+        "reach.allow",
+        "reach.remove",
+        "reach.end",
+    ):
         return reach_op(root, orch_bin, op, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)
         return login_input(root, orch_bin, op, args, session)
