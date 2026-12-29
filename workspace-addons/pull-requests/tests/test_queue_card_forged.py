@@ -5,7 +5,8 @@ file says about the card: answered, taken back, taken out, or the whole ticket g
 import json
 
 import pytest
-from orch import sandbox, startnote, tickets
+from orch import history, sandbox, startnote, tickets
+from orch import home as orch_home
 from test_queue import FakeGit, make, states, url
 from test_queue_alone import SaidGitHub, _said_merge, _two_cards, add, members
 
@@ -288,6 +289,87 @@ def test_a_forged_answer_dated_far_ahead_does_not_keep_the_persons_merge_from_co
     answered(ws, tid)
     startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])  # what core does when it records it
     assert runner.approved_merges(ws)["acme/app#1"]["ticket"] == tid
+
+
+def _older_merge(ws):
+    """The person's Merge from some time ago, as orch recorded it."""
+    tid = _card(ws)
+    answered(ws, tid)
+    at = "2026-11-27T08:00:00Z"
+    line = {"at": at, "by": "human:severin", "text": "Answered q9: Merge", "via": "dashboard"}
+    q = {"answered_at": at, "options": [], "recommended": None}  # as orch writes a question: whole
+    _edit(ws, tid, lambda t: (t["questions"][0].update(q), t["history"].append(line)))
+    startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])  # what core does when it records it
+    assert list(runner.approved_merges(ws)) == ["acme/app#1"]
+
+
+def _unrecorded(ws, at, **said):
+    """An answer on a newer card that orch here did not record: from another computer, or a helper's."""
+    tid = _card(ws)
+    said = {"answer": "Send back", "answered_by": "human:severin", "answered_at": at, **said}
+    _edit(ws, tid, lambda t: t["questions"][0].update({"decision": {"action": "send_back"}, **said}))
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_send_back_from_another_computer_ends_the_older_merge(ws, on, monkeypatch):
+    home = ws.parent / "proof-home"  # what this computer keeps for sync: the test's own
+    home.mkdir(mode=0o700)
+    monkeypatch.setattr(orch_home, "guarded_home", lambda root: home)
+    _on(ws)
+    _older_merge(ws)
+    history.enable_sync(ws, adopt=True)  # what stands here now was said here
+    assert history.sync_enabled(ws) and list(runner.approved_merges(ws)) == ["acme/app#1"]
+    _unrecorded(ws, "2026-11-27T09:00:00Z")
+    if not on:
+        _on(ws, "off")
+    assert runner.approved_merges(ws) == {}
+    add(ws, 1)
+    gh = SaidGitHub({1: {}})
+    r, _, _ = _runner(ws, gh)
+    r.run()
+    assert not gh.reviews and not gh.merged and states(ws) == {1: "out"}
+
+
+@pytest.mark.parametrize("decision", [{"action": "dont"}, None, "approve", ["approve"]], ids=str)
+def test_whatever_else_such_an_answer_says_it_ends_the_older_merge_too(ws, decision):
+    _on(ws)
+    _older_merge(ws)
+    _unrecorded(ws, "2026-11-27T09:00:00Z", decision=decision)
+    assert runner.approved_merges(ws) == {}
+
+
+@pytest.mark.parametrize("at", ["2026-11-27T07:00:00Z", "9999-01-01T00:00:00Z", "x", None, 5], ids=str)
+def test_a_forged_no_from_before_the_merge_or_ahead_of_now_ends_nothing(ws, at):
+    _on(ws)
+    _older_merge(ws)
+    _unrecorded(ws, at)
+    assert list(runner.approved_merges(ws)) == ["acme/app#1"]
+
+
+def test_a_forged_merge_neither_counts_nor_ends_the_persons(ws):
+    _on(ws)
+    _unrecorded(ws, "2026-11-27T07:00:00Z", answer="Merge", decision={"action": "approve"})
+    assert runner.approved_merges(ws) == {}
+    _older_merge(ws)
+    mine = runner.approved_merges(ws)
+    _unrecorded(ws, "2026-11-27T09:00:00Z", answer="Merge", decision={"action": "approve"})
+    assert mine and runner.approved_merges(ws) == mine
+
+
+def test_the_person_can_say_merge_again_after_a_forged_no(ws):
+    _on(ws)
+    _older_merge(ws)
+    _unrecorded(ws, "2026-11-27T09:00:00Z")
+    assert runner.approved_merges(ws) == {}
+    tid = _card(ws)
+    answered(ws, tid)
+    startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])
+    assert runner.approved_merges(ws)["acme/app#1"]["ticket"] == tid
+    add(ws, 1, ticket=tid)
+    gh = SaidGitHub({1: {}})
+    r, _, _ = _runner(ws, gh)
+    r.run()
+    assert gh.merged == [(url(1), HEAD)] and states(ws) == {1: "merged"}
 
 
 OLD = "https://github.com/acme/oldname/pull/1"  # GitHub leads the old name of a repository on to the new one

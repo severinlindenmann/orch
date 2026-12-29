@@ -3270,13 +3270,22 @@ def other_address(url: str, v: dict) -> str:
     return f"{url} is {now} now (its repository was renamed or moved): link and add it with that address"
 
 
+def _says_merge(q: dict) -> bool:
+    """The answer on this Merge card is Merge, and it was not taken back. Read from the file: anything may be there."""
+    from orch import tickets
+
+    d = q.get("decision")
+    return isinstance(d, dict) and d.get("action") == "approve" and not tickets.taken_back_text(q)
+
+
 def approved_merges(root: Path) -> dict[str, dict] | None:
     """{pull request key: {card, head, by, ticket}} for every pull request whose Merge card a person on this machine
     answered Merge that did not merge it (ORCH-1118: their own pull request, which GitHub wants another login to
     approve): the queue may merge exactly that commit. The newest answer on a pull request's Merge cards decides:
     a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge. An answer
-    orch did not record (startnote.answer_here) counts for nothing, whatever time it gives. None when the tickets
-    cannot be read."""
+    orch did not record (startnote.answer_here) is never a Merge. It may be a person's "send back" from another
+    computer, so one that is no Merge still ends an earlier one, unless its time lies ahead of now: that would
+    also end the Merge a person says next. None when the tickets cannot be read."""
     from orch import history, review, startnote, tickets
 
     newest: dict[str, tuple[str, dict | None]] = {}
@@ -3300,24 +3309,22 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
                 continue
             u = review.merge_url(q)
             k = pr_key(u) if u else None
-            if not k or not startnote.answer_here(root, raw.get("id"), stored):
+            if not k:
+                continue
+            at = str(q.get("answered_at") or "")
+            merge = _says_merge(q)
+            if not startnote.answer_here(root, raw.get("id"), stored) and (merge or at > tickets.now()):
                 continue
             by = str(q.get("answered_by") or "")
             head = (q.get("action") or {}).get("head") if isinstance(q.get("action"), dict) else None
             said = None
-            if (
-                not tickets.taken_back_text(q)
-                and by.startswith("human:")
-                and (q.get("decision") or {}).get("action") == "approve"
-                and head
-            ):
+            if merge and by.startswith("human:") and head:
                 said = {
                     "card": f"{t.get('key') or t.get('id')} {q.get('id')}",
                     "head": str(head),
                     "by": by,
                     "ticket": str(t.get("id") or ""),
                 }
-            at = str(q.get("answered_at") or "")
             if k not in newest or at >= newest[k][0]:
                 newest[k] = (at, said)
     return {k: said for k, (_, said) in newest.items() if said}
