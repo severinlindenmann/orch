@@ -148,7 +148,7 @@ def test_an_update_of_any_file_counts_and_a_half_written_install_does_not(monkey
     code = {"id": "a"}
     asked = []
     monkeypatch.setattr(addons, "code_id", lambda names: asked.append(tuple(names)) or code["id"])
-    monkeypatch.setitem(selfupdate._code, "id", None)
+    monkeypatch.setattr(selfupdate, "_code", {})
     monkeypatch.setattr(selfupdate, "_START", selfupdate.stamp())
     code["id"] = None  # the file list is being written
     selfupdate._cache.update(at=-1e9, stamp=None)
@@ -156,6 +156,44 @@ def test_an_update_of_any_file_counts_and_a_half_written_install_does_not(monkey
     code["id"] = "b"
     assert selfupdate.changed(now=103.0) is True
     assert asked[0] == ("orch-workspace", "orch-dashboard")
+    selfupdate._cache.update(at=-1e9, stamp=None)
+
+
+def test_adding_an_addon_writes_the_same_install_again_and_is_no_update(tmp_path, monkeypatch):
+    """ORCH-6457: `orch addon add` takes the files away and writes them again. A page that asked in those
+    milliseconds was told "orch was updated" and reloaded, and the window with the add's steps was gone."""
+    from orch import addons
+
+    files = {tmp_path / "server.py": b"server", tmp_path / "web" / "index.html": b"page"}
+    code, version = {"id": "a"}, {"is": "1.0"}
+    (tmp_path / "web").mkdir()
+    for f, body in files.items():
+        f.write_bytes(body)
+    monkeypatch.setattr(selfupdate, "_HERE", tmp_path)
+    monkeypatch.setattr(selfupdate, "_version", lambda: version["is"])
+    monkeypatch.setattr(addons, "code_id", lambda names: code["id"])
+    monkeypatch.setattr(selfupdate, "_code", {})
+    monkeypatch.setattr(selfupdate, "_START", selfupdate.stamp())
+    selfupdate._cache.update(at=-1e9, stamp=None)
+
+    def write_again(_seconds=0):
+        for f, body in files.items():
+            f.write_bytes(body)
+        code["id"], version["is"] = "a", "1.0"
+
+    for f in files:
+        f.unlink()
+    code["id"] = version["is"] = None
+    monkeypatch.setattr(selfupdate.time, "sleep", lambda s: None)
+    assert selfupdate.changed(now=100.0) is False, "everything is gone for a moment"
+    write_again()
+    code["id"] = "half of the file list"
+    monkeypatch.setattr(selfupdate.time, "sleep", write_again)
+    assert selfupdate.changed(now=103.0) is False, "the file list is half written"
+    monkeypatch.setattr(selfupdate.time, "sleep", lambda s: None)
+    files[tmp_path / "server.py"] = b"new server"
+    write_again()
+    assert selfupdate.changed(now=106.0) is True, "a real update still counts, on the first look"
     selfupdate._cache.update(at=-1e9, stamp=None)
 
 
@@ -239,7 +277,7 @@ def test_broken_new_build_is_checked_once_and_the_normal_page_is_served(monkeypa
 
         server = type("S", (), {"server_address": ("127.0.0.1", 8431)})()
 
-        def _send(self, code, body, ctype):
+        def _send(self, code, body, ctype, extra=None, csp=None):
             self.sent.append(body)
 
     h = H()
@@ -255,6 +293,38 @@ def test_broken_new_build_is_checked_once_and_the_normal_page_is_served(monkeypa
     assert selfupdate.answer(h) is True
     selfupdate._state["thread"].join(5)
     assert checks == [1, 1]
+
+
+def test_a_second_page_request_during_the_restart_gets_the_restarting_page_too(monkeypatch):
+    """The first request started the restart; a second one (another tab, a reload) before the new process
+    took over got the page of the old process with the new files. A data request already got "updated"."""
+    import threading
+
+    _reset(monkeypatch, [("v2",)])
+    held = threading.Event()
+    checks = []
+    monkeypatch.setattr(selfupdate, "_runs_new_code", lambda: checks.append(1) or held.wait(5) and False)
+
+    class H:
+        def __init__(self):
+            self.sent = []
+
+        server = type("S", (), {"server_address": ("127.0.0.1", 8431)})()
+
+        def _send(self, code, body, ctype, extra=None, csp=None):
+            self.sent.append(body)
+
+    h = H()
+    assert selfupdate.answer(h) is True
+    try:
+        assert selfupdate.answer(h) is True  # still restarting: the same page, which reloads by itself
+        assert [b"restarting" in body for body in h.sent] == [True, True]
+    finally:
+        held.set()
+        selfupdate._state["thread"].join(5)
+    assert checks == [1]  # one restart, however many requests
+    selfupdate._cache["at"] = -1e9
+    assert selfupdate.answer(h) is False  # the new build does not run: the normal page, as before
 
 
 def test_concurrent_requests_start_one_restart(monkeypatch):
@@ -418,3 +488,77 @@ def test_e2e_r12_27_a_page_poll_gets_the_updated_answer_without_a_503(monkeypatc
     h.headers = {}
     assert selfupdate.answer_data(h) is True and h.sent[1][0] == 503  # any other data request: as before
     selfupdate._state["thread"].join(5)
+
+
+def test_orch_6527_the_restarting_page_comes_back_by_itself(monkeypatch, tmp_path):
+    """The page reloaded itself with a refresh. On an address with a #place (every dashboard page) Chrome only jumps
+    inside the page for that, and a reload while the server is away ends on an error page: it stayed on "restarting"
+    until the person reloaded by hand. Its script asks until the dashboard itself answers, then loads it."""
+    import base64
+    import hashlib
+    import json
+    import re
+    import subprocess
+
+    monkeypatch.setattr(selfupdate, "changed", lambda: True)
+    monkeypatch.setattr(selfupdate, "restart", lambda *a: True)
+
+    class H:
+        server = type("S", (), {"server_address": ("127.0.0.1", 1)})()
+
+        def _send(self, code, body, ctype, extra=None, csp=None):
+            self.sent = (code, body, csp)
+
+    h = H()
+    assert selfupdate.answer(h) is True
+    code, body, csp = h.sent
+    script = re.search(rb"<script>(.*?)</script>", body, re.DOTALL).group(1)
+    assert code == 200 and b"restarting" in body
+    assert "sha256-" + base64.b64encode(hashlib.sha256(script).digest()).decode() in csp
+    assert "connect-src 'self'" in csp and "unsafe" not in csp and "frame-ancestors 'self'" in csp
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node here")
+    # still the old server, then nobody there, an error, and at last the dashboard
+    run = tmp_path / "run.js"
+    run.write_text(
+        f"const old = {json.dumps(body.decode())}; let asked = 0;"
+        "const answers = [() => ({ok: true, text: async () => old}), () => { throw new TypeError('away'); },"
+        " () => ({ok: false, text: async () => 'busy'}), () => ({ok: true, text: async () => '<title>orch</title>'})];"
+        "globalThis.fetch = async (url, o) => { if (url !== '/' || o.cache !== 'no-store') throw new Error(url); return answers[asked++](); };"
+        "globalThis.location = {reload: () => console.log('reloaded after ' + asked)};"
+        "globalThis.setTimeout = f => { queueMicrotask(f); };" + script.decode()
+    )
+    out = subprocess.run([node, str(run)], check=False, capture_output=True, text=True, timeout=30)
+    assert out.stdout.strip() == "reloaded after 4", out.stderr
+
+
+def test_orch_6586_the_restarting_page_looks_like_orch_in_one_piece():
+    """It was one black line on white. Now it is the kit's own page, and it asks for no file (the server is away)."""
+    import base64
+    import hashlib
+    import re
+
+    page, csp = selfupdate.PAGE.decode(), selfupdate.PAGE_CSP
+    assert (
+        "orch is restarting</h1>" in page
+        and "This page comes back by itself." in page
+        and 'class="brand-mark"' in page
+    )
+    assert "<link" not in page and " src=" not in page and "url(" not in page and "@import" not in page
+    look = re.search(r"<style>(.*?)</style>", page, re.DOTALL).group(1)
+    assert (
+        "style-src 'sha256-" + base64.b64encode(hashlib.sha256(look.encode()).digest()).decode() + "'" in csp
+    )
+    for starts in selfupdate._LOOK.values():  # a renamed rule in the kit would silently drop out of the page
+        for start in starts or ("  --bg:",):
+            assert "\n" + start in "\n" + look, start
+
+
+def test_orch_6586_an_older_kit_still_gets_a_page_that_comes_back(monkeypatch, tmp_path):
+    import orch_ui
+
+    monkeypatch.setattr(orch_ui, "__file__", str(tmp_path / "__init__.py"))
+    page, csp = selfupdate._restarting()
+    assert b"comes back by itself" in page and selfupdate.MARK.encode() in page and b"<script>" in page
+    assert "style-src" not in csp and "script-src 'sha256-" in csp

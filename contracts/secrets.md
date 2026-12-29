@@ -195,7 +195,9 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   No `tickets` key: every helper as before; an empty list: no helper. A person or script caller is not limited.
   `orch secret add <name> --type token --ticket <id>` (person only, value on stdin) stores the key and makes or widens
   the profile `<name>` with env `<NAME>` (upper case, dashes as underscores), `tickets` holding the ticket and
-  `agents_may_env` on: "keep it as a key" for one ticket. `orch secret profile ticket-remove <name> <id>` takes a
+  `agents_may_env` on: "keep it as a key" for one ticket. With `--type key-file` the profile names the
+  key under `files` (`<NAME>` then holds the file's path) and the helper uses `orch secret file`.
+  `orch secret profile ticket-remove <name> <id>` takes a
   ticket off (a lowering: anyone may). A ticket note names such a key as `[key <name>]` (the secret check lets that
   form pass; a curly `key:` form looks like a value and is refused). Level 1: this stops the accident of another
   ticket's helper using the key, not a helper that forges another live run's ids or reads the key folder.
@@ -211,6 +213,18 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   the key). The value is never in the ticket, its history, the answer or a record. `[key <name>]` is a placeholder
   for the scanner like `[hidden]`: a profile name only, followed by a space or the line end; anything glued to it is
   scanned as a value.
+- **A key pasted into an answer (ORCH-5203).** An answer is never refused for a password (ORCH-4718). When a person's
+  own answer (not a helper's, not a Review decision) holds exactly one key of a known make (the scanner's `api-key`,
+  `github-token`, `gitlab-or-slack-token` and `api-token` patterns, random-looking, 8 characters or more; not an id
+  that needs a separate secret, such as an AWS key id or a Twilio key SID)
+  that the question does not show already, orch keeps it as above for that ticket (names `api-key`, `github-token`,
+  `token`, `api-token`, numbered when taken) before the answer is saved, and the answer, the history and
+  the output say `[key <name>]`; the history line names `orch secret env <name> -- <command>` for the helper. A label
+  and a password, a web address, a publish link, a login token and two different keys stay as written. A key that
+  cannot be kept leaves the answer as written; an answer that is not saved leaves no key. The rest of the answer is
+  not checked. An answer from a phone is kept the same way, and once it is on the ticket the message saved in
+  `.orch/inbox` (and what `orch relay inbox` prints) says `[key <name>]` too, without the envelope's bytes. A phone's
+  answer that is not applied (the question was answered already) is saved as sent.
 - **Keep it as a key on ticket edit, long texts and epic parts (ORCH-4312).** `orch ticket edit` refused for a secret
   answers the same `secret_in_ticket` JSON with `keep_name`; `orch ticket edit ... --keep-key <name>` (a person only)
   cuts the value out of the texts being changed (title, note, done-when), saves them with `[key <name>]` and keeps the
@@ -235,6 +249,15 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   a declaration (a space after `:`, a `--`/`$`/`@` name, a secret name first) keep the full text rule. Accepted: a
   short plain word in an attribute selector (`[data-password=hunter2]`) passes like a bare word in code; a quoted or
   random-looking value and every token pattern are still refused.
+- **The name of a page's element (ORCH-5094).** Every scan reads the attribute `data-key`, and only it, by its value:
+  a name of small plain words with at most two short numbers (`data-key="ideas-shown-q1"`, `[data-key=device-link]`),
+  also with a variable put in or joined on (`'data-key':'card-go-' + q.id`, `'data-key':key`), also a joined-on part
+  in brackets that picks one of two variables or names (`+ (w.id || w.name)`, `+ (on ? 'start-' : 'ask-')`, ORCH-6314), is no secret. Only as
+  a page or a script writes it (`data-key=` with no blank, the quoted `'data-key':`); a line of settings
+  (`data-key: x`, `data-key = "x"`) keeps the full rule. Accepted: a lower-case phrase there
+  (`data-key="blue-river"`) passes too. A random-looking value (also letters only: over 15 in a run, six consonants
+  in a row, capitals all over), a word with digits (`hunter2`), a value outside this shape and every other name
+  (`data-token`, `data-api-key`) are refused as before.
 - **The profile's program is a full path.** `profile set` looks the program of `run` up once (the fixed system
   folders and the caller's safe `PATH` entries, never the workspace or cwd) and stores its absolute path; `exec` and the
   agent rule above never search `PATH` and refuse a stored name that is not a full path.
@@ -243,14 +266,23 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
 - **No shell.** argv is run as given; orch never builds a shell line from a key.
 - **key.use.** One event per key per call, written before the child starts (activity.md `key.use`: `used.action` = env ·
   file · exec · get, `data.profile`, `data.command` = the program's base name, `data.skill` from `ORCH_SKILL` when set).
-  A refused call writes `outcome.ok: false` with `data.refused`: `not_in_profile`, `get_off`, `get_to_terminal`, `missing`, `agent_command`.
+  A refused call writes `outcome.ok: false` with `data.refused`: `not_in_profile`, `get_off`, `get_agent`
+  (a helper asked to print a key), `get_to_terminal`, `missing`, `too_short`, `switched_off`, `agent_command`, `other_ticket`.
 - Refusals are exit 2 with plain words: `Refused: the profile "billing" does not allow printing keys. Use orch secret env billing -- <command>.`
   The text names keys and profiles, never values.
 
 ## `orch secret scan [--json]` (text check before anything leaves the machine)
 
+In program code (by file name, also per file of a diff) an unquoted name as the list item after a quoted secret
+option (`"--token", rel.token`) is a variable, not a value (ORCH-5888). Elsewhere and in the phone view it is hidden.
+
 Text on stdin, at most 1 MB. Looks for token and key patterns, `name=value` secrets, secret flag values and the values
 of this workspace's own stored keys: the same detection as the phone view (`workspace/src/orch/secretscan.py`, one list).
+- A git diff (plain UTF-8 text with a `diff --git` line) is read per file (ORCH-5842): token patterns and stored keys
+  read every line; the guess by name and value reads each hunk by its file's kind (code, page, style sheet, docs: added
+  and removed lines only; test files by the test-file rule; every other file all lines). Text outside the hunks that git did not write (a question to a reviewer) keeps the
+  plain text rule. The second scan of file bytes (packed files, other encodings) is not run on a diff. Sends, publish
+  uploads, ticket writes and the security review's first look do not change.
 - Clean: exit 0; `No secrets found.` (`--json`: `{"found": []}`).
 - Found: exit 2, `The text has a GitHub token on line 3 at column 5. Remove it and try again.`; `--json`:
   `{"error", "code": "refused", "found": [{"kind", "line"}]}`. Too large: exit 2, `code: "too_large"`. Every refusal
@@ -265,6 +297,10 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   Local evidence writes (`orch check done`, `orch check run`, evidence files) are not sends: they stay strict and refuse
   before the ticket changes or a file is copied, `orch could not compare the evidence with your saved keys, so nothing was
   saved: <reason and way out>`. A readable store with no keys is not unreadable.
+- A text or list sent or saved with named fields (messages, ticket writes, evidence) is also judged by the name of its
+  field (ORCH-6565): `{"client_secret": "<value>"}` is read as `password: <value>`, each line of the value alone and
+  however deep it lies. Plain words and counts under a token or key name (`token: missing`, `tokens: 5200`) and paging
+  names (`next_page_token`) are no secret.
 - Every scan (`orch secret scan`, sends, ticket writes, evidence, the phone view) reads three values as no secret
   (ORCH-2710, ORCH-2806): a printf conversion (`n_tokens=%d`, `tokens: %d (max %d)`, `token='%s'`; a compiled
   program is full of such log strings), a list of ticket ids after a label that is no password or one-time-code
@@ -279,6 +315,18 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   only what closes a format string may follow the conversion up to the next blank (`n_ctx=%d\n");`,
   `api_key=%s&page=%d`): `password=%s-<more>` and `token=%s;<more>` stay refused (ORCH-3084). A compiled
   program is still scanned byte for byte: a real token or `password=<value>` inside it refuses the send.
+- Helper session names pass after the plural `sessions` (ORCH-6514): ids of the form `t_` plus exactly six
+  lower-case letters or digits, and ticket ids (`tmux sessions: t_c62wui, ORCH-12`). The list may go on with one
+  fixed phrase of a walk's step list (`; live (Working) one used: none`, or such names after `used:`).
+  `sessions: t_c62wui <value>`, `sessions: t_c62wui; <any other words>`, `session: t_c62wui` and
+  `token: t_c62wui` stay refused.
+- ORCH-5183: three more shapes are no secret for every scan, each only as the whole value: an ssh setting with one
+  of its fixed words (`-o StrictHostKeyChecking=accept-new`, `PasswordAuthentication=no`), a keyboard shortcut after
+  the bare label `key` (`key: Ctrl+Shift+P`), and where a key file is, also as a Windows path
+  (`ssh key: C:\Users\<name>\.ssh\id_ed25519`) or, after the bare label `key`, a home path to a key file by its
+  ending (`key: /home/<name>/keys/a.pem`), never with a random-looking piece in it.
+- ORCH-5870: a value behind Python's `lambda:` after a secret name (`api_key = lambda: <value>`) is judged as a value;
+  a name, call or index there is code.
 - Sends, ticket writes and evidence (relay texts and files, publish uploads, ticket notes, `orch check done --file`)
   read a `name=value` secret by the **value's shape** (ORCH-2499, ORCH-2511): a reference (`${API_TOKEN}`, `$X`,
   `%X%`, `/run/secrets/x`; a `${X:-default}` by its default), a placeholder (`changeme`, `<your-token>`, `xxxx`), a
@@ -296,7 +344,17 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   (`api_key: <17 random characters, a brace inside> works on staging now` is refused). ORCH-2571: a first word that reads like a generated password (10 or more
   characters, three or more kinds of symbol, letters and digits that change case or kind at random, no plain word
   or number inside) is a value after every label, so `token: <16 generated characters> from the vault` is refused;
-  a value written right after an empty pair of quotes is judged as the value it is. ORCH-3140: a reference (`$NAME`, `<token>`)
+  a value written right after an empty pair of quotes is judged as the value it is. ORCH-6104: a quoted text right
+  after a quoted label (`` `password:` `<value>` ``, `"token:" "<value>"`) is judged as after the bare label: the
+  label's closing quote is no part of the value. A quoted next label (`"password:" "secret:"`) is none. ORCH-5604: a text in three
+  quotes after a secret name (TOML's multi-line string, Python's: `password = """<value>"""`, also with `'''`) is
+  judged as the value it holds, closed on its line or left open; when the three quotes open a block at the end of
+  the name's line, each line of the block up to its closing quotes is judged that way and reported on its own
+  line (three quotes after a backslash close nothing). An empty one, a reference in it and a docstring that follows no secret name stay no
+  value; three or more plain words (letters only) in three quotes after a `:` label are judged as they
+  would be without the quotes. ORCH-5865: Python's sort argument (`key=lambda r: r.score`) is no value: only the name
+  `key` with `=`, a lambda with a parameter it uses, at most 200 characters after it, no quoted text but field lookups
+  without digits and empty strings, and nothing random-looking. ORCH-3140: a reference (`$NAME`, `<token>`)
   with a quote and a word right after it (`password: $ABC'<random>`) is no reference, the shell joins the two; a
   text made only of references with a mark between them (`f"{prefix}-{id}"`, `${HOST}:${PORT}`) names values,
   each reference judged as it would be alone. Comments are read by the
@@ -312,6 +370,8 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   result (`PASS: foo() works`) unless a piece inside it mixes letters and digits (`PASS: f(<password>)`). A doc comment line of a code
   file (`///`, `//!`, a closed `/** ... */`) is documentation: only the token patterns and the stored-key check
   read it; a `/**` that is never closed is no comment.
+  ORCH-6067: a line of a program file named in a note (`secretrun.py:412`, `mcpoauth.py:120-188`: a code extension,
+  up to 5 digits right after the colon, only closing punctuation behind) is no value.
   In program code only a literal counts. A text that quotes program code
   is read as the code file would be, in four narrow places: the parameters of a named function on its line
   (`fn mac(secret: &[u8])`), a value that is a type (`&[u8]`, `Option<String>`, `[u8; 32]`, `auth::Token`), a call
@@ -319,6 +379,10 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   lines of a closed fenced block that names a programming language. There a bare word with a digit in it is still a
   value (`password = hunter2`), stricter than in a code file. `orch secret scan` and the phone
   view keep the full rule. A refusal of a file names the file and the line, of a text the field and the line.
+- ORCH-5875: a traceback or test failure line passes: `KeyError`, `ForeignKeyError` or `MissingKeyError` (after no
+  module that names a secret), a colon, one quoted name (at most 40 characters of letters joined by `_ . -`), then at most closing marks
+  and six lower-case words. A value with a digit, anything else after it, `TokenError` and `EncryptionKeyError` stay
+  refused; a later `name: value` on the same line is still read. A short letters-only word there passes.
 - Never prints the matched text or a key's value. Kinds: `private-key`, `orch-token`, `api-key`, `github-token`,
   `gitlab-or-slack-token`, `aws-key`, `jwt`, `bearer-token`, `api-token`, `password-in-url`, `webhook-token`,
   `secret-value`, `stored-key`.

@@ -54,11 +54,21 @@ final class InboxPhoneTests: XCTestCase {
         g.items.append(.init(id: "m_ib00000000000011", kind: "picture", where: "waiting"))
         g.items.append(.init(id: "m_ib00000000000012", kind: "picture", where: "waiting"))
         XCTAssertEqual(InboxRules.main(g), "Put all 4 on ORCH-412 Kitchen offer Meier")
-        XCTAssertEqual(InboxRules.main(g, selected: ["m_ib00000000000001", "m_ib00000000000011", "m_ib00000000000012"]),
-                       "Put 3 on ORCH-412 Kitchen offer Meier")
-        XCTAssertEqual(InboxRules.main(g, selected: ["m_ib00000000000002"]), "Put on ORCH-412 Kitchen offer Meier")
         XCTAssertEqual(InboxRules.selectedWords(3, of: 4), "3 of 4 selected")
         XCTAssertEqual(InboxRules.barWords(count: 3, target: g.proposal?.ticket), "Put 3 on ORCH-412")
+    }
+
+    /// ORCH-6362: with items picked only the bar has buttons, and it names the ticket.
+    func testTheBarNamesTheTicketAndKeepsTheRightGreenButton() throws {
+        var g = try XCTUnwrap(fullView().groups.first)
+        let ticket = try XCTUnwrap(g.proposal?.ticket)
+        XCTAssertEqual(InboxRules.pickedWords(2, for: ticket), "2 picked, for ORCH-412 Kitchen offer Meier")
+        XCTAssertEqual(InboxRules.barMain(g), .put(ticket))
+        g.proposal?.ticket = nil
+        XCTAssertEqual(InboxRules.barMain(g), .new, "orch proposes a new ticket")
+        g.proposal = nil
+        XCTAssertEqual(InboxRules.barMain(g), .choose)
+        XCTAssertEqual(InboxRules.pickedWords(1, for: nil), "1 picked")
     }
 
     func testOpenedItemShowsTimePlaceAndCamera() throws {

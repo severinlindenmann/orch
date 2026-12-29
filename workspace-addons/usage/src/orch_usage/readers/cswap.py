@@ -38,12 +38,21 @@ def key_of(address: str) -> str:
     return "c_" + hashlib.sha256(address.strip().lower().encode("utf-8")).hexdigest()[:16]
 
 
+LABEL = 40  # the longest name of an account; a longer one ends in …
+
+
+def full_label(row: dict) -> str | None:
+    """The whole team name when label_of had to shorten it, for the hover on the page."""
+    org = str(row.get("organizationName") or "").strip()
+    return org[:200] if len(org) > LABEL and label_of(row).endswith("…") else None
+
+
 def label_of(row: dict) -> str:
     """A team name when the account belongs to one, else the part before the @."""
     org = str(row.get("organizationName") or "").strip()
     address = str(row.get("email") or "")
     if org and row.get("isOrganization") and not org.endswith(" Organization") and "@" not in org:
-        return org[:40]
+        return org if len(org) <= LABEL else org[: LABEL - 1].rstrip() + "…"
     local = address.split("@", 1)[0].strip()
     return (local or f"Account {row.get('number', '?')}")[:40]
 
@@ -90,6 +99,7 @@ def parse(data) -> list[SubscriptionUse]:
             SubscriptionUse(
                 key=key_of(address),
                 label=label_of(row),
+                full=full_label(row),
                 slot=row["number"],
                 active=bool(row.get("active")),
                 windows=windows,

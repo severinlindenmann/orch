@@ -42,3 +42,32 @@ test('the ticket\'s own status wins over the list row\'s older one', () => {
   c.state.ticket_chats[0].status = 'done';  // the row is from an older build; the ticket is working again
   assert.ok(listed(c).includes('t_working1'));
 });
+
+// ORCH-5723: a ticket with no chat line and no open question has no row in state.ticket_chats (`orch chat list`).
+test('ORCH-5723: the chat of a ticket with nothing in it writes no read mark, however often the state comes', async () => {
+  const c = context(tickets), sent = [];
+  // as on the page: the answer of every action is a new state, and the open chat marks on every state
+  c.act = async (op, args) => { sent.push([op, args]); if (sent.length < 50) await vm.runInContext('tcMarkRead(chatUi.open)', c); return {ok:true}; };
+  c.state.ticket_chats = c.state.ticket_chats.filter(r => r.id !== 't_working1');
+  vm.runInContext("chatUi.open = 't_working1'", c);
+  await vm.runInContext("tcMarkRead('t_working1')", c);
+  assert.deepEqual(sent, [], 'no row: nothing is unread');
+  // a chat with something new is still marked, once
+  vm.runInContext("chatUi.open = 't_review01'", c);
+  await vm.runInContext("tcMarkRead('t_review01')", c);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['chat.read', {ticket:'t_review01'}]]);
+});
+
+test('ORCH-5723: the open chat keeps its row while its ticket has no chat line and no open question', () => {
+  const c = context(tickets);
+  c.state.ticket_chats = c.state.ticket_chats.filter(r => r.id !== 't_working1');
+  assert.deepEqual(listed(c), ['t_review01'], 'not open: no row, as before');
+  vm.runInContext("chatUi.open = 't_working1'", c);
+  assert.deepEqual(listed(c), ['t_review01', 't_working1']);
+  const row = vm.runInContext('chatMoreRows()', c).find(x => x.row.attrs['data-id'] === 't_working1').row;
+  assert.equal(row.attrs['aria-current'], 'true');
+  assert.match(row.textContent, /Working one/);
+  assert.equal(vm.runInContext('chatBadge()', c).textContent, '2', 'it adds nothing to the number');
+  vm.runInContext("chatUi.open = 't_review01'", c);
+  assert.deepEqual(listed(c), ['t_review01'], 'another chat opened: it leaves the list again');
+});

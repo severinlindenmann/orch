@@ -3,6 +3,7 @@ something new arrived; the loop then handles it. The cursor and the "listening" 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
@@ -11,11 +12,11 @@ import time
 from pathlib import Path
 
 from . import orchcli
-from .runner import sdir
+from .runner import _replace, sdir
 
 NOT_LISTENING = "Not listening: the relay is not set up here"
 PAUSE_OFF = 60  # seconds to sleep when the relay is off
-QUICK = 5.0  # a long poll that answered sooner than this did not wait (ORCH-266: a stream of restarts)
+QUICK = 5.0  # a poll that answered sooner than this, with nothing new, did not wait (ORCH-266: a stream of restarts)
 BACKOFF_FIRST, BACKOFF_MAX = 2.0, 30.0  # the pause after such an answer, doubled each time it repeats
 
 
@@ -36,9 +37,13 @@ def _write(root: Path, **kw) -> None:
     cur.update(kw)
     d = sdir(root)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".listen-")
-    with os.fdopen(fd, "w") as f:
-        json.dump(cur, f)
-    os.replace(tmp, d / "listen.json")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(cur, f)
+        _replace(tmp, d / "listen.json")  # Windows: tries again while a reader holds the file
+    finally:  # a replace that still fails must not leave the temp file behind (ORCH-5596)
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
 
 
 class Listener:
@@ -75,7 +80,8 @@ class Listener:
         )
         if any(isinstance(i, dict) and i.get("seen") is False for i in r.get("items") or []):
             self.wake.set()
-        if not quick:
+        came = r.get("items") and isinstance(nxt, int) and nxt > (cursor if isinstance(cursor, int) else 0)
+        if not quick or came:  # it waited, or it answered at once because something new came
             self.backoff = BACKOFF_FIRST
             return 0
         pause, self.backoff = self.backoff, min(self.backoff * 2, BACKOFF_MAX)

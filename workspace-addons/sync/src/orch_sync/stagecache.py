@@ -33,6 +33,7 @@ CONTROL = (
     "run/sync/delete-files.json",
     "run/sync/pending.json",
     "run/sync/look-again",
+    "local/mac-held.json",  # orch.macheld: which ticket files stay here; a list readable again lets the others go
 )
 # the files of the state repository a pass checks (repo.check) or moves; any change means a full pass
 GIT = (

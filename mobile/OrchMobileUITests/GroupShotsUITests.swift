@@ -23,7 +23,7 @@ final class GroupShotsUITests: XCTestCase {
     }
     @MainActor func testGroupScreens() throws {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES", "-mockGroups", "YES"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES", "-mockGroups", "YES"]
         app.launch()
         XCTAssertTrue(element(app, "chat-search").waitForExistence(timeout: 15))
         app.openWorkspace("ws_finance001")   // draft A: a group sits under its workspace

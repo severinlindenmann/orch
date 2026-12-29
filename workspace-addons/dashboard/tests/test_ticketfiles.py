@@ -49,6 +49,15 @@ def test_names_with_spaces_and_umlauts_are_read_in_a_folder_with_them(art):
     assert tf.read_file(root, TID, "artifacts", "Ordner mit Leerzeichen/Übersicht.csv")[0] == 200
 
 
+def test_a_long_download_name_is_cut_in_its_stem_never_in_its_type():
+    """ORCH-5609: the Inbox keeps names of up to 120 characters; a cut must not turn x.exe.pdf into x.exe."""
+    cd = tf.download_disposition("a" * 96 + ".exe.pdf")
+    assert cd.split('"')[1].endswith(".pdf") and len(cd.split('"')[1]) == 100
+    assert tf.real_name("ü" * 150 + ".pdf") == "ü" * 96 + ".pdf"
+    assert tf.real_name("x" * 150) == "x" * 100 and tf.real_name(" . ") == "file"
+    assert tf.real_name("a" * 96 + ".exe." + "b" * 17) == "a" * 96 + "_exe"
+
+
 def test_a_download_keeps_its_real_name_with_umlauts_and_spaces(art):
     """The browser saves under the Content-Disposition name (it wins over the page's `download` attribute):
     "Bericht März 2026.pdf" must not arrive as "Bericht_M_rz_2026.pdf"."""
@@ -107,9 +116,9 @@ def test_a_page_gets_the_escape_line_before_its_end_or_at_the_end(art):
     (d / "style.css").write_bytes(b"p{}")
     code, body, ctype, extra = tf.read_page(root, TID, "artifacts", "with end.html")
     assert (code, ctype) == (200, "text/html; charset=utf-8")
-    assert body == b"<html><body><p>x</p>" + tf.PAGE_ESC + b"</BODY></html>"
+    assert body == b"<html><body><p>x</p>" + tf.PAGE_ESC + tf.PAGE_LINKS + b"</BODY></html>"
     assert extra == {"Cross-Origin-Resource-Policy": "same-origin"}
-    assert tf.read_page(root, TID, "artifacts", "no end.htm")[1] == b"<p>x</p>" + tf.PAGE_ESC
+    assert tf.read_page(root, TID, "artifacts", "no end.htm")[1] == b"<p>x</p>" + tf.PAGE_ESC + tf.PAGE_LINKS
     code, body, ctype, extra = tf.read_page(root, TID, "artifacts", "style.css")
     assert (body, extra) == (b"p{}", {"Cross-Origin-Resource-Policy": "cross-origin"})
 

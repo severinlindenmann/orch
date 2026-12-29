@@ -13,6 +13,9 @@
 // used during the idle Home minute (the tab shown), and with --closed-seconds during that long with no page open.
 // The time with no page open comes last, after every page: in the middle it made the state copy older than the
 // dashboard's 120 s safety rebuild, and that rebuild then ran during the page loads measured after it.
+// Kept (ORCH-5752, with the idle minute): what the browser still holds on Home after KEEP_VISITS visits of the Tickets
+// list and a forced clean-up, next to what it held before the first one ("kept" in --out). A page that gives its
+// rows back ends where it began; on 24 Dec it held 85 times the nodes after ten visits.
 // Prints one table line per page and writes the rows as JSON to --out.
 'use strict';
 const path = require('node:path');
@@ -23,6 +26,7 @@ const { execFileSync } = require('node:child_process');
 const PW = process.env.PW_DIR || path.join(os.homedir(), 'orch-dev', 'e2e', 'dashboard', 'node_modules');
 const { chromium } = require(path.join(PW, 'playwright'));
 const headless = require('../headless.cjs');  // the keychain options (ORCH-615)
+const { quiet } = require('./quiet.cjs');
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i < 0 ? dflt : args[i + 1]; };
@@ -34,6 +38,7 @@ const CLOSED = CPU_PID ? Number(opt('--closed-seconds', '0')) || 0 : 0;
 const LIMIT_MS = Number(opt('--timeout-ms', '120000'));
 const ADDONS = (opt('--addons', '') || '').split(',').filter(Boolean);
 const WARM = args.includes('--warm');
+const KEEP_VISITS = 5;
 if (!launch || !ticketId) { console.error('usage: node measure_dash.cjs <sign-in link> <ticket id>'); process.exit(2); }
 const base = launch.split('#')[0].replace(/\/$/, '');
 
@@ -46,7 +51,7 @@ const PAGES = [
   ['One ticket', '#ticket/' + ticketId],
   ['Focus', '#addon/focus'],
   ['Factory', '#addon/factory'],
-  ['Insights', '#addon/insights'],
+  ['Usage', '#addon/usage#work'],
 ];
 // --addons: every page a person opens from the menu (ORCH-3584)
 const CORE = [
@@ -56,8 +61,7 @@ const CORE = [
   ['Search', '#tickets?q=invoice'],
   ['Review', '#review'],
   ['One ticket', '#ticket/' + ticketId],
-  ['Chat', '#chat'],
-  ['Live', '#live'],
+  ['Chat', '#chat'],  // the Live page is the Focus add-on's row (#addon/focus)
   ['Settings', '#settings'],
   ['Documentation', '#docs'],
 ];
@@ -144,8 +148,13 @@ const SHOWN = () => {
   return !!m && !busy && m.innerText.trim().length > 20;
 };
 
+// "Page not found" shows its text at once: without this an address that is no page any more counted as a fast page
+async function found(page) {
+  if (await page.$('main [data-key="not-found"]')) throw new Error('the dashboard says Page not found');
+}
+
 async function usable(page, isAddon) {
-  if (!isAddon) { await page.waitForFunction(SHOWN, null, { timeout: LIMIT_MS, polling: 50 }); return; }
+  if (!isAddon) { await page.waitForFunction(SHOWN, null, { timeout: LIMIT_MS, polling: 50 }); return found(page); }
   // An add-on page runs in a frame on its own port (another origin), or the dashboard draws it itself (Focus, the
   // live wall: no frame, ORCH-526 / ORCH-2271). Wait for whichever comes: a frame, or the page shown without one.
   const deadline = Date.now() + LIMIT_MS;
@@ -155,7 +164,7 @@ async function usable(page, isAddon) {
     const busy = [...(m ? m.querySelectorAll('[aria-busy="true"]') : [])].some(x => x.getClientRects().length > 0);
     return !!m && !busy && m.innerText.trim().length > 20 ? 'page' : false;
   }, null, { timeout: LIMIT_MS, polling: 50 });
-  if ((await how.jsonValue()) === 'page') return;
+  if ((await how.jsonValue()) === 'page') return found(page);
   const handle = await page.$('main iframe.embed');
   if (!handle) throw new Error('the add-on frame went away');
   let frame = null;
@@ -169,6 +178,19 @@ async function heapMb(cdp) {
   return r ? Math.round(r.usedSize / 1048576) : null;
 }
 
+// the nodes and listeners the browser holds after its own clean-up, those no longer in the document included
+async function held(cdp) {
+  for (let i = 0; i < 3; i++) { await cdp.send('HeapProfiler.collectGarbage'); await new Promise(r => setTimeout(r, 300)); }
+  const got = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(x => [x.name, x.value]));
+  return { nodes: got.Nodes, listeners: got.JSEventListeners };
+}
+async function visit(page, hash) {
+  await page.evaluate(h => { location.hash = h; }, hash);
+  await page.waitForTimeout(500);
+  await usable(page, false);
+  await page.waitForTimeout(1500);  // the Start buttons of the rows fill in after the page shows
+}
+
 (async () => {
   const browser = await headless.launch(chromium, {});
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -180,6 +202,7 @@ async function heapMb(cdp) {
   await cdp.send('Performance.enable');
   const m = meter(cdp);
   const rows = [];
+  let kept = null;
   // first load: sign in, then the first Home with a cold cache
   let t0 = Date.now(), s0 = snap(m);
   let firstErr = null;
@@ -230,6 +253,7 @@ async function heapMb(cdp) {
     await page.goto(base + '/#home');
     await usable(page, false).catch(() => {});
     await page.waitForTimeout(3000);
+    const rest = await quiet(() => cpuSeconds(CPU_PID), ms => page.waitForTimeout(ms));  // no build still running
     s0 = snap(m);
     const c0 = cpuSeconds(CPU_PID);
     await page.waitForTimeout(IDLE * 1000);
@@ -237,8 +261,13 @@ async function heapMb(cdp) {
     const idle = diff(s0, snap(m));
     const top = Object.entries(idle.byPath).sort((a, b) => b[1] - a[1]).slice(0, 5);
     const row = { page: `Idle Home ${IDLE} s`, ms: null, ...idle, byPath: Object.fromEntries(top), heapMb: await heapMb(cdp) };
-    if (CPU_PID) row.cpuPct = withPage;
+    if (CPU_PID) { row.cpuPct = withPage; row.rest = rest; }
     rows.push(row);
+    try {
+      const before = await held(cdp);
+      for (let i = 0; i < KEEP_VISITS; i++) { await visit(page, '#tickets?layout=list'); await visit(page, '#home'); }
+      kept = { visits: KEEP_VISITS, before, after: await held(cdp) };
+    } catch (e) { kept = { visits: KEEP_VISITS, err: String(e.message || e).split('\n')[0] }; }
   }
   await browser.close();
   let cpuNoPagePct = null;
@@ -256,8 +285,9 @@ async function heapMb(cdp) {
     console.log(`${r.page.padEnd(22)} ${r.ms == null ? (r.err ? 'FAILED' : '   -   ').padStart(9) : (r.ms / 1000).toFixed(2).padStart(7) + ' s'}  wire ${kb(r.enc)}  unpacked ${kb(r.dec)}  ${String(r.reqs).padStart(4)} req  heap ${r.heapMb} MB${r.err ? '  ' + r.err : ''}${(r.failed || []).length ? '  failed: ' + r.failed.map(f => f.join(' ')).join(', ') : ''}`);
   }
   const cpu = rows.find(r => r.cpuPct != null);
-  if (cpu) console.log(`Idle dashboard, Home open: ${cpu.cpuPct}% of one processor`);
+  if (cpu) console.log(`Idle dashboard, Home open: ${cpu.cpuPct}% of one processor (measured ${cpu.rest.waited} s later${cpu.rest.calm === false ? ', it never came to rest' : ''})`);
   if (cpuNoPagePct != null) console.log(`Idle dashboard, no page open: ${cpuNoPagePct}% of one processor`);
+  if (kept) console.log(`Kept after ${kept.visits} visits of Tickets: ${kept.err || `${kept.before.nodes} -> ${kept.after.nodes} nodes, ${kept.before.listeners} -> ${kept.after.listeners} listeners`}`);
   if (errors.length) console.log('page errors:', [...new Set(errors)].slice(0, 5).join(' | '));
-  if (OUT) fs.writeFileSync(OUT, JSON.stringify({ rows, errors: [...new Set(errors)], cpuNoPagePct }, null, 1));
+  if (OUT) fs.writeFileSync(OUT, JSON.stringify({ rows, errors: [...new Set(errors)], cpuNoPagePct, kept }, null, 1));
 })().catch(e => { console.error(e); process.exit(1); });

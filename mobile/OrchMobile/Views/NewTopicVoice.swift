@@ -28,9 +28,22 @@ struct NewTopicVoiceView: View {
     @State private var pending: [VoiceSegment] = []
     @State private var finished = false
     @State private var awake = false
+    @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var editFocus: Bool
 
     var body: some View {
+        VStack(spacing: 0) {
+            // At the largest letters the parts are taller than the screen: the words got what was left, nothing. There they scroll.
+            if typeSize.isAccessibilitySize { ScrollView { parts }.scrollBounceBehavior(.basedOnSize) } else { parts }
+        }
+        .sensoryFeedback(.success, trigger: success)
+        .task { await startRecording() }
+        .onChange(of: flow.keepsAwake, initial: true) { _, on in keepAwake(on) }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { recorder?.resume() } }
+        .onDisappear { keepAwake(false); if !finished { discardAll() } }
+    }
+
+    private var parts: some View {
         VStack(spacing: 20) {
             card
             Toggle("I review the result", isOn: $humanReview)
@@ -45,18 +58,13 @@ struct NewTopicVoiceView: View {
             }
         }
         .padding(16)
-        .sensoryFeedback(.success, trigger: success)
-        .task { await startRecording() }
-        .onChange(of: flow.keepsAwake, initial: true) { _, on in keepAwake(on) }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { recorder?.resume() } }
-        .onDisappear { keepAwake(false); if !finished { discardAll() } }
     }
 
     private var card: some View {
         HStack(spacing: 12) {
             WorkspaceBadge(name: name, icon: workspace.workspace.icon, color: workspace.workspace.color, size: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(name).themeFont(17, .semibold); Text("new topic").themeFont(13).foregroundStyle(Theme.muted)
+                Text(name).themeFont(17, .semibold); Text("new ticket").themeFont(13).foregroundStyle(Theme.muted)
             }
             Spacer()
         }.padding(12).background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
@@ -134,6 +142,7 @@ struct NewTopicVoiceView: View {
             if flow.phase == .editing {
                 TextEditor(text: Binding(get: { flow.transcript }, set: { flow.setEdited($0) }))
                     .themeFont(22).scrollContentBackground(.hidden).focused($editFocus).padding(12)
+                    .frame(minHeight: typeSize.isAccessibilitySize ? 200 : nil)
                     .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                     .accessibilityLabel("Your words").accessibilityIdentifier("nt-edit-field")
                     .task { editFocus = true }

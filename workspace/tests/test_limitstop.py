@@ -487,3 +487,17 @@ def test_a_login_change_names_the_workspace_that_switched(proj, new_ticket, chil
     assert len(lines) == 1
     tend.run(proj)
     assert len([h for h in _history(proj, tid) if "Account switched by fernscout" in h]) == 1
+
+
+def test_every_line_about_the_limit_reads_with_and_without_a_reset_time(proj, new_ticket):
+    """ORCH-5711: "it continues by itself after the reset at in about an hour." """
+    assert limitstop.stopped_text({"until": None}) == (
+        "Stopped on the usage limit; it continues by itself in about an hour."
+    )
+    at = time.time() + 3 * 86400
+    assert limitstop.stopped_text({"until": at}).endswith(f"after the reset at {limitstop.clock(at)}.")
+    tid = new_ticket()
+    limitstop.note(proj, tid, {"until": None})
+    assert limitstop.held_words(proj) == "the usage limit is reached; no reset time is known"
+    data = limitstop.read(proj)
+    assert limitstop.why_words(data, tid, "reset") == "the wait for the usage limit is over"

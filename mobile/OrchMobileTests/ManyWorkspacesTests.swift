@@ -111,20 +111,20 @@ final class ManyWorkspacesTests: XCTestCase {
     func testLiveFeedItemsAreAppliedTogether() {
         let m = AppModel(useMock: true)
         m.liveBatchDelay = .seconds(60)
-        let before = m.revision, notes0 = m.v2.notes.count
+        let before = m.contentRevision, notes0 = m.v2.notes.count
         for i in 0..<30 {
             let b: [String: JSONValue] = ["schema": .string(V2.schema), "created_at": .string(iso(i)), "id": .string(String(format: "m_live%012d", i)),
                                           "from": .string(MockRelay.pilatus), "to": .string("person"), "kind": .string("message"),
                                           "subtype": .string("update"), "summary": .string("Update \(i)")]
             m.queueLive(PhoneItem(message: .object(b), cursor: "cur\(i)"))
         }
-        XCTAssertEqual(m.revision, before, "nothing redraws while the burst comes in")
+        XCTAssertEqual(m.contentRevision, before, "nothing redraws while the burst comes in")
         m.flushLive()
         XCTAssertEqual(m.v2.notes.count, notes0 + 30)
         XCTAssertEqual(m.feedCursor, "cur29")
-        XCTAssertEqual(m.revision, before + 1, "the whole burst is one change")
+        XCTAssertEqual(m.contentRevision, before + 1, "the whole burst is one change")
         m.flushLive()
-        XCTAssertEqual(m.revision, before + 1, "nothing waiting: nothing changes")
+        XCTAssertEqual(m.contentRevision, before + 1, "nothing waiting: nothing changes")
     }
 
     /// Live items that come while a pull runs wait for its end; those the pull already had are not applied again and

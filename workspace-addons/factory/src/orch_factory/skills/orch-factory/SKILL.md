@@ -127,7 +127,8 @@ Each time you are woken, ask Factory what to do next and follow it:
   decide the routine and taste items with `orch factory decide` (see Autopilot below), then end your turn. You are woken
   again when something new needs you.
 - `done`: nothing is left to do for this order (shipped, the autopilot grant has ended, or a person closed the order ticket). Say so in one line and end
-  your turn; do not start anything new on it.
+  your turn; do not start anything new on it. With `finish` in the answer the order is shipped but its ticket is still
+  open: do what `finish` says first.
 
 ### 5. The owner talks during the run
 - **Tiny change** (within the approved scope: no new stage, no new done-means point, no new tool, no cost): just do it and
@@ -144,7 +145,16 @@ options and your suggestion, never as a typed answer:
 
 After the owner answers **Ship it**, do exactly what the proposal's `ship.does` says. Before you hand over, remove
 everything you created only to check the live result (a test poll, sample rows, a test account): the owner never gets a
-"delete my test data" to do. Then write a 5-line summary on the order. If the owner repeated the same comment at stops, propose it as a house rule in the summary (the owner approves it).
+"delete my test data" to do. Then finish the order, in this order (a closed ticket takes no more words from you):
+
+    orch log <order> "<5 lines: what is live, where, what was checked, what was not, how to undo it>"
+    orch ticket summary <order> "<the same in one line, at most 200 characters>"
+    orch factory ship <order>          # records the shipping and finishes the order's ticket
+
+If the owner repeated the same comment at stops, propose it as a house rule in the 5 lines (the owner approves it).
+`ship` closes the ticket, or sends it to Review where agents may not finish tickets; never set its status yourself. When
+it says the ticket is still open, do what it names (a missing summary, an open question) and run it again: that never
+ships twice.
 
 ### Autopilot (only when the owner asks for it)
 

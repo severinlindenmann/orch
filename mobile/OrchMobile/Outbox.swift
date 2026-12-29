@@ -151,6 +151,10 @@ struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
     /// Review stack swipe: sent as `verdict` with the plain `answer` summary. Such an item stays after the relay stored it
     /// (`sentMessageId`) until the workspace's review_result arrives (`reconcile`), so the phone can show Received / Changed / Refused.
     var verdict: PendingVerdict? = nil
+    /// The workspace's newest result for this question when the swipe was queued ("" = none yet): only a result after
+    /// that one closes this answer (`reconcile`). Both times are the workspace's, so a phone clock that runs ahead of
+    /// the computer's cannot keep the answer here for good. Nil: queued without the list (and by older versions).
+    var resultBefore: String? = nil
     /// The person discarded the question (ORCH-3336): sent as `discard: true`. nil on every other answer.
     var discard: Bool? = nil
     /// The question this answer is for, as the workspace signed it (ORCH-1204): the signed answer names its
@@ -158,6 +162,14 @@ struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
     var questionEnvelope: SignedEnvelope? = nil
     var questionId: String? = nil
     var questionTicket: String? = nil
+    // An answer in own words with files (ORCH-6312): a `send` item with the files and this answer, queued in one write.
+    /// client_id of the message with its files, until the relay stored that one: the answer leaves only then.
+    var after: String? = nil
+    /// The words as typed ("" = files alone); nil on an answer without files. They go back to the message box when the
+    /// question closed before the answer got there.
+    var typedWords: String? = nil
+    /// The answer to a feed question (§12.3), built once, so a retry sends the very same message. Nil: `answer` to an older question.
+    var feedAnswer: JSONValue? = nil
     // progress
     /// The relay stored it (first tick). The item stays until `/messages` lists it, so a restart in between never sends twice.
     var sentMessageId: String? = nil
@@ -184,8 +196,9 @@ struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
     var isNewTopic: Bool { kind == .send && ticket == nil && !general && joinAfter == nil }
     /// A voice memo whose words are still being written down: shown, not sent yet (ORCH-3434).
     var isWritingDown: Bool { voice?.writing == true }
-    /// May leave now as far as its topic goes: not an extra take, or its first message is stored on the relay (ORCH-3546).
-    var joinReady: Bool { joinAfter == nil || joinMessageId != nil }
+    /// May leave now as far as its topic goes: not an extra take, or its first message is stored on the relay (ORCH-3546);
+    /// an answer with files: the relay has them (ORCH-6312).
+    var joinReady: Bool { after == nil && (joinAfter == nil || joinMessageId != nil) }
     var isWaiting: Bool { sentMessageId == nil && failure == nil }
     /// A review verdict can still be changed while it only lives on this phone (M4): not stored by the relay yet, and no
     /// request that may have been stored is on its way or unanswered (ORCH-2126).
@@ -196,6 +209,8 @@ struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
         guard let r = retryAfter, let t = ISO8601DateFormatter().date(from: r) else { return true }
         return t <= now
     }
+    /// The chat an answer with files belongs to.
+    var answerChat: SendTarget { ticket.map { .topic(workspace: workspace, ticket: $0) } ?? .general(workspace: workspace) }
     /// All local files of the item (attachments, voice memo, pin recordings).
     var allFiles: [PendingFile] { files + (voice.map { [$0.file] } ?? []) + (feedback?.pins.compactMap(\.voice) ?? []) }
 }
@@ -267,10 +282,27 @@ final class Outbox {
         /// The workspace took the question back (409 taken_back): the card goes, `message` is the relay's line.
         case questionTakenBack(clientId: String, questionMessageId: String, message: String)
         case unauthorized
+        /// The relay took an answer to a feed question (ORCH-6312).
+        case feedAnswered(cardId: String)
+        /// The question closed before this answer with files got there (its words are back, `AnswerRoute.closed`).
+        case answerClosed(clientId: String)
         /// 408 / 429 / 503: kept queued with a backoff (30 s, doubling, at most 5 min). Show "Try again later".
         case throttled(clientId: String, status: Int)
         /// No network (or a 5xx): everything stays queued, in order.
         case offline
+    }
+
+    /// What the outbox asks the app for an answer in own words with files (ORCH-6312).
+    struct AnswerRoute {
+        /// Sends an answer to a feed question, signed.
+        var sendFeed: @MainActor (JSONValue) async throws -> Void = { _ in throw RelayError.network("Not connected.") }
+        /// The phone knows that this answer's question is closed.
+        var isClosed: @MainActor (OutboxItem) -> Bool = { _ in false }
+        /// Both are called before the item leaves the outbox, not at the end of the pass (a big file in another chat can
+        /// hold that back for minutes): the question closed first, so the typed words need another place; the relay has
+        /// the answer, so the card says so.
+        var closed: @MainActor (OutboxItem) -> Void = { _ in }
+        var answered: @MainActor (OutboxItem) -> Void = { _ in }
     }
 
     private(set) var items: [OutboxItem] = []
@@ -278,6 +310,8 @@ final class Outbox {
     private(set) var phone: String
     /// Lanes being sent right now (ORCH-3540): a second flush leaves them to the pass that runs them.
     @ObservationIgnored private var busyLanes: Set<String> = []
+    /// Items being delivered right now.
+    @ObservationIgnored private var inFlight: Set<String> = []
     /// Busy lanes a newer flush wanted: the pass that runs one goes on with it even when that pass itself stopped (the
     /// network may be back), so nothing waits for an unrelated trigger.
     @ObservationIgnored private var wantedLanes: Set<String> = []
@@ -294,6 +328,7 @@ final class Outbox {
             items = all.filter { $0.phone == phone }
             onDisk = Set(all.map(\.clientId))
             for foreign in all where foreign.phone != phone { removeFolder(foreign.clientId) }   // never send another phone's message
+            removeLostFolders(keeping: Set(items.map(\.clientId)))
             if items.count != all.count { save() }
         }
     }
@@ -308,6 +343,16 @@ final class Outbox {
     func folder(_ clientId: String) -> URL { directory.appendingPathComponent(clientId, isDirectory: true) }
     func fileURL(_ item: OutboxItem, _ f: PendingFile) -> URL { folder(item.clientId).appendingPathComponent(f.file) }
     private func removeFolder(_ clientId: String) { try? fm.removeItem(at: folder(clientId)) }
+    /// Item folders the list does not hold: the copied files of a message whose list write failed (phone full) and
+    /// that was never sent again before the app closed, or of a copy the app stopped in. Nothing else removed them
+    /// (up to 25 MB a file). Only called with a list that was read: an unreadable one says nothing about what is needed.
+    /// Only folders named like a `client_id` go; anything else in the directory is not the outbox's.
+    private func removeLostFolders(keeping ids: Set<String>) {
+        for name in (try? fm.contentsOfDirectory(atPath: directory.path)) ?? [] where !ids.contains(name) {
+            guard name.count == 36, name == name.lowercased(), UUID(uuidString: name) != nil else { continue }
+            removeFolder(name)
+        }
+    }
     private static let log = Logger(subsystem: "io.severin.orch", category: "outbox")
     /// Set when the index could not be written (disk full...): the queue only lives in memory until the next good save.
     private(set) var lastSaveError: String?
@@ -379,6 +424,13 @@ final class Outbox {
             if joinAfter == held.joinAfter, Self.same(held, draft) { items.append(held); save(); return held }   // the same message again
             removeFolder(held.clientId)
         }
+        let item = try made(draft, to: target, joinAfter: joinAfter, now: now)
+        items.append(item); save()
+        return item
+    }
+
+    /// The item of a draft with its files copied in, not queued yet.
+    private func made(_ draft: MessageDraft, to target: SendTarget, joinAfter: String? = nil, now: Date) throws -> OutboxItem {
         let clientId = UUID().uuidString.lowercased()
         var item = OutboxItem(clientId: clientId, phone: phone, kind: .send, workspace: target.workspace,
                               createdAt: ISO8601DateFormatter().string(from: now), ticket: target.ticket, general: target.isGeneral, replyTo: draft.replyTo)
@@ -410,8 +462,34 @@ final class Outbox {
             try Self.request(for: item, dummy: true).validate()
         } catch { removeFolder(clientId); throw error }
         if let k = draft.keptKey { KeyCarry.shared.put(clientId, k) }   // memory only, before the item can be sent
-        items.append(item); save()
         return item
+    }
+
+    /// An answer in own words with its files (ORCH-6312): a message with the files in the question's chat, and the answer
+    /// that names them. Both are queued in one write, so after a restart both are there or neither is; the answer leaves
+    /// once the relay has the files. `typed`: the words as the person wrote them. `feed`: the message to a feed question,
+    /// else `question` is the older kind. Throws when an answer to this question is already on its way.
+    func enqueueAnswer(to questionId: String, question: Question? = nil, feed: JSONValue? = nil, answer: String, typed: String,
+                       files: [DraftFile], in target: SendTarget, now: Date = Date()) throws -> OutboxItem {
+        guard liveAnswer(to: questionId) == nil else { throw AnswerOnItsWay() }
+        let first = try made(MessageDraft(files: files), to: target, now: now)
+        var item = OutboxItem(clientId: feed?["answer"]?["client_id"]?.string ?? UUID().uuidString.lowercased(), phone: phone, kind: .answer,
+                              workspace: question?.message.from ?? target.workspace, createdAt: first.createdAt, ticket: target.ticket,
+                              general: target.isGeneral, questionMessageId: questionId, answer: answer)
+        item.after = first.clientId; item.typedWords = typed; item.feedAnswer = feed
+        if let question { Self.remember(question, in: &item) }
+        items += [first, item]; save()
+        return item
+    }
+    struct AnswerOnItsWay: LocalizedError { var errorDescription: String? { "Your chosen answer is being sent." } }
+    /// The answer that waits for the files of this message.
+    private func answer(after clientId: String) -> OutboxItem? { items.first { $0.after == clientId } }
+    /// The write of a just-queued answer with files failed: both go and the composer keeps everything. False when they may
+    /// stay: they reached the disk, or the files are already on their way.
+    func dropUnsaved(answer clientId: String) -> Bool {
+        guard let files = item(clientId: clientId)?.after, !onDisk.contains(clientId), !inFlight.contains(files) else { return false }
+        discard(clientId)
+        return true
     }
 
     /// Whether a held item is the draft sent again (same words, reply, place, attachments by name and size, voice, feedback).
@@ -522,8 +600,11 @@ final class Outbox {
     /// Queue a review card swipe. The same `client_id` is used on every retry; one answer per question is queued.
     /// `answer` is the plain summary line for old readers (contract). `files`: voice recordings, pictures and files added to the answer
     /// (copied; uploaded before the answer is sent). Throws `VerdictProblem`; nothing is queued then.
+    /// `known`: the messages the phone lists now. The newest result among them for this question is remembered, so
+    /// only a later one closes the answer (`reconcile`).
     @discardableResult
-    func enqueueAnswer(question: Question, answer: String, verdict: PendingVerdict, files: [DraftFile] = [], now: Date = Date()) throws -> OutboxItem {
+    func enqueueAnswer(question: Question, answer: String, verdict: PendingVerdict, files: [DraftFile] = [], known: [PhoneMessage]? = nil,
+                       now: Date = Date()) throws -> OutboxItem {
         if let existing = liveAnswer(to: question.id) { return existing }
         let clientId = UUID().uuidString.lowercased()
         let pending = try answerFiles(files, clientId: clientId)
@@ -532,14 +613,21 @@ final class Outbox {
                               createdAt: ISO8601DateFormatter().string(from: now), questionMessageId: question.id, answer: answer, verdict: verdict)
         Self.remember(question, in: &item)
         item.files = pending
+        item.resultBefore = known.map { Self.newestResult(for: question, in: $0) }
         items.append(item); save()
         return item
+    }
+
+    /// When the question's own workspace last sent a result for it ("" = never), by that workspace's clock.
+    nonisolated static func newestResult(for question: Question, in messages: [PhoneMessage]) -> String {
+        messages.filter { $0.message.body.isReviewResult && $0.message.replyTo == question.id && $0.message.from == question.message.from }
+            .map(\.message.createdAt).max() ?? ""
     }
 
     /// Change a swipe that has not left the Outbox yet (M4). After the relay stored it the answer is final: `.alreadySent`.
     /// The new answer's `files` replace the old ones (none for a plain right or left swipe).
     @discardableResult
-    func changeVerdict(question: Question, answer: String, verdict: PendingVerdict, files: [DraftFile] = []) throws -> OutboxItem {
+    func changeVerdict(question: Question, answer: String, verdict: PendingVerdict, files: [DraftFile] = [], known: [PhoneMessage]? = nil) throws -> OutboxItem {
         guard let i = items.firstIndex(where: { $0.kind == .answer && $0.questionMessageId == question.id && $0.verdict != nil }) else { throw VerdictProblem.invalid }
         guard items[i].canChangeVerdict else { throw VerdictProblem.alreadySent }
         let dummies = files.enumerated().map { n, f in PendingFile(file: "\(n)", kind: f.kind, name: f.name, mime: f.mime, size: 1, duration: f.duration) }
@@ -549,6 +637,7 @@ final class Outbox {
         for f in old { try? fm.removeItem(at: folder(items[i].clientId).appendingPathComponent(f.file)) }
         items[i].answer = answer; items[i].verdict = verdict; items[i].failure = nil; items[i].failureStatus = nil
         items[i].retryAfter = nil; items[i].throttleCount = nil
+        if let known { items[i].resultBefore = Self.newestResult(for: question, in: known) }   // it has not left yet: all of them are older
         save()
         return items[i]
     }
@@ -573,23 +662,35 @@ final class Outbox {
         save(); return true
     }
     /// Drops an item and its files. Extra voice takes waiting for it (`joinAfter`) go with it: their topic will never
-    /// exist, so they could never be sent (ORCH-3698).
+    /// exist, so they could never be sent (ORCH-3698). An answer and its files that have not left go together (ORCH-6312).
     func discard(_ clientId: String) {
-        let gone = Set([clientId] + items.filter { $0.joinAfter == clientId }.map(\.clientId))
+        let gone = Set([clientId] + items.filter { $0.joinAfter == clientId || $0.after == clientId }.map(\.clientId) + [item(clientId: clientId)?.after].compactMap { $0 })
         for id in gone { KeyCarry.shared.drop(id) }
         items.removeAll { gone.contains($0.clientId) }
         for id in gone { removeFolder(id) }
         save()
     }
-    /// Try a refused message again (same client_id).
+    /// Try a refused message again (same client_id). An answer and its files are tried together (ORCH-6312).
     func retry(_ clientId: String) {
-        guard let i = items.firstIndex(where: { $0.clientId == clientId }) else { return }
-        // A refusal about a blob (404 not found / 422 size): the upload may be gone, so every file goes up again.
-        if items[i].failureStatus == 404 || items[i].failureStatus == 422 { Self.clearBlobIds(&items[i]) }
-        items[i].failure = nil; items[i].failureStatus = nil; items[i].retryAfter = nil; items[i].throttleCount = nil; save()
+        guard let asked = item(clientId: clientId) else { return }
+        for i in items.indices where [clientId, asked.after].contains(items[i].clientId) || items[i].after == clientId {
+            // A refusal about a blob (404 not found / 422 size): the upload may be gone, so every file goes up again.
+            if items[i].failureStatus == 404 || items[i].failureStatus == 422 { Self.clearBlobIds(&items[i]) }
+            items[i].failure = nil; items[i].failureStatus = nil; items[i].retryAfter = nil; items[i].throttleCount = nil
+        }
+        save()
+    }
+    /// Refused: the message is marked, and so is the answer that waits for its files. The event names the answer then.
+    private func refuse(_ id: String, status: Int, message: String) -> Event {
+        let waiting = answer(after: id)?.clientId
+        for i in items.indices where [id, waiting].contains(items[i].clientId) { items[i].failure = message; items[i].failureStatus = status }
+        save()
+        return .failed(clientId: waiting ?? id, status: status, message: message)
     }
     /// Sign-out: nothing may stay for the next person.
     func wipe() {
+        // the values of kept keys wait in memory (KeyCarry): they go with the items they were typed for
+        for id in items.map(\.clientId) + unsaved.values.map(\.clientId) { KeyCarry.shared.drop(id) }
         items = []; unsaved = [:]
         flushWrites()
         do { try fm.removeItem(at: directory) } catch { Self.log.error("outbox wipe failed: \(error.localizedDescription, privacy: .public)") }
@@ -603,6 +704,9 @@ final class Outbox {
         // A stored review answer is done once the workspace's result for its question is listed (the result text itself stays in the list).
         // Matched as (workspace, question) pairs: a result from another workspace never closes this answer.
         // Only a result newer than the answer counts: an older "changed" result must not close a fresh answer.
+        // "Newer" is told by the workspace's own clock where the answer knows it: a result after the newest one listed
+        // when the swipe was queued (`resultBefore`). The phone's clock is not compared with the computer's then: a
+        // phone a few seconds ahead kept every answer here for good, and a "changed" card never came back.
         var resulted: [String: String] = [:]   // "workspace|question" -> newest result time
         for m in messages where m.message.body.isReviewResult {
             guard let q = m.message.replyTo else { continue }
@@ -611,12 +715,21 @@ final class Outbox {
         }
         let done = items.filter {
             ($0.kind == .send && known.contains($0.clientId))
-                || ($0.kind == .answer && $0.verdict != nil && ($0.sentMessageId != nil || $0.mayBeStored == true) && (resulted["\($0.workspace)|\($0.questionMessageId ?? "")"] ?? "") >= $0.createdAt)
+                || ($0.kind == .answer && $0.verdict != nil && ($0.sentMessageId != nil || $0.mayBeStored == true)
+                    && Self.closes(resulted["\($0.workspace)|\($0.questionMessageId ?? "")"], $0))
         }
         guard !done.isEmpty else { return }
         for d in done { removeFolder(d.clientId) }
+        for i in items.indices where done.contains(where: { $0.clientId == items[i].after }) { items[i].after = nil }   // its files are there
         items.removeAll { i in done.contains { $0.clientId == i.clientId } }
         save()
+    }
+
+    /// Does the newest listed result (its time; nil = none) come after this answer?
+    nonisolated static func closes(_ result: String?, _ item: OutboxItem) -> Bool {
+        guard let result else { return false }
+        if let before = item.resultBefore { return result > before }
+        return result >= item.createdAt   // queued without the list: the phone's clock is all there is
     }
 
     // MARK: Flush
@@ -660,7 +773,7 @@ final class Outbox {
     /// The order an item keeps (ORCH-3540): messages to one ticket (or one General) go one after the other; every new
     /// topic and every answer is a lane of its own, so it never waits behind another ticket's upload.
     nonisolated static func lane(of item: OutboxItem) -> String {
-        if item.kind == .answer { return "a|" + item.clientId }
+        if item.kind == .answer && item.typedWords == nil { return "a|" + item.clientId }   // one with files goes right after them (ORCH-6312)
         if let t = item.ticket { return "t|\(item.workspace)|\(t)" }
         if item.general { return "g|" + item.workspace }
         if let first = item.joinAfter { return "n|" + first }   // an extra take goes right after its first message (ORCH-3546)
@@ -673,6 +786,8 @@ final class Outbox {
 
     /// One flush pass: once it stops (offline, signed out, relay busy) no lane of it starts another item.
     @MainActor private final class Pass {
+        let route: AnswerRoute
+        init(_ route: AnswerRoute) { self.route = route }
         var stopped = false
         var events: [Event] = []
         /// offline / unauthorized are said once per pass, however many lanes ran into it.
@@ -687,8 +802,8 @@ final class Outbox {
     /// problem, a 401 or a busy relay stops the whole pass (everything stays queued); a refused item is marked failed and the
     /// next one of its lane goes on. A lane another pass is sending is left to that pass. Returns what happened.
     @discardableResult
-    func flush(using client: any RelayAPI, now: @autoclosure () -> Date = Date()) async -> [Event] {
-        let pass = Pass(), start = now()
+    func flush(using client: any RelayAPI, route: AnswerRoute = AnswerRoute(), now: @autoclosure () -> Date = Date()) async -> [Event] {
+        let pass = Pass(route), start = now()
         var big: [Task<Void, Never>] = []                       // lanes uploading a big file beside the rest
         for id in items.filter(\.isWaiting).map(\.clientId) {
             guard !pass.stopped else { break }
@@ -717,7 +832,8 @@ final class Outbox {
             let id = item.clientId
             tried.insert(id)
             if !item.isDue(now: now) { pass.stop(nil); return }      // backing off: the relay is busy, everything waits
-            do { pass.events.append(try await deliver(item, client)) }
+            inFlight.insert(id); defer { inFlight.remove(id) }
+            do { pass.events.append(try await deliver(item, client, pass.route)) }
             catch let error where self.item(clientId: id) == nil {
                 _ = error; continue   // discarded while it was sending (a tap on the upload ring, ORCH-3434): nothing to report
             }
@@ -733,16 +849,19 @@ final class Outbox {
                         pass.events.append(.throttled(clientId: id, status: status)); pass.stop(nil); return
                     }
                     if status >= 500 { pass.stop(.offline); return }
-                    if item.kind == .answer && status == 409 && code == "already_answered" {
+                    if status == 409, item.typedWords != nil, let kept = self.item(clientId: id) { pass.route.closed(kept) }
+                    if item.feedAnswer != nil && status == 409 {
+                        discard(id); pass.events.append(.answerClosed(clientId: id))   // settled somewhere else: the card shows where
+                    } else if item.kind == .answer && status == 409 && code == "already_answered" {
                         pass.events.append(.answerTaken(clientId: id, questionMessageId: item.questionMessageId ?? "", message: message)); discard(id)
                     } else if item.kind == .answer && status == 409 && code == "taken_back" {
                         pass.events.append(.questionTakenBack(clientId: id, questionMessageId: item.questionMessageId ?? "", message: message)); discard(id)
-                    } else { mark(id) { $0.failure = message; $0.failureStatus = status }; pass.events.append(.failed(clientId: id, status: status, message: message)) }
+                    } else { pass.events.append(refuse(id, status: status, message: message)) }
                 case .badLink: break
                 }
             } catch is URLError { pass.stop(.offline); return }
             catch is PhoneKey.Locked { pass.stop(nil); return }   // ORCH-3697: everything waits for the next unlock
-            catch { mark(id) { $0.failure = "Could not send this." }; pass.events.append(.failed(clientId: id, status: 0, message: "Could not send this.")) }
+            catch { pass.events.append(refuse(id, status: 0, message: "Could not send this.")) }
         }
     }
 
@@ -810,8 +929,17 @@ final class Outbox {
         change(&items[i]); save()
     }
 
-    private func deliver(_ item: OutboxItem, _ client: any RelayAPI) async throws -> Event {
+    /// The files of an answer whose question closed meanwhile do not leave alone: both go.
+    private func droppedAsClosed(_ filesId: String, _ route: AnswerRoute) -> Event? {
+        guard let answer = answer(after: filesId), route.isClosed(answer) else { return nil }
+        route.closed(answer)
+        discard(filesId)
+        return .answerClosed(clientId: answer.clientId)
+    }
+
+    private func deliver(_ item: OutboxItem, _ client: any RelayAPI, _ route: AnswerRoute) async throws -> Event {
         mark(item.clientId) { $0.attempts += 1 }
+        if let closed = droppedAsClosed(item.clientId, route) { return closed }
         if item.kind == .answer {
             try await uploadMissing(item.clientId, client)     // the answer's recordings, pictures and files first (ORCH-444)
             if self.item(clientId: item.clientId)?.files.contains(where: { $0.blobId == nil }) == true {
@@ -824,15 +952,22 @@ final class Outbox {
             req.envelope = try answerSignature(for: req, item: item, facts: answerFacts)   // a locked key throws before anything may be stored
             // From here on the relay may store this body: no Change or Undo, also after a relaunch (on disk before the request leaves).
             mark(item.clientId) { $0.mayBeStored = true }; flushWrites()
-            let r: SendReceipt
-            do { r = try await client.answer(req) }
+            let messageId: String
+            do {
+                if let feed = item.feedAnswer { try await route.sendFeed(feed); messageId = feed["id"]?.string ?? "" }
+                else { messageId = try await client.answer(req).id }
+            }
             catch {
                 if Self.neverStored(error) { mark(item.clientId) { $0.mayBeStored = nil } }
                 throw error
             }
-            if item.verdict != nil { mark(item.clientId) { $0.sentMessageId = r.id; $0.retryAfter = nil; $0.throttleCount = nil } }   // stays until the result
-            else { discard(item.clientId) }
-            return .answered(clientId: item.clientId, questionMessageId: item.questionMessageId ?? r.id, answer: item.answer ?? "")
+            if item.verdict != nil { mark(item.clientId) { $0.sentMessageId = messageId; $0.retryAfter = nil; $0.throttleCount = nil } }   // stays until the result
+            else {
+                if item.typedWords != nil { route.answered(item) }
+                discard(item.clientId)
+            }
+            if item.feedAnswer != nil { return .feedAnswered(cardId: item.questionMessageId ?? messageId) }
+            return .answered(clientId: item.clientId, questionMessageId: item.questionMessageId ?? messageId, answer: item.answer ?? "")
         }
         try await uploadMissing(item.clientId, client)
         let facts = await Self.hashed(self.item(clientId: item.clientId).map(sendFiles) ?? [:])   // off the main thread (ORCH-4235)
@@ -849,8 +984,10 @@ final class Outbox {
         if kept != nil && req.envelope == nil {   // unsigned, the workspace would never take the key
             throw RelayError.api(status: 410, code: "key_not_signed", message: "Not sent: type the key again.")
         }
+        if let closed = droppedAsClosed(item.clientId, route) { return closed }   // it closed while the files went up
         let r = try await client.send(req)
         KeyCarry.shared.drop(item.clientId)
+        for i in items.indices where items[i].after == item.clientId { items[i].after = nil }   // its files are there: the answer goes next
         mark(item.clientId) { $0.sentMessageId = r.id; $0.retryAfter = nil; $0.throttleCount = nil }
         joinStored(firstClientId: item.clientId, messageId: r.id)   // its extra takes may leave now (ORCH-3546)
         return .sent(clientId: item.clientId, messageId: r.id, duplicate: r.duplicate ?? false)
@@ -914,10 +1051,28 @@ final class Outbox {
         return e
     }
 
+    /// The longest one file of an answer may take: two minutes, longer for a big one (at least 25 KB a second). The answer
+    /// waits for it, so an upload that hardly moves ends as "Not sent" with Try again instead of never (ORCH-6312).
+    @ObservationIgnored var uploadLimit: (Int) -> Duration = { .seconds(max(120, $0 / 25_000)) }
+    /// Runs `work` for at most `limit`. A phone that slept meanwhile did not try that long: that counts as no connection.
+    nonisolated static func within<T: Sendable>(_ limit: Duration, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T?.self) { group in
+            let start = ContinuousClock.now
+            group.addTask { try await work() }
+            group.addTask { try await Task.sleep(for: limit); return nil }
+            defer { group.cancelAll() }
+            if let done = try await group.next() ?? nil { return done }
+            if ContinuousClock.now - start > limit + .seconds(10) { throw RelayError.network("The upload was interrupted.") }
+            throw RelayError.api(status: 0, code: "too_slow", message: "Could not send this.")
+        }
+    }
+
     private func uploadMissing(_ id: String, _ client: any RelayAPI) async throws {
         func upload(_ f: PendingFile, set: @escaping (inout OutboxItem, String) -> Void) async throws {
             guard f.blobId == nil, let it = item(clientId: id) else { return }
-            let b = try await client.uploadBlob(file: fileURL(it, f), contentType: f.mime)
+            let url = fileURL(it, f)
+            let b = answer(after: id) == nil ? try await client.uploadBlob(file: url, contentType: f.mime)
+                : try await Self.within(uploadLimit(f.size)) { try await client.uploadBlob(file: url, contentType: f.mime) }
             mark(id) { set(&$0, b.blobId) }     // saved at once: a restart never uploads this file again
         }
         guard let item0 = item(clientId: id) else { return }

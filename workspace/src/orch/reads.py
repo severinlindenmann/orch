@@ -16,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 
-from orch import history, review, ticketindex, tickets
+from orch import history, review, standing, ticketindex, tickets
 from orch.errors import Refused
 
 _EXT_NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")  # an add-on name as `ticket list --ext` is asked here
@@ -43,6 +43,8 @@ def ticket_rows(
         for t in ts:
             if quiet := tickets.quiet_since(t):
                 t["quiet_since"] = quiet
+            if stands := standing.facts(t):
+                t["stands"] = stands
         ts.sort(key=lambda t: tuple(tickets.STATUS_WORDS).index(t["status"]))
         return ts
     everything = ticketindex.rows(root)  # which tickets and their children: the index, not every file
@@ -59,9 +61,24 @@ def ticket_rows(
         t["children"] = dict(kids.get(t["id"]) or ticketindex.no_children())
         if quiet := tickets.quiet_since(t):
             t["quiet_since"] = quiet
+        if stands := standing.facts(t):
+            t["stands"] = stands
         ts.append(t)
     ts.sort(key=lambda t: tuple(tickets.STATUS_WORDS).index(t["status"]))
     return ts
+
+
+def ticket_states(root: Path) -> list[dict]:
+    """{"id", "key", "status"} of every listed ticket, finished ones too, from the index alone: a loop that
+    has only the open tickets asks here how a ticket stands that another one waits on (ORCH-5741)."""
+    return [{"id": r["id"], "key": r.get("key"), "status": r.get("status")} for r in ticketindex.rows(root)]
+
+
+def line_stands(root: Path) -> bool:
+    """tend.line_stands, for the loop that asks core to move the line (ORCH-5790)."""
+    from orch import tend
+
+    return tend.line_stands(root)
 
 
 def _picked(everything: list[dict], status: str | None, all_: bool) -> list[dict]:
@@ -112,6 +129,35 @@ def review_answered(root: Path) -> list[dict]:
     from orch.cli_review import _answered
 
     return _answered(root)
+
+
+def review_again(root: Path, held: dict, tid: str) -> dict:
+    """`held` ({cards, answered, accepted} as the lists print them) after a click on ticket `tid`: only what
+    that ticket holds is read again and put in its place (ORCH-5740). The full lists read every waiting
+    ticket: 0.4 s on a quiet computer with 60 cards, 6 s and more on a busy one, and each click waited."""
+    from orch import reviewer
+    from orch.cli_review import _answered
+
+    with ticketindex.reuse():
+        cards = _plain(root, review.stack(root, only=tid))
+        done = _plain(root, _answered(root, only=tid))
+        accepted = _plain(root, reviewer.accepted(root, reviewer.since_time("today"), only=tid))
+    others = {k: [r for r in held.get(k) or [] if r.get("ticket") != tid] for k in ("answered", "accepted")}
+    return {
+        "cards": review.restack(held.get("cards") or [], tid, cards),
+        "answered": sorted(
+            others["answered"] + done, key=lambda e: (e.get("at") or "", e["id"]), reverse=True
+        ),
+        "accepted": sorted(others["accepted"] + accepted, key=lambda r: str(r.get("at")), reverse=True),
+    }
+
+
+def needs_again(root: Path, held: list[dict], tid: str) -> list[dict]:
+    """`held` (an earlier `orch needs --json`) after a click on ticket `tid` (needs.again)."""
+    from orch import needs
+
+    with ticketindex.reuse():
+        return json.loads(json.dumps(needs.again(root, held, tid), ensure_ascii=False))
 
 
 def _record_args(argv: list[str]):
@@ -200,11 +246,11 @@ def _answer(root: Path, argv: list[str]):
     ):  # an add-on's own tickets (Factory's page and watcher): at 10,000 tickets about 800, several MB
         # through the read worker's pipe and parsed twice took about a second (ORCH-2288)
         return _plain(root, ticket_rows(root, all_=a[2:-2] == ["--all"], ext=a[-1]))
-    if a[:2] == ["ticket", "show"] and len(a) == 3 and tickets._ID_RE.fullmatch(a[2]):
+    if a[:2] == ["ticket", "show"] and len(a) == 3 and tickets.ID_RE.fullmatch(a[2]):
         from orch.cli import visible
 
         return _plain(root, visible(root, tickets.load(root, a[2])))
-    if a[:2] == ["run", "status"] and len(a) > 2 and all(tickets._ID_RE.fullmatch(x) for x in a[2:]):
+    if a[:2] == ["run", "status"] and len(a) > 2 and all(tickets.ID_RE.fullmatch(x) for x in a[2:]):
         ids = a[2:]
         if len(ids) == 1:  # the one-ticket answer is the ticket's own row
             from orch.cli_run import status_of
@@ -216,7 +262,7 @@ def _answer(root: Path, argv: list[str]):
         and len(a) > 5
         and a[-2] == "--lines"
         and a[-1].isdigit()
-        and all(tickets._ID_RE.fullmatch(x) for x in a[2:-2])
+        and all(tickets.ID_RE.fullmatch(x) for x in a[2:-2])
     ):  # several sessions' last lines (one tmux call); one ticket keeps the command's own answer
         from orch import runwatch
 
@@ -229,6 +275,10 @@ def _answer(root: Path, argv: list[str]):
         from orch import needs
 
         return json.loads(json.dumps(needs.needs(root), ensure_ascii=False))
+    if a == ["counts"]:  # the other workspaces' numbers in the switcher (ORCH-5469)
+        from orch import counts
+
+        return json.loads(json.dumps(counts.now(root), ensure_ascii=False))
     if a == ["needs", "--parked"]:  # ORCH-2431: the parked list, from the ticket index alone
         from orch import parked
 

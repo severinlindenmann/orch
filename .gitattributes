@@ -1,2 +1,6 @@
 # GitHub's source zip (what orch installs from) fills in the commit: updateinfo.built() (ORCH-6673)
 workspace/src/orch/built.txt export-subst
+# Every ticket with a decision adds its line at the top of this list: git keeps both sides instead of a conflict
+# (#6069). The merge queue reads this file from the base branch when it builds a group (group.py). Only for lists
+# where every line stands on its own, never for code.
+docs/decisions.md merge=union

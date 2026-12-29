@@ -61,8 +61,8 @@ final class HiddenQuestionsTests: XCTestCase {
             XCTAssertNotNil(normal.animation)
             XCTAssertFalse(normal.disablesAnimations)
         }
-        XCTAssertEqual(SwipeToHideRules.settle(.spring, reduceMotion: false).animation, .spring(duration: 0.25), "normal settle unchanged")
-        XCTAssertEqual(SwipeToHideRules.settle(.commit, reduceMotion: false).animation, .easeOut(duration: 0.2), "normal commit unchanged")
+        XCTAssertEqual(SwipeToHideRules.settle(.spring, reduceMotion: false).animation, Motion.quick, "settles on the app's spring")
+        XCTAssertEqual(SwipeToHideRules.settle(.commit, reduceMotion: false).animation, Motion.quick, "commits on the app's spring")
     }
 
     func testMarkUsesTheServerClockNotThePhoneClock() {

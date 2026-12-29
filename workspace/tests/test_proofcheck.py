@@ -50,6 +50,18 @@ def test_code_with_a_pull_request_and_no_test_run_is_sent_back_with_the_list(pro
     assert any(h["text"].startswith("Evidence check (code work): 2 of 2 shown") for h in t["history"])
 
 
+def test_a_failed_run_is_not_a_check_that_ran_fine(proj, run, new_ticket):
+    tid = _ticket(proj, run, new_ticket)
+    rec = ("check", "record", tid, "c1", "--cmd", "uv run pytest -q", "--by", AGENT)
+    assert run(*rec, "--exit", "1")[0] == 0
+    _done(run, tid, "--pr", PR)
+    with pytest.raises(tickets.Refused, match="a check or test that ran: missing"):
+        _finish(proj, tid)
+    assert run(*rec, "--exit", "0")[0] == 0  # fixed and run again
+    t = _finish(proj, tid)
+    assert t["status"] == "review" and t["proof_check"]["shown"] == 2
+
+
 def test_out_of_rounds_it_goes_to_review_marked_never_blocked(proj, run, new_ticket):
     tid = _ticket(proj, run, new_ticket)
     _done(run, tid, "--pr", PR)

@@ -69,6 +69,10 @@ class TwoAccounts:
         if args[:2] == ["pr", "view"] and "title,baseRefName,headRefOid,commits,statusCheckRollup" in args:
             return ok(json.dumps({"title": "Release", "baseRefName": "develop", "headRefOid": HEAD,
                                   "commits": [], "statusCheckRollup": []}))  # fmt: skip
+        if args[:2] == ["pr", "view"] and args[3:] == ["--json", "reviewDecision,baseRefName"]:
+            return ok(json.dumps({"reviewDecision": "", "baseRefName": "develop"}))
+        if args[0] == "api" and args[1].endswith("CODEOWNERS?ref=develop"):
+            return subprocess.CompletedProcess(argv, 1, "", "gh: Not Found (HTTP 404)")
         if args[:2] == ["pr", "view"] and args[3:] == ["--json", "baseRefName"]:
             return ok(json.dumps({"baseRefName": "develop"}))
         if args[:2] == ["api", f"repos/acme/app/compare/develop...{HEAD}"]:

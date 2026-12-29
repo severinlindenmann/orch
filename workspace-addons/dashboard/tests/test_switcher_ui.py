@@ -19,8 +19,8 @@ def test_optional_workspace_details_and_safe_text():
     js = (WEB / "switcher.js").read_text()
     assert "L.badge(w, label, 32)" in js
     assert "typeof w.type === 'string' && w.type.trim()" in js
-    assert "Number.isInteger(w.needs)" in js
-    assert "w.needs === 1 ? ' needs you' : ' need you'" in js
+    assert "const waits = w.here ? hereNeeds() : w.needs;" in js
+    assert "waits === 1 ? ' needs you' : ' need you'" in js
     assert "innerHTML" not in js
 
 

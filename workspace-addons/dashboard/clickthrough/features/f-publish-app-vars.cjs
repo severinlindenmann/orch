@@ -1,20 +1,23 @@
 // An app's own variables from the dashboard (ORCH-2590), with the stand-in sharing server: in the app's Settings the
 // person adds a password (typed into a hidden field), sees its name and never its value, also not after a reload;
 // replaces it under the same name; removes it (confirms) and sees it gone after a reload. Nothing leaves this computer.
+const fs = require('node:fs');
 const path = require('node:path');
 
 module.exports = {
   name: 'Publish: an app\'s passwords and keys, added, replaced and removed in its settings',
   covers: ['app.env.set', 'app.env.unset'],
-  async run({ page, open, reload, act, must, text, orch, standins, home, until, addonOff }) {
+  async run({ page, open, reload, act, must, text, orch, standins, home, workspace, until, viewHas, addonOff }) {
     const p = standins.publish;
     orch('addon', 'add', 'publish', '--yes');
     orch('publish', 'connect', p.url, '--workspace', p.workspace, '--token', p.token);
-    const folder = path.join(home, 'key-poll');
+    // In the workspace: the test home is under ~/.orch-test, a hidden folder, and publish refuses those.
+    const folder = path.join(workspace, 'key-poll');
     orch('publish', 'new', 'static', folder);
     orch('publish', 'app', folder);
     await open('#home');
     await until(s => (s.addons || []).some(a => a.name === 'publish'), 'Publish turned on and connected');
+    await viewHas('publish', 'key-poll');  // not the view kept from the click-through before
     await open('#addon/publish');
     // Settings is in the row's "…" menu (ORCH-3484): open the menu, then its Settings
     const more = () => page.getByRole('button', { name: 'More for key-poll', exact: true }).first();
@@ -68,6 +71,7 @@ module.exports = {
     await win.getByRole('button', { name: 'Cancel' }).click();
     await win.waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
     orch('publish', 'delete', 'key-poll');
+    fs.rmSync(folder, { recursive: true, force: true });   // the workspace as it was
     await addonOff('publish');   // off again, as the next click-through expects
   },
 };

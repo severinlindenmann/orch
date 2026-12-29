@@ -91,6 +91,9 @@ SECRETS = ("security", "pass-cli", "op", "gpg", "keychain", "bw", "vault")
 DEPLOY = re.compile(r"(?i)deploy|publish|release|\bprod(uction)?\b")
 HOST_ARG = re.compile(r"^[\w.-]+@[\w.-]+(:|$)|^[\w-]+(\.[\w-]+)+:\S")  # user@host, host.domain:path
 SCRIPT_REMOTE = re.compile(r"(?m)(^|[\s;|&(`])(ssh|scp|sftp|rsync|sudo|doas)\s")
+ORCH_REFUSAL = (  # ORCH-4903: an orch command never runs by a click alone
+    "An orch command does not run with Run once: use Run in terminal on the card and press Enter there."
+)
 PERSON_REFUSAL = "Only you can do this, with a click in the signed-in dashboard."
 LIST_REFUSAL = (
     "Only you add or remove commands allowed without asking, with a click in the dashboard. "
@@ -368,11 +371,25 @@ def _public(r: dict) -> dict:
 
 
 def listing(root: Path) -> list[dict]:
-    """The commands allowed without asking in this workspace, newest first."""
+    """The commands allowed without asking in this workspace, newest first. Refused when the list is there but
+    cannot be read: never an empty list then (ORCH-4924)."""
     try:
-        rows = _mine(root, _load(root))
+        p = _list_path(root)
     except Refused:
         return []
+    try:
+        v = json.loads(p.read_text(encoding="utf-8"))
+        broken = not isinstance(v, dict) or not isinstance(v.get("entries"), list)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        broken = True
+    if broken:
+        raise Refused(
+            "The list of commands allowed without asking could not be read. "
+            f"Repair or remove {p}, then try again."
+        )
+    rows = _mine(root, _load(root))
     return [_public(r) for r in reversed(rows)]
 
 
@@ -521,7 +538,10 @@ def verify(root: Path, rec: dict) -> None:
     otherwise."""
     from orch import runcard, tickets
 
-    p = plan(root, rec.get("argv") or [])
+    argv = rec.get("argv")
+    if isinstance(argv, list) and runcard.runs_orch([str(a) for a in argv]):  # also behind sudo, sh -c
+        raise Refused(ORCH_REFUSAL)
+    p = plan(root, argv or [])
     same = ("argv", "exe", "script", "files", "loose")
     if any((p.get(k) or None) != (rec.get(k) or None) for k in same):
         raise Refused("what was approved changed before it ran. Nothing ran.")
@@ -567,7 +587,7 @@ def once(
         t = tickets.load(root, tid)
         q = next((x for x in t.get("questions") or [] if x.get("id") == qid), None)
         if q is None:
-            raise Refused(f"Ticket {tid} has no question {qid}.")
+            raise Refused(f"Ticket {tickets.called(t)} has no question {qid}.")
         tickets.refuse_if_taken_back(q)
         card = runcard.card_of(q)
         if card is None:
@@ -579,6 +599,8 @@ def once(
         spec = runcard.check_spec(root, card.get("run"))
         if spec["class"] != "copy":
             raise Refused("This card has Run it now: use that.")
+        if runcard.is_orch(spec["argv"]):
+            raise Refused(ORCH_REFUSAL)
         if not confirmed:
             raise Refused("orch did not check this command: confirm it first (it runs exactly as shown).")
         p = plan(root, spec["argv"])

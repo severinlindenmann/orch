@@ -62,7 +62,8 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
   const tick = () => {
     if (!liveVoiceAt) return;
     const id = String(liveVoiceAt.id).replace(/["\\]/g, '');
-    if (!document.querySelector(`#live-dock [data-live-msg="${id}"]`)) { liveVoiceCancel(); return; }
+    // a stopped helper's box is named "<id>:stopped" (liveMsgKey): it is there too, the try goes on
+    if (!document.querySelector(`#live-dock [data-live-msg="${id}"], #live-dock [data-live-msg="${id}:stopped"]`)) { liveVoiceCancel(); return; }
     const el = document.querySelector(`#live-dock [data-live-voice-t="${id}"]`);
     if (el && liveVoiceRec) el.textContent = liveVoiceClock(liveVoiceRec.secs());
   };
@@ -458,7 +459,7 @@ if (typeof window === 'object' && typeof document === 'object' && !(typeof modul
   // a sent message clears the line too (the box is empty again)
   document.addEventListener('submit', e => {
     const form = e.target.closest?.('#live-dock [data-live-msg]');
-    if (form && liveVoiceNote.has(form.dataset.liveMsg)) liveVoiceNote.delete(form.dataset.liveMsg);
+    if (form) liveVoiceNote.delete(String(form.dataset.liveMsg || '').replace(/:stopped$/, ''));
   }, true);
 }
 if (typeof module === 'object' && module.exports) module.exports = {liveVoiceOn, liveVoiceJoin, liveVoiceClock, VOICE_BOX_SAY, LIVE_VOICE_SAY, LIVE_VOICE_DONE, LIVE_VOICE_MAX_SECS};

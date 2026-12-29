@@ -3,25 +3,12 @@
 import io
 import json
 import sys
-from pathlib import Path
 
 import pytest
 
 from orch_browse import cli
 
-CORE = Path(__file__).resolve().parents[3] / "workspace" / "src"
-
-
-@pytest.fixture(autouse=True)
-def core(monkeypatch):
-    """The add-on runs inside orch's own python, so the core is importable; this folder's other tests run without
-    it, so it is put on the path for these tests only and taken off again."""
-    before = set(sys.modules)
-    monkeypatch.syspath_prepend(str(CORE))
-    yield
-    for name in set(sys.modules) - before:
-        if name == "orch" or name.startswith("orch."):
-            del sys.modules[name]
+pytestmark = pytest.mark.usefixtures("core")
 
 
 def run(capsys, *argv):

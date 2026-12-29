@@ -1,20 +1,22 @@
 /* Demo data for the real relay portal. No request leaves this in-memory fixture. */
 (() => {
  const options=new URLSearchParams(location.search);
- if(options.has('peer'))document.querySelector('meta[name="publish-admin-url"]').content=new URL('../publish/portal.html',location.href).href;
  const stamp='2026-11-28T12:00:00Z';
  const state={
-  workspaces:[{id:'ws_demo_a',name:'Marketing',group:'g_work',online:true,unread:0,last_seen:stamp,last_contact:stamp,days_left:30,idle_warning:false,unlinked_at:null,tags:[],orch_version:'33',dashboard_url:'https://marketing.example.com',web_app:{on:true,by:'admin',at:stamp,off_here:false,url:'https://relay.example/app'},mac:{on:true,by:'admin',at:stamp,workspace_on:true},people_with_right:2},{id:'ws_demo_b',name:'Studio',group:'g_private',online:false,unread:1,last_seen:stamp,last_contact:stamp,days_left:2,idle_warning:true,unlinked_at:null,tags:[],web_app:{on:false,by:null,at:null,off_here:false,url:'https://relay.example/app'},mac:{on:false,by:null,at:null,workspace_on:false},people_with_right:1}],
+  workspaces:[{id:'ws_demo_a',name:'Marketing',group:'g_work',online:true,unread:0,last_seen:stamp,last_contact:stamp,days_left:30,idle_warning:false,unlinked_at:null,tags:[],orch_version:'33',dashboard_url:'https://marketing.example.com',dashboard_urls:['https://marketing.example.com','https://marketing.example.com:8443'],web_app:{on:true,by:'admin',at:stamp,off_here:false,url:'https://relay.example/app'},mac:{on:true,by:'admin',at:stamp,workspace_on:true},people_with_right:2},{id:'ws_demo_b',name:'Studio',group:'g_private',online:false,unread:1,last_seen:stamp,last_contact:stamp,days_left:2,idle_warning:true,unlinked_at:null,tags:[],web_app:{on:false,by:null,at:null,off_here:false,url:'https://relay.example/app'},mac:{on:false,by:null,at:null,workspace_on:false},people_with_right:1}],
   phones:[{id:'ph_demo',name:'Demo phone',kind:'phone',paired:true,online:true,workspaces:['ws_demo_a'],last_seen:stamp,last_contact:stamp,days_left:7,idle_warning:false,orch_version:'iOS 1.4 (212)',person:'rp_anna'}],
   // People who sign in to workspaces with the relay (ORCH-3033, contracts/relay-signin.md)
   people:[{id:'rp_anna',name:'Anna',email:'anna@example.com',created:stamp,set_up:true,workspaces:{ws_demo_a:'owner',ws_demo_b:'member'},links:[],phones:['ph_demo'],browsers:[{id:'ph_demo_web',name:'Chrome on Mac',last_seen:stamp,online:true}],macs:[{id:'ph_demo_mac',name:'Anna’s MacBook Pro',last_seen:stamp,online:true,signed_in:true,fingerprint:'7KQ2 M4XA 9C1D PZ3T 6HWE 0B8N R5VJ YF2G'}],mac_blocks:[{key:'02ab',name:'Old iMac',fingerprint:'3DXN',at:stamp}]},{id:'rp_ben',name:'Ben',email:null,created:stamp,set_up:false,workspaces:{ws_demo_a:'member'},links:[],phones:[],browsers:[]}],
   groups:[{id:'g_work',name:'Work',colour:'teal',defaults:{skills:true,credentials:true,mcp:true},gives:{},talk:true},{id:'g_private',name:'Private',colour:'violet',defaults:{skills:true,credentials:true,mcp:true},gives:{},talk:false}],
   messages:[{id:'m_phone',to:'ph_demo',acked:false},{id:'m_wait',to:'ws_demo_b',acked:false},{id:'m_pickup',to:'ws_demo_b',acked:true}].map(m=>({...m,from:'ws_demo_a',type:'text',body:{text:'Please review the demo report.'},created_at:stamp})),
   problems:[{id:'pb_demo',from_name:'Marketing',status:'new',note:'The report could not be opened. Please check the attachment and let us know when it is ready.',shared_at:stamp,files:0,problems:[],summary:'Demo report',expected:'Open the report'}],
+  left_blocks:[],
   idle:{phone_days:7,workspace_days:30,phone_warn_days:3,workspace_warn_days:3},
   readers:['ws_demo_a'],shared:{credentials:[],mcp:[],skills:[],assign:{}},require_signed:false,
   signatures:[{workspace:'ws_demo_a',name:'Marketing',key:{state:'active',fingerprint:'DEMO DEMO DEMO DEMO DEMO DEMO DEMO DEMO',registered_at:stamp,key_id:'demo-key'}},{workspace:'ws_demo_b',name:'Studio',key:null}]
  };
+ // ?office (ORCH-6430): no single links, one group of three whose members may write to each other.
+ if(options.has('office')){state.groups[0].name='Office';state.workspaces.push(...[['ws_demo_c','Sales'],['ws_demo_d','Support']].map(([id,name])=>({...state.workspaces[0],id,name,tags:[]})));}
  if(options.has('meeting'))Object.assign(state.shared,{credentials:['orch-transcription'],assign:{ws_demo_a:{skills:[],mcp:[],credentials:['orch-transcription']}},meeting_service:{url:'http://transcription.example:8104'}});
  // ?tools: the Shared tools page filled like draft A of ORCH-3064 (three groups of tools, both services on).
  // One transcription service (ORCH-3437): /voice/service and the shared item orch-transcription are the same thing.
@@ -41,6 +43,11 @@
  if(options.has('many'))state.workspaces.push(...Array.from({length:46},(_,i)=>{const t=['Sales','Support','Finance','Research'][i%4],n=['Backend','Reports','Pricing','Website','Payroll','Newsletter'][i%6];
   return {...state.workspaces[0],id:'ws_many_'+i,name:t+' · '+n+' '+(1+Math.floor(i/12)),group:i%3?'g_work':'g_private',online:i%5!==2,last_seen:stamp,unread:i%7===3?i:0,orch_version:'33',phone_outdated:i%9===4,dashboard_url:i%4===1?null:'https://ws'+i+'.example.com'}}));
  if(options.has('pending'))state.workspaces[0].pending={description:'Campaigns and customer reports',tags:['team'],rev:1};
+ // Partners (ORCH-3384) and their links (ORCH-3386): one of every state a link can have.
+ const code=c=>Array(8).fill(c).join(' '),link=(id,ours,theirs,o)=>({id,mine:true,ours:ours&&{id:ours,name:state.workspaces.find(w=>w.id===ours)?.name},theirs:theirs&&{id:'ws_'+theirs.toLowerCase(),name:theirs},send:true,receive:true,their_send:true,their_receive:true,passes_out:true,passes_in:true,state:'live',refused:null,linked_before:false,...o});
+ state.partners=[{id:'pt_acme',name:'Acme AG',origin:'https://relay.acme.example',relay_id:'rl_acmeacme00',label:null,state:'active',shown:'connected',ours_ok:true,paused_us:false,paused_them:false,their_code:code('K8WD'),our_code:code('2MXA'),created_at:stamp,accepted_at:stamp,last_ok_at:stamp,last_fail:null,offers:1,
+  log:[{at:stamp,dir:'out',type:'text',result:'delivered',from:'ws_demo_a@rl_ours000000',to:'ws_procurement@rl_acmeacme00'},{at:stamp,dir:'in',type:'text',result:'refused',why:'no_link',from:'ws_support@rl_acmeacme00',to:'ws_demo_b@rl_ours000000'},{at:stamp,dir:'admin',type:'link',result:'ok',why:'both ways'}],
+  links:[link('fl_1','ws_demo_a','Procurement'),link('fl_2','ws_demo_b','Support',{receive:false,passes_in:false}),link('fl_3',null,'Engineering',{mine:false,send:false,receive:false,passes_out:false,passes_in:false,state:'offer'}),link('fl_4','ws_demo_b',null,{their_send:false,their_receive:false,passes_out:false,passes_in:false,state:'waiting_them'})]}];
  window.portalDemo=state;
  window.fetch=async(url,options={})=>{
   const u=new URL(url,location.href),path=u.pathname.replace('/admin/api',''),method=options.method||'GET',body=typeof options.body==='string'?JSON.parse(options.body):{};
@@ -50,11 +57,15 @@
    if(path==='/workspaces')value={items:state.workspaces};
    else if(path==='/old-browser-links')value={count:0,url:'https://relay.example/app',ends:null,ended:true};
    else if(path==='/history')value={items:[]};
+   else if(path==='/relay-card')value={state:'ready',name:state.relay_name||'relay.example',origin:'https://relay.example',fingerprint:code('2MXA'),relay_id:'rl_ours000000',card_served:true};
+   else if(path==='/partners')value={items:state.partners,invites:[],blocks:[],our_code:code('2MXA')};
+   else if(path.startsWith('/partners/'))value=state.partners.find(p=>p.id===path.split('/')[2])||null;
    else if(path==='/version')value=state.version||{version:'0.2.0',commit:'1a2b3c4d',latest:'0.3.0',newer:true,checked_at:1796400000,command:'sudo /opt/orch/bin/orch-server-update relay'};
    // ORCH-3440: with limit the relay answers one page, searched and filtered (contracts/relay-signin.md, relay-api.md)
-   else if(path==='/phones'){const sp=u.searchParams,named=p=>({...p,person_name:state.people.find(x=>x.id===p.person)?.name||null});if(!sp.has('limit'))value={items:state.phones.map(named),next:null};else{const word=(sp.get('q')||'').toLowerCase(),st=p=>p.paired===false?'waiting':p.online?'online':Date.parse(p.last_seen||0)<Date.now()-7*864e5?'away':'offline';
+   else if(path==='/phones'){const sp=u.searchParams,named=p=>({...p,person_name:state.people.find(x=>x.id===p.person)?.name||null});if(!sp.has('limit'))value={items:state.phones.map(named),next:null};else{const word=(sp.get('q')||'').toLowerCase(),st=p=>p.kind==='computer'&&p.paired===false?'offline':p.paired===false?'waiting':p.online?'online':Date.parse(p.last_seen||0)<Date.now()-7*864e5?'away':'offline';
     let list=state.phones.map(named).filter(p=>(!sp.get('kind')||p.kind===sp.get('kind'))&&(!word||[p.name,p.person_name||''].some(x=>x.toLowerCase().includes(word))));const counts={all:list.length,online:list.filter(p=>st(p)==='online').length,offline:list.filter(p=>st(p)!=='online'&&st(p)!=='waiting').length,waiting:list.filter(p=>st(p)==='waiting').length,away:list.filter(p=>st(p)==='away').length};
     if(sp.get('state'))list=list.filter(p=>sp.get('state')==='offline'?['away','offline'].includes(st(p)):st(p)===sp.get('state'));const off=Number(sp.get('offset'))||0,lim=Math.min(100,Math.max(1,Number(sp.get('limit'))||15));value={items:list.slice(off,off+lim),next:null,total:list.length,offset:off,limit:lim,counts}}}
+   else if(path==='/mac-blocks')value={items:state.left_blocks};
    else if(path==='/people'){const sp=u.searchParams;if(!sp.has('limit'))value=state.people;else{const word=(sp.get('q')||'').toLowerCase();
     let list=state.people.filter(p=>(!word||[p.name,p.email||''].some(x=>x.toLowerCase().includes(word)))&&(!sp.get('ws')||p.workspaces?.[sp.get('ws')])).sort((a,b)=>a.name.localeCompare(b.name));const set=list.filter(p=>p.set_up).length,counts={all:list.length,set_up:set,waiting:list.length-set};
     if(sp.get('state'))list=list.filter(p=>sp.get('state')==='set_up'?p.set_up:!p.set_up);const off=Number(sp.get('offset'))||0,lim=Math.min(100,Math.max(1,Number(sp.get('limit'))||15));value={items:list.slice(off,off+lim),total:list.length,offset:off,limit:lim,counts}}}
@@ -79,6 +90,7 @@
   else if(method==='PATCH'&&path.startsWith('/phones/')){value=state.phones.find(p=>p.id===path.split('/').pop());if(value)Object.assign(value,body)}
   else if(method==='PATCH'&&path.startsWith('/workspaces/')){value=state.workspaces.find(w=>w.id===path.split('/').pop());if(value)Object.assign(value,body)}
   else if(method==='PATCH'&&path.startsWith('/groups/')){value=state.groups.find(g=>g.id===path.split('/').pop());if(value){const before={...value.defaults};Object.assign(value,body,{defaults:{...value.defaults,...body.defaults}});for(const [k,on] of Object.entries(body.defaults||{}))if(on&&!before[k])for(const w of state.workspaces.filter(w=>w.group===value.id)){const a=state.shared.assign[w.id]??={credentials:[],mcp:[],skills:[]};a[k]=[...new Set([...(a[k]||[]),...state.shared[k].map(i=>i.name||i).filter(n=>n!=='orch-transcription')])]}}}
+  else if(method==='PUT'&&path==='/relay-card'){state.relay_name=body.name;value={state:'ready',name:body.name||'relay.example'}}
   else if(method==='PUT'&&path==='/problems/readers'){state.readers=body.workspaces;value={readers:state.readers}}
   else if(method==='PATCH'&&path==='/problems/pb_demo'){Object.assign(state.problems[0],body);value=state.problems[0]}
   else if(method==='PUT'&&path.startsWith('/shared/assign/')){state.shared.assign[path.split('/').pop()]=body;value={added:[],missing:[]}}
@@ -92,8 +104,8 @@
   // The transcription service (ORCH-2822, one place since ORCH-3437): the same checks as PUT /admin/api/voice/service
   // (contracts/relay-api.md), else 422; it is saved as the shared item orch-transcription.
   else if(method==='PUT'&&path==='/voice/service'){const url=String(body.url||'').trim().replace(/\/+$/,''),token=String(body.token||'').trim();
-   if(!/^https?:\/\/[^/?#@\s]+$/.test(url)){status=422;value={message:'`url` must be the service address, such as http://transcription.example:8104, and `token` the service key (ort_ and 43 characters) from orch-transcription token add.'}}
-   else if(!/^ort_[A-Za-z0-9_-]{43}$/.test(token)){status=422;value={message:'`token` must be the service token (ort_ and 43 characters) from orch-transcription token add.'}}
+   if(!/^https?:\/\/[^/?#@\s]+$/.test(url)){status=422;value={message:'This address or key does not look right. Copy both from the transcription server.'}}
+   else if(!/^ort_[A-Za-z0-9_-]{43}$/.test(token)){status=422;value={message:'This address or key does not look right. Copy both from the transcription server.'}}
    else{state.shared.meeting_service={url};if(!state.shared.credentials.includes('orch-transcription'))state.shared.credentials.push('orch-transcription');value=serviceNow()}}
   else if(method==='DELETE'&&path==='/voice/service'){state.shared.credentials=state.shared.credentials.filter(n=>n!=='orch-transcription');for(const a of Object.values(state.shared.assign))a.credentials=(a.credentials||[]).filter(x=>x!=='orch-transcription');state.shared.meeting_service=null;value={}}
   // Model gateways (ORCH-4377): the same address rules as PUT /admin/api/gateways/<name> (contracts/relay-api.md), else 422
@@ -110,12 +122,13 @@
   // ORCH-4450: May use a person's Mac, and a person's Macs (Sign out, Block, Unblock)
   else if(method==='PUT'&&/^\/workspaces\/[^/]+\/mac$/.test(path)){const w=state.workspaces.find(w=>w.id===path.split('/')[2]);if(w){w.mac={...w.mac,on:!!body.on,by:'admin',at:stamp};value=w.mac}}
   else if(method==='POST'&&/^\/computers\/[^/]+\/(signout|block)$/.test(path)){const [,,id,what]=path.split('/');state.people.forEach(p=>{const m=(p.macs||[]).find(m=>m.id===id);if(!m)return;if(what==='signout')m.signed_in=false;else{p.macs=p.macs.filter(x=>x!==m);(p.mac_blocks??=[]).push({key:'k_'+id,name:m.name,fingerprint:m.fingerprint,at:stamp})}});value={}}
-  else if(method==='DELETE'&&/^\/people\/[^/]+\/mac-blocks\/[^/]+$/.test(path)){const [,,pid,,key]=path.split('/');const p=state.people.find(p=>p.id===pid);if(p)p.mac_blocks=(p.mac_blocks||[]).filter(b=>b.key!==decodeURIComponent(key));value={}}
+  // ORCH-4851: blocked Macs whose person was removed
+  else if(method==='DELETE'&&/^\/people\/[^/]+\/mac-blocks\/[^/]+$/.test(path)){const [,,pid,,key]=path.split('/');state.left_blocks=state.left_blocks.filter(b=>b.key!==decodeURIComponent(key));const p=state.people.find(p=>p.id===pid);if(p)p.mac_blocks=(p.mac_blocks||[]).filter(b=>b.key!==decodeURIComponent(key));value={}}
   else if(method==='POST'&&/^\/browsers\/[^/]+\/signout$/.test(path)){const id=path.split('/')[2];state.people.forEach(p=>{p.browsers=(p.browsers||[]).filter(b=>b.id!==id)});value={}}
   else if(method==='PATCH'&&path.startsWith('/people/')){value=state.people.find(p=>p.id===path.split('/').pop());if(value){Object.assign(value,body);for(const ph of state.phones)if(ph.person===value.id&&ph.kind==='phone')ph.workspaces=value.devices===false?[]:Object.keys(value.workspaces||{})}}
-  else if(method==='DELETE'&&path.startsWith('/people/')){state.people=state.people.filter(p=>p.id!==path.split('/').pop());value={}}
+  else if(method==='DELETE'&&path.startsWith('/people/')){const gone=state.people.find(p=>p.id===path.split('/').pop());state.left_blocks.push(...(gone?.mac_blocks||[]).map(b=>({...b,person:gone.id})));state.people=state.people.filter(p=>p.id!==path.split('/').pop());value={}}
   else if(method==='PUT'&&/^\/phones\/[^/]+\/person$/.test(path)){value=state.phones.find(p=>p.id===path.split('/')[2]);if(value)value.person=body.person}
-  else if(method==='PUT'&&/^\/workspaces\/[^/]+\/dashboard$/.test(path)){value=state.workspaces.find(w=>w.id===path.split('/')[2]);if(value)value.dashboard_url=body.url}
+  else if(method==='PUT'&&/^\/workspaces\/[^/]+\/dashboard$/.test(path)){value=state.workspaces.find(w=>w.id===path.split('/')[2]);if(value){value.dashboard_urls=body.urls;value.dashboard_url=body.urls[0]||null}}
   else if(method==='PUT'&&path==='/rules'){state.rules=body.rules||[];value={rules:state.rules}}
   else if(method==='PUT'&&path==='/idle-limits'){Object.assign(state.idle,body);value=state.idle}
   else if(method==='PUT'&&path==='/signing-keys/settings'){state.require_signed=body.require_signed;value={require_signed:state.require_signed}}

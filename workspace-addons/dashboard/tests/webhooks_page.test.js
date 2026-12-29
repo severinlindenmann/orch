@@ -170,6 +170,18 @@ test('a delivery row says what happened in words and that orch tries again', () 
   }
 });
 
+test('a receiver the relay gave up on says the admin must start it again, also when the delivery is older than 3 days', () => {
+  const vec = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../contracts/vectors/workspace-subscribers-v1.json'), 'utf8')).items.find(o => o.stopped);
+  const c = ctx(), o = {...vec, last_at:ago(20), deliveries:vec.deliveries.map((d, i) => ({...d, at:ago(20 + i)}))};
+  const drawer = x => { c.whUi.data = {...sample(), outgoing:[x]}; c.whUi.opened = new Set([x.id]); return byClass(page(c), 'wh-item').find(s => s.attrs['data-wh'] === x.id); };
+  const t = text(drawer(o));
+  assert.match(t, /Failing · 6 in a row/);
+  assert.match(t, /The relay stopped trying\. Your admin must start it again\./);
+  assert.doesNotMatch(t, /tries again by itself/);
+  const old = text(drawer({...o, deliveries:[{...o.deliveries[0], at:ago(60 * 24 * 5)}]}));
+  assert.match(old, /No deliveries in the last 3 days\. The relay stopped trying\. Your admin must start it again\./);
+});
+
 test('the filter and the search narrow the list; the counts stay whole', () => {
   const c = ctx(); c.whUi.data = sample();
   c.whUi.filter = 'out';
@@ -210,11 +222,28 @@ test('the heading has Ask a helper to make one when the page is not empty', () =
   assert.match(text(ask), /Ask a helper to make one/);
 });
 
+test('relay never connected: one step, the Relay page, no warning and nothing to ask a helper', () => {
+  const c = ctx(); c.whUi.data = {relay:'not-connected', outgoing_shown:false, incoming:[], outgoing:[], calls:[], held:[]};
+  const p = page(c);
+  const empty = walk(p, x => x.tag === 'pageempty')[0];
+  assert.equal(empty.attrs.title, 'Connect the relay to use webhooks');
+  assert.equal(empty.attrs.step.href, '#addon/relay');
+  assert.equal(walk(p, x => x.tag === 'notice').length, 0);
+  assert.equal(walk(p, x => x.attrs?.['data-key'] === 'wh-ask').length, 0);
+});
+
 test('relay offline: the notice, and the local calls still show', () => {
   const c = ctx(); const d = sample(); d.relay = 'offline'; c.whUi.data = d;
   const n = walk(page(c), x => x.tag === 'notice')[0];
   assert.equal(text(n), 'The relay could not be reached. These are the last lists it gave.');
   assert.equal(byClass(page(c), 'rlog-item').length > 0, true);
+});
+
+test('relay not connected with calls from before: the notice has the one step', () => {
+  const c = ctx(); const d = sample(); d.relay = 'not-connected'; c.whUi.data = d;
+  const n = walk(page(c), x => x.tag === 'notice')[0];
+  assert.equal(n.attrs.dataKey, 'wh-not-connected');
+  assert.equal(n.attrs.action.attrs.href, '#addon/relay');
 });
 
 test('Going out not shown by the relay: no outgoing rows and one line under the list', () => {
@@ -297,4 +326,8 @@ test('Turn off sends the op for that webhook and reads the page fresh', async ()
   assert.deepEqual(JSON.parse(JSON.stringify(c.acts)), [['webhook.off', {id:form.id}]]);
   assert.deepEqual(urls, ['/api/webhooks?fresh=1']);
   assert.match(c.toasts[0][0], /Answer contact requests is turned off/);
+});
+
+test('full test: opening the page reads the lists now, a webhook made a moment ago is there', () => {
+  assert.match(src, /addEventListener\?\.\('hashchange', \(\) => \{ if \(route\(\)\.kind === 'webhooks'\) webhooksLoad\(\); \}\)/);
 });

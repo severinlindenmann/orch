@@ -8,20 +8,17 @@ struct WorkspaceView: View {
     @State private var deleting: ConversationID?
     @State private var toast: ArchiveToast?
     @Environment(\.dynamicTypeSize) private var typeSize
-    private var summary: WorkspaceSummary? { model.workspaceSummaries.first { $0.id == workspaceId } }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var summary: WorkspaceSummary? { model.allWorkspaceSummaries.first { $0.id == workspaceId } }
     private var name: String { summary.map { WorkspaceAlias.name(for: $0.workspace) } ?? "Workspace" }
 
-    static let activeOrder: [TopicStatus] = [.waitingOnYou, .review, .working, .paused, .backlog]
+    static let activeOrder: [TopicStatus] = [.waitingOnYou, .review, .working, .waiting, .paused, .backlog]
 
-    /// The Chat card's one status line: an unread helper reply wins, then working, then the last message; nothing yet invites a first message.
-    static func helperLine(name: String, anyWorking: Bool, lastLine: String, unread: Int = 0) -> String {
-        if anyWorking && unread == 0 { return "\(name) is working…" }
+    /// The line under General chat: its last message; nothing yet invites a first one. (A helper at work on a ticket
+    /// says so on that ticket's row, not here.)
+    static func helperLine(name: String, lastLine: String) -> String {
         let line = lastLine.trimmingCharacters(in: .whitespacesAndNewlines)
         return line.isEmpty ? "Talk to \(name)" : line
-    }
-
-    private var runningCount: Int {
-        summary?.topics.filter { $0.status == .working && !$0.isStarting }.count ?? 0
     }
 
     var body: some View {
@@ -36,9 +33,21 @@ struct WorkspaceView: View {
                 MobileModeBanner(workspaceId: workspaceId)
                 ToolAlertBanner(workspaceId: workspaceId)
             }.listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
+            // The dashboard and pinned pages stand above the chats, never between two of them (ORCH-6216, owner 27 Dec)
+            if let pinned = StartRules.shown(StartRules.rows(model.workspaces.filter { $0.id == workspaceId })).first {
+                PinnedPages(row: pinned)
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            }
+            // General chat is always there and the first chat (ORCH-6216)
+            generalRow.listRowBackground(Theme.bg).listRowSeparator(.hidden, edges: .top).listRowSeparatorTint(Theme.border)
+                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
+            let spaces = summary?.workspace.spaces ?? []
+            if !spaces.isEmpty { SpacesBlock(workspaceId: workspaceId, spaces: spaces) }
             Section {
-                if parts?.general ?? true { generalRow }
-                ForEach(SpaceQuestionRules.rows(model.questions, answers: model.answers, workspace: workspaceId)) {
+                if !spaces.isEmpty { SpacesBlock.heading("Chats") }
+                ForEach(SpaceQuestionRules.rows(model.questions, answers: model.answers, workspace: workspaceId)
+                    .filter { row in !spaces.contains { $0.id == row.space.id } }) {
                     SpaceQuestionsRow(workspaceId: workspaceId, row: $0)
                 }
                 ForEach(topics) { topic in topicRow(topic) }
@@ -56,7 +65,7 @@ struct WorkspaceView: View {
                 Section {
                     NavigationLink(value: ChatRoute.groupHistory) {
                         HStack(spacing: 12) {
-                            Image(systemName: "checkmark.circle").themeFont(20).foregroundStyle(Theme.muted).frame(width: 24).accessibilityHidden(true)
+                            Image(systemName: "checkmark.circle").themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.muted).frame(width: 24).accessibilityHidden(true)
                             Text("Finished groups").themeFont(17, .semibold)
                             Spacer()
                             Text("\(finished)").themeFont(15).foregroundStyle(Theme.muted)
@@ -83,8 +92,9 @@ struct WorkspaceView: View {
                 }
             }
         }.listStyle(.plain).scrollContentBackground(.hidden)
+        .bannerMotion(workspaceId: workspaceId)
         .background(Theme.bg.ignoresSafeArea())
-        .navigationTitle(name).navigationBarTitleDisplayMode(.large)
+        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)   // a large one is never drawn under our own bar on iOS 26 (ORCH-6289)
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             // Mute and info of the workspace stay one tap away (every feature stays, FEATURES.md); the mockup's + sits last.
@@ -102,7 +112,7 @@ struct WorkspaceView: View {
                     Button { newTopic = true } label: {
                         Image(systemName: "plus").themeFont(20).frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
-                        .accessibilityLabel("New chat in \(name)").accessibilityIdentifier("workspace-new-chat")
+                        .accessibilityLabel("New ticket in \(name)").accessibilityIdentifier("workspace-new-chat")
                 }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-actions")
             }
         }
@@ -110,15 +120,20 @@ struct WorkspaceView: View {
             NewTopicScreen(workspaceId: workspaceId, asSheet: true).presentationDetents([.large])
         }
         .refreshable { await model.refresh() }
-        .confirmDelete($deleting) { id in model.deleteChat(id) }
+        .confirmDelete($deleting) { id in withAnimation(Motion.smooth(reduceMotion)) { model.deleteChat(id) } }
         .archiveToast($toast, bottom: 24)
     }
 
     private func archive(_ id: ConversationID) {
-        model.archiveChat(id)
-        toast = ArchiveToast(text: "Chat archived") { model.moveBack(id) }
+        withAnimation(Motion.smooth(reduceMotion)) { model.archiveChat(id) }
+        toast = ArchiveToast(text: "Chat archived") { withAnimation(Motion.smooth(reduceMotion)) { model.moveBack(id) } }
     }
-    @ViewBuilder private func chatMenu(_ id: ConversationID, status: TopicStatus?) -> some View {
+    private func markRead(_ topic: TopicSummary) {
+        guard model.markAsRead(topic.id) else { return }
+        toast = ArchiveToast(text: NeedsYouRules.readDone(topic.title), undo: { model.undoReadAll() }, kind: "read")
+        model.showAnnouncement(NeedsYouRules.readDone(topic.title))
+    }
+    @ViewBuilder private func chatMenu(_ id: ConversationID, status: TopicStatus) -> some View {
         // A long swipe only shows the two buttons: it never archives or deletes on its own.
         Button { archive(id) } label: { Label("Archive", systemImage: "archivebox") }.tint(Theme.brand)
         if ArchiveStore.canDelete(status) {
@@ -128,12 +143,10 @@ struct WorkspaceView: View {
 
     private var generalRow: some View {
         NavigationLink { ChatRoomView(workspaceId: workspaceId).toolbar(.visible, for: .navigationBar) } label: {
-            ChatRowLabel(badgeName: name, icon: summary?.workspace.icon, color: summary?.workspace.color, title: "Your helper",
-                         status: nil, preview: Self.helperLine(name: name, anyWorking: runningCount > 0, lastLine: summary?.general.lastLine ?? "", unread: summary?.general.unread ?? 0),
+            ChatRowLabel(badgeName: name, icon: summary?.workspace.icon, color: summary?.workspace.color, title: ConversationRules.generalName,
+                         status: nil, preview: Self.helperLine(name: name, lastLine: summary?.general.lastLine ?? ""),
                          at: summary?.general.lastAt, unread: summary?.general.unread ?? 0)
         }.buttonStyle(PressStyle()).foregroundStyle(Theme.text).accessibilityIdentifier("general-\(workspaceId)").navigationLinkIndicatorVisibility(.hidden)
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) { chatMenu(.general(workspace: workspaceId), status: nil) }
-            .contextMenu { chatMenu(.general(workspace: workspaceId), status: nil) }
     }
 
     /// An open question on a ticket this phone has no chat row for yet: its own row, so it can always be answered.
@@ -149,17 +162,28 @@ struct WorkspaceView: View {
         }
     }
 
+    private func topicLabel(_ topic: TopicSummary, away: Bool) -> some View {
+        ChatRowLabel(badgeName: topic.title, title: topic.title, status: WorkspaceChatsRules.status(topic, away: away),
+                     preview: topic.isStarting ? "" : ChatsRowRules.preview(topic.lastLine),   // "Getting started…" is the status line above, said once
+                     at: topic.lastAt, unread: topic.unread)
+    }
+
     @ViewBuilder private func topicRow(_ topic: TopicSummary) -> some View {
-        let label = ChatRowLabel(badgeName: topic.title, title: topic.title,
-                                 status: WorkspaceChatsRules.status(topic),
-                                 preview: ChatsRowRules.preview(topic.lastLine),   // "Getting started…" is the status line above, said once
-                                 at: topic.lastAt, unread: topic.unread)
+        let label = Group {
+            // only a working one says that its computer is not reachable, as in Tickets (ORCH-6362)
+            if topic.status == .working, !topic.isStarting {
+                WhenAway(workspace: workspaceId) { _ in topicLabel(topic, away: true) } here: { topicLabel(topic, away: false) }
+            } else { topicLabel(topic, away: false) }
+        }
         if let ticket = topic.id.ticket, !topic.isStarting {
             NavigationLink(value: ChatRoute.ticket(workspace: workspaceId, ticket: ticket)) { label }
                 .buttonStyle(PressStyle()).foregroundStyle(Theme.text).navigationLinkIndicatorVisibility(.hidden)
                 .accessibilityIdentifier("ticket-\(workspaceId)|\(ticket)")
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) { chatMenu(topic.id, status: topic.status) }
-                .contextMenu { chatMenu(topic.id, status: topic.status) }
+                .contextMenu {
+                    MarkReadItem(chat: topic.id) { markRead(topic) }
+                    chatMenu(topic.id, status: topic.status)
+                }
         } else {
             label.accessibilityElement(children: .combine).accessibilityIdentifier("ticket-" + ReadState.key(topic.id))
         }
@@ -188,9 +212,10 @@ enum WorkspaceChatsRules {
         }
     }
 
-    static func status(_ topic: TopicSummary) -> Status {
+    static func status(_ topic: TopicSummary, away: Bool = false) -> Status {
         if topic.isStarting { return Status(key: nil, words: "Getting started…", tone: .muted) }
         switch topic.status {
+        case .working where away: return Status(key: topic.key, words: TicketStepWords.notReachable, tone: .needsYou)
         case .working: return Status(key: topic.key, words: "Helper is working", tone: .working)
         case .waitingOnYou: return Status(key: topic.key, words: topic.status.chip, tone: .needsYou)   // owner words: "Needs your OK"
         default: return Status(key: topic.key, words: topic.status.chip, tone: .muted)
@@ -229,11 +254,13 @@ struct ChatRowLabel: View {
                         Text(status.words).themeFont(14).foregroundStyle(tone(status.tone))
                     }.lineLimit(1)
                 }
-                HStack(alignment: .top, spacing: 8) {
-                    Text(preview).themeFont(15).foregroundStyle(Theme.muted)
-                        .lineLimit(ChatsRowRules.detailLines(typeSize.isAccessibilitySize))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    ShellBadge(count: unread)
+                if !preview.isEmpty || unread > 0 {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(preview).themeFont(15).foregroundStyle(Theme.muted)
+                            .lineLimit(ChatsRowRules.detailLines(typeSize.isAccessibilitySize))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ShellBadge(count: unread)
+                    }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
         }.contentShape(Rectangle())

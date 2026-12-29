@@ -133,7 +133,7 @@ def test_the_start_goes_through_the_service_manager_when_it_can(tmp_path, monkey
     monkeypatch.setattr(detach, "run", fake)
     monkeypatch.setattr(services.subprocess, "run", lambda *a, **k: pytest.fail("started directly"))
     assert services._call(tmp_path, "files", {"run": "x_addon"}, "start") == {"running": True, "pid": 5}
-    assert calls == [("start", tmp_path, 60)]
+    assert calls == [("start", tmp_path, services.START_LIMIT)]
 
     monkeypatch.setattr(detach, "run", lambda *a: detach.Done(1, "", "Refused: port in use\n"))
     assert services._call(tmp_path, "files", {"run": "x_addon"}, "start") == {"error": "port in use"}
@@ -143,7 +143,7 @@ def test_the_start_goes_through_the_service_manager_when_it_can(tmp_path, monkey
 
     monkeypatch.setattr(detach, "run", slow)
     assert (
-        "did not answer within 60 seconds"
+        f"did not answer within {services.START_LIMIT} seconds"
         in services._call(tmp_path, "files", {"run": "x"}, "start")["error"]
     )
 
@@ -290,6 +290,11 @@ def test_an_addon_command_honours_its_own_dir(tmp_path):
     assert cli._addon_dir_root(["status", "--", "--dir", str(ws)], here) == here  # after `--` it is a value
     assert cli._addon_dir_root(["--dir", str(tmp_path), "status"], here) == here  # not a workspace
     assert cli._addon_dir_root(["status"], here) == here
+    # ORCH-5414: the short forms the add-ons' parsers take, and a folder inside the workspace: the checks
+    # read the workspace the add-on will use
+    (ws / "sub").mkdir()
+    for front in (["--di", str(ws)], [f"--di={ws}"], ["--d", str(ws)], ["--dir", str(ws / "sub")]):
+        assert cli._addon_dir_root([*front, "stop"], here) == ws.resolve(), front
 
 
 @posix

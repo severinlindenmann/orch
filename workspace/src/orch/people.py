@@ -45,9 +45,7 @@ MAX_PEOPLE = 50
 MAX_LOG = 200
 _ID_RE = re.compile(r"pr_[a-z0-9]{10}")
 _ALPHABET = string.ascii_lowercase + string.digits
-NOT_HERE = (
-    "Only the owner at this computer can change the people list. Ask the owner to do it in Settings, People."
-)
+NOT_HERE = "Only the owner can change the people list. Ask the owner to do it in Settings, People."
 # Set by the dashboard on the orch it runs for a token-login browser (ORCH-1035): that is another person,
 # signed in from anywhere, never the owner at this computer (ORCH-1486).
 BROWSER_ENV = "ORCH_BROWSER_PERSON"
@@ -314,11 +312,11 @@ def _phone_name(value, fallback: str) -> str:
 # ------------------------------------------------------------------ stamping new history lines
 
 
-LOCAL_VIA = ("cli", "dashboard")  # where a line made at this computer comes from (tickets._env_via)
+LOCAL_VIA = ("cli", "dashboard")  # where a line made at this computer comes from (tickets.env_via)
 
 
 def stamp(root: Path, line: dict) -> None:
-    """A NEW history line core made in this process (tickets._write calls it before the digest is recorded):
+    """A NEW history line core made in this process (tickets.write calls it before the digest is recorded):
     once the list is on, a person's action at this machine records the owner's person id and device `machine`.
     Allowlist only: a human line made at this machine's CLI or dashboard (via cli / dashboard), not from a
     helper's environment and not a phone (`human:ph_...`). A person id typed in `--by` still stamps the owner
@@ -392,7 +390,7 @@ def _owner_only(doc: dict | None, by: str | None) -> None:
 def _locked(root: Path):
     from orch import tickets
 
-    with tickets._locked(Path(root), "people-list"):
+    with tickets.locked(Path(root), "people-list"):
         yield
 
 
@@ -795,6 +793,11 @@ def cut(root: Path, phone: str, *, expect: int | None = None, by: str | None = N
 
     def cut_it(doc):
         d = _device(doc, phone)
+        if d is None and paired_now(root, phone):  # paired, but nobody's yet: it can be removed all the same
+            d = {"id": phone, "kind": paired_kind(root, phone), "person": None, "cut_at": None}
+            if relay_name := _relay_phone_name(root, phone):
+                d["name"] = relay_name
+            doc.setdefault("devices", []).append(d)
         if d is None:
             raise Refused("That phone is not in the list.")
         if d.get("cut_at"):

@@ -65,7 +65,10 @@ def test_sorting_is_off_for_every_source_until_a_person_turns_one_on(proj, run):
     code, out, _ = run("config", "set", "workflow.sort_on", "phone", "--by", "human:tester")
     assert code == 0 and "phone" in out and "nothing starts a helper" in out
     assert "orch config set workflow.sort suggest" in out, "it says it needs guessing on"
-    assert config.sort_on(proj) == ["phone"]
+    assert config.sort_on(proj) == ["phone"] and "can be faked" not in out
+    code, out, _ = run("config", "set", "workflow.sort_on", "phone,mail", "--by", "human:tester")
+    assert code == 0 and "A sender can be faked" in out, "a source from outside says its note (ORCH-4547)"
+    assert run("config", "set", "workflow.sort_on", "phone", "--by", "human:tester")[0] == 0
     code, _, err = run("config", "set", "workflow.sort_on", "phone,workspace", "--by", "agent:claude")
     assert code != 0 and "Only a person" in err, "adding a second source is a person's too"
     code, out, _ = run("config", "set", "workflow.sort_on", "none", "--by", "agent:claude")

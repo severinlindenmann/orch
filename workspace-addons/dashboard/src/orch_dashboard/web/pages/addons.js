@@ -5,7 +5,7 @@
 //                  own view gives, "Stopped" when its service is not running, else what it does) and "· in menu" when
 //                  the person keeps it in the menu
 //   More to turn on  the installed ones that are off (Turn on = the Settings switch, data-action settings-addon) and the
-//                  shipped ones not added yet (Turn on = the Add add-ons window with that one ticked)
+//                  shipped ones not added yet (Turn on = the Add add-ons window, asking about that one)
 // A find box above filters both lists as you type. addonsList is pure (tests/all_addons.test.js); the rest draws it
 // from the state the page already has (no read of its own).
 
@@ -111,6 +111,7 @@ if (typeof module === 'object' && module.exports) {
       : h('p', {className:'meta'}, 'No add-ons installed yet.'));
     return fragment(h('div', {className:'stack', 'data-key':'addons-page'},
       heading('Add-ons', addonsSentence(n), {settings:snapshot || !state?.settings ? null : '#settings/addons'}),
+      typeof ownerAddonsNote === 'function' ? ownerAddonsNote() : null,
       typeof addonJobBanner === 'function' ? addonJobBanner() : null,
       n.total ? find : null,
       n.total ? h('p', {className:'meta', role:'status', 'data-key':'addons-none', hidden:anyShown || !addonsFind.trim()}, 'No add-on matches “' + addonsFind.trim() + '”.') : null,

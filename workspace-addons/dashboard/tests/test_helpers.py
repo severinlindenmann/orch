@@ -281,6 +281,14 @@ console.log(JSON.stringify([n, sent]));
     assert json.loads(out) == [1, ["Yes"]]
 
 
+def test_a_closed_dialog_sends_its_answer_in_the_undo_window_first():
+    """Closing a dialog took its question card down and the answer was dropped without a word; another route or a
+    redraw send it (leaveMount in pages/ticket.js), so every place that takes a card down goes through that."""
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "mounted.destroy()" not in app
+    assert app.count("leaveMount(host, mounted)") == 3  # another route, a redraw, a closed dialog
+
+
 @node
 def test_agent_line_run_states_starting_background_stopped():
     now = 1793923200000
@@ -421,10 +429,6 @@ def test_ticket_rows_use_one_status_chip_and_inline_next_step():
     assert (
         "statusBadge(t)" not in tree and "helperChip(t)" in tree
     )  # ORCH-62: the group says the status; a chip only for Idle or Stuck
-    assert "ticketAttentionChip(t)" not in tree
-    chip = src[src.index("function ticketAttentionChip") : src.index("const localDay")]
-    assert "section === 'waiting' ? null" in chip  # Needs you is left out in the waiting section
-    assert "boardLane(t) === section)) return null" in chip  # the status word is left out where it matches
     nxt = src[src.index("function ticketNextText") : src.index("function ticketMenu")]
     assert "'Question: '" in nxt and "text = 'Paused'" in nxt  # text only when it adds something
     assert (
@@ -451,6 +455,9 @@ def test_cron_in_plain_words():
         ("15 18 * * 5", "Every Friday at 18:15"),
         ("*/2 * * * *", "Every 2 minutes"),
         ("5 * * * *", "Every hour at :05"),
+        ("0 */1 * * *", "Every hour at :00"),
+        ("15 */6 * * *", "Every 6 hours at :15"),
+        ("0 */5 * * *", "0 */5 * * *"),  # not every 5 hours: it starts again at midnight
         ("0 8 1 * *", "Every month on day 1 at 08:00"),
         ("0 8 * 1 *", "0 8 * 1 *"),
         ("nonsense", "nonsense"),

@@ -60,6 +60,22 @@ def test_a_long_poll_that_answers_at_once_backs_off(ws):
     assert lst.step() == 2.0
 
 
+def test_a_message_that_ends_the_poll_is_no_reason_to_back_off(ws):
+    """A person opens three tickets on the phone one after the other: the relay answers each poll at once because
+    something came, so the next poll starts at once too. Paused, the third would lie there for 8 s, a sixth
+    for 30 s."""
+    relay_on(ws)
+    lst = Listener(ws, threading.Event(), clock=lambda: 0.0)
+    pauses = []
+    for n in (4, 5, 6):
+        (ws / "since.json").write_text(
+            json.dumps({"next": n, "items": [{"seq": n, "id": f"m_{n}", "seen": True}]})
+        )
+        pauses.append(lst.step())
+    assert pauses == [0, 0, 0]
+    assert lst.step() == 2.0, "the same answer again, nothing new: it backs off as before"
+
+
 def test_wake_forces_an_inbox_pass_between_intervals(ws):
     relay_on(ws)
     (ws / "inbox.json").write_text("[]")
@@ -346,6 +362,37 @@ def test_started_line_never_has_an_empty_id(ws):
     assert not any("()" in t or "(phone text )" in t for t in texts)
 
 
+def test_the_started_line_says_what_came_in_words(ws):
+    """ORCH-5760: "(a text from the phone)", never the id of the message."""
+    add_ticket(ws, "t_general4", status="open")
+    (ws / "ended-t_general4").write_text("")
+    relay_on(ws)
+    msg = {
+        "id": "m_phone00000000001",
+        "type": "text",
+        "from": "ph_abc",
+        "ticket": "t_general4",
+        "applied": True,
+    }
+    msg |= {"note": "General conversation", "body": {"text": "hello", "general": True}}
+    (ws / "inbox.json").write_text(json.dumps([msg]))
+    Scheduler(ws).tick(T(8))
+    lines = [str(c["args"]) for c in calls(ws) if c["args"][0] == "log"]
+    assert any("Automation started a helper (a text from the phone)." in x for x in lines), calls(ws)
+
+
+def test_no_reason_for_a_start_holds_an_id():
+    """ORCH-5760: a page takes ids out of a line, so a reason with one read "(relay answer )"."""
+    import inspect
+    import re
+
+    from orch_automation import loop, readpass
+
+    src = inspect.getsource(loop)
+    reasons = re.findall(r"start_run\(\s*tid,\s*(f?\"[^\"]*\")", src) + list(readpass.REASON.values())
+    assert len(reasons) >= 10 and not [r for r in reasons if "{" in r]
+
+
 def test_answer_to_one_of_several_questions_resumes_a_stopped_phone_ticket_once(ws):
     from conftest import runs_started
 
@@ -409,3 +456,20 @@ def test_stop_ends_the_long_poll_and_starts_no_other(ws, monkeypatch):
     assert p.poll() is not None and not orchcli._WAITS
     assert "not be reached" not in str(listen.read(ws).get("note"))
     assert orchcli.relay_since(ws, 0) is None  # nothing new starts once it is stopping
+
+
+def test_write_leaves_no_temp_file_when_the_replace_fails(ws, monkeypatch):
+    """ORCH-5596: Windows refuses the replace while another program holds listen.json."""
+    import pytest
+
+    def busy(*a, **k):
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(listen, "_replace", busy)
+    with pytest.raises(PermissionError):
+        listen._write(ws, listening=True)
+    assert [p.name for p in listen.sdir(ws).iterdir() if p.name.startswith(".listen-")] == []
+    monkeypatch.undo()
+    listen._write(ws, listening=True)
+    assert listen.read(ws)["listening"] is True
+    assert [p.name for p in listen.sdir(ws).iterdir() if p.name.startswith(".listen-")] == []

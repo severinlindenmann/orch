@@ -34,6 +34,7 @@ class SubscriptionUse:
     models: dict[str, Window] = field(
         default_factory=dict
     )  # ORCH-2382: week window per model family ("fable")
+    full: str | None = None  # the whole name when label is a shortened one
 
 
 @dataclass
@@ -43,12 +44,6 @@ class CreditUse:
     as_of: str | None = None
     estimated: bool = False
     note: str | None = None  # plain words when the number is missing
-
-
-def subscription_reader(name: str):
-    from . import cswap
-
-    return {"cswap": cswap}.get(name)
 
 
 def credit_reader(name: str):

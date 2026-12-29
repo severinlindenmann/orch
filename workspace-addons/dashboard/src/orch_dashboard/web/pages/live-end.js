@@ -10,7 +10,8 @@
 // --- the model (plain data, tested in tests/live_end.test.js) ---
 const LIVE_END_KINDS = ['empty', 'chat', 'terminal', 'manager'];
 // A helper whose screen says its login changed or ran out: it stopped and waits for a new login.
-const LIVE_END_LOGIN = /\/login\b|login (?:has )?(?:changed|expired)|not logged in|invalid api key|please (?:log in|sign in)/i;
+// ORCH-5010: /login is the tool's own command, never part of a file name or an address (web/login.js, /login/page.tsx)
+const LIVE_END_LOGIN = /(?:^|[^\w\/.-])\/login(?!\.?[\w\/-])|login (?:has )?(?:changed|expired)|not logged in|invalid api key|please (?:log in|sign in)/i;
 function liveEndLogin(lines) {
   return (Array.isArray(lines) ? lines : []).slice(-8).some(l => LIVE_END_LOGIN.test(String(l || '')));
 }
@@ -39,12 +40,12 @@ function liveEndSessionArgs(kind, s) {
   return numbered && /^t_[a-z0-9]{6,16}$/.test(String(s.id || '')) ? {kind, session:s.id} : {kind};
 }
 // The words of the one question before End, and what a person reads after it.
-function liveEndWords(name, kind) {
+function liveEndWords(name, kind, kept = true) {
   const who = String(name || '').trim() || (kind === 'terminal' ? 'the plain terminal' : 'this session');
   return kind === 'terminal'
     ? {ask:'End ' + who + '?', why:'The terminal closes. Its output is not kept.', done:'Plain terminal closed.'}
-    : {ask:'End ' + who + '?', why:'It stops now. Its conversation is kept: continue it later, or reopen it from History.',
-      done:who.charAt(0).toUpperCase() + who.slice(1) + ' ended. Its conversation is in History.'};
+    : {ask:'End ' + who + '?', why:kind === 'manager' ? 'It stops now. What was said is in History; the next one starts new.' : 'It stops now. Its conversation is kept: continue it later, or reopen it from History.',
+      done:kept ? who.charAt(0).toUpperCase() + who.slice(1) + ' ended. Its conversation is in History.' : 'This session ended.'};
 }
 // ORCH-1362 (UX checklist D5): Stop is never greyed. Pressed while nothing runs, it says so and what to do instead.
 const LIVE_END_IDLE_STOP = 'Nothing is running right now, so there is nothing to stop. Type a message below to give it work.';
@@ -67,14 +68,14 @@ function liveQuietWord(seconds) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {LIVE_END_KINDS, LIVE_END_IDLE_STOP, liveEndLogin, liveEndModel, liveEndWords, liveEndIdleText, liveQuietWord, liveFailText};
+  module.exports = {LIVE_END_KINDS, LIVE_END_IDLE_STOP, liveEndLogin, liveEndModel, liveEndSessionArgs, liveEndWords, liveEndIdleText, liveQuietWord, liveFailText};
 } else {
   // --- the page ---
   // One menu at a time, wherever it is: 'pane:<id>', 'tile:<id>' or 'bar:<id>'; ask = the End question shows.
   const liveEnd = {open:'', ask:false, busy:''};
   const liveEndSession = id => (Array.isArray(window.LiveSessions?.list) ? window.LiveSessions.list : []).find(x => x && x.id === id) || null;
   // A session of the API, else what the layer knows (a ticket's pane before the first answer of the sessions API).
-  const liveEndOf = id => liveEndSession(id) || (typeof liveLayerSession === 'function' ? (x => x && x.running ? {id:x.id, kind:x.kind || '', status:'working', lines:[]} : null)(liveLayerSession(id)) : null);
+  const liveEndOf = id => liveEndSession(id) || (typeof liveLayerSession === 'function' ? (x => x && x.running ? {id:x.id, kind:x.kind || '', number:x.number, status:'working', lines:[]} : null)(liveLayerSession(id)) : null);
   const liveEndName = id => { const s = liveEndSession(id); return s ? (typeof liveName === 'function' ? liveName(s) : s.title) || s.key || '' : ''; };
   window.liveEndKey = () => [liveEnd.open, liveEnd.ask, liveEnd.busy];
   function liveEndRepaint(focus) {
@@ -186,6 +187,10 @@ if (typeof module === 'object' && module.exports) {
     else await liveEndDo(id, what, m);
     liveEndRepaint();
   }, true);
+  // Some helper tools keep no conversation: then History is empty, and the words after End do not send the person there.
+  async function liveEndKept(id) {
+    try { const r = await fetch('/api/sessions/' + encodeURIComponent(id)); return r.ok && ((await r.json()).sessions || []).length > 0; } catch (_) { return false; }
+  }
   // Stop, End session and Start again; a failure says what to do and offers Try again, which runs the same once more.
   async function liveEndDo(id, what, m) {
     // the ops come from the id and the kind, so the same m does it again even when the session list has changed
@@ -194,13 +199,13 @@ if (typeof module === 'object' && module.exports) {
       const r = await liveEndRun(id, m.stopOp);
       if (r.ok) toast('Stopped the current step. The session stays; type to go on.', 'ok'); else window.liveFail(r.text, 'Could not stop the step.', again());
     } else if (what === 'yes') {
-      const r = await liveEndRun(id, m.endOp), words = liveEndWords(liveEndName(id), m.kind);
+      const name = liveEndName(id), r = await liveEndRun(id, m.endOp), words = liveEndWords(name, m.kind, !r.ok || m.kind === 'terminal' || await liveEndKept(id));
       if (r.ok) toast(words.done, 'ok'); else window.liveFail(r.text, 'Could not end the session.', again());
       if (r.ok && m.kind === 'terminal' && typeof liveLayerDo === 'function') liveLayerDo({type:'close', key:id});
     } else if (what === 'restart' || what === 'start') {
       // Start again ends first; when the end worked and only the start failed, Try again only starts
       const r = what === 'start' ? {ok:true} : await liveEndRun(id, m.endOp), r2 = r.ok ? await liveEndRun(id, m.startOp) : r;
-      if (r2.ok) toast('Started again. It goes on with the same conversation.', 'ok');
+      if (r2.ok) toast(m.kind === 'manager' ? 'Started again, with a new conversation.' : 'Started again. It goes on with the same conversation.', 'ok');
       else window.liveFail(r2.text, r.ok ? 'Could not start it again.' : 'Could not end it to start it again.', again(r.ok ? 'start' : 'restart'));
     }
   }

@@ -66,6 +66,7 @@ kbd{display:inline-grid;place-items:center;min-width:24px;padding:2px 4px;border
    (.truncate has min-width:0), and the table cell that holds it (.title-cell) takes the room the other columns leave,
    not its text's width. The full title goes in the title attribute; the ticket itself shows it whole. */
 td.title-cell,th.title-cell{width:100%;max-width:0}
+.title-cell>.ticket-line{display:flex;align-items:center;gap:var(--s2)}  /* an inline link cannot be cut: Safari ran it over the next columns */
 .title-cell>*{min-width:0}
 .card-row,.list-row{min-width:0}  /* a row link in a card shrinks to the card, so its cut title gets the … and its state stays in view */
 .title-cell .truncate~*{flex:none;white-space:nowrap}  /* the chips beside it (Epic, Prepared) stay whole */
@@ -85,7 +86,8 @@ td.title-cell,th.title-cell{width:100%;max-width:0}
 .nav-item{display:flex;align-items:center;gap:12px;min-height:36px;padding:8px;border:0;border-radius:8px;background:transparent;color:var(--text-muted);font-size:14px;line-height:20px;text-decoration:none;text-align:left;position:relative}
 .nav-item:hover{background:var(--surface);color:var(--text)}
 .nav-item[aria-current=page]{background:var(--nav-selected);color:var(--text)}
-.nav-item .count,.nav-item .addon-tag,.nav-item .badge{margin-left:auto}
+.nav-item .count,.nav-item .addon-tag,.nav-item .badge,.nav-item>.chat-hist-dot,.nav-item>.nav-marks{margin-left:auto}
+.nav-marks{display:inline-flex;align-items:center;gap:var(--s2)}.nav-item .nav-marks .count{margin-left:0}
 /* ORCH-3699 A: a quiet word at the end of a menu row (Live: "2 working"), and the Search row on top of the menu: a field
    look (border, card colour), the keys at its end; it opens the search palette (UI.palette) */
 .nav-item .nav-tail{margin-left:auto;font-size:var(--fs-meta);color:var(--text-muted)}
@@ -129,8 +131,6 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 :is([data-menu-row],[data-drag-row]).drop-after{box-shadow:0 2px 0 var(--brand)}
 .nav-more{width:100%;font:inherit;font-size:14px;cursor:pointer}
 @media(min-width:1280px){.side-head>.side-toggle{display:inline-flex}}
-.saved-views{padding-left:28px;margin-top:4px}
-.saved-views a{font-size:12px;line-height:16px;min-height:28px;padding:4px 8px}
 .side-foot{margin-top:auto;display:grid;gap:12px;padding-top:12px;border-top:1px solid var(--border)}
 .workspace{position:relative}
 .workspace:not(details){padding:12px;border:1px solid var(--border);background:var(--surface);border-radius:8px}
@@ -195,7 +195,6 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 .topbar-chip>summary{cursor:pointer;list-style:none;gap:6px;padding:4px 10px;color:var(--text)}
 .topbar-chip>summary::-webkit-details-marker{display:none}
 .topbar-chip>summary.attn{color:var(--warning);border-color:var(--warning)}
-.topbar-chip .chip-ic{display:inline-flex}
 .topbar-chip>.menu-pop{position:absolute;top:calc(100% + 8px);left:0;z-index:60;min-width:340px;padding:8px}
 .topbar-chip .menu-title{padding:4px 8px 0;font-weight:500;color:var(--text)}
 .topbar-chip .menu-pop .meta{padding:0 8px 8px}
@@ -204,6 +203,8 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 /* ORCH-3904: the phone keeps its slim top bar, so the slow note stays there; the corner pill copy is never shown */
 .slow-float,.slow-float:not([hidden]){display:none}
 .topbar-slow-word,.topbar-slow>.btn{display:inline-flex;align-items:center;gap:6px;color:var(--text-muted);font-weight:400;white-space:nowrap}.topbar-slow>.btn:hover{color:var(--text)}
+/* the note never pushes the buttons of a phone's top bar into a second line: a long word ends with an ellipsis */
+@media(max-width:899px){.topbar-slow{max-width:calc(100vw - 248px)}.topbar-slow-word,.topbar-slow>.btn{min-width:0;max-width:100%}.topbar-slow .dot{flex:none}.topbar-slow-word>span:last-child,.topbar-slow>.btn>span:last-child{overflow:hidden;text-overflow:ellipsis}}
 .topbar>.topbar-chip:not([hidden])~.topbar-wait,.topbar>.topbar-chip:not([hidden])~.topbar-actions{margin-left:0}
 /* One row on a wide screen (persona test F1): the title area gives way (cut with …) before the bar wraps to two rows */
 @media(min-width:900px){.topbar{flex-wrap:nowrap}.topbar>*{flex-shrink:0}.topbar>.breadcrumb{flex-shrink:1;min-width:0}}
@@ -227,17 +228,19 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 .page-heading-actions{display:flex;gap:8px;align-items:center;margin-left:auto;margin-right:0}
 .page-heading-actions>.btn.ghost:last-child{padding-right:0}
 /* A slot an add-on fills later (its header link) takes no gap while empty: the right edge stays the same (D1, ORCH-2315). */
-.page-heading-actions>:empty:not(.btn){display:none}
+.page-heading-actions>:empty:not(.btn),.page-heading-actions>.row>.row:empty{display:none}
 /* One top for every page (D1, ORCH-2282): '← parent' above the name on a page inside another page; Settings first in the
    actions, the one filled button last (UI.pageTop). On a phone the buttons go under the sentence, left-aligned. */
-.page-back{display:inline-flex;align-items:center;gap:6px;min-height:24px;width:max-content;max-width:100%;margin:0 0 4px;font-size:13px;line-height:18px;color:var(--text-muted);text-decoration:none;border-radius:6px}
+.page-back{display:inline-flex;align-items:center;justify-self:start;align-self:start;gap:6px;min-width:0;min-height:24px;max-width:100%;margin:0 0 4px;font-size:13px;line-height:18px;color:var(--text-muted);text-decoration:none;border-radius:6px}
 .page-back:hover{color:var(--text)}
 .page-back:focus-visible{outline:none;box-shadow:var(--focus-ring)}
-.page-back .ic{width:14px;height:14px}
+.page-back .ic{flex:none;width:14px;height:14px}
+/* A long parent name (an order's title) ends in an ellipsis; it never makes the page wider than the screen (ORCH-5116). */
+.page-back>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .page-header p,.page-heading p{color:var(--text-muted)}
 .page-heading p{margin:0}
 .page-header p{margin-top:8px}
-.page-heading .updated,.page-header .updated,.updated-at{font-size:12px;line-height:16px;color:var(--text-faint)}
+.page-heading .updated,.page-header .updated{font-size:12px;line-height:16px;color:var(--text-faint)}
 .columns{display:grid;grid-template-columns:minmax(0,1fr) var(--panel-width);gap:24px;align-items:start}
 .side-panel{padding:16px;background:var(--surface);border:1px solid var(--border);border-radius:10px}
 .side-panel dl{margin:12px 0 0}
@@ -266,9 +269,13 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 .btn[aria-busy=true]{cursor:progress}
 .field{display:grid;gap:8px}
 .input,input[type=search],select{min-width:0;max-width:100%;width:100%;min-height:36px;padding:8px 12px;border:1px solid var(--input);border-radius:var(--radius);background:var(--bg);color:var(--text);font-size:14px;line-height:18px}
+/* ORCH-6586: Safari draws a select its own way: half as high as the field beside it, whatever its padding. Without the
+   browser's own look every browser gives it the size of a field; the arrow is drawn here (two strokes, one colour). */
+select:not([multiple]):not([size]){-webkit-appearance:none;appearance:none;padding-right:32px;text-overflow:ellipsis;background-image:linear-gradient(45deg,transparent 42%,var(--text-muted) 42% 58%,transparent 58%),linear-gradient(-45deg,transparent 42%,var(--text-muted) 42% 58%,transparent 58%);background-position:right 17px center,right 12px center;background-size:5px 5px;background-repeat:no-repeat}
 /* an amount next to its button (Left now in $ + Set): stays short, the button on the same line at phone width */
 .input.amount{width:8em;flex:0 0 auto}
 .input::placeholder{color:var(--text-faint)}
+input.input:placeholder-shown{text-overflow:ellipsis}
 textarea.input{resize:vertical;min-height:96px}
 .input[aria-invalid=true]{border-color:var(--danger)}
 input[type=checkbox],input[type=radio]{width:16px;height:16px;accent-color:var(--brand)}
@@ -302,6 +309,11 @@ input[type=checkbox],input[type=radio]{width:16px;height:16px;accent-color:var(-
 .tabs{display:flex;align-items:stretch;gap:16px;border-bottom:1px solid var(--border);flex-wrap:wrap}
 .tabs a,.tabs button{min-height:40px;padding:8px 4px;background:none;border:0;border-bottom:2px solid transparent;color:var(--text-muted);text-decoration:none;display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:500}
 .tabs [aria-selected=true],.tabs [aria-current=page]{border-bottom-color:var(--brand);color:var(--text)}
+/* .tabs.glide: the line is one mark per tab that can slide to the next (motion.js orch.tabsGlide) */
+.tabs.glide [role=tab]{position:relative}
+.tabs.glide [aria-selected=true]{border-bottom-color:transparent}
+.tabs.glide [aria-selected=true]::after{content:'';position:absolute;inset:auto 0 -2px;height:2px;background:var(--brand);transform-origin:left center;pointer-events:none}
+@media(forced-colors:active){.tabs.glide [aria-selected=true]::after{background:Highlight}}
 .tabs sup{font:13px var(--font-ui);color:var(--text-muted);vertical-align:baseline;margin-left:4px}
 /* Narrow screens: tabs stay one row and scroll sideways inside their bar, never wrap to a second row (ORCH-1693).
    ORCH-3742: a cut row says so. components.js marks a row that scrolls [data-more], and the edge that hides tabs
@@ -359,6 +371,13 @@ a.chip,button.chip{min-height:24px}  /* a chip you can click is a 24 px target (
 .card-row>.ic,.card-row>[data-icon]{color:var(--text-muted);flex:none}
 .card-row .grow p+p{margin-top:2px}
 .card.attention{border-left:2px solid var(--warning)}
+/* ORCH-4802: a card whose answer buttons stay in reach while what they answer is read: .has-pinned-actions on the card,
+   .card-pinned-actions around the buttons (a direct child). They stick above the phone's tab bar and the Live bar; an
+   opened write box is tall and stays in its place. */
+.card.has-pinned-actions{overflow:visible}
+.card-pinned-actions{position:sticky;bottom:var(--live-pad,0px);z-index:3;padding:var(--s2) 0;background:var(--surface);box-shadow:0 -1px 0 var(--border),0 -12px 16px -12px color-mix(in srgb,var(--bg) 80%,transparent)}
+.card-pinned-actions:has(textarea){position:static}
+@media(max-width:720px){body:has(>.tabbar) .card-pinned-actions{bottom:calc(var(--touch) + var(--live-pad,0px) + env(safe-area-inset-bottom))}}
 .ticket-card{padding:var(--card-padding);display:grid;gap:12px}
 .ticket-card h3{font-weight:500}
 .ticket-card .ticket-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -468,6 +487,7 @@ details.menu>summary::-webkit-details-marker,.dropdown summary::-webkit-details-
 .btn-bar>.btn,.btn-bar>details.menu>summary.btn{justify-content:center}
 .btn-bar .start-split>.btn:first-child{flex:1;min-width:0;justify-content:center}
 @media(max-width:720px){.btn-bar{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:1024px){.btn-bar:has(>:nth-child(5):last-child){grid-template-columns:repeat(5,minmax(0,1fr))}}  /* five buttons (a running ticket with Pin, ORCH-6227) stay one row */
 /* Start button (ORCH-475): one click starts the usual way (Continue, or Start with no earlier session); the caret opens the
    Start choice (.live-start from widgets.css). While it starts both halves are disabled and the main half says Starting… */
 .start-split{display:inline-flex;align-items:stretch;position:relative}
@@ -559,11 +579,12 @@ dialog.sheet{position:fixed;inset:0 0 0 auto;margin:0;width:min(480px,calc(100% 
 .shell:is([data-side=rail],[data-live-rail]){--sidebar-width:64px}
 .shell:is([data-side=rail],[data-live-rail]) .sidebar{padding:16px 8px}
 .shell:is([data-side=rail],[data-live-rail]) .brand{padding:0 12px}
-.shell:is([data-side=rail],[data-live-rail]) .sidebar :is(.brand-word,.ws-text,.ws-chev,.nav-label,.saved-views,.eyebrow,.nav-row-menu){display:none}
+.shell:is([data-side=rail],[data-live-rail]) .sidebar :is(.brand-word,.ws-text,.ws-chev,.nav-label,.eyebrow,.nav-row-menu){display:none}
 .shell:is([data-side=rail],[data-live-rail]) .side-head{flex-direction:column;gap:12px}
 .shell:is([data-side=rail],[data-live-rail]) .ws-switch{padding:8px;justify-content:center}
 .shell:is([data-side=rail],[data-live-rail]) .sidebar .nav-item{justify-content:center;padding:8px}
 .shell:is([data-side=rail],[data-live-rail]) .nav-item .count{position:absolute;top:0;right:0;min-width:16px;min-height:16px;height:16px;padding:0 4px}
+.shell:is([data-side=rail],[data-live-rail]) .nav-item>.chat-hist-dot{position:absolute;top:4px;right:4px}.shell:is([data-side=rail],[data-live-rail]) .nav-marks .chat-hist-dot{display:none}
 .shell:is([data-side=rail],[data-live-rail]) .nav-item :is(.nav-tail,.nav-kbd){display:none}
 .shell:is([data-side=rail],[data-live-rail]) .nav-group{position:relative}
 .shell:is([data-side=rail],[data-live-rail]) .nav-group>summary:after{display:none}
@@ -600,7 +621,7 @@ body[data-live-narrow] .page-heading-actions{flex-wrap:wrap}
 @media(max-width:720px){.shell{display:block}
 .sidebar{position:relative;height:auto;border-right:0;border-bottom:1px solid var(--border);padding:8px 16px;gap:8px}
 .sidebar-top{display:flex;align-items:center;justify-content:space-between}
-.sidebar .brand{padding:0}
+.sidebar .brand{padding:0;min-height:44px}
 .btn.mobile-menu{display:inline-flex}
 /* a top-bar button keeps only its icon on a phone (the word stays its aria-label) */
 .btn>.btn-word-wide{display:none}
@@ -617,7 +638,9 @@ body[data-live-narrow] .page-heading-actions{flex-wrap:wrap}
    or mouse, never the width). A framed add-on page beside the Focus panel is narrower than 720 px in a wide window: it
    takes its narrow layout, but keeps the desktop control sizes. The dashboard tells the frame (kit/frame.js sets
    html[data-window=wide]); :where() adds no weight, so every rule here cascades exactly as before. */
-:where(html:not([data-window=wide])) .btn,:where(html:not([data-window=wide])) .btn.sm,:where(html:not([data-window=wide])) .btn.xs,:where(html:not([data-window=wide])) .btn.icon,:where(html:not([data-window=wide])) .btn.icon.sm,:where(html:not([data-window=wide])) .btn.icon.xs,:where(html:not([data-window=wide])) .tabs button,:where(html:not([data-window=wide])) .tabs a,:where(html:not([data-window=wide])) .nav-item,:where(html:not([data-window=wide])) summary,:where(html:not([data-window=wide])) .menu-item{min-height:44px}
+:where(html:not([data-window=wide])) .btn,:where(html:not([data-window=wide])) .btn.sm,:where(html:not([data-window=wide])) .btn.xs,:where(html:not([data-window=wide])) .btn.icon,:where(html:not([data-window=wide])) .btn.icon.sm,:where(html:not([data-window=wide])) .btn.icon.xs,:where(html:not([data-window=wide])) .tabs button,:where(html:not([data-window=wide])) .tabs a,:where(html:not([data-window=wide])) .nav-item,:where(html:not([data-window=wide])) summary,:where(html:not([data-window=wide])) .menu-item,:where(html:not([data-window=wide])) select,:where(html:not([data-window=wide])) .segmented .btn,:where(html:not([data-window=wide])) .segmented label,:where(html:not([data-window=wide])) .view-toggle .btn,:where(html:not([data-window=wide])) .view-toggle .seg{min-height:44px}
+/* a finger needs the width too: a one-word or arrow button ("On", "Edit", the arrow beside Start) is never narrower (ORCH-5731) */
+:where(html:not([data-window=wide])) .btn{min-width:44px}
 :where(html:not([data-window=wide])) .btn.icon,:where(html:not([data-window=wide])) .btn.icon.sm,:where(html:not([data-window=wide])) .btn.icon.xs{width:44px}
 .nav-row>.nav-row-menu{height:44px}.nav-row-own>.nav-item{padding-right:52px}
 :where(html:not([data-window=wide])) .page-back{min-height:44px;margin:-10px 0 -6px}
@@ -633,7 +656,11 @@ body[data-live-narrow] .page-heading-actions{flex-wrap:wrap}
 .card-row>.chip{margin-left:24px}
 .toasts{left:16px;right:16px;width:auto}
 :where(html:not([data-window=wide])) .input{font-size:16px;min-height:44px}
-:where(html:not([data-window=wide])) .switch:before{content:"";position:absolute;inset:-12px -4px}
+/* Every field a person types in is 16 px on a phone, whatever its class (ORCH-5730): under 16 px iPhone Safari zooms the
+   whole page in on a tap and stays zoomed. The rule above reached only .input, and even there `input[type=search]` and page
+   rules outweighed it. `:not(#field)` (an id no field has) only adds weight: no page rule can make a field smaller here. */
+:where(html:not([data-window=wide])) :is(input,textarea,select):not(#field,[type=checkbox],[type=radio],[type=range],[type=file],[type=color],[type=button],[type=submit],[type=reset],[type=image],[type=hidden]){font-size:16px}
+:where(html:not([data-window=wide])) .switch:before{content:"";position:absolute;inset:-12px -5px}
 dialog.sheet{width:100%}
 }
 @media(max-width:599px){.grid-2,.grid-3{grid-template-columns:minmax(0,1fr)}.topbar{position:relative}.topbar-actions{margin-left:0}.page-header .actions{width:100%}.page-heading-actions{margin-left:0;width:100%;flex-wrap:wrap}.breadcrumb{max-width:100%}.stepper{gap:8px}.stepper li+li:before{width:8px}.toasts{bottom:16px}}
@@ -660,6 +687,7 @@ dialog.sheet{width:100%}
 .answer-options{display:flex;flex-wrap:wrap;gap:var(--s2)}
 .answer-option{display:flex;flex-direction:column;gap:var(--s2);flex:1 1 150px;min-width:0;max-width:400px;min-height:var(--touch);text-align:left;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:var(--r1);padding:var(--s3);color:var(--text);cursor:pointer;overflow-wrap:anywhere;transition:border-color var(--dur-fast) ease,background var(--dur-fast) ease}
 .answer-option>span:first-child{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+.answer-options+.answer-more{margin-top:var(--s2)}
 .answer-option small{color:var(--text-muted);font-size:var(--fs-meta);line-height:16px}
 .answer-option.suggested{border-color:var(--brand);background:var(--brand-soft)}
 .answer-option:hover{background:var(--surface-3)}
@@ -682,6 +710,7 @@ dialog.sheet{width:100%}
 /* ORCH-3902: the compact card of a Home Needs you row: the choices as small buttons at the row's end, Undo in place */
 .qcard.qcompact{padding:0;background:none;border:0;border-radius:0;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:var(--s2)}
 .qcompact .qcontrols,.qcompact .qoptions{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin:0}
+.qcompact .btn.primary .badge{color:inherit;border-color:currentColor;background:transparent}
 .qcompact .qstatus{font-size:var(--fs-meta);color:var(--text-muted)}
 .qcompact .qstatus.pending{padding:0;background:none}
 .qcompact .qstatus.error{color:var(--danger)}
@@ -745,6 +774,7 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
   .section-head{flex-wrap:wrap}
   .qoptions{align-items:stretch;flex-direction:column}
   .qcard[data-phase=pending] .qcontrols .btn{width:100%}
+  .qcard[data-phase=pending] .qcontrols .btn.quiet{justify-content:flex-start}  /* Something else... starts left, as the answers above it */
   .qcompact .qoptions{flex-direction:row;align-items:center}
   .qcard.qcompact{justify-content:flex-start}
   .qcompact[data-phase=pending] .qcontrols .btn{width:auto}
@@ -760,6 +790,8 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
 .code-block{margin:0;padding:8px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);font-size:12px;line-height:16px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
 .code-block.dim{opacity:.7}
 .disclosure summary{cursor:pointer;color:var(--text-muted);font-size:13px;padding:4px 0}
+/* ORCH-6262: someone else's whole message as they wrote it: plain text, line breaks kept, a long address wraps */
+.plain-message{margin-top:var(--s1);padding:var(--s3);border-radius:var(--r1);background:var(--bg);color:var(--text-muted);font-size:13px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
 .actions-end{justify-content:flex-end;margin-top:16px}
 /* The scrollbar gutter is reserved on a wide screen, so a long page (Factory, Insights) ends at the same right edge as a
    short one. At phone width it is not: phones draw the scrollbar over the page, and a kept gutter showed as an empty
@@ -809,6 +841,9 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
 .fingerprint{display:inline-grid;grid-template-columns:repeat(4,auto);justify-content:start;gap:var(--space-0) var(--s2);font-family:var(--font-mono);font-size:var(--fs-2);line-height:1.4;font-variant-numeric:tabular-nums;letter-spacing:.04em;color:var(--text);user-select:all}
 .fingerprint>span{white-space:nowrap}
 .fingerprint.lg{gap:var(--s1) var(--s3);font-size:var(--fs-4);padding:var(--s3) var(--s4);border-radius:var(--radius);background:var(--bg)}
+.trust-ask,.trust-own{container-type:inline-size}
+@container (max-width:290px){.fingerprint.lg{gap:var(--s1) var(--s2);padding-inline:var(--s2)}}  /* a narrow card: still two rows of four, nothing cut */
+@container (max-width:249px){.fingerprint.lg{font-size:var(--fs-3)}}
 .fingerprint.sm{font-size:12px;color:var(--text-muted)}
 .trust-layout,.trust-layout.blk-above{display:grid;margin-top:0;grid-template-columns:minmax(0,1fr) var(--panel-width);grid-template-areas:"asks own" "others own";gap:var(--s4) var(--s5);align-items:start}
 .trust-layout>*{min-width:0}
@@ -816,7 +851,7 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
 .trust-own{grid-area:own;display:grid;gap:var(--s3);justify-items:start;padding:var(--card-padding)}
 .trust-others{grid-area:others}
 .trust-layout:not(:has(.trust-asks)),.trust-layout.blk-above:not(:has(.trust-asks)){grid-template-areas:"others own"}
-.trust-ask{display:grid;gap:var(--s3);justify-items:start;padding:var(--card-padding);border-left:var(--s1) solid var(--border-strong)}
+.trust-ask{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3);justify-items:start;padding:var(--card-padding);border-left:var(--s1) solid var(--border-strong)}
 .trust-ask[data-tone=warn]{border-left-color:var(--warning)}
 .trust-ask[data-tone=bad]{border-left-color:var(--danger)}
 .trust-ask>p{max-width:var(--reading-width)}
@@ -853,7 +888,7 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
   .trust-again{justify-items:start}
 }
 /* c304 (28 Nov): a thin divider between groups of side-menu entries (no heading, no new word), and a card row that is one link (the whole row opens the item). */
-.sidebar nav hr,.nav-divider{border:0;border-top:1px solid var(--border);height:0;margin:6px 10px}
+.sidebar nav hr{border:0;border-top:1px solid var(--border);height:0;margin:6px 10px}
 a.card-row.row-link{color:var(--text);text-decoration:none}
 a.card-row.row-link:hover{background:var(--surface-2)}
 a.card-row.row-link .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
@@ -873,7 +908,7 @@ a.card-row.row-link .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px
 .more-below>strong{flex:none;font-weight:500}
 .more-below.more-page{position:fixed;left:calc(var(--sidebar-width) + (100% - var(--sidebar-width)) / 2);bottom:16px;transform:translateX(-50%);z-index:15;width:auto;min-height:32px;padding:6px 12px;border:1px solid var(--border-strong);border-radius:99px;background:var(--surface-3);color:var(--text);box-shadow:var(--lift-shadow);font-size:13px;line-height:18px;transition:opacity var(--dur-base) var(--ease-move)}
 .more-below.more-page:hover{border-color:var(--text-muted)}
-@media(max-width:720px){.more-below.more-page{left:50%;bottom:calc(var(--touch) + var(--s5) + env(safe-area-inset-bottom))}}
+@media(max-width:720px){.more-below.more-page{left:50%;bottom:calc(var(--touch) + var(--s5) + env(safe-area-inset-bottom));min-height:var(--touch)}}
 @media(min-width:1280px){.shell:is([data-side=rail],[data-live-rail]) .sidebar .more-below:not(.more-page){justify-content:center}.shell:is([data-side=rail],[data-live-rail]) .sidebar .more-below:not(.more-page)>:not(.chev){display:none}}
 
 /* Start after a ticket (ORCH-4061, owner picked variant C of draft ORCH-4055).
@@ -941,6 +976,10 @@ a.card-row.row-link .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px
 .msg-versions .btn:disabled{border-color:transparent;background:none;opacity:.35}
 .chat-follow{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
 .chat-follow .chip{cursor:pointer}
+.chat-next{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1);margin-top:var(--s2)}
+.chat-next .btn:not(.icon){color:var(--text)}
+.chat-next-said{flex-basis:100%}
+.chat-next-said:empty{display:none}
 .chat-make{display:grid;gap:var(--s2);width:100%;max-width:744px;margin-top:var(--s3);padding:var(--s3);border:1px solid var(--brand);border-radius:var(--radius-card);background:var(--surface)}
 .chat-make-intro{display:flex;align-items:center;gap:var(--s2);margin:0}
 .chat-make-title{margin:0;font-size:var(--fs-body);font-weight:600}
@@ -957,6 +996,7 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
 @media (max-width:640px){
   .chat-starters{grid-template-columns:minmax(0,1fr)}
   .chat-start{padding:var(--s4) 0}
+  .chat-next .btn{min-height:var(--touch);min-width:var(--touch);padding-inline:var(--s2)}
   .chat-hist,.msg-actions .btn,.msg-versions .btn,.chat-waiting-row .btn{min-height:var(--touch)}
   .msg-versions .btn{width:var(--touch)}
   .chat-make-fact{grid-template-columns:minmax(0,1fr);gap:0}
@@ -1037,6 +1077,56 @@ details.menu.menu-up>.menu-pop{top:auto;bottom:calc(100% + var(--s1))}
   .chat-page .work-step-b,.chat-page .chat-liveline .btn,.chat-page .chat-run-f .btn{min-height:var(--touch)}
 }
 @media (prefers-reduced-motion:reduce){.pulse-once,.work-step.is-new,.work[data-state=live],.chat-liveline,.term.chat-run,.live-ask.chat-ok,.chat-term,.work-step-d{animation:none}.work-h .ic,.work-step-b .ic{transition:none}}
+/* ---- The app of a connected server in an answer (ORCH-4673, draft D of ORCH-4672) ----
+   The allow card (.app-allow: addresses, three explained choices), the app's card (.app-card: orch's words first, then
+   the server's own title), one quiet line when it is not shown, the larger view beside the chat (the whole screen on
+   a phone), and the question before an app opens a link or changes something (dialog.app-question). */
+.app-parts{display:grid;gap:var(--s3);min-width:0;margin:var(--s2) 0}
+.report-card.app-card{width:100%;max-width:calc(var(--s9)*11);gap:0;padding:0;overflow:hidden}
+:is(.app-card,.app-side)>header{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) var(--s2) var(--s2) var(--s3);border-bottom:1px solid var(--border);background:var(--surface-2)}
+:is(.app-card,.app-side)>header>.ic-wrap{flex:none;color:var(--text-muted)}
+:is(.app-card,.app-side)>header .btn{flex:none}
+.app-title{display:grid;flex:1;min-width:0}
+.app-title strong{overflow-wrap:anywhere}
+.app-load{display:grid;gap:var(--s3);margin:0;padding:var(--s4)}
+.app-load p{margin:0}
+.app-load .skeleton:last-child{height:calc(var(--s9)*2)}
+.app-card[data-phase=loading] .app-host{height:0;overflow:hidden}
+.chat-app-frame{display:block;width:100%;border:0;background:var(--surface);color-scheme:dark}
+.app-quiet{display:flex;align-items:center;gap:var(--s2);min-width:0;margin:0;color:var(--text-muted)}
+.app-quiet>span:nth-child(2){min-width:0;overflow-wrap:anywhere}
+.app-quiet :is(.btn,.ic-wrap){flex:none}
+.report-card.app-allow{width:100%;max-width:calc(var(--s9)*8);gap:var(--s3)}
+.app-allow p{margin:0;overflow-wrap:anywhere}
+.app-addr{display:grid;margin:0;padding:0;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);list-style:none}
+.app-addr li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--s1) var(--s2);padding:var(--s2) var(--s3);font-family:var(--font-mono);font-size:var(--fs-meta)}
+.app-addr li>span:nth-child(2){min-width:0;overflow-wrap:anywhere}
+.app-addr li+li{border-top:1px solid var(--border)}
+.app-addr-c{display:inline-flex;gap:var(--s1);font-family:var(--font-ui)}
+.app-pick{display:grid;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+.app-pick button{display:grid;gap:var(--space-0);min-height:var(--touch);padding:var(--s2) var(--s3);border:0;background:var(--surface-2);color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:background-color var(--dur-fast) var(--ease-out)}
+.app-pick button+button{border-top:1px solid var(--border)}
+.app-pick button:hover{background:var(--surface-3)}
+.app-pick button:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+.app-pick button:disabled{color:var(--text-muted);cursor:default}
+.app-question p{margin:0}
+.app-whole{max-height:min(320px,40dvh);margin:0;padding:var(--s3);overflow:auto;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);font-family:var(--font-mono);font-size:var(--fs-meta);overflow-wrap:anywhere}
+.app-whole dt{color:var(--text-muted)}
+.app-whole dd{margin:0;white-space:pre-wrap}
+.app-whole dd+dt{margin-top:var(--s2)}
+.chat-page.with-app{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.chat-page.with-app>.chat-list{display:none}
+.app-side{display:flex;flex-direction:column;min-width:0;min-height:0;border-left:1px solid var(--border);background:var(--surface);animation:orch-sheet var(--dur-slow) var(--ease-move)}
+.app-side-b{flex:1;min-height:0}
+.app-side-b>.chat-app-frame{height:100%}
+@media (max-width:720px){
+  .chat-page.with-app{grid-template-columns:minmax(0,1fr)}
+  .app-side{position:fixed;inset:0;z-index:51;padding-bottom:env(safe-area-inset-bottom);border:0;animation-name:orch-dialog}
+  .app-addr-c{grid-column:2}
+  :is(.app-card,.app-side)>header .btn,.app-quiet .btn{min-height:var(--touch)}
+  .app-side>header .btn.icon{min-width:var(--touch)}
+}
+@media (prefers-reduced-motion:reduce){.app-side{animation:none}.app-pick button{transition:none}}
 /* ---- Files and links of a chat (ORCH-4589, draft E of ORCH-4569, round 6 point 16) ----
    The button with its count in the chat's top line; the panel (Key files, Pages, Links) over the chat, beside it
    from 1600 px, a sheet from below on a phone (dialog.sheet-phone); a file row with See change; a link card; the
@@ -1089,6 +1179,7 @@ dialog.chat-fl-sheet>.chat-fl{flex:1 1 auto;border:0;background:none}
 .chat-box-host{position:relative}
 .chat-pick{position:absolute;inset:auto auto calc(100% + var(--s2)) 0;z-index:45;display:flex;flex-direction:column;gap:var(--s1);width:min(100%,calc(var(--s9) * 7));max-height:min(calc(var(--s9) * 8),64dvh);overflow:hidden}
 .chat-pick[hidden]{display:none}
+.chat-at-host{position:relative}
 .chat-pick-l{display:grid;flex:1 1 auto;min-height:0;overflow-y:auto}
 .chat-pick .eyebrow{margin:0;padding:var(--s1) var(--s3) 0;color:var(--text-muted);font-size:var(--fs-meta)}
 .chat-opt{gap:var(--s3);flex:none;min-height:var(--s6);padding-block:0}
@@ -1123,6 +1214,9 @@ dialog.chat-fl-sheet>.chat-fl{flex:1 1 auto;border:0;background:none}
 .chat-up>summary .ic{width:var(--s3);height:var(--s3)}
 .chat-up[open]>summary,.chat-up>summary:hover{color:var(--text)}
 .chat-up>.menu-pop{left:0;right:auto;width:max-content;max-width:calc(100vw - var(--s6))}
+/* the menus of a chat (three dots, +, Make it bigger): as wide as their words, never as narrow as the button (ORCH-4785) */
+.chat-page details.menu:not(.chat-up)>.menu-pop{width:max-content;max-width:calc(100vw - var(--s6))}
+.chat-page details.menu-up:not(.chat-up)>.menu-pop{left:0;right:auto}
 .chat-model .menu-item{align-items:flex-start;gap:var(--s3)}
 .chat-model .menu-item>.grow{display:grid;flex:1}
 .chat-model [aria-checked=false]>.ic-wrap{visibility:hidden}

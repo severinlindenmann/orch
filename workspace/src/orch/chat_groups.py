@@ -165,6 +165,22 @@ def targeted(m: dict) -> bool:
     return m.get("type") in ("delegate", "question") or "shared_ticket" in (m.get("body") or {})
 
 
+def host_note(m: dict) -> bool:
+    """The host's own quiet note for one member alone ("Finance is busy, try again in a minute", why a shared
+    file was refused): a text with update.kind note, said by the host itself, nothing passed on (no origin)
+    and no group news. It may come without group.seq and then changes no state (chat-groups.md, Order)."""
+    b = m.get("body") or {}
+    g = b.get("group") if isinstance(b.get("group"), dict) else {}
+    u = b.get("update")
+    return (
+        m.get("type") == "text"
+        and isinstance(u, dict)
+        and u.get("kind") == "note"
+        and b.get("by") == g.get("host")
+        and not any(k in b for k in ("origin", "group_event", "task", "own_seq", "to_person"))
+    )
+
+
 def quiet(m: dict) -> bool:
     """A copy to phones outside the push set (questions, approval_needed, closed, task done/failed,
     to_person)."""
@@ -222,7 +238,7 @@ def message_errors(m: dict, ctx: dict | None = None) -> list[str]:
             out.append("host message: group.id must be grp_ + the message's ticket (the host ticket)")
         if targeted(m) and "seq" in g:
             out.append("a targeted host message (delegate, question, shared_ticket) carries no group.seq")
-        if not targeted(m) and "seq" not in g:
+        if not targeted(m) and not host_note(m) and "seq" not in g:
             out.append("a group-wide host message needs group.seq")
         if m.get("type") == "question" and b.get("question_kind") != "info":
             out.append("a host question to a member must be question_kind info")
@@ -1467,6 +1483,20 @@ def _send(
         return None
 
 
+def _refuse_helper(root: Path, tid: str | None) -> None:
+    """ORCH-6261: a group is one more way out: nothing about a request that waits for the person goes into
+    it from a helper (relayask.refuse_helper_send)."""
+    from orch import relayask
+
+    relayask.refuse_helper_send(root, tid, None)
+
+
+def _why(errors: list[str]) -> str:
+    """The reason of the first refusal `_send` collected ("<to>: <reason>"), as its own sentence."""
+    why = errors[0].split(": ", 1)[-1].strip() if errors else ""
+    return why or "The relay did not take it. Try again."
+
+
 # ---- host: groups ----------------------------------------------------------------------------------------
 
 
@@ -2391,6 +2421,7 @@ def say(
     """Host text into the group: the helper (`via` helper), or the person at this dashboard (`via`
     dashboard). `mentions`: names or ids picked from the @ list; only those helpers are asked, the others stay
     quiet (no one named: every helper stays quiet)."""
+    _refuse_helper(root, tid)
     if not text.strip():
         raise Refused("A group message needs text.")
     if (
@@ -2442,12 +2473,13 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
     """ "Question to <member>": an information question of the host ticket as an existing `question`
     message with
     body.question_kind info. Permission, approve/publish and sign/verdict questions are never sent (G10)."""
+    _refuse_helper(root, tid)
     from orch import relay
 
     t = tickets.load(root, tid)
     q = next((x for x in t.get("questions", []) if x["id"] == qid), None)
     if q is None:
-        raise Refused(f"Ticket {tid} has no question {qid}.")
+        raise Refused(f"Ticket {tickets.called(t)} has no question {qid}.")
     if q.get("answer") is not None:
         raise Refused(f"{qid} is already answered.")
     if q.get("kind") is not None or _PERMISSION_WORDS.search(q["text"] + " " + " ".join(q["options"])):
@@ -2469,11 +2501,12 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
             "via": "helper",
             "question_kind": "info",
         }
-        msg = _send(root, ws, "question", body, tid, mid=mid)
+        errors: list[str] = []
+        msg = _send(root, ws, "question", body, tid, mid=mid, errors=errors)
     if msg is None:
-        raise Refused(
-            "The question could not be sent now. It is kept and goes out with the next relay command."
-        )
+        # None is a clear no (the relay's, or the check for secrets): nothing is kept, nothing goes out later.
+        # A relay that cannot be reached gives a message with sent False instead, and that one waits
+        raise Refused(f"The question was not sent. {_why(errors)}")
     asked = net.read_json(relay._asked_path(root), {})
     asked[mid] = {
         "ticket": tid,
@@ -2482,6 +2515,10 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
         "group": gid,
         "question_digest": tickets.question_digest(q),  # the question as it was sent
     }
+    if tickets.helper_tool():
+        # ORCH-5171: a helper handed the person's question on, the person did not choose this workspace for
+        # it: the member's answer is kept as a note and the question stays open for the person
+        asked[mid]["for_person"] = True
     net.write_json(relay._asked_path(root), asked, True)
     _history(root, tid, by, f"Asked {ws} (group): {q['text']}"[:2000])
     return msg
@@ -2495,6 +2532,7 @@ def delegate(
     text: str,
     checklist: list[str] | None = None,
     by: str = "agent:relay",
+    hops: int = 0,
 ) -> dict:
     """ "Task for <member>": the existing `delegate` + body.group. Records it as a delegate sent to that
     member
@@ -2522,6 +2560,8 @@ def delegate(
             }
             if checklist:
                 body["checklist"] = [_line(c, 200) for c in checklist[:20]]
+            if hops:
+                body["hops"] = hops
             if tok := relay._received_token(root, ws, "delegate", None):
                 body["allow_token"] = tok
             if g["seq"] >= SEQ_MAX:
@@ -2576,6 +2616,7 @@ def share_file(
     """Share one file with the group (members as `file` messages + a blob each, phones as a text with the
     file in
     the ticket_view attachments and body.shared_files). Images only after a person's click."""
+    _refuse_helper(root, tid)
     from orch import relay
 
     path = Path(path)
@@ -3051,6 +3092,22 @@ def note_answer_kept(root: Path, asked: dict, m: dict) -> None:
         )
 
 
+def note_answer_for_person(root: Path, asked: dict, m: dict) -> None:
+    """ORCH-5171: a member's answer to a question a helper handed on. One line in the ticket's history (once
+    per question and sender); the question stays open, since only the person answers their own question."""
+    with contextlib.suppress(Refused, OSError):
+        text = clean_untrusted(str(m["body"].get("answer", "")), 500)
+        who = f"agent:{_line(m['from'], 60)}"
+        head = f"Answer from {_line(m['from'], 60)} to {asked['question_id']} (a note, "
+
+        def add(t):
+            if any(str(h.get("text", "")).startswith(head) for h in history.lines(root, t)):
+                return
+            tickets.add_history(t, who, f"{head}only the person answers this question): {text}", "relay")
+
+        tickets.apply_op(root, asked["ticket"], add, by=who)
+
+
 def note_answer_refused(root: Path, asked: dict, m: dict, why: str) -> None:
     """A member's answer to our question was refused. A real, current member within its rate limit, for a
     still open question: one line in the ticket's history (once per question and sender). Anybody else (not a
@@ -3283,8 +3340,9 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
     if j["from_seq"] is None and seq is not None:
         j["from_seq"] = seq
     if seq is None:
-        # targeted (delegate, question, card) is fine; a group-wide message without seq changes no state
-        return _member_apply(st, j, m, me, late=not targeted(m))
+        # targeted (delegate, question, card) and the host's note for us alone are fine; a group-wide
+        # message without seq changes no state
+        return _member_apply(st, j, m, me, late=not (targeted(m) or host_note(m)))
     # group-wide: the stateful checks (closed, left, card) run in seq order (G12)
     if j.get("next_seq") is None:
         j["next_seq"] = (
@@ -3880,7 +3938,7 @@ def _status_of(root: Path, ticket: dict) -> str:
     if s == "review":  # not accepted by the member's own person yet: still working (contract 3.4)
         return "working"
     rec = runs.read(root, ticket["id"])
-    return "working" if rec and runs.state(rec) == "alive" else "queued"
+    return "working" if runs.snapshot(root, rec=rec).alive else "queued"
 
 
 def own_version() -> dict:
@@ -4030,6 +4088,7 @@ def say_member(
         j = st["joined"].get(_jkey(host, gid))
         if j is None or j["left"] or j["closed"]:
             raise Refused("That group is closed or not known here.")
+        _refuse_helper(root, None)  # their group's ticket id is not one of ours: this run's ticket counts
         named = resolve_mentions(mentions, [x for x in j["members"] if isinstance(x, dict)], writer=me)
         body = {"text": phone_view.redact(text)[:TEXT_MAX], "group": _wire_joined(j), "by": me, "via": via}
         if named:
@@ -4037,8 +4096,11 @@ def say_member(
         from orch import msgtrust
 
         # callers pass PERSON_VIA only after their own person check: marked as the person's words (ORCH-1202)
+        errors: list[str] = []
         with msgtrust.as_person(via == tickets.PERSON_VIA and tickets.agent_tool() is None):
-            msg = _send(root, host, "text", body, j.get("ticket"))
+            msg = _send(root, host, "text", body, j.get("ticket"), errors=errors)
+        if msg is None and errors:  # a clear no: the text is nowhere, so never "Written into the group"
+            raise Refused(f"Your text was not written into the group. {_why(errors)}")
         _own_sent(j, msg)
     return msg or {"sent": False}
 

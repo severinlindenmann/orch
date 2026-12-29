@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from orch import cardkinds, cli, limits, msgsummary, tickets
+from orch import cardkinds, cli, limits, msgsummary, runs, tickets
 from orch.errors import Refused
 
-SKILL = Path(__file__).resolve().parents[1] / "skills" / "orch" / "SKILL.md"
+SKILL = Path(__file__).resolve().parents[1] / "skills" / "orch"  # SKILL.md and its topics/ pages
 
 
 def _flat(text: str) -> str:
@@ -37,11 +37,21 @@ def _named(refusal: str) -> set[str]:
 
 @pytest.mark.parametrize("path", sorted(limits.LIMITS))
 def test_each_limit_is_in_the_help_and_the_skill(path):
-    skill = _flat(SKILL.read_text(encoding="utf-8"))
+    pages = [SKILL / "SKILL.md", *sorted((SKILL / "topics").glob("*.md"))]
+    skill = next(
+        (
+            s
+            for s in (_flat(p.read_text(encoding="utf-8")) for p in pages)
+            if f"Limits of `orch {path}`:" in s
+        ),
+        "",
+    )
     help_text = _flat(_screen(path))
     assert f"Limits of `orch {path}`:" in skill
     for line in limits.LIMITS[path]:
-        assert _flat(line) in skill, f"say it in skills/orch/SKILL.md next to orch {path}: {line}"
+        assert _flat(line) in skill, (
+            f"say it in skills/orch (SKILL.md or topics/) next to orch {path}: {line}"
+        )
         assert _flat(line) in help_text, f"orch {path} --help misses: {line}"
 
 
@@ -57,9 +67,13 @@ def _found(**src):
 
 def _refusals(proj, run, tid, monkeypatch) -> dict[str, list[str]]:
     """Each limit probed at its edge: the limit itself passes, one more is refused. Returns the refusals."""
+    tickets.clean_field("summary", "x" * 200)
+    summary = _refusal(tickets.clean_field, "summary", "x" * 201)
     q = cardkinds.QUESTION_WORDS_MAX
     cardkinds.refuse_bad_question(" ".join(["word"] * q) + "?", ["a", "b"], False)
     out = {"ask": [_refusal(cardkinds.refuse_bad_question, " ".join(["word"] * (q + 1)), ["a", "b"], False)]}
+
+    out["ticket summary"] = [summary]
 
     found = []
     for key, limit in (
@@ -113,7 +127,7 @@ def _refusals(proj, run, tid, monkeypatch) -> dict[str, list[str]]:
     ):
         code, _, err = run("ask", tid, "Which one?", *flags)
         assert code == 2, flags
-        cards.append(err)
+        cards.append(err.split("\nNext: ")[0])  # the rule; the line after it is the typed command again
     out["ask"] += cards
     return out
 
@@ -129,7 +143,7 @@ def test_each_limit_holds_at_its_edge_and_its_refusal_names_only_what_the_skill_
     for path, said in refusals.items():
         shown = " ".join(limits.LIMITS[path])
         for refusal in said:
-            missing = {t for t in _named(refusal) if t not in _named(shown) and t not in shown}
+            missing = {t for t in _named(refusal) - {"--help"} if t not in _named(shown) and t not in shown}
             assert not missing, f"orch {path}: the refusal names {missing}, the limits do not: {refusal}"
 
 
@@ -149,3 +163,13 @@ def test_the_output_refusal_says_why_and_where_the_log_goes(proj, run, new_ticke
         "check", "record", tid, "c1", "--cmd", "pytest", "--exit", "0", "--output", "logs/test.log"
     )
     assert code == 0, err
+
+
+def test_the_start_instructions_and_the_run_brief_name_the_question_limit(proj, new_ticket):
+    """ORCH-6133: helpers were refused for long questions; where they learn to ask did not say the limit."""
+    words = f"at most {cardkinds.QUESTION_WORDS_MAX} words"
+    assert words in _flat((SKILL / "AGENTS-block.md").read_text(encoding="utf-8"))
+    recipe = (SKILL / "SKILL.md").read_text(encoding="utf-8").split("**Ask**")[1].split("**Wait**")[0]
+    assert words in _flat(recipe)
+    ticket = tickets.load(proj, new_ticket())
+    assert words in runs.fresh_prompt(ticket, [], proj)

@@ -335,7 +335,7 @@ def _gh_plain(gh: str, args: list[str], timeout: int) -> subprocess.CompletedPro
         raise Refused("--merge needs the GitHub command line (gh) to read the pull request.") from None
 
 
-JSON_CHECKS = "state,isDraft,headRefOid,statusCheckRollup"
+JSON_CHECKS = "state,isDraft,baseRefName,headRefOid,statusCheckRollup"
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
 
 
@@ -402,45 +402,47 @@ def failed_names(rollup) -> list[tuple[str, str]] | None:
 # workflow can carry.
 QUARANTINE_FILE = "quarantine.yml"
 QUARANTINE_NAME = "quarantine"  # its display name: only the reason to ask GitHub, never the proof
+# The known-flaw check of the held package versions (ORCH-6325) is never required either; it runs on develop.
+FLAWS_FILE = "known-flaws.yml"
+FLAWS_NAME = "known-flaws"
+NEVER_REQUIRED = {QUARANTINE_NAME: QUARANTINE_FILE, FLAWS_NAME: FLAWS_FILE}
 RUN_OF = re.compile(r"/actions/runs/([0-9]{1,20})(?:/|$)")
 
 
 def without_quarantine(rollup, repo: str, head: str, read):
-    """`rollup` without the checks of the quarantine workflow's runs on the commit `head`. `read(args,
-    timeout)` runs gh. GitHub is asked (one read) only while a check that is not green carries the
-    quarantine workflow's name and belongs to an Actions run, so an ordinary pull request costs nothing
-    more; the answer, the runs of the workflow FILE, decides. On any doubt (no answer, an odd answer) the
-    rollup comes back whole: nothing is excused by mistake."""
+    """`rollup` without the checks of the never required workflows' runs (quarantine, known-flaws) on the
+    commit `head`. `read(args, timeout)` runs gh. GitHub is asked (one read per such workflow) only while a
+    check that is not green carries that workflow's name and belongs to an Actions run, so an ordinary pull
+    request costs nothing more; the answer, the runs of the workflow FILE, decides. On any doubt (no answer,
+    an odd answer) its checks stay: nothing is excused by mistake."""
     if not isinstance(rollup, list) or not all(isinstance(c, dict) for c in rollup) or passed(rollup):
         return rollup
     if not SHA.fullmatch(str(head or "")):
         return rollup
-    runs = {
-        i: (m[1] if (m := RUN_OF.search(str(c.get("detailsUrl") or ""))) else "")
-        for i, c in enumerate(rollup)
-    }
-    if not any(
-        run and c.get("workflowName") == QUARANTINE_NAME and not passed([c])
-        for run, c in zip(runs.values(), rollup, strict=True)
-    ):
-        return rollup
-    got = read(
-        ["api", f"repos/{repo}/actions/workflows/{QUARANTINE_FILE}/runs?head_sha={head}&per_page=100",
-         "--jq", ".workflow_runs[].id"],
-        15,
-    )  # fmt: skip
-    if got.returncode != 0:  # also a repository without that workflow (404)
-        return rollup
-    ids = {x.strip() for x in got.stdout.split() if x.strip().isdigit()}
-    return [c for i, c in enumerate(rollup) if runs[i] not in ids] if ids else rollup
+    runs = [m[1] if (m := RUN_OF.search(str(c.get("detailsUrl") or ""))) else "" for c in rollup]
+    ids: set[str] = set()
+    for name, file in NEVER_REQUIRED.items():
+        if not any(
+            run and c.get("workflowName") == name and not passed([c])
+            for run, c in zip(runs, rollup, strict=True)
+        ):
+            continue
+        got = read(
+            ["api", f"repos/{repo}/actions/workflows/{file}/runs?head_sha={head}&per_page=100",
+             "--jq", ".workflow_runs[].id"],
+            15,
+        )  # fmt: skip
+        if got.returncode == 0:  # else: also a repository without that workflow (404)
+            ids |= {x.strip() for x in got.stdout.split() if x.strip().isdigit()}
+    return [c for c, run in zip(rollup, runs, strict=True) if run not in ids] if ids else rollup
 
 
 def checks(url: str) -> dict | None:
     """What GitHub says about a pull request now, read-only, with whatever login this process has:
     {"state": OPEN|MERGED|CLOSED, "head": <newest commit>, "green": <open, not a draft, checks passed>,
     "failed": <names of the failed checks once every check finished on an open pull request that is no draft,
-    else None>, "draft": <open and a draft>}. The quarantine workflow's checks do not count
-    (without_quarantine).
+    else None>, "draft": <open and a draft>, "base": <the branch it goes into, "" when not said>}. The
+    quarantine workflow's checks do not count (without_quarantine).
     None when it cannot be read (no gh, not signed in, no network): the caller then shows nothing."""
     gh = shutil.which("gh")
     if gh is None or not is_pr_url(url):
@@ -469,6 +471,7 @@ def checks(url: str) -> dict | None:
         "green": green,
         "failed": failed_names(rollup) if ready else None,
         "draft": data["state"] == "OPEN" and data.get("isDraft") is True,
+        "base": str(data.get("baseRefName") or ""),
     }
 
 
@@ -612,6 +615,57 @@ def is_action(path) -> bool:
 
 def _is_ci(path) -> bool:
     return is_workflow(path) or is_action(path)
+
+
+MOVED = ("RENAMED",)  # gh's changeType of a file moved from another path (a copy leaves the old one)
+FILES_SHOWN = 100  # gh's file list of a pull request ends here
+OWNERS_FILES = ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS")  # where GitHub reads code owners
+
+
+def files_cut(v: dict) -> bool:
+    """The pull request's file list may lack some: gh gave as many as it ever lists, and the whole list could
+    not be read (whoever read it whole sets filesWhole)."""
+    files = v.get("files")
+    return isinstance(files, list) and len(files) >= FILES_SHOWN and v.get("filesWhole") is not True
+
+
+def changed_paths(files: list) -> list[str] | None:
+    """Every path the pull request changes: each file's path and, for a renamed one, the path it came from
+    (gh lists only the new one; moving a workflow away changes the workflow folder, ORCH-3815). None when a
+    renamed file has no old path, so the caller fails closed."""
+    out = []
+    for f in files:
+        if not isinstance(f, dict):
+            continue
+        out.append(str(f.get("path") or ""))
+        if f.get("changeType") in MOVED:
+            old = f.get("previousPath")
+            if not isinstance(old, str) or not old:
+                return None
+            out.append(old)
+    return out
+
+
+def owned_ci(paths: list[str]) -> bool:
+    """One of them is in the folders .github/CODEOWNERS names: the CI workflows and the actions they run."""
+    return any(p.startswith((WORKFLOW_DIR, ACTIONS_DIR)) for p in paths)
+
+
+def owner_change(v: dict) -> bool:
+    """The pull request changes a CI workflow, an action in .github/actions/ (ORCH-5187) or the code
+    owners file (or its file list could not be read whole, so one could be among them): GitHub holds it
+    for the code owner, so a person merges it (ORCH-305): a merge queue only checks it, and the Merge
+    unblocker asks (#6948). In one with more files than gh lists, an action in another folder asks a
+    person too, as it did when every such pull request went to a person (ORCH-6186)."""
+    files = v.get("files")
+    if not isinstance(files, list) or files_cut(v):  # not listed, or a workflow could be in the rest
+        return True
+    changed = changed_paths(files)
+    if changed is None:  # a file was renamed from a path GitHub did not say: it could have been a workflow
+        return True
+    if len(files) >= FILES_SHOWN and any(is_action(p) for p in changed):
+        return True
+    return owned_ci(changed) or any(p in OWNERS_FILES for p in changed)
 
 
 def line_risks(text: str) -> list[tuple[str, str, bool]]:
@@ -768,35 +822,91 @@ def _whole_texts(read, gh: str, repo: str, head: str, files: list) -> dict:
     return out
 
 
-def workflow_check(url: str, head: str, own: bool = False) -> dict | None:
+COMPARE_MAX = (
+    300  # GitHub's compare lists no more files than this: a workflow file may be missing from a full list
+)
+
+FILES_MOST = 3000  # GitHub's list of a pull request's files ends here: with this many, some may be left out
+UNSEEN_FILES = "GitHub did not list every changed file, so a CI workflow could be among them"
+
+
+def _all_files(read, gh: str, url: str, head: str, base: str, listed: list) -> list | None:
+    """Every file the pull request changes at `head` against `base`, as GitHub lists them (compare ends at
+    COMPARE_MAX with `listed`); None when the list could not be read whole for that commit and base, misses a
+    listed file, or leaves out a renamed file's old name."""
+    repo, num = _parts(url)
+    jq = ".[] | {filename, previous_filename, status, additions, deletions, patch} | @json"
+    try:
+        r = read(gh, ["api", "--paginate", f"repos/{repo}/pulls/{num}/files?per_page=100", "--jq", jq], 60)
+        rows = r.stdout.split("\n") if r.returncode == 0 else []  # a patch may hold other line breaks
+        files = [json.loads(line) for line in rows if line.strip()]
+        if not files or len(files) >= FILES_MOST:
+            return None
+        if any(f.get("status") == "renamed" and not f.get("previous_filename") for f in files):
+            return None
+        v = read(gh, ["pr", "view", url, "--json", "headRefOid,baseRefName,changedFiles"], 15)
+        now = json.loads(v.stdout) if v.returncode == 0 else {}
+        names = {f["filename"] for f in files}
+        same = (now.get("headRefOid"), now.get("baseRefName"), now.get("changedFiles")) == (
+            head,
+            base,
+            len(names),
+        )
+        return files if same and all(f["filename"] in names for f in listed) else None
+    except GitHubUnreachable:
+        raise
+    except (Refused, ValueError, AttributeError, KeyError, TypeError):  # no answer in time, or not a list
+        return None
+
+
+def workflow_check(url: str, head: str, own: bool = False, must_read: bool = False) -> dict | None:
     """check_workflows() for exactly the commit `head` of the pull request at `url` (GitHub's compare of its
     base branch with that commit, and each changed workflow read whole at that commit), read-only with
     whatever login this process has (own: the person's own gh login, with no helper token, as on a Merge
-    click). None when it changes no CI workflow or GitHub cannot be read."""
+    click). More files than compare lists: the pull request's own whole list counts (ORCH-6186), and one that
+    cannot be read whole counts as a workflow change. None when it changes no CI workflow or GitHub cannot be
+    read; must_read (ORCH-4722, a card nobody looks at while it is made): GitHubUnreachable when it cannot be
+    read, so None only says "no workflow"."""
+
+    def unread() -> None:
+        if must_read:
+            raise GitHubUnreachable(UNREACHABLE)
+
     gh = shutil.which("gh")
     if gh is None or not is_pr_url(url) or not SHA.fullmatch(str(head or "")):
-        return None
+        return unread()
     repo, _ = _parts(url)
     try:
         read = (lambda *a: _answered(_gh(*a))) if own else _gh_plain  # own: a Merge click retries
         v = read(gh, ["pr", "view", url, "--json", "baseRefName"], 15)
         base = (json.loads(v.stdout) if v.returncode == 0 else {}).get("baseRefName")
         if not isinstance(base, str) or not base:
-            return None
+            return unread()
         c = read(gh, ["api", f"repos/{repo}/compare/{base}...{head}", "--jq", ".files"], 30)
         files = json.loads(c.stdout) if c.returncode == 0 else None
-        if not isinstance(files, list) or not any(
+        if not isinstance(files, list):
+            return unread()
+        if len(files) >= COMPARE_MAX:
+            whole_list = _all_files(read, gh, url, head, base, files)
+            if whole_list is None and must_read:
+                return unread()
+            if whole_list is None:
+                seen = check_workflows(files) or {"files": [], "more": 0, "lines": [], "lines_more": 0}
+                found = [UNSEEN_FILES, *(seen.get("findings") or [])][:MAX_FINDINGS]
+                return {**seen, "findings": found, "safe": False}
+            files = whole_list
+        if not any(
             isinstance(f, dict) and (_is_ci(f.get("filename")) or _is_ci(f.get("previous_filename")))
             for f in files
         ):
             return None
         whole = _whole_texts(read, gh, repo, head, files)
     except GitHubUnreachable:
-        if own:  # ORCH-1415: a blip here would skip the review and make the merge look refused
+        if own or must_read:  # ORCH-1415: a blip here would skip the review and make the merge look refused
             raise
         return None
     except (Refused, ValueError, AttributeError):
-        return None
+        return unread()
     return check_workflows(files, whole)
 
 
@@ -854,6 +964,94 @@ def release_problem(url: str, head: str) -> str | None:
     return None
 
 
+# ORCH-6405: a Merge click adds the person's review only when the card said so. These words on the card are
+# the permission: card_says_review() is what review asks before it lets merge() add a review.
+APPROVE_WORDS = "Your click also approves this exact version on GitHub."
+CI_WHY = (
+    "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
+    "this exact version and merges it with your own GitHub login."
+)
+RELEASE_WHY = " When you allowed it in Settings, it merges by itself once every check is green."
+CODEOWNERS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")  # GitHub reads the first of these
+
+
+def card_says_review(card) -> bool:
+    """True when this merge card tells the person that their click approves the change."""
+    if not isinstance(card, dict):
+        return False
+    pv = card.get("preview")
+    paras = pv.get("paras") if isinstance(pv, dict) else None
+    # exactly where and as orch writes them: a text that only contains or continues them does not count
+    first = isinstance(paras, list) and paras[:1] == [APPROVE_WORDS]
+    return first or card.get("why") in (CI_WHY, CI_WHY + RELEASE_WHY)
+
+
+def _owned(pattern: str) -> re.Pattern:
+    """One CODEOWNERS path pattern as a regex. Generous on purpose: a card that names a review GitHub
+    then does not want costs nothing, a missed one makes the click fail."""
+    body = pattern.rstrip("/")
+    anchored = "/" in body
+    parts = re.split(r"(\*\*/|\*\*|\*|\?)", body.lstrip("/"))
+    wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    rx = "".join(wild.get(x) or re.escape(x) for x in parts)
+    tail = "/.*" if pattern.endswith("/") else "(?:/.*)?"
+    return re.compile(("" if anchored else "(?:.*/)?") + rx + tail)
+
+
+def owned_by_someone(codeowners: str, names: list[str]) -> bool:
+    """True when a line of this CODEOWNERS text that names an owner matches one of the files."""
+    for line in codeowners.splitlines():
+        words = line.split("#", 1)[0].split()
+        if len(words) > 1 and any(_owned(words[0]).fullmatch(n) for n in names):
+            return True
+    return False
+
+
+def review_wanted(url: str, head: str) -> bool:
+    """Whether GitHub may want the person's review for this pull request, so its Merge card has to say
+    that the click gives it: GitHub says a review is required, or a changed file is one the base branch's
+    CODEOWNERS names (a rule set asks for that review without saying so). CI files are not asked here
+    (workflow_check). Read-only. Anything that cannot be read counts as yes."""
+    repo, num = _parts(url)
+    gh = shutil.which("gh")
+    if gh is None or not SHA.fullmatch(str(head or "")):
+        return True
+    try:
+        v = _gh_plain(gh, ["pr", "view", url, "--json", "reviewDecision,baseRefName"], 15)
+        pr = json.loads(v.stdout) if v.returncode == 0 else {}
+        base = pr.get("baseRefName")
+        if pr.get("reviewDecision") == "REVIEW_REQUIRED" or not SAFE_NAME.fullmatch(str(base or "")):
+            return True
+        for path in CODEOWNERS:
+            got = _gh_plain(
+                gh,
+                [
+                    "api",
+                    f"repos/{repo}/contents/{path}?ref={base}",
+                    "-H",
+                    "Accept: application/vnd.github.raw",
+                ],
+                20,
+            )
+            if got.returncode == 0:
+                break
+            if "Not Found" not in f"{got.stderr}{got.stdout}":
+                return True
+        else:
+            return False  # no CODEOWNERS: no file has an owner
+        jq = ".[] | {filename, previous_filename} | @json"
+        r = _gh_plain(
+            gh, ["api", "--paginate", f"repos/{repo}/pulls/{num}/files?per_page=100", "--jq", jq], 60
+        )
+        rows = [json.loads(x) for x in r.stdout.split("\n") if x.strip()] if r.returncode == 0 else []
+        names = [n for f in rows for n in (f.get("filename"), f.get("previous_filename")) if n]
+        if not names or len(rows) >= FILES_MOST:
+            return True
+        return owned_by_someone(got.stdout, names)
+    except (Refused, ValueError, AttributeError):
+        return True
+
+
 def head_of(url: str) -> str:
     """The newest commit of an open pull request, read when the card is made: the click merges exactly it."""
     _parts(url)
@@ -895,14 +1093,15 @@ def _unfinished_checks(gh: str, url: str, excused: frozenset = frozenset(), head
 def merge(
     url: str,
     head: str,
-    add_review: bool = True,
+    add_review: bool = False,
     excused: frozenset = frozenset(),
     retry_for: int | None = None,
 ) -> dict:
     """Merge the pull request at `url` as the person signed in to gh, only while its newest commit is still
     `head` (what the card showed). Returns {"login", "already"}: already is True when it was merged before (a
-    second click, or a retry after a crash), which is not an error. add_review False (`orch ref merge`): the
-    person's review is never added; where the branch rules want one, GitHub refuses and says so. excused:
+    second click, or a retry after a crash), which is not an error. add_review True only for a card that
+    said the click approves (card_says_review, ORCH-6405); else, and for `orch ref merge`, the person's
+    review is never added: where the branch rules want one, GitHub refuses and says so. excused:
     (check name, conclusion) pairs that may be red (only the release keeper's named exceptions, ORCH-178).
     ORCH-1415: while GitHub gives no answer the whole merge is tried again from the start; new tries start
     for RETRY_FOR seconds (retry_for: other seconds, a phone answer). A try that merged before its answer got
@@ -927,6 +1126,11 @@ def _login_of(gh: str, repo: str) -> str:
     if who.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", login):
         raise Refused(NO_GH)
     return login
+
+
+def _policy_refused(done) -> bool:
+    """gh did not merge because of the branch rules (a missing review reads like this, without its name)."""
+    return done.returncode != 0 and "base branch policy prohibits" in f"{done.stderr}{done.stdout}"
 
 
 def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> dict:
@@ -959,10 +1163,10 @@ def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> di
     # branch protection) asks for the code owner's review without GitHub saying REVIEW_REQUIRED: the decision
     # comes back empty, so a CI workflow change (ORCH-305: always the code owner's) is approved as well
     # (ORCH-314: the owner's click on #1343 failed with "the base branch policy prohibits the merge").
-    refused = ""
-    if add_review and (
-        review == "REVIEW_REQUIRED" or (review == "" and workflow_check(url, head, own=True) is not None)
-    ):
+    reviewed, refused = False, ""
+
+    def approve() -> str:
+        """Add the person's review on this commit; GitHub's reason when it did not take it."""
         if author.lower() == login.lower():  # GitHub refuses an author's own review (ORCH-1118)
             diag.log("ghmerge.own_pull_request", "info", repo=repo, number=num)
             raise OwnPullRequest(OWN_PR, base)
@@ -972,12 +1176,30 @@ def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> di
              "-f", "event=APPROVE", "-f", f"body={REVIEW_BODY}"],
             15,
         ))  # fmt: skip
-        if got.returncode != 0:  # #1764: else the person only sees "base branch policy prohibits the merge"
-            refused = _first_line(got.stderr or got.stdout)
-            diag.log("ghmerge.review_failed", "warn", repo=repo, number=num, rc=got.returncode)
-    done = _answered(_gh(gh, ["pr", "merge", url, "--merge", "--match-head-commit", head], 25))
-    if done.returncode != 0 and _view(gh, url, env_own=True)[0] == "MERGED":
-        return {"login": login, "already": True}  # an earlier try landed, GitHub only showed it late
+        if got.returncode == 0:
+            return ""
+        # #1764: else the person only sees "base branch policy prohibits the merge"
+        diag.log("ghmerge.review_failed", "warn", repo=repo, number=num, rc=got.returncode)
+        return _first_line(got.stderr or got.stdout) or "no reason given"
+
+    def merge_now():
+        """(gh's answer, True when it is merged already: an earlier try landed, GitHub only showed it late)"""
+        out = _answered(_gh(gh, ["pr", "merge", url, "--merge", "--match-head-commit", head], 25))
+        return out, out.returncode != 0 and _view(gh, url, env_own=True)[0] == "MERGED"
+
+    if add_review and (
+        review == "REVIEW_REQUIRED" or (review == "" and workflow_check(url, head, own=True) is not None)
+    ):
+        reviewed, refused = True, approve()
+    done, landed = merge_now()
+    # ORCH-5187: the code owner's review can be wanted for any file CODEOWNERS names (#6947 changed only that
+    # list), and only GitHub's refusal says so: the click's review is added then, and the merge tried again.
+    if add_review and review == "" and not reviewed and not landed and _policy_refused(done):
+        refused = approve()
+        if not refused:
+            done, landed = merge_now()
+    if landed:
+        return {"login": login, "already": True}
     if done.returncode != 0 and refused:
         raise MergeFailed(
             f"GitHub did not add your review ({refused}), so it did not merge it: "

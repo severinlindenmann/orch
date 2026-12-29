@@ -20,7 +20,7 @@ def _pull(monkeypatch, root, messages, held_ids, held_before=()):
     for mid in held_before:
         net.write_json(inbox / f"{mid}.json", _msg(mid, "ph_old0000000", "2026-12-03T21:40:00Z"), True)
 
-    def check(r, m, now_ms=None, *, hold_unlisted=False):
+    def check(r, m, now_ms=None, *, hold_unlisted=False, relay_ms=None):
         if m["id"] in held_ids:
             return msgtrust.Verdict("held", msgtrust.NOT_LISTED, m, m["from"])
         return msgtrust.Verdict("ok", "", m, m["from"])

@@ -1,0 +1,31 @@
+{
+  "about": "What rings (relay-api.md, What rings; ORCH-5921). cases: a message the relay would push to a phone that is not muted, whether the news of its ticket are on for that phone's person, and whether the relay sends the push. `status` is the ticket's status from the message's ticket page. A message that needs the person always rings; \"Done\" rings only where the news are on. words: what a phone or browser shows for a news push whose message it could not check: fixed words, the number in `news` and the ticket key when it has the right form, nothing else the relay wrote. patch: request bodies of PATCH /v1/phone/tickets/<ws>/<ticket>.",
+  "cases": [
+    {"name": "question", "news": false, "message": {"from": "ws_pilatus001", "to": "phones", "type": "question", "ticket": "t_pots01", "key": "PIL-12", "body": {"question_id": "q1", "text": "Friday or Monday?"}}, "push": true},
+    {"name": "ready-for-review", "news": false, "message": {"from": "ws_pilatus001", "to": "phones", "type": "text", "ticket": "t_pots01", "key": "PIL-12", "body": {"text": "Ready for your review: Pots", "update": {"kind": "result"}}, "status": "review"}, "push": true},
+    {"name": "done-news-off", "news": false, "message": {"from": "ws_pilatus001", "to": "phones", "type": "text", "ticket": "t_pots01", "key": "PIL-12", "body": {"text": "Done: Pots", "update": {"kind": "result"}}, "status": "done"}, "push": false},
+    {"name": "done-news-on", "news": true, "message": {"from": "ws_pilatus001", "to": "phones", "type": "text", "ticket": "t_pots01", "key": "PIL-12", "body": {"text": "Done: Pots", "update": {"kind": "result"}}, "status": "done"}, "push": true},
+    {"name": "done-old-format-page", "news": false, "message": {"from": "ws_pilatus001", "to": "phones", "type": "text", "ticket": "t_pots01", "key": "PIL-12", "body": {"text": "Done: Pots", "update": {"kind": "result"}, "ticket_view": {"title": "Pots", "status": "done"}}}, "push": false},
+    {"name": "result-without-a-page", "news": false, "message": {"from": "ws_pilatus001", "to": "phones", "type": "text", "ticket": "t_pots01", "key": "PIL-12", "body": {"text": "The price list is ready.", "update": {"kind": "result"}}}, "push": true},
+    {"name": "failure", "news": false, "message": {"from": "ws_pilatus001", "to": "phones", "type": "text", "ticket": "t_pots01", "key": "PIL-12", "body": {"text": "It did not work.", "update": {"kind": "failure"}}, "status": "done"}, "push": true},
+    {"name": "stopped", "news": false, "message": {"from": "ws_pilatus001", "to": "phones", "type": "text", "ticket": "t_pots01", "key": "PIL-12", "body": {"text": "Stopped.", "update": {"kind": "stopped"}}}, "push": true},
+    {"name": "plain-text", "news": false, "message": {"from": "ws_pilatus001", "to": "phones", "type": "text", "body": {"text": "PIL-7 waits for your check."}}, "push": true}
+  ],
+  "words": [
+    {"name": "one", "push": {"news": 1, "key": "PIL-12"}, "body": "News in PIL-12"},
+    {"name": "many", "push": {"news": 3, "key": "PIL-12"}, "body": "3 new lines in PIL-12"},
+    {"name": "no-key", "push": {"news": 3}, "body": null},
+    {"name": "bad-key", "push": {"news": 3, "key": "Pay now"}, "body": null},
+    {"name": "no-news", "push": {"key": "PIL-12"}, "body": null},
+    {"name": "bad-number", "push": {"news": "3", "key": "PIL-12"}, "body": null},
+    {"name": "zero", "push": {"news": 0, "key": "PIL-12"}, "body": null}
+  ],
+  "patch": [
+    {"name": "off", "request": {"news": false}, "ok": true},
+    {"name": "on", "request": {"news": true}, "ok": true},
+    {"name": "seen", "request": {"seen": true}, "ok": true},
+    {"name": "empty", "request": {}, "ok": false},
+    {"name": "seen-false", "request": {"seen": false}, "ok": false},
+    {"name": "a-word", "request": {"news": "off"}, "ok": false}
+  ]
+}

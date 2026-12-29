@@ -5,10 +5,11 @@ a bad item refuses the whole call before anything changes; taking one out takes 
 
 import json
 import os
+import time
 
 import pytest
 
-from orch import runs, spaces, spaces_work, tend, tickets
+from orch import runs, runs_live, spaces, spaces_work, tend, tickets
 from orch.errors import Refused
 
 BY = "human:tester"
@@ -20,7 +21,7 @@ def sent(monkeypatch):
     started = []
 
     def fake_start(root, tid, by, **kw):
-        runs.claim(root, tid, by, "claude", "oneshot", pid=os.getpid())
+        runs.claim(root, tid, by, kw.get("agent") or "claude", "oneshot", pid=os.getpid())
         started.append((tid, by, kw.get("model")))
         return {"run": runs.read(root, tid)["run"], "mode": "oneshot", "notes": []}
 
@@ -337,3 +338,113 @@ def test_taking_one_out_leaves_its_waiters_other_ticket_waits(proj, sent):
     spaces_work.take_out(proj, sp["id"], rows["d4"]["key"], BY)
     t = tickets.load(proj, e)
     assert t["status"] == "waiting" and [w["ref"] for w in tickets.waits_of(t)] == [rows["d1"]["key"]]
+
+
+def test_the_picked_tool_is_kept_for_every_ticket_that_has_to_wait(proj, sent):
+    """ORCH-4850: `orch space run --agent X` reached only the tickets started at once."""
+    sp = space(proj)
+    for i in range(5):
+        todo(proj, sp, f"T{i}")
+    items = [{"item": f"d{i}"} for i in range(1, 5)] + [{"item": "d5", "after": "d1"}]
+    rows = ids(spaces_work.run_now(proj, sp["id"], items, BY, agent="codex")["items"])
+    line, after = rows["d4"]["ticket"], rows["d5"]["ticket"]
+    assert rows["d4"]["state"] == "line" and rows["d5"]["state"] == "after"
+    assert not spaces.problems(spaces.load(proj, sp["id"]))
+    finish(proj, rows["d1"]["ticket"])
+    finish(proj, rows["d2"]["ticket"])
+    tend.wakes(proj)
+    tend.wakes(proj)
+    assert {runs.read(proj, x)["agent"] for x in (line, after)} == {"codex"}
+
+
+def test_no_picked_tool_writes_nothing_new_into_the_line(proj, sent):
+    sp = space(proj)
+    for i in range(4):
+        todo(proj, sp, f"T{i}")
+    spaces_work.run_now(proj, sp["id"], [{"item": f"d{i}"} for i in range(1, 5)], BY)
+    assert set(spaces.load(proj, sp["id"])["line"][0]) == {"ticket", "by", "model", "at"}
+
+
+# ---- three small gaps (ORCH-6495) ----------------------------------------------------------------------
+
+
+def test_an_entry_a_helper_made_counts_toward_the_daily_limit(proj, monkeypatch):
+    """The background pass has no helper tool around it: who asked is settled when the entry is made, so a
+    person's name given by a helper does not make the later start a person's."""
+    from orch import brake
+
+    def fake_start(root, tid, by, **kw):
+        brake.check_start(root, tid, by, count=False)
+        runs.claim(root, tid, by, "claude", "oneshot", pid=os.getpid())
+        brake.count_start(root, tid, by)
+        return {"run": "r", "mode": "oneshot", "notes": []}
+
+    monkeypatch.setattr(runs, "start", fake_start)
+    sp = space(proj)
+    for i in range(5):
+        todo(proj, sp, f"T{i}")
+    spaces_work.run_now(proj, sp["id"], [{"item": f"d{i}"} for i in range(1, 4)], BY)
+    monkeypatch.setenv("ORCH_AGENT", "claude")
+    by_helper = spaces_work.run_now(proj, sp["id"], [{"item": "d4"}], BY)["items"][0]
+    monkeypatch.delenv("ORCH_AGENT")
+    by_person = spaces_work.run_now(proj, sp["id"], [{"item": "d5"}], BY)["items"][0]
+    assert (by_helper["state"], by_person["state"]) == ("line", "line")
+    for r in [x["ticket"] for x in runs_live.records(proj)]:
+        finish(proj, r)
+    assert [g["done"] for g in spaces_work.start_line(proj)] == [True, True]
+    starts, _ = brake._load(time.time(), proj)
+    assert len(starts.get(by_helper["ticket"], [])) == 1  # counted as an automatic start
+    assert by_person["ticket"] not in starts  # the person's own start is not
+
+
+def test_a_run_now_that_is_cut_off_leaves_the_rest_on_the_line(proj, sent, monkeypatch):
+    """The process is stopped during the second start: that one and the ones after it are tickets already, so
+    they stand in the line and the background pass starts them; the first one is not started again."""
+    sp = space(proj)
+    for i in range(4):
+        todo(proj, sp, f"T{i}")
+    whole = runs.start
+
+    class Cut(BaseException):
+        pass
+
+    def cut(root, tid, by, **kw):
+        if sent:
+            raise Cut
+        return whole(root, tid, by, **kw)
+
+    monkeypatch.setattr(runs, "start", cut)
+    items = [{"item": "d1"}, {"item": "d2"}, {"item": "d3"}, {"item": "d4", "after": "d2"}]
+    with pytest.raises(Cut):
+        spaces_work.run_now(proj, sp["id"], items, BY, model="sonnet", agent="codex")
+    by_title = {t["title"]: t for t in spaces.tickets_of(proj, sp["id"])}
+    line = spaces.load(proj, sp["id"])["line"]
+    assert [x["ticket"] for x in line] == [by_title["T1"]["id"], by_title["T2"]["id"]]
+    assert {(x["model"], x["agent"]) for x in line} == {("sonnet", "codex")}
+    assert tickets.load(proj, by_title["T3"]["id"])["status"] == "waiting"  # it runs after T1
+    monkeypatch.setattr(runs, "start", whole)
+    spaces_work.start_line(proj)
+    assert [t for t, _, _ in sent] == [by_title[k]["id"] for k in ("T0", "T1", "T2")]
+    assert "line" not in spaces.load(proj, sp["id"])
+
+
+def test_a_start_that_went_through_leaves_nothing_on_the_line(proj, sent):
+    sp = space(proj)
+    todo(proj, sp, "A")
+    spaces_work.run_now(proj, sp["id"], [{"item": "d1"}], BY)
+    s = spaces.load(proj, sp["id"])
+    assert "line" not in s and not any(spaces_work.FREE_WORDS in x["text"] for x in s["log"])
+
+
+def test_taking_one_out_names_the_waits_it_still_has(proj, run, sent):
+    sp = space(proj)
+    for t in ("A", "B", "C"):
+        todo(proj, sp, t)
+    items = [{"item": "d1"}, {"item": "d2", "after": "d1"}, {"item": "d3", "after": "d1"}]
+    rows = ids(spaces_work.run_now(proj, sp["id"], items, BY)["items"])
+    tickets.wait(proj, rows["d2"]["ticket"], "2099-01-01T08:00:00Z", None, BY, also=True)
+    code, out, err = run("space", "unrun", sp["name"], rows["d2"]["key"], "--by", BY)
+    assert code == 0, err
+    assert f"{rows['d2']['key']} still waits until" in out and "starts later" in out
+    code, out, err = run("space", "unrun", sp["name"], rows["d3"]["key"], "--json", "--by", BY)
+    assert code == 0 and json.loads(out)["waits"] == {}

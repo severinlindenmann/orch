@@ -17,6 +17,31 @@ pub fn fmt_time(t: i64) -> String {
         .unwrap_or_default()
 }
 
+/// The address a per-address limit counts: an IPv6 address by its /64 (one host holds a whole /64), IPv4 as it is.
+pub fn addr_group(addr: &str) -> String {
+    addr_net(addr, 4)
+}
+
+/// The network an address belongs to: IPv6 by its /48 (one customer often holds all of it), IPv4 as it is.
+pub fn addr_site(addr: &str) -> String {
+    addr_net(addr, 3)
+}
+
+fn addr_net(addr: &str, parts: usize) -> String {
+    match addr.parse::<std::net::IpAddr>().map(|a| a.to_canonical()) {
+        // an IPv4 address written as IPv6 (::ffff:a.b.c.d) is that IPv4 address
+        Ok(std::net::IpAddr::V6(v6)) => {
+            let s: Vec<String> = v6.segments()[..parts]
+                .iter()
+                .map(|p| format!("{p:x}"))
+                .collect();
+            format!("{}::/{}", s.join(":"), parts * 16)
+        }
+        Ok(v4) => v4.to_string(),
+        Err(_) => addr.to_string(),
+    }
+}
+
 /// `prefix` + `n` random lowercase letters/digits (ids).
 pub fn rand_id(prefix: &str, n: usize) -> String {
     const CH: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";

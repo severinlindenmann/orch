@@ -64,7 +64,9 @@ test('a compact week has one row per day, folds empty days and puts frequent rep
   assert.equal(s.find('a', 'pill')[0].textContent, 'Every 5 minHelper watcher');
   assert.deepEqual(rows.map(r => r.kids[0].textContent), ['Wed 4', 'Thu 5 \u2013 Sat 7', 'Sun 8', 'Mon 9 \u2013 Tue 10']);
   assert.deepEqual(rows[0].find('a', 'line').map(a => a.textContent), ['09:00Services', '10:21Flaky tests']);
-  assert.equal(rows[1].kids[1].textContent, 'Nothing planned');
+  assert.equal(rows[1].kids[1].textContent, 'Only the repeats above', 'a repeat runs on these days too');
+  const calm = draw({...b, days:b.days.map(d => ({...d, items:d.items.filter(i => !i.every)}))});
+  assert.equal(calm.find('span', 'week-none')[0].textContent, 'Nothing planned');
 });
 
 test('a compact week with only pill repeats does not say Nothing planned', () => {

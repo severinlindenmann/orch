@@ -2,7 +2,7 @@
 
 Two parts: `files` (path, folder, name, kind, size, changed time, ticket, title, whether its text was read) and
 `fts`, a full-text table with the trigram tokenizer, so any part of a word matches ("invo" finds Invoice-2026.pdf
-and "...invoiced in March..."); accents are folded ("muller" finds Müller). A refresh walks the folder, reads only
+and "...invoiced in March..."); accents are folded ("muller" finds Müller), and "mueller" finds it too. A refresh walks the folder, reads only
 files whose size or changed time differ, and forgets files that are gone. Names are written first, text after,
 so search works while the text is still being read. The index can be deleted at any time: it builds itself again.
 """
@@ -14,6 +14,7 @@ import contextlib
 import json
 import os
 import re
+import shutil
 import sqlite3
 import threading
 import time
@@ -25,10 +26,19 @@ from pathlib import Path
 from . import extract, walk
 from .state import load as person_state
 
-SCHEMA = 4
-MAX_TEXT_READ = extract.TEXT_LIMIT
+SCHEMA = 6  # 6: words with ä, ö, ü are there as ae, oe, ue too (an index made before is built again)
 MAX_HITS = 200
 TEXT_BATCH = 64
+MB = 1024 * 1024
+DEFAULT_MAX_MB = 1024
+KEEP_SHARE = (
+    0.8  # an index over its limit goes down to this share of it, so it is not at the limit again tomorrow
+)
+EMPTY_SHARE = 0.25  # from this share of empty pages on (and EMPTY_MIN) the file is made smaller
+EMPTY_MIN = 50 * MB
+DROPPED = (
+    4  # text_state: the text went because the index was over its limit; read again when the file changes
+)
 _LOCK = threading.Lock()  # one writer per process (the page's background pass and a request may overlap)
 
 
@@ -42,8 +52,28 @@ def db_path(root: Path) -> Path:
 
 def fold(s: str) -> str:
     """Lower case without accents: Müller -> muller, Ærø -> ærø (only marks are dropped)."""
+    if s.isascii():
+        return s.lower()  # most text: no marks to drop
     n = unicodedata.normalize("NFKD", s)
     return "".join(c for c in n if not unicodedata.combining(c)).casefold()
+
+
+SPELLED = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "ae", "Ö": "oe", "Ü": "ue"})
+
+
+def spelled(s: str) -> str:
+    """The words with ä, ö or ü as people type them without these keys: Zürich -> zuerich (ORCH-6586).
+    Only these words, each once; "" when there is none."""
+    if s.isascii():
+        return ""
+    n = unicodedata.normalize("NFC", s)
+    return " ".join(fold(w.translate(SPELLED)) for w in dict.fromkeys(n.split()) if w.translate(SPELLED) != w)
+
+
+def _forms(s: str) -> str:
+    """What the full-text table holds of a name or a text."""
+    more = spelled(s)
+    return fold(s) + "\n" + more if more else fold(s)
 
 
 def _trigram_options(con: sqlite3.Connection) -> str:
@@ -74,12 +104,16 @@ def connect(root: Path, write: bool = False) -> sqlite3.Connection:
     elif not p.exists():
         raise FileNotFoundError(p)
     con = sqlite3.connect(str(p), timeout=10, check_same_thread=False)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA busy_timeout=10000")
-    if write:
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA synchronous=NORMAL")
-        _ensure(con)
+    try:
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA busy_timeout=10000")
+        if write:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA synchronous=NORMAL")
+            _ensure(con)
+    except BaseException:
+        con.close()  # never left open: on Windows an open file cannot be deleted and built again
+        raise
     return con
 
 
@@ -119,9 +153,10 @@ def _ensure(con: sqlite3.Connection) -> None:
 
 
 def _folds(con: sqlite3.Connection) -> bool:
-    """True when the text must be folded here (the SQLite of this computer cannot drop accents itself)."""
-    row = con.execute("SELECT v FROM meta WHERE k='tokenizer'").fetchone()
-    return not (row and "remove_diacritics" in row[0])
+    """Always: the words looked for are folded here (fold), so the names and the text must be folded the same
+    way. SQLite's own remove_diacritics drops the marks of Latin letters only and keeps ß: with it alone
+    "Straße", "район", "Ελλάδα" or a Japanese or Korean name was never found, not even by its own name."""
+    return True
 
 
 def _put(
@@ -142,7 +177,7 @@ def _put(
         con.execute("DELETE FROM fts WHERE rowid=?", (rowid,))
     con.execute(
         "INSERT INTO fts(rowid, name, body) VALUES(?,?,?)",
-        (rowid, fold(name) if folds else name, fold(body) if folds else body),
+        (rowid, _forms(name) if folds else name, _forms(body) if folds else body),
     )
 
 
@@ -155,7 +190,8 @@ def _body(con: sqlite3.Connection, rowid: int) -> str:
 
 
 # ---- tickets: title, key, where it stands, and the titles helpers gave their files
-VERSION = re.compile(r"^(?P<base>.+?)[-_ .]?v(?:ersion)?[-_ ]?(?P<n>\d{1,3})$", re.IGNORECASE)
+# A mark before the "v" is needed: nov2.md, rev3.pdf and mov1.mp4 are names, not versions of "no", "re", "mo".
+VERSION = re.compile(r"^(?P<base>.+?)[-_ .]v(?:ersion)?[-_ ]?(?P<n>\d{1,3})$", re.IGNORECASE)
 
 
 # Ticket files read before, by path: (size, changed time) -> what _tickets made of it. A re-check of a workspace
@@ -207,8 +243,10 @@ def _ticket_of(path: str, tid: str, size: int) -> tuple[dict | None, bool]:
     if not isinstance(t, dict):
         return None, True
     titles: dict[str, str] = {}
-    for c in t.get("checklist") or []:
-        for ev in (c or {}).get("evidence") or [] if isinstance(c, dict) else []:
+    checklist = t.get("checklist")
+    for c in checklist if isinstance(checklist, list) else []:  # a wrong shape never stops the index pass
+        evs = c.get("evidence") if isinstance(c, dict) else None
+        for ev in evs if isinstance(evs, list) else []:
             if isinstance(ev, dict) and ev.get("type") == "file" and ev.get("title") and ev.get("ref"):
                 titles.setdefault(str(ev["ref"]).rsplit("/", 1)[-1], str(ev["title"])[:160])
     return {
@@ -248,6 +286,10 @@ def _name_text(path: str, title: str | None, ticket: dict | None) -> str:
 
 
 # ---- refresh
+class Busy(RuntimeError):
+    """Another process still brings the index up to date."""
+
+
 @dataclass
 class Progress:
     total: int = 0
@@ -273,15 +315,51 @@ def leave_out(root: Path) -> tuple[str, ...]:
         return ()
 
 
-def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> Progress:
+def damaged(error: BaseException) -> bool:
+    """True when SQLite says the index file itself is broken ("file is not a database", "database disk image is
+    malformed"): a crash, a full disk or a half-finished sync. A busy or locked index is not damaged."""
+    return type(error) is sqlite3.DatabaseError
+
+
+def _forget(root: Path) -> None:
+    """Delete the index files, so the next pass builds them again. Only while no other pass runs."""
+    with _LOCK, _one_pass(root, 0) as got:
+        if got:
+            for p in cache_dir(root).glob("index.db*"):
+                with contextlib.suppress(OSError):
+                    p.unlink()
+
+
+def refresh(
+    root: Path, text_seconds: float | None = None, on_progress=None, wait: float | None = None
+) -> Progress:
     """Bring the index up to date. Names of every file first; then the text of files not read yet, newest first,
-    for at most `text_seconds` (None: all of them). Returns what was done."""
+    for at most `text_seconds` (None: all of them). `wait`: seconds to wait for a refresh another process runs
+    (REFRESH_WAIT); Busy after that. Returns what was done. A damaged index file is deleted and built again, once."""
+    try:
+        return _refresh(root, text_seconds, on_progress, wait)
+    except sqlite3.DatabaseError as e:
+        if not damaged(e):
+            raise
+    _forget(root)
+    return _refresh(root, text_seconds, on_progress, wait)
+
+
+def _refresh(root: Path, text_seconds: float | None, on_progress, wait: float | None) -> Progress:
     root = Path(root).resolve()
     t0 = time.monotonic()
+    asked = time.time()
     pr = Progress()
-    with _LOCK:
+    with _LOCK, _one_pass(root, REFRESH_WAIT if wait is None else wait) as got:
+        if not got:
+            raise Busy("The files are still being read by another search. Try again in a minute.")
         con = connect(root, write=True)
         try:
+            if _covered(con, asked):  # a pass that began after this one was asked for has just done it all
+                pr.total = con.execute("SELECT count(*) FROM files").fetchone()[0]
+                pr.seconds = round(time.monotonic() - t0, 3)
+                return pr
+            began = time.time()
             folds = _folds(con)
             tickets = _tickets(root)
             known_tickets = {r[0] for r in con.execute("SELECT id FROM tickets")}
@@ -349,6 +427,7 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
             if pr.changed or pr.removed or changed_tickets or set(tickets) != set(known_tickets):
                 _bump(con)
             con.execute("INSERT OR REPLACE INTO meta VALUES('names_at', ?)", (str(time.time()),))
+            con.execute("INSERT OR REPLACE INTO meta VALUES('names_from', ?)", (str(began),))
             con.execute("INSERT OR REPLACE INTO meta VALUES('ignored_shown', ?)", ("1" if show else "0",))
             con.commit()
             con.execute("UPDATE files SET text_state=0 WHERE text_state=3")  # last pass could not read them
@@ -359,11 +438,110 @@ def refresh(root: Path, text_seconds: float | None = None, on_progress=None) -> 
             pr.total = con.execute("SELECT count(*) FROM files").fetchone()[0]
             pr.unread = con.execute("SELECT count(*) FROM files WHERE text_state=0").fetchone()[0]
             con.execute("INSERT OR REPLACE INTO meta VALUES('checked_at', ?)", (str(time.time()),))
+            con.execute("INSERT OR REPLACE INTO meta VALUES('texts_from', ?)", (str(began),))
             con.commit()
+            if text_seconds is None:  # never in a search someone waits for
+                try:
+                    shrink(con, root, folds)
+                except (sqlite3.Error, OSError):  # busy, or no room on the disk: the next pass tries again
+                    con.rollback()
         finally:
             con.close()
     pr.seconds = round(time.monotonic() - t0, 3)
     return pr
+
+
+def max_bytes(root: Path) -> int:
+    """How big the index may be (`orch config get data.search_index_mb`)."""
+    try:
+        from orch.config import data_limit
+
+        return data_limit(root, "data.search_index_mb") * MB
+    except Exception:  # noqa: BLE001 - an older core, or none here
+        return DEFAULT_MAX_MB * MB
+
+
+def _pages(con: sqlite3.Connection) -> tuple[int, int]:
+    """(bytes of the file, bytes of it that are empty)."""
+    names = ("page_count", "freelist_count", "page_size")
+    n, free, size = (con.execute(f"PRAGMA {p}").fetchone()[0] for p in names)
+    return n * size, free * size
+
+
+def shrink(con: sqlite3.Connection, root: Path, folds: bool, limit: int | None = None) -> dict:
+    """Keep the index in its limit (ORCH-5937). Over it, the files changed longest ago lose their text: they are
+    still found by name. How much goes is worked out once, from the size of the texts, never by watching the
+    file: SQLite gives deleted space back only at the end, so the file would look too big until every text was
+    gone. Then, or when much of the file is empty, it is written new, only with room for it on the disk."""
+    limit = max_bytes(root) if limit is None else limit
+    size, empty = _pages(con)
+    dropped = 0
+    if size - empty > limit:
+        rows = con.execute(
+            "SELECT f.id, f.path, f.title, f.ticket, length(t.z) FROM texts t JOIN files f ON f.id = t.id "
+            "ORDER BY f.mtime, f.id"
+        ).fetchall()
+        take = sum(r[4] for r in rows) * (1 - limit * KEEP_SHARE / (size - empty))
+        tickets = {r[0]: dict(r) for r in con.execute("SELECT id, key, title FROM tickets")}
+        for i, path, title, ticket, n in rows:
+            if take <= 0:
+                break
+            _put(con, i, _name_text(path, title, tickets.get(ticket)), "", folds)
+            con.execute("UPDATE files SET text_state=? WHERE id=?", (DROPPED, i))
+            take -= n
+            dropped += 1
+        if dropped:
+            con.execute("INSERT INTO fts(fts) VALUES('optimize')")  # deleted words leave the full-text table
+            _bump(con)
+        con.commit()
+        size, empty = _pages(con)
+    room = shutil.disk_usage(cache_dir(root)).free > 3 * (size - empty)  # the new file and the log beside it
+    if room and empty >= EMPTY_MIN and empty >= size * EMPTY_SHARE:
+        con.execute("VACUUM")
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return {"dropped": dropped, "bytes": _pages(con)[0]}
+
+
+REFRESH_WAIT = 120.0  # seconds a refresh waits for another process's one
+
+
+@contextlib.contextmanager
+def _one_pass(root: Path, wait: float):
+    """One refresh of this workspace at a time, over all processes (the page's server, searches). Yields False when
+    another one still runs after `wait` seconds."""
+    try:
+        from orch.procs import file_lock
+    except ImportError:  # no core here: only the lock inside this process
+        yield True
+        return
+    with file_lock(cache_dir(root) / "refresh.lock", wait=wait) as got:
+        yield got
+
+
+def _from(con: sqlite3.Connection, k: str) -> float:
+    row = con.execute("SELECT v FROM meta WHERE k=?", (k,)).fetchone()
+    return float(row[0]) if row else 0.0
+
+
+def _covered(con: sqlite3.Connection, asked: float) -> bool:
+    return (
+        _from(con, "texts_from") > asked
+        and con.execute("SELECT 1 FROM files WHERE text_state=0 LIMIT 1").fetchone() is None
+    )
+
+
+def checked_since(root: Path, asked: float) -> tuple[bool, bool]:
+    """(names, texts): whether a pass that began after `asked` has listed every file, and has read their text."""
+    try:
+        con = connect(root)
+    except (FileNotFoundError, sqlite3.Error):
+        return False, False
+    try:
+        return _from(con, "names_from") > asked, _from(con, "texts_from") > asked
+    except sqlite3.Error:
+        return False, False
+    finally:
+        con.close()
 
 
 def _bump(con: sqlite3.Connection) -> None:
@@ -434,7 +612,10 @@ def _read_texts(con, root: Path, folds: bool, seconds, pr: Progress, on_progress
             if data is None:
                 state = 3  # could not be read now (locked, being synced): tried again on the next pass
             elif data:
-                kind2, body, found_title = extract.text_of(path, kind, data)
+                try:
+                    kind2, body, found_title = extract.text_of(path, kind, data)
+                except Exception:  # noqa: BLE001 - a file we cannot read is found by name; the pass goes on
+                    kind2, body, found_title = kind, "", None
                 if (body or found_title) and secret_in(body + "\n" + (found_title or ""), root):
                     body, secret, found_title = "", True, None  # nothing of it is kept, not even a title
                 elif kind in ("doc", "pdf") or extract.ext_of(path) == "xlsx":
@@ -465,8 +646,12 @@ def _read_texts(con, root: Path, folds: bool, seconds, pr: Progress, on_progress
 
 
 # ---- search
+# quote marks around words ("Müller AG", „Müller“) are how people type a search, not part of what they look for
+QUOTES = dict.fromkeys(map(ord, '"“”„«»'), " ")
+
+
 def _terms(q: str) -> tuple[list[str], list[str]]:
-    words = [w for w in fold(q).split() if w]
+    words = [w for w in fold(q).translate(QUOTES).split() if w]
     return [w for w in words if len(w) >= 3], [w for w in words if len(w) < 3]
 
 
@@ -479,10 +664,12 @@ def _line(body: str, words: list[str]) -> str | None:
     if not body:
         return None
     for line in body.splitlines():
-        f = fold(line)
+        f = _forms(line)
         if any(w in f for w in words):
             t = line.strip().lstrip("#>-* \t")
-            first = min((fold(t).find(w) for w in words if w in fold(t)), default=0)
+            plain, typed = fold(t), fold(unicodedata.normalize("NFC", t).translate(SPELLED))
+            at = [plain.find(w) if w in plain else typed.find(w) for w in words]
+            first = min((i for i in at if i >= 0), default=0)
             if first > 40:
                 t = "…" + t[first - 24 :]
             return t[:240]
@@ -543,8 +730,10 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
                 for r in rest:
                     if r["id"] in seen:
                         continue
-                    line = _line(_body(con, r["id"]), long + short)
-                    if short and not all(s in fold(r["name"]) or (line and s in fold(line)) for s in short):
+                    body = _body(con, r["id"])
+                    # the line shown holds a long word when one does; a short word may be on any line of the text
+                    line = _line(body, long) or _line(body, short)
+                    if not all(s in fold(r["name"]) or _line(body, [s]) for s in short):
                         continue
                     seen.add(r["id"])
                     items.append({**_row(r), "found": "text", "line": line})
@@ -552,10 +741,17 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
                         break
         elif short:
             like = "%" + short[0].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            # the word is folded (Ü -> u), so a name with other than plain letters is folded too before it is
+            # compared; plain names (most) never leave SQLite
+            con.create_function("fold", 1, lambda s: fold(s or ""), deterministic=True)
+            hit = (
+                "(lower({c}) LIKE :w ESCAPE '\\' OR (length({c}) <> length(CAST({c} AS BLOB)) "
+                "AND fold({c}) LIKE :w ESCAPE '\\'))"
+            )
+            where = hit.format(c="f.name") + " OR " + hit.format(c="coalesce(f.title, '')")
             rows = con.execute(
-                f"SELECT {COLS} FROM files f WHERE lower(f.name) LIKE ? ESCAPE '\\' "
-                "OR lower(coalesce(f.title, '')) LIKE ? ESCAPE '\\' ORDER BY f.mtime DESC LIMIT ?",
-                (like, like, limit * 4 + 1),
+                f"SELECT {COLS} FROM files f WHERE {where} ORDER BY f.mtime DESC LIMIT :n",
+                {"w": like, "n": limit * 4 + 1},
             ).fetchall()
             capped = len(rows) == limit * 4 + 1
             for r in rows:

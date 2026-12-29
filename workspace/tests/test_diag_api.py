@@ -89,7 +89,7 @@ def stuck(root: Path) -> str:
     tickets.set_status(root, t["id"], "active", "human:t")
     raw = tickets.load(root, t["id"])
     raw["updated_at"] = runs._iso(time.time() - 1800)
-    tickets._write(root, raw)
+    tickets.write(root, raw)
     return t["id"]
 
 
@@ -263,10 +263,6 @@ def test_settings_ops_build_one_core_command_each():
             actions.build_argv("diag.set", bad)
     with pytest.raises(actions.BadRequest):
         actions.build_argv("diag.delete_reports", {"x": 1})
-
-
-def test_diag_ops_need_the_page_session():
-    assert all(actions.needs_session(o) for o in ("diag.set", "diag.delete_reports"))
 
 
 def test_settings_numbers_and_deletes(live):

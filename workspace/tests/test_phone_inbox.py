@@ -14,7 +14,7 @@ import pytest
 from fakes import WS
 from test_phone_v3 import PHONE, check_sent_valid, msg
 
-from orch import inbox_drop, inbox_sorted, phone_inbox, tickets
+from orch import inbox_drop, inbox_sorted, onesend, phone_inbox, tickets
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 VEC = json.loads((CONTRACTS / "vectors" / "inbox-phone-v1.json").read_text(encoding="utf-8"))
@@ -67,6 +67,21 @@ def test_a_view_goes_to_the_phone_once_per_change(proj, run, conn):
     assert pic["name"] == "kitchen.png" and pic["where"] == "waiting"
     assert conn.blobs[pic["thumb"]["blob_id"]] == PNG  # a small picture is its own thumb
     assert phone_inbox.send(proj, force=False) == []  # nothing changed (and too soon)
+    check_sent_valid(conn)
+
+
+def test_with_a_relay_that_serves_the_feed_the_view_goes_whole_to_its_one_phone(proj, run, conn):
+    """ORCH-5946: the view became an item for the person, without `inbox_view`: the Inbox tab stayed empty."""
+    conn.snapshot["serves"] = ["fanout", "chat_seq"]
+    assert run("relay", "refresh")[0] == 0 and onesend.serves(proj)
+    _drop(proj, text="Counter is 3.20 m")
+    assert phone_inbox.send(proj, force=True) == [PHONE]
+    n = conn.sent[-1]
+    assert n["schema"] == "orch.msg/1" and n["to"] == PHONE
+    assert len(n["body"]["inbox_view"]["groups"][0]["items"]) == 2
+    # the contract's own views, as they go on the wire
+    views = [c["message"] for c in VEC["relay"] if "inbox_view" in (c.get("message") or {}).get("body", {})]
+    assert views and all(onesend.wire(proj, m) == m for m in views)
     check_sent_valid(conn)
 
 

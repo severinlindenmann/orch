@@ -17,37 +17,27 @@ const nodes = n => n && typeof n === 'object' ? [n, ...(n.children || []).flatMa
 function listCtx(extra = {}) {
   const c = {h, window:{DashHelpers:helpers, UI:{...kitWindow(), ...require('./kit_state.js')}}, array:v => Array.isArray(v) ? v : [], clean:String, questions:t => (t.questions || []).filter(q => q.answer == null),
     shown:t => t, chip:(t, cls) => h('span', {className:'chip ' + cls}, t), statusChip:t => h('span', {className:'chip'}, t.status), state:{runs:{}}, starting:new Set(),
-    needsList:() => [], tickets:() => [], name:v => String(v || ''), location:{hash:'#tickets'}, URLSearchParams, snapshot:false, href:id => '#t/' + id, render(){}, localStorage:{getItem:() => null}, iconEl:() => null,
+    needsList:() => [], tickets:() => [], ticketsAndDropped:extra.tickets || (() => []), name:v => String(v || ''), location:{hash:'#tickets'}, URLSearchParams, snapshot:false, href:id => '#t/' + id, render(){}, localStorage:{getItem:() => null}, iconEl:() => null,
     button:(label, cls, fn) => { const b = h('button', {className:'btn ' + cls}, label); b.onclick = fn; return b; }, ...extra};
   vm.createContext(c); vm.runInContext(listSrc, c); return c;
 }
-test('Dash 21: no chip when it matches the section; Done shows the finish day; next step only with the actual question', () => {
+test('Dash 21: next step only with the actual question', () => {
   const c = listCtx();
-  assert.equal(c.ticketAttentionChip({status:'review'}, 'review'), null);
-  assert.equal(text(c.ticketAttentionChip({status:'review'}, 'active')), 'review');
-  assert.equal(c.ticketAttentionChip({status:'waiting', questions:[{text:'Which?'}]}, 'waiting'), null);
-  assert.match(text(c.ticketAttentionChip({status:'done', updated_at:'2026-11-12T10:00:00Z'}, 'done')), /^Finished /);
-  assert.doesNotMatch(text(c.ticketNext({id:'r', status:'review'})), /Next step|Read the result/);
-  assert.equal(c.ticketNext({id:'a', status:'active', checklist:[{text:'Draft it'}]}), null);
+  assert.doesNotMatch((c.ticketNextText({id:'r', status:'review'})), /Next step|Read the result/);
+  assert.equal(c.ticketNextText({id:'a', status:'active', checklist:[{text:'Draft it'}]}), '');
 });
 test('ORCH-69: board and list cards carry no Start helper or Resume button; a paused ticket keeps its Paused line', () => {
   const c = listCtx();
-  const paused = c.ticketNext({id:'p', status:'open', sessions:[{id:'s1'}], updated_at:'2026-11-12T10:00:00Z'});
+  const paused = c.ticketNextText({id:'p', status:'open', sessions:[{id:'s1'}], updated_at:'2026-11-12T10:00:00Z'});
   assert.match(text(paused), /^Paused /);
   assert.doesNotMatch(text(paused), /Continue|Start helper/);
-  assert.equal(c.ticketNext({id:'n', status:'open'}), null, 'a To do card has no button');
-  assert.equal(c.ticketNext({id:'t', status:'open', checklist:[{text:'typed by me'}]}), null, 'typed tasks alone: no button');
+  assert.equal(c.ticketNextText({id:'n', status:'open'}), '', 'a To do card has no button');
+  assert.equal(c.ticketNextText({id:'t', status:'open', checklist:[{text:'typed by me'}]}), '', 'typed tasks alone: no button');
 });
 test('ORCH-1696: a sent-back ticket reads Changes asked on the list, as on its ticket page, never Paused', () => {
   const c = listCtx();
-  const back = c.ticketNext({id:'b', status:'ready', sessions:[{id:'s1'}], updated_at:'2026-11-12T10:00:00Z', checklist:[{id:'c1', text:'Use the new logo', origin:'change_request'}]});
+  const back = c.ticketNextText({id:'b', status:'ready', sessions:[{id:'s1'}], updated_at:'2026-11-12T10:00:00Z', checklist:[{id:'c1', text:'Use the new logo', origin:'change_request'}]});
   assert.equal(text(back), 'Changes asked');
-});
-test('the list takes the finish day from the done history entry, like the ticket page', () => {
-  const c = listCtx();
-  vm.runInContext(ticketSrc.slice(ticketSrc.indexOf('function ticketDoneEvent'), ticketSrc.indexOf('function ticketDoneLine')), c);
-  const t = {status:'done', updated_at:'2026-12-20T10:00:00Z', history:[{at:'2026-11-03T10:00:00Z', text:'open -> done'}]};
-  assert.equal(text(c.ticketAttentionChip(t, 'done')), 'Finished ' + c.window.UI.stamp('2026-11-03T10:00:00Z', {time:false}));
 });
 test('Tickets toolbar: search and a Person choice when there is more than one owner', () => {
   const c = listCtx({tickets:() => [{id:'a', owner:'anna'}, {id:'b', owner:'ben'}]});
@@ -59,7 +49,7 @@ test('Tickets toolbar: search and a Person choice when there is more than one ow
 test('ORCH-2091: the toolbar is layout, filters, search, then the view chips on their own row', () => {
   const c = listCtx({URLSearchParams, iconEl:() => null, tickets:() => [{id:'a', owner:'anna'}, {id:'b', owner:'ben'}]});
   const bar = vm.runInContext('viewToggle()', c);
-  assert.deepEqual(bar.children.map(n => n.attrs['data-key'] || n.attrs.className), ['view-toggle', 'ticket-person', 'grow', 'search-field', 'view-chips']);
+  assert.deepEqual(bar.children.map(n => n.attrs['data-key'] || n.attrs.className), ['view-toggle wide-only', 'wide-only', 'grow wide-only', 'search-field search-grow', 'phone-filter', 'view-chips']);
 });
 test('ORCH-2091: no tickets at all shows the master empty state with one sentence and New ticket, no toolbar', () => {
   const made = [];
@@ -141,7 +131,8 @@ test('ORCH-49: Properties shows the Model with Sonnet / Opus / Auto, and a chang
   const more = field.children[1];
   assert.equal(more.tag, 'p');
   assert.match(text(more), /^Model: Opus \(picked by orch: it mentions design\)\. Fastest is Haiku, Faster is Sonnet, Stronger is Opus/);
-  assert.doesNotMatch(ticketSrc, /h\('summary', \{\}, 'More'\)|className:'disclosure'/, 'no fold in Properties');
+  // the one fold of the page is another workspace's whole message on its card (ORCH-6262)
+  assert.doesNotMatch(ticketSrc.replace(ctx.requestWhole.toString(), ''), /h\('summary', \{\}, 'More'\)|className:'disclosure'/, 'no fold in Properties');
   const mine = pick(ctx.modelField({id:'t1', model:{name:'sonnet', by:'human:severin'}}));
   assert.equal(mine.value, 'sonnet');
   mine.value = 'opus'; await mine.onchange();
@@ -172,8 +163,8 @@ test('ORCH-62: every ticket sits in its own status group, so group counts match 
   assert.deepEqual(groups.review, ['c3']);
   assert.deepEqual(groups.waiting, ['q'], 'only a ticket with an open question needs you');
   assert.deepEqual(groups.blocked, ['b']);
-  assert.equal(c.ticketGroups(items).find(g => g.status === 'blocked').title, 'Waiting for another ticket');
-  assert.equal(items.filter(t => c.inView(t, 'working')).length, groups.active.length, 'Working filter = Working group');
+  assert.equal(c.ticketGroups(items).find(g => g.status === 'blocked').title, 'Waiting');
+  assert.equal(items.filter(t => c.inView(t, 'working')).length, groups.active.length, 'Being built filter = Being built group');
   assert.ok(!c.inView(items[6], 'needs-you'), 'waiting for another ticket is not Needs you');
   assert.ok(c.inView(items[5], 'needs-you'));
 });
@@ -204,7 +195,7 @@ test('ORCH-62: a chip only for an Idle or Stuck helper, with how long nothing ra
 });
 test('ORCH-62: an open question reads "Question: ..." under the title', () => {
   const c = listCtx();
-  assert.match(text(c.ticketNext({id:'q', status:'waiting', questions:[{text:'Start the run?'}]})), /^Question: /);
+  assert.match((c.ticketNextText({id:'q', status:'waiting', questions:[{text:'Start the run?'}]})), /^Question: /);
 });
 
 test('ORCH-156: Properties has Part of: epics first, never itself or a ticket inside it; a change sends ticket.edit with parent', async () => {
@@ -307,6 +298,22 @@ test('ORCH-4615: with open sub-tickets the page says how many and the closing bu
   assert.ok(nodes(c.ticketChangesEditor(list[0])).some(n => n.tag === 'button' && text(n) === 'Close it'));
 });
 
+test('ORCH-5893: a pull request not merged yet is said beside Close it, which is not the filled button; one click, no second ask', () => {
+  const hh = (...a) => Object.assign(h(...a), {append(...k) { this.children.push(...k); }});
+  const moves = [];
+  const c = {h:hh, document:{addEventListener(){}}, addEventListener(){}, array:v => Array.isArray(v) ? v : [], locks:new Set(), snapshot:false, render(){}, iconEl:n => n, tickets:() => [],
+    window:{DashHelpers:helpers, orch:{toast(){}}}, moveTicket:(...x) => moves.push(x)};
+  vm.createContext(c); vm.runInContext(ticketSrc, c); vm.runInContext(startSrc, c);
+  const view = nodes(c.ticketChangesEditor({id:'a', status:'review', unmerged:{count:1, text:'pull request #12 is not merged yet'}}));
+  assert.equal(text(view.find(n => n.attrs?.['data-key'] === 'ticket-review-unmerged')), '! Pull request #12 is not merged yet. Nobody looks after the merge once the ticket is Done.');
+  assert.ok(!view.some(n => n.tag === 'button' && /primary/.test(n.attrs.className)));
+  view.find(n => n.tag === 'button' && text(n) === 'Close it').onclick();
+  assert.equal(moves[0][1], 'done'); assert.equal(moves[0][3].kids_ok, true);
+  const merged = nodes(c.ticketChangesEditor({id:'a', status:'review'}));
+  assert.ok(!merged.some(n => n.attrs?.['data-key'] === 'ticket-review-unmerged'));
+  assert.match(merged.find(n => n.tag === 'button' && text(n) === 'Close it').attrs.className, /primary/);
+});
+
 // ---- ORCH-236 (bug hunt round 2 on the Tickets page and the ticket page)
 test('ORCH-236: the Needs you view lists exactly what the Needs you number counts', () => {
   const items = [{id:'q', status:'waiting', questions:[{id:'q1', text:'Which?'}]}, {id:'r', status:'review'},
@@ -328,7 +335,7 @@ test('ORCH-236: a key typed without its dash finds the ticket ("dem36", "dem 36"
 test('ORCH-236 (owner, 17 Nov): no saved views: only the built-in chips, no + Save view', () => {
   const c = listCtx({URLSearchParams});
   const keys = nodes(c.viewChips()).map(n => n.attrs?.['data-key']).filter(Boolean);
-  assert.deepEqual(keys, ['view-chips', 'view-chip-all', 'view-chip-needs-you', 'view-chip-this-week', 'view-chip-stuck', 'view-chip-working', 'view-chip-waiting', 'view-chip-backlog', 'view-chip-done-week']);
+  assert.deepEqual(keys, ['view-chips', 'view-chip-all', 'view-chip-needs-you', 'view-chip-working', 'view-chip-built', 'view-chip-todo', 'view-chip-waiting', 'view-chip-quiet', 'view-chip-backlog', 'view-chip-done-week']);
   assert.doesNotMatch(listSrc, /Save view|orch\.tickets\.saved/);
 });
 test('ORCH-236 / O-12 improved: a task is edited in place, moved up and down (menu, Alt+arrows, drag) and removed; an empty Add says so', () => {
@@ -349,7 +356,7 @@ test('O-15 C: a result to review says Result in its state mark at every width, n
   const c = listCtx({liveFocusButton:() => h('button', {className:'btn outline sm'}, 'Start')});
   assert.equal(text(c.shortSide({id:'r', status:'review'})), 'Result');
   assert.equal(text(c.shortSide({id:'o', status:'open'})), 'Backlog', 'no session button on a row');
-  assert.equal(c.ticketNext({id:'r', status:'review'}), null, 'no button under the title either');
+  assert.equal(c.ticketNextText({id:'r', status:'review'}), '', 'no button under the title either');
 });
 test('ORCH-1716: the Person choice lists each person once; picking one keeps every spelling of them', () => {
   const rows = [{id:'a', owner:'Severin'}, {id:'b', owner:'severin'}, {id:'c', owner:'lume'}, {id:'d', owner:'owner'}, {id:'e', owner:'human:Anna'}, {id:'f', owner:'agent:claude'}];
@@ -387,4 +394,25 @@ test('report r-1130-1253-ws: a parked ticket with a question waits, as Home and 
   // an older core without the counts: the page counts as before
   const old = listCtx();
   assert.ok(old.inView(parked, 'needs-you'));
+});
+test('ORCH-5633: a Backlog ticket with a question is parked: no Needs you filter, lane or Question word', () => {
+  const backlog = {id:'t_back01', status:'open', questions:[{id:'q1', text:'Which menu?'}]};
+  const todo = {id:'t_todo01', status:'ready', questions:[{id:'q1', text:'Which colour?'}]};
+  const dropped = {id:'t_drop01', status:'dropped', questions:[{id:'q1', text:'Which format?'}]};
+  const c = listCtx({state:{runs:{}, counts:{needs_you:{tickets:['t_todo01'], items:[{ticket:'t_todo01', question:'q1'}]}}}});
+  Object.assign(c, {backlog, todo, dropped});
+  assert.ok(!c.inView(backlog, 'needs-you'), 'not in the Needs you filter');
+  assert.ok(c.inView(backlog, 'backlog'), 'in the Backlog filter');
+  assert.equal(c.ticketGroupOf(backlog), 'open', 'List: the Backlog group');
+  assert.equal(vm.runInContext('boardLane(backlog)', c), 'open', 'Board: the Backlog lane');
+  assert.notEqual(c.ticketMarkState(backlog).word, 'Question');
+  assert.doesNotMatch(text(vm.runInContext("boardSignal(backlog, 'open', [])", c)), /Question/, 'Board card: no Question word');
+  // out of Backlog the same question needs the person again
+  assert.ok(c.inView(todo, 'needs-you') && c.ticketGroupOf(todo) === 'waiting');
+  assert.equal(vm.runInContext('boardLane(todo)', c), 'waiting');
+  assert.equal(c.ticketMarkState(todo).word, 'Question');
+  assert.equal(text(vm.runInContext("boardSignal(todo, 'waiting', [])", c)), 'Question');
+  // a dropped ticket asks nothing: no Question word on its Board card, not in the Needs you group
+  assert.doesNotMatch(text(vm.runInContext("boardSignal(dropped, 'dropped', [])", c)), /Question/);
+  assert.equal(c.ticketGroupOf(dropped), 'dropped');
 });

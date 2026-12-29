@@ -78,7 +78,7 @@ def test_a_start_with_no_sign_of_life_is_stopped_and_started_fresh(proj, run, tm
     assert ids[0] != ids[1]
     # the hung one is never kept; the one that worked is
     assert tickets.sessions_for(proj, tid, tickets.load(proj, tid), "claude", runs.host()) == ids[1]
-    assert any("no sign of life" in h["text"] for h in tickets.load(proj, tid)["history"])
+    assert any("showed nothing for" in h["text"] for h in tickets.load(proj, tid)["history"])
 
 
 def test_a_session_without_a_saved_conversation_is_never_resumed(proj, run, tmp_path, monkeypatch):
@@ -116,7 +116,7 @@ def test_a_quiet_generic_agent_is_not_stopped(proj, run, monkeypatch, gen):
     tid = json.loads(run("ticket", "new", "Quiet", "--json", "--by", "human:t")[1])["id"]
     assert run("run", "start", tid, "--mode", "oneshot")[0] == 0
     _wait(proj, tid)
-    assert not any("no sign of life" in h["text"] for h in tickets.load(proj, tid)["history"])
+    assert not any("showed nothing for" in h["text"] for h in tickets.load(proj, tid)["history"])
 
 
 gen = test_run_wrap.gen

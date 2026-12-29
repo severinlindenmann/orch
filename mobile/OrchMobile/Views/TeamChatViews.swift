@@ -15,12 +15,12 @@ struct TeamChatStrip: View {
                               workspace: workspace, workspaceName: workspaceName)
     }
 
-    /// Shown once another workspace is in the chat or one of the person's other workspaces can be added (allowed by the admin).
-    nonisolated static func shows(members: [GroupMember], candidates: [Workspace]) -> Bool { members.count > 1 || !candidates.isEmpty }
+    /// Shown once another workspace is in the chat. Adding the first one is in Chat info (ORCH-6362).
+    nonisolated static func shows(members: [GroupMember]) -> Bool { members.count > 1 }
 
     var body: some View {
         let members = self.members
-        if Self.shows(members: members, candidates: TeamChatRules.candidates(model.workspaces, members: members, host: workspace)) {
+        if Self.shows(members: members) {
             HStack(spacing: 10) {
                 Button { infoShown = true } label: {
                     HStack(spacing: 0) {

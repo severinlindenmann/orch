@@ -10,7 +10,7 @@ final class WordingTests: XCTestCase {
         XCTAssertEqual(TopicStatus.review.label, "Ready for review"); XCTAssertEqual(TopicStatus.review.chip, "Ready for review")
         XCTAssertEqual(TopicStatus.backlog.label, "Not started"); XCTAssertEqual(TopicStatus.backlog.chip, "Not started")
         var words = TopicStatus.allCases.flatMap { [$0.label, $0.chip] }
-        words += [Ticket.Status.needsYou, .review, .working, .backlog, .done].map(\.title)
+        words += [Ticket.Status.needsYou, .review, .working, .waiting, .backlog, .done].map(\.title)
         for w in words { for b in banned { XCTAssertFalse(w.contains(b), "\(w) contains \(b)") } }
     }
 

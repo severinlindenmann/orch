@@ -1,0 +1,18 @@
+schema = "orch.addon/1"
+orch_api = 1
+name = "hello-world"
+version = "0.1.0"
+description = "Says hello. A command and a skill, no dashboard tab, no ticket data."
+run = "orch_hello"
+skill = "skills/orch-hello-world"
+
+[[offer]]
+id = "greet"
+name = "Say hello to a customer"
+say = "Sends a short hello."
+when = "The person wants to greet someone by mail."
+examples = ["Say hello to our new customer", "Begrüsse den neuen Kunden"]
+words = ["say hello", "begrüsse"]
+tell = "Write the hello and send it after the person's yes."
+yes = "Sent only after your yes."
+holds = ["send"]

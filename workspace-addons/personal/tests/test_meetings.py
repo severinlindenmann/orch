@@ -4,9 +4,10 @@ everyone on the call agreed; next steps become tickets; helpers read only what t
 import json
 import stat
 import sys
+from pathlib import Path
 
 import pytest
-from conftest import as_helper, jrun
+from conftest import as_helper, jrun, marked
 from test_ways import make_way
 
 PY = sys.executable
@@ -500,3 +501,37 @@ def test_a_failed_ticket_frees_every_claimed_step_and_dash_text_stays_text(
     monkeypatch.setattr(api, "_run_orch", lambda root, cmd, body: seen.append(cmd) or "{}")
     api._attach(ws, tid, "-Weekly.md", "body", "agent:x")
     assert "--name=-Weekly.md" in seen[0] and "--name" not in seen[0]
+
+
+def test_a_next_step_of_a_call_becomes_a_ticket_marked_as_from_outside(cli, ws, fake_tickets):
+    """ORCH-4968: what someone said in a call never starts a helper by itself; the mark is in the first write."""
+    _, mid = taken_in(cli, ws)
+    code, d = jrun(cli, "meetings", "tickets", mid, "--steps", "1")
+    assert code == 0, d
+    (new,) = [c["argv"] for c in fake_tickets() if c["argv"][:2] == ["ticket", "new"]]
+    assert json.loads(new[new.index("--ext") + 1].removeprefix("relay=")) == {"outside": True}
+    assert marked(ws, d["made"][0]["ticket"])
+
+
+def test_orch_takes_the_mark_as_personal_writes_it(ws, tmp_path, monkeypatch):
+    """The real `orch ticket new`, not the stand-in: the ticket is marked."""
+    import orch
+
+    from orch_personal import api
+
+    run = tmp_path / "real_orch.py"
+    src = str(Path(orch.__file__).resolve().parents[1])
+    run.write_text(
+        f"import sys\nsys.path.insert(0, {src!r})\nfrom orch.cli import main\nsys.exit(main())\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(api, "_orch_cmd", lambda: [sys.executable, str(run)])
+    tid = api._new_ticket(ws, "Pay Ben", "Said by Ben.", "", "human:me", True)
+    own = api._new_ticket(ws, "Fix the way in", "", "", "agent:personal")
+    assert marked(ws, tid) and not marked(ws, own)
+
+
+def test_a_whole_meeting_put_on_a_ticket_marks_it(cli, ws, fake_tickets):
+    _, mid = taken_in(cli, ws)
+    assert not marked(ws, "t_abc123")
+    assert jrun(cli, "use", "DM1-12", "meetings", mid)[0] == 0 and marked(ws, "t_abc123")

@@ -8,6 +8,15 @@ and a crash in the middle of a write leaves at worst an old or broken index that
 missing, broken or other-version index file is rebuilt from the ticket files. Writing the index back is
 best effort: a read-only folder only costs the speed.
 
+A process that lives on (the dashboard, its read workers, the automation loop) keeps what it read (`_KEPT`)
+and opens only the ticket files that changed since its last look (ORCH-5741). Before, every look parsed the
+whole index again and every process that saw a change wrote all of it back.
+
+A background process (rest_between_full_looks) does not even look at every file each time: orch writes a
+file by putting a new one in the old one's place, which moves the folder's own time, so while the folder
+stands still the last look holds, for at most REST_MOST seconds. A file somebody edits in place by hand is
+seen that much later (ORCH-5790; the owner agreed to 15 seconds). Commands look at every file as before.
+
 A row holds what the lists need (`orch ticket list`, `orch needs`, the dashboard): see `_row`.
 """
 
@@ -20,17 +29,44 @@ import os
 import re
 import secrets
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 8  # a row or entry changed shape: an index of another version is rebuilt (8: space)
+VERSION = 16  # a changed row or entry shape rebuilds the index (16: pinned)
 NOTE_HEAD = 200
+_STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # as orch writes times
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
 _NEWER_RE = re.compile(r"orch\.ticket/(\d+)$")
 _CLOSED = ("done", "dropped")
 _NO_WRITE: contextvars.ContextVar[bool] = contextvars.ContextVar("ticketindex_no_write", default=False)
 # inside reuse(): one look at the ticket files for every read (a dashboard state build asks seven times)
 _REUSE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("ticketindex_reuse", default=None)
+# {real path: (entries as in the index file, ids read since that file was read or written)}
+_KEPT: dict[str, tuple[dict, frozenset]] = {}
+KEEP_ROOTS = 4
+WRITE_BEHIND = 50  # a copy this many tickets ahead of the file writes it: a new process reads no more
+REST_MOST = 15.0  # seconds a background process may go without looking at every ticket file
+# a folder changed this shortly before a look is not trusted: a second write in the same tick of the file
+# system's clock would not move its time again, and another program may still be writing a file it made
+SETTLED_NS = 2_000_000_000
+_rest = 0.0  # this process's own: 0 = every look is a whole one
+_STOOD: dict[str, tuple[tuple, float]] = {}  # {real path: (folder's mark, when the last whole look began)}
+
+
+def rest_between_full_looks() -> None:
+    """For a process that stays on and asks again and again (dashboard, read workers, the background passes):
+    while the ticket folder stands still, its last look holds for up to REST_MOST seconds. Not on Windows."""
+    global _rest
+    _rest = REST_MOST if os.name != "nt" else 0.0
+
+
+def _folder_mark(d: Path) -> tuple | None:
+    try:
+        st = os.stat(d)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
 
 
 @contextlib.contextmanager
@@ -42,11 +78,22 @@ def reuse():
     if _REUSE.get() is not None:
         yield
         return
-    token = _REUSE.set({"lock": threading.Lock(), "files": {}})
+    token = _REUSE.set({"lock": threading.Lock(), "files": {}, "asked": {}})
     try:
         yield
     finally:
         _REUSE.reset(token)
+
+
+def once(what: str, root: Path, ask):
+    """`ask()`; inside reuse() asked once per workspace and the answer kept for that pass."""
+    shared = _REUSE.get()
+    if shared is None:
+        return ask()
+    key = (what, str(root))
+    if key not in shared["asked"]:
+        shared["asked"][key] = ask()  # two threads at once: both ask, the answer is the same
+    return shared["asked"][key]
 
 
 @contextlib.contextmanager
@@ -91,6 +138,30 @@ def _newest(stamps: list[str]) -> str | None:
     return best[1] if best else None
 
 
+def _stamp(text) -> float | None:
+    """Epoch seconds of a time in orch's own format (as runs._parse reads it), else None."""
+    try:
+        return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def event_at(t: dict) -> float | None:
+    """Time of the newest event of a ticket: the newest of its created, updated and history times that are in
+    orch's own format (work-check, ORCH-4802). Times written as orch writes them sort as text, so usually only
+    one is parsed; every other spelling is parsed on its own."""
+    plain, best = [], None
+    for s in (t.get("created_at"), t.get("updated_at"), *[h.get("at") for h in t.get("history") or []]):
+        if isinstance(s, str) and _STAMP_RE.fullmatch(s):
+            plain.append(s)
+        elif (at := _stamp(s)) is not None and (best is None or at > best):
+            best = at
+    for s in sorted(plain, reverse=True):
+        if (at := _stamp(s)) is not None:  # "2026-13-01T..." looks right and is no time: the next one
+            return at if best is None else max(at, best)
+    return best
+
+
 def _chat_count(t: dict) -> int:
     """How many stored history lines are chat lines (ticketchats.is_chat_line on the file as written). The
     shown history only ever counts fewer, so a ticket with 0 here has no ticket chat lines."""
@@ -131,6 +202,8 @@ def done_at(t: dict):
 
 def _row(t: dict) -> dict:
     """The index row of one parsed ticket file."""
+    from orch import standing, tickets, usage
+
     steps = [x for x in t.get("checklist") or [] if isinstance(x, dict)]
     stamps = [h["at"] for h in t.get("history") or [] if isinstance(h, dict) and isinstance(h.get("at"), str)]
     note = t.get("note")
@@ -156,14 +229,20 @@ def _row(t: dict) -> dict:
         "updated_at": t.get("updated_at"),
         "due": t.get("due"),
         "priority": t.get("priority"),  # ORCH-813: the list shows high and low
+        "pinned": tickets.pinned(t),  # ORCH-6227: listed as pinned, also when it is closed
         "revision": t.get("revision"),
         "hidden": _hidden(t),
         "questions_open": sum(
             1 for q in t.get("questions") or [] if isinstance(q, dict) and q.get("answer") is None
         ),
+        "itself_stays": any(  # ORCH-4904: a line about what orch did that is listed until it is over
+            tickets.itself_open(q) and q["itself"].get("stays") for q in t.get("questions") or []
+        ),
         "answers": len(decided),
         "answered_at": max((q["at"] for q in decided if isinstance(q.get("at"), str)), default=None),
         "waiting_on": waiting if isinstance(waiting, dict) and waiting else None,
+        "waits": t.get("waits") if isinstance(t.get("waits"), list) else None,
+        "stands": standing.facts(t) or None,  # ORCH-4985: built, trouble with its pull request, its wait
         "bring_back": back.get("state") == "waiting",
         "steps": {
             "done": sum(1 for x in steps if x.get("done")),
@@ -171,13 +250,18 @@ def _row(t: dict) -> dict:
             "total": len(steps),
         },
         "failing": _failing(steps),
+        "started": t.get("started") is True,  # a helper started on it (ORCH-5709: stuck.gone)
+        "changes_asked": tickets.changes_asked(t),  # the list says it as orch ticket show does (ORCH-5106)
         "last_at": _newest(stamps),
+        "event_at": event_at(t),
         "chat_lines": _chat_count(t),
         # the add-ons with data on it: `orch ticket list --ext <name>` reads only their files (ORCH-1621)
         "ext": sorted(k for k in t["ext"] if isinstance(k, str)) if isinstance(t.get("ext"), dict) else [],
         "note_head": note[:NOTE_HEAD] if isinstance(note, str) else None,
         "done_at": done_at(t),  # the Tickets page's Done order and "since" filter (ORCH-3569)
         "closed_at": t.get("closed_at"),
+        # who shares a conversation's cost and time (ORCH-5544)
+        "conversations": [sid for _, sid in usage._conversations(t)],
     }
 
 
@@ -229,14 +313,35 @@ def _read_index(root: Path) -> dict:
     return data["files"]
 
 
+_swept: set[str] = set()
+
+
+def _sweep_left(p: Path) -> None:
+    """Delete temp files a killed writer left next to the index (once per process and folder)."""
+    if str(p) in _swept:
+        return
+    from orch import procs
+
+    _swept.add(str(p))
+    cutoff = time.time() - procs.STALE_TMP_SECONDS
+    for old in p.parent.glob(f"{p.name}.*.tmp"):
+        with contextlib.suppress(OSError):
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+
+
 def _write_index(root: Path, files: dict) -> None:
+    from orch import statefile
+    from orch.errors import Refused
+
     p = index_path(root)
     tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
     try:
-        p.parent.mkdir(parents=True, exist_ok=True)
+        statefile.make_folder(root, p.parent)  # never the workspace itself: it may have been moved away
         tmp.write_text(json.dumps({"version": VERSION, "files": files}, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, p)  # never procs.replace: a reader holding the index on Windows must not stall a list
-    except OSError:
+        _sweep_left(p)
+    except (OSError, Refused):
         pass  # best effort (a busy or read-only file): the next call reads the changed files again
     finally:
         try:
@@ -259,10 +364,18 @@ def _fresh(root: Path) -> dict:
 
 
 def _look(root: Path) -> dict:
-    d = root / ".orch" / "tickets"
-    old = _read_index(root)
+    d, key = root / ".orch" / "tickets", os.path.realpath(root)
+    kept = _KEPT.get(key)
+    began = time.monotonic()
+    mark = _folder_mark(d) if _rest else None  # before the files: a later write moves it
+    if kept and mark:
+        stood = _STOOD.get(key)
+        if stood and stood[0] == mark and began - stood[1] < _rest:
+            return kept[0]
+    settled = bool(mark) and time.time_ns() - mark[1] > SETTLED_NS
+    old, behind = kept if kept else (_read_index(root), frozenset())
     files: dict = {}
-    changed = False
+    read: list[str] = []
     try:
         entries = list(os.scandir(d))
     except OSError:
@@ -287,23 +400,53 @@ def _look(root: Path) -> dict:
             ):
                 files[tid] = was
                 continue
-        changed = True
+        read.append(tid)
         row, sync, broken = _parse(Path(e.path), tid, sig[1])
         files[tid] = {"sig": sig, "row": row, "traced": sync}
         if row is None and broken is not None:  # no "broken": never kept, read again next look
             files[tid]["broken"] = broken
-    if (changed or set(files) != set(old)) and not _NO_WRITE.get():
+    behind = behind.union(read, old.keys() - files.keys())
+    due = not kept or len(behind) > WRITE_BEHIND or not index_path(root).exists()
+    if behind and due and not _NO_WRITE.get():
         _write_index(root, files)
+        behind = frozenset()
+    if key not in _KEPT and len(_KEPT) >= KEEP_ROOTS:
+        with contextlib.suppress(StopIteration, KeyError, RuntimeError):  # another thread may drop one too
+            del _KEPT[next(iter(_KEPT))]
+    _KEPT[key] = (files, behind)
+    # a file that could not be opened is asked again at the next look, so that look is a whole one
+    if settled and not any(f.get("row") is None and "broken" not in f for f in files.values()):
+        _STOOD[key] = (mark, began)
+    else:
+        _STOOD.pop(key, None)
     return files
+
+
+def _own(row: dict) -> dict:
+    """A copy the caller may change, its lists and dicts too: the kept entries stay as they were read."""
+    out = dict(row)
+    for k in ("steps", "waiting_on", "waits", "ext"):  # the fields of _row that hold one
+        if isinstance(out.get(k), dict | list):
+            out[k] = out[k].copy()
+    return out
 
 
 def rows(root: Path, include_hidden: bool = False) -> list[dict]:
     """One row per ticket, by creation time (as tickets.list_all), hidden tickets (Chat, Manager, sessions)
     left out unless include_hidden. Fresh on every call. The rows are copies the caller may change."""
     found = (f["row"] for f in _fresh(root).values())
-    out = [dict(r) for r in found if isinstance(r, dict) and (include_hidden or not r.get("hidden"))]
+    out = [_own(r) for r in found if isinstance(r, dict) and (include_hidden or not r.get("hidden"))]
     out.sort(key=lambda r: (str(r.get("created_at") or ""), r["id"]))  # a hand-edited number too
     return out
+
+
+def changed_since(root: Path, at: float, keep) -> bool:
+    """A ticket whose row passes `keep(row)` was written at `at` (epoch seconds) or later. From the same look
+    as rows(): no file is opened for it (needs.py: is an add-on's saved answer still right?)."""
+    ns = int(at * 1e9)
+    return any(
+        f["sig"][2] >= ns and isinstance(f.get("row"), dict) and keep(f["row"]) for f in _fresh(root).values()
+    )
 
 
 def broken(root: Path) -> list[str]:
@@ -346,6 +489,37 @@ def load_where(root: Path, keep, include_hidden: bool = False) -> list[dict]:
     return out
 
 
+class Kept:
+    """For a loop that needs a few fields of the same tickets again and again (ORCH-5790: the pull requests
+    watcher parsed every open ticket with its history each minute, also when nothing changed).
+    `shape(ticket)` gives the fields; it is kept while the ticket's file stays as it was and asked again
+    when it changed. One thread only; the caller does not change what it gets."""
+
+    def __init__(self, shape):
+        self.shape, self.have = shape, {}
+
+    def read(self, root: Path, keep) -> list[dict]:
+        """The shaped tickets whose index row passes `keep(row)`, hidden ones left out, by creation time."""
+        from orch import tickets
+        from orch.errors import Refused
+
+        have, out = {}, []
+        for tid, f in _fresh(root).items():
+            row = f.get("row")
+            if not isinstance(row, dict) or row.get("hidden") or not keep(row):
+                continue
+            was = self.have.get(tid)
+            if was is None or was[0] != f["sig"]:
+                try:
+                    was = (f["sig"], self.shape(tickets.load(root, tid)))
+                except (Refused, OSError, ValueError):
+                    continue  # not readable now: left out, as in a list, and read again next time
+            have[tid] = was
+            out.append((str(row.get("created_at") or ""), tid, was[1]))
+        self.have = have
+        return [t for _, _, t in sorted(out, key=lambda x: x[:2])]
+
+
 def any_shows_sync(root: Path) -> bool:
     """history.tickets_show_sync from the index: some ticket file carries sync's own traces."""
     return any(f.get("traced") for f in _fresh(root).values())
@@ -378,9 +552,18 @@ def children(root: Path, tid: str) -> list[dict]:
     """The rows of one ticket's sub-tickets, by creation time, hidden tickets left out (as rows()). One pass
     over the look, and only these rows are copied and sorted: rows() copies and sorts every row, 13 ms at
     10,000 tickets, and every Review card asks for its sub-tickets (ORCH-4889)."""
-    found = (f["row"] for f in _fresh(root).values())
-    out = [dict(r) for r in found if isinstance(r, dict) and r.get("parent") == tid and not r.get("hidden")]
+    out = [_own(r) for r in once("parents", root, lambda: _by_parent(root)).get(tid, ())]
     out.sort(key=lambda r: (str(r.get("created_at") or ""), r["id"]))
+    return out
+
+
+def _by_parent(root: Path) -> dict[str, list[dict]]:
+    """{parent id: its sub-tickets' rows}, hidden ones left out (200 Review cards ask in one pass)."""
+    out: dict[str, list[dict]] = {}
+    for f in _fresh(root).values():
+        r = f["row"]
+        if isinstance(r, dict) and isinstance(r.get("parent"), str) and not r.get("hidden"):
+            out.setdefault(r["parent"], []).append(r)
     return out
 
 

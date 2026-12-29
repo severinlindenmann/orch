@@ -17,7 +17,8 @@
        the earlier sessions load), why (ORCH-2201, inline only: {question:{id,text,options}|null, review:{text}|null, href, answer(text)->Promise<{ok,text}>}: a ticket that
        waits for the person; the choice starts with a "Why it waits" box, then Continue and a small Fresh start link), inline (true: the Start choice itself, drawn in place with no
        button or caret: the live page's pane of a ticket with no helper)}
-   Returns {el, update(changes), open(), close(), start(how), starting()}: start() is the main button's click from
+   Returns {el, update(changes), open(), close(), start(how), starting(), destroy()}: destroy() when the page takes the
+   button away (the page's one starter keeps every button it tells, and with it the page around it, ORCH-5752); start() is the main button's click from
    elsewhere on the page (a keyboard key, a second Start in the feed); start('fresh') a fresh start on the usual tool
    and model. Pages call update({running, sessions, runs, ...}) on every refresh;
    update({running:true}) also ends Starting. */
@@ -35,9 +36,9 @@
   /* The notices of a start come once, from the button that started it, even when the page drew that button again
      (two buttons of one ticket, a notice that closed): ticket -> {name, toast} of the start in progress. */
   const said = new Map();
-  const starterFor = send => {
+  const starterFor = () => {
     if (UI.startStarter) return UI.startStarter;
-    const st = UI.startStarter = S.starter({send: (op, args) => send(op, args)});
+    const st = UI.startStarter = S.starter();
     st.subscribe(e => {
       const w = said.get(e.ticket);
       if (!w) return;
@@ -69,13 +70,14 @@
     o = Object.assign({label: 'Start helper', continueLabel: 'Continue', style: 'outline'}, o || {});
     const me = 'start-' + (++uid);
     let sendNow = o.send;
-    const starter = starterFor((op, args) => sendNow(op, args));
+    const starter = starterFor();
     const wrap = el('span', 'start-split');
     if (o.align) wrap.dataset.align = o.align;
     const whyLine = el('p', 'start-why');
     whyLine.hidden = true;
     /* o.fix(reason): the page's one way out of a greyed start (ORCH-3732: the Sign in button of a helper tool that
-       needs it), shown under the reason; null when the reason has none (already in line, no tool) */
+       needs it), shown under the reason; null when the reason has none (already in line, no tool). The inline choice (the
+       Live panel) has no main button, so it shows it under the first line with that reason (ORCH-4886). */
     const fixSlot = el('span', 'start-fix');
     fixSlot.hidden = true;
     host.replaceChildren(wrap, whyLine, fixSlot);
@@ -98,6 +100,16 @@
       const p = S.places(o.runs, o.settings, o.line);
       return Object.assign({starting: starter.starting(o.ticket), running: !!o.running, inLine: !!S.inLine(p, o.ticket), tools: pickOf().tools, unavailable:unavailable(extra?.how, extra?.row)}, extra || {});
     };
+    let fixedNow = new Set(); /* the reasons whose way out this draw of the inline choice already shows: once each */
+    function inlineFix(reason, box) {
+      if (!o.inline || typeof o.fix !== 'function' || fixedNow.has(reason)) return;
+      const fix = o.fix(reason);
+      if (!fix) return;
+      fixedNow.add(reason);
+      const slot = el('span', 'start-fix');
+      slot.append(fix);
+      box.append(slot);
+    }
     /* A greyed button and its reason: the reason is a visible line, tied to the button with aria-describedby. */
     function greyable(btn, reason, box) {
       if (!reason) return btn;
@@ -106,6 +118,7 @@
       w.id = me + '-why-' + (box.children.length + 1);
       btn.setAttribute('aria-describedby', w.id);
       box.append(w);
+      inlineFix(reason, box);
       return btn;
     }
     /* A small picker (owner, ORCH-484: tool and model as two small selects; the kit's select.js dresses them). */
@@ -149,6 +162,7 @@
       return li;
     }
     function body() {
+      fixedNow = new Set();
       /* while the list loads, Continue shows only when the page does not know the ticket never ran (o.hasSessions) */
       const v = view(), lastRow = S.last(v.rows), hasLast = !!lastRow || (v.state === 'loading' && o.hasSessions !== false), name = o.name || 'this ticket';
       const p = S.places(o.runs, o.settings, o.line), at = S.inLine(p, o.ticket);
@@ -242,7 +256,7 @@
       main.dataset.start = hasLast ? 'continue' : 'fresh';
       main.addEventListener('click', () => { if (hasLast) go([['run.start', {ticket: o.ticket}]], 'continue'); else { const pk = pickOf(); go(S.freshOps(o.ticket, pk, pk.tools.usual, pk.cur), 'fresh'); } });
       const reason = hasLast ? S.why('continue', ctx()) : S.why('fresh', ctx({how: 'fresh'}));
-      if (reason) { main.disabled = true; row.append(main, el('p', 'start-why', reason)); } else row.append(main);
+      if (reason) { main.disabled = true; row.append(main, el('p', 'start-why', reason)); inlineFix(reason, row); } else row.append(main);
       if (hasLast) {
         const fl = attr(el('button', 'btn ghost sm live-why-link', 'Fresh start…'), {type: 'button', 'aria-expanded': String(freshOpen)});
         fl.dataset.key = 'start-fresh-link';
@@ -319,7 +333,7 @@
       if (first === null) return;
       isOpen = false;
       said.set(o.ticket, {name: o.name || 'The ticket', toast, again: left => go(ops, how, left && left.length ? left : null)});
-      starter.start(o.ticket, rest || [...(first || []), ...ops]).then(r => {
+      starter.start(o.ticket, rest || [...(first || []), ...ops], (op, args) => sendNow(op, args)).then(r => {
         if (r && r.ok && !r.again) {
           picks.delete(o.ticket);
           /* ORCH-3412: the earlier outside session ended; said once (the click's key stays in the page's state otherwise) */
@@ -356,7 +370,9 @@
           go(S.freshOps(o.ticket, pk, pk.tools.usual, pk.cur), 'fresh');
         });
       }
-      const menu = menuNow = el('details', 'menu');
+      /* inside a menu in the top layer (a row's "…", kit menu-layer) the choice opens there too: a pop drawn inside
+         that menu would be cut by it (ORCH-5356) */
+      const menu = menuNow = el('details', host.closest && host.closest('.menu-layer') ? 'menu menu-layer' : 'menu');
       if (isOpen && !busyNow) menu.open = true;
       const sum = attr(el('summary', 'btn ' + o.style + ' sm'), {'aria-label': 'Other ways to start'});
       sum.append(attr(el('span', 'chev'), {'aria-hidden': 'true'}));
@@ -391,12 +407,23 @@
       fixSlot.hidden = !fix;
       if (focus) wrap.querySelector(focus)?.focus({preventScroll: true});
     }
-    const off = starter.subscribe(e => {
+    /* ORCH-5752: the starter lives as long as the page, so a button it still tells keeps its whole old table in memory.
+       destroy() takes it out; one that was taken away without it goes at the next start of ANY ticket. A button built
+       before its notice is on the page was never shown: it stays. */
+    let off = null, shown = false;
+    const look = () => { if (wrap.isConnected) shown = true; return wrap.isConnected !== false; };
+    const stop = () => { if (off) off(); off = null; };
+    const listen = () => { if (!off) off = starter.subscribe(told); };
+    function told(e) {
+      const here = look();
+      if (!here && (shown || e.ticket === o.ticket)) { stop(); return; } /* the page painted a new button */
       if (e.ticket !== o.ticket) return;
-      if (wrap.isConnected === false) { off(); return; } /* the page painted a new button */
       const hadFocus = !!document.activeElement && wrap.contains(document.activeElement);
       render(hadFocus ? '[data-start="main"]' : null);
-    });
+    }
+    listen();
+    look();
+    queueMicrotask(look); /* a notice puts its button on the page right after building it */
     let lastSig = '';
     render();
     return {
@@ -404,6 +431,7 @@
       starting: () => starter.starting(o.ticket),
       update(changes) {
         Object.assign(o, changes || {});
+        if (look()) listen(); /* put back on the page after it was taken out */
         if (changes && changes.send) sendNow = changes.send;
         if (o.running) starter.seen(o.ticket, true);
         /* polling calls this often: draw again only when what the button shows changed, so an open picker stays open */
@@ -421,6 +449,7 @@
         return go([['run.start', {ticket: o.ticket}]], S.main(view(), o).what);
       },
       close() { isOpen = false; render(); },
+      destroy: stop,
     };
   };
 })();

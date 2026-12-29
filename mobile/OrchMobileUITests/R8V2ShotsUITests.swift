@@ -12,7 +12,7 @@ final class R8V2ShotsUITests: XCTestCase {
     }
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES", "-undoSeconds", "60"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES", "-undoSeconds", "60"] + extra
         app.launch()
         return app
     }
@@ -24,7 +24,7 @@ final class R8V2ShotsUITests: XCTestCase {
 
     func testTicketChatAndInfo() throws {
         var app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
-        XCTAssertTrue(el(app, "answer-TIMESTAMP").waitForExistence(timeout: 15))
+        XCTAssertTrue(el(app, "request-option-timestamp").waitForExistence(timeout: 15))
         try shot(app, "ticket-questions")
         el(app, "composer-attach").tap()
         XCTAssertTrue(app.buttons["media-close"].waitForExistence(timeout: 10))
@@ -38,8 +38,8 @@ final class R8V2ShotsUITests: XCTestCase {
 
     func testOfflineWait() throws {
         let app = launch(["-mockFail", "YES", "-openChat", "ws_pilatus001"])
-        let general = app.buttons["general-ws_pilatus001"]; if general.waitForExistence(timeout: 15) { general.tap() }
-        let field = el(app, "composer-field"); XCTAssertTrue(field.waitForExistence(timeout: 15))
+        let general = app.buttons["general-ws_pilatus001"]; if general.waitToTap(timeout: 15) { general.tap() }
+        let field = el(app, "composer-field"); XCTAssertTrue(field.waitToTap(timeout: 15))
         field.tap(); field.typeText("Please remind me about the car tax."); el(app, "composer-send").tap()
         XCTAssertTrue(app.descendants(matching: .any)["receipt-queued"].waitForExistence(timeout: 10), "the clock marks the waiting message")
         XCTAssertFalse(app.staticTexts["Waiting · will send when online"].exists, "the offline banner says it; no caption per bubble")
@@ -54,7 +54,7 @@ final class R8V2ShotsUITests: XCTestCase {
         app.buttons["artifact-comment"].tap()
         app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.2)).tap()
         let text = app.textViews["pin-text"].firstMatch.exists ? app.textViews["pin-text"] : app.textFields["pin-text"]
-        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        XCTAssertTrue(text.waitToTap(timeout: 10))
         text.tap(); text.typeText("Make the menu button a little bigger.")
         try shot(app, "artifact-pin")
     }

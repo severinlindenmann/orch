@@ -1,0 +1,153 @@
+{
+  "about": "A question with the reason for its recommended option (relay-api.md, Questions; ORCH-6361). valid: messages that pass message.schema.json, with the line the phone and the web app show under the question (shows: null = no line). invalid: bodies the schema refuses.",
+  "valid": [
+    {
+      "name": "with-a-reason",
+      "message": {
+        "schema": "orch.msg/1",
+        "id": "m_qbc0000000000001",
+        "from": "ws_pilatus001",
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-27T09:10:00Z",
+        "ticket": "t_7k3f9q",
+        "body": {
+          "question_id": "q1",
+          "title": "Timestamps in the export",
+          "text": "Which column type for the export?",
+          "options": [
+            "TIMESTAMP",
+            "DATE"
+          ],
+          "recommended": "TIMESTAMP",
+          "because": "The old files carry a time of day; DATE would lose it."
+        }
+      },
+      "shows": {
+        "option": "TIMESTAMP",
+        "reason": "The old files carry a time of day; DATE would lose it."
+      }
+    },
+    {
+      "name": "no-reason-no-line",
+      "message": {
+        "schema": "orch.msg/1",
+        "id": "m_qbc0000000000002",
+        "from": "ws_pilatus001",
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-27T09:10:00Z",
+        "ticket": "t_7k3f9q",
+        "body": {
+          "question_id": "q1",
+          "title": "Timestamps in the export",
+          "text": "Which column type for the export?",
+          "options": [
+            "TIMESTAMP",
+            "DATE"
+          ],
+          "recommended": "TIMESTAMP"
+        }
+      },
+      "shows": null
+    },
+    {
+      "name": "a-reason-without-a-suggestion-says-nothing",
+      "message": {
+        "schema": "orch.msg/1",
+        "id": "m_qbc0000000000003",
+        "from": "ws_pilatus001",
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-27T09:10:00Z",
+        "ticket": "t_7k3f9q",
+        "body": {
+          "question_id": "q1",
+          "title": "Timestamps in the export",
+          "text": "Which column type for the export?",
+          "options": [
+            "TIMESTAMP",
+            "DATE"
+          ],
+          "recommended": null,
+          "because": "The old files carry a time of day; DATE would lose it."
+        }
+      },
+      "shows": null
+    },
+    {
+      "name": "a-suggestion-that-is-no-option-says-nothing",
+      "message": {
+        "schema": "orch.msg/1",
+        "id": "m_qbc0000000000004",
+        "from": "ws_pilatus001",
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-27T09:10:00Z",
+        "ticket": "t_7k3f9q",
+        "body": {
+          "question_id": "q1",
+          "title": "Timestamps in the export",
+          "text": "Which column type for the export?",
+          "options": [
+            "TIMESTAMP",
+            "DATE"
+          ],
+          "recommended": "TEXT",
+          "because": "The old files carry a time of day; DATE would lose it."
+        }
+      },
+      "shows": null
+    },
+    {
+      "name": "only-spaces-is-no-reason",
+      "message": {
+        "schema": "orch.msg/1",
+        "id": "m_qbc0000000000005",
+        "from": "ws_pilatus001",
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-27T09:10:00Z",
+        "ticket": "t_7k3f9q",
+        "body": {
+          "question_id": "q1",
+          "title": "Timestamps in the export",
+          "text": "Which column type for the export?",
+          "options": [
+            "TIMESTAMP",
+            "DATE"
+          ],
+          "recommended": "TIMESTAMP",
+          "because": "   "
+        }
+      },
+      "shows": null
+    }
+  ],
+  "invalid": [
+    {
+      "name": "two-lines",
+      "body": {
+        "because": "One\nTwo"
+      }
+    },
+    {
+      "name": "too-long",
+      "body": {
+        "because": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    {
+      "name": "empty",
+      "body": {
+        "because": ""
+      }
+    },
+    {
+      "name": "not-text",
+      "body": {
+        "because": 1
+      }
+    }
+  ]
+}

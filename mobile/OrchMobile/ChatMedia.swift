@@ -34,8 +34,11 @@ enum FileFace {
     static let textExtensions: Set<String> = ["txt", "md", "markdown", "log", "json", "jsonl", "ndjson", "csv", "tsv"]
     static let archiveExtensions: Set<String> = ["zip", "gz", "tgz", "tar", "bz2", "xz", "7z", "rar"]
     static let audioExtensions: Set<String> = ["m4a", "mp3", "aac", "wav", "caf", "aiff", "opus", "ogg"]
-    /// Videos the phone plays in the chat (AVFoundation reads these).
-    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
+    /// Videos the phone plays in the app: AVFoundation reads these, except the web ones (`webVideoExtensions`).
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm"]
+    /// What helpers record in a browser: only WebKit plays it (`WebVideoPlayer`), not AVFoundation or Quick Look.
+    static let webVideoExtensions: Set<String> = ["webm"]
+    static func isWebVideo(_ name: String) -> Bool { webVideoExtensions.contains(ext(name)) }
     static let pictureExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp"]
 
     static func ext(_ name: String) -> String {
@@ -94,6 +97,23 @@ enum FileFace {
         return parts.joined(separator: " · ")
     }
 
+    /// What a tap on a file that is here does: play it, open it in the app, or hand it to another app.
+    static func action(name: String, mime: String? = nil) -> String {
+        switch kind(name: name, mime: mime) {
+        case .video, .audio: return opensInApp(name: name, mime: mime) ? "Play" : "Share"
+        default: return opensInApp(name: name, mime: mime) ? "Open" : "Share"
+        }
+    }
+    static func opensInApp(name: String, mime: String? = nil) -> Bool {
+        let file = ArtifactItem.previewName(name)
+        return opensAsText(name: name, mime: mime) || file.previewable || isWebVideo(file.safe)
+    }
+    /// "18 KB · opens in another app".
+    static func detail(name: String, mime: String? = nil, size bytes: Int?) -> String {
+        [bytes.map(size), opensInApp(name: name, mime: mime) ? word(kind(name: name, mime: mime)) : "opens in another app"]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
     /// A message attachment the chat plays itself (voice note, audio file, video) instead of a file card.
     static func playsInline(_ a: MessageAttachment) -> Bool { isVoice(a) || isVideo(a) }
     static func isVoice(_ a: MessageAttachment) -> Bool {
@@ -124,9 +144,12 @@ enum FileFace {
 
 /// "0:24" for a video or a voice note; nil until the length is known.
 enum MediaClock {
+    /// 99:59:59, the longest length a clock text shows.
+    static let longest: Double = 359_999
     static func text(_ seconds: Double?) -> String? {
         guard let seconds, seconds.isFinite, seconds > 0 else { return nil }
-        let s = Int(seconds.rounded())
+        // a length is data from outside: one no clock can show stops at the longest (`Int(1e300)` would stop the app)
+        let s = Int(min(seconds, longest).rounded())
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
 }

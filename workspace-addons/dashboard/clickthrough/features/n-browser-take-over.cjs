@@ -13,7 +13,7 @@ module.exports = {
   covers: ['page:home'],
   async run({ page, open, reload, must, text, orch, workspace, addonOn, addonOff, until }) {
     await open('#home');
-    addonOn('browse');
+    await addonOn('browse');
     await until(s => (s.addons || []).some(a => a.dashboard?.panel === 'browser'), 'the Browser tab');
     const tid = JSON.parse(orch('ticket', 'new', 'Download the October invoices from the supplier portal', '--json')).id;
     const run = path.join(workspace, '.orch', 'addons', 'browse', 'run', tid);

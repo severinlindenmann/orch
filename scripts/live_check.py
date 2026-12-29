@@ -20,7 +20,7 @@ outside job itself when GitHub's own hourly plan dropped it (issue #2657).
 Writes one result (format orch.livecheck/1, see docs/live-check.md) to --out and a short text to stdout.
 Exit 0 = every check passed (skipped parts are not failures), 1 = at least one failed, 3 (--where outside
 only) = every failure was this machine not reaching the servers at all, so live-check.yml tries on three
-fresh GitHub machines at once and is red when none of them gets through.
+fresh GitHub machines at once and is red when none gets through (only a warning when all were Amazon's).
 """
 
 from __future__ import annotations
@@ -606,7 +606,7 @@ def text(res: dict) -> str:
     if res.get("unreachable"):
         head.append(
             "No connection to the servers at all from this machine (exit 3: on GitHub three other "
-            f"machines try at once and it is red when none gets through). {res['network']}"
+            f"machines try at once, and their result counts). {res['network']}"
         )
     return "\n".join([*head, *(f"{mark[c['ok']]} {c['name']}: {c['detail']}" for c in res["checks"])])
 

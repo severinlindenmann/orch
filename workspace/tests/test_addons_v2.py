@@ -75,6 +75,20 @@ def test_new_keys_default_and_reserved_names(tmp_path):
         assert n in addons.RESERVED
 
 
+def test_reserved_names_are_the_same_list_in_the_contract():
+    """addons.RESERVED says "same list as contracts/addon-manifest.schema.json": `counts` was reserved in the
+    code only, so a manifest named counts passed the contract check and was refused by orch."""
+    import json
+    from pathlib import Path
+
+    schema = json.loads(
+        (Path(__file__).resolve().parents[2] / "contracts" / "addon-manifest.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert set(schema["properties"]["name"]["not"]["enum"]) == set(addons.RESERVED)
+
+
 def test_gitignore_added_on_add_removed_on_remove(proj, run, tmp_path, monkeypatch, uv_calls):  # noqa: F811
     import subprocess
 
@@ -212,3 +226,36 @@ def test_dashboard_place_is_nav_or_settings(tmp_path):
     for n, bad in enumerate(('place = "side"\n', "place = 3\n", 'place = ""\n')):
         with pytest.raises(Refused):
             addons.folder_manifest(make_addon(tmp_path / f"c{n}", mutate=with_(bad)))
+
+
+def _finish_log(age_hours, *lines):
+    from datetime import datetime, timedelta
+
+    from orch import winfinish
+
+    log = winfinish.log_path(addons.home())
+    log.parent.mkdir(parents=True, exist_ok=True)
+    stamp = f"{datetime.now() - timedelta(hours=age_hours):%Y-%m-%d %H:%M:%S}"
+    log.write_text("".join(f"{stamp} {x}\n" for x in lines), encoding="utf-8")
+
+
+IN_USE = (
+    "RESULT fail: still in use after 120s: C:\\x\\orch-workspace. Nothing was changed. Run the command again."
+)
+
+
+def test_the_list_says_that_the_last_change_did_not_finish(proj, run):  # noqa: F811
+    """On Windows adding ends in the background and says: check with orch addon list. When that failed the
+    list only said "No add-ons are installed" (seen on a real Windows 11, ORCH-6570)."""
+    _finish_log(0, "RESULT ok: orch updated", IN_USE)
+    code, out, err = run("addon", "list")
+    assert code == 0 and "did not finish" in err and "nothing was changed" in err and "C:" not in err
+    code, out, err = run("addon", "list", "--json")
+    assert code == 0 and isinstance(json.loads(out), list)
+
+
+def test_the_list_is_quiet_after_a_change_that_worked_or_long_ago(proj, run):  # noqa: F811
+    _finish_log(0, IN_USE, "RESULT ok: dashboard installed and turned on")
+    assert "did not finish" not in run("addon", "list")[2]
+    _finish_log(30, IN_USE)
+    assert "did not finish" not in run("addon", "list")[2]

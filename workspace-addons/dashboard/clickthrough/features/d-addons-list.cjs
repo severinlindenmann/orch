@@ -14,7 +14,7 @@ module.exports = {
     await open('#home');
     const before = await until(() => true, 'the state');
     const wasOn = new Set((before.settings?.addons || []).filter(a => a.active).map(a => a.name));
-    for (const name of ON) addonOn(name);
+    for (const name of ON) await addonOn(name);
     const st = await until(s => ON.every(n => (s.settings?.addons || []).some(a => a.name === n && a.active)), 'eight add-ons on');
     const installed = st.settings.addons.filter(a => a.name !== 'dashboard').map(a => a.name);
     must(installed.length >= ON.length, 'the state lists ' + installed.length + ' add-ons');

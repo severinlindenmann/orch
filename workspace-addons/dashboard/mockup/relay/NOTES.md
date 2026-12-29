@@ -72,6 +72,8 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
   Own messages say "Sent" or "Not sent yet"; a handed-over task is a small card "Waiting for Marketing".
 - RP4 A: an incoming task is one card "Task from Marketing": their words in quotes, what allowing does, then
   "Allow this task", "Always allow tasks from Marketing", "Decline". No "Allow once". Mirrors blocks.js and relay_view.py.
+  Replaced 27 Dec 2026 (ORCH-6254): the card of a request, two tiles "Do it" and "Decline"; "always" is in Settings > Relay.
+  A talk that went on by itself more than twice: tiles "Go on" and "Stop here" under their last words.
 
 ## 27 Nov 2026 (ORCH-2348, receipts)
 
@@ -262,3 +264,9 @@ Product-source preview also covers the chosen c305 wording, field errors, dirty 
   messages and files both ways, You may / They may for giving tasks and starting work, last message, Open in Chat) and
   the phones in a row below. Looks: master `widgets.css` `.wsc-*`, gallery "Workspace contact cards". The draft
   folders of ORCH-4219 were never committed and are gone.
+
+## 24 Dec 2026 — the relay gives no answer (ORCH-5125)
+
+`relay.html?state=away`: the status reads "Not reachable", one notice says messages wait and go out by
+themselves, and no workspace or phone card says online or offline. No new component. Mirrors relay_view.py and
+blocks.js (`unreachable`).

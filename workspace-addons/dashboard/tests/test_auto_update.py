@@ -16,7 +16,6 @@ def test_switch_op_is_a_plain_config_set_and_needs_on_or_off():
     assert actions.build_argv("update.auto", {"on": False})[:4] == ["config", "set", "update.auto", "off"]
     with pytest.raises(actions.BadRequest):
         actions.build_argv("update.auto", {"on": "yes"})
-    assert actions.needs_session("update.auto")  # a watch-only page cannot turn it on
 
 
 def test_got_it_clears_the_note_only_with_a_page_session(ws):
@@ -199,3 +198,25 @@ def test_restart_dashboard_whose_run_ended_can_be_tried_again_at_once(ws):
     assert code == 202
     code, _ = update.start_restart(ws, "orch", {}, start=lambda argv, **k: 1, now=1005.0)
     assert code == 202
+
+
+def test_closing_the_server_ends_its_background_looks(ws):
+    """ORCH-6267: the loops went on after server_close and, in a test run, wrote an update attempt into
+    whichever later test's orch home was set."""
+    import threading
+
+    from orch import pagesession
+
+    from orch_dashboard.server import make_server
+
+    def looks():
+        return {t for t in threading.enumerate() if t.name in ("autoupdate", "relay-pull")}
+
+    before = looks()
+    srv = make_server(ws, 0, orch_bin=pagesession.SELF)
+    started = looks() - before
+    assert {t.name for t in started} == {"autoupdate", "relay-pull"}
+    srv.server_close()
+    for t in started:
+        t.join(5)
+    assert not [t.name for t in started if t.is_alive()]

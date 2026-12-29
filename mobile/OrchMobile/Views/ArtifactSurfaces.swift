@@ -8,10 +8,18 @@ enum ArtifactSurfaceContent {
     case publish(PublishContent)
     case data(Data, name: String, mime: String)
     case quickLook(URL)
+    /// A .webm video: Quick Look cannot play it, WebKit can.
+    case webVideo(URL)
     case shareOnly(URL, name: String, size: Int)
     case link(URL)
     /// A code or text file, shown as text in the app (ORCH-3434): nothing in it runs.
     case text(String, name: String)
+
+    /// "Looks good" can be said about what is on screen here, a video or a sound too (ORCH-6277); a file only another app
+    /// shows, or a page behind a button, was not seen.
+    var canApprove: Bool {
+        switch self { case .shareOnly, .link: false; default: true }
+    }
 }
 
 /// A code or text file as plain monospaced lines: scrolls both ways, selectable; very long files show their start.
@@ -97,6 +105,8 @@ struct HTMLSurface: UIViewRepresentable {
     var commentMode: Bool
     let store: PinStore
     var onFailure: (String) -> Void = { _ in }
+    /// The page is on screen (a card on Needs you then measures it, ORCH-6361).
+    var onFinished: ((WKWebView) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -168,7 +178,7 @@ struct HTMLSurface: UIViewRepresentable {
             else if let pin = AnchorMaker.html(fromScript: message.body) { parent.store.beginPin(anchor: pin.anchor, place: pin.place) }
         }
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { sync(webView, force: true) }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { sync(webView, force: true); parent.onFinished?(webView) }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -220,7 +230,11 @@ struct PDFSurface: UIViewRepresentable {
             lastPins = parent.store.pins
             for i in 0..<document.pageCount {
                 guard let page = document.page(at: i) else { continue }
-                for annotation in page.annotations where annotation is PinAnnotation { page.removeAnnotation(annotation) }
+                for annotation in page.annotations where annotation is PinAnnotation {
+                    annotation.shouldDisplay = false   // a removed pin stays painted until the page is told to draw again
+                    page.removeAnnotation(annotation)
+                    view.annotationsChanged(on: page)
+                }
                 let box = page.bounds(for: .cropBox)
                 for pin in parent.store.pins where pin.place.page == i + 1 {
                     let point = CGPoint(x: box.minX + box.width * pin.place.x, y: box.maxY - box.height * pin.place.y)

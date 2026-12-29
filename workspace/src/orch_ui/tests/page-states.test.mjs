@@ -60,3 +60,19 @@ test('settingsButton: gear and the word Settings, outline, to the add-on setting
   assert.equal(b.textContent.trim(), 'Settings');
   assert.equal(b.dataset.key, 'addon-settings');
 });
+
+test('failText: the server\'s plain sentence is kept, anything raw becomes one plain sentence (ORCH-4856)', () => {
+  const {failText} = load();
+  const off = 'orch did not answer. Try again in a moment.', no = 'That did not work. Try again.';
+  assert.equal(failText(503, 'The list is busy. Try again.'), 'The list is busy. Try again.');
+  assert.equal(failText(400, '{"error": "Ask with at most 6 fields."}'), 'Ask with at most 6 fields.');
+  assert.equal(failText(403, 'Turn it on and/or ask your admin.'), 'Turn it on and/or ask your admin.');
+  for (const raw of ['', null, '{"error": 5}', '{"a": 1}', '{broken', '[1]', '<html>x</html>', "[Errno 13] Permission denied: 'x'", 'Read /Users/lea/x.json first.',
+    'C:\\ws\\x.json is a link.', 'See .orch/run/x.log', 'TypeError: Failed to fetch', 'Load failed', '{"error": "[WinError 5] Access is denied"}', 'x'.repeat(301)]) {
+    assert.equal(failText(503, raw), off, String(raw));
+    assert.equal(failText(409, raw), no, String(raw));
+  }
+  assert.equal(failText(0, ''), off);
+  assert.equal(failText(200, ''), off, 'an answer that is not the data');
+  assert.equal(failText(409, '', 'It could not be opened.'), 'It could not be opened.');
+});

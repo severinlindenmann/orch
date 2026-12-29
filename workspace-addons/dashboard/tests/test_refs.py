@@ -181,10 +181,10 @@ def test_links_get_one_view_from_the_core_module():
         "Pull request",
     )
     assert (camp["view"]["label"], camp["view"]["status"]) == (
-        "Reference",
+        "Link",
         "live",
     )  # its add-on is off: the state stays
-    assert internal["view"]["label"] == "Reference"
+    assert internal["view"]["label"] == "Link"
     snap = {"refs": [{"kind": "github-pr", "url": "https://github.com/a/b/pull/4", "status": "merged"}]}
     data.add_link_views([snap], [])  # a shared copy names no add-on
     assert (snap["refs"][0]["view"]["label"], snap["refs"][0]["view"]["status"]) == ("GitHub", "merged")
@@ -193,11 +193,9 @@ def test_links_get_one_view_from_the_core_module():
 def test_page_renders_links_with_text_only_and_safe_hrefs():
     src = webjs.all_js()
     for fn in (
-        "function linkRow",
+        "function refRow",
         "function linksCard",
         "function fieldSections",
-        "function cardLinks",
-        "function linkGroups",
     ):
         assert fn in src
     body = src[src.index("// ---- Ticket links and add-on fields") : src.index("function liveLinkFor")]
@@ -226,6 +224,10 @@ def test_a_link_always_shows_its_real_host_and_no_borrowed_site_icon():
     v = t["refs"][0]["view"]
     assert (v["label"], v["icon"], v["host"]) == ("GitHub PR", "link", "evil.example")
     assert (v["shown_type"], v["host_head"], v["domain"]) == ("Link", "", "evil.example")
+    assert v["known"] is False  # the page then names the site on the row (#6853)
+    own = {"refs": [{"kind": "gh-like", "url": "https://github.com/acme/app/pull/1"}]}
+    data.add_link_views([own], kinds)
+    assert own["refs"][0]["view"]["known"] is True
 
 
 def test_link_type_is_an_allowlist_and_the_domain_is_the_registrable_part():
@@ -258,44 +260,11 @@ def test_link_type_is_an_allowlist_and_the_domain_is_the_registrable_part():
     assert data.host_parts("https://www.github.com/a") == ("", "github.com")
     assert data.host_parts("https://shop.example.co.uk/") == ("shop.", "example.co.uk")
     assert data.host_parts("http://10.0.0.5:8080/") == ("", "10.0.0.5")
-    src = webjs.all_js()
-    css = (data.Path(data.__file__).parent / "web" / "style.css").read_text()
-    assert (
-        "if (bh !== linkHost(v)) return" in src
-        and "h('span', {className:'lk-dom'}" in src
-        and ".lk .t .lk-dom{flex:none" in css
-        and "direction:rtl" in css
-    )
-
-
-def test_a_host_the_browser_reads_differently_is_shown_as_a_plain_link():
-    """Parser differential: Python reads evil.example, the browser github.com; the page then shows the browser's."""
-    import shutil
-    import subprocess
-
-    if not shutil.which("node"):
-        pytest.skip("node is not installed")
-    url = "https://github.com\\@evil.example/"
-    head, dom = data.host_parts(url)
-    src = webjs.all_js()
-    lines = [
-        ln for ln in src.splitlines() if ln.strip().startswith(("const browserHost =", "const linkHost ="))
-    ]
-    assert len(lines) == 2
-    js = (
-        "\n".join(lines)
-        + f"\nconsole.log(JSON.stringify([browserHost({json.dumps(url)}), linkHost({json.dumps({'host_head': head, 'domain': dom})})]))"
-    )
-    browser, ours = json.loads(
-        subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout
-    )
-    assert browser == "github.com" and ours == "evil.example"  # differ -> linkSub shows "Link · github.com"
 
 
 def test_reference_ops_reach_core_for_all_four_kinds(ws, tmp_path):
     import sys
 
-    pytest.importorskip("cryptography")  # the real CLI runs in a subprocess; this venv may lack the core deps
     command = tmp_path / "orch-core"
     src = Path(__file__).resolve().parents[3] / "workspace" / "src"
     command.write_text(

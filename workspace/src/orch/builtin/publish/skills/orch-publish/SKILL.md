@@ -20,10 +20,15 @@ files and check again. A pass checks local files only; it does not test a deploy
 {{^connected}}
 ## Connect
 
-The user gets a connect line from the publish admin. Run exactly that line:
+The user gets a short text from the publish admin. Ask them to run this in their terminal (macOS, Linux or
+PowerShell); orch asks for the token with hidden typing:
 
-    orch publish connect <url> --workspace <ws_id> --token <token>
+    orch publish connect <url> --workspace <ws_id>
     orch publish profile --description "<one sentence: what this workspace is for>" --tags a,b
+
+For an unattended connection, pass the admin text directly as standard input to `orch publish connect --paste`
+using a tool's separate input stream. Never put the text or token in a shell command, heredoc, here-string,
+command log or project file. If no separate input stream is available, leave connection to the person.
 
 The profile change waits for the owner's approval. Then this skill is rewritten with what you may share.
 {{/connected}}
@@ -51,7 +56,9 @@ The profile change waits for the owner's approval. Then this skill is rewritten 
     orch publish extend <f_id> --days 30               # keep the same link longer
     orch publish file report-v2.pdf --replace <f_id>   # new content behind the same link (only on the computer that shared it)
 
-It prints the full link on its own line (it ends in `#k=` and a long key). Give the user that whole line.
+It prints the full link on its own line (it ends in `#k=` and a long key). Give the user that whole line;
+`orch publish list` shows it again on the computer that shared it. A file you made for a ticket can be shared
+straight from the ticket's artifacts folder.
 
 **The preview chats show is on by default and NOT encrypted**: a small copy of a photo or picture, else only the kind of
 file, never its name. Decide before you share:
@@ -64,6 +71,18 @@ file, never its name. Decide before you share:
 
 Look at the picture whose path it prints, and put it on the ticket next to the link.
 {{/files}}
+{{#raw}}
+
+**A plain download link** (a print shop or another program fetches the file by its address)
+
+    orch publish file book.pdf --raw --hours 24 --yes  # one file up to 200 MB, 1-168 hours, link ends in the file name
+    orch publish delete <f_id>                         # stop it before its end
+
+This file is NOT encrypted: anyone with the link can download it, and the publish server can read it. Use it only
+when the other side cannot open a normal link. Before `--yes`, ask the person with `orch ask` and name the file, or
+every file of the batch, who gets the link and for how long; their yes covers only those files. It cannot be kept
+longer or replaced: share it again.
+{{/raw}}
 {{#apps}}
 
 **Put a small app online**
@@ -76,7 +95,9 @@ Look at the picture whose path it prints, and put it on the ticket next to the l
     orch publish app tracker --no-auth               # an open link, only when the user asks
 {{/public}}
     orch publish app tracker --new-token             # a new view link; the old one stops working
-                                                     # helpers deploy one app one at a time; editing it over several
+                                                     # may take several minutes: give the command 15, or run it
+                                                     # in the background
+                                                     # helpers deploy one app at a time; editing it over several
                                                      # steps: orch lock take deploy:tracker first (orch skill)
     orch publish settings tracker --private --days 30  # change a deployed app without a new upload (also
                                                      # --public, --auth, --no-auth, --permanent, --new-token)
@@ -128,5 +149,5 @@ The owner approves it before it takes effect; `orch publish profile` shows what 
 
 ## Rules
 - Publish only what the user asked for. Never anything from `.orch/secrets/` or a file with keys or passwords.
-- Maximum file size: 100 MB.
+- Maximum file size: what your publish server takes (`orch publish whoami` shows it; 100 MB unless it was raised){{#raw}}. Plain links: 200 MB{{/raw}}.
 - `orch publish whoami` shows what this workspace may share. If something is refused, tell the user the plain reason.

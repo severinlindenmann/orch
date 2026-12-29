@@ -25,6 +25,7 @@ function harness(routes, {boot = 'b1'} = {}) {
   const c = vm.createContext({
     window, fetch, setTimeout: fn => setTimeout(fn, 0), Promise, Object, JSON, String, Uint8Array, Math, Error,
     encodeURIComponent, snapshot: false, state: {rev: 'r1', tickets: []}, writing: 0, mutation: 0, refreshAgain: false,
+    served: null, saving: new Map(), savedOver: false, savingEnd: id => c.saving.delete(id),
     starting: new Set(), startedAt: new Map(),
     busyOn: () => null, busyOff() {}, ticketOf: () => null, render() {}, refresh() {},
     accept: next => { accepted.push(next); c.state = next; },

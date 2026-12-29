@@ -207,7 +207,7 @@ def turn_on(root: Path) -> dict:
     that offers sign-in. Returns the status."""
     from orch import pagelaunch, tickets
 
-    if tickets._helper_tool() is not None and not pagelaunch.is_test_workspace(root):
+    if tickets.helper_tool() is not None and not pagelaunch.is_test_workspace(root):
         raise Refused("Only a person can change how people sign in. Run this in your own terminal.")
     cfg = net.load_service(root, "relay")  # not connected: says how to connect
     try:
@@ -446,10 +446,10 @@ def _start_refusal(cfg: dict, e: Refused, origin: str = "") -> Refused:
     if st == 429:
         return Refused("Too many sign-in attempts were started. Wait a minute, then try again.")
     if st == 409:
-        where = f" to {origin}" if origin else ""
+        this = origin or "this address"
         return Refused(
             f"{host} does not send people back to this address. Ask your relay admin to open Workspaces"
-            f" on the relay admin page, choose this workspace and set its Dashboard address{where}."
+            f" on the relay admin page, choose this workspace and add {this} to its Dashboard addresses."
         )
     return Refused(str(e))
 

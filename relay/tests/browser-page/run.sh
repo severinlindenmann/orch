@@ -3,8 +3,9 @@
 # temp data folder, browsers signed in at /app with a relay account (signin.mjs) with Playwright: webapp.mjs (sign-in,
 # Web app switch, sign-out), clickthrough.mjs (the page itself), screens.mjs, install.mjs and more.mjs (step 4: read
 # aloud, groups, team chat, Start, the viewer with comment pins, location) walk.mjs (the release walk: an Android
-# phone, a desktop, a shared computer; ORCH-4144) places.mjs (Your workspaces, ORCH-4249) and chat.mjs (links, sent files, the message
-# box; ORCH-4941). ONLY=webapp runs one of them.
+# phone, a desktop, a shared computer; ORCH-4144) places.mjs (Your workspaces, ORCH-4249) and history.mjs
+# (earlier chats after a new sign-in, ORCH-4940), updates.mjs (what shows after an update, ORCH-5602), stop.mjs (Stop a helper, ORCH-5928), read.mjs (Mark as read and the Tickets filter, ORCH-6352, ORCH-6353), reviewed.mjs (an answered result stays in the chat, ORCH-6358), needswalk.mjs (Needs you as one walk, ORCH-6361), tickets.mjs (the step, a computer that is not reachable, Settings, ORCH-6362) and badline.mjs
+# (a bad line and a killed relay, with its own relay). ONLY=webapp runs one of them.
 #
 #   relay/tests/browser-page/run.sh [path/to/orch-relay]     default: relay/target/debug/orch-relay
 #
@@ -26,6 +27,7 @@ export WEBPUSH_PORT="$(port)"
 export SPEECH_PORT="$(port)"
 head -c 32 /dev/urandom > "$tmp/master.key"
 export ADMIN_TOKEN="ct-$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+export RELAY_BIN="$bin"
 export PUB="http://127.0.0.1:$rp" ADM="http://127.0.0.1:$ra"
 ORCH_RELAY_DATA_DIR="$tmp/data" ORCH_RELAY_MASTER_KEY_FILE="$tmp/master.key" \
   ORCH_RELAY_LISTEN="127.0.0.1:$rp" ORCH_RELAY_ADMIN_LISTEN="127.0.0.1:$ra" \
@@ -41,9 +43,19 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 curl -fs "$PUB/health" > /dev/null || { echo "the relay did not answer on $PUB/health; log in $OUT/relay.log" >&2; exit 1; }
+# the page's own script against a stand-in page, no browser: the shared-computer switch, the wait for the connection
+node --test "$here/../web-app-page.test.cjs"
 # ORCH-4140: the web app's sign-in and switch first (webapp.mjs), then the page itself (clickthrough.mjs).
 # the screens' rules first: plain cases, no browser (contracts/vectors/web-app-rules-v1.json)
 node --test "$here/../../web/app/rules.test.js"
+# the feed's folding against the contract's own cases (ORCH-5602)
+node --test "$here/../../web/app/feed.test.js"
+# the page's own script against a stand-in page, no browser: sign-out, read aloud, the microphone, waiting texts
+node --test "$here/../web-app-page-more.test.cjs"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
-for s in ${ONLY:-webapp clickthrough screens install more walk places continue chat}; do node "$here/$s.mjs"; done
+# the setup page's script: what it keeps and says when the relay refuses (no browser)
+node --test "$here/../signin-setup.test.cjs"
+# no word is lost to a bad line, a wrong clock or a reload (ORCH-5839), no browser
+node --test --test-timeout=20000 --test-force-exit "$here/../web-app-words.test.cjs"
+for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates stop read reviewed needswalk tickets badline}; do node "$here/$s.mjs"; done

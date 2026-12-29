@@ -218,3 +218,20 @@ def test_read_json_waits_out_a_file_being_renamed_into_place(tmp_path, monkeypat
     monkeypatch.setattr(os, "open", always_busy)
     assert statefile.read_json(p, None, notes=notes) is None
     assert notes and "Access is denied" in notes[0]
+
+
+def test_a_lock_a_full_disk_refuses_leaves_no_file_behind(tmp_path, monkeypatch):
+    """ORCH-5551: the empty lock file stayed, and the next caller waited for a holder that never was."""
+    import errno
+
+    def full(fd, data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    lock = tmp_path / "x.lock"
+    with monkeypatch.context() as m:
+        m.setattr(statefile.os, "write", full)
+        with pytest.raises(OSError, match="No space left"), statefile.locked(lock):
+            raise AssertionError("never held")
+    assert not lock.exists()
+    with statefile.locked(lock, wait=0):
+        assert lock.exists()

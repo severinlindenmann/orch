@@ -17,8 +17,37 @@ extension TopicStatus {
         case .working: Theme.brand
         case .waitingOnYou, .review: Theme.warn
         case .didntWork, .stopped: Theme.danger
-        case .done, .dropped, .paused, .backlog: Theme.muted
+        case .done, .dropped, .waiting, .paused, .backlog: Theme.muted
         }
+    }
+}
+
+/// The state line of a ticket in a list: a working one says its step, or that its computer is not reachable (ORCH-6362).
+/// A view of its own: when the computer was last there changes twice a minute, and only this line is drawn again.
+struct TicketStatusLine: View {
+    let ticket: Ticket
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var body: some View {
+        let status = TopicStatus(ticket)
+        let line = status == .working
+            ? TicketStepWords.line(status, view: ticket.view, reachable: model.away(ticket.workspace, now: MinuteClock.shared.now) == nil) : nil
+        let tone = line?.tone == .notReachable ? Theme.warn : status.tone
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Circle().fill(tone).frame(width: 8, height: 8).alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(true)
+            Text(line?.words ?? status.label).themeFont(13, .semibold).foregroundStyle(tone).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+        }
+    }
+}
+
+/// One thing while the computer of a workspace is not reachable, another one while it is (or this phone does not know).
+struct WhenAway<Away: View, Here: View>: View {
+    let workspace: String
+    @ViewBuilder let away: (Presence) -> Away
+    @ViewBuilder let here: () -> Here
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        if let presence = model.away(workspace, now: MinuteClock.shared.now) { away(presence) } else { here() }
     }
 }
 
@@ -27,11 +56,11 @@ struct StatusPill: View {
     let kind: String
     var text: String {
         // The snapshot status decides Done; only a failure or stop keeps its own sign (a done ticket may arrive as note/ack).
-        switch status { case .needsYou: "Needs your OK"; case .review: "Ready for review"; case .paused: "Paused"; case .backlog: "Not started"; case .working: "Working"; case .done: kind == "failure" ? "Did not work" : (kind == "stopped" ? "Stopped" : "Done") }
+        switch status { case .needsYou: "Needs your OK"; case .review: "Ready for review"; case .waiting: "Waiting"; case .paused: "Paused"; case .backlog: "Not started"; case .working: "Working"; case .done: kind == "failure" ? "Did not work" : (kind == "stopped" ? "Stopped" : "Done") }
     }
     var color: Color {
         switch status {
-        case .needsYou: TopicStatus.waitingOnYou.tone; case .review: TopicStatus.review.tone; case .paused: TopicStatus.paused.tone; case .backlog: TopicStatus.backlog.tone
+        case .needsYou: TopicStatus.waitingOnYou.tone; case .review: TopicStatus.review.tone; case .waiting: TopicStatus.waiting.tone; case .paused: TopicStatus.paused.tone; case .backlog: TopicStatus.backlog.tone
         case .working: TopicStatus.working.tone
         case .done: (kind == "failure" ? TopicStatus.didntWork : kind == "stopped" ? .stopped : .done).tone
         }
@@ -244,11 +273,14 @@ struct TicketLoadBanner: View {
     let ticket: String
     var body: some View {
         if let words = model.ticketLoadWords(workspace: workspace, ticket: ticket) {
-            let failed = words.hasPrefix("Computer not reachable")
+            let failed = words.hasPrefix(TicketStepWords.notReachable)
+            // the head and the line above the message box say it already (ORCH-6362)
+            if !failed || model.away(workspace, now: MinuteClock.shared.now) == nil {
             Label(words, systemImage: failed ? "desktopcomputer.trianglebadge.exclamationmark" : "arrow.down.circle")
                 .themeFont(12).foregroundStyle(failed ? Theme.warn : Theme.muted)
                 .frame(maxWidth: .infinity).padding(.vertical, 8).background((failed ? Theme.warn : Theme.muted).opacity(0.1))
                 .accessibilityIdentifier(failed ? "ticket-load-failed" : "ticket-loading")
+            }
         }
     }
 }
@@ -396,6 +428,10 @@ struct MessageBubble: View {
     /// "Try again later" next to the clock while the relay is throttling this message.
     var waitNote: String? = nil
     var hugsContent = false
+    /// An earlier day of General: nothing can be answered or sent again there.
+    var readOnly = false
+    /// The day the time stamp is written for ("14:05" today, "Yesterday" the day after): a new day draws the bubble again.
+    var day = Date.distantPast
     private var mine: Bool { item.side == .me }
     @State private var readerOpen = false
     @State private var gallery: GalleryStart?
@@ -421,7 +457,7 @@ struct MessageBubble: View {
                         }.fixedSize(horizontal: false, vertical: true)
                     }
                     if let label = item.label {
-                        Text(label).themeFont(12, .semibold).foregroundStyle(label == "DID NOT WORK" ? Theme.danger : Theme.brand)
+                        Text(ChatBuilder.shownLabel(label)).themeFont(12, .semibold).foregroundStyle(label == "DID NOT WORK" ? Theme.danger : Theme.brand)
                     }
                     if !item.text.isEmpty {
                         if inlineStamp { InlineStampLayout { textView; stamp(onMedia: false) } } else { textView }
@@ -445,7 +481,8 @@ struct MessageBubble: View {
                             }
                         } else { fileRowWithTime(attachment.name, mime: attachment.mime, size: attachment.size, isLast: isLastFile(attachment.id)) }
                     }
-                    if let pending = model.outbox.item(clientId: item.clientId ?? "") {
+                    // Only a message with files on the phone looks into the outbox: read here, every step of every send draws the bubble again.
+                    if !item.queuedFiles.isEmpty, let pending = model.outbox.item(clientId: item.clientId ?? "") {
                         let queuedPictures = item.queuedFiles.filter { $0.kind == .image }
                         if !queuedPictures.isEmpty {
                             PictureGrid(count: queuedPictures.count) { i in
@@ -492,14 +529,14 @@ struct MessageBubble: View {
                     if let feedback = item.feedback {
                         VStack(alignment: .leading, spacing: 4) {
                             Label(feedback.verdict == .approve ? "Looks good" : "Changes asked", systemImage: feedback.verdict == .approve ? "checkmark.circle" : "pencil")
-                            Text("\(feedback.pins.count) comments").foregroundStyle(mine ? Theme.mineStamp : Theme.muted)
+                            Text(feedback.pins.count == 1 ? "1 comment" : "\(feedback.pins.count) comments").foregroundStyle(mine ? Theme.mineStamp : Theme.muted)
                         }.themeFont(15)
                     }
-                    if !chips.isEmpty { chipRow }
+                    if !chips.isEmpty { MessageChipRow(text: item.text, workspace: conversationId.workspace, attachments: attachments) }
                     if footerStamp {
                         if mine {
                             ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), note: waitNote, onRetry: onRetry, onDiscard: onDiscard,
-                                        tint: Theme.mineStamp, waitingWord: waitingWord)
+                                        tint: Theme.mineStamp, waitingWord: waitingWord, word: item.receiptWord)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                         } else {
                             Text(ChatBuilder.timeText(item.at)).themeFont(12).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .trailing)
@@ -510,6 +547,9 @@ struct MessageBubble: View {
                     .overlay(alignment: .bottomTrailing) { if mediaOnly && !footerStamp { stamp(onMedia: true).padding(8) } }
                     .background(mediaOnly ? Color.clear : (mine ? Theme.mineFill : Theme.surface2), in: RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous))
                     .contextMenu {
+                        if let onReply {
+                            Button(action: onReply) { Label("Reply", systemImage: "arrowshape.turn.up.left") }.accessibilityIdentifier("reply-\(item.id)")
+                        }
                         Button { UIPasteboard.general.string = item.text } label: { Label("Copy", systemImage: "doc.on.doc") }.accessibilityIdentifier("copy-\(item.id)")
                         if !mine && item.canPlay {
                             Button { model.play(item, in: conversationId) } label: { Label("Listen", systemImage: "speaker.wave.2") }.accessibilityIdentifier("listen-\(item.id)")
@@ -527,7 +567,7 @@ struct MessageBubble: View {
     /// What you wrote stays as you wrote it; helper text is formatted like the workspace chat (bold, code, links that
     /// show where they go, a named file of the ticket opens in the viewer).
     private var messageText: Text {
-        if mine { return Text(item.text) }
+        if mine { return Text(MarkdownBlocks.ownWords(item.text)) }
         return Text(MarkdownBlocks.inline(shownText, attachments: mentionable))
     }
     private var mentionable: [TicketSnapshot.Attachment] { conversationId.ticket != nil ? attachments : [] }
@@ -552,30 +592,6 @@ struct MessageBubble: View {
                     .presentationBackground(Theme.bg)
             }
     }
-    /// Ticket keys and pull request numbers in the footer (message standard §9: on the phone they sit in the footer only).
-    private var chipRow: some View {
-        HStack(spacing: 6) {
-            ForEach(chips, id: \.self) { chip in
-                switch chip {
-                case .ticket(let key):
-                    chipLabel(key, symbol: "number").accessibilityIdentifier("chip-\(key)")
-                case .opensDirectly:
-                    chipLabel("Opens without sign-in", symbol: "key.fill", tint: Theme.brand).accessibilityIdentifier("chip-opens-directly")
-                        .accessibilityHint("Only your own phones get the whole link")
-                case .pullRequest(let n):
-                    if let url = MessageChips.pullRequestURL(n, in: item.text) {
-                        Link(destination: url) { chipLabel("PR \(n)", symbol: "arrow.triangle.branch") }.accessibilityIdentifier("chip-pr-\(n)")
-                    } else {
-                        chipLabel("PR \(n)", symbol: "arrow.triangle.branch").accessibilityIdentifier("chip-pr-\(n)")
-                    }
-                }
-            }
-        }
-    }
-    private func chipLabel(_ text: String, symbol: String, tint: Color = Theme.muted) -> some View {
-        Label(text, systemImage: symbol).labelStyle(.titleAndIcon).themeFont(12, .semibold).foregroundStyle(tint)
-            .padding(.horizontal, 8).padding(.vertical, 4).background(Theme.surface3, in: Capsule())
-    }
     /// The message text alone (the time is placed beside it, never padded into it); a mentioned file opens in the viewer.
     private var textView: some View {
         Group {
@@ -583,7 +599,7 @@ struct MessageBubble: View {
             else { messageText.themeFont(17).fixedSize(horizontal: false, vertical: true) }
         }.textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = ArtifactMentions.attachmentId(from: url) else { return .systemAction }
+                guard let id = MessageLinks.viewerId(url) else { return InAppLink.follow(url) }
                 onOpenArtifact(id)
                 return .handled
             })
@@ -595,7 +611,7 @@ struct MessageBubble: View {
         item.attachments.isEmpty && item.queuedFiles.isEmpty && item.artifacts.isEmpty && item.location == nil && item.feedback == nil
     }
     private var failed: Bool { if case .failed? = item.receipt { true } else { false } }
-    /// Retry/Discard or a "Try again later" note need their own line; else the time and ticks sit inline.
+    /// Try again/Discard or a "Try again later" note need their own line; else the time and ticks sit inline.
     private var needsOwnLine: Bool { mine && (failed || (waitNote != nil && item.receipt == .queued)) }
     /// A photo or a map alone: no frame around it (a failed or waiting one keeps its frame for the line below).
     private var mediaOnly: Bool {
@@ -614,7 +630,7 @@ struct MessageBubble: View {
     private var footerStamp: Bool { needsOwnLine || !(inlineStamp || mediaOnly || filesOnly) }
     @ViewBuilder private func stamp(onMedia: Bool) -> some View {
         Group {
-            if mine { ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), inline: true, tint: onMedia ? .white : Theme.mineStamp, waitingWord: waitingWord) }
+            if mine { ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), inline: true, tint: onMedia ? .white : Theme.mineStamp, waitingWord: waitingWord, word: item.receiptWord) }
             else { Text(ChatBuilder.timeText(item.at)).themeFont(12).foregroundStyle(onMedia ? .white : Theme.muted) }
         }.padding(.horizontal, onMedia ? 8 : 0).padding(.vertical, onMedia ? 3 : 0)
             .background(onMedia ? Color.black.opacity(0.6) : Color.clear, in: Capsule())
@@ -658,7 +674,18 @@ struct MessageBubble: View {
     }
 }
 
-/// VoiceOver custom actions shared by every bubble: Reply, Retry and Discard on a failed send, Listen where the text can be read aloud.
+/// ORCH-4238: a bubble is drawn again only when what it shows changed (`.steady()` in the chat). The closures are left
+/// out: the chat makes new ones on every draw, and they do the same for the same message. Without this one new message,
+/// a read mark or a step of a send drew every bubble of the chat again (a chat of up to 150 rows is drawn whole).
+extension MessageBubble: Equatable {
+    nonisolated static func == (a: MessageBubble, b: MessageBubble) -> Bool {
+        a.item == b.item && a.conversationId == b.conversationId && a.conversationLanguage == b.conversationLanguage
+            && a.workspaceName == b.workspaceName && a.quotedText == b.quotedText && a.attachments == b.attachments
+            && a.waitNote == b.waitNote && a.hugsContent == b.hugsContent && a.readOnly == b.readOnly && a.day == b.day
+    }
+}
+
+/// VoiceOver custom actions shared by every bubble: Reply, Try again and Discard on a failed send, Listen where the text can be read aloud.
 struct BubbleActions: ViewModifier {
     @Environment(AppModel.self) private var model
     let item: ConvItem
@@ -672,7 +699,7 @@ struct BubbleActions: ViewModifier {
             .accessibilityActions {
                 if let onReply { Button("Reply", action: onReply) }
                 if failed {
-                    if let onRetry { Button("Retry", action: onRetry) }
+                    if let onRetry { Button("Try again", action: onRetry) }
                     if let onDiscard { Button("Discard", action: onDiscard) }
                 }
                 if item.incoming && item.canPlay { Button("Listen") { model.play(item, in: conversationId) } }

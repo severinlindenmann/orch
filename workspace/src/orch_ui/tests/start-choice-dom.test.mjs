@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
 const require = createRequire(import.meta.url);
 
 class N {
@@ -43,6 +44,7 @@ function mount(o = {}) {
   require('../static/start-choice.js');
   const root = new N('#root'), host = new N('div');
   root.append(host);
+  if (o.inLayer) host.closest = sel => sel === '.menu-layer' ? root : null;  // the host sits in a top-layer menu
   const sent = [], toasts = [];
   let reply = {ok: true};
   const send = async (op, args) => { sent.push([op, args]); return typeof reply === 'function' ? reply(op, args) : reply; };
@@ -380,6 +382,38 @@ test('ORCH-3732: o.fix puts the page\'s Sign in under a greyed start, and nothin
   assert.equal(ok.q(n => n.className === 'start-fix').hidden, true);
 });
 
+// ORCH-4885: Usage's "why" label (.start-row .start-why) put its colon behind every greyed Start's reason ("first.:").
+test('no style adds words behind the reason line of a greyed Start', () => {
+  for (const f of ['widgets.css', 'components.css']) {
+    const css = readFileSync(new URL('../static/' + f, import.meta.url), 'utf8');
+    for (const [sel] of css.matchAll(/[^{},]*\.start-why::?(?:after|before)/g)) assert.match(sel.trim(), /^\.start-row /, f + ': ' + sel.trim());
+  }
+});
+
+// ORCH-4886: the Live panel shows the choice itself (inline), with no main button: Sign in follows the reason there, once.
+test('ORCH-4886: the inline choice shows the Sign in under its greyed start, once, also when the ticket waits for the person', () => {
+  const reason = 'Your helper is not signed in yet. Helpers start no new work until you sign in.';
+  const fix = r => { if (r !== reason) return null; const b = new N('button'); b.textContent = 'Sign in'; return b; };
+  const fixes = m => m.host.all(n => n.className === 'start-fix' && !n.hidden && n.children.length);
+  const both = {claude: reason, codex: reason};
+  const fresh = mount({inline: true, unavailable: both, fix});
+  const row = fresh.q(n => n.dataset.key === 'start-fresh'), kids = row.children[0].children;
+  assert.equal(fresh.q(n => n.dataset.start === 'fresh').disabled, true);
+  assert.equal(kids.at(-2).textContent, reason);
+  assert.equal(kids.at(-1).className, 'start-fix', 'right after the reason');
+  assert.equal(fixes(fresh).length, 1);
+  const sessions = {sessions: [{id: 's1', title: 'Draft', reopenable: true, agent: 'claude', turns: 4, last_used: '2026-11-17T10:00:00Z'}]};
+  const cont = mount({inline: true, unavailable: both, fix, sessions});
+  assert.equal(cont.q(n => n.dataset.start === 'continue').disabled, true);
+  assert.equal(fixes(cont).length, 1, 'Continue and Fresh start share the one Sign in');
+  const waits = mount({inline: true, unavailable: both, fix, sessions, why: {review: {text: 'Waits for your review'}, href: '#x'}});
+  assert.equal(fixes(waits).length, 1);
+  cont.btn.update({unavailable: {}});
+  assert.equal(fixes(cont).length, 0, 'signed in: it goes');
+  assert.equal(cont.q(n => n.dataset.start === 'continue').disabled, false);
+  assert.equal(fixes(mount({inline: true, holdReason: 'Answer the question first.', fix})).length, 0, 'no way out for another reason');
+});
+
 // e2e r12 #5: a ticket that waits for an answer starts nothing; the button is greyed and says why, so no toast lies.
 test('holdReason greys Start with the reason and a click starts nothing', async () => {
   const m = mount({holdReason: 'Answer the question first.'});
@@ -387,4 +421,59 @@ test('holdReason greys Start with the reason and a click starts nothing', async 
   assert.ok(m.q(n => n.className === 'start-why' && n.textContent === 'Answer the question first.'));
   const ok = mount({});
   assert.equal(ok.main().disabled, false);
+});
+
+// ORCH-5356: in a row's "…" menu (kit menu-layer) the Start choice opens in the top layer too, so that menu does not cut it.
+test('inside a top-layer menu the Start choice is a top-layer menu too; elsewhere it is a plain menu', () => {
+  assert.equal(mount().q(n => n.tag === 'details').className, 'menu');
+  assert.equal(mount({inLayer: true}).q(n => n.tag === 'details').className, 'menu menu-layer');
+});
+
+// ORCH-5752: the starter lives as long as the page. A button it still tells keeps its whole removed table in memory:
+// 12,000 nodes for every visit of the Tickets list, until the tab was closed.
+const okSend = async () => ({ok: true});
+const press = async (m, ticket) => { await m.ui.startStarter.start(ticket, [['run.start', {ticket}]], okSend); await tick(); };
+function hundred() {
+  const m = mount(), page = new N('div'), list = [];
+  m.host.parent.append(page);
+  for (let i = 0; i < 100; i++) {
+    const host = new N('span');
+    page.append(host);
+    list.push(m.ui.startButton(host, {ticket: 't_row' + i, send: async () => ({ok: true})}));
+  }
+  assert.equal(m.ui.startStarter.listeners(), 102, 'the page\'s own notices, one button and the 100');
+  return {m, page, list};
+}
+test('ORCH-5752: 100 removed Start buttons are all given back at the next start of another ticket', async () => {
+  const {m, page} = hundred();
+  page.replaceChildren();
+  m.host.replaceChildren();
+  await press(m, 't_other');
+  assert.equal(m.ui.startStarter.listeners(), 1, 'only the page\'s own notices are left');
+});
+test('ORCH-5752: destroy gives a button back at once, without any start', () => {
+  const {m, page, list} = hundred();
+  page.replaceChildren();
+  list.forEach(b => b.destroy());
+  assert.equal(m.ui.startStarter.listeners(), 2);
+});
+test('ORCH-5752: a button still on the page, and one built before its notice shows, keep hearing starts', async () => {
+  const m = mount(), later = new N('span');
+  m.ui.startButton(later, {ticket: 't_late', send: async () => ({ok: true})});
+  await press(m, 't_other');
+  m.host.parent.append(later);
+  m.ui.startStarter.start('t_late', [['run.start', {ticket: 't_late'}]], okSend);
+  assert.ok(later.find(n => n.textContent === 'Starting…'), 'the notice says Starting…');
+  m.main().click();
+  assert.ok(m.q(n => n.textContent === 'Starting…'));
+});
+
+test('ORCH-5752: a start goes through the send of the button that was pressed; the starter keeps no button\'s send', async () => {
+  const m = mount(), mine = [], host = new N('div');
+  m.host.parent.append(host);
+  m.ui.startButton(host, {ticket: 't_2', send: async (op, args) => { mine.push([op, args]); return {ok: true}; }, agents: [{name: 'claude', label: 'Claude Code', chosen: true}], sessions: {sessions: []}});
+  host.find(n => n.dataset.start === 'main').click();
+  await tick();
+  assert.deepEqual(mine, [['run.start', {ticket: 't_2'}]]);
+  assert.deepEqual(m.sent, [], 'not through the first button of the page');
 });

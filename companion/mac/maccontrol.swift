@@ -9,7 +9,8 @@ import Foundation
 // batch (fail closed): the session runs and is calm (no input of the person for 100 ms), the front app is one of the
 // session's apps and never on the never-list, a browser's front tab is on one of the session's sites, the element
 // under a click or the focused element belongs to that app's own process, and before every key no secure input, no
-// password field, a readable focus and the same field the typing began in. Pure parts: --mac-selftest.
+// password field, a readable focus, the same field the typing began in and no open menu.
+// While an Open or Save window is in front only plain escape is sent. Pure parts: --mac-selftest.
 
 // MARK: - pure parts
 
@@ -94,6 +95,50 @@ func macParseKey(_ s: String) -> MacKey? {
     let k = MacKey(code: code, flags: flags, name: last)
     return macKeyAllowed(k) ? k : nil
 }
+
+/// Whether the app `pid` shows a menu (a context menu, a pop-up button's list, a menu of the menu bar): a window of
+/// its own at the pop-up menu level. The focus check cannot tell: the text field stays focused under an open menu
+/// while arrows and Return go to the menu (tried on macOS 27.0.1, ORCH-5004). No window list = open (fail closed).
+func macMenuOpen(_ windows: [[String: Any]]?, pid: pid_t) -> Bool {
+    guard let windows = windows else { return true }
+    let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+    return windows.contains {
+        ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == level
+    }
+}
+
+/// Why a key is not sent, or nil. Keys would go to an open menu, whose entries reach other apps (Services: Shortcuts,
+/// Quick Actions). After a right-click they wait for a click, or an escape sent while the menu was there, because a slow
+/// app's menu may not be on screen yet. Plain escape always passes: it only closes. `key` is nil for typed text.
+func macKeyHeld(_ key: MacKey?, menuOpen: Bool, rightClicked: Bool) -> String? {
+    if let k = key, k.name == "escape", k.flags.isEmpty { return nil }
+    return menuOpen || rightClicked ? "menu_open" : nil
+}
+
+/// Whether a window is the system's Open or Save window, or a sheet on it (Go to Folder, Replace?), told by the
+/// identifiers of the focused window and what holds it. Typing "/" there reaches every folder (tried on macOS 27.0.1,
+/// ORCH-5004), so the person picks the file; a helper may only close it with plain escape.
+/// Walks from `start` up to the application; an answer that failed or came late, or no application at the top, counts
+/// as one. A web page is never one, and its elements carry names the page chose: the walk ends there.
+func macInFilePanel<Node>(_ start: Node, now: () -> Double = macMono, attribute: (Node, String) -> Any?) -> Bool {
+    let deadline = now() + 1
+    var cur = start
+    for _ in 0..<200 {
+        guard now() < deadline, let role = attribute(cur, kAXRoleAttribute) as? String else { return true }
+        if role == kAXApplicationRole || role == "AXWebArea" { return false }
+        if role == kAXWindowRole || role == kAXSheetRole {
+            let id = attribute(cur, "AXIdentifier")
+            if id is MacReadFailed { return true }
+            if let i = id as? String, ["save-panel", "open-panel", "GoToWindow"].contains(i) { return true }
+        }
+        guard let up = attribute(cur, kAXParentAttribute) as? Node else { return true }
+        cur = up
+    }
+    return true
+}
+
+/// Seconds between a posted click or key and the next step's checks, so what it opened is there to be seen.
+func macSettle(rightClick: Bool) -> Double { rightClick ? 0.5 : 0.3 }
 
 func macParsePoint(_ v: MS.JSON?) -> MacPoint? {
     guard let o = v?.object else { return nil }
@@ -387,6 +432,16 @@ private func ax(_ e: AXUIElement, _ attr: String) -> CFTypeRef? {
     var v: CFTypeRef?
     return AXUIElementCopyAttributeValue(e, attr as CFString, &v) == .success ? v : nil
 }
+/// Like `ax`, but a call that failed or timed out is told apart from "no such attribute".
+private func axAnswer(_ e: AXUIElement, _ attr: String) -> Any? {
+    AXUIElementSetMessagingTimeout(e, 0.2)
+    var v: CFTypeRef?
+    switch AXUIElementCopyAttributeValue(e, attr as CFString, &v) {
+    case .success: return v
+    case .noValue, .attributeUnsupported: return nil
+    default: return MacReadFailed()
+    }
+}
 private func axString(_ e: AXUIElement, _ attr: String) -> String? { ax(e, attr) as? String }
 private func axPid(_ e: AXUIElement) -> pid_t? {
     var p: pid_t = 0
@@ -407,6 +462,8 @@ private func axIsSecure(_ e: AXUIElement) -> Bool {
 final class MacControl: MacControlHandler {
     private var elements: [String: AXUIElement] = [:]  // ids of the latest screen read of the session
     private var elementsSid = ""
+    private var rightClicked = false  // a right-click with no later click, or escape into its menu: keys wait
+    private var settled = 0.0  // monotonic time before which the next step is not checked
     var activity: (MacActivity) -> Void = { _ in }
     /// The link's own state, read before every event (rule, switch, workspace still ticked and its key unchanged):
     /// a stop from the menu or the rule reaches a running batch at once (nil = still allowed).
@@ -423,7 +480,7 @@ final class MacControl: MacControlHandler {
         guard !busy else { return .failed("busy") }
         busy = true
         defer { busy = false }
-        if elementsSid != s.sid { elements = [:]; elementsSid = s.sid; prepareApps(s) }
+        if elementsSid != s.sid { elements = [:]; elementsSid = s.sid; rightClicked = false; settled = 0; prepareApps(s) }
         if r.action == "mac.screen_read" {
             let depth = Int(r.args["depth"]?.int ?? 12)
             guard Set(r.args.keys).isSubset(of: ["sid", "depth"]), (1...30).contains(depth) else { return .failed("bad_args") }
@@ -503,7 +560,7 @@ final class MacControl: MacControlHandler {
     }
 
     /// Before every posted event: running, calm, front app.
-    @MainActor private func eventCheck(_ s: MacSession, core: MacSessionCore, frontPid: inout pid_t?, site: Bool = true) -> String? {
+    @MainActor private func eventCheck(_ s: MacSession, core: MacSessionCore, frontPid: inout pid_t?, site: Bool = true, closing: Bool = false) -> String? {
         // the tap may be behind by a few ms: let it run once before the calm check
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
         guard core.running?.sid == s.sid else { return "stopped" }
@@ -517,6 +574,7 @@ final class MacControl: MacControlHandler {
         frontPid = front.processIdentifier
         guard let title = frontWindowTitle(front.processIdentifier) else { return "no_window" }
         if macIsCodeWindow(title) { core.setOutside(true); return "code_window" }
+        if !closing, filePanelOpen(front.processIdentifier) { return "file_window" }
         // a browser's front tab, before every click, key and scroll (and every 20 typed characters and each new line)
         if site, macBrowsers.contains(b) {
             guard let u = macFrontTab(front.bundleIdentifier ?? "")?["url"], let h = URL(string: u)?.host, macHostAllowed(h, s.sites) else {
@@ -535,6 +593,8 @@ final class MacControl: MacControlHandler {
         guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success, let e = el, axPid(e) == pid else { return false }
         // in a browser a click or drag lands only in the page, never on its own buttons (back, tabs, bookmarks)
         if isBrowserFront(), !inWebPage(e) { return false }
+        // the window under the point need not be the focused one
+        if macInFilePanel(e, attribute: axAnswer) { return false }
         // never a menu (the menu bar, a context menu's Services, the Apple menu): menus reach other apps
         var cur: AXUIElement? = e
         for _ in 0..<30 {
@@ -552,6 +612,14 @@ final class MacControl: MacControlHandler {
         AXUIElementSetMessagingTimeout(app, 0.2)
         guard let w = ax(app, kAXFocusedWindowAttribute) else { return nil }
         return axString(w as! AXUIElement, kAXTitleAttribute) ?? ""
+    }
+
+    /// The front app's focused window is an Open or Save window, or sits on one. Any answer that did not come = yes.
+    private func filePanelOpen(_ pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        guard let w = ax(app, kAXFocusedWindowAttribute) else { return true }
+        return macInFilePanel(w as! AXUIElement, attribute: axAnswer)
     }
 
     /// In a browser keys go only into the page (an element inside the web area), never into the address bar or other
@@ -582,6 +650,21 @@ final class MacControl: MacControlHandler {
         return (e, nil)
     }
 
+    private func menuOpen(_ pid: pid_t) -> Bool {
+        macMenuOpen(CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]], pid: pid)
+    }
+
+    private func keyHeld(_ key: MacKey?, pid: pid_t) -> String? {
+        macKeyHeld(key, menuOpen: menuOpen(pid), rightClicked: rightClicked)
+    }
+
+    /// A click or key was posted: the app gets this long to act on it before the next check looks.
+    private func posted(rightClick: Bool = false) { settled = max(settled, macMono() + macSettle(rightClick: rightClick)) }
+
+    @MainActor private func settle() {
+        while macMono() < settled { RunLoop.main.run(until: Date(timeIntervalSinceNow: min(0.05, settled - macMono()))) }
+    }
+
     // MARK: steps
 
     @MainActor private func perform(_ st: MacStep, _ s: MacSession, core: MacSessionCore, typed: inout Int, what: inout [String]) -> String? {
@@ -590,6 +673,7 @@ final class MacControl: MacControlHandler {
             while Date() < until { RunLoop.main.run(until: min(until, Date(timeIntervalSinceNow: 0.05))); if core.running?.sid != s.sid { return "stopped" } }
             return nil
         }
+        settle()
         if let why = frontCheck(s, core: core) { return why }
         var pid: pid_t?
         switch st {
@@ -598,35 +682,47 @@ final class MacControl: MacControlHandler {
             if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
             guard pointOwned(p, pid: pid!) else { return "app_not_allowed" }
             for n in 1...count {
+                // a menu from the first right-click would sit under the second one
+                if button == "right", n > 1 { settle() }
                 if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
                 guard pointOwned(p, pid: pid!) else { return "app_not_allowed" }
                 post(mouse: button == "right" ? .rightMouseDown : .leftMouseDown, at: p, clicks: n, s)
                 post(mouse: button == "right" ? .rightMouseUp : .leftMouseUp, at: p, clicks: n, s)
+                rightClicked = button == "right"
+                posted(rightClick: rightClicked)
             }
             what.append(button == "right" ? "right-clicked" : "clicked")
         case let .type(text):
             if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
             let (start, why0) = focusCheck(pid: pid!)
             guard let field = start else { return why0 }
+            if let why = keyHeld(nil, pid: pid!) { return why }
             if isBrowserFront(), !inWebPage(field) { return "not_in_page" }
             for (n, ch) in text.enumerated() {
                 if let why = eventCheck(s, core: core, frontPid: &pid, site: n % 20 == 0 || ch == "\n") { return why }
                 let (now, why) = focusCheck(pid: pid!)
                 guard let f = now else { return why }
                 guard CFEqual(f, field) else { return "focus_changed" }
+                if let why = keyHeld(nil, pid: pid!) { return why }
                 let u = Array(String(ch).utf16)
                 for down in [true, false] {
                     guard let e = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { return "post_failed" }
+                    e.flags = []  // else ⌘ of the key pressed before still counts, and text becomes shortcuts
                     e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: u)
                     stamp(e, s)
                     e.post(tap: .cghidEventTap)
                 }
                 typed += 1
+                // a new line can act like Return, and open something
+                if ch == "\n" { posted(); settle() }
             }
         case let .press(k):
-            if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
+            let closing = k.name == "escape" && k.flags.isEmpty
+            if let why = eventCheck(s, core: core, frontPid: &pid, closing: closing) { return why }
             let (focused, fwhy) = focusCheck(pid: pid!)
             guard let fe = focused else { return fwhy }
+            if let why = keyHeld(k, pid: pid!) { return why }
+            let closesMenu = closing && menuOpen(pid!)
             if isBrowserFront() {
                 if macBrowserKeyRefused(k) { return "key_refused" }
                 if !inWebPage(fe) { return "not_in_page" }
@@ -637,6 +733,8 @@ final class MacControl: MacControlHandler {
                 stamp(e, s)
                 e.post(tap: .cghidEventTap)
             }
+            if closesMenu { rightClicked = false }
+            posted()
             what.append("pressed \(k.name)")
         case let .scroll(target, dx, dy):
             guard let p = point(target) else { return "no_element" }
@@ -652,6 +750,8 @@ final class MacControl: MacControlHandler {
             if let why = eventCheck(s, core: core, frontPid: &pid) { return why }
             guard pointOwned(a, pid: pid!), pointOwned(b, pid: pid!) else { return "app_not_allowed" }
             post(mouse: .leftMouseDown, at: a, clicks: 1, s)
+            rightClicked = false
+            posted()
             var last = a
             for i in 1...10 {
                 if let why = eventCheck(s, core: core, frontPid: &pid) {
@@ -812,6 +912,37 @@ func macControlSelftest(_ check: (Bool, String) -> Void) {
     check(macHideCodes("Total 2027: 1250 CHF", context: "Offer") == "Total 2027: 1250 CHF", "codes: numbers without a code word stay")
     check(macBrowserKeyRefused(macParseKey("cmd+l")!) && macBrowserKeyRefused(macParseKey("cmd+t")!) && macBrowserKeyRefused(macParseKey("cmd+[")!)
           && !macBrowserKeyRefused(macParseKey("cmd+c")!), "browser: keys that leave the page are refused")
+    let popUp = Int(CGWindowLevelForKey(.popUpMenuWindow))
+    func win(_ pid: Int32, _ layer: Int) -> [String: Any] { [kCGWindowOwnerPID as String: NSNumber(value: pid), kCGWindowLayer as String: NSNumber(value: layer)] }
+    check(macMenuOpen([win(7, 0), win(7, popUp)], pid: 7), "menu: the app's open menu is seen")
+    check(!macMenuOpen([win(7, 0), win(8, popUp)], pid: 7), "menu: another app's menu and a normal window are not")
+    check(macMenuOpen(nil, pid: 7), "menu: no window list counts as open")
+    for name in ["down", "up", "right", "return", "space", "a", "shift+tab", "cmd+a", "shift+escape"] {
+        check(macKeyHeld(macParseKey(name)!, menuOpen: true, rightClicked: false) == "menu_open", "menu: \(name) not sent into an open menu")
+    }
+    check(macKeyHeld(nil, menuOpen: true, rightClicked: false) == "menu_open", "menu: no typing into an open menu")
+    check(macKeyHeld(macParseKey("down")!, menuOpen: false, rightClicked: true) == "menu_open", "menu: keys wait after a right-click")
+    check(macKeyHeld(macParseKey("escape")!, menuOpen: true, rightClicked: true) == nil, "menu: escape closes it")
+    check(macKeyHeld(macParseKey("down")!, menuOpen: false, rightClicked: false) == nil && macKeyHeld(nil, menuOpen: false, rightClicked: false) == nil,
+          "menu: keys pass without one")
+    // a chain of "role#identifier" from an element up to its application; "!" = the answer failed
+    func panel(_ chain: [String], now: @escaping () -> Double = { 0 }) -> Bool {
+        macInFilePanel(0, now: now) { (n: Int, name: String) -> Any? in
+            let part = chain[n].split(separator: "#", omittingEmptySubsequences: false).map(String.init)
+            if name == kAXParentAttribute { return n + 1 < chain.count ? n + 1 : nil }
+            let v = name == kAXRoleAttribute ? part[0] : (part.count > 1 ? part[1] : "")
+            return v == "!" ? MacReadFailed() : (v.isEmpty ? nil : v)
+        }
+    }
+    let app = "AXApplication"
+    check(panel(["AXSheet#save-panel", "AXWindow", app]) && panel(["AXWindow#open-panel", app])
+          && panel(["AXSheet#GoToWindow", "AXSheet#save-panel", "AXWindow", app]), "file window: Open, Save and Go to Folder are seen")
+    check(panel(["AXButton", "AXSheet", "AXSheet#save-panel", "AXWindow", app]), "file window: a question on the Save window counts too")
+    check(!panel(["AXTextArea#save-panel", "AXWindow#_NS:34", app]) && !panel(["AXWindow", app]), "file window: other windows do not")
+    check(!panel(["AXGroup#save-panel", "AXWebArea", "AXWindow", app]), "file window: a page cannot name itself one")
+    check(panel(["AXWindow#!", app]) && panel(["!", app]) && panel(["AXGroup", "AXWindow"]), "file window: a failed answer or a broken chain counts as one")
+    var clock = 0.0
+    check(panel(["AXWindow", app], now: { clock += 0.8; return clock }), "file window: a slow answer counts as one")
     check(macCleanAddress("https://u:p@helvetia.ch/offer?token=abc#x") == "https://helvetia.ch/offer", "address: no query, fragment or sign-in")
     check(macRedact("a\tZq8vL2mN4pR7sT1uW3xY6aB9cD\nb") == "a\t[hidden]\nb", "redact: tabs and new lines split words too")
     check(macRedact("api_key:\"Zq8vL2mN4pR7sT1uW3xY6aB9cD\",") == "[hidden]", "redact: a token in quotes after a colon")

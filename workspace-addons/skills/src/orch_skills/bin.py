@@ -470,9 +470,9 @@ def _shown_from(where: str, origin: str, account_home: Path | None) -> str:
     if where == "workspace":
         return origin
     try:
-        from orch import addons
+        from orch.home import personal_home
 
-        home = Path(account_home) if account_home else Path(addons.real_home())
+        home = Path(account_home) if account_home else Path(personal_home())
         return "~/" + Path(origin).relative_to(home).as_posix()
     except (ValueError, Exception):  # noqa: BLE001
         return origin

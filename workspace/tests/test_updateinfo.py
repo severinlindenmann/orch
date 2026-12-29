@@ -213,3 +213,13 @@ def test_install_that_could_not_record_its_commit_looks_it_up_later(proj, monkey
     addons.update(proj, after_install=True)
     rec = json.loads((addons.home() / "installed.json").read_text())
     assert rec["sha"] is None and rec["pending"]["ref"] == addons.ref()
+
+
+@pytest.mark.parametrize("text", ["[]", "null", '"x"', "{"])
+def test_installed_since_reads_a_broken_record_as_no_install(tmp_path, monkeypatch, text):
+    """ORCH-5068: an installed.json that is not an object raised here, in the automatic update's look after
+    its update: that look then failed every minute and the update was never settled."""
+    monkeypatch.setattr(addons, "home", lambda: tmp_path)
+    (tmp_path / "installed.json").write_text(text)
+    assert updateinfo.installed_since(0) is False
+    assert updateinfo.installed() == {"sha": None, "release": None}

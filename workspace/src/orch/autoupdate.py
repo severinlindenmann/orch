@@ -46,6 +46,7 @@ CHECK_EVERY = 24 * 3600  # a release install looks at its source once a day (Git
 BRANCH_CHECK_EVERY = 900  # a development build (a branch such as develop) looks every 15 minutes
 BRANCH_MAX_WAIT = 3600  # a development build waits for working helpers at most an hour, then updates anyway
 RETRY_BUSY = 300  # not a quiet moment: look again after five minutes
+RETRY_NO_ANSWER = 3600  # a look that got no answer (offline, GitHub's limit): look again after an hour
 RETRY_FAILED = 6 * 3600  # an update that failed: try again after six hours
 QUIET_AFTER_CLICK = 120  # a person clicked in the dashboard less than two minutes ago: not quiet yet
 NOTE_MAX_AGE = 14 * 86400  # an unread note is dropped after two weeks
@@ -134,7 +135,7 @@ def _at_work(rec: dict) -> bool:
     version from its next start. Windows: its program holds orch's own files, so there it still counts."""
     from orch import runs
 
-    if not rec.get("run") or runs.state(rec) != "alive":
+    if not rec.get("run") or not runs.snapshot(None, rec=rec).alive:
         return False
     if os.name == "nt" or rec.get("mode") != "live":
         return True
@@ -245,7 +246,7 @@ def note(now: float | None = None) -> dict | None:
         "at": int(d["at"]),
         "from": _printable(str(d.get("from") or ""))[:60],
         "to": _printable(str(d.get("to") or ""))[:60],
-        "changes": [_printable(str(c))[:120] for c in (d.get("changes") or [])[:6] if isinstance(c, str)],
+        "changes": [_printable(str(c), 400) for c in (d.get("changes") or [])[:6] if isinstance(c, str)],
     }
     if d["state"] == "failed":
         out["reason"] = _printable(str(d.get("reason") or ""))[:160]
@@ -364,7 +365,7 @@ def _fail_reason(root: Path) -> str:
 
 def _settle(root: Path, st: dict, now: float) -> str:
     """The update this tick started earlier has ended (or still runs): keep its outcome as the note."""
-    from orch import addons, pagelaunch, services, updateinfo
+    from orch import addons, pagelaunch, services, updateinfo, winfinish
 
     a = st.get("attempt") or {}
     pid, at = a.get("pid"), a.get("at")
@@ -411,6 +412,8 @@ def _settle(root: Path, st: dict, now: float) -> str:
         )
         if (a.get("ref") or "main") != "main":  # a branch: skip this commit, take the next newer one
             st.update(next=now + BRANCH_CHECK_EVERY, failed_sha=a.get("to_sha"))
+        elif winfinish.NO_START in _read("auto-update-note.json").get("reason", ""):
+            st.update(next=now + _every(), failed_sha=a.get("to_sha"))  # it will not start next time either
         else:
             st.update(next=now + RETRY_FAILED)
     if a.get("requests"):  # asked by another workspace (ORCH-3016): it gets the outcome
@@ -458,21 +461,26 @@ def _tick(root: Path, start, last_click: float | None, clicking: bool, now: floa
     nxt = st.get("req_next") if reqs else st.get("next")
     if isinstance(nxt, (int, float)) and now < nxt:
         return "later"
-    info = updateinfo.info(use_cache=False)
-    if info.get("update_available") is not True or not info.get("newest"):
-        if reqs and info.get("newest"):  # nothing to install: the senders hear so
+    info = updateinfo.info(use_cache=False)  # only what this look read: a failed look has no newest
+    newest, available = info.get("newest"), info.get("update_available")
+    # None = nothing is recorded about the installed commit, so nobody knows whether it is the newest. A
+    # request the person allowed is carried out then (the update records the commit); the automatic update
+    # alone waits, as before (ORCH-5608).
+    if not newest or not (available is True or (available is None and reqs)):
+        current = bool(newest) and available is False
+        if reqs and current:  # nothing to install: the senders hear so
             from orch import updaterequest
 
-            label = (info.get("installed") or {}).get("label") or info["newest"].get("label")
+            label = (info.get("installed") or {}).get("label") or newest.get("label")
             updaterequest.finish(reqs, f"Already up to date: {label}. Nothing to update.", "current")
-        st["req_next"] = now + RETRY_BUSY
-        st["next"] = now + _every()
+        st["req_next"] = now + RETRY_BUSY  # no answer: the request stays open and is tried again
+        st["next"] = now + (_every() if newest else min(_every(), RETRY_NO_ANSWER))
         st.pop("hold_until", None)
-        if info.get("newest"):  # current. A look that got no answer (offline) keeps the wait it counted
+        if newest:  # an answer. A look that got no answer (offline) keeps the wait it counted
             st.pop("busy_since", None)
             st.pop("behind", None)
         _write("auto-update-state.json", st)
-        return "current" if info.get("newest") else "unknown"
+        return "current" if current else "unknown"
     if not reqs and st.get("failed_sha") and info["newest"].get("sha") == st["failed_sha"]:
         st["next"] = now + _every()  # this commit failed before: wait for a newer one
         st.pop("hold_until", None)

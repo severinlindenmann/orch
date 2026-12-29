@@ -8,8 +8,8 @@
 # A job sets its own environment, and bash loads shell functions from it: a function (find, ps, kill) would replace
 # that command here, whatever PATH says. So the hook first starts itself again as privileged bash (-p never loads
 # functions from the environment) with only the values it needs. Only paths with a slash run before that line.
-# Limit: bash reads BASH_ENV before any line of this file, so a job whose settings reach the hook can still run code
-# first. The hook is the second lock; the first is the route job and GitHub holding outside contributors' runs (docs/ci-checks.md).
+# A plain bash would read BASH_ENV before any line of this file; the `bash` setup.sh puts first on the runner's PATH
+# (scripts/edge-runner/bash) starts this hook without the job's settings. The hook is the second lock; the first is the route job and GitHub holding outside contributors' runs (docs/ci-checks.md).
 if [[ ${1-} != --orch-clean ]]; then   # the runner starts hooks without arguments; a job cannot add one
   /usr/bin/env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin GITHUB_REPOSITORY="${GITHUB_REPOSITORY-}" \
     GITHUB_EVENT_NAME="${GITHUB_EVENT_NAME-}" GITHUB_REF="${GITHUB_REF-}" GITHUB_EVENT_PATH="${GITHUB_EVENT_PATH-}" \

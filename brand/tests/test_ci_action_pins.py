@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-RELEASES = ("relay-release.yml", "publish-release.yml")
+RELEASES = ("relay-release.yml", "publish-release.yml", "release-programs.yml")
 # a `uses` key: first on its line (after `- ` or not), or after `{` or `,` in flow style; key and value may be quoted
 USES = re.compile(r"""(?:^\s*(?:-\s+)?|[{,]\s*)["']?uses["']?\s*:\s*["']?([^\s"',{}#]+)""")
 COMMENT = re.compile(r"\s#\s*(\S.*)$")
@@ -147,6 +147,28 @@ def test_release_build_uses_only_fixed_actions_and_no_cache(name):
     assert [a for a, _ in uses(text) if "cache" in a.lower()] == [], (
         f"{name}: a release build restores no cache"
     )
+
+
+def test_the_run_a_release_program_comes_from_only_builds():
+    """ORCH-5297: code from a restored cache can replace an artifact of any job in its run, so the whole run
+    the release keeper takes a program from restores nothing and does nothing but build."""
+    text = (WORKFLOWS / "release-programs.yml").read_text(encoding="utf-8")
+    code = "\n".join(x.split("  #")[0] for x in text.splitlines() if not x.lstrip().startswith("#"))
+    assert [a.split("@")[0] for a, _ in all_uses(text)] == [
+        "actions/checkout",
+        "dtolnay/rust-toolchain",
+        "actions/upload-artifact",
+    ], "a new step here can reach the program a release deploys: no cache, no tests, no action of this repo"
+    assert "cache" not in code.lower()
+    assert code.count("inputs.keeper_id") == 3  # the run's name only (ORCH-6497): no step reads an input
+    assert re.search(
+        r"^on:\n  workflow_dispatch:\n    inputs:\n      keeper_id:\n        description: .+\n        default: \"\"\n"
+        r"permissions:\n  contents: read\njobs:$",
+        code,
+        re.MULTILINE,
+    )
+    assert re.findall(r"runs-on:\s*(.+)", code) == ["ubuntu-24.04"]  # a fresh machine, never a kept one
+    assert re.findall(r"cargo .+", code) == ["cargo build --locked --release"]
 
 
 def test_workflows_with_a_write_permission_use_no_outside_action_by_tag():

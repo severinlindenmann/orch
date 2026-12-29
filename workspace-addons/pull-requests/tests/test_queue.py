@@ -42,8 +42,6 @@ def test_remove_and_back_to_front(ws):
     assert store.remove(ws, url(1), "human:p")
     assert not store.remove(ws, url(1), "human:p")
     store.set_state(ws, url(3), store.RUNNING, "in a group")
-    with pytest.raises(Refused):
-        store.remove(ws, url(3), "human:p")
     store.back_to_front(ws, [url(3)], "again")
     assert [r["number"] for r in store.waiting(ws)] == [3, 2]
     # a finished entry can be queued again as a new one
@@ -454,6 +452,9 @@ def test_a_pull_request_that_conflicts_with_its_base_leaves_with_what_to_do(ws):
     row = store.read(ws)[0]
     assert states(ws) == {1: "out"} and calls == [] and not gh.groups
     assert "conflicts with develop" in row["why"] and "by hand" in row["why"]
+    assert (
+        row["back_head"] and row["back_for"] == "conflict"
+    )  # the page says Sent back for this commit (ORCH-6599)
 
 
 def test_a_fork_is_never_built_on_a_branch_and_a_person_merges_it(ws):
@@ -645,7 +646,7 @@ def test_list_shows_the_ticket_key(ws, monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "start_runner", lambda root: None)
     monkeypatch.setattr(cli, "_github", lambda: FakeGitHub({1: {}}))
-    monkeypatch.setattr(cli, "_ticket", lambda root, ref, u: "t_abc123")
+    monkeypatch.setattr(cli, "_ticket", lambda root, ref: "t_abc123")
     monkeypatch.setattr(tickets, "load", lambda root, tid: {"id": tid, "key": "QE-1"})
     assert cli.main(["queue", "add", url(1), "--ticket", "t_abc123"]) == 0
     capsys.readouterr()
@@ -699,9 +700,10 @@ def test_a_pull_request_with_a_merge_card_on_any_ticket_is_never_merged_here(ws,
     gh = FakeGitHub({1: {}, 2: {}})
     r, calls = make(ws, gh, FakeGit())
     r.run()
-    # #2 is only checked, alone in its own group, and the person merges it with the card
-    assert [gh.groups[c] for c in calls] == [[1], [2]] and states(ws) == {1: "merged", 2: "out"}
-    assert gh.prs[2].get("state", "OPEN") == "OPEN" and (f"{2:040d}", gh.marks[-1][1]) == gh.marks[-1]
+    # #2 is only checked, alone in its own group (a lone one is due at the start), and the person merges it with
+    # the card
+    assert [gh.groups[c] for c in calls] == [[2], [1]] and states(ws) == {1: "merged", 2: "out"}
+    assert gh.prs[2].get("state", "OPEN") == "OPEN" and f"{2:040d}" in [m[0] for m in gh.marks]
     why = store.find(store.read(ws), url(2))["why"]
     assert "checked green in its own queue group" in why and "Merge card on DM1-7" in why
 
@@ -848,6 +850,7 @@ def test_a_wake_with_no_free_slot_waits_in_line_at_high_priority(ws, monkeypatch
     monkeypatch.setattr(runs, "read", lambda root, tid: None)
     monkeypatch.setattr(runs, "pending_add", lambda *a: None)
     monkeypatch.setattr(runs, "start", start)
+    monkeypatch.setattr(checks, "_status_here", lambda root, t: True)  # ORCH-5338: its status was set here
     assert checks.wake(ws, "t_abc123", "fix it") == "the helper waits in line for a free slot"
     assert seen["priority"] == "high"
 

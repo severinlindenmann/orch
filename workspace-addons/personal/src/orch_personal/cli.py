@@ -4,6 +4,7 @@ a next step (R2.7) and refuses with exit 2 and one plain sentence."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import getpass
 import json
@@ -90,6 +91,12 @@ def _fail(args, msg: str) -> int:
 
 
 def _when(iso: str | None) -> str:
+    """In this computer's own time, as the page says it; a time that names no zone is that already."""
+    try:
+        at = datetime.datetime.fromisoformat(iso or "")
+        iso = at.astimezone().isoformat() if at.tzinfo else iso
+    except ValueError:
+        pass
     return (iso or "")[:16].replace("T", " ")
 
 
@@ -161,6 +168,8 @@ def run(args) -> int:
             if args.part == "mail"
             else "orch personal meetings companion  (or put your own recorder into ways/<name>/way.toml)"
             if args.part == "meetings"
+            else "orch personal mac status"
+            if args.part == "mac"
             else "put its way in into .orch/addons/personal/ways/<name>/way.toml, then orch personal ways on <name>",
         )
     if cmd == "remove":
@@ -275,11 +284,16 @@ def _manage(args, root: Path) -> int:
             result = service.stop(root)
             data, msg = {"stopped": result == "stopped", "note": result}, f"Personal: {result}."
         else:
-            cur = service.running(root)
+            cur = service.running(root, slow_ok=True)
             data = {"running": bool(cur)}
             if cur:
                 data.update(pid=cur["pid"], url=service.url(cur["port"]))
+            busy = bool(cur and cur.get("slow"))
+            if busy:
+                data["busy"] = True
             msg = f"Personal: {data['url']}" if cur else "Personal is not running."
+            if busy:
+                msg = "Personal is busy and does not answer. Try again, or first: orch personal stop"
     except RuntimeError as e:
         raise Refused(str(e)) from None
     print(json.dumps(data) if args.json else msg)
@@ -442,6 +456,8 @@ def _meeting_text(d: dict) -> str:
     out = [d["data_note"], f"# {d['title']}", f"{_when(d['started'])} · {d['minutes']} min · {d['source']}"]
     if d["people"]:
         out.append("With: " + ", ".join(d["people"]))
+    if d.get("cut_words"):
+        out.append(d["cut_words"])
     out += ["", "Summary:", d["summary"] or "No summary yet."]
     if d["steps"]:
         out += ["", "Next steps:"]
@@ -824,6 +840,14 @@ def _inbox(root: Path, who: api.Who, args) -> int:
     raise Refused(f"Unknown command {part} {sub}.")
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="orch personal")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
@@ -941,7 +965,7 @@ def main(argv=None) -> int:
     s = p(m, "rules", help="what helpers may do with meetings")
     s.add_argument("--read", choices=store.READ)
     s.add_argument("--write", choices=store.WRITE)
-    for part, noun in (("mail", "mail"), ("messages", "chats")):
+    for part, noun in (("mail", "mails"), ("messages", "chats")):
         x = sub.add_parser(
             part, help=f"{noun} that need you; helpers draft replies, never send"
         ).add_subparsers(dest="sub", required=True)
@@ -1004,4 +1028,5 @@ def main(argv=None) -> int:
     try:
         return run(args)
     except Refused as e:
+        _hand(e, ap, argv)
         return _fail(args, str(e))

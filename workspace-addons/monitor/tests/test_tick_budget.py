@@ -34,7 +34,7 @@ def test_a_tool_that_hangs_is_cut_off_and_named_and_the_look_goes_on(monkeypatch
         sample_mod._budget.reset(token)
         release.set()
     assert any("df did not answer" in e for e in b.errors)
-    assert any("still stuck" in e for e in b.errors)
+    assert any("has not finished since an earlier look" in e for e in b.errors)
 
 
 def test_a_look_out_of_time_skips_the_rest_and_reports_it(monkeypatch):

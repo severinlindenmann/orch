@@ -7,6 +7,7 @@ is a pattern, a folder group is a catalogue entry, a disk is any mounted volume.
 
 from __future__ import annotations
 
+import math
 import re
 import socket
 from dataclasses import dataclass, field
@@ -15,7 +16,6 @@ from .owned import LEFTOVER_AFTER_S, deleted_copy_programs, open_app, owner_of, 
 from .rules import kind_of
 from .sample import Disk, Sample
 
-PRESSURE_LEVELS = {"normal": 0, "warn": 1, "critical": 2}
 TREND_WINDOW_S = 6 * 3600
 
 
@@ -65,6 +65,14 @@ def days_to_full(
     'x GB free' (concept §10)."""
     if free_pct is not None and free_pct > ROOMY_PCT:
         return None
+    s = _trend(history, disk_id, free_now, now)
+    if not s or s[0] >= 0 or s[1] < 0.5:
+        return None
+    return round(free_now / (-s[0] * 86400), 1)
+
+
+def _trend(history: list[dict], disk_id: str, free_now: float, now: float) -> tuple[float, float] | None:
+    """slope() of the free space over the last 6 hours, or None with too little history to say anything."""
     pts = [
         (r["t"], r["disks"][disk_id])
         for r in history
@@ -73,10 +81,28 @@ def days_to_full(
     pts.append((now, free_now))
     if len(pts) < 12 or pts[-1][0] - pts[0][0] < 3600:
         return None
-    s = slope(pts)
-    if not s or s[0] >= 0 or s[1] < 0.5:
+    return slope(pts)
+
+
+UNSTEADY_CALM_DAYS = 14  # an unsteady line ends a warning only when it points this far out
+
+
+def days_eased(
+    history: list[dict], disk_id: str, free_now: float, now: float, free_pct: float | None = None
+) -> float | None:
+    """What may END a "full in N days" warning when days_to_full has no number (ORCH-6304: a warning of 23 Dec
+    stayed for three days, "no guess" counted as "not known"): infinity when the disk is roomy or does not shrink,
+    also when it shrinks unsteadily but UNSTEADY_CALM_DAYS or more out. None otherwise: an unsteady line near the
+    limit would end a real warning and raise it again minutes later. It never starts a warning."""
+    if free_pct is not None and free_pct > ROOMY_PCT:
+        return math.inf
+    s = _trend(history, disk_id, free_now, now)
+    if not s:
         return None
-    return round(free_now / (-s[0] * 86400), 1)
+    if s[0] >= 0:
+        return math.inf
+    days = free_now / (-s[0] * 86400)
+    return days if s[1] >= 0.5 or days >= UNSTEADY_CALM_DAYS else None
 
 
 def computer_values(ctx: Ctx) -> dict:
@@ -115,6 +141,10 @@ def disk_values(d: Disk, ctx: Ctx) -> dict:
         "free_pct": d.free_pct,
         "days_to_full": days_to_full(ctx.history, d.id, d.free_gb, ctx.now, d.free_pct),
     }
+
+
+def disk_eases(d: Disk, ctx: Ctx, history_id: str) -> dict:
+    return {"days_to_full": days_eased(ctx.history, history_id, d.free_gb, ctx.now, d.free_pct)}
 
 
 def _disks_for(sel: str, ds: list[Disk], orch_id: str | None) -> list[Disk]:
@@ -165,8 +195,9 @@ def program_members(rule: dict, ctx: Ctx) -> list[dict]:
 
 def gone_members(rule: dict, ctx: Ctx, have: set) -> list[dict]:
     """Leftovers without a launch record: programs that run from a deleted helper copy or test folder
-    (owned.deleted_copy_programs, ORCH-4025), as members of the "deleted copy" group (ticket None)."""
-    if not ctx.copy_roots:
+    (owned.deleted_copy_programs, ORCH-4025), as members of the "deleted copy" group (ticket None). A rule that
+    watches one ticket gets none: such a program has no ticket, so it is never that ticket's (ORCH-5480)."""
+    if not ctx.copy_roots or rule["watch"].get("ticket"):
         return []
     pat = re.compile(rule["watch"]["programs"])
     out = []
@@ -234,6 +265,7 @@ def remote_targets(rule: dict, ctx: Ctx) -> list[dict]:
                         "free_pct": d.free_pct,
                         "days_to_full": days_to_full(ctx.history, hid, d.free_gb, ctx.now, d.free_pct),
                     },
+                    "eases": disk_eases(d, ctx, hid),
                 }
             )
     return out
@@ -249,7 +281,13 @@ def build(rule: dict, ctx: Ctx) -> list[dict]:
         return [{"key": "computer:this", "kind": kind, "label": "This computer", "values": computer_values(ctx)}]
     if kind == "disk":
         return [
-            {"key": f"disk:{d.id}", "kind": kind, "label": d.label, "values": disk_values(d, ctx)}
+            {
+                "key": f"disk:{d.id}",
+                "kind": kind,
+                "label": d.label,
+                "values": disk_values(d, ctx),
+                "eases": disk_eases(d, ctx, d.id),
+            }
             for d in _disks_for(w["disk"], ctx.sample.disks, ctx.orch_disk)
         ]
     if kind == "folders":
@@ -295,15 +333,23 @@ def build(rule: dict, ctx: Ctx) -> list[dict]:
     ]
 
 
-def service_up(svc: dict, procs) -> bool:
+def needs_programs(rule: dict) -> bool:
+    """A rule on this computer's programs: without the program list it can not be judged."""
+    return rule.get("computer", "this") == "this" and kind_of(rule["watch"]) == "programs"
+
+
+def service_up(svc: dict, procs) -> bool | None:
+    """Does this service answer? procs None: the program list could not be read, so a service known by its
+    program is unknown (None) unless its port answers."""
+    unread = "process" in svc and procs is None
     if "process" in svc:
         pat = re.compile(svc["process"])
-        if any(pat.search(p.name) or pat.search(p.args) for p in procs):
+        if any(pat.search(p.name) or pat.search(p.args) for p in procs or ()):
             return True
         if "port" not in svc:
-            return False
+            return None if unread else False
     try:
         with socket.create_connection(("127.0.0.1", svc["port"]), timeout=1):
             return True
     except OSError:
-        return False
+        return None if unread else False

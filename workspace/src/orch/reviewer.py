@@ -25,7 +25,8 @@ person turns on: `workflow.reviewer_answers`.
 
 Off until the owner turns it on (`orch config set workflow.reviewer on`). Nothing happens while automation is
 paused. Each ticket is decided once per change: the state file remembers the ticket's revision after the
-decision, so a quiet ticket gets no second line. No AI call: a repeating automation script runs the pass.
+decision, so a quiet ticket gets no second line. No AI call: orch runs the pass by
+itself (ownpasses), or a repeating script does.
 """
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ TEST = re.compile(r"^(e2e|tests?|[^/]+/tests?|[^/]+/[^/]+/tests?)/")  # a test n
 # What may leave the machine (manager, 16 Nov: a green PR still let a password in a picture through): the
 # secret check and scan and what they read with, sign-in and session code, sync, the contracts. Never small.
 SECURITY = re.compile(
-    r"^contracts/|(^|/)(secretscan|secretrun|cli_secret|keystore|phone_view|phone_results|pagelaunch)\.py$"
+    r"^contracts/|(^|/)(secretscan|secretfields|secretrun|cli_secret|keystore|phone_view|phone_results|pagelaunch)\.py$"
     r"|(^|/)[^/]*(session|signin|sign_in|login|auth)[^/]*\.py$|(^|/)orch_ui/origin\.py$"
     r"|(^|/)sync[^/]*\.py$|^workspace-addons/sync/"
 )
@@ -237,7 +238,7 @@ def pr_facts(url: str) -> dict | None:
                 "view",
                 url,
                 "--json",
-                "number,state,statusCheckRollup,files,mergedAt,baseRefName,headRefName",
+                "number,state,statusCheckRollup,files,mergedAt,baseRefName,headRefName,headRefOid",
             ],
             30,
         )
@@ -272,7 +273,54 @@ def pr_facts(url: str) -> dict | None:
         if d.returncode != 0 or len(d.stdout) > DIFF_MAX:
             return None
         facts["added"] = _diff_added(d.stdout)
+    if data["state"] == "MERGED" and not facts["green"] and not facts["release"]:
+        inside = _merged_inside(gh, url, str(data.get("headRefOid") or ""), data.get("baseRefName"))
+        if inside is None:
+            return None
+        facts["inside"] = inside
     return facts
+
+
+def _merged_inside(gh: str, url: str, head: str, base: str | None) -> list[str] | None:
+    """The other merged pull requests that brought this one's last commit into the same base branch (#6866:
+    GitHub marks a pull request merged when another one contains it). [] when it was merged by itself, None
+    when GitHub could not be read."""
+    if not head:
+        return []
+    repo = url.split("github.com/", 1)[1].split("/pull/", 1)[0]
+    try:
+        got = ghmerge._gh_plain(gh, ["api", f"repos/{repo}/commits/{head}/pulls"], 30)
+        rows = json.loads(got.stdout) if got.returncode == 0 else None
+    except (Refused, ValueError):
+        return None
+    if not isinstance(rows, list):
+        return None
+    urls = [
+        str(r.get("html_url") or "")
+        for r in rows
+        if isinstance(r, dict) and r.get("merged_at") and (r.get("base") or {}).get("ref") == base
+    ]
+    if url.lower() in (u.lower() for u in urls):
+        return []
+    return [u for u in urls if ghmerge.PR_URL.fullmatch(u)]
+
+
+def _red_inside(f: dict, facts: list[dict]) -> str | None:
+    """Whose checks count for a merged pull request that is not green itself. None: its own. "": those of a
+    linked, merged and green one it was merged inside. Else why the person looks: that one is not linked."""
+    inside = f.get("inside") or []
+    names = {u.lower() for u in inside}
+    linked = [
+        g for g in facts if g is not f and not g.get("release") and str(g.get("url") or "").lower() in names
+    ]
+    if any(g["state"] == "MERGED" and g["green"] is True for g in linked):
+        return ""
+    if linked or not inside:
+        return None  # a red one excuses nothing, so two red ones never excuse each other
+    return (
+        f"pull request #{f['number']} was merged inside pull request #{inside[0].rsplit('/', 1)[1]}, "
+        "which is not linked here, so its checks were not looked at."
+    )
 
 
 # ------------------------------------------------------------------ the rule
@@ -300,7 +348,7 @@ _SKIP = {
 
 
 def _words(text: str) -> list[str]:
-    return list(dict.fromkeys(w for w in tickets._norm_words(text).split() if len(w) >= 4 and w not in _SKIP))
+    return list(dict.fromkeys(w for w in tickets.norm_words(text).split() if len(w) >= 4 and w not in _SKIP))
 
 
 def part_match(part: str, items: list[dict]) -> tuple[list[str], list[str]]:
@@ -496,7 +544,7 @@ def _decide(
     if ownerpick.carries_draft(ticket) or tickets.kind(ticket) == "draft":
         # ORCH-582/645: never accepted by an automation; ORCH-3520 (owner pick A): checked, then ready
         return draft_check(root, ticket, facts, sent_back, queue, items, proof)
-    if tickets._open_questions(ticket):
+    if tickets.open_questions(ticket):
         return {"verdict": "leave", "why": "a question on this ticket waits for your answer."}
     gaps = [c["text"] for c in items if not c.get("done") or not c.get("evidence")]
     # a part no task links to: with related work in the finished tasks it only gets a note on the accept; with
@@ -575,6 +623,7 @@ def _decide(
         open_part = f"{uncovered[0]}{more}; send it back if that work is missing."
     if any(f is None for f in facts):
         return {"verdict": "wait", "why": "GitHub could not be read; looked at again next time."}
+    apart = None
     for f in facts:
         num = f"#{f['number']}"
         made, merged = _at(ticket.get("created_at")), _at(f.get("merged_at"))
@@ -591,11 +640,15 @@ def _decide(
             }
         if f["state"] != "MERGED":
             missing.append(f"pull request {num} is not merged yet")
+        elif not f["green"] and (inside := _red_inside(f, facts)) is not None:
+            apart = apart or inside
         elif not f["green"]:
             bad = f"{f['failed']} of {f['checks']}" if f["checks"] else "no"
             missing.append(f"checks of pull request {num} were not green when it was merged ({bad} failed)")
     if missing:
         return _back_or_leave("; ".join(missing[:2]), sent_back)
+    if apart:
+        return {"verdict": "leave", "why": apart}
     if open_part:
         return {"verdict": "leave", "why": open_part}
     blocked = kind_block(root, ticket)  # ORCH-645: which kinds this workspace lets the Reviewer accept
@@ -747,13 +800,14 @@ def draft_check(
     back once when the pick is not built, a pull request is not merged green, a task has no evidence or a
     promised follow-up has no ticket; else left for the owner, "ready" when everything was checked."""
     own = {"owner": True}
-    if tickets._open_questions(ticket):
+    if tickets.open_questions(ticket):
         return {"verdict": "leave", "why": "a question on this ticket waits for your answer.", **own}
     missing = [
         f"the step '{c['text']}' has no evidence" for c in items if not c.get("done") or not c.get("evidence")
     ]
     if any(f is None for f in facts):
         return {"verdict": "wait", "why": "GitHub could not be read; looked at again next time."}
+    apart = None
     for f in facts:
         if f.get("release"):
             continue
@@ -767,6 +821,8 @@ def draft_check(
             }
         if f["state"] != "MERGED":
             missing.append(f"pull request {num} is not merged yet")
+        elif not f["green"] and (inside := _red_inside(f, facts)) is not None:
+            apart = apart or inside
         elif not f["green"]:
             missing.append(f"checks of pull request {num} were not green when it was merged")
     pick = last_pick(ticket)
@@ -788,6 +844,8 @@ def draft_check(
     if missing:
         res = _back_or_leave("; ".join(missing[:2]), sent_back)
         return {**res, **own} if res["verdict"] == "leave" else res
+    if apart:
+        return {"verdict": "leave", "why": apart, **own}
     open_later = [t for t in later if t.get("status") not in FINISHED]
     if open_later:
         keys = ", ".join(str(t.get("key") or t["id"]) for t in open_later[:3])
@@ -954,6 +1012,15 @@ def _send_back(root: Path, tid: str, why: str) -> dict:
 
 def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
     """One pass: {"off", "paused", "actions": [{ticket, key, verdict, why, done}]}. dry_run only says it."""
+    res = _run(root, dry_run, facts_of)
+    if not (dry_run or res["off"] or res["paused"]):
+        from orch import ownpasses
+
+        ownpasses.note_ran(root, "reviewer")
+    return res
+
+
+def _run(root: Path, dry_run: bool, facts_of) -> dict:
     from orch import autoreview
 
     facts_of = facts_of or pr_facts
@@ -993,12 +1060,14 @@ def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
             and not (ok_now and not mine.get("ok"))
         ):
             continue  # nothing changed since (ticket, kinds, switches); an ok since: look again
+        if not history.status_here(root, t):
+            continue  # ORCH-5310: sync put it in Review: it waits for the person, no line, no helper
         if autoreview.held(root, t):  # the owner undid a Reviewer verdict: theirs now, not even a line
             if not dry_run:
                 state[tid] = {**mine, "rev": t.get("revision"), "kinds": kinds, "mode": now_mode}
             continue
         drafty = ownerpick.carries_draft(t) or tickets.kind(t) == "draft"  # never accepted: draft_check
-        if not drafty and tickets._kids_count(root, tid)["open"]:
+        if not drafty and tickets.kids_count(root, tid)["open"]:
             continue  # ORCH-4615: it waits for its sub-tickets; looked at again once they are finished
         itself = (
             closes_itself(root, t, facts_of) if plain else None
@@ -1143,8 +1212,8 @@ def routine(root: Path, ticket: dict, q: dict, now: float | None = None) -> tupl
         return False, "a Chat question"
     if q.get("answer") is not None or q.get("taken_back") is not None:
         return False, "already settled"
-    if q.get("owner_only"):  # ORCH-425: the owner undid the Reviewer's answer
-        return False, "you took it back from the Reviewer"
+    if q.get("owner_only"):  # ORCH-425: the owner undid the Reviewer's answer; ORCH-5363: asked so
+        return False, "only you answer it"
     if ownerpick.is_draft_card(q):  # ORCH-582
         return False, "a draft for you to pick"
     if q.get("card") is not None or q.get("action") is not None:
@@ -1168,6 +1237,7 @@ def routine(root: Path, ticket: dict, q: dict, now: float | None = None) -> tupl
 
 
 QUOTE_STALE = "the person's words it quotes changed since: they answer it themselves"
+NOT_ASKED_HERE = "it was not asked like this on this computer"  # ORCH-5310: it came through sync
 
 
 def quote_stale(root: Path, ticket: dict, q: dict) -> bool:
@@ -1191,6 +1261,8 @@ def answer_routine(root: Path, dry_run: bool = False, now: float | None = None) 
             ok, why = routine(root, t, q, now)
             if ok and quote_stale(root, t, q):
                 ok, why = False, QUOTE_STALE
+            if ok and not history.shown_here(root, t, q):
+                ok, why = False, NOT_ASKED_HERE
             row = {"ticket": t["id"], "key": t.get("key") or t["id"], "question": q["id"], "routine": ok,
                    "why": why, "answer": q.get("recommended") if ok else None, "done": False}  # fmt: skip
             if ok and not dry_run:
@@ -1281,28 +1353,32 @@ def _answered_words(raw: str) -> str:
     return f'answered "{m.group("ans")}"' if m and m.group("ans") else "answered " + raw
 
 
-def _changed_since(root: Path, start: float | None) -> list[dict]:
+def _changed_since(root: Path, start: float | None, only: str | None = None) -> list[dict]:
     """The tickets with a history line at or after `start` (every ticket when None): a line older than `start`
     is never listed, so a ticket whose newest line is older holds nothing (ORCH-1621: only their files are
-    read, not all 10,000). A day of slack covers a time written without its zone."""
+    read, not all 10,000). A day of slack covers a time written without its zone. only: that ticket alone."""
     from orch import ticketindex
 
     if start is None:
-        return tickets.list_all(root)
+        return [t for t in tickets.list_all(root) if only is None or t["id"] == only]
 
     def keep(row: dict) -> bool:
+        if only is not None and row.get("id") != only:
+            return False
+        if row.get("itself_stays"):  # ORCH-4904: a release that still waits is listed whatever the day
+            return True
         newest = _at(row.get("last_at")) if row.get("last_at") else None
         return newest is not None and newest >= start - 86400
 
     return ticketindex.load_where(root, keep)
 
 
-def accepted(root: Path, since: str) -> list[dict]:
+def accepted(root: Path, since: str, only: str | None = None) -> list[dict]:
     """What the Reviewer, the Auto Reviewer and Away mode did for the owner since `since` (ISO), newest first:
     {ticket, key, title, at, why, sent_back, auto, undo, undone} plus `answer` + `question` for an answer and
     `back` for a send-back (sent_back: the owner sent an accepted ticket back since; undo: what Undo would
     take
-    back now, None when it cannot any more; undone: the owner undid it)."""
+    back now, None when it cannot any more; undone: the owner undid it). only: that ticket alone."""
     from orch import autoreview
 
     start = _at(since)
@@ -1310,7 +1386,7 @@ def accepted(root: Path, since: str) -> list[dict]:
     acc_lines = (tickets.ACCEPTED_LINE, autoreview.AUTO_ACCEPTED_LINE)
     ans_lines = (tickets.ANSWERED_LINE, autoreview.AUTO_ANSWERED_LINE)
     back_lines = (tickets.SENT_BACK_LINE, autoreview.AUTO_SENT_BACK_LINE)
-    for t in _changed_since(root, start):
+    for t in _changed_since(root, start, only):
         lines = [h for h in history.lines(root, t) if isinstance(h, dict)]
         undone = [
             str(h.get("text") or "")
@@ -1365,18 +1441,44 @@ def accepted(root: Path, since: str) -> list[dict]:
             else:
                 row.update(back=True, why=plain_verdict(txt[len(prefix) :]))
                 last = newest.get("ticket") is h
-                if last and t.get("status") in ("ready", "open") and not runs.running(root, t["id"]):
+                if last and t.get("status") in ("ready", "open") and not runs.snapshot(root, t["id"]).held:
                     row["undo"] = "back"
                 row["undone"] = last and t.get("status") == "review" and any("send-back" in u for u in undone)
             out.append(row)
+        if any(isinstance(q, dict) and isinstance(q.get("itself"), dict) for q in t.get("questions") or []):
+            out += _itself_rows(root, base, t, start)
     out.sort(key=lambda r: str(r["at"]), reverse=True)
     seen = set()
     for r in out:  # ORCH-1719: only the newest accept or send-back of a ticket counts; older ones say so
-        if r.get("answer"):
+        if r.get("answer") or r.get("itself"):
             continue
         if r["ticket"] in seen:
             r.update(earlier=True, sent_back=False, undo=None)
         seen.add(r["ticket"])
+    return out
+
+
+def _itself_rows(root: Path, base: dict, t: dict, start: float | None) -> list[dict]:
+    """ORCH-4904: what orch did by itself instead of asking (tickets.did_itself), one row each: `why` the
+    line, `facts` its details, `undo_label` the way back while it works, `chosen` once the person took it,
+    `over` why it no longer can be taken. From `start` on, and any older one that still holds (stays)."""
+    out, shown = [], history.shown_ticket(root, t)
+    for q in shown.get("questions") or []:
+        if (
+            not isinstance(q, dict)
+            or not isinstance(q.get("itself"), dict)
+            or len(q.get("options") or []) != 2
+        ):
+            continue
+        open_, at = tickets.itself_open(q), _at(q.get("asked_at"))
+        if at is None or (start is not None and at < start and not (open_ and q["itself"].get("stays"))):
+            continue
+        chosen = q["answer"] if str(q.get("answered_by") or "").startswith("human:") else None
+        out.append({**base, "at": q["asked_at"], "itself": True, "question": q["id"], "why": q["text"],
+                    "facts": list(q.get("facts") or []), "auto": False, "sent_back": False,
+                    "undo": "itself" if open_ else None, "undo_label": q["options"][1] if open_ else None,
+                    "undone": chosen is not None, "chosen": chosen,
+                    "over": None if open_ or chosen else q["itself"].get("why")})  # fmt: skip
     return out
 
 
@@ -1392,15 +1494,18 @@ def picks_text(picks: list[dict]) -> list[str]:
 
 def waiting_questions(root: Path) -> list[dict]:
     """Open questions that wait for the person on tickets that are not finished, one row per ticket (draft
-    cards are left out: they are in "Waiting for your pick")."""
-    from orch import ticketindex
+    cards are left out: they are in "Waiting for your pick"). A parked ticket (parked.py: in Backlog, or it
+    waits on a time, a ticket or the outside) asks nothing now and gives no row, as the Needs you number
+    (counts.needs_you) leaves it out (ORCH-5633)."""
+    from orch import parked, ticketindex
 
     out = []
+    asleep = parked.ids(root)
     with_open = ticketindex.load_where(
         root, lambda r: bool(r.get("questions_open")) and r.get("status") not in ("done", "dropped")
     )
     for t in with_open:
-        if t.get("status") in ("done", "dropped") or t.get("general") is True:
+        if t.get("status") in ("done", "dropped") or t.get("general") is True or t["id"] in asleep:
             continue
         drafts = {q.get("id") for q in ownerpick.waiting_pick(t)}
         qs = [
@@ -1428,6 +1533,8 @@ _OUTCOMES = (
 
 def outcome(row: dict) -> str:
     """The group one digest row belongs to, in plain words."""
+    if row.get("itself"):
+        return "done by orch itself"
     if row.get("answer"):
         return "questions answered for you" + (" (Away mode)" if row.get("auto") else "")
     if row.get("back"):
@@ -1483,7 +1590,8 @@ def accepted_text(rows: list[dict], word: str = "today", picks: list[dict] | Non
     tail = picks_text(picks or [])
     if not rows:
         return "\n".join([f"Nothing was accepted for you {word}.", *tail])
-    acc = [r for r in rows if not r.get("answer") and not r.get("back")]
+    acc = [r for r in rows if not r.get("answer") and not r.get("back") and not r.get("itself")]
+    own = [r for r in rows if r.get("itself")]
     ans = [r for r in rows if r.get("answer")]
     back = [r for r in rows if r.get("back")]
     out = []
@@ -1503,6 +1611,12 @@ def accepted_text(rows: list[dict], word: str = "today", picks: list[dict] | Non
         out.append(f"Sent back to the helper {word}: {_n('ticket', len(back))}")
         out += [f"- {r['key']} {r['title']}: {r['why']}" + (" (earlier)" if r.get("earlier") else "")
                 + (" (you undid it)" if r.get("undone") else "") for r in back]  # fmt: skip
-    if any(r.get("undo") for r in rows):
+    if own:
+        out.append(f"Done by orch itself {word}: {_n('thing', len(own))}")
+        out += [f"- {r['key']} {r['question']}: {r['why']}"
+                + (f" ({r['undo_label']}: orch review undo {r['key']} {r['question']})"
+                   if r.get("undo") else "")
+                + (f" (you chose: {r['chosen']})" if r.get("chosen") else "") for r in own]  # fmt: skip
+    if any(r.get("undo") and not r.get("itself") for r in rows):
         out.append("Undo one: orch review undo <ticket> (an answer: orch review undo <ticket> <question>)")
     return "\n".join(out + tail)

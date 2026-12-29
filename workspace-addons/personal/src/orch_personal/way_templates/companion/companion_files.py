@@ -128,10 +128,18 @@ def _name(v) -> str | None:
     return v or None
 
 
-def want(service=None, name=None) -> None:
+def _kept_name(v) -> str | None:
+    """The name of the last look, read back: one that was cut on a space keeps it (_name alone would drop it)."""
+    name = _name(v)
+    return v if name and len(v) == 40 and v == name + " " else name
+
+
+def want(service=None, name=None, keep_service=False) -> None:
     """Tell Companion this workspace wants calls (one small file, renewed on each look), where to upload its
     recordings when a transcription service is set, and the workspace's name (kept from the last look when
-    none is given, as in the self-check)."""
+    none is given, as in the self-check). keep_service: the self-check knows no service, so it keeps the one of
+    the last look; without it this workspace's recordings would go to Companion's own service, or to none,
+    until the next look."""
     base = home()
     if not base.is_dir() or base.is_symlink():
         return
@@ -147,11 +155,15 @@ def want(service=None, name=None) -> None:
     if svc:
         data["service"] = svc
     name = _name(name)
-    if not name:
+    if not name or keep_service:
         with contextlib.suppress(OSError, ValueError, AttributeError):
             st = os.lstat(p)
             if stat.S_ISREG(st.st_mode) and st.st_size <= MAX_READ:
-                name = _name(json.loads(p.read_text()).get("name"))
+                before = json.loads(p.read_text())
+                name = name or _kept_name(before.get("name"))
+                kept = _service(before.get("service")) if keep_service else None
+                if kept:
+                    data["service"] = kept
     if name:
         data["name"] = name
     with contextlib.suppress(FileNotFoundError):

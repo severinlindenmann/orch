@@ -10,7 +10,7 @@ import pytest
 from conftest import seal_append
 from jsonschema import Draft202012Validator, FormatChecker
 
-from orch import cli_record, config, hider, pagelaunch, pagesession
+from orch import cli_record, config, hider, pagelaunch, tickets
 from orch import home as orch_home
 from orch.errors import Refused
 from orch.record import RecordWriter, record_dir
@@ -144,13 +144,6 @@ def test_relay_refresh_keeps_the_admin_policy(ws):
 # ------------------------------------------------------------------ narrowing and retention
 
 
-def test_insights_is_a_page_server(ws):
-    assert "insights" in pagelaunch.LAUNCH_SERVERS and "insights" in pagesession.SERVERS
-    pagesession.PageSession(ws, "insights")  # accepted as a page server
-    token = pagelaunch.write_launch_token(ws, "insights")  # orch ships the add-on (its manifest)
-    assert token and pagelaunch.consume_launch_token(ws, "insights", token)
-
-
 def test_a_wrong_launch_token_leaves_the_pending_link(ws, monkeypatch):
     """ORCH-3724: any well-formed POST /session spent the pending one-time link (it then said "already
     used"). A wrong token now leaves it; the right one spends it, and so does expiry."""
@@ -165,23 +158,15 @@ def test_a_wrong_launch_token_leaves_the_pending_link(ws, monkeypatch):
     assert not (orch_home.key_dir(ws) / "launch-dashboard.token").exists()  # expired: spent
 
 
-def test_insights_launch_token_refused_without_a_shipped_manifest(ws, monkeypatch):
-    """Insights in LAUNCH_SERVERS is not enough: the launch token needs the add-on in SHIPPED_ADDONS. With it
-    unshipped (an older orch) no token is written and none is accepted; focus and dashboard keep theirs."""
-    from orch import addons
-
-    monkeypatch.setattr(addons, "SHIPPED_ADDONS", tuple(n for n in addons.SHIPPED_ADDONS if n != "insights"))
-    assert "insights" not in addons.SHIPPED_ADDONS
-    assert not pagelaunch.launch_server_ok("insights")
+def test_an_add_on_page_gets_no_launch_token(ws):
+    """Only the dashboard has a sign-in: a planted token file for another page does not count either
+    (Insights had a sign-in of its own until ORCH-4795)."""
     with pytest.raises(orch_home.Refused):
         pagelaunch.write_launch_token(ws, "insights")
-    assert not (orch_home.key_dir(ws) / "launch-insights.token").exists()
     orch_home._write_private(
         orch_home.key_dir(ws) / "launch-insights.token", f"{'a' * 32}\n{int(time.time()) + 30}\n"
     )
-    assert (
-        pagelaunch.consume_launch_token(ws, "insights", "a" * 32) is False
-    )  # a planted token file does not count
+    assert pagelaunch.consume_launch_token(ws, "insights", "a" * 32) is False
     assert pagelaunch.launch_url(ws, "insights", "http://127.0.0.1:1/") == "http://127.0.0.1:1/"
     token = pagelaunch.write_launch_token(ws, "dashboard")
     assert token and pagelaunch.consume_launch_token(ws, "dashboard", token)
@@ -309,6 +294,31 @@ def _untouched(ws):
     assert _changes(ws) == []
 
 
+@pytest.mark.parametrize("mark", ["--by", "ORCH_RUN", "CLAUDECODE", "no terminal"])
+def test_a_helper_never_deletes_the_detail(ws, rec, run, monkeypatch, mark):
+    """Issue 6082: only the description said so. A name in --by does not make a helper the person."""
+    if mark == "no terminal":
+        monkeypatch.setattr(tickets, "attended", lambda: False)
+    elif mark != "--by":
+        monkeypatch.setenv(mark, "r_helper1" if mark == "ORCH_RUN" else "1")
+    by = "agent:claude" if mark == "--by" else "human:pat"
+    for ticket in (rec[0], "t_nothere1"):  # refused before anything else
+        code, out, _ = run("record", "delete-detail", ticket, "--json", "--by", by)
+        assert code == 2 and _answer(out)["code"] == "needs_person", out
+    _untouched(ws)
+
+
+@pytest.mark.parametrize("at_terminal", [True, False])
+def test_a_person_and_the_page_still_delete_the_detail(ws, rec, run, monkeypatch, person_grant, at_terminal):
+    """The page has no terminal: its signed-in session hands a one-time grant."""
+    monkeypatch.setattr(tickets, "attended", lambda: at_terminal)
+    if not at_terminal:
+        person_grant(ws)
+    by = () if at_terminal else ("--by", "human:pat")
+    code, out, err = run("record", "delete-detail", rec[0], "--json", *by)
+    assert code == 0 and json.loads(out)["deleted"] == 2, out + err
+
+
 @pytest.mark.parametrize("ticket", ["t_nothere1", "../x", "T_ABCDEF"])
 def test_delete_detail_unknown_ticket(ws, rec, run, monkeypatch, ticket):
     code, out, _ = _cli(
@@ -431,9 +441,15 @@ def test_delete_detail_deletes_this_tickets_orphan_files(ws, rec, run, monkeypat
     assert [c["deleted"] for c in _changes(ws)] == [4]
 
 
-def test_delete_detail_needs_json(ws, rec, run):
-    code, out, err = run("record", "delete-detail", rec[0])
-    assert code == 2 and "Use --json" in err
+def test_delete_detail_says_in_words_what_it_did(ws, rec, run, monkeypatch):
+    """ORCH-6599: without --json it said only 'Use --json.'"""
+    proof = _proof(ws, "record.delete_detail", rec[0])
+    code, out, _ = _cli(run, monkeypatch, proof, "record", "delete-detail", rec[0])
+    assert (
+        code == 0
+        and f"of {rec[0]}. The lines and counts stay." in out
+        and "Next: orch record settings" in out
+    )
     assert cli_record.SUBCOMMANDS == ("tail", "query", "counts", "settings", "delete-detail", "hook")
 
 

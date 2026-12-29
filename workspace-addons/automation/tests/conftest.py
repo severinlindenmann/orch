@@ -14,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workspace" / "src"
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
+SCHEMA = Path(__file__).resolve().parents[1] / "src" / "orch_automation" / "ext.schema.json"
+
 FAKE_ORCH = """#!{py}
 import fcntl, json, sys, os
 from pathlib import Path
@@ -36,7 +38,13 @@ def save(t):  # like core: every write moves the revision on (the --if-revision 
     tmp.write_text(json.dumps(t)); os.replace(tmp, p)
 def note(t, text): t.setdefault("history", []).append({{"by": by, "text": text}})
 if args[:2] == ["ticket", "list"]:
-    print(json.dumps([json.loads(p.read_text()) for p in sorted(tdir.glob("t_*.json"))]))
+    ts = [json.loads(p.read_text()) for p in sorted(tdir.glob("t_*.json"))]
+    if "--all" not in args: ts = [t for t in ts if t.get("status") not in ("done", "dropped")]
+    if "--ext" in args: ts = [t for t in ts if args[args.index("--ext") + 1] in (t.get("ext") or {{}})]
+    print(json.dumps(ts))
+elif args[:2] == ["ticket", "show"]:
+    if not (tdir / (args[2] + ".json")).exists(): sys.exit(2)
+    print(json.dumps(load(args[2])))
 elif args[:2] == ["addon", "list"]:
     print(json.dumps([{{"name": "automation", "active": not (root / "inactive").exists()}},
                       {{"name": "relay", "active": not (root / "relay-off").exists()}}]))
@@ -85,18 +93,27 @@ elif args[:2] == ["relay", "done"]:
     print(json.dumps({{"ticket": json.loads(t.read_text()).get(args[2])}}) if t.exists() else "{{}}")
 elif args[:2] == ["ticket", "new"]:
     n = len(list(tdir.glob("*.json"))) + 1
-    t = {{"id": "t_new%03d" % n, "title": args[2], "status": "open",
+    # like core: the texts on stdin and the answer are UTF-8, whatever this computer's code page is (ORCH-5450)
+    texts = json.loads(sys.stdin.buffer.read().decode("utf-8")) if "--texts-stdin" in args else {{"title": args[2]}}
+    t = {{"id": "t_new%03d" % n, **texts, "status": "open",
          "created_at": "2026-11-01T00:00:00Z", "history": []}}
     if "--parent" in args: t["parent"] = args[args.index("--parent") + 1]
     for i, a in enumerate(args):
         if a == "--ext": k, _, v = args[i + 1].partition("="); t.setdefault("ext", {{}})[k] = json.loads(v)
-    save(t); print(json.dumps(t))
+    save(t); sys.stdout.reconfigure(encoding="utf-8"); print(json.dumps(t, ensure_ascii=False))
 elif args[:2] == ["people", "may-start"]:  # ORCH-1161: may-start.json says no when a test writes it
     p = root / "may-start.json"
     print(p.read_text() if p.exists() else json.dumps({{"ok": True, "why": None}}))
 elif args[:2] == ["ticket", "attach"]:
-    (root / "attached.txt").write_text(args[args.index("--name") + 1] + chr(10) + sys.stdin.read())
-    print("{{}}")
+    want, d = args[args.index("--name") + 1], tdir / args[2] / "artifacts"
+    d.mkdir(parents=True, exist_ok=True)
+    (stem, dot, end), n, name = want.rpartition("."), 1, want
+    while (d / name).exists():  # like core: a taken name gets a number
+        n += 1; name = "%s (%d).%s" % (stem, n, end)
+    data = sys.stdin.read()
+    (d / name).write_text(data)
+    (root / "attached.txt").write_text(name + chr(10) + data)
+    print(json.dumps({{"name": name}}))
 elif args[:2] == ["ticket", "status"]:
     t = load(args[2]); t["status"] = args[3]; note(t, "Status"); save(t); print(json.dumps(t))
 elif args[:1] == ["ext"] and load(args[2]).get("status") in ("done", "dropped") and (root / "closed-refuses").exists():
@@ -108,8 +125,12 @@ elif args[:2] == ["ext", "set"]:
         sys.exit(2)
     ext, new = t.setdefault("ext", {{}}), json.loads(args[4])
     # like core: merged with what is there, unless --replace (the whole block)
-    ext[args[3]] = new if "--replace" in args else {{**ext.get(args[3], {{}}), **new}}
-    note(t, "Set ext"); save(t); print("{{}}")
+    cur = ext.get(args[3], {{}})
+    ext[args[3]] = new if "--replace" in args else {{**cur, **new}}
+    # like core (ORCH-5040): the add-on itself changed only fields its schema marks as bookkeeping = no history line
+    marked = {{k for k, v in json.loads(Path({schema!r}).read_text())["properties"].items() if v.get("x-orch-bookkeeping")}}
+    if by != "agent:automation" or not {{k for k in {{*cur, *ext[args[3]]}} if cur.get(k) != ext[args[3]].get(k)}} <= marked: note(t, "Set ext")
+    save(t); print("{{}}")
 elif args[:2] == ["ext", "unset"]:
     t = load(args[2])
     if "--if-revision" in args and t.get("revision") != int(args[args.index("--if-revision") + 1]):
@@ -143,12 +164,85 @@ elif args[:2] == ["run", "tend"]:  # ORCH-4298: the wakes pass; tend-wakes.json 
     p = root / "tend-wakes.json"
     print(p.read_text() if p.exists() else json.dumps({{"paused": False, "actions": [], "queue": []}}))
 elif args[:2] == ["chat", "id"]:
-    cf = root / "chat-ticket"
-    print(json.dumps({{"ticket": cf.read_text().strip(), "paused": (root / "chat-paused").exists()}} if cf.exists() else {{"ticket": None}}))
+    cf, lf = root / "chat-ticket", root / "space-leads"
+    out = {{"ticket": cf.read_text().strip(), "paused": (root / "chat-paused").exists()}} if cf.exists() else {{"ticket": None}}
+    print(json.dumps({{**out, "leads": json.loads(lf.read_text()) if lf.exists() else []}}))
+elif args[:2] == ["run", "to-read"]:  # core's one list (orch.toread), read from the files the tests lay down:
+    # pending-<ticket> a person's waiting words, pickups.json a workspace's texts, toread.json what was taken here
+    f, val = root / "toread.json", lambda k: args[args.index(k) + 1]
+    mine = json.loads(f.read_text()) if f.exists() else {{}}
+    OFF = "the ticket's automation is switched off here"
+    pk = root / "pickups.json"; texts = json.loads(pk.read_text()) if pk.exists() else []
+    if "--take" in args:
+        mid, kind, note = val("--take"), val("--kind"), sys.stdin.read()
+        seenf = root / "seen.json"; seen = json.loads(seenf.read_text()) if seenf.exists() else []
+        tid = val("--ticket") if "--ticket" in args else None
+        if kind == "peer_task":
+            t = root / "done-tickets.json"; tid = json.loads(t.read_text()).get(mid) if t.exists() else None
+        if tid and "p_" + mid[2:] not in mine.get(tid, {{}}):
+            mine.setdefault(tid, {{}})["p_" + mid[2:]] = {{"kind": kind, "msg": mid, "noted": bool(note), "phone": "--phone" in args}}
+            if note: t = load(tid); note_ = t.setdefault("history", []).append({{"by": "agent:automation", "text": note}}); save(t)
+            f.write_text(json.dumps(mine))
+        if kind == "webhook_released":
+            p = root / "released.json"
+            p.write_text(json.dumps([r for r in json.loads(p.read_text()) if r["message"] != mid]))
+        elif kind in ("peer_task", "webhook"):
+            seenf.write_text(json.dumps(seen + [mid] + [args[i + 1] for i, a in enumerate(args) if a == "--also"]))
+        print(json.dumps({{"ticket": tid}}))
+    elif "--mark" in args:
+        tid, ids, spent = val("--mark"), val("--ids").split(","), []
+        for i in ids:
+            w = mine.setdefault(tid, {{}}).setdefault(i, {{}}); person = w.get("kind") in (None, "phone_text")
+            if "--wake" in args: w["kind"] = val("--wake"); continue
+            st = val("--as"); run = val("--run") if "--run" in args else "already running"
+            why = val("--why") if "--why" in args else "not started"
+            if st == "began":
+                if w.pop("run", None) and not w.pop("held", None): w["n"] = w.get("n", 0) + 1
+                w["began"] = True
+            elif st in ("taken", "held", "reading"):
+                w["run"] = run
+                if st == "held" and person: w["held"] = True
+            elif st == "queued": w.pop("kind", None)
+            elif st == "failed" and person:
+                w.pop("kind", None); w["n"] = w.get("n", 0) + 1
+                if w["n"] == 3: spent.append(i)
+            elif st in ("failed", "no"): w["no"] = why
+            for r in texts:
+                if "p_" + r["id"][2:] != i or st == "began": continue
+                if st in ("taken", "held", "reading"): r["run"] = run; r.pop("not_started", None)
+                else: r["not_started"] = OFF if st == "off" else why
+        f.write_text(json.dumps(mine)); pk.write_text(json.dumps(texts))
+        print(json.dumps({{"ids": ids, "spent": spent}}))
+    else:
+        out, relay = {{}}, "--relay" in args
+        chats = [(root / "chat-ticket").read_text().strip()] if (root / "chat-ticket").exists() else []
+        chats += json.loads((root / "space-leads").read_text()) if (root / "space-leads").exists() else []
+        def ended(t): return (root / ("ended-" + t)).exists()
+        def put(t, i, kind, **more): out.setdefault(t, []).append({{"id": i, "kind": kind, **more}})
+        for p in sorted(root.glob("pending-*")):
+            t = p.name[8:]; sh = root / ("stop-held-" + t)
+            stopped = json.loads(sh.read_text()) if sh.exists() else []
+            for i in json.loads(p.read_text()):
+                w = mine.get(t, {{}}).get(i, {{}})
+                n = w.get("n", 0) + bool(w.get("run") and not w.get("held"))
+                if not ended(t) or (isinstance(stopped, list) and i in stopped) or n >= 3: continue
+                if not w.get("run") or w.get("held") or t in chats: put(t, i, w.get("kind") or "queued", phone=True)
+        for r in texts if relay else []:
+            if not r.get("run") and not r.get("hold") and r.get("not_started") in (None, OFF):
+                put(r["ticket"], "p_" + r["id"][2:], "peer_text", off=bool(r.get("not_started")))
+        for t, es in mine.items():
+            for i, w in es.items():
+                k = w.get("kind")
+                if k is None or w.get("run") or w.get("no") or (k != "phone_ticket" and k != "phone_text" and not relay): continue
+                if k != "phone_text" or i not in [x["id"] for x in out.get(t, [])]:
+                    put(t, i, k, noted=w.get("noted"), began=w.get("began", False), phone=w.get("phone") or k == "phone_text")
+        print(json.dumps([{{"ticket": t, "running": not ended(t) and any(x["kind"] not in ("webhook", "peer_task", "phone_ticket") for x in v), "prepare": (root / ("prepares-" + t)).exists(),
+                           "run": "", "items": v}} for t, v in out.items()]))
 elif args[:2] == ["run", "status"]:
     d = {{"ticket": args[2], "running": not (root / ("ended-" + args[2])).exists()}}
     pq = root / ("pending-" + args[2])
     if pq.exists(): d["human_pending_ids"] = json.loads(pq.read_text())
+    if (root / ("prepares-" + args[2])).exists(): d["claim"] = {{"run": "r_prep", "prepare": True}}
     sh = root / ("stop-held-" + args[2])
     if sh.exists(): d["stop_held_ids"] = json.loads(sh.read_text())
     print(json.dumps(d))
@@ -210,7 +304,7 @@ def ws(tmp_path, monkeypatch):
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     orch = bin_ / "orch"
-    orch.write_text(FAKE_ORCH.format(py=sys.executable))
+    orch.write_text(FAKE_ORCH.format(py=sys.executable, schema=str(SCHEMA)))
     orch.chmod(orch.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("ORCH_BIN", str(orch))
     # the loop started in the background (`python -m orch_automation ... run`) imports core like an install does

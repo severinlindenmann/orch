@@ -30,6 +30,10 @@ def test_the_connect_line_is_found_in_the_whole_pasted_text():
         "ws_pilatus001",
         "orp_" + "a" * 43,
     )
+    # the admin's text since ORCH-5187: the token on its own line, on no command line
+    new = text.replace(" --token orp_" + "a" * 43, "").replace(" -Token orp_" + "a" * 43, "")
+    new = new.replace("If orch is", "When it asks for the token, paste: orp_" + "a" * 43 + "\nIf orch is")
+    assert new.count("orp_") == 1 and publish.parse_connect_text(new) == publish.parse_connect_text(text)
     # quotes, flag=value, other order, a quote left open by a copy: still the same three values
     odd = '> orch publish connect --token="orp_x1" --workspace \'ws_a\' "https://p.test/orch'
     assert publish.parse_connect_text(odd) == ("https://p.test/orch", "ws_a", "orp_x1")
@@ -56,6 +60,29 @@ def test_paste_connects_through_the_same_path_as_the_command(proj, run, pub, mon
     assert code == 0 and "Connected to" in out and "orch publish file <path>" in out, (out, err)
     cfg = json.loads((proj / ".orch/secrets/publish.json").read_text())
     assert (cfg["url"], cfg["workspace"], cfg["token"]) == (pub.url, WS, pub.token)
+
+
+def test_connect_takes_the_token_off_the_command_line(proj, run, pub, monkeypatch):
+    """ORCH-5170: as `orch relay connect`: hidden typing at a terminal, else standard input."""
+    from orch import cli_clients, term
+
+    def saved():
+        f = proj / ".orch/secrets/publish.json"
+        token = json.loads(f.read_text())["token"]
+        f.unlink()
+        return token
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"\n{pub.token}\n"))
+    code, out, err = run("publish", "connect", pub.url, "--workspace", WS)
+    assert code == 0 and pub.token not in out + err, (out, err)
+    assert saved() == pub.token
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    code, out, err = run("publish", "connect", pub.url, "--workspace", WS)
+    assert code == 2 and "typing stays hidden" in err and not (proj / ".orch/secrets/publish.json").exists()
+    monkeypatch.setattr(term, "is_terminal", lambda s: True)
+    monkeypatch.setattr(cli_clients.getpass, "getpass", lambda prompt: pub.token)
+    assert run("publish", "connect", pub.url, "--workspace", WS)[0] == 0
+    assert saved() == pub.token
 
 
 def test_connect_without_values_says_how(proj, run):

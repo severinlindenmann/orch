@@ -29,9 +29,12 @@ case $KP in "~/"*) KP=$HOME/${KP#"~/"};; esac
 [ -f "$KP" ] || { echo "ASC key not found: $KP (set ASC_KEY_PATH)" >&2; exit 1; }
 export ASC_KEY_PATH=$KP ASC_KEY_ID=$KEY_ID ASC_ISSUER_ID=$ISS
 D=$(mktemp -d "${TMPDIR:-/tmp}/tf-XXXXXX")
+# ORCH-4240: every phone release carries the feel check in "What to test", after the release's own words.
+{ cat "$WTT"; echo; cat "$HERE/feel-check.txt"; } > "$D/what-to-test.txt"
+WTT=$D/what-to-test.txt
 [ -d "$WT" ] || git -C "$REPO" worktree add -q --detach "$WT" "$SHA"
 git -C "$WT" checkout -q --detach "$SHA"
-BN=$(uv run --quiet --with pyjwt --with cryptography python "$HERE/tf-next-build.py")
+BN=$(uv run --quiet --with-requirements "$HERE/testflight-requirements.txt" python "$HERE/tf-next-build.py")
 echo "build $BN from $SHA (work dir $D)"
 cat > "$D/export.plist" <<E
 <?xml version="1.0" encoding="UTF-8"?>
@@ -47,8 +50,18 @@ AUTH="-allowProvisioningUpdates -authenticationKeyPath $KP -authenticationKeyID 
 cd "$WT/mobile" || { echo "no mobile/ in $SHA" >&2; exit 1; }
 xcodegen generate -q
 BUILD="cd '$WT/mobile' && xcodebuild archive -scheme OrchMobile -destination 'generic/platform=iOS' -archivePath $D/orch.xcarchive CURRENT_PROJECT_VERSION=$BN $AUTH > $D/archive.log 2>&1 && xcodebuild -exportArchive -archivePath $D/orch.xcarchive -exportOptionsPlist $D/export.plist -exportPath $D/out $AUTH > $D/export.log 2>&1"
+# The build's output goes to the logs only, so say in plain words why it stopped. Apple's answer for a part of the app
+# without a profile comes before compiling (e.g. its app group is not set up on the App ID).
+explain() {
+  parts=$(sed -n "s/.*No profiles for '\([^']*\)' were found.*/\1/p" "$D/archive.log" "$D/export.log" 2>/dev/null | sort -u | paste -sd ' ' -)
+  if [ -n "$parts" ]; then
+    echo "${GITHUB_ACTIONS:+::error::}Apple has no profile for these parts of the iPhone app (App IDs): $parts. Nothing was uploaded. At developer.apple.com > Identifiers, check that each named App ID exists and that everything it uses is set up there (App Groups: the group is ticked), then run this again." >&2
+  else
+    echo "${GITHUB_ACTIONS:+::error::}The build failed and nothing was uploaded, see archive.log and export.log in $D" >&2
+  fi
+}
 # shellcheck disable=SC2086
-$HEAVY sh -c "$BUILD"
+$HEAVY sh -c "$BUILD" || { explain; exit 1; }
 tail -3 "$D/export.log"
-uv run --quiet --with pyjwt --with cryptography python "$HERE/testflight_asc.py" "$BN" "$WTT"
+uv run --quiet --with-requirements "$HERE/testflight-requirements.txt" python "$HERE/testflight_asc.py" "$BN" "$WTT"
 echo "done: build $BN, work dir $D, worktree $WT"

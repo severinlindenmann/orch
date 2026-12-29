@@ -26,7 +26,7 @@ def test_groups_render_only_when_data_exists():
         "'Show earlier messages'",
         "Your helper starts each day without yesterday’s conversation.",
         "'Needs your OK'",
-        "is thinking…",
+        "is working…",
         "Your helper is writing…",
         "Not sent. Check the connection.",
         "Saved. Your helper reads it when it starts.",
@@ -139,7 +139,11 @@ def test_open_helper_lives_in_the_topbar_only():
     index = (webjs.WEB / "index.html").read_text(encoding="utf-8")
     # the shell moved "Chat" out of the sidebar nav; the topbar button is the one entry
     assert "nav-helper" not in app and "'data-nav':'open-agent'" not in app
-    assert "getElementById('open-agent').addEventListener('click', () => chatOpenAgent())" in app
+    # on a phone it opens the chat of the ticket on the page, where there is one (ORCH-4701); else the Chat page
+    assert (
+        "getElementById('open-agent').addEventListener('click', () => "
+        "{ if (!liveLayerPhone() || !chatFollowPhone()) chatOpenAgent(); })" in app
+    )
     assert 'id="open-agent"' in index
 
 

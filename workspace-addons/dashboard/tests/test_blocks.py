@@ -196,8 +196,8 @@ def test_accordion_row_has_detail_tickets_switch_and_confirm_buttons(tmp_path):
     )
     btns = {n["text"]: n["data"] for n in nodes if n["tag"] == "button" and n["data"].get("addonAct")}
     assert btns["Delete"]["confirm"] == "Delete this schedule?" and "confirm" not in btns["Run now"]
-    cp = [n for n in nodes if n["data"].get("copy")]
-    assert cp and cp[0]["data"]["copy"] == "https://hooks.example.org/w/abc" and cp[0]["text"] == "Copy"
+    cp = [n for n in nodes if n["data"].get("copyText")]
+    assert cp and cp[0]["data"]["copyText"] == "https://hooks.example.org/w/abc" and cp[0]["text"] == "Copy"
     links = [n["attrs"]["href"] for n in nodes if n["tag"] == "a"]
     assert links == ["#ticket/t_mec009"]
 
@@ -553,35 +553,33 @@ def test_a_list_row_draws_the_edit_prompt_and_delete_for_an_item_id(tmp_path):
     assert prompt[0]["data"]["verb"] == "edit" and prompt[0]["data"]["promptLabel"] == "Edit lesson"
     assert prompt[0]["data"]["value"].startswith("Run the web tests") and prompt[0]["text"] == "Edit"
     rm = [n for n in nodes if n["tag"] == "button" and n["data"].get("addonAct")]
-    assert [(n["data"]["verb"], n["data"]["target"]) for n in rm] == [("rm", "l_k2m9q4"), ("rm", "l_a1b2c3")]
+    assert [(n["data"]["verb"], n["data"]["target"]) for n in rm] == [
+        ("use", "l_s4t5u6"),  # a suggested change (ORCH-4728): Use it and Delete, no Edit
+        ("rm", "l_s4t5u6"),
+        ("rm", "l_k2m9q4"),
+        ("rm", "l_a1b2c3"),
+    ]
     # the row with a source ticket opens (the ticket link sits inside, ORCH-2099); the row with nothing to open
     # shows its buttons at the end of the row, no accordion to expand first (#863)
     assert sum(n["tag"] == "details" for n in nodes) == 1
     acts = [n for n in nodes if n["cls"] == "row-acts"]
-    assert [[k["text"] for k in a["kids"]] for a in acts] == [["Edit", "Delete"]]
-
-
-CONTEXT = LESSONS.with_name("valid-context-page.json")
+    assert [[k["text"] for k in a["kids"]] for a in acts] == [["Use it", "Delete"], ["Edit", "Delete"]]
 
 
 @node
-def test_a_context_item_id_draws_its_arrival_buttons_and_the_add_to_ticket_prompt(tmp_path):
-    """Context items have a two-letter prefix (cx_...): New ticket, Add to ticket... and Keep as context draw."""
-    nodes = list(walk(run(tmp_path, json.loads(CONTEXT.read_text()))))
-    acts = [
-        (n["data"]["verb"], n["data"]["target"])
-        for n in nodes
-        if n["tag"] == "button" and n["data"].get("addonAct")
-    ]
-    assert ("new-ticket", "cx_7k3f9q2m4a") in acts and ("keep", "cx_7k3f9q2m4a") in acts
-    prompt = [n for n in nodes if n["tag"] == "button" and n["data"].get("addonPrompt")]
-    assert [(n["data"]["addonPrompt"], n["data"]["verb"]) for n in prompt][:1] == [("cx_7k3f9q2m4a", "link")]
-    assert prompt[0]["data"]["value"] == "ALTY-12"
-    v = json.loads(CONTEXT.read_text())
-    v["blocks"][0]["items"][0]["actions"] = [
-        {"label": "Bad", "action": {"op": "addon.act", "args": {"verb": "keep", "target": "abc_7k3f9q2m4a"}}}
-    ]
-    assert not any(n["text"] == "Bad" for n in walk(run(tmp_path, v)))
+def test_an_item_id_with_two_letters_draws_its_buttons(tmp_path):
+    """An add-on's item ids start with one or two letters (l_..., ab_...); three are not an item id."""
+
+    def drawn(item):
+        v = json.loads(LESSONS.read_text().replace("l_k2m9q4", item))
+        return {
+            (n["data"].get("verb"), n["data"].get("target") or n["data"].get("addonPrompt"))
+            for n in walk(run(tmp_path, v))
+            if n["tag"] == "button"
+        }
+
+    assert {("edit", "ab_k2m9q4"), ("rm", "ab_k2m9q4")} <= drawn("ab_k2m9q4")
+    assert not any(target == "abc_k2m9q4" for _, target in drawn("abc_k2m9q4"))
 
 
 @node
@@ -598,9 +596,8 @@ def test_the_edit_prompt_is_not_drawn_for_unsafe_arguments(tmp_path):
     ]
     for args in bads:
         v = json.loads(LESSONS.read_text())
-        v["blocks"][0]["items"] = [
-            {"title": "T", "actions": [{"label": "Edit", "action": {"op": "addon.prompt", "args": args}}]}
-        ]
+        item = {"title": "T", "actions": [{"label": "Edit", "action": {"op": "addon.prompt", "args": args}}]}
+        v["blocks"] = [{**v["blocks"][0], "items": [item]}]  # only this row: the example has more lists
         nodes = list(walk(run(tmp_path, v)))
         assert not [n for n in nodes if n["data"].get("addonPrompt")], args
 

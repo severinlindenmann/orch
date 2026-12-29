@@ -68,7 +68,7 @@ final class AccessibilityIdUITests: XCTestCase {
     @MainActor
     private func launch(_ arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"] + arguments
+        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"] + arguments
         app.launch()
         return app
     }
@@ -101,7 +101,7 @@ final class AccessibilityIdUITests: XCTestCase {
     @MainActor
     func testNewChatSheetHasUniqueAccessibilityIds() {
         let app = launch()
-        XCTAssertTrue(app.buttons["new-chat"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["new-chat"].waitToTap(timeout: 15))
         app.buttons["new-chat"].tap()
         XCTAssertTrue(app.buttons["nt-mic"].waitForExistence(timeout: 5))   // + opens New topic directly
         assertUniqueIds(in: app)

@@ -4,17 +4,19 @@ import Foundation
 /// (`GET /v1/phone/updates`) plus the open questions, no second store.
 struct Ticket: Identifiable, Equatable, Sendable {
     enum Status: Int, Comparable, Sendable {
-        case needsYou, review, working, paused, backlog, done
+        /// `needsYou` only with an open question or request for the person; `waiting` waits for something else: a time,
+        /// another ticket, a pull request (ORCH-6276).
+        case needsYou, review, working, waiting, paused, backlog, done
         static func < (a: Status, b: Status) -> Bool { a.rawValue < b.rawValue }
         var title: String {
-            switch self { case .needsYou: "Needs your OK"; case .review: "Ready for review"; case .working: "Working on"; case .paused: "Paused"; case .backlog: "Not started"; case .done: "Done" }
+            switch self { case .needsYou: "Needs your OK"; case .review: "Ready for review"; case .working: "Working on"; case .waiting: "Waiting"; case .paused: "Paused"; case .backlog: "Not started"; case .done: "Done" }
         }
         /// The ticket's own status word from `ticket_view.status` (open|ready|active|waiting|review|done|dropped). Unknown words: nil.
         init?(ticketStatus word: String?) {
             switch word {
             case "open", "ready": self = .backlog
             case "active": self = .working
-            case "waiting": self = .needsYou
+            case "waiting": self = .waiting
             case "review": self = .review
             case "done", "dropped": self = .done
             default: return nil
@@ -40,7 +42,7 @@ struct Ticket: Identifiable, Equatable, Sendable {
     /// First non-blank of the snapshot title, the title and the key (a blank title would give a blank chat row).
     var displayTitle: String {
         [view?.title, title, key].lazy.compactMap { $0 }
-            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(TitleTags.clean) ?? "Topic"
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(TitleTags.clean) ?? "Ticket"
     }
 
     /// One plain line under the title, from the update kind.
@@ -50,6 +52,7 @@ struct Ticket: Identifiable, Equatable, Sendable {
         case .needsYou: return "Needs your OK"
         case .working: return "Working on it"
         case .review: return "Ready for review"
+        case .waiting: return "Waiting"
         case .paused: return "Paused"
         case .backlog: return "Not started"
         case .done:
@@ -66,6 +69,7 @@ struct Ticket: Identifiable, Equatable, Sendable {
         case .needsYou: "exclamationmark.circle.fill"
         case .working: "circle.dotted"
         case .review: "eye.circle.fill"
+        case .waiting: "clock"
         case .paused: "pause.circle"
         case .backlog: "circle"
         case .done: kind == "failure" || kind == "stopped" ? "xmark.circle.fill" : "checkmark.circle.fill"
@@ -83,7 +87,7 @@ enum QuestionClosing {
             guard let last = newer.max(by: { $0.at < $1.at }), let st = Ticket.Status(ticketStatus: last.ticketView?.status) else { return nil }
             // A review question stays open only while the ticket is in Review (accepted or changed on the computer closes it).
             if q.isReview { return st == .review ? nil : q.id }
-            guard st != .needsYou else { return nil }
+            guard st != .waiting else { return nil }
             return q.id
         }
     }
@@ -99,7 +103,9 @@ enum TicketBuilder {
     }
 
     /// Open questions win: a ticket with an unanswered question is "Needs you" whatever its last update said.
-    static func build(updates: [TicketUpdate], questions: [Question], answers: [String: String]) -> [Ticket] {
+    /// `asking`: the tickets ("<workspace>|<ticket>") with an open request or command card of the feed; a waiting ticket
+    /// needs the person only with one of those or a question.
+    static func build(updates: [TicketUpdate], questions: [Question], answers: [String: String], asking: Set<String> = []) -> [Ticket] {
         var byKey: [String: Ticket] = [:]
         for u in updates {
             let key = "\(u.workspace)|\(u.ticket)"
@@ -122,6 +128,7 @@ enum TicketBuilder {
                view.status == "ready" || view.status == "open" || (view.status == "active" && view.running == false) {
                 st = .paused
             }
+            if st == .waiting, asking.contains(key) { st = .needsYou }
             byKey[key] = Ticket(id: key, workspace: u.workspace, workspaceName: u.workspaceName, ticket: u.ticket,
                                 title: view?.title ?? u.title ?? u.text, text: text, status: st, kind: u.kind, at: u.at, question: nil,
                                 key: u.key, view: view)
@@ -135,6 +142,13 @@ enum TicketBuilder {
                                 kind: "question", at: m.createdAt, question: q, key: m.key ?? old?.key, view: old?.view)
         }
         return byKey.values.sorted { ($0.status, $1.at) < ($1.status, $0.at) }
+    }
+
+    /// The tickets whose chat holds an open card of the feed. `answered`: requests this phone answered already.
+    static func asking(requests: [RequestCard], commands: [CommandCard], answered: Set<String>, known: Set<String>) -> Set<String> {
+        let chats = requests.filter { $0.needsOK && !answered.contains($0.id) }.map { V2Place.conversation($0.message, workspaces: known) }
+            + commands.filter(\.isOpen).map { V2Place.conversation($0, workspaces: known) }
+        return Set(chats.compactMap { chat in chat.ticket.map { chat.workspace + "|" + $0 } })
     }
 }
 

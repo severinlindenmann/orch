@@ -11,6 +11,27 @@ struct StartedChip: Identifiable, Equatable {
 
 /// Pure rules of the conversation screen (unit-tested).
 enum ConversationRules {
+    /// The one chat with the workspace's helper that is not about a ticket (docs/wording.md, ORCH-6216).
+    static let generalName = "General chat"
+    /// General: the newest own text says its state in a word; those above it keep the ticks.
+    static func markingNewestOwn(_ items: [ConvItem]) -> [ConvItem] {
+        guard let i = items.lastIndex(where: { $0.side == .me }) else { return items }
+        var out = items
+        out[i].receiptWord = true
+        return out
+    }
+    /// General: may the top of the chat ask the relay for more? Not once the archive starts below what is loaded, unless
+    /// messages are missing in between.
+    static func generalLoadsOlder(hasOlder: Bool, failed: Bool, moreHere: Bool, archived: Int, hole: Bool) -> Bool {
+        hasOlder && !failed && !moreHere && (archived == 0 || hole)
+    }
+
+    /// An empty chat says nothing while its earlier messages are on their way. In General that is only as long as its top
+    /// row loads them: where its archive starts, the rest is behind "Older messages" and the chat says so.
+    static func emptyWaits(general: Bool, loadsOlder: Bool, hasOlder: Bool, failed: Bool) -> Bool {
+        general ? loadsOlder : hasOlder && !failed
+    }
+
     /// How far the end of the messages is below the lower edge of the list (0 = the end is on screen).
     static func distanceToEnd(contentHeight: CGFloat, offset: CGFloat, containerHeight: CGFloat) -> CGFloat {
         contentHeight - offset - containerHeight
@@ -33,6 +54,9 @@ enum ConversationRules {
     /// the row takes its height from the list when it shows, and that alone must never count as reaching or leaving
     /// the end (ORCH-2672).
     static func leftEnd(_ distance: CGFloat) -> Bool { distance > 96 }
+    /// The distance as far as `reachedEnd` and `leftEnd` need it: one value for everything far away, so a scroll through
+    /// old messages reports nothing.
+    static func nearEnd(_ distance: CGFloat) -> CGFloat { min(distance.rounded(), 97) }
 
     /// ORCH-4335 (owner 16 Dec): a chat of up to this many rows is laid out whole (VStack), not lazily. A lazy stack
     /// places rows it has not measured yet by an estimate; with the list held at its bottom, a row that changes height
@@ -53,13 +77,14 @@ enum ConversationRules {
 
     static func showsWriteOwn(_ q: Question) -> Bool {
         !q.isMakeTicket && !q.isAllow && !q.message.body.options.isEmpty
+            && q.message.body.requestCard?.isAnswer != false   // ORCH-6261: "Answer only" is its own tile
     }
 
-    /// The General "<ws> is working…" line ends this long after the last ack/working, even with no new message.
+    /// The General "<ws> is working…" line ends this long after the last working, even with no new message.
     static let generalWorkingTimeout: TimeInterval = 600   // 10 min, the group-chat contract (#294 §1)
 
-    /// General shows "<ws> is working…" while the last item is this phone's text with a Working receipt, for at most `timeout`
-    /// after the last ack/working. A later workspace text ends it (it becomes the last item). General carries no result, failure or
+    /// General shows "<ws> is working…" while the last item is this phone's text and a helper has it ("working"; the
+    /// computer's own "Got it" comes before any helper runs and does not count, ORCH-6216), for at most `timeout` after that. A later workspace text ends it (it becomes the last item). General carries no result, failure or
     /// stopped update and no ticket_view (contracts/relay-api.md: only ack and working), so no run-end signal can reach it; the
     /// timeout is what ends a run that stopped without answering.
     static func generalWorking(_ items: [ConvItem], now: Date, timeout: TimeInterval = generalWorkingTimeout) -> Bool {
@@ -68,16 +93,17 @@ enum ConversationRules {
         return now.timeIntervalSince(since) < timeout
     }
 
-    /// General: a "Working" receipt ends (plain ✓✓) once the workspace answered after it, or `timeout` after the last
-    /// ack/working — the same rule and constant as `generalWorking`, so the label and the line always agree.
+    /// General: a "Working" receipt ends (it stays "Read") once the workspace answered after it, or `timeout` after the last
+    /// working — the same rule and constant as `generalWorking`, so the label and the line always agree.
     static func endingGeneralReceipts(_ items: [ConvItem], now: Date, timeout: TimeInterval = generalWorkingTimeout) -> [ConvItem] {
+        guard items.contains(where: { $0.receipt == .started }) else { return items }
         let lastReply = items.lastIndex { $0.side == .them } ?? -1
         return items.enumerated().map { i, item in
             guard item.side == .me, item.receipt == .started else { return item }
             let timedOut = item.workingSince.flatMap(date).map { now.timeIntervalSince($0) >= timeout } ?? false
             guard i < lastReply || timedOut else { return item }
             var ended = item
-            ended.receipt = .delivered
+            ended.receipt = .read
             return ended
         }
     }
@@ -102,14 +128,15 @@ enum ConversationRules {
         return "\(done) of \(total) steps done"
     }
 
+    /// A ticket's title may take two lines in its chat (ORCH-6362); General, a new ticket and a Space keep one.
+    static func titleLines(ticket: Bool, _ accessibilitySize: Bool) -> Int { ticket ? 2 : ChatsRowRules.titleLines(accessibilitySize) }
+
     /// The steps row whenever the topic has steps (a single step shows as "1 step", it still opens the sheet).
     static func showsStepsRow(total: Int, wontDo: Int) -> Bool { total >= 1 || wontDo > 0 }  // one step still opens the steps sheet (second opinion on P23)
 
-    /// Open questions still waiting for an answer (not stale, not a make-topic card).
+    /// Open questions still waiting for an answer (not stale, not a make-topic card), feed requests too.
     static func openQuestionIds(in items: [ConvItem]) -> [String] {
-        items.indices.filter {
-            items[$0].kind == .question && items[$0].question?.isMakeTicket != true && items[$0].answer == nil && !isStale(index: $0, in: items)
-        }.map { items[$0].id }
+        items.indices.filter { isOpenQuestion(index: $0, in: items) }.map { items[$0].id }
     }
 
     /// "3 questions" banner above the messages: only with two or more open questions (one card says it by itself).
@@ -118,9 +145,10 @@ enum ConversationRules {
         return n >= 2 ? "\(n) questions" : nil
     }
 
-    /// The header shows the topic status unless a card below already says it (an open question, the review bar).
-    static func headerStatus(_ status: TopicStatus, openQuestions: Int, reviewBar: Bool) -> TopicStatus? {
-        if status == .waitingOnYou && openQuestions > 0 { return nil }
+    /// The header shows the topic status unless a card below already says it (an open question, the review bar), or the
+    /// person has just answered and the workspace has not sent the ticket's next page yet (`answered`).
+    static func headerStatus(_ status: TopicStatus, openQuestions: Int, reviewBar: Bool, answered: Bool = false) -> TopicStatus? {
+        if (status == .waitingOnYou && openQuestions > 0) || ([.waitingOnYou, .waiting].contains(status) && answered) { return nil }
         if status == .review && reviewBar { return nil }
         return status
     }
@@ -146,15 +174,17 @@ enum ConversationRules {
 
     /// General only: acks (a workspace text with `reply_to`) naming a ticket for a General text of this phone.
     static func startedChips(messages: [PhoneMessage], workspace: String, key: (String) -> String?) -> [StartedChip] {
-        let generalAt = Dictionary(messages.filter { $0.fromPhone && $0.workspaceId == workspace && $0.message.body.general == true }.map { ($0.id, $0.message.createdAt) },
-                                   uniquingKeysWith: { a, _ in a })
-        let general = Set(generalAt.keys)
+        // The few acks that name a ticket first, then only the texts they answer: a chat can hold thousands of messages.
+        let acks = messages.filter { !$0.fromPhone && $0.message.ticket != nil && $0.message.replyTo != nil && $0.workspaceId == workspace && $0.message.body.update?.kind == "ack" }
+        guard !acks.isEmpty else { return [] }
+        let named = Set(acks.compactMap(\.message.replyTo))
+        let generalAt = Dictionary(messages.filter { $0.fromPhone && named.contains($0.id) && $0.workspaceId == workspace && $0.message.body.general == true }
+            .map { ($0.id, $0.message.createdAt) }, uniquingKeysWith: { a, _ in a })
         var seen = Set<String>(), out: [StartedChip] = []
-        for pm in messages.sorted(by: { $0.message.createdAt < $1.message.createdAt }) where !pm.fromPhone && pm.workspaceId == workspace {
-            guard pm.message.body.update?.kind == "ack", let t = pm.message.ticket, let r = pm.message.replyTo, general.contains(r),
-                  seen.insert(pm.id).inserted else { continue }
+        for pm in acks.sorted(by: { $0.message.createdAt < $1.message.createdAt }) {
+            guard let t = pm.message.ticket, let r = pm.message.replyTo, let at = generalAt[r], seen.insert(pm.id).inserted else { continue }
             // After the message it answers (clocks of phone and workspace may differ): never above it.
-            out.append(StartedChip(id: pm.id, at: max(pm.message.createdAt, generalAt[r] ?? ""), workspace: workspace, ticket: t, label: "Topic started"))
+            out.append(StartedChip(id: pm.id, at: max(pm.message.createdAt, at), workspace: workspace, ticket: t, label: "Ticket started"))
         }
         return out
     }
@@ -174,7 +204,12 @@ struct ChatRoomView: View {
 struct TicketChatView: View {
     let workspaceId: String
     let ticketId: String
-    var body: some View { ConversationView(id: .topic(workspace: workspaceId, ticket: ticketId)) }
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        // A Space's chat opens in its Space, however the person got here (search, a link).
+        if let space = model.space(chat: ticketId, workspace: workspaceId) { SpaceView(workspaceId: workspaceId, spaceId: space.id) }
+        else { ConversationView(id: .topic(workspace: workspaceId, ticket: ticketId)) }
+    }
 }
 
 struct ConversationView: View {
@@ -182,41 +217,75 @@ struct ConversationView: View {
     @State var historyDay: String? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
     var goToToday: (() -> Void)? = nil
+    /// The Space this is the chat of (ORCH-4228): its goal, counts and the two parts Chat and Needs you sit on top.
+    var space: WorkspaceSpace? = nil
+    @State private var spacePart = SpacePart.chat
     @AppStorage("workspaceAliasRevision") private var aliasRevision = 0
+    @State private var titleWraps = false
     @State private var historyShown = false
     @State private var dayDetails = false
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openRoute) private var openRoute
     @State private var viewing: ArtifactItem?
     @State private var reply: ReplyPreview?
     @State private var tasksShown = false
     @State private var foundShown = false
+    @State private var helperShown = false
     @State private var atBottom = true
+    /// Where the end of the list was last (a plain box: noting it draws nothing again).
+    @State private var end = EndPlace()
+    private final class EndPlace { var distance: CGFloat = 0 }
+    /// The person turned this ticket's news off here: the line stays for a second tap until they leave.
+    @State private var newsTurnedOff = false
+    private var newsShown: Bool { newsTurnedOff || model.ticketNews(resolved.workspace, resolved.ticket) != nil }
+    private var newsUnseen: Int { model.ticketNews(resolved.workspace, resolved.ticket)?.unseen ?? 0 }
     /// The list is not being dragged, flung or animated (ORCH-3999: only then is an empty band below the end closed).
     @State private var listResting = true
     /// The earlier-messages row is on screen: only then it fetches (a whole list builds every row at once).
     @State private var olderOnScreen = false
     /// Once a chat grew past `wholeListRows` it stays lazy while it is open: a flip back and forth would rebuild every row.
     @State private var lazyList = false
+    /// Which messages slide in (a plain box: noting them draws nothing again).
+    @State private var arrivals = Arrivals()
+    /// General: which of its messages are drawn (a plain box, like `arrivals`).
+    @State private var window = GeneralWindow()
+    /// Moves when the window grew, so the list is drawn again.
+    @State private var windowGrew = 0
     @State private var loaded = false
     @State private var scrolledQuestion: String?
     @State private var seenIncoming: Set<String> = []
     private var resolved: ConversationID { model.resolve(id) }
     /// One clock for the General "Working" receipt and the "is working…" line, so both end together.
     @State private var now = Date()
+    /// When this chat was opened: an answer given in it since brings the bar with the next one (ORCH-6361).
+    @State private var openedAt = Date()
     private var isGeneral: Bool { if case .general = resolved { true } else { false } }
     private var today: String { ChatDay.key(for: now) }
     private var allItems: [ConvItem] {
-        let all = model.conversationItems(resolved)
-        if case .general = resolved { return ConversationRules.endingGeneralReceipts(all, now: now) }
-        return all
+        if let space { return model.spaceItems(space, workspace: resolved.workspace) }
+        return model.conversationItems(resolved)
     }
     private var items: [ConvItem] {
         guard isGeneral else { return allItems }
-        if let historyDay { return allItems.filter { ChatDay.key(of: $0) == historyDay } }
-        return ChatDay.split(allItems, today: today).today
+        if let historyDay { return ConversationRules.endingGeneralReceipts(ChatDay.items(allItems, on: historyDay), now: now) }
+        return ConversationRules.markingNewestOwn(ConversationRules.endingGeneralReceipts(slice.items, now: now))
     }
+    /// General runs over all its days (ORCH-6216): the newest messages, older ones as the person scrolls up, and the
+    /// archived ones behind "Older messages".
+    private var slice: GeneralWindow.Slice {
+        let _ = windowGrew
+        return window.slice(allItems, chat: ReadState.key(resolved), days: model.archive.autoDays, today: today, now: now,
+                            openQuestions: Set(model.questions.map(\.id)), read: model.readState)
+    }
+    private var generalLoadsOlder: Bool {
+        let s = slice
+        return ConversationRules.generalLoadsOlder(hasOlder: model.hasOlderMessages, failed: model.olderFailed, moreHere: s.more,
+                                                   archived: s.archived, hole: model.messagesWholeTo != nil)
+    }
+    /// Whose older messages this chat reads: a ticket its own (ORCH-6290); General and a Space the list of all.
+    private var olderIn: ConversationID { space == nil ? resolved : .general(workspace: resolved.workspace) }
     private var workspaceName: String {
         let _ = aliasRevision
         return model.workspace(resolved.workspace).map { WorkspaceAlias.name(for: $0) } ?? "Workspace"
@@ -230,13 +299,16 @@ struct ConversationView: View {
     }
     private var title: String {
         switch resolved {
-        // The workspace name is the chat title (owner feedback, e2e P10.12p); "helper" only in body text and labels.
-        case .general: historyDay.map { ChatDay.label(forDay: $0, today: today) + " · you can read, not reply" } ?? workspaceName
-        case .starting: "New topic"
-        case .topic: ticket.map { $0.displayTitle } ?? "Topic"
+        // ORCH-6216 (owner, 26 Dec): "General chat"; the workspace stands under it.
+        case .general: historyDay.map { ChatDay.label(forDay: $0, today: today) + " · you can read, not reply" } ?? ConversationRules.generalName
+        case .starting: "New ticket"
+        case .topic: space?.name ?? ticket.map { $0.displayTitle } ?? "Ticket"
         }
     }
+    /// A Space's chat has no status of its own: its page only says whether the lead helper runs now.
+    private var leadWorks: Bool { ticket?.view?.running == true }
     private func working(_ items: [ConvItem], now: Date) -> Bool {
+        if space != nil { return leadWorks }
         if let ticket { return TopicStatus(ticket) == .working }
         if case .general = resolved { return ConversationRules.generalWorking(items, now: now) }
         return false
@@ -244,28 +316,38 @@ struct ConversationView: View {
     private func unread(_ items: [ConvItem]) -> Int { items.filter { $0.incoming && $0.question?.isMakeTicket != true && !seenIncoming.contains($0.id) }.count }
 
     var body: some View {
+        let _ = PerfCount.add(.chatBody)
         let items = self.items
         VStack(spacing: 0) {
             if model.speech.isActive { MiniPlayer() }
+            if let space {
+                SpaceHead(space: space, waiting: model.spaceHolds(space.id, workspace: resolved.workspace).count, part: $spacePart)
+            }
             OfflineBanner()
             if let t = resolved.ticket, historyDay == nil {
                 TicketLoadBanner(workspace: resolved.workspace, ticket: t)
-                TeamChatStrip(workspace: resolved.workspace, ticket: t, workspaceName: workspaceName)
+                if space == nil { TeamChatStrip(workspace: resolved.workspace, ticket: t, workspaceName: workspaceName) }
             }
-            if let ticket {
+            if let ticket, space == nil {
                 if let row = PrepareRules.foundRow(ticket.view?.found) { foundRow(row) }
-                if ConversationRules.showsStepsRow(total: ticket.view?.totalCount ?? 0, wontDo: ticket.view?.wontDoCount ?? 0) {
-                    summary(ticket)
-                }
+                TicketHeadRow(workspace: resolved.workspace, ticketId: ticket.ticket ?? "") { tasksShown = true }
                 if let due = TicketDue.words(ticket.view?.due, status: ticket.view?.status, now: now) {
                     dueLine(due)
                 }
+                if historyDay == nil, let t = resolved.ticket, newsTurnedOff || model.ticketNews(resolved.workspace, t) != nil { newsLine(t) }
                 if let banner = ConversationRules.questionsBanner(in: items),
                    let first = ConversationRules.openQuestionIds(in: items).first {
                     questionsBanner(banner, first: first)
                 }
             }
-            messages(items)
+            if let space, spacePart == .needs {
+                SpaceNeeds(workspaceId: resolved.workspace, spaceId: space.id) { preview in
+                    spacePart = .chat
+                    DispatchQueue.main.async { reply = preview }   // the message box is back first, then it takes the answer
+                }
+            } else {
+                messages(items)
+            }
         }
             // Keep the message area dark without letting it paint the status-bar safe area.
             .background(Theme.bg, ignoresSafeAreaEdges: .bottom)
@@ -279,29 +361,46 @@ struct ConversationView: View {
                         .buttonStyle(.plain).accessibilityLabel("Back").accessibilityIdentifier("chat-back")
                 }.chatCircleBackground()
                 ToolbarItem(placement: .principal) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(title).themeFont(16, .semibold).lineLimit(ChatsRowRules.titleLines(typeSize.isAccessibilitySize)).truncationMode(.tail).accessibilityIdentifier("chat-title")
+                    HStack(spacing: 10) {
+                    if let space { SpaceIcon(space: space, size: 34) }
+                    let isTicket = resolved.ticket != nil && space == nil
+                    VStack(alignment: .leading, spacing: titleWraps ? 0 : 2) {
+                        Text(title).themeFont(16, .semibold).lineLimit(ConversationRules.titleLines(ticket: isTicket, typeSize.isAccessibilitySize)).truncationMode(.tail)
+                            .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("chat-title")
+                            .onGeometryChange(for: Bool.self) { $0.size.height > 30 } action: { titleWraps = isTicket && $0 }
                         if ChatsRowRules.showsHeaderSubtitle(typeSize.isAccessibilitySize) { presence }
                     }
-                    .padding(.vertical, 8)
-                    // The toolbar slot has a fixed height: two title lines fit up to AX2, larger sizes would clip.
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                    // the bar centres it a little high: two lines and the one under them would be cut at the top (ORCH-6362)
+                    .offset(y: titleWraps && !typeSize.isAccessibilitySize ? 6 : 0)
+                    .dynamicTypeSize(...(isTicket && !typeSize.isAccessibilitySize ? DynamicTypeSize.large : .accessibility5))
+                    }
+                    // The toolbar slot has a fixed height: two title lines fit up to AX2 (without the line under them) and at
+                    // the usual size with it, so a ticket's head stays at that; one line fits up to xxLarge. Larger would clip.
+                    .dynamicTypeSize(...(typeSize.isAccessibilitySize ? DynamicTypeSize.accessibility2 : .xxLarge))
                 }
                 // ORCH-3434 pick A (8 Dec): Earlier, bell and info in one tight group, 44 pt apart (one toolbar item, no gaps).
-                if historyDay == nil {
+                if historyDay == nil && space == nil {
                     ToolbarItem(placement: .topBarTrailing) {
                         HStack(spacing: HeaderGroup.spacing) {
                             if isGeneral {
                                 Button { historyShown = true } label: {
                                     headerIcon("clock")
-                                }.buttonStyle(.plain).accessibilityLabel("Earlier").accessibilityIdentifier("chat-history")
+                                }.buttonStyle(.plain).accessibilityLabel("Older messages").accessibilityIdentifier("chat-history")
                             }
-                            HeaderMuteButton(name: workspaceName, muted: model.workspace(resolved.workspace)?.isMuted(now: now) ?? false) { mute in
-                                Task { await model.setMute(resolved.workspace, mute) }
+                            if let ticket, let t = ticket.ticket, StopPill.show(model, ticket, items: items) != nil {
+                                // the bell steps aside while a helper works: with both, a title has no room at 390 points
+                                StopPill(ticket: ticket, ticketId: t, items: items) { helperShown = true }
+                            } else {
+                                HeaderMuteButton(name: workspaceName, muted: model.workspace(resolved.workspace)?.isMuted(now: now) ?? false) { mute in
+                                    Task { await model.setMute(resolved.workspace, mute) }
+                                }
                             }
-                            NavigationLink(value: ChatRoute.info(workspace: resolved.workspace, ticket: resolved.ticket)) {
-                                headerIcon("info.circle")
-                            }.buttonStyle(.plain).accessibilityLabel(isGeneral ? "Chat info" : "Topic info").accessibilityIdentifier("chat-info")
+                            // a ticket that only starts has no info yet: the button opened General chat's
+                            if isGeneral || resolved.ticket != nil {
+                                NavigationLink(value: ChatRoute.info(workspace: resolved.workspace, ticket: resolved.ticket)) {
+                                    headerIcon("info.circle")
+                                }.buttonStyle(.plain).accessibilityLabel(isGeneral ? "Chat info" : "Ticket info").accessibilityIdentifier("chat-info")
+                            }
                         }
                         // Keep each button its own element (otherwise the group reads as one 132 pt element named "chat-history").
                         .accessibilityElement(children: .contain)
@@ -316,12 +415,15 @@ struct ConversationView: View {
                     if let historyDay {
                         Text("\(ChatDay.label(forDay: historyDay, today: today)) · you can read, not reply")
                             .themeFont(13).foregroundStyle(Theme.muted).padding(8)
-                        Button("Back to today") {
+                        Button("Back to chat") {
                             if let goToToday { goToToday() }
                             else { self.historyDay = nil }
                         }.buttonStyle(WideButtonStyle(color: Theme.brand))
-                    } else {
-                    if working(items, now: now) { StatusLine(isGeneral ? "\(workspaceName) is thinking…" : "\(workspaceName) is working…") }
+                    } else if spacePart == .chat {
+                    if working(items, now: now) {
+                        let line = StatusLine(space != nil ? "Lead helper is working…" : "\(workspaceName) is working…")
+                        if resolved.ticket == nil { line } else { WhenAway(workspace: resolved.workspace) { _ in EmptyView() } here: { line } }
+                    }
                     TapProblemLine().padding(.horizontal, 16)
                     let reviewQuestion = resolved.ticket.flatMap { ticketId in
                         ReviewRules.reviewQuestion(ticket: ticket, workspaceId: resolved.workspace, ticketId: ticketId, questions: model.questions, answers: model.answers)
@@ -329,18 +431,29 @@ struct ConversationView: View {
                     if let q = reviewQuestion {
                         ReviewBar(question: q) { reply = ReplyPreview(messageId: q.id, title: "Changes:", quote: "", answering: q) }.id(q.id)
                     }
-                    Composer(target: resolved.target, note: resolved.ticket == nil ? nil : ChatBuilder.composerNote(workspaceName: workspaceName, running: ticket.map { TopicStatus($0) == .working }, review: ticket.map { TopicStatus($0) == .review } ?? false, finished: ticket.map { [.done, .dropped, .stopped, .didntWork].contains(TopicStatus($0)) } ?? false), reply: $reply, currentReviewId: reviewQuestion?.id, mentionables: mentionables)
+                    if space == nil, let next = model.nextNeed(after: resolved, opened: openedAt) {
+                        NextBar(next: next, onNext: { goOn(to: next.chat) }, onClose: { model.walkFrom = nil }).id(next.id)
+                    }
+                    Composer(target: resolved.target, placeholder: space == nil ? "Message…" : reply?.answersId == nil ? SpaceRules.tellLead : "Type your answer",
+                             note: resolved.ticket == nil ? nil : ChatBuilder.composerNote(workspaceName: space == nil ? workspaceName : "The lead helper", running: space != nil ? leadWorks : ticket.map { TopicStatus($0) == .working }, review: ticket.map { TopicStatus($0) == .review } ?? false, finished: finished), reply: $reply, currentReviewId: reviewQuestion?.id, mentionables: mentionables, computer: resolved.ticket == nil ? nil : resolved.workspace)
                     }
                 }
             }
+            .onAppear {
+                // "Write your own" on Needs you (ORCH-5922) opens this chat with the answer already in the message box
+                if let asked = model.replyOnOpen, asked.chat == resolved { reply = asked.preview; model.replyOnOpen = nil }
+            }
             .sheet(isPresented: $historyShown) { ChatHistoryView(workspaceId: resolved.workspace) }
             .sheet(isPresented: $dayDetails) {
-                Text("Every day at 04:00 \(workspaceName) starts fresh: it no longer remembers what you said on earlier days, so mention again what it needs to know. Past chats stay in Earlier.")
+                Text("Every day at 04:00 \(workspaceName) starts fresh: it no longer remembers what you said on earlier days, so mention again what it needs to know. You can still read them here.")
                     .themeFont(17).foregroundStyle(Theme.text).padding(24)
                     .presentationDetents([.medium]).presentationBackground(Theme.surface).presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $tasksShown) { tasksSheet }
             .sheet(isPresented: $foundShown) { foundSheet }
+            .sheet(isPresented: $helperShown) {
+                if let ticket, let t = ticket.ticket { StopSheet(ticket: ticket, ticketId: t, workspaceName: workspaceName, items: items) }
+            }
             .fullScreenCover(item: $viewing) { ArtifactViewer(item: $0) }
             // the clock: the General receipt and line also end by the timeout without a new message
             // Load on open (ORCH-3541): a ticket's full page and file list come from its computer when it is opened.
@@ -364,16 +477,37 @@ struct ConversationView: View {
     }
     /// The topic status for the header, unless a card below already says it.
     private var headerStatus: TopicStatus? {
-        guard let ticket, historyDay == nil else { return nil }
+        guard let ticket, historyDay == nil, StopPill.show(model, ticket, items: items) == nil else { return nil }   // the pill says it
         let review = resolved.ticket.flatMap { ticketId in
             ReviewRules.reviewQuestion(ticket: ticket, workspaceId: resolved.workspace, ticketId: ticketId, questions: model.questions, answers: model.answers)
         }
-        return ConversationRules.headerStatus(TopicStatus(ticket), openQuestions: ConversationRules.openQuestionIds(in: items).count, reviewBar: review != nil)
+        return ConversationRules.headerStatus(TopicStatus(ticket), openQuestions: ConversationRules.openQuestionIds(in: items).count, reviewBar: review != nil,
+                                              answered: ConversationRules.isAnsweredSince(ticket.at, in: items))
     }
     /// The subtitle says how the helper is (status or last seen), never the phone's connection: the banner says that.
     @ViewBuilder private var presence: some View {
-        if case .starting = resolved { Text("Getting started…").themeFont(13).foregroundStyle(Theme.muted) }
-        else if historyDay == nil, let mark = PrepareRules.mark(ticket?.view) {
+        if let space {
+            Text(SpaceRules.leadLine(working: leadWorks,
+                                     reachable: model.presence(of: resolved.workspace).isOnline))
+                .themeFont(13).foregroundStyle(Theme.muted).lineLimit(1).accessibilityIdentifier("space-lead-\(space.id)")
+        }
+        else if case .starting = resolved { Text("Getting started…").themeFont(13).foregroundStyle(Theme.muted) }
+        else if case .topic = resolved, !finished {
+            WhenAway(workspace: resolved.workspace) { _ in
+                HStack(spacing: 4) {
+                    Text(TicketStepWords.notReachable).foregroundStyle(Theme.warn).lineLimit(1).layoutPriority(1)
+                    Text("· \(workspaceName)").lineLimit(1).truncationMode(.tail)
+                }.themeFont(13).foregroundStyle(Theme.muted)
+                    .accessibilityElement(children: .combine).accessibilityLabel("\(TicketStepWords.notReachable), \(workspaceName)")
+                    .accessibilityIdentifier("chat-away")
+            } here: { state }
+        } else { state }
+    }
+    /// A finished ticket says Done: nothing waits for its computer.
+    private var finished: Bool { ticket.map { [.done, .dropped, .stopped, .didntWork].contains(TopicStatus($0)) } ?? false }
+    /// How the ticket or the chat stands while nothing is known to be wrong with its computer.
+    @ViewBuilder private var state: some View {
+        if historyDay == nil, let mark = PrepareRules.mark(ticket?.view) {
             // ORCH-742 (look B): a saved ticket says Preparing / Prepared (described by the helper, not checked)
             HStack(spacing: 4) {
                 if mark == .preparing { ProgressView().controlSize(.mini).tint(Theme.muted) }
@@ -384,6 +518,15 @@ struct ConversationView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(mark == .preparing ? "Preparing, \(workspaceName)" : "Prepared: described by the helper, not checked, \(workspaceName)")
                 .accessibilityIdentifier("chat-prepare")
+        }
+        else if headerStatus == .review, let ticket, ConversationRules.isAcceptedSince(ticket.at, in: items) {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.brand)
+                Text(ReviewRules.acceptedTop).fontWeight(.semibold).foregroundStyle(Theme.brand).lineLimit(1).layoutPriority(1)
+                Text("· \(workspaceName)").lineLimit(1).truncationMode(.tail)
+            }.themeFont(13).foregroundStyle(Theme.muted)
+                .accessibilityElement(children: .combine).accessibilityLabel("Status: \(ReviewRules.acceptedTop), \(workspaceName)")
+                .accessibilityIdentifier("chat-status")
         }
         else if let status = headerStatus {
             HStack(spacing: 4) {
@@ -398,8 +541,12 @@ struct ConversationView: View {
                 let presence = model.presence(of: resolved.workspace, now: context.date)
                 HStack(spacing: 4) {
                     if presence == .online { PresenceDot() }
-                    Text((resolved.ticket != nil ? "\(workspaceName) · " : "") + presence.text(now: context.date))
-                        .lineLimit(1).truncationMode(.tail)
+                    // where both do not fit, the state is read whole and the name gives way
+                    let state = presence.text(now: context.date)
+                    ViewThatFits(in: .horizontal) {
+                        Text("\(workspaceName) · \(state)").lineLimit(1)
+                        Text("\(state) · \(workspaceName)").lineLimit(1).truncationMode(.tail)
+                    }
                 }
             }.themeFont(13).foregroundStyle(Theme.muted)
         }
@@ -412,18 +559,30 @@ struct ConversationView: View {
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
             .accessibilityElement(children: .combine).accessibilityIdentifier("ticket-due")
     }
-    private func summary(_ ticket: Ticket) -> some View {
-        let text = ConversationRules.summaryText(done: ticket.view?.doneCount ?? 0, total: ticket.view?.totalCount ?? 0, status: TopicStatus(ticket).label, wontDo: ticket.view?.wontDoCount ?? 0)
-        return Button { tasksShown = true } label: {
-            HStack {
-                Text(text)
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.down")
-            }.themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 18).frame(minHeight: 44)
-                .background(Theme.bg, ignoresSafeAreaEdges: .top)
-                .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
-        }.buttonStyle(PressStyle()).accessibilityLabel("Steps, " + text)
-            .accessibilityIdentifier("tasks-toggle")
+    /// News of this ticket (ORCH-5921): shown only while they are on, one tap ends them. After the tap the line stays
+    /// until the chat is left, so a second tap takes it back.
+    private func newsLine(_ ticket: String) -> some View {
+        let on = model.ticketNews(resolved.workspace, ticket) != nil
+        return HStack(spacing: 12) {
+            Text(on ? TicketNewsRules.onLine : TicketNewsRules.offLine).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button {
+                newsTurnedOff = on
+                Task { await model.setTicketNews(resolved.workspace, ticket, on: !on) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: on ? "bell" : "bell.slash")
+                    Text(on ? TicketNewsRules.on : TicketNewsRules.off)
+                }.themeFont(13, .medium).foregroundStyle(on ? Theme.brand : Theme.muted).lineLimit(1)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .overlay(Capsule().stroke(on ? Theme.brand : Theme.border, lineWidth: 1))
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).layoutPriority(1)
+                .accessibilityHint(on ? "Turns the news of this ticket off" : "Turns the news of this ticket on")
+                .accessibilityIdentifier("ticket-news")
+        }.themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 18).padding(.vertical, 2)
+            .background(Theme.bg, ignoresSafeAreaEdges: .top)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
     /// What I found (ORCH-742, look B): one row with the count; the sources it could not open are named on it.
     private func foundRow(_ row: (count: String, closed: String?)) -> some View {
@@ -563,23 +722,34 @@ struct ConversationView: View {
     private func rows(_ items: [ConvItem]) -> [Row] {
         var all = items.enumerated().map { Row.item($0.element, index: $0.offset) }
         if case .general(let ws) = resolved {
-            all += ConversationRules.startedChips(messages: model.messages, workspace: ws, key: { model.ticket(ws, $0)?.key }).filter { chip in
-                let key = ChatDay.key(of: ConvItem(id: chip.id, at: chip.at, side: .them))
-                return key == (historyDay ?? today)
-            }.map(Row.chip)
-            // By time; at the same time a chip comes after the message it belongs to.
-            all.sort { ($0.at, $0.isChip ? 1 : 0, $0.id) < ($1.at, $1.isChip ? 1 : 0, $1.id) }
+            let start = historyDay == nil ? items.first?.at ?? "" : "", cutoff = historyDay == nil ? slice.cutoff : nil
+            let chips = ConversationRules.startedChips(messages: model.messages, workspace: ws, key: { model.ticket(ws, $0)?.key }).filter { chip in
+                if let historyDay { return ChatDay.key(of: ConvItem(id: chip.id, at: chip.at, side: .them)) == historyDay }
+                return !items.isEmpty && chip.at >= start && !(cutoff.map { GeneralArchive.isOld(chip.at, $0) } ?? false)
+            }
+            guard !chips.isEmpty else { return all }
+            // By time; at the same time a chip comes after the message it belongs to, and messages keep their order.
+            all = (all + chips.map(Row.chip)).enumerated().sorted { a, b in
+                (a.element.at, a.element.isChip ? 1 : 0, a.offset) < (b.element.at, b.element.isChip ? 1 : 0, b.offset)
+            }.map(\.element)
         }
         return all
     }
     private func messages(_ items: [ConvItem]) -> some View {
         let language = LanguageLabel.conversationLanguage(items)
-        let rows = rows(items)
+        let rows = rows(items), files = ticket?.view?.tappable ?? []   // once, not per row
         let waiting = Dictionary(model.outbox.items.compactMap { o in QueuedNote.text(for: o).map { (o.clientId, $0) } }, uniquingKeysWith: { a, _ in a })
+        let quotes = self.quotes(items)
+        arrivals.note(chat: "\(resolved)|\(historyDay ?? "")", rows: rows.map(\.id))
         return ScrollViewReader { proxy in
             ScrollView {
                 ConversationStack(lazy: lazyList || ConversationRules.laysOutLazily(rows: rows.count)) {
-                    if historyDay == nil && model.hasOlderMessages && !model.olderFailed { olderRow }
+                    if isGeneral && historyDay == nil {
+                        let slice = self.slice
+                        if slice.more { moreRow(proxy) }
+                        else if generalLoadsOlder { olderRow }
+                        else if slice.archived > 0 { archiveRow(slice.archived) }
+                    } else if historyDay == nil && model.hasOlderMessages(in: olderIn) && !model.olderFailed(in: olderIn) { olderRow }
                     if let topicSummary, !ConversationRules.summaryRepeatsResult(topicSummary, in: items) {
                         NavigationLink(value: ChatRoute.info(workspace: resolved.workspace, ticket: resolved.ticket)) {
                             Text(topicSummary).themeFont(15).foregroundStyle(Theme.muted).lineLimit(3)
@@ -589,15 +759,20 @@ struct ConversationView: View {
                     }
                     if items.isEmpty { emptyState }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { n, row in
-                        if n == 0 || rowDay(row) != rowDay(rows[n - 1]) {
-                            dayDivider(row)
-                        }
-                        Group {
-                            switch row {
-                            case .item(let item, let index): self.row(item, index: index, items: items, language: language, waiting: waiting)
-                            case .chip(let chip): chipView(chip)
+                        let _ = PerfCount.add(.chatRow)
+                        // One view per row, always (ORCH-6217): with the day line beside it a row was one view or two, and the
+                        // lazy list built every row of a long chat only to count them (0.6 s before 400 messages showed).
+                        VStack(spacing: 8) {
+                            if n == 0 || rowDay(row) != rowDay(rows[n - 1]) {
+                                dayDivider(row)
                             }
-                        }.id(row.id)
+                            Group {
+                                switch row {
+                                case .item(let item, let index): self.row(item, index: index, items: items, language: language, waiting: waiting, files: files, quotes: quotes)
+                                case .chip(let chip): chipView(chip)
+                                }
+                            }.slideIn(row.id, arrivals)
+                        }   // no .id here, ForEach has it: with a second one every redraw of a long chat built all its rows (ORCH-6289)
                     }
                     // Only the place to scroll to. It does not say whether the list is at its end: a lazy row comes and
                     // goes with the layout, and the jump row below changes the layout (ORCH-2672).
@@ -608,7 +783,8 @@ struct ConversationView: View {
                 // Not an overlay: the button takes its own row above the composer, so it never covers a bubble.
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if !atBottom {
-                        Button { scroll(proxy, to: "conversation-bottom", anchor: .bottom) } label: { JumpToLatestButton(count: unread(items)) }
+                        // The tap itself says that the person is at the end: a long chat measures its rows only after the jump (ORCH-6217).
+                        Button { atBottom = true; rememberRead(); scroll(proxy, to: "conversation-bottom", anchor: .bottom) } label: { JumpToLatestButton(count: unread(items)) }
                             .buttonStyle(PressStyle()).accessibilityIdentifier("jump-latest")
                             .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 12).padding(.bottom, 12)
                     }
@@ -620,18 +796,30 @@ struct ConversationView: View {
                 // Before, the end marker's onAppear / onDisappear set it: when a sent photo made the list grow and
                 // scroll, the marker left, the jump row came and took height, the marker came back, the row went,
                 // and so on without end inside one update: the app stood still.
-                .onScrollGeometryChange(for: Bool.self) { ConversationRules.reachedEnd(ConversationRules.distanceToEnd($0)) } action: { _, reached in
-                    if reached && !atBottom { atBottom = true; rememberRead() }
+                // The distance, not a yes or no, and nothing while the end is far: a yes that was overruled once by a scroll
+                // phase with the place from before a far jump was never said again, and the arrow stayed at the end (ORCH-6217).
+                .onScrollGeometryChange(for: CGFloat.self) { ConversationRules.nearEnd(ConversationRules.distanceToEnd($0)) } action: { _, distance in
+                    end.distance = distance
+                    if ConversationRules.reachedEnd(distance) && !atBottom { atBottom = true; rememberRead() }
                 }
                 .onScrollPhaseChange { _, phase, context in
                     listResting = phase == .idle
-                    if phase != .animating && atBottom && ConversationRules.leftEnd(ConversationRules.distanceToEnd(context.geometry)) { atBottom = false }
+                    if phase != .animating && atBottom && ConversationRules.leftEnd(ConversationRules.distanceToEnd(context.geometry)) {
+                        atBottom = false
+                        DispatchQueue.main.async { if ConversationRules.reachedEnd(end.distance) && !atBottom { atBottom = true; rememberRead() } }
+                    }
                     // ORCH-3999: a list left past its end at rest goes back to its end (one jump, never a glide)
                     if phase == .idle && ConversationRules.blankBelowEnd(context.geometry) { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
                 }
                 // the band can also open with no scroll at all (keyboard, the line above the box, a row that got smaller)
                 .onScrollGeometryChange(for: Bool.self) { ConversationRules.blankBelowEnd($0) } action: { _, blank in
                     if blank && listResting { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
+                }
+                // General opens at its newest message and stays there while rows join or leave above (ORCH-6216). Only a
+                // new height asks, and the jump changes no height, so it cannot feed itself (ORCH-2672).
+                .onScrollGeometryChange(for: CGFloat.self) { isGeneral ? $0.contentSize.height.rounded() : 0 } action: { _, _ in
+                    guard isGeneral, atBottom, listResting, model.focusedQuestion == nil else { return }
+                    DispatchQueue.main.async { if atBottom && listResting { proxy.scrollTo("conversation-bottom", anchor: .bottom) } }
                 }
                 .onChange(of: items.last?.rowID) { _, _ in
                     switch ConversationRules.followEnd(atBottom: atBottom, lastIsMine: items.last?.side == .me) {
@@ -641,6 +829,16 @@ struct ConversationView: View {
                     }
                     rememberRead(bottomSeen: atBottom)   // while scrolled up, new messages stay unread
                 }
+                // The room for the messages got smaller or bigger (the news line after a sent text, the keyboard, a taller message
+                // box): whoever was at the end stays there. The line itself changes before the new layout is there, and the
+                // text just sent stayed half under the message box (ORCH-6217).
+                .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom } action: { _, _ in
+                    if atBottom && listResting && model.focusedQuestion == nil { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
+                }
+                // the news row comes or goes above the chat: whoever was at the end stays there
+                .onChange(of: newsShown) { _, _ in if atBottom { proxy.scrollTo("conversation-bottom", anchor: .bottom) } }
+                // the count can arrive after the line itself: with the end on screen it is seen
+                .onChange(of: newsUnseen) { _, n in if n > 0 { rememberRead(bottomSeen: atBottom) } }
                 .onChange(of: model.focusedQuestion) { _, focus in focusQuestion(focus, proxy: proxy) }
                 .onChange(of: rows.count, initial: true) { _, n in if !lazyList && ConversationRules.laysOutLazily(rows: n) { lazyList = true } }
                 .task(id: items.count) {
@@ -651,32 +849,14 @@ struct ConversationView: View {
         }
     }
     /// A tap on a picture, file or preview in the conversation: `id` is a blob id, or the id of a topic attachment / question preview.
-    private func openArtifact(_ id: String) {
-        let items: [ConvItem] = model.conversationItems(resolved)
-        var found: ArtifactItem? = nil
-        if let a = items.flatMap({ $0.attachments }).first(where: { $0.blobId == id }) { found = ArtifactItem(a, in: resolved) }
-        if found == nil, let a = items.flatMap({ $0.artifacts }).first(where: { $0.id == id || $0.blobId == id || $0.artifactId == id }) {
-            found = ArtifactItem(a, in: resolved)
-        }
-        if found == nil, let a = ticket?.view?.attachments.first(where: { $0.id == id || $0.blobId == id || $0.artifactId == id }) {
-            found = ArtifactItem(a, in: resolved)
-        }
-        if found == nil, let a = model.tickets.compactMap({ $0.view?.attachments.first { $0.id == id } }).first {
-            found = ArtifactItem(a, in: resolved)
-        }
-        // ORCH-2540: a result message may carry a shared file link without its key; the ticket's snapshot to this phone has it.
-        if var keyless = found, let u = keyless.url, PublishLink(u) == nil,
-           let keyed = ticket?.view?.attachments.compactMap(\.url)
-               .first(where: { TicketSnapshot.address($0) == TicketSnapshot.address(u.absoluteString) }).flatMap(URL.init(string:)),
-           PublishLink(keyed) != nil {
-            keyless.url = keyed; found = keyless
-        }
-        guard let item = found else { return }
-        if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }
+    private func openArtifact(_ id: String) { openArtifact(id, in: resolved) }
+    private func openArtifact(_ id: String, in chat: ConversationID) {
+        guard let item = model.artifact(id, in: chat) else { return }
+        if let url = item.webPage { openURL(url) } else if item.kind != ArtifactItem.Kind.link { viewing = item }
     }
     /// General today, once earlier days exist: "Today · fresh start"; a tap says what the helper forgets.
     @ViewBuilder private func dayDivider(_ row: Row) -> some View {
-        if isGeneral && historyDay == nil && rowDay(row) == today && !ChatDay.split(allItems, today: today).past.isEmpty {
+        if isGeneral && historyDay == nil && rowDay(row) == today, let first = allItems.first, ChatDay.key(of: first) < today {
             Button { dayDetails = true } label: {
                 HStack(spacing: 4) {
                     Text(ConversationRules.freshStartLabel(ChatDay.label(forDay: today, today: today)))
@@ -691,26 +871,27 @@ struct ConversationView: View {
     private func chipView(_ chip: StartedChip) -> some View {
         Button {
             if historyDay != nil { goToToday?() }
-            model.path.append(.ticket(workspace: chip.workspace, ticket: chip.ticket))
+            let route = ChatRoute.ticket(workspace: chip.workspace, ticket: chip.ticket)
+            if let openRoute { openRoute(route) } else { model.path.append(route) }
         } label: {
             HStack(spacing: 4) { Text(chip.label); Image(systemName: "chevron.right").themeFont(11, .semibold) }
                 .themeFont(13, .semibold).foregroundStyle(Theme.brand).padding(.horizontal, 14).frame(minHeight: 44)
                 .background(Theme.surface2, in: Capsule(style: .continuous))
         }.buttonStyle(PressStyle()).frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel("\(chip.label). Open topic").accessibilityIdentifier("started-chip-\(chip.ticket)")
+            .accessibilityLabel("\(chip.label). Open ticket").accessibilityIdentifier("started-chip-\(chip.ticket)")
     }
     /// The bubble, and under this phone's own General text where it went (ORCH-3430, "Sorted for you").
-    @ViewBuilder private func row(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String]) -> some View {
+    @ViewBuilder private func row(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String], files: [TicketSnapshot.Attachment], quotes: [String: String]) -> some View {
         if item.side == .me, isGeneral, let sorted = item.sorted {
             VStack(alignment: .trailing, spacing: 2) {
-                bubbleRow(item, index: index, items: items, language: language, waiting: waiting)
+                bubbleRow(item, index: index, items: items, language: language, waiting: waiting, files: files, quotes: quotes)
                 SortedUnder(item: item, sorted: sorted, workspace: resolved.workspace, readOnly: historyDay != nil)
             }
         } else {
-            bubbleRow(item, index: index, items: items, language: language, waiting: waiting)
+            bubbleRow(item, index: index, items: items, language: language, waiting: waiting, files: files, quotes: quotes)
         }
     }
-    @ViewBuilder private func bubbleRow(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String]) -> some View {
+    @ViewBuilder private func bubbleRow(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String], files: [TicketSnapshot.Attachment], quotes: [String: String]) -> some View {
         let retry: () -> Void = { Task { await model.retrySend(item.clientId ?? "") } }
         let discard: () -> Void = { model.discardSend(item.clientId ?? "") }
         let replyHere: () -> Void = { reply = ReplyPreview(messageId: item.id, title: "Answering \(workspaceName)", quote: item.preview) }
@@ -718,10 +899,15 @@ struct ConversationView: View {
         let canReply = historyDay == nil && !ChatNames.isLocalId(item.id)
         // The banner says "offline" and the clock marks the message: only a throttle note is worth a caption.
         let wait = item.clientId.flatMap { waiting[$0] }.flatMap { $0 == QueuedNote.waiting ? nil : $0 }
-        if let card = item.command {
+        if space != nil, item.question != nil || item.request != nil, let t = item.ticketId {
+            spaceQuestion(item, chat: .topic(workspace: resolved.workspace, ticket: t))
+        } else if let card = item.command {
             CommandCardView(card: card, here: card.target == resolved.workspace).disabled(historyDay != nil)
         } else if let card = item.request {
-            RequestCardView(card: card).disabled(historyDay != nil)
+            RequestCardView(card: card, onWriteOwn: { request in
+                reply = ReplyPreview(messageId: request.id, title: "Answer:", quote: request.title, request: request)
+            }, onOpenArtifact: openArtifact, position: ConversationRules.openPosition(of: item.id, in: items),
+                            attachments: ticket?.view?.attachments ?? []).disabled(historyDay != nil)
         } else if let question = item.question, question.isMakeTicket {
             MakeTicketCard(question: question, answer: item.answer).disabled(historyDay != nil)
         } else if item.kind == .question && historyDay == nil {
@@ -731,22 +917,60 @@ struct ConversationView: View {
             }, onWriteOwn: { q in
                 reply = ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q)
             }, onOpenArtifact: openArtifact, isStale: stale, position: ConversationRules.openPosition(of: item.id, in: items))
+                .steady()
+        } else if item.kind == .accepted {
+            AcceptedLine(item: item)
         } else if item.side == .me && item.voice != nil {
-            OwnVoiceBubble(item: item, conversationLanguage: language, onRetry: historyDay == nil ? retry : {}, onDiscard: historyDay == nil ? discard : {}, onReply: historyDay == nil ? replyHere : nil, waitNote: wait)
+            OwnVoiceBubble(item: item, conversationLanguage: language, onRetry: historyDay == nil ? retry : {}, onDiscard: historyDay == nil ? discard : {}, onReply: historyDay == nil ? replyHere : nil, waitNote: wait,
+                           readOnly: historyDay != nil, day: Calendar.current.startOfDay(for: Date()))
+                .steady()
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 // Ticket chats name who wrote each incoming message (team chat step 1); General is one-to-one.
-                if resolved.ticket != nil && ChatNames.showsCaption(at: index, in: items) {
+                if resolved.ticket != nil && space == nil && ChatNames.showsCaption(at: index, in: items) {
                     senderCaption(item)
                 }
                 if item.side == .them && item.label == nil && item.canPlay && item.speak != nil {
-                    AgentMemoBubble(item: item, conversationId: resolved, workspaceName: workspaceName, onReply: canReply ? replyHere : nil)
+                    AgentMemoBubble(item: item, conversationId: resolved, workspaceName: workspaceName, onReply: canReply ? replyHere : nil,
+                                    readOnly: historyDay != nil, day: Calendar.current.startOfDay(for: Date()))
+                        .steady()
                 } else {
                     MessageBubble(item: item, conversationId: resolved, conversationLanguage: language, workspaceName: workspaceName,
-                                  quotedText: item.replyTo.flatMap { key in items.first { $0.id == key }?.preview },
-                                  onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: ticket?.view?.attachments ?? [], onReply: canReply ? replyHere : nil, waitNote: wait,
-                                  hugsContent: MessageBubble.hugs(item))
+                                  quotedText: item.replyTo.flatMap { key in quotes[key] },
+                                  onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: files, onReply: canReply ? replyHere : nil, waitNote: wait,
+                                  hugsContent: MessageBubble.hugs(item), readOnly: historyDay != nil,
+                                  day: Calendar.current.startOfDay(for: Date()))
+                        .steady()
                 }
+            }
+        }
+    }
+    /// Next: that chat in the place of this one, so Back returns to where the walk began.
+    private func goOn(to chat: ConversationID) {
+        model.walkFrom = nil
+        let route: ChatRoute = switch chat {
+        case .general(let ws): .general(ws)
+        case .topic(let ws, let t): .ticket(workspace: ws, ticket: t)
+        case .starting(let ws, let id): .starting(workspace: ws, id: id)
+        }
+        if let swap = openRoute?.swap { swap(route) } else if let openRoute { openRoute(route) } else { model.path.append(route) }
+    }
+    /// A question of one of the Space's tickets in the Space's chat: which ticket asks, then the same card as in its own chat.
+    private func spaceQuestion(_ item: ConvItem, chat: ConversationID) -> some View {
+        let asking = chat.ticket.flatMap { model.ticket(chat.workspace, $0) }
+        let line = [item.ticketKey ?? asking?.key, asking?.displayTitle].compactMap { $0 }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 4) {
+            if !line.isEmpty { Text(line).themeFont(13, .medium).foregroundStyle(Theme.muted).padding(.leading, 4) }
+            if let card = item.request {
+                RequestCardView(card: card, onWriteOwn: { r in
+                    reply = ReplyPreview(messageId: r.id, title: "Answer:", quote: r.title, request: r)
+                }, onOpenArtifact: { openArtifact($0, in: chat) }, attachments: asking?.view?.attachments ?? [])
+            } else {
+                QuestionCard(item: item, conversationId: chat, onReply: { q in
+                    reply = ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q)
+                }, onWriteOwn: { q in
+                    reply = ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q)
+                }, onOpenArtifact: { openArtifact($0, in: chat) }).steady().environment(\.ticketNamedAbove, true)
             }
         }
     }
@@ -774,13 +998,25 @@ struct ConversationView: View {
             .accessibilityElement(children: .ignore).accessibilityLabel("From " + text).accessibilityIdentifier("chat-sender-\(item.id)")
     }
     @ViewBuilder private var emptyState: some View {
-        if topicSummary != nil {
-            Text("Updates and results show up in this topic.").themeFont(13).foregroundStyle(Theme.muted)
+        if space != nil {
+            // before the first page came nothing is known yet: the strip above says Loading…
+            if let view = ticket?.view, view.light != true { SpaceNothingSaid() }
+        } else if historyDay == nil && ConversationRules.emptyWaits(general: isGeneral, loadsOlder: isGeneral && generalLoadsOlder,
+                                                                    hasOlder: model.hasOlderMessages(in: olderIn), failed: model.olderFailed(in: olderIn)) {
+            EmptyView()   // earlier messages are still on their way (the row above says so): nobody knows yet that there are none
+        } else if topicSummary != nil {
+            Text("Updates and results show up in this ticket.").themeFont(13).foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
+        } else if let t = resolved.ticket, model.ticketLoadWords(workspace: resolved.workspace, ticket: t) != nil {
+            EmptyView()   // its page is still on the way, or its computer is off: the strip above says so, nothing is known here
         } else {
             VStack(spacing: 12) {
                 Image(systemName: "bubble.left.and.bubble.right").themeFont(32).foregroundStyle(Theme.brand)
-                if case .general = resolved {
+                if isGeneral && model.showsLoadingPlaceholder && model.message == nil {
+                    Text("Loading…").themeFont(17).foregroundStyle(Theme.muted)   // what the phone kept is being read
+                } else if isGeneral && historyDay == nil && slice.archived > 0 {
+                    Text("Nothing in the last \(model.archive.autoDays) days").themeFont(17).foregroundStyle(Theme.muted)
+                } else if case .general = resolved {
                     Text("Say hello to \(workspaceName)").themeFont(20, .semibold)
                 } else { Text("Nothing here yet").themeFont(17).foregroundStyle(Theme.muted) }
             }.multilineTextAlignment(.center).frame(maxWidth: .infinity).padding(.vertical, 48)
@@ -802,16 +1038,52 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity).padding(.vertical, 8).accessibilityIdentifier("older-messages")
             .onScrollVisibilityChange(threshold: 0.01) { olderOnScreen = $0 }
             .onDisappear { olderOnScreen = false }
-            .task(id: OlderFetch(onScreen: olderOnScreen, cursor: model.messagesNext)) {
+            .task(id: OlderFetch(onScreen: olderOnScreen, cursor: model.olderCursor(in: olderIn))) {
                 guard olderOnScreen else { return }
                 // A fetch cancelled a moment ago may still be winding down: wait for it, else this one is dropped.
-                while model.loadingOlder && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
-                if !Task.isCancelled { await model.loadOlderMessages() }
+                while model.loadingOlder(in: olderIn) && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+                if !Task.isCancelled { await model.loadOlderMessages(in: olderIn) }
             }
+    }
+    /// General: older messages are on this phone already. They join as soon as the row shows; what was on screen stays.
+    private func moreRow(_ proxy: ScrollViewProxy) -> some View {
+        Color.clear.frame(maxWidth: .infinity).frame(height: 44).accessibilityHidden(true)
+            .onScrollVisibilityChange(threshold: 0.01) { shows in
+                // not while the chat opens: it rests at its end, and the top only passes by
+                guard shows, loaded, !(atBottom && listResting), let row = window.grow() else { return }
+                windowGrew += 1
+                DispatchQueue.main.async { proxy.scrollTo(row, anchor: .top) }
+            }.id("more-\(windowGrew)")
+    }
+    /// General: the way to its archive, at the top of the chat.
+    private func archiveRow(_ count: Int) -> some View {
+        Button { historyShown = true } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "archivebox").accessibilityHidden(true)
+                Text("Older messages").themeFont(15, .semibold)
+                Text("\(count)").foregroundStyle(Theme.muted)
+                Image(systemName: "chevron.right").themeFont(11, .semibold).foregroundStyle(Theme.muted).accessibilityHidden(true)
+            }.themeFont(15).foregroundStyle(Theme.brand).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(PressStyle()).accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
+            .accessibilityLabel("Older messages, \(count) archived").accessibilityIdentifier("older-archive")
+    }
+    /// What a shown message answers, by id: looked up beyond the drawn rows only when it is not among them.
+    private func quotes(_ items: [ConvItem]) -> [String: String] {
+        var open = Set(items.compactMap(\.replyTo)), out: [String: String] = [:]
+        guard !open.isEmpty else { return out }
+        for item in items where open.remove(item.id) != nil { out[item.id] = item.preview }
+        if isGeneral && !open.isEmpty { for item in allItems where open.remove(item.id) != nil { out[item.id] = item.preview } }
+        return out
     }
     private struct OlderFetch: Equatable { let onScreen: Bool; let cursor: String? }
     private func focusQuestion(_ focus: String?, proxy: ScrollViewProxy) {
-        guard let focus, items.contains(where: { $0.id == focus }) else { return }
+        guard let focus else { return }
+        if isGeneral, historyDay == nil, !items.contains(where: { $0.id == focus }), window.reach(focus) {
+            windowGrew += 1   // drawn first, then scrolled to
+            DispatchQueue.main.async { focusQuestion(focus, proxy: proxy) }
+            return
+        }
+        guard items.contains(where: { $0.id == focus }) else { return }
         scrolledQuestion = focus
         scroll(proxy, to: items.first { $0.id == focus }?.rowID ?? focus, anchor: .center)
         // Done: a later return to this chat must not jump back to the question.
@@ -894,5 +1166,53 @@ private struct ConversationStack<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
         if lazy { LazyVStack(spacing: 8, content: content) } else { VStack(spacing: 8, content: content) }
+    }
+}
+
+/// The row under a ticket's title: its steps, and its files and links one tap away (ORCH-6362). Not there without either.
+/// A view of its own: the files are only counted again when something of the ticket changed.
+struct TicketHeadRow: View {
+    let workspace: String
+    let ticketId: String
+    let openSteps: () -> Void
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let view = model.ticket(workspace, ticketId)?.view
+        let steps = ConversationRules.showsStepsRow(total: view?.totalCount ?? 0, wontDo: view?.wontDoCount ?? 0)
+        let files = model.sharedFiles(.topic(workspace: workspace, ticket: ticketId)).all.count
+        if steps || files > 0 {
+            let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+            row {
+                if let view, steps { stepsButton(view, wide: files == 0) }
+                if files > 0 {
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    filesButton(files)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.bg, ignoresSafeAreaEdges: .top)
+                .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+        }
+    }
+
+    private func stepsButton(_ view: TicketSnapshot, wide: Bool) -> some View {
+        let text = ConversationRules.summaryText(done: view.doneCount, total: view.totalCount, status: "", wontDo: view.wontDoCount)
+        return Button(action: openSteps) {
+            HStack(spacing: 8) {
+                Text(text).multilineTextAlignment(.leading)
+                if wide { Spacer(minLength: 0) }
+                Image(systemName: "chevron.down")
+            }.themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 18).frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(PressStyle()).accessibilityLabel("Steps, " + text).accessibilityIdentifier("tasks-toggle")
+    }
+
+    private func filesButton(_ count: Int) -> some View {
+        NavigationLink(value: ChatRoute.files(workspace: workspace, ticket: ticketId)) {
+            Text("\(SharedFiles.button) · \(count)").themeFont(13, .semibold).foregroundStyle(Theme.brand)
+                .padding(.horizontal, 12).padding(.vertical, 7).background(Theme.surface2, in: Capsule())
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(PressStyle()).fixedSize().padding(.horizontal, 18)
+            .accessibilityLabel("\(SharedFiles.button), \(count)").accessibilityIdentifier("ticket-files")
     }
 }

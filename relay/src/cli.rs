@@ -28,11 +28,15 @@ Usage:
 Admin commands:
   workspaces list                    list the workspaces
   workspaces remove <id> [--dry-run] delete a workspace with its messages, files and problem reports
-  groups list                        list the groups
+  groups list                        list the groups, and the pairs that may not talk through their group
+  groups limit <ws id> <ws id>       these two may not message each other through their group
+  groups unlimit <ws id> <ws id>     lift that limit
   groups remove <id> [--dry-run]     delete a group (its workspaces stay, outside any group)
   cleanup [--dry-run]                remove history (messages, files, problem reports, log lines) of workspaces
                                      that no longer exist; take a backup of relay.db first
   keys show                          show this relay's code (partners compare it on a call) and its address
+  name set <name>                    the name partners see for this relay (your company, for example)
+  name clear                         partners see its address again
   keys new --confirm-lost            make new relay keys after the old ones were lost (only then); every
                                      partner must connect again and compare the new code
   partners list                      list partner relays, open invites and blocked codes
@@ -43,6 +47,12 @@ Admin commands:
   partners remove <id>               end the partnership (connect again only with a new invite)
   partners block <id>                remove it and refuse its code for good
   partners retry <id>                send the texts waiting for a partner now
+  partners links <id>                the links between your workspaces and theirs, and their offers
+  partners link <id> <workspace id> both|send|receive
+                                     share one of your workspaces with a partner (texts only)
+  partners link <id> <link id> <your workspace id> both|send|receive
+                                     answer an offer of theirs, or change what may pass on a link
+  partners unlink <id> <link id>     switch a link off (or say no to an offer)
   partners log                       the partner log as CSV (no content)
 
 Admin options:
@@ -82,8 +92,12 @@ pub enum AdminWhat {
     WorkspacesRemove(String),
     GroupsList,
     GroupsRemove(String),
+    /// (one workspace, the other, may they talk through their group)
+    GroupsTalk(String, String, bool),
     Cleanup,
     KeysShow,
+    /// the relay's name; None = its address again
+    Name(Option<String>),
     KeysNew,
     /// `partners …` (ORCH-3384): the words after `partners`.
     Partners(Partners),
@@ -97,6 +111,16 @@ pub enum Partners {
     /// (partner id, action): confirm, pause, resume, remove, block
     Act(String, String),
     Log,
+    /// the links with a partner
+    Links(String),
+    /// share a workspace, answer an offer, change a link, or switch it off (both false)
+    Link {
+        id: String,
+        link: Option<String>,
+        workspace: String,
+        send: bool,
+        receive: bool,
+    },
 }
 
 fn unknown(a: &str) -> String {
@@ -150,11 +174,20 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
         ["workspaces", "remove", id] => AdminWhat::WorkspacesRemove(id.to_string()),
         ["groups", "list"] => AdminWhat::GroupsList,
         ["groups", "remove", id] => AdminWhat::GroupsRemove(id.to_string()),
+        ["groups", verb @ ("limit" | "unlimit"), x, y] => {
+            AdminWhat::GroupsTalk(x.to_string(), y.to_string(), *verb == "unlimit")
+        }
+        ["groups", "limit" | "unlimit", ..] => {
+            return Err("limit and unlimit need two workspace ids (see workspaces list).".into())
+        }
         ["workspaces" | "groups", "remove"] => {
             return Err("remove needs an id (see the list command).".into())
         }
         ["cleanup"] => AdminWhat::Cleanup,
         ["keys", "show"] => AdminWhat::KeysShow,
+        ["name", "set", name @ ..] if !name.is_empty() => AdminWhat::Name(Some(name.join(" "))),
+        ["name", "clear"] => AdminWhat::Name(None),
+        ["name", ..] => return Err("name needs set <name>, or clear.".into()),
         ["keys", "new"] if a.confirm_lost => AdminWhat::KeysNew,
         ["keys", "new"] => {
             return Err("keys new makes new relay keys and every partner must connect again. It is only for keys that are lost: add --confirm-lost.".into())
@@ -165,6 +198,32 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
         ["partners", "invite", name @ ..] => AdminWhat::Partners(Partners::Invite(Some(name.join(" ")))),
         ["partners", "accept", text @ ..] if !text.is_empty() => {
             AdminWhat::Partners(Partners::Accept(text.join("")))
+        }
+        ["partners", "links", id] => AdminWhat::Partners(Partners::Links(id.to_string())),
+        ["partners", "link", id, rest @ .., dir @ ("both" | "send" | "receive")]
+            if matches!(rest.len(), 1 | 2) =>
+        {
+            AdminWhat::Partners(Partners::Link {
+                id: id.to_string(),
+                link: (rest.len() == 2).then(|| rest[0].to_string()),
+                workspace: rest[rest.len() - 1].to_string(),
+                send: *dir != "receive",
+                receive: *dir != "send",
+            })
+        }
+        ["partners", "unlink", id, link] => AdminWhat::Partners(Partners::Link {
+            id: id.to_string(),
+            link: Some(link.to_string()),
+            workspace: String::new(),
+            send: false,
+            receive: false,
+        }),
+        ["partners", "links"] => return Err("links needs a partner id (see partners list).".into()),
+        ["partners", "link", ..] => {
+            return Err("link needs a partner id, your workspace id and both, send or receive (for an offer of theirs: the link id before your workspace id).".into())
+        }
+        ["partners", "unlink", ..] => {
+            return Err("unlink needs a partner id and a link id (see partners links <id>).".into())
         }
         ["partners", act @ ("confirm" | "pause" | "resume" | "remove" | "block" | "retry"), id] => {
             AdminWhat::Partners(Partners::Act(id.to_string(), act.to_string()))
@@ -190,6 +249,7 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
             AdminWhat::WorkspacesList
                 | AdminWhat::GroupsList
                 | AdminWhat::KeysShow
+                | AdminWhat::Name(_)
                 | AdminWhat::KeysNew
                 | AdminWhat::Partners(_)
         )
@@ -505,6 +565,27 @@ async fn run_with(c: &Client, a: Admin) -> Result<String, String> {
                     plural(members as i64, "workspace", "workspaces")
                 ));
             }
+            let (_, v) = c.call(Method::GET, "/admin/api/talk-limits").await?;
+            for p in v["items"].as_array().into_iter().flatten() {
+                out.push_str(&format!(
+                    "No group talk: {} and {}\n",
+                    p["a"].as_str().unwrap_or(""),
+                    p["b"].as_str().unwrap_or("")
+                ));
+            }
+        }
+        AdminWhat::GroupsTalk(x, y, talk) => {
+            c.call_with(
+                Method::PUT,
+                "/admin/api/talk-limits",
+                Some(serde_json::json!({"a": x, "b": y, "talk": talk})),
+            )
+            .await?;
+            out.push_str(&if talk {
+                format!("{x} and {y} may talk through their group again.\n")
+            } else {
+                format!("{x} and {y} may no longer talk through their group. Pair rules are unchanged.\n")
+            });
         }
         AdminWhat::GroupsRemove(id) => {
             let (_, v) = c.call(Method::GET, "/admin/api/groups").await?;
@@ -548,6 +629,19 @@ async fn run_with(c: &Client, a: Admin) -> Result<String, String> {
         AdminWhat::KeysShow => {
             let (_, v) = c.call(Method::GET, "/admin/api/relay-card").await?;
             out.push_str(&keys_text(&v));
+        }
+        AdminWhat::Name(name) => {
+            let (_, v) = c
+                .call_with(
+                    Method::PUT,
+                    "/admin/api/relay-card",
+                    Some(serde_json::json!({ "name": name })),
+                )
+                .await?;
+            out.push_str(&format!(
+                "Partners see this relay as: {}\nPartners you are connected with see it within a day.\n",
+                v["name"].as_str().unwrap_or("")
+            ));
         }
         AdminWhat::KeysNew => {
             let (_, v) = c
@@ -594,6 +688,42 @@ fn partner_line(p: &Value) -> String {
         s("origin"),
         shown_words(p),
         s("their_code")
+    )
+}
+
+/// One link in the terminal: what passes, and its state.
+fn link_line(l: &Value) -> String {
+    let who = |k: &str| match &l[k] {
+        Value::Null => "-".to_string(),
+        w => format!(
+            "{} ({})",
+            w["name"].as_str().unwrap_or(""),
+            w["id"].as_str().unwrap_or("")
+        ),
+    };
+    let arrow = match (l["passes_out"] == true, l["passes_in"] == true) {
+        (true, true) => "<->",
+        (true, false) => "->",
+        (false, true) => "<-",
+        _ => "--",
+    };
+    let state = match l["state"].as_str().unwrap_or("") {
+        "live" => "live",
+        "offer" => "their offer: answer it",
+        "waiting_them" => "waits for their admin",
+        "waiting" => "waits: a pause, or their relay does not know your choice yet",
+        "off" => "off here",
+        "off_them" => "off on their side",
+        "declined" => "declined",
+        "refused" => "their relay refused it",
+        "key_changed" => "your workspace has a new key: switch it off and share it again",
+        _ => "nothing passes: the directions do not match",
+    };
+    format!(
+        "{}  {} {arrow} {}  {state}\n",
+        l["id"].as_str().unwrap_or(""),
+        who("ours"),
+        who("theirs")
     )
 }
 
@@ -671,6 +801,40 @@ async fn partners_cmd(c: &Client, p: Partners) -> Result<String, String> {
                 ));
             }
         }
+        Partners::Links(id) => {
+            let (_, v) = c
+                .call(Method::GET, &format!("/admin/api/partners/{}", enc(&id)))
+                .await?;
+            let links = v["links"].as_array().cloned().unwrap_or_default();
+            out.push_str(&format!(
+                "{}\n",
+                plural(links.len() as i64, "link", "links")
+            ));
+            for l in &links {
+                out.push_str(&link_line(l));
+            }
+        }
+        Partners::Link {
+            id,
+            link,
+            workspace,
+            send,
+            receive,
+        } => {
+            let path = match &link {
+                None => format!("/admin/api/partners/{}/links", enc(&id)),
+                Some(l) => format!("/admin/api/partners/{}/links/{}", enc(&id), enc(l)),
+            };
+            let mut b = serde_json::json!({"send": send, "receive": receive});
+            if !workspace.is_empty() {
+                b["workspace"] = workspace.into();
+            }
+            let (_, v) = c.call_with(Method::POST, &path, Some(b)).await?;
+            out.push_str(&link_line(&v));
+            if v["told"] == Value::Bool(false) {
+                out.push_str("Done on this relay. Their relay did not take it now; see partners links and partners log.\n");
+            }
+        }
         Partners::Log => {
             let r = c
                 .http
@@ -743,6 +907,9 @@ mod tests {
             &["admin", "workspaces", "remove"],
             &["admin", "workspaces", "list", "--dry-run"],
             &["admin", "keys", "new"],
+            &["admin", "name"],
+            &["admin", "name", "set"],
+            &["admin", "name", "clear", "--dry-run"],
             &["admin", "keys", "show", "--confirm-lost"],
             &["admin", "keys", "show", "--dry-run"],
             &["admin", "partners", "accept"],
@@ -794,6 +961,35 @@ mod tests {
             a(&["admin", "partners", "invite", "Acme", "AG"]).what,
             AdminWhat::Partners(Partners::Invite(Some("Acme AG".into())))
         );
+        let link = |link: Option<&str>, ws: &str, send, receive| {
+            AdminWhat::Partners(Partners::Link {
+                id: "pt_1".into(),
+                link: link.map(String::from),
+                workspace: ws.into(),
+                send,
+                receive,
+            })
+        };
+        assert_eq!(
+            a(&["admin", "partners", "link", "pt_1", "ws_1", "both"]).what,
+            link(None, "ws_1", true, true)
+        );
+        assert_eq!(
+            a(&["admin", "partners", "link", "pt_1", "fl_1", "ws_1", "receive"]).what,
+            link(Some("fl_1"), "ws_1", false, true)
+        );
+        assert_eq!(
+            a(&["admin", "partners", "unlink", "pt_1", "fl_1"]).what,
+            link(Some("fl_1"), "", false, false)
+        );
+        for bad in [
+            &["admin", "partners", "links"][..],
+            &["admin", "partners", "link", "pt_1", "ws_1"],
+            &["admin", "partners", "link", "pt_1", "both"],
+            &["admin", "partners", "unlink", "pt_1"],
+        ] {
+            assert!(p(bad).is_err(), "{bad:?}");
+        }
         let c = a(&["admin", "--env-file", "/x/env", "cleanup", "--dry-run"]);
         assert_eq!(
             (c.what, c.dry_run, c.env_file),

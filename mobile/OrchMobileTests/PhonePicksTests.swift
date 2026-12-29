@@ -91,8 +91,11 @@ final class PhonePicksTests: XCTestCase {
 
         before = counts()
         model.archiveChat(.general(workspace: ws))
+        XCTAssertEqual(counts(), before, "General chat is always there: no Archive, no haptic (ORCH-6216)")
+        let ticket = try XCTUnwrap(model.allWorkspaceSummaries.flatMap(\.topics).first).id
+        model.archiveChat(ticket)
         XCTAssertEqual(model.hapticCount(.firm), before[.firm]! + 1, "Archive: firm")
-        model.moveBack(.general(workspace: ws))
+        model.moveBack(ticket)
 
         XCTAssertEqual(Haptic.allCases.count, 5, "five fixed haptics")
     }
@@ -130,6 +133,93 @@ final class PhonePicksTests: XCTestCase {
         await task.value
         XCTAssertEqual(model.settings.swissGerman, was, "and goes back on a no")
         XCTAssertEqual(model.tapProblem?.text, TapRules.settingNotSaved)
+    }
+
+    /// ORCH-5517: the switches are not locked while a change is on its way. Tap A (slow), tap B (saved), A refused:
+    /// only A goes back; B stays as the relay stored it.
+    func testARefusedSwitchTakesBackOnlyItself() async throws {
+        let model = await ready()
+        let mock = try XCTUnwrap(model.mock)
+        let was = model.settings.swissGerman
+        let slow = SettingsPatch(swissGerman: !was)
+        await mock.refuseSettingsSlowly(slow)
+        let first = Task { await model.updateSettings(slow) }
+        await until(1) { model.settings.swissGerman != was }
+        await model.updateSettings(SettingsPatch(speak: .never))
+        XCTAssertEqual(model.settings.speak, .never, "the second change is saved while the first is on its way")
+        await first.value
+        XCTAssertEqual(model.settings.swissGerman, was, "the refused switch goes back")
+        XCTAssertEqual(model.settings.speak, .never, "the saved one stays")
+        XCTAssertEqual(model.tapProblem?.text, TapRules.settingNotSaved)
+    }
+
+    /// #6358, 1: tap on (slow), tap off, both refused. It ended on "on" although the relay never took it.
+    func testTwoRefusedChangesOfOneSettingEndOnWhatTheRelayHas() async throws {
+        let model = await ready()
+        let mock = try XCTUnwrap(model.mock)
+        let was = model.settings.swissGerman
+        let there = SettingsPatch(swissGerman: !was), back = SettingsPatch(swissGerman: was)
+        await mock.refuseSettingsSlowly(there, back)
+        let first = Task { await model.updateSettings(there) }
+        await until(1) { model.settings.swissGerman != was }
+        let second = Task { await model.updateSettings(back) }
+        await until(1) { model.settings.swissGerman == was }
+        await first.value; await second.value
+        XCTAssertEqual(model.settings.swissGerman, was, "the relay never took a change")
+    }
+
+    /// #6358, 2: the answer to one change says nothing about another that is still on its way.
+    func testAnAnswerDoesNotMoveAChangeStillOnItsWay() async throws {
+        let model = await ready()
+        let mock = try XCTUnwrap(model.mock)
+        let was = model.settings.swissGerman
+        let slow = SettingsPatch(swissGerman: !was)
+        await mock.saveSettingsSlowly(slow)
+        let first = Task { await model.updateSettings(slow) }
+        await until(1) { model.settings.swissGerman != was }
+        await model.updateSettings(SettingsPatch(speak: .never))
+        XCTAssertEqual(model.settings.swissGerman, !was, "still on its way: it does not jump back")
+        await first.value
+        XCTAssertEqual(model.settings.swissGerman, !was)
+        XCTAssertEqual(model.settings.speak, .never)
+    }
+
+    /// #6358, 3: a refused Mute all put the whole settings back, a change saved meanwhile too.
+    func testARefusedMuteAllTakesBackOnlyItself() async throws {
+        let model = await ready()
+        let mock = try XCTUnwrap(model.mock)
+        await mock.refuseMuteAllSlowly()
+        let first = Task { await model.muteAll(.forever) }
+        await until(1) { model.isMutedAll() }
+        await model.updateSettings(SettingsPatch(speak: .never))
+        XCTAssertTrue(model.isMutedAll(), "the answer to the other change does not unmute")
+        await first.value
+        XCTAssertFalse(model.isMutedAll(), "the refused mute goes back")
+        XCTAssertEqual(model.settings.speak, .never, "the saved change stays")
+        XCTAssertEqual(model.tapProblem?.text, TapRules.muteNotSaved)
+    }
+
+    func testTheSettingsLineKeepsEveryChangeApart() {
+        var line = SettingsLine()
+        let on = line.tap { $0.swissGerman = true }, cap = line.tap { $0.ttsCapUsd = 30 }
+        XCTAssertTrue(line.shown.swissGerman); XCTAssertEqual(line.shown.ttsCapUsd, 30)
+        // the second is answered first; the first one's answer was written before it and still has the old cap
+        var both = PhoneSettings(); both.ttsCapUsd = 30; both.swissGerman = true
+        XCTAssertTrue(line.saved(cap, whole: both))
+        var early = PhoneSettings(); early.swissGerman = true
+        XCTAssertTrue(line.saved(on, whole: early))
+        XCTAssertEqual(line.shown, both, "an answer that comes late undoes nothing")
+
+        let off = line.tap { $0.swissGerman = false }
+        line.read(early)
+        XCTAssertFalse(line.shown.swissGerman, "a read does not move a change on its way")
+        XCTAssertTrue(line.refused(off))
+        XCTAssertEqual(line.shown, early, "refused: what the relay said last")
+
+        let old = line.tap { $0.speak = .never }
+        line = SettingsLine()   // signed out
+        XCTAssertFalse(line.saved(old, whole: both)); XCTAssertFalse(line.refused(old))
+        XCTAssertEqual(line.shown, PhoneSettings(), "an answer for the old pairing shows nothing")
     }
 
     func testTapRulesApplyAPatchAndAGroupMute() {
@@ -197,20 +287,9 @@ final class PhonePicksTests: XCTestCase {
                          topics: [], openQuestions: open)
     }
 
-    func testFiltersAndSlimRowsFromSixWorkspaces() {
+    func testSlimRowsFromSixWorkspaces() {
         XCTAssertFalse(WorkspacesListRules.isMany(5), "five or fewer: the list looks as before")
         XCTAssertTrue(WorkspacesListRules.isMany(6))
-        let all = [summary("ws_a", unread: 2, at: "2026-12-08T10:00:00Z"), summary("ws_b", open: 1, at: "2026-12-08T11:00:00Z"),
-                   summary("ws_c", unread: 1, open: 2, at: "2026-12-08T09:00:00Z"), summary("ws_d", at: "2026-12-08T12:00:00Z")]
-        XCTAssertEqual(WorkspacesListRules.filtered(all, .all).count, 4)
-        XCTAssertEqual(WorkspacesListRules.ordered(WorkspacesListRules.filtered(all, .needsYou)).map(\.id), ["ws_b", "ws_c"],
-                       "one list by time, only those that wait for an OK")
-        XCTAssertEqual(WorkspacesListRules.ordered(WorkspacesListRules.filtered(all, .unread)).map(\.id), ["ws_a", "ws_c"])
-        XCTAssertEqual(WorkspacesListRules.filterLabel(.all, count: 20), "All 20")
-        XCTAssertEqual(WorkspacesListRules.filterLabel(.needsYou, count: 2), "Needs your OK 2")
-        XCTAssertEqual(WorkspacesListRules.filterLabel(.unread, count: 3), "Unread 3")
-        XCTAssertEqual(WorkspaceFilter.allCases, [.all, .needsYou, .unread])
-        XCTAssertFalse(WorkspacesListRules.emptyText(.needsYou).isEmpty)
     }
 
     func testSearchFindsWorkspacesByTheNameTheListShows() {

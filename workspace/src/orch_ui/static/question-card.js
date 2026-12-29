@@ -2,6 +2,31 @@
 (function (root) {
   'use strict';
   let serial = 0;
+  /* A decision as label and value rows (ORCH-6599, the Start of a Factory order): {rows, more}, each [label, [line, ...]].
+     `more` stands behind one click. Text only: a helper wrote the values. */
+  function factRows(doc, facts) {
+    const list = rows => {
+      const dl = doc.createElement('dl');
+      dl.className = 'facts';
+      rows.forEach(([label, lines]) => {
+        const dt = doc.createElement('dt'), dd = doc.createElement('dd');
+        dt.textContent = label;
+        if (lines.length > 1) dd.className = 'stack-sm';  // a wrapped line and the next one stay apart
+        lines.forEach(line => { const row = doc.createElement('div'); row.textContent = line; dd.append(row); });
+        dl.append(dt, dd);
+      });
+      return dl;
+    };
+    const out = [list(facts.rows)];
+    if (facts.more && facts.more.length) {
+      const more = doc.createElement('details'), head = doc.createElement('summary');
+      more.className = 'disclosure';
+      head.textContent = 'The whole plan';
+      more.append(head, list(facts.more));
+      out.push(more);
+    }
+    return out;
+  }
   function mount(el, question, opts) {
     opts = opts || {};
     const doc = el.ownerDocument;
@@ -42,10 +67,24 @@
     const controls = make('div', 'qcontrols');
     if (compact) card.append(title, status, controls);
     else if (plain) card.append(title, ...(question.text ? [make('p', 'muted', question.text)] : []), status, controls);
+    else if (question.facts) card.append(title, ...factRows(doc, question.facts), status, controls);
     else card.append(meta, title, make('p', 'muted', question.text), status, controls);
     root.FileViewer?.linkify?.(card);
     el.replaceChildren(card);
-    let phase, undoButton, draft = '';
+    let phase, undoButton;
+    /* ORCH-6592: words typed as an own answer stay in this tab through a reload and another page (as in the composer's
+       draftKey) until they are answered or discarded. Never on a tile card, whose box is filled with the answer itself. */
+    const draftAt = 'orch.draft.q:' + question.ticket + '.' + question.id;
+    let drafts = opts.drafts;
+    if (!drafts) { try { drafts = root.sessionStorage; } catch (_) { /* Optional storage. */ } }
+    let secret = false;
+    const keep = words => {
+      if (question.tiles === true) return;
+      if (!words) secret = false;
+      try { if (words.trim() && !secret) drafts.setItem(draftAt, words); else drafts.removeItem(draftAt); } catch (_) { /* Optional storage. */ }
+    };
+    const kept = () => { try { return (question.tiles !== true && drafts.getItem(draftAt)) || ''; } catch (_) { return ''; } };
+    let draft = compact ? '' : kept();
     /* ORCH-3400: the helper's reason for its suggested answer (`orch ask --because`), one quiet line under the
        suggested choice, as Live shows it; never under a choice that is not the suggested one. */
     const because = typeof question.because === 'string' ? question.because.trim().slice(0, 300) : '';
@@ -58,14 +97,29 @@
             if (!result.ok) { status.className = 'qstatus error'; status.textContent = result.error; }
           });
           if (option.suggested) node.title = 'Suggested' + (because ? ': ' + because : '');
+          /* ORCH-4890: the suggested choice says so on its button; a lone button (Close it) has nothing to stand out from */
+          if (option.suggested && question.options.length > 1) node.append(make('span', 'badge', 'Suggested'));
           row.append(node);
         });
         controls.append(row);
         return;
       }
-      const options = make('div', plain ? 'answer-options' : 'qoptions');
+      /* question.tiles (ORCH-6261, a request from another workspace): every choice is a tile that says what it
+         does, nothing suggested; no "Write your own" and no Discard (Decline is the way to say no).
+         change.text opens the answer for editing (Change, a small button under the tiles). */
+      const tiles = question.tiles === true;
+      const options = make('div', plain || tiles ? 'answer-options' : 'qoptions');
       [...(question.options || [])].sort((a, b) => Number(!!b.suggested) - Number(!!a.suggested)).forEach(option => {
         const pick = () => choose(option.text, {immediate: question.oneTap === true && question.kind == null});
+        if (tiles) {
+          const tile = button('', 'answer-option' + (option.primary ? ' suggested' : ''), pick);
+          const words = make('span', '');
+          words.append(make('strong', '', option.text));
+          tile.append(words);
+          if (option.note) tile.append(make('small', '', option.note));
+          options.append(tile);
+          return;
+        }
         if (plain) {
           const tile = button('', 'answer-option' + (option.suggested ? ' suggested' : ''), pick);
           const words = make('span', '');
@@ -76,7 +130,7 @@
           options.append(tile);
           return;
         }
-        const node = button('', 'btn qoption' + (option.suggested ? ' suggested' : ''), pick);
+        const node = button('', 'btn qoption' + (option.primary ? ' primary' : option.suggested ? ' suggested' : ''), pick);
         node.append(make('span', '', option.text));
         const row = make('span', 'qopt');
         row.append(node);
@@ -85,7 +139,7 @@
         options.append(row);
       });
       const editor = make('form', 'qeditor');
-      editor.hidden = true;
+      editor.hidden = tiles || !draft.trim();  // words not sent yet are seen, not kept behind the button
       const label = make('label', '', 'Your answer');
       const input = make('textarea', 'input');
       input.id = title.id + '-answer';
@@ -99,26 +153,50 @@
       err.id = input.id + '-error';
       err.setAttribute('aria-live', 'polite');
       input.setAttribute('aria-describedby', counter.id + ' ' + err.id);
-      input.addEventListener('input', () => { draft = input.value; counter.textContent = draft.length + ' / 2000'; });
+      input.addEventListener('input', () => { draft = input.value; keep(draft); counter.textContent = draft.length + ' / 2000'; });
       const send = make('button', 'btn primary', 'Send');
       send.type = 'submit';
       const footer = make('div', 'row');
       footer.append(counter, send);
       editor.append(label, input, footer);
-      editor.addEventListener('submit', event => { event.preventDefault(); choose(input.value); });
+      const change = tiles && question.change ? question.change : null;
+      if (change) {
+        label.textContent = 'The answer';
+        input.rows = 10;
+        input.maxLength = 1800;
+        input.value = draft || change.text;
+        counter.textContent = input.value.length + ' / 1800';
+        input.addEventListener('input', () => { counter.textContent = draft.length + ' / 1800'; });
+      }
+      editor.addEventListener('submit', event => {
+        event.preventDefault();
+        choose(change ? change.prefix + input.value : input.value);
+      });
       const other = button(plain ? 'Write your own…' : 'Something else...', plain ? 'btn ghost sm answer-own' : 'btn quiet', () => {
         editor.hidden = !editor.hidden;
         other.setAttribute('aria-expanded', String(!editor.hidden));
+        if (change) {  // while the answer is edited its old Send is not there to be pressed by mistake
+          options.hidden = !editor.hidden;
+          other.textContent = editor.hidden ? 'Change' : 'Cancel';
+        }
         if (!editor.hidden) input.focus();
       });
       editor.id = input.id + '-editor';
       other.setAttribute('aria-controls', editor.id);
-      other.setAttribute('aria-expanded', 'false');
+      other.setAttribute('aria-expanded', String(!editor.hidden));
+      if (tiles) {
+        const row = make('div', 'row answer-more');
+        if (change) { other.textContent = 'Change'; other.className = 'btn outline'; row.append(other); }
+        controls.append(options, ...(row.childNodes.length ? [row] : []), editor, err);
+        return;
+      }
+      const quiet = make('div', 'row answer-more');
       if (plain) controls.append(options, other, editor, err);  // under the tiles, as on Home
+      else if (question.facts) { quiet.append(other); controls.append(options, quiet, editor, err); }  // the quiet ways under the answers
       else { options.append(other); controls.append(options, editor, err); }
       /* opts.discard (ORCH-3069): a question that no longer matters (answered another way, done elsewhere) is
          settled in one click without an answer; the helper is told. The host removes the card on success. */
-      if (typeof opts.discard === 'function') {
+      if (typeof opts.discard === 'function' && !tiles) {
         const drop = button('Discard', 'btn ghost sm qdiscard', async () => {
           if (drop.disabled) return;
           drop.disabled = true;
@@ -126,14 +204,14 @@
           status.textContent = 'Discarding…';
           let r;
           try { r = await opts.discard(); } catch (e) { r = {ok: false, text: String(e && e.message || '')}; }
-          if (r && r.ok) return;
+          if (r && r.ok) { keep(''); return; }
           drop.disabled = false;
           status.className = 'qstatus error';
           status.textContent = (r && r.text) || 'Could not discard this question.';
         });
         drop.title = 'It no longer matters: close it without an answer';
         drop.setAttribute('aria-label', 'Discard this question: it no longer matters');
-        controls.append(drop);
+        (question.facts && !plain ? quiet : controls).append(drop);
       }
       function choose(answer, options) {
         const result = state.choose(answer, options);
@@ -162,13 +240,18 @@
       } else if (phase === 'sending') {
         status.textContent = "Sending '" + s.answer + "'...";
       } else if (phase === 'sent') {
+        keep('');
         status.textContent = ["Answered '" + s.answer + "'", root.QuestionCardState.whoWord(s.who), root.QuestionCardState.viaWord(s.via)].filter(Boolean).join(' · ');
       } else if (phase === 'conflict') {
+        keep('');
         status.textContent = 'Someone answered first: ' + root.QuestionCardState.otherLine(s.other);
       } else {
         if (phase === 'undone') status.textContent = 'Not sent.';
         if (phase === 'notsent') status.textContent = "This answer was not sent: '" + s.answer + "'. Answer again.";
-        if (phase === 'error') status.textContent = s.message;
+        if (phase === 'error') {
+          status.textContent = s.message;
+          if (/password|token|\bkey\b|secret/i.test(s.message || '')) { secret = true; keep(draft); }  // refused as one: never kept
+        }
         choices();
       }
       if (hadFocus) {
@@ -180,7 +263,7 @@
     state.init();
     const unsubscribe = state.subscribe(render);
     render(state.getState());
-    return {state, reset() { draft = ''; state.reset(); }, destroy() { unsubscribe(); state.reset(); card.remove(); }};
+    return {state, reset() { draft = ''; keep(''); state.reset(); }, destroy() { unsubscribe(); state.reset(); card.remove(); }};
   }
-  root.QuestionCard = {mount};
+  root.QuestionCard = {mount, factRows};
 })(window);

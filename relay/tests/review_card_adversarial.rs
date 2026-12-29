@@ -512,7 +512,7 @@ async fn purge_drops_unused_voice_after_a_day_keeps_used_voice_and_closes_old_ca
     let now = orch_relay::util::now();
     {
         let c = f.t.app.db.lock().unwrap();
-        store::purge(&c, f.t.dir.path(), now + 2 * 86400).unwrap();
+        store::purge(&c, &f.t.app.key, f.t.dir.path(), now + 2 * 86400).unwrap();
     }
     assert_eq!(ws_get(&f.t, &f.pil, &used).await, 200);
     assert_eq!(phone_get(&f.t, &f.iphone, &unused).await, 404);
@@ -520,7 +520,13 @@ async fn purge_drops_unused_voice_after_a_day_keeps_used_voice_and_closes_old_ca
     assert_eq!(phone_get(&f.t, &f.iphone, b).await, 200);
     {
         let c = f.t.app.db.lock().unwrap();
-        store::purge(&c, f.t.dir.path(), now + store::RETENTION_SECS + 86400).unwrap();
+        store::purge(
+            &c,
+            &f.t.app.key,
+            f.t.dir.path(),
+            now + store::RETENTION_SECS + 86400,
+        )
+        .unwrap();
     }
     assert_eq!(phone_get(&f.t, &f.iphone, b).await, 404);
     assert_eq!(ws_get(&f.t, &f.pil, &used).await, 404);

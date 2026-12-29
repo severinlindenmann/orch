@@ -245,7 +245,7 @@ def test_switch_and_add_mark_a_release_fix_first(ws, monkeypatch):
     monkeypatch.setattr(runner, "_release_fix", lambda root, tid: tid == "t_fix")
     monkeypatch.setattr(runner, "admit", lambda root, gh, u: {"login": "bot", "base": "develop"})
     monkeypatch.setattr(cli, "_github", lambda: None)
-    monkeypatch.setattr(cli, "_ticket", lambda root, t, u: t)
+    monkeypatch.setattr(cli, "_ticket", lambda root, t: t)
     monkeypatch.setattr(cli, "start_runner", lambda root: None)
     monkeypatch.chdir(ws)
     monkeypatch.setattr(cli, "_root", lambda start: ws)

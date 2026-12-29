@@ -10,7 +10,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from orch import home as orch_home
-from orch import safegit
+from orch import safegit, statefile
+from orch.errors import Refused as CoreRefused
 
 from . import problems
 from .paths import NEVER_SYNCED
@@ -182,9 +183,19 @@ def safe(root, relative):
 
 
 def local_dir(root):
-    p = safe(root, "run/sync")
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return make_folder(root, safe(root, "run/sync"))
+
+
+def make_folder(root, folder):
+    """A folder below .orch, never .orch itself (statefile.make_folder): the workspace may have been moved."""
+    try:
+        return statefile.make_folder(root, folder)
+    except CoreRefused as e:
+        raise Refused(str(e)) from None
+
+
+def is_there(root):
+    return (Path(root) / ".orch").is_dir()
 
 
 def _bounded(cmd, env, timeout, max_output):
@@ -482,7 +493,7 @@ def ensure(root):
     # interruption never leaves a markerless .git (which would read as a user's repo needing adoption).
     scratch = safe(root, "run/tmp-init")
     _clear(scratch)
-    scratch.mkdir(parents=True)
+    make_folder(root, scratch)
     git(root, "init", "-b", "orch-state", "--template=", str(scratch))
     built = scratch / ".git"
     (built / "info").mkdir(exist_ok=True)

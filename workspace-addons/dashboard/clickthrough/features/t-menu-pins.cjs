@@ -8,8 +8,8 @@ module.exports = {
   covers: ['page:home'],
   async run({ page, base, open, reload, settle, must, addonOn, addonOff, until }) {
     await open('#home');
-    addonOn('factory');   // the demo starts with no add-on in the menu
-    addonOn('automation');
+    await addonOn('factory');   // the demo starts with no add-on in the menu
+    await addonOn('automation');
     await until(st => ['factory', 'automation'].every(n => (st.addons || []).some(a => a.name === n)), 'factory and automation on');
     await reload();
     const names = sel => page.locator(sel).evaluateAll(list => list.map(a => a.getAttribute('href').slice(7)));

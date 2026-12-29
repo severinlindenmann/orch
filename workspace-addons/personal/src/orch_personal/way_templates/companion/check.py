@@ -5,7 +5,7 @@ import sys
 import companion_files
 
 sys.stdin.read()
-companion_files.want()
+companion_files.want(keep_service=True)
 state = companion_files.read_now()["state"]
 if state == "missing":
     print("Install and open orch Companion on this Mac.")

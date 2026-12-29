@@ -66,8 +66,8 @@ def test_without_a_stamp_the_record_counts(proj, built):  # noqa: F811
 
 
 def test_update_records_the_installed_commit_not_the_sources_answer(
-    proj, run, source, built, monkeypatch
-):  # noqa: F811
+    proj, run, source, built, monkeypatch  # noqa: F811
+):
     # the release keeper's `orch update --json` just after the merge: the source still names the old commit
     built(A40, "Merge pull request #7227 from severinlindenmann/release/part110-1228")
     _record(sha=A40, release=110)
@@ -85,8 +85,8 @@ def test_update_records_the_installed_commit_not_the_sources_answer(
 
 
 def test_an_update_the_restart_ends_has_recorded_the_new_release(
-    proj, run, source, built, monkeypatch
-):  # noqa: F811
+    proj, run, source, built, monkeypatch  # noqa: F811
+):
     _record(sha=A40, release=110)
     install = addons.run_uv
 

@@ -17,17 +17,20 @@ import Security
 func ownServiceAddress(_ raw: String) -> (url: String?, problem: String?) {
     let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !s.isEmpty else { return (nil, "Enter the address of the transcription service.") }
-    guard let u = URL(string: s), let scheme = u.scheme, let host = u.host, !host.isEmpty else {
+    guard let u = URL(string: s), let typed = u.scheme, let host = u.host, !host.isEmpty else {
         return (nil, "This is not an address. It looks like https://transcription.example.org")
     }
     guard u.user == nil, u.password == nil, u.query == nil, u.fragment == nil else {
         return (nil, "Enter the address only, without a name, ? or #.")
     }
-    let local = ["localhost", "127.0.0.1", "::1"].contains(host)
+    // "HTTPS://" as a phone keyboard writes it is the same address: kept with a small https
+    let scheme = typed.lowercased()
+    let local = ["localhost", "127.0.0.1", "::1"].contains(host.lowercased())
     guard scheme == "https" || (scheme == "http" && local) else {
         return (nil, "The address must start with https:// so the audio is sent encrypted.")
     }
-    return (s.hasSuffix("/") ? String(s.dropLast()) : s, nil)
+    let kept = scheme + s.dropFirst(typed.count)
+    return (kept.hasSuffix("/") ? String(kept.dropLast()) : kept, nil)
 }
 
 /// The same scheme, host and port (case does not matter): the one place a saved key may go.
@@ -160,6 +163,10 @@ func ownServiceSelftest() -> Int {
     func check(_ ok: Bool, _ what: String) { if !ok { failed += 1; print("FAIL \(what)") } }
     check(ownServiceAddress("https://t.example.org/").url == "https://t.example.org", "https address kept, / dropped")
     check(ownServiceAddress("http://t.example.org").url == nil, "plain http refused")
+    check(ownServiceAddress("HTTPS://T.example.org/").url == "https://T.example.org"
+          && ownServiceAddress("Http://LOCALHOST:8104").url == "http://LOCALHOST:8104"
+          && ownServiceAddress("HTTP://t.example.org").url == nil,
+          "an address typed with capital letters is the same address")
     check(ownServiceAddress("http://127.0.0.1:8080").url != nil, "http to this Mac allowed")
     check(ownServiceAddress("https://a:b@t.example.org").url == nil, "a name in the address refused")
     check(ownServiceAddress("https://t.example.org?x=1").url == nil, "a query refused")

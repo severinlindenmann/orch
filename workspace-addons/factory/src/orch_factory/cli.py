@@ -1,13 +1,14 @@
-"""Factory CLI: one JSON result, or a plain refusal with exit 2."""
+"""Factory CLI: words and the next step (said.py), one JSON result with --json, or a plain refusal with exit 2."""
 
 import argparse
+import contextlib
 import json
 import os
 import signal
 import sys
 from pathlib import Path
 
-from . import ask, autopilot, commands, flow, server, service, watch
+from . import ask, autopilot, commands, flow, said, server, service, watch
 from .store import Refused, field_list, read_bytes, schema_of
 from .view import view as render_view
 
@@ -25,6 +26,7 @@ HELP = {
     "needs": "the drafts ready for Plan the run and the stage reviews that wait for your Looks good",
     "reconcile": "check every order's record against its tickets",
 }
+MORE = ("idea", "ask", "draft", "schema", "show", "crew", "tiny", "decide")  # with HELP: every command
 NO_ORDER = {
     "start": "orch factory start takes no order: it starts the Factory watcher. "
     "A person starts an order on its page in Factory.",
@@ -44,13 +46,22 @@ def _url(root):
     return {"url": url} if url else {}
 
 
+def _watcher(args, result):
+    print(json.dumps(result) if args.json else said.watcher(args.cmd, result))
+
+
 def background(args, root):
     """start | stop | status of the watcher; watch = the loop itself (or one pass with --once)."""
     if args.cmd == "watch":
         if args.once:
             print(json.dumps({"woken": watch.once(root)}))
             return 0
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        try:
+            from orch.procs import end_on_stop_signal
+        except ImportError:  # no orch in this Python (the add-on's own test env): the plain handler
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        else:
+            end_on_stop_signal()
         print(f"orch factory watcher for {root.name} started", flush=True)
         page = None
         try:
@@ -75,49 +86,29 @@ def background(args, root):
     try:
         if args.cmd == "start":
             pid = service.start(root)
-            print(json.dumps({"running": True, "pid": pid, **_url(root)}))
+            _watcher(args, {"running": True, "pid": pid, **_url(root)})
         elif args.cmd == "stop":
-            res = service.stop(root)
+            try:
+                res = service.stop(root)
+            except service.StillRunning as error:  # ours and alive: orch stop keeps its record (ORCH-5542)
+                if args.json:
+                    print(json.dumps({"stopped": False, "error": str(error)}))
+                print(str(error), file=sys.stderr)
+                return 1
             out = {"stopped": res == "stopped"}
             if res == "not verified":
                 out["note"] = (
                     "A file in .orch/run/factory/ names a process that is not the Factory watcher; "
                     "nothing was stopped."
                 )
-            print(json.dumps(out))
+            _watcher(args, out)
         else:
             pid = service.running_pid(root)
-            print(json.dumps({"running": bool(pid), **({"pid": pid, **_url(root)} if pid else {})}))
+            _watcher(args, {"running": bool(pid), **({"pid": pid, **_url(root)} if pid else {})})
             return 0 if pid else 1
     except RuntimeError as error:
         raise Refused(str(error), "not_available") from None
     return 0
-
-
-def _value(v):
-    return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
-
-
-def plain(cmd, result):
-    """Plain lines for a person (list, show, next); --json prints the same data as JSON."""
-    if cmd == "list":
-        if not result:
-            return "No orders yet."
-        lines = []
-        for o in result:
-            line = f"{o['order']}  {o.get('stage') or '-'}  {o.get('title') or ''}"
-            if o.get("broken"):
-                line += f"  (problem: {o['broken']})"
-            elif o.get("questions"):
-                line += f"  ({len(o['questions'])} open question(s))"
-            lines.append(line)
-        return "\n".join(lines)
-    if cmd == "show":
-        lines = [f"{k}: {_value(v)}" for k, v in result.items() if k != "questions"]
-        for q in result.get("questions") or []:
-            lines.append(f"question: {_value(q)}")
-        return "\n".join(lines)
-    return "\n".join(f"{k}: {_value(v)}" for k, v in result.items())
 
 
 def _guard_mac_file(root: Path, data: bytes) -> None:
@@ -145,6 +136,14 @@ def _guard_watcher_stop(root: Path) -> None:
         service_guard.require_change(root)
     except errors.Refused as error:
         raise Refused(str(error), "refused") from None
+
+
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
 
 
 def main(argv=None):
@@ -297,19 +296,26 @@ def main(argv=None):
         elif args.cmd == "list":
             result = commands.listing(root)
         elif args.cmd == "view":
-            result = render_view(root)
+            result = render_view(root) if args.json else commands.listing(root)
         else:  # needs: the drafts and stage reviews waiting for your Looks good (Factory's questions are core questions)
             from . import pageapi
 
             result = pageapi.needs(root)
-        if args.cmd in ("list", "show", "next") and not args.json:
-            print(plain(args.cmd, result))
-            return 0
-        print(json.dumps(result))
+        print(json.dumps(result) if args.json else said.words(args.cmd, result))
         return 0
     except (Refused, OSError) as error:
+        if isinstance(error, OSError):  # a full disk or quota: the start file answers it (ORCH-5423)
+            from orch.errors import disk_full
+
+            if disk_full(error):
+                raise
         message = " ".join(str(error).split())
+        if isinstance(error, Refused):
+            _hand(error, parser, argv)
         print(f"Refused: {message}", file=sys.stderr)
+        words = " ".join(w for w in argv if w in HELP or w in MORE)
+        if isinstance(error, Refused) and "orch " not in message and words:
+            print(f"More: orch factory {words.split()[0]} --help", file=sys.stderr)
         if "--json" in argv:
             print(json.dumps({"error": message, "code": getattr(error, "code", "not_available")}))
         return 2

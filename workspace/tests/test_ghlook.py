@@ -3,13 +3,14 @@ asks about once a day, answers by commit are kept, and GitHub's limit answer hol
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 from urllib.error import HTTPError
 
 import pytest
 
-from orch import addons, ghlook, updateinfo
+from orch import addons, ghlook, updateinfo, updatenotes
 
 OLD, NEW = "a" * 40, "b" * 40
 API = "https://api.github.com/repos/severinlindenmann/orch"
@@ -45,6 +46,8 @@ def github(proj, monkeypatch):
             body = json.dumps(
                 {"commits": [{"commit": {"message": "Merge pull request #5 from u/x\n\nA fix"}}]}
             ).encode()
+        elif url.startswith(f"{API}/contents/{updatenotes.IN_REPO}?ref="):  # the update notes at that commit
+            body = json.dumps({"content": base64.b64encode(b"[]").decode()}).encode()
         else:
             raise AssertionError(url)
         return io.BytesIO(body)
@@ -59,7 +62,7 @@ def test_every_workspace_shares_one_answer_for_a_day(github, monkeypatch):
     first = updateinfo.info()
     assert first["newest"]["release"] == 16 and first["update_available"] is True
     n = len(calls)
-    assert n == 3  # newest commit, its release, the changes
+    assert n == 4  # newest commit, its release, the changes, its update notes (kept by commit)
     # a second dashboard (another process) reads the same file: no ask
     assert updateinfo.info() == first and len(calls) == n
     # a day later: one look; the release of a known commit and the changes come from the file

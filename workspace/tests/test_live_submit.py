@@ -750,6 +750,53 @@ def test_a_start_that_never_comes_up_is_counted(proj, run, monkeypatch):
     assert runs_live.retry_deliver(proj, tid, rn, memo, now=t0 + 181, end=lambda: None) == "gave_up"
 
 
+def _never_up(proj, run, monkeypatch):
+    tid, rn, _, _ = _idle_with_input(proj, run, monkeypatch)
+    rec = runs.read(proj, tid)
+    rec["live"] = {"state": "starting", "since": tickets.now()}
+    rec.pop("up", None)
+    runs._write(proj, rec)
+    return tid, rn
+
+
+def test_a_slow_start_on_a_busy_computer_gets_more_time_but_not_for_ever(proj, run, monkeypatch):
+    """#5964: on a loaded computer the tool can need more than 3 minutes to come up. Ending it there only
+    adds load and loses the start; after DELIVER_BUSY_SECONDS it is ended as before."""
+    monkeypatch.setattr(runs_live, "_load", lambda: (40.0, 8))
+    tid, rn = _never_up(proj, run, monkeypatch)
+    memo, t0 = {}, time.time()
+    for dt in (0, 181, runs_live.DELIVER_BUSY_SECONDS - 1):
+        got = runs_live.retry_deliver(proj, tid, rn, memo, now=t0 + dt, end=lambda: pytest.fail("ended"))
+        assert got is None
+    end = t0 + runs_live.DELIVER_BUSY_SECONDS
+    assert runs_live.retry_deliver(proj, tid, rn, memo, now=end, end=lambda: None) == "gave_up"
+
+
+def test_a_busy_computer_gives_no_more_time_to_a_tool_that_was_up(proj, run, monkeypatch):
+    monkeypatch.setattr(runs_live, "_load", lambda: (40.0, 8))
+    tid, rn, _, _ = _idle_with_input(proj, run, monkeypatch, pane="Do you want to make this edit?\n")
+    memo, t0 = {}, time.time()
+    assert runs_live.retry_deliver(proj, tid, rn, memo, now=t0) is None
+    assert runs_live.retry_deliver(proj, tid, rn, memo, now=t0 + 180, end=lambda: None) == "gave_up"
+
+
+@pytest.mark.parametrize(
+    ("up", "why"), [(True, "held back: dialog"), (False, "the tool never said it was up")]
+)
+def test_giving_up_says_in_the_log_what_held_the_input(proj, run, monkeypatch, up, why):
+    """#5964: "dialog or no start" left nobody able to say why a session that was up took no input."""
+    said = []
+    monkeypatch.setattr(runs_live, "_log_submit", lambda root, tid, rn, what: said.append(what))
+    if up:
+        tid, rn, _, _ = _idle_with_input(proj, run, monkeypatch, pane="Do you want to make this edit?\n")
+    else:
+        tid, rn = _never_up(proj, run, monkeypatch)
+    memo, t0 = {}, time.time()
+    runs_live.retry_deliver(proj, tid, rn, memo, now=t0)
+    assert runs_live.retry_deliver(proj, tid, rn, memo, now=t0 + 181, end=lambda: None) == "gave_up"
+    assert why in said[-1] and "load" in said[-1]
+
+
 @pytest.mark.parametrize("state", ["working", "attention"])
 def test_a_working_run_or_one_waiting_for_a_person_is_never_counted(proj, run, monkeypatch, state):
     tid, rn, sent, _ = _idle_with_input(proj, run, monkeypatch)

@@ -13,6 +13,8 @@ run = "orch_pull_requests"
 skill = "skills/orch-pull-requests"
 agents_block = "skills/orch-pull-requests/AGENTS-block.md"
 gitignore = [".orch/addons/pull-requests/"]
+# only these are open to a helper of another workspace (contracts/addon-manifest.md)
+read_commands = ["status", "needs", "view", "queue list", "queue snapshot", "queue local-checks"]
 ticket_ext = "ext.schema.json"             # byte-identical copy of contracts/addons/pull-requests/ext.schema.json
 background = true                          # orch pull-requests start|stop|status: the reader and Merge when green watcher
 needs = true                               # orch pull-requests needs --json: a check that blocks the merge queue (ORCH-3947)
@@ -43,6 +45,12 @@ icon = "check"
 order = 25
 subtitle = "What needs you, what is being checked and what waits to be merged."
 
+[[home_card]]                              # ORCH-4649: relay, publish, develop's checks, the merge queue in one row
+title = "Health"
+args = ["health", "--json"]
+size = "wide"
+refresh = 60                               # reads the watcher's last answers (health.json), asks no server
+
 [[ticket_links]]
 kind = "github-pr"
 label = "Pull request"
@@ -55,7 +63,64 @@ summary = "Look up the ticket's pull requests and their checks"
 who = "anyone"
 writes = ["refs", "ext.pull-requests"]
 
+[[watch]]                                  # the watchdog (ORCH-4655): pull requests in line have a runner
+label = "Merge queue"
+fails = "nothing works on the pull requests in line"
+args = ["queue", "check"]
+
+[[watch]]                                  # the branch the queue merges into failed its checks twice in a row
+label = "Checks after merging"
+fails = "the last two finished runs failed"
+args = ["queue", "base-check"]
+
+[[manager_task]]                           # tasks of the Manager while it is on (ORCH-4698)
+id = "health"
+title = "Servers and checks"
+does = "Tells you when the relay, the publish server, the checks after merging or the merge queue do not work."
+every = 30
+levels = ["off", "tell"]
+look = ["manager-look", "health"]
+
+[[manager_task]]
+id = "daily"
+title = "Daily summary"
+does = "Once a day after 07:00: merged pull requests, open tickets and what does not work. Alone puts it on Review as a card."
+every = 60
+levels = ["off", "tell", "alone"]
+may = "off"
+look = ["manager-look", "daily"]
+setting = { where = "workspace", key = "pull_requests.daily_summary", default = false }
+on = ["daily-summary", "on"]
+off = ["daily-summary", "off"]
+
+# The Merge queue card on its Settings page (ORCH-5019): `orch pull-requests act <verb> --by X --json -- <value>`,
+# the same as `orch pull-requests queue set`.
+[acts.group-size]
+summary = "Set how many pull requests go into one merge queue group"
+who = "people"
+
+[acts.group-check]
+summary = "Set how a merge queue group is checked: on GitHub, on this computer, or both"
+who = "people"
+
+[[watch]]                                  # ORCH-4920: pull requests wait and nothing was merged for 90 minutes
+label = "Merge queue"
+fails = "pull requests wait and nothing gets merged"
+args = ["queue", "standstill"]
+status = true                              # its line in `orch status`
+
 [[selfcheck]]                              # after every update: pull requests in line have a runner
 label = "Merge queue runner"
 fails = "the merge queue runner is not running while pull requests wait"
 args = ["queue", "check"]
+
+# What it can do for a new ticket (ORCH-6421, contracts/addon-manifest.md "Offers for a new ticket")
+[[offer]]
+id = "open"
+name = "Pull request"
+say = "The change goes in as a pull request. You merge it."
+when = "Code, an app or a website of this workspace is to be fixed, built or changed."
+not_when = "A text, a plan, research, a question, or a cause is only to be found. A request too vague to know that code changes."
+examples = ["The login page is blank on Safari, please fix", "Füge auf der Einstellungsseite einen Dunkelmodus hinzu"]
+words = ["pull request", "open a pr"]
+tell = "Deliver the change as a pull request linked on this ticket. Do not merge it: the person merges."
