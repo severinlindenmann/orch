@@ -28,7 +28,8 @@ enum MockBig {
     private static func age(_ w: Int, _ n: Int) -> Int { 3 + w + n * n * 36 }
 
     static func text(_ n: Int) -> String {
-        switch n % 5 {
+        if let link = UserDefaults.standard.string(forKey: "mockLink") { return "See \(link)" }   // a test's own page
+        return switch n % 5 {
         case 0: "The amounts are in, number \(n) of the list was wrong and is right now."
         case 1: "Done with part \(n):\n\n- **three offers** compared\n- the cheapest is 4% under last year\n- see https://example.com/offers/\(n)\n\nNext: the letter."
         case 2: "Yes, please."

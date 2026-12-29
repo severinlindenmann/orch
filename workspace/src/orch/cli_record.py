@@ -279,19 +279,22 @@ def dispatch(args, root: Path) -> bool:
         return True
     if args.sub not in _BUILT:
         raise Refused(f"`orch record {args.sub}` is not built yet.")
-    if not args.json:
-        raise RecordError("Use --json.")
+    from orch import record_words
+
+    def out(got: dict, words) -> None:  # words for a person, the contract's shape with --json (ORCH-6599)
+        _emit(got) if args.json else print(words(got))
+
     try:
         if args.sub == "tail":
             _tail_cli(args, root)
         elif args.sub == "query":
-            _emit(query(root, args))
+            out(query(root, args), record_words.query)
         elif args.sub == "settings":
-            _emit(settings(root))
+            out(settings(root), record_words.settings)
         elif args.sub == "delete-detail":
-            _emit(delete_detail(root, args))
+            out(delete_detail(root, args), record_words.deleted)
         else:
-            _emit(counts(root, args))
+            out(counts(root, args), record_words.counts)
     except record.RecordRefused as e:
         _show_alert(e.alert)
         raise RecordError(str(e), e.code) from None
@@ -679,17 +682,27 @@ def _tail_cli(args, root: Path) -> None:
         since=args.since if args.since is not None else args.after,
         follow=args.follow,
     )
-    started = False
+    from orch import record_words
+
+    started = said = False
     try:
         for line in (
             stream
         ):  # a bad argument fails before the first line (plain error); later errors are stream lines
             started = True
-            _emit(line)
+            if args.json:
+                _emit(line)
+            elif words := record_words.stream_line(line):
+                said = True
+                print(words, flush=True)
+        if not args.json:
+            print("Next: orch record query" if said else "Nothing is recorded yet.\nNext: orch run list")
     except (RecordError, record.RecordRefused) as e:
         _show_alert(e.alert if isinstance(e, record.RecordRefused) else None)
         code = e.code
         if not started:
+            raise RecordError(str(e), code) from None
+        if not args.json:
             raise RecordError(str(e), code) from None
         _emit({"type": "error", "error": str(e), "code": code})
         raise SystemExit(2) from None

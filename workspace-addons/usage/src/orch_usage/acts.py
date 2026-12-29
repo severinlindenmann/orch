@@ -22,6 +22,7 @@ the rules, refusals and history lines are the CLI's own:
                dashboard's Save sends the token on stdin only, never in the argv, a log or an answer
     left       <account>:<value>                                   value: $74, 0 or none (what is left now)
     switching  on | off
+    pace       on | off   (order by pace; off = the order stays as the person set it, Keep my order; ORCH-6599)
     route      start | switch   (how helpers get an account: one account per helper, or the login is switched)
     show       <tool>:on | <tool>:off | copilot:on | copilot:off   (a subscription shown only, ORCH-4398)
     switcher   follow | take-over   (another workspace switches the accounts: follow it, or switch from here)
@@ -47,6 +48,7 @@ VERBS = (
     "off",
     "end",
     "switching",
+    "pace",
     "route",
     "switcher",
     "share",
@@ -81,6 +83,7 @@ PATTERNS = {
     "off": re.compile(rf"({_ACC})"),
     "end": re.compile(rf"({_ACC}):({_DAY_TIME}|reset|none)"),
     "switching": re.compile(r"(on|off)"),
+    "pace": re.compile(r"(on|off)"),
     "route": re.compile(r"(start|switch)"),
     "for": re.compile(rf"({_ACC}):({_KINDS})"),
     "model": re.compile(rf"({_ACC}):(small|first|any)"),
@@ -159,6 +162,8 @@ def argv_for(root: Path, verb: str, target: str, by: str | None) -> list[str]:
         return ["share", *_share_words([x for x in g if x is not None]), *who]
     if verb == "switcher":
         return [g[0], *who]
+    if verb == "pace":
+        return ["pace", g[0], *who]
     if verb == "route":
         return ["route", g[0], *who]
     if verb == "show":

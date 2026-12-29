@@ -2824,6 +2824,11 @@
     "who": "people",
     "writes": []
    },
+   "pace": {
+    "summary": "Order subscriptions by pace, or keep the order a person set",
+    "who": "people",
+    "writes": []
+   },
    "period": {
     "summary": "Change what a limit counts over: 5 hours, a week, a month or until a date",
     "who": "people",
