@@ -215,11 +215,11 @@ def fields_noted(root: Path) -> list[str]:
 def note_fields(root: Path) -> None:
     """A workspace that had the sandbox on before orch recorded fields: take in what the files say, once
     (ORCH-6687). A field that is new after that (an add-on installed later) begins with nothing: a helper may
-    have written what stands there."""
+    have written what stands there. So that there was none is noted too."""
     from orch import startnote
 
     names = startnote.recorded_fields(root)
-    if set(names) <= set(fields_noted(root)):
+    if "fields" in _mine(root) and set(names) <= set(fields_noted(root)):
         return
 
     def change(mine: dict) -> None:

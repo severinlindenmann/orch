@@ -703,3 +703,26 @@ def test_what_stands_in_a_field_of_an_add_on_installed_later_does_not_count(proj
     assert not _goes(proj, tid) and sandbox.fields_noted(proj) == ["demo.go"]
     _on(proj, "off")
     assert not _goes(proj, tid)
+
+
+def test_an_add_on_that_comes_after_the_update_begins_with_nothing(proj, new_ticket, go_field):
+    """The sandbox was on before the update and no add-on had such a field: that is noted too, so what helpers
+    write until one is installed is not taken for what stood there at the update."""
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(addons, "discover", lambda: {})
+        _on(proj)
+        sandbox._save(proj, lambda mine: mine.pop("fields", None))  # as an older orch left it
+        startnote.fields_once(proj)
+    tid = new_ticket()
+    _write(proj, tid, go="on")
+    startnote.fields_once(proj)
+    assert not _goes(proj, tid)
+
+
+def test_that_there_are_no_such_fields_is_noted_once(proj, go_field, monkeypatch):
+    monkeypatch.setattr(addons, "discover", lambda: {})
+    _on(proj)
+    sandbox._save(proj, lambda mine: mine.pop("fields", None))
+    startnote.fields_once(proj)
+    monkeypatch.setattr(sandbox, "_save", lambda *a: pytest.fail("written again"))
+    startnote.fields_once(proj)
