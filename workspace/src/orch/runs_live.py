@@ -1100,16 +1100,14 @@ def start_live(
             **({"retry_of": retry_of} if retry_of else {}),  # ORCH-3992: a live retry is the only one too
         )  # fmt: skip
     run = rec["run"]
-    try:
-        startnote.began(root, tid, rec, credit, subscription)
-    except BaseException:
-        runs.release(root, tid, run)
-        raise
-    runs.keep_subscription(root, tid, run, subscription, by)  # ORCH-4396: before plan() builds the command
-    work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
-    trust_start_folders(root, tid, name, work, subscription)
     hooks_path = runs.run_dir(root) / f"hooks-{run}.json"
     try:
+        startnote.began(root, tid, rec, credit, subscription)
+        runs.keep_subscription(
+            root, tid, run, subscription, by
+        )  # ORCH-4396: before plan() builds the command
+        work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
+        trust_start_folders(root, tid, name, work, subscription)
         hooks = adapters.hooks_doc(name, run, root)
         if hooks:
             runs._atomic(hooks_path, json.dumps(hooks, indent=2) + "\n", 0o600)
@@ -3647,6 +3645,22 @@ def _outside_session(root: Path, tid: str, items: list[dict]) -> dict | None:
     return None if _takes_over(items) else holders.holder(root, tid)
 
 
+REFUSED_TRIES = 3
+
+
+def _give_up(root: Path, tid: str, since: str | None) -> None:
+    """ORCH-6783: a start in line that orch refused REFUSED_TRIES times leaves the line: what refuses it does
+    not pass by itself, and each try writes on the ticket."""
+    lines = tickets.load(root, tid).get("history") or []
+    refused = [
+        x for x in lines if " did not start: " in x.get("text", "") and x.get("at", "") >= (since or "")
+    ]
+    if len(refused) >= REFUSED_TRIES and leave_line(root, tid):
+        tickets.log(
+            root, tid, "Out of the line after 3 refused starts. Press Start once that is fixed.", "orch"
+        )
+
+
 def start_waiting(root: Path, quick: bool = False) -> list[str]:
     """Slots opened: start the tickets waiting in line, in priority order, while slots are free.
     quick (the pass of every minute, ORCH-4787): once an add-on holds one start, the other tickets it holds
@@ -3724,6 +3738,9 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
                     kw["_retry_of"] = s["retry_of"]  # ORCH-5512: the one retry stays the only one
                 runs.start(root, tid, by, **kw)
             started.append(tid)
+        if tid not in started:
+            with contextlib.suppress(Exception):
+                _give_up(root, tid, items[0].get("at"))
         if quick and tid not in started and (name := _start_held_by(root, tid)):
             said_no.add(name)
     return started

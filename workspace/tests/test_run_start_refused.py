@@ -48,3 +48,30 @@ def test_a_refused_live_start(proj, new_ticket, monkeypatch):
     with pytest.raises(Refused, match="batch launcher"):
         runs_live.start_live(proj, tid, "human:t", "claude", fresh=False, take_over=False, busy_text=None)
     _as_it_was(proj, tid, before)
+
+
+def test_a_start_in_line_that_stays_refused_leaves_the_line(proj, new_ticket, monkeypatch):
+    tid = new_ticket()
+    monkeypatch.setattr(runs_live, "session_exists", lambda *a: False)
+    monkeypatch.setattr(runs_live, "tmux", lambda *a, **k: None)
+    monkeypatch.setattr(runs, "plan", _refuse)
+    runs_live._queue_for_slot(
+        proj, tid, "human:t", "start it", "normal", start={"mode": "live", "agent": "claude"}
+    )
+    for _ in range(5):
+        assert runs_live.start_waiting(proj) == []
+    lines = [x["text"] for x in tickets.load(proj, tid)["history"]]
+    assert sum(" did not start: " in x for x in lines) == runs_live.REFUSED_TRIES
+    assert lines[-1].startswith("Out of the line")
+    assert not [i for i in runs.undelivered(proj, tid) if i.get("via") == "slots"]
+
+
+def test_a_live_start_that_fails_before_its_plan(proj, new_ticket, monkeypatch):
+    tid = new_ticket()
+    monkeypatch.setattr(runs_live, "session_exists", lambda *a: False)
+    monkeypatch.setattr(runs_live, "tmux", lambda *a, **k: None)
+    monkeypatch.setattr(runs, "workdir_for", _refuse)
+    before = tickets.load(proj, tid)
+    with pytest.raises(Refused, match="batch launcher"):
+        runs_live.start_live(proj, tid, "human:t", "claude", fresh=False, take_over=False, busy_text=None)
+    _as_it_was(proj, tid, before)

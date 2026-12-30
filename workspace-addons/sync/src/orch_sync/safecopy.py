@@ -559,7 +559,13 @@ def _send(box, target, path, have):
         if not stat.S_ISREG(info.st_mode):
             return None
         ids, size = [], 0
-        while data := f.read(PART):
+        while True:
+            try:
+                data = f.read(PART)
+            except PermissionError as e:  # Windows: a locked range; said without a file name
+                raise PermissionError(e.errno, e.strerror, str(path)) from e
+            if not data:
+                break
             name = box.name(data)
             if have.get(name) != len(data) + OVERHEAD:
                 _put(_part(target, name), box.lock(data, name))
@@ -646,7 +652,7 @@ def _copy(root, now, stop):
                 sent = _send(box, target, path, have)
             except PermissionError as e:
                 # Windows: a program may hold its lock or temp file closed to every reader. Name it and go on
-                if e.filename is not None and str(e.filename) != str(path):
+                if e.filename is None or str(e.filename) != str(path):
                     raise
                 if rel.lower().endswith((".lock", ".tmp")):
                     left_out.append(rel)
