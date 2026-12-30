@@ -236,7 +236,9 @@ def test_notes_edit_finish_and_reopen(proj, run, new_ticket, monkeypatch):
     t = new_ticket("Flights")
     ok(run, "space", "add", sp["id"], t)
     helper_on(monkeypatch, lambda root, tid: tid == t)
-    assert "A helper works on" in refused(run, "space", "finish", sp["id"])
+    assert "See it: orch run status" in refused(run, "space", "finish", sp["id"])
+    said = refused(run, "space", "finish", sp["id"], "--json")  # the page (ORCH-6731)
+    assert "A helper works on" in said and "orch run" not in said
     helper_on(monkeypatch, lambda root, tid: False)
     ok(run, "space", "finish", sp["id"])
     assert ticket(proj, t)["space"] == sp["id"]  # open tickets keep their space

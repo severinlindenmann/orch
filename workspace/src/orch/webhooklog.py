@@ -239,6 +239,10 @@ def page(root: Path, relay_on: bool = True) -> dict:
     checked = webhookcheck.checked_ids(root)
     flags = webhookcheck._flags(root) or {}
     checks = webhookcheck._calls(root)
+    # ORCH-6731: an answered call is decided at once; settle acts on it with the next look at the relay
+    for mid, rec in list(checks.items()):
+        if isinstance(rec, dict) and rec.get("state") == "held" and (now := webhookcheck.decision(root, rec)):
+            checks[mid] = {**rec, "state": now}
     log = _read(root, LOG)
     gone = _read(root, GONE)
     cutoff = _now() - KEEP_SECS
@@ -302,6 +306,8 @@ def page(root: Path, relay_on: bool = True) -> dict:
     held = []
     for h in webhookcheck.held(root):
         rec = checks.get(h["message"]) if isinstance(checks.get(h["message"]), dict) else {}
+        if rec.get("state") != "held":
+            continue
         held.append(
             {
                 **h,

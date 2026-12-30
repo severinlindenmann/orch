@@ -796,7 +796,7 @@ def _hand_over_title(root: Path, t: dict, hand_over: str) -> str:
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         b = load_message(root, hand_over).get("body") or {}
         title = " ".join(str(b.get("title") or b.get("key") or "").split())[:200]
-    return title or " ".join(str(t.get("title") or "the task").split())[:200]
+    return title or " ".join((startnote.shown_title(root, t) or "the task").split())[:200]
 
 
 def _helper_not_started(t: dict) -> bool:
@@ -808,7 +808,9 @@ def _helper_not_started(t: dict) -> bool:
 RESULT_FILE = "Result file of: "  # how the words of a result file start (_closes reads it on the other side)
 
 
-def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False) -> str:
+def _send_peer_result(
+    root: Path, t: dict, r: dict, n: int, asked: bool = False, files: list | None = None
+) -> str:
     """Send the files, then the text (the text last: it is what says Finished). Returns its message id.
     Raises Refused when the text itself may not go (a secret in the summary, no rule any more), and when the
     relay cannot be reached for a file or the text (_unreachable: the caller tries the whole result again)."""
@@ -820,7 +822,7 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
     except Refused as e:  # our own check, no answer of the relay: it has no status, and without one the
         e.status = 422  # callers took it for "the relay is away" and tried again for ever, saying nothing
         raise
-    files = _result_files(root, t, asked)
+    files = _result_files(root, t, asked) if files is None else files
     wanted = len(_result_evidence(t, asked))
     row = next((w for w in _directory(root) if isinstance(w, dict) and w.get("id") == to), None)
     if not ((row or {}).get("can_send") or {}).get("files"):
@@ -1136,10 +1138,15 @@ def sync_peer_results(root: Path) -> list[str]:
         if r.get("several"):
             continue  # ORCH-5594: it holds another workspace's words too: a person or helper answers by hand
         # a group task's result leaves only once this workspace's person accepted it (chat-groups.md 3.4)
+        files = None  # a group task: read once, checked against the accept, and exactly these are sent
         if startnote.group_task(root, t):  # with the sandbox on not only by what the file says (ORCH-6697)
-            finished = startnote.accepted_here(root, t)
-            if t.get("status") == "done" and (not finished or startnote.result_went(root, t)):
-                continue  # orch did not set it to Done, or the result was changed since, or it went already
+            done = t.get("status") == "done"
+            if done and startnote.result_went(root, t):
+                continue
+            files = _result_files(root, t) if done and not r.get("result_sent") else None
+            finished = startnote.accepted_here(root, t, files)
+            if done and not finished:
+                continue  # orch did not set it to Done, or the result was changed since
         else:
             finished = t.get("status") in ("review", "done")
         if finished and r.get("result_sent"):
@@ -1213,7 +1220,7 @@ def sync_peer_results(root: Path) -> list[str]:
         if r.get("result_sent"):
             continue
         try:
-            mid, line = _send_peer_result(root, t, r, n), None
+            mid, line = _send_peer_result(root, t, r, n, files=files), None
         except Refused as e:
             if _unreachable(e):
                 continue  # the relay is away: the next pass tries again
@@ -2090,6 +2097,7 @@ from orch.relay_peers import (  # noqa: E402, F401
     _linked_to,
     _may_be_their_answer,
     _merge_allow,
+    _note_came_back,
     _note_peer_status,
     _note_shared,
     _note_thanks,
@@ -2104,6 +2112,7 @@ from orch.relay_peers import (  # noqa: E402, F401
     _received_line,
     _request_ticket,
     _route_peer_text,
+    _sent_line,
     _sent_ticket,
     _shared_card,
     _sorted,
@@ -2174,6 +2183,7 @@ from orch.relay_phone import (  # noqa: E402, F401
     _pin_line,
     _relay_ext,
     _sorted_general,
+    _tell_not_accepted,
     _ticket_exists,
     _to_group,
     _v3_path,

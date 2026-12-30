@@ -75,6 +75,10 @@ ALLOW = {
 # (file, function) -> why it may read a step/ref/plan `by` or another person field (answered_by, wont_by,
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
+    ("workspace/src/orch/cli.py", "_who_answered"): "a question of _show's shown ticket",
+    ("workspace/src/orch/startnote.py", "line_recorded"): "compares it with orch's note, shows nothing",
+    ("workspace/src/orch/startnote.py", "lines_of"): "compares it with orch's note, shows nothing",
+    ("workspace/src/orch/startnote.py", "_said"): "notes an answer orch records, shows nothing",
     (
         "workspace/src/orch/startnote.py",
         "_answer_sum",
@@ -108,6 +112,10 @@ PERSON_OK = {
         "workspace/src/orch/chatpick.py",
         "_phones_of",
     ): "a paired phone's person in the relay devices file (ORCH-4588 @ mention), not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/data.py",
+        "people_waiting",
+    ): "a paired phone's or browser's person in the people list (ORCH-6737), not a ticket",
     (
         "workspace/src/orch/dashlogin.py",
         "_alive_sessions",
@@ -265,7 +273,7 @@ SHOWN = {
     ): "q from history.shown_ticket(root, raw); `raw` only for the proof (history.answer_proven)",
     (
         "workspace/src/orch/webhookcheck.py",
-        "settle",
+        "decision",
     ): "t = history.shown_ticket(root, tickets.load(...)) before a held call's answered_by is read",
     (
         "workspace/src/orch/reviewer.py",

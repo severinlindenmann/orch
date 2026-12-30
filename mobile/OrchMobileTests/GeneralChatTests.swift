@@ -158,6 +158,22 @@ final class GeneralChatTests: XCTestCase {
         XCTAssertEqual(items.filter(\.receiptWord).map(\.id), ["m2"], "the newest own text says its state in a word")
     }
 
+    /// ORCH-6737: a text the workspace did not accept was not read by anybody, and a new ticket it refused stands in
+    /// General next to the reason, never as "Starting topic…".
+    func testATextTheWorkspaceDidNotAcceptIsNotReadAndStartsNothing() {
+        let g = ConversationID.general(workspace: ws), why = "The workspace did not accept it: Pixel is not tied to a person yet."
+        var d = ConversationInputs()
+        d.messages = [text("m1", from: me, at: "2026-11-20T10:00:00Z", body: TextBody(text: "hello", general: true), delivered: "2026-11-20T10:00:01Z"),
+                      text("n1", from: me, at: "2026-11-20T10:01:00Z", body: TextBody(text: "Book a room"), delivered: "2026-11-20T10:01:01Z")]
+        XCTAssertFalse(ConversationBuilder.items(g, d).contains { $0.id == "n1" }, "a new topic until the workspace answers")
+        d.messages.append(text("r1", from: ws, at: "2026-11-20T10:00:02Z", body: TextBody(text: why, general: true), replyTo: "m1"))
+        d.messages.append(text("r2", from: ws, at: "2026-11-20T10:01:02Z", body: TextBody(text: why, general: true), replyTo: "n1"))
+        let items = ConversationBuilder.items(g, d)
+        XCTAssertEqual(items.first { $0.id == "m1" }?.receipt, .delivered)
+        XCTAssertTrue(items.contains { $0.id == "n1" }, "next to the reason")
+        XCTAssertEqual(items.filter { $0.text == why }.count, 2)
+    }
+
     // MARK: what the phone keeps
 
     func testGeneralIsKeptHoweverMuchTheTicketsWrote() {

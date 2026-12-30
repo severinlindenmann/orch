@@ -72,7 +72,7 @@ _VALUE = r"none|\$?\d{1,7}(?:\.\d{1,4})?[%$]?"
 _MONEY = r"none|\$?\d{1,7}(?:\.\d{1,4})?\$?"
 _PROVIDER = r"[a-z][a-z0-9-]{0,31}"
 _NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}"
-_LABEL = r"[A-Za-z0-9][A-Za-z0-9 /._()&+-]{0,63}"
+_LABEL = r"[^\W_][\w /._()&+-]{0,63}"  # letters of every language (ORCH-6729); usage.js LABEL is the same
 _KINDS = rf"any|(?:{_KIND})(?:,(?:{_KIND})){{0,5}}"
 PATTERNS = {
     "limit": re.compile(rf"({_ACC}):({_PERIOD}):({_VALUE})(?::({_DAY}))?"),

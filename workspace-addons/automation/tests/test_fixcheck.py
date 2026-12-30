@@ -699,3 +699,40 @@ def test_a_start_taken_out_of_the_line_says_no_helper_was_free(ws):
     fixcheck.timeouts(ws, datetime.now(UTC) + timedelta(minutes=31))
     (q,) = open_q(ws, tid)
     assert q["facts"] == [fixcheck.NONE_FREE]
+
+
+def test_a_script_changed_after_its_allow_goes_on_once_it_is_allowed(ws, monkeypatch):
+    """ORCH-6729: no helper ever checked it, so the allow did not settle its card and the repeat stood still."""
+    switch_on(ws)
+    tid = setup(ws)
+    scripts.revoke(ws, "copy")  # what a changed command comes to: not allowed here
+    started = script_starts(ws, monkeypatch)
+    now = datetime.now(UTC)
+    Scheduler(ws).tick(now + timedelta(minutes=10))
+    (q,) = open_q(ws, tid)
+    assert "not allowed on this computer yet" in q["text"] and started == []
+    allow_on_page(ws, tid)
+    assert open_q(ws, tid) == []
+    Scheduler(ws).tick(now + timedelta(minutes=20))
+    assert started == [tid]
+
+
+def test_a_repeat_held_by_its_question_promises_no_next_run(ws, monkeypatch):
+    """ORCH-6729: "Next run in 1 min" stood there for 30 minutes."""
+    from orch_automation import service
+    from orch_automation.view import build
+
+    monkeypatch.setattr(service, "running_pid", lambda root, clean=False: 1)
+
+    def shown():
+        s = cli._role_schedule(ws, tk(ws, tid))
+        (table,) = [b for b in build(ws)["blocks"] if b.get("title") == "Repeating"]
+        return s["asks"], len(s["next"]), table["rows"][0]["cells"]["next"] == "After your answer"
+
+    switch_on(ws)
+    tid = setup(ws)
+    assert shown() == (False, 3, False)
+    run_script(ws, tid)
+    assert len(open_q(ws, tid)) == 1 and shown() == (True, 0, True)
+    fixcheck.set_switch(ws, False)  # off: the card holds nothing, the next run comes
+    assert shown() == (False, 3, False)

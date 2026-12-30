@@ -13,6 +13,7 @@ import pytest
 from test_spare_ticket import git, world  # noqa: F401 - the fixture: a spare computer, origin and gh
 
 from orch import (
+    adapters,
     brake,
     config,
     dispatcher,
@@ -60,8 +61,6 @@ def setup(world, monkeypatch):  # noqa: F811
     keystore.add(proj, "a-password", "password", "pw-0123456789abcdef")
     monkeypatch.setattr(tickets, "agent_tool", lambda *a, **kw: None)  # as in orch's own service
     chosen(proj, key="spare-key", account="second", base="main")
-    from orch import adapters
-
     real = adapters.load
 
     def load(name, root=None):
@@ -209,6 +208,24 @@ def test_the_dispatcher_offers_only_what_would_wait_here(setup, monkeypatch, wor
     assert dispatcher.run(proj, dry_run=True, load=lambda: (load, 8)) and len(offered) == int(sent)
 
 
+def test_an_offer_that_fails_says_why(setup, monkeypatch):
+    """ORCH-5363: the refusal was hidden, so a ticket stayed in To do and nothing said why."""
+
+    def refuse(root, skip=()):
+        raise Refused("Not from inside a helper.")
+
+    monkeypatch.setattr(
+        dispatcher, "_pass",
+        lambda *a: {
+            "on": True, "running": 1, "started": [], "target": 1, "most": 1, "held": None, "why": "full",
+        },
+    )  # fmt: skip
+    monkeypatch.setattr(spare_auto, "offer", refuse)
+    res = dispatcher.run(setup)
+    assert res["spare_error"] == "Not from inside a helper."
+    assert "nothing sent to a spare computer: Not from inside a helper" in dispatcher.text(res)
+
+
 def test_the_offer_starts_one_process_and_waits_before_the_next(setup, monkeypatch):
     _, proj, _, tid = setup
     calls = []
@@ -263,6 +280,26 @@ def test_the_ticket_is_worked_on_there_with_the_stores_sign_in(setup, monkeypatc
     t = tickets.load(proj, tid)
     assert t["status"] == "review" and t["checklist"][0]["done"]
     assert runs.read(proj, tid) is None
+
+
+@needs_sh
+def test_the_built_in_line_lets_the_session_work_where_bubblewrap_is(tmp_path):
+    """ORCH-5363, the first real ticket: with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 Claude Code drops its
+    permission flag (as in ORCH-913), and nobody answers there. It was set where bubblewrap is installed."""
+    said = tmp_path / "said"
+    for name, text in {
+        "bwrap": "exit 0",
+        "claude": f'echo "scrub=$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB $*" > "{said}"',
+    }.items():
+        f = tmp_path / name
+        f.write_text(f"#!/bin/sh\n{text}\n")
+        f.chmod(0o755)
+    argv = [w.replace("{model}", "sonnet") for w in adapters.load("claude")["spare"]["argv"]]
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"}
+    subprocess.run(argv, env=env, check=True)
+    got = said.read_text().split()
+    assert got[0] == "scrub=0"
+    assert "--dangerously-skip-permissions" in got and got[got.index("--model") + 1] == "sonnet"
 
 
 @needs_sh

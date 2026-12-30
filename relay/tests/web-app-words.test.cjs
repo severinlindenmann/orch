@@ -247,7 +247,7 @@ test('Start ticket promises no helper before the workspace has the text', async 
   page.app.go('new');
   await page.submit('[data-new]', { text: { value: 'three laptops', focus() {} } }, { querySelector: (s) => (s.includes('ws') ? { value: 'ws_a' } : { value: '1' }) });
   await settle(() => page.toasts.length && r.texts.length, 'the line');
-  assert.match(page.toasts.at(-1), /^Sent\. A helper starts once Offer desk has it\.$/);
+  assert.match(page.toasts.at(-1), /^Sent to Offer desk\.$/);
   assert.strictEqual(page.app.V.id, 'ws_a');
 });
 

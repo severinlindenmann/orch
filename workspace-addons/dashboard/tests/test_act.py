@@ -3373,3 +3373,19 @@ def test_ticket_new_space(value, want):
 def test_ticket_new_space_refuses_others(value):
     with pytest.raises(actions.BadRequest):
         actions._ticket_new({"title": "Fix the form", "space": value})
+
+
+def test_home_names_who_wrote_and_waits_to_be_matched(monkeypatch, tmp_path):
+    """ORCH-6737: a paired, untied device that wrote; not a tied one, a cut one or one that sent nothing."""
+    from orch_dashboard import data
+
+    def dev(n, **kw):
+        return {"id": n, "name": n, "kind": "browser", "paired": True, "person": None, "cut": False, **kw}
+
+    view = {
+        "state": "on",
+        "phones": [dev("new"), dev("tied", person="pr_1"), dev("cut", cut=True), dev("quiet")],
+        "refused": [{"device": d} for d in ("new", "tied", "cut")],
+    }
+    monkeypatch.setattr(data, "person_list", lambda root: view)
+    assert data.people_waiting(tmp_path) == [{"id": "new", "name": "new", "kind": "browser"}]

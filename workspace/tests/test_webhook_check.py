@@ -366,3 +366,23 @@ def test_a_discarded_held_call_is_not_sent_to_a_running_helper(proj, run, hook, 
     assert tickets.load(proj, hook)["questions"][0]["taken_back"]
     assert runs.undelivered(proj, hook) == []
     assert wc.settle(proj) == [] and wc.held(proj) == []
+
+
+def test_a_helpers_answer_leaves_the_call_on_the_page(proj, hook, model):
+    from orch import webhooklog
+
+    qid = _held(proj, hook)
+    assert [h["message"] for h in webhooklog.page(proj, relay_on=False)["held"]] == ["m_rel001"]
+    tickets.answer(proj, hook, qid, wc.DROP, "agent:claude", "cli")
+    assert webhooklog.page(proj, relay_on=False)["held"], "only a person decides"
+
+
+@pytest.mark.parametrize("word,state", [(wc.DROP, "dropped"), (wc.RELEASE, "released")])
+def test_a_persons_answer_takes_the_call_off_the_page_at_once(proj, hook, model, word, state):
+    from orch import webhooklog
+
+    qid = _held(proj, hook)
+    tickets.answer(proj, hook, qid, word, "human:me", "dashboard")
+    assert webhooklog.page(proj, relay_on=False)["held"] == []
+    rec = wc._calls(proj)["m_rel001"]
+    assert rec["state"] == "held" and wc.decision(proj, rec) == state  # settle still acts on it

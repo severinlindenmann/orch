@@ -103,6 +103,20 @@ test('ORCH-5706: Undo for several hands moveTicket every wait of each ticket, no
   assert.deepEqual(steps.c, ['waiting', true, true, [{patch:time}, {wait:{on:'t_aaaaaa', event:'done'}}]]);
 });
 
+test('ORCH-6729: Undo sets a start held until a time again as a wait for that time', async () => {
+  const {c, moves} = ctx();
+  const held = {kind:'time', until:'2030-01-07T08:00:00Z', ref:'No room for Helpers', hold:'usage', at:'2030-01-01T08:00:00Z', was:'open'};
+  c.state.tickets = c.state.tickets.map(t => t.id === 'a' ? {...t, status:'waiting', waiting_on:held} : t);
+  let undo;
+  c.window.orch.toast = () => ({querySelector:() => null, querySelectorAll:() => [{textContent:'Dismiss', getAttribute:() => null, before(n) { undo = n; }}], remove() {}});
+  const real = c.h; c.h = (...a) => { const n = real(...a); n.addEventListener = (t, f) => { n.click = f; }; return n; };
+  c.pickTicket('a', true);
+  await c.bulkAction({dataset:{field:'status', value:'open'}});
+  moves.length = 0; undo.click();
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(JSON.parse(JSON.stringify(moves[0][3].waits)), [{patch:{kind:'time', until:held.until, ref:held.ref}}]);
+});
+
 test('Priority and Epic use ticket.edit with the same arguments as the ticket page; a failed one says so', async () => {
   const {c, toasts, calls} = ctx();
   c.pickTicket('a', true); c.pickTicket('b', true);
