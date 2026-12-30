@@ -35,7 +35,7 @@ metadata:
 - Use `orch sync approve <ticket> <addon> --ignore` to dismiss the held change. A changed value asks again.
 - "The histories of the two computers cannot be combined": this computer's files stay as they are, and a new commit from the other computer clears this pause by itself. Only if the person wants the other computer's copy now: `orch sync take-remote` (the same checks as every merge: ticket numbers and add-on changes are still decided here, files only this computer has stay).
 - "The other copy is empty or was made again": the address's copy was emptied or started over. This computer's files stay as they are, and a new commit there clears this pause by itself. Only if the person wants to send this computer's copy there: `orch sync send-mine` (the same checks as a first sync to an address).
-- Leave a missing ticket deleted (on every computer): `orch sync deleted <ticket>`. Acknowledge a restored ticket: `orch sync deleted <ticket> --keep`.
+- Leave a missing ticket deleted, with its files (another computer that shares the backup asks there): `orch sync deleted <ticket>`. Acknowledge a restored ticket: `orch sync deleted <ticket> --keep`.
 - Never write or edit anything in `.orch/run/sync/` (choices, ignored rows, checked files, allowed deletions, held changes, the state): sync keeps these itself.
 - Turn it on for this computer only: `orch sync set --mode local`. It prints what is copied, where and how often; tell the person.
 - Turn it off: `orch sync set --mode off` (the background sync ends by itself).

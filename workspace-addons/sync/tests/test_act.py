@@ -95,7 +95,7 @@ def test_keep_theirs_runs_plain_from_the_needs_row(machines, monkeypatch, capsys
         assert run(b)["paused"]["files"] == [TICKET]
     rows = needs.rows(b)
     row = rows[0]
-    assert row["text"] == "Sync paused: “Mine” changed here and on another computer."
+    assert row["text"] == "Backup paused: “Mine” changed here and on another computer."
     keep = {x["verb"]: x for x in row["actions"]}
     assert (
         keep["keep-mine"]["review"]["here"] == "Title: Mine"

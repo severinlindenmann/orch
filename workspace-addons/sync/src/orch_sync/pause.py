@@ -4,7 +4,7 @@ import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import macheld, syncgate, tickets
+from orch import macheld, statefile, syncgate, tickets
 
 from . import cli, hiding, incoming, paths, records, removals, repo, scan
 
@@ -300,12 +300,31 @@ def waiting_files(root, target):
         return []
 
 
+def _go_on(root, reason, now):
+    """After an answer: the running loop makes the pass (it knows every file it checked before, so it is quick, and
+    the click is answered at once); without a loop the pass runs here. ORCH-6751."""
+    from . import loop, service, step
+
+    if service.running_pid(root):
+        loop.wake_up(root)
+        return {"paused": None, "last_error": None, "woken": True}
+    return step.run_once(root, reason, now=now)
+
+
+def _answers(root):
+    """Only for the moment an answer is saved, never for a whole pass: a pass that runs takes the answer as it finds
+    it (before or after), so a person never waits for it."""
+    lock = repo.safe(root, "run/sync/answers.lock")
+    repo.make_folder(root, lock.parent)
+    return statefile.locked(lock)
+
+
 def answer_waiting(root, target, include, *, now=None):
     """A person's answer for waiting files: these bytes may go into the copy, or they stay on this computer."""
     from . import step
 
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
-    with step.step_lock(root):
+    with _answers(root):
         if verified_pause(root, cli.read(root, "state")):
             raise repo.Refused("Sync is paused: answer that first")
         files = waiting_files(root, target)  # under the lock: what was shown must still be what is there
@@ -331,7 +350,7 @@ def answer_waiting(root, target, include, *, now=None):
                 fields["why"] = "cannot-check"
                 entries[path] = records.make(root, "left-out", f"{path}:{hashed}", fields)
         step.write(root, f"run/sync/{name}.json", step.encoded(entries))
-    return files, step.run_once(root, "included a file" if include else "left a file out", now=now)
+    return files, _go_on(root, "included a file" if include else "left a file out", now)
 
 
 def local_decisions(doc, local):
@@ -625,7 +644,7 @@ def leave_out(root, path, args, *, now=None):
         step.write(root, "run/sync/state.json", step.encoded(state))
     if state["paused"]:
         return state
-    return step.run_once(root, "left a file out", now=now)
+    return _go_on(root, "left a file out", now)
 
 
 def take_remote(root, args, *, now=None):

@@ -55,7 +55,7 @@ def refused(root, monkeypatch, *remotes):
     assert (
         state["last_error"]
         == cli.UNCONFIRMED
-        == ("Sync found an address you did not choose and did not use it. Choose where to sync in Settings.")
+        == ("Backup found an address you did not choose and did not use it. Choose where to back up in Settings.")
     )
     assert not [c for c, _ in calls if NETWORK & set(c)]
     assert not any(has_state(r) for r in remotes)

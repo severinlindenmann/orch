@@ -234,6 +234,17 @@ def blobs(root, oids, size_of):
         chunk, used = ([o], size_of[o]) if o is not None else ([], 0)
 
 
+def _findings(root, path, oid_, data):
+    """pause.findings, with a blob the scan finds nothing at all in remembered: no later choice can change that. Such
+    a blob is read once, not twice (ORCH-6751: that was half of a pass)."""
+    if scan.scan_blob(path, data):
+        return pause.findings(root, path, data)
+    if len(_CLEAN) >= _CLEAN_MAX:
+        _CLEAN.clear()
+    _CLEAN[(path, oid_)] = True
+    return []
+
+
 def validate_tree(root, tree):
     seen, total, folders = {}, 0, {}
     rows = entries(root, tree)
@@ -266,13 +277,8 @@ def validate_tree(root, tree):
     for oid_, data in blobs(root, by_oid, size_of):
         for path in by_oid[oid_]:
             if (path, oid_) not in _CLEAN:
-                findings = pause.findings(root, path, data)
-                if findings:
+                if findings := _findings(root, path, oid_, data):
                     raise pause.Pause(f"Not synced: {path}: {findings[0].code}", [path])
-                if not scan.scan_blob(path, data):  # nothing at all: no later choice can change that
-                    if len(_CLEAN) >= _CLEAN_MAX:
-                        _CLEAN.clear()
-                    _CLEAN[(path, oid_)] = True
             if is_doc(path):
                 docs[path] = document(path, data)
                 if docs[path].get("general") is True:
@@ -446,7 +452,7 @@ def _hold_unchecked(root, index, old, theirs):
     held = []
     for oid_, data in blobs(root, by_oid, sizes(root, by_oid)):
         for path in by_oid[oid_]:
-            found = pause.findings(root, path, data)
+            found = _findings(root, path, oid_, data)
             if found and all(f.code == "cannot-check" for f in found):
                 held.append(path)
     for path in held:
@@ -473,6 +479,12 @@ def stage(root, head, index, state, now, theirs=frozenset()):
     mac_held = macheld.hashes(root)  # files from This Mac (None: the list cannot be read, hold them all)
     spent = set()  # allowed ticket deletions used in this pass (ORCH-3833)
     for path in sorted(names | doubles):
+        if any(path.startswith(f"tickets/{tid}/") for tid in spent):  # left deleted: its files go with it
+            if path in old:
+                repo.git(root, "update-index", "--force-remove", "--", path, index=index)
+            if repo.safe(root, path).exists():  # only here, or changed since the last backup: never lost
+                state["skipped"].append(f"{paths.shown(path)}: {paths.NO_TICKET}")
+            continue
         if any(path.startswith(f"tickets/{tid}/") for tid in preserved):
             continue  # The index already contains HEAD's artifacts.
         general = any(path.startswith(f"tickets/{tid}/") for tid in generals)
@@ -600,7 +612,8 @@ def stage(root, head, index, state, now, theirs=frozenset()):
     deletions(
         {p: e for p, e in old.items() if p not in excluded and p not in moved},
         rows,
-        allowed=pause.deletable(root, prune=old),
+        allowed=pause.deletable(root, prune=old)
+        | {f"{p}:{e[1]}" for p, e in old.items() if p.split("/")[0] == "tickets" and p.split("/")[1] in spent},
     )
     validate_tree(root, tree)  # every byte, including unchanged staged blobs
     held = {Path(p).stem for p in entries(root, tree) if paths.TICKET.fullmatch(p)}
