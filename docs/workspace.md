@@ -218,6 +218,7 @@ one sentence ("Automation is paused in this workspace. Turn it back on with: orc
 running one-step agent are not continued, and `orch status` says so. `--reason` keeps one short line of why in the
 same file (a script that pauses on a full disk: "Disk almost full: 8 GB free"); the refusal and `orch status` then
 name it ("Automation is paused in this workspace: Disk almost full: 8 GB free. Turn it back on with: orch resume.").
+An add-on's own work holds too: the merge queue merges nothing and opens no new group until `orch resume`.
 Pausing again keeps the first record. A person's own start always works. A pause a person set is lifted only by a
 person: a helper's `orch resume` is refused ("… only a person turns it back on"); a pause a helper set itself it may
 lift. Only `orch resume` lifts a pause: an
