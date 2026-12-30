@@ -236,11 +236,14 @@ def _own_file(
 ) -> str:
     """The sender part of a file's id. A person's own file with the content of another one but its own name is
     an item of its own (ORCH-6731): one id for both lost a name, while the page said that two files are in
-    the Inbox. `taken`: this drop's names by id. The same name again (a retry) stays the same item."""
+    the Inbox. `taken`: this drop's names by id. The same name again (a retry) stays the same item, and one
+    in the bin comes back under the new name."""
     if source not in OWN:
         return frm
     mid = item_id(source, frm, "file", data)
-    kept = taken.get(mid) or next((f.get("name") for f in (rows.get(mid) or {}).get("files") or []), None)
+    row = rows.get(mid) or {}
+    there = [] if row.get("reason") in BIN else row.get("files") or []
+    kept = taken.get(mid) or next((f.get("name") for f in there), None)
     if kept in (None, name):
         taken[mid] = name
         return frm
