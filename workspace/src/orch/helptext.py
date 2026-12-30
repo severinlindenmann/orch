@@ -54,6 +54,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
         "orch mcp add <name> --url https://... --block <tool>",
     ),
     "mcp import": ("orch mcp import", "orch mcp import <name>"),
+    "mcp block": ("orch mcp block <name>", "orch mcp block <name> <tool> <tool>"),
     "mcp remove": ("orch mcp remove <name>",),
     "mcp ok": ("orch mcp ok <name>",),
     "mcp signin": ("orch mcp signin <name>", "orch mcp signin <name> --token"),

@@ -10,7 +10,10 @@ A shared key no profile uses yet: the person turns it on for helpers with one cl
 `orch secret env <profile> -- <command>` (`orch secret list` names the profile; the key is in the variable of its
 name in capitals). Never set up a profile yourself. A shared skill names the keys it needs in `metadata.requires-logins`.
 Shared MCP servers reach every helper tool here at its next start (`orch mcp list` shows them as admin). A person
-signs in to one once with `orch mcp signin <name>`, unless the admin shared its key.
+signs in to one once with `orch mcp signin <name>`, unless the admin shared its key. Listed as "signed in by your relay
+admin": the relay makes each call with a team sign-in, so nobody signs in here. When an answer says the relay is away, a
+tool is not allowed or the admin must sign in again, go on without it; "may already have happened" means check first,
+never just repeat. `orch mcp block <name> <tool>` keeps more tools from helpers here; only a person takes that back.
 
 **Describe this workspace (once, after connecting)**
 

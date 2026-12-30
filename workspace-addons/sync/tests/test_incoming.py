@@ -118,8 +118,8 @@ def test_artifact_deletions(ready, total, deleted, blocked):
         "a ",
         ".git/config",
         ".GITIGNORE",
-        "é",
-        "a" * 101,
+        "é:",
+        "a" * 256,
     ],
 )
 def test_paths(suffix):

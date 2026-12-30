@@ -1004,6 +1004,7 @@ HINTS = {
         if not isinstance(d, dict) or not any(s.get("state") == "can" for s in d.get("servers") or [])
         else "a person moves one into orch: orch mcp import <name>"
     ),
+    "mcp block": "what helpers here still get: orch mcp list",
     "mcp remove": "orch mcp list",
     "mcp ok": "helpers get it from their next start: orch mcp list",
     "mcp signin": "orch uses the sign-in for every helper tool from now on: orch mcp list",

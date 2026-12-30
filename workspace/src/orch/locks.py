@@ -2,7 +2,8 @@
 
 A lock has a free name (`browser:gmail`, `mailbox:info`, `deploy:shop`) and is held by one ticket over several
 commands (`orch.hostslots` only lasts as long as one process). All locks of a workspace are in
-`.orch/run/locks.json` (runtime state, never in git), changed under one short file lock.
+`.orch/run/locks/locks.json` (runtime state, never in git), changed under one file lock. The folder holds
+nothing else: a helper in the sandbox may write here, and nowhere else beside the files of other runs.
 
 A lock never stays stuck. It ends at the first of these, seen by whoever looks next (no background job):
 - the holder frees it;
@@ -43,7 +44,7 @@ class _FileBusy(Refused):
 
 
 def _path(root: Path) -> Path:
-    return Path(root) / ".orch" / "run" / "locks.json"
+    return Path(root) / ".orch" / "run" / "locks" / "locks.json"
 
 
 def clean_name(name: str) -> str:
@@ -112,6 +113,8 @@ def _process_ended(lock: dict) -> bool:
     pid, started = lock.get("pid"), lock.get("pid_started")
     if not isinstance(pid, int) or not started:
         return False
+    if lock.get("space") != procs.own_space():  # a helper in the sandbox: its processes are not ours to find
+        return False
     if not services.pid_alive(pid):
         return True
     seen = procs.pid_started(pid)
@@ -170,6 +173,8 @@ def _try(root: Path, name: str, ticket: str | None, by: str, hold: float, me: in
         pid = os.getpid() if command else me
         if pid:
             lock |= {"pid": pid, "pid_started": procs.pid_started(pid)}
+            if space := procs.own_space():
+                lock["space"] = space
         if command:
             lock["one_command"] = True
         if _ticket_finished(root, lock):

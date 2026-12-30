@@ -598,6 +598,169 @@ def test_phone_text_joins_only_as_a_reply_to_a_group_copy(proj, run, rel, grp):
     assert not [m for m in rel.sent if m["body"].get("origin")]
 
 
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108000000003a7e9b550000000a49444154789c63"
+    "6000000002000148afa4710000000049454e44ae426082"
+)
+
+
+def with_file(rel, m, name, data, blob="b_phonefile0000001", kind="file"):
+    rel.blobs[blob] = data
+    m["body"].setdefault("attachments", []).append(
+        {
+            "blob_id": blob,
+            "kind": kind,
+            "name": name,
+            "mime": "application/octet-stream",
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+    )
+    return m
+
+
+def group_copy(run, rel, host):
+    run("relay", "group", "say", host, "Hello group")
+    copy = sent(rel, to="phones")[-1]["id"]
+    rel.sent.clear()
+    return copy
+
+
+def test_every_member_gets_the_file_of_a_phone_text(proj, run, rel, grp):
+    """Before, a photo written into the group from the phone or the web app stayed in the host's ticket."""
+    host, gid, d = grp
+    copy = group_copy(run, rel, host)
+    m = phone_text("Here is the roof", reply_to=copy, ticket=host)
+    inbox(run, rel, with_file(rel, m, "roof.png", PNG, kind="image"))
+    seqs = set()
+    for ws in (HOME, BANK):
+        words, f = sent(rel, to=ws)
+        assert words["body"]["text"] == "Here is the roof" and f["type"] == "file"
+        assert f["body"]["name"] == "roof.png" and f["body"]["share"]["kind"] == "image"
+        assert f["body"]["by"] == "you" and f["body"]["phone"] == PHONE
+        assert f["body"]["blob_id"] != "b_phonefile0000001"  # the phone's own upload is open to the host only
+        assert rel.blobs[f["body"]["blob_id"]] == PNG
+        seqs.add(f["body"]["group"]["seq"])
+    assert len(seqs) == 1
+    pic = [x["body"] for x in sent(rel, to="phones") if x["body"].get("shared_files")]
+    assert len(pic) == 1 and pic[0]["echo_of"] == m["id"]  # belongs to that text
+    all_contract_clean(rel)
+    # the same message once more sends nothing again
+    rel.sent.clear()
+    (proj / ".orch/inbox-seen.json").unlink(missing_ok=True)
+    inbox(run, rel, m)
+    assert not [x for x in gout(rel) if x["body"].get("origin")]
+
+
+def test_a_file_without_words_reaches_the_group(proj, run, rel, grp):
+    host, gid, d = grp
+    copy = group_copy(run, rel, host)
+    inbox(run, rel, with_file(rel, phone_text("", copy, host), "bill.pdf", pdf_bytes()))
+    assert [x["type"] for x in sent(rel, to=HOME)] == ["file"]
+    assert [x["type"] for x in sent(rel, to=BANK)] == ["file"]
+    all_contract_clean(rel)
+
+
+def test_a_private_note_keeps_its_file_private(proj, run, rel, grp):
+    host, gid, d = grp
+    inbox(run, rel, with_file(rel, phone_text("Only for the helper", ticket=host), "bill.pdf", pdf_bytes()))
+    assert not sent(rel, to=HOME) and not sent(rel, to=BANK)
+
+
+@pytest.mark.parametrize(
+    "name,data,why",
+    [
+        ("plan.zip", b"PK\x03\x04" + bytes(200), "Only PDFs, pictures and text files"),
+        ("notes.txt", b"password = supersecretvalue\n", "looks like it holds a password"),
+        ("film.txt", b"a" * 2000, "bigger than 25 MB"),
+    ],
+)
+def test_a_file_that_can_not_go_is_said_in_the_group(proj, run, rel, grp, monkeypatch, name, data, why):
+    host, gid, d = grp
+    copy = group_copy(run, rel, host)
+    if "25 MB" in why:
+        monkeypatch.setattr(cg, "FILE_MAX", 1000)
+    inbox(run, rel, with_file(rel, phone_text("Look", copy, host), name, data))
+    assert not sent(rel, type="file")
+    told = [x["body"]["text"] for x in sent(rel, to=HOME)]
+    assert told[0] == "Look" and told[1].startswith(f"{name} did not go to the group: ") and why in told[1]
+    assert sent(rel, to="phones")[-1]["body"]["to_person"] is True
+    all_contract_clean(rel)
+
+
+def test_a_member_the_relay_refuses_is_named(proj, run, rel, grp, monkeypatch):
+    host, gid, d = grp
+    copy = group_copy(run, rel, host)
+    real = relay._message
+
+    def message(root, to, type_, *a, **kw):
+        if to == BANK and type_ == "file":
+            raise relay.Refused("Bank takes no files from you.")
+        return real(root, to, type_, *a, **kw)
+
+    monkeypatch.setattr(relay, "_message", message)
+    inbox(run, rel, with_file(rel, phone_text("Look", copy, host), "bill.pdf", pdf_bytes()))
+    assert len(sent(rel, to=HOME, type="file")) == 1
+    assert (
+        sent(rel, to=HOME)[-1]["body"]["text"] == "Bank did not get bill.pdf: Bank takes no files from you."
+    )
+
+
+def test_a_file_the_relay_did_not_take_comes_again(proj, run, rel, grp, monkeypatch):
+    host, gid, d = grp
+    copy = group_copy(run, rel, host)
+    real, off = relay._api, [True]
+
+    def api(root, method, path, *a, **kw):
+        if off[0] and path == "/v1/blobs":
+            raise relay.Refused("The relay does not answer.")
+        return real(root, method, path, *a, **kw)
+
+    monkeypatch.setattr(relay, "_api", api)
+    inbox(run, rel, with_file(rel, phone_text("Look", copy, host), "bill.pdf", pdf_bytes()))
+    assert [x["type"] for x in sent(rel, to=HOME)] == ["text"]
+    off[0] = False
+    inbox(run, rel)
+    assert [x["type"] for x in sent(rel, to=HOME)] == ["text", "file"]  # the words once, then the file
+
+
+def test_a_member_who_joins_later_gets_the_files_shared_before(proj, run, rel, host):
+    run("relay", "group", "add", host, HOME)
+    copy = group_copy(run, rel, host)
+    m = phone_text("The bill", copy, host)
+    inbox(run, rel, with_file(rel, m, "bill.pdf", pdf_bytes()))
+    first = sent(rel, to=HOME, type="file")[0]
+    only = proj / "home.pdf"
+    only.write_bytes(pdf_bytes(b"x"))
+    cg.share_file(proj, host, only, to=HOME)  # for Home alone: never for the one who comes later
+    rel.sent.clear()
+    assert run("relay", "group", "add", host, BANK)[0] == 0
+    ev, card, f = sent(rel, to=BANK)
+    assert ev["body"]["group_event"]["kind"] == "member_added" and "shared_ticket" in card["body"]
+    assert f["type"] == "file" and f["body"]["blob_id"] == first["body"]["blob_id"]
+    assert f["body"]["group"]["seq"] == first["body"]["group"]["seq"] < ev["body"]["group"]["seq"]
+    assert f["body"]["origin"] == first["body"]["origin"] and not sent(rel, to=HOME, type="file")
+    all_contract_clean(rel)
+    # once: the next pulls send it no more
+    rel.sent.clear()
+    inbox(run, rel)
+    assert not sent(rel, type="file")
+
+
+def test_a_crash_after_joining_still_brings_the_files(proj, run, rel, host, monkeypatch):
+    run("relay", "group", "add", host, HOME)
+    f = proj / "bill.pdf"
+    f.write_bytes(pdf_bytes())
+    cg.share_file(proj, host, f)
+    real = cg._send_files
+    monkeypatch.setattr(cg, "_send_files", lambda *a: None)
+    run("relay", "group", "add", host, BANK)
+    assert not sent(rel, to=BANK, type="file")
+    monkeypatch.setattr(cg, "_send_files", real)
+    inbox(run, rel)
+    assert len(sent(rel, to=BANK, type="file")) == 1
+
+
 def test_unpaired_phone_never_joins_or_appears_as_origin(proj, run, rel, grp):
     host, gid, d = grp
     run("relay", "group", "say", host, "Hello group")

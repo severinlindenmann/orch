@@ -212,6 +212,10 @@ def _io_error(error):
         return RecordTampered("not_dir")
     if error.errno in (errno.ENXIO, errno.EISDIR, errno.EWOULDBLOCK):
         return RecordTampered("not_regular")
+    if error.errno == errno.EPERM:  # the sandbox on a Mac: a limited helper has no recorded conversations
+        from orch import runtoken
+
+        return RecordUnavailable("io" if runtoken._NOW is None else "missing")
     return RecordUnavailable("missing" if error.errno == errno.ENOENT else "io")
 
 
