@@ -1037,6 +1037,7 @@ def test_a_folder_orch_cannot_look_into_is_named_once(tmp_path, mode):
 
 
 @limited
+@pytest.mark.skipif(sys.platform != "darwin", reason="Linux hides the record: issue 7352")
 def test_a_restored_workspace_stays_synced_inside(ws, inside):  # noqa: F811
     """ORCH-6683: after a restore only the record in the orch home says that sync was used. Closed, a helper
     read "never used" and took another computer's answer for the person's. The helper here looks for that
