@@ -260,7 +260,7 @@ def read_reviewed(root: Path, tid: str, name) -> tuple[int, bytes, str, dict]:
         return nope
     sha, _, fname = name.partition("/")
     # the name is whatever `orch ask` copied (letters of every language, Büro.png): one part, as the reader takes it
-    if not (REVIEWED_SHA.fullmatch(sha) and safefile._parts(fname) == [fname]):  # noqa: SLF001
+    if not (REVIEWED_SHA.fullmatch(sha) and safefile._parts(fname) == [fname]):
         return nope
     ctype = REVIEWED_TYPES.get(fname.rsplit(".", 1)[-1].lower() if "." in fname else "")
     if ctype is None:

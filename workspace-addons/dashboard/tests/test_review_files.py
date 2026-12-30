@@ -148,7 +148,10 @@ def test_the_person_at_the_computer_is_the_owner_of_the_people_list(monkeypatch,
     """ORCH-6732: the state names them, so another person's browser does not take the computer's history lines."""
     from orch_dashboard import data
 
-    rows = [{"name": "Lea", "owner": False, "removed": False}, {"name": "Anna", "owner": True, "removed": False}]
+    rows = [
+        {"name": "Lea", "owner": False, "removed": False},
+        {"name": "Anna", "owner": True, "removed": False},
+    ]
     monkeypatch.setattr(data, "person_list", lambda root: {"state": "on", "people": rows})
     assert data.machine_person(tmp_path) == "Anna"
     monkeypatch.setattr(data, "person_list", lambda root: {"state": "off", "people": []})
