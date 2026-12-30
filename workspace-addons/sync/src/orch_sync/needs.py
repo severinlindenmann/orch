@@ -652,7 +652,7 @@ def rows(root):
                         tid,
                         review={
                             "title": "Leave this ticket deleted?",
-                            "body": "The ticket and its files are removed from this computer. Another computer that shares "
+                            "body": "The ticket and its files are removed here. Another computer that shares "
                             "this backup asks there first.",
                             "done": "Left deleted.",
                         },

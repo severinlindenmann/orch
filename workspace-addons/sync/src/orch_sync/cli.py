@@ -652,7 +652,7 @@ def _take_away(root, ticket, rows):
 
 
 def deleted(root, ticket, keep, args):
-    """A missing ticket notice: OK (keep it restored) or leave it deleted on every computer."""
+    """A missing ticket notice: OK (keep it restored) or leave it deleted (another computer asks there first)."""
     from orch import syncgate, tickets
 
     from . import hiding
