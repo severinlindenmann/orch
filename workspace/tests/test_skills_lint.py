@@ -124,7 +124,8 @@ def skill_dirs() -> dict[str, Path]:
 SKILLS = skill_dirs()
 ADDON_SRC = {
     # the command is the add-on name: orch_pull_requests -> pull-requests
-    p.parent.name.removeprefix("orch_").replace("_", "-"): p
+    # (Network reach: orch_reach -> network-reach, as in its orch-addon.toml)
+    {"reach": "network-reach"}.get(n := p.parent.name.removeprefix("orch_").replace("_", "-"), n): p
     for p in (ROOT / "workspace-addons").glob("*/src/*/cli.py")
 }
 

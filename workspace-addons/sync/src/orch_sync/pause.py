@@ -223,7 +223,8 @@ def findings(root, path, data):
     person allowed exactly these bytes at exactly this path (records "file")."""
     approved = cli.read(root, "checked-files")
     hashed = hashlib.sha256(data).hexdigest()
-    allowed = records.ok(root, "file", f"{path}:{hashed}", approved.get(path))
+    key = f"{path}:{hashed}"  # an earlier version that was included before a newer one (answer_waiting)
+    allowed = any(records.ok(root, "file", key, approved.get(k)) for k in (path, key))
     return [f for f in scan.scan_blob(path, data) if f.code != "cannot-check" or not allowed]
 
 
@@ -254,6 +255,85 @@ def unchecked(root, path):
     return "incoming" if mine is None else "here"
 
 
+ASKED = 5  # one question names this many waiting files; the others are asked about next
+CHANGED_QUESTION = "The waiting files changed: look at the question again"
+
+
+def waiting(root, state):
+    """The files of the last pass that still wait because they cannot be checked (step._hold_unchecked): gone,
+    included, left out or readable by now drops out. ORCH-6567."""
+    out = []
+    listed = state.get("waiting")
+    for path in listed if isinstance(listed, list) else []:
+        if not isinstance(path, str) or not paths.ARTIFACT.fullmatch(path):
+            continue
+        try:
+            live = repo.safe(root, path)
+            if repo.is_link(live) or not live.is_file():
+                continue
+            data = live.read_bytes()
+            found = findings(root, path, data)
+        except (OSError, ValueError):
+            continue
+        if found and all(f.code == "cannot-check" for f in found) and not left_out(root, path, data):
+            out.append(path)
+    return out
+
+
+def group_key(root, files, read=None):
+    """Names one question's files and their bytes, so its answer never covers what it did not show. `read`: the
+    bytes the answer is about to approve, so what is compared is what is approved."""
+    read = read or {path: left_bytes(root, path) for path in files}
+    lines = "\n".join(f"{path}:{hashlib.sha256(read[path]).hexdigest()}" for path in files)
+    return "waiting:" + hashlib.sha256(lines.encode("utf-8", "surrogateescape")).hexdigest()[:32]
+
+
+def waiting_files(root, target):
+    """The waiting files an answer means: one by its path, or the ones a question named, as it showed them."""
+    held = waiting(root, cli.read(root, "state"))
+    if target in held:
+        return [target]
+    try:
+        named = held[:ASKED]
+        return named if named and target == group_key(root, named) else []
+    except (OSError, ValueError):
+        return []
+
+
+def answer_waiting(root, target, include, *, now=None):
+    """A person's answer for waiting files: these bytes may go into the copy, or they stay on this computer."""
+    from . import step
+
+    now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    with step.step_lock(root):
+        if verified_pause(root, cli.read(root, "state")):
+            raise repo.Refused("Sync is paused: answer that first")
+        files = waiting_files(root, target)  # under the lock: what was shown must still be what is there
+        if not files:
+            raise repo.Refused(CHANGED_QUESTION)
+        name = "checked-files" if include else "left-out"
+        entries = cli.read(root, name)
+        read = {path: left_bytes(root, path) for path in files}  # read once: compared and approved
+        if target.startswith("waiting:") and group_key(root, files, read) != target:
+            raise repo.Refused(CHANGED_QUESTION)
+        for path, data in read.items():
+            hashed = hashlib.sha256(data).hexdigest()
+            fields = {"path": path, "sha256": hashed}
+            if include:
+                if any(f.code != "cannot-check" for f in findings(root, path, data)):
+                    raise repo.Refused("This file contains a secret or cannot be accepted; edit it first")
+                # the copy, and the other computer, may still hold the version included before: it stays allowed
+                before = entries.get(path)
+                if isinstance(before, dict) and isinstance(before.get("target"), str):
+                    entries[before["target"]] = before
+                entries[path] = records.make(root, "file", f"{path}:{hashed}", fields)
+            else:
+                fields["why"] = "cannot-check"
+                entries[path] = records.make(root, "left-out", f"{path}:{hashed}", fields)
+        step.write(root, f"run/sync/{name}.json", step.encoded(entries))
+    return files, step.run_once(root, "included a file" if include else "left a file out", now=now)
+
+
 def local_decisions(doc, local):
     """A chosen remote ticket with what only this machine decides taken from its own copy: the key and old
     keys (ext.sync) and Done (a peer's Done never becomes Done here by a choice). The peer's other fields
@@ -277,6 +357,9 @@ def resolve(root, path, keep, args=None, *, now=None):
     from . import step
 
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    state = cli.read(root, "state")
+    if keep == "mine" and not verified_pause(root, state) and path in waiting(root, state):
+        return answer_waiting(root, path, True, now=now)[1]
     with step.step_lock(root):
         state = cli.read(root, "state")
         paused = state["paused"] = verified_pause(root, state)
@@ -402,14 +485,11 @@ def resolve(root, path, keep, args=None, *, now=None):
             elif paths.ARTIFACT.fullmatch(path) and keep == "theirs" and mine is not None and mine != data:
                 # No overwrite even on retries or two choices on the same day.
                 suffix = f" (mine {now[:10]})"
-                original = Path(path)
-                backup = str(original.with_name(original.stem[:60] + suffix + original.suffix[:20]))
+                backup = paths.beside(path, suffix, 60)
                 n = 1
                 while repo.safe(root, backup).exists() and repo.safe(root, backup).read_bytes() != mine:
                     n += 1
-                    backup = str(
-                        original.with_name(original.stem[:55] + suffix + f" {n}" + original.suffix[:20])
-                    )
+                    backup = paths.beside(path, f"{suffix} {n}", 55)
                 step.write(root, backup, mine)
             decisions = cli.read(root, "choices")
             if (

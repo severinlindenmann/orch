@@ -186,7 +186,8 @@ matches it by `reply_to` = its delegate). The member's allow question to `phones
    **Review is not terminal.** When the member's ticket reaches `review` its own person has not accepted the result
    yet: the task stays `working` and the member sends once only the generic text "Ready for review in <member name>"
    (`update.kind: working`; no agent summary, no files). `done` (and the result summary) is sent only after the
-   member's person accepted it (ticket `done`); a ticket `dropped` is `failed`. A review that goes back to active sends
+   member's person accepted it (ticket `done`; with the member's helper sandbox on, only a `done` its orch noted
+   itself, `local-files.md`); a ticket `dropped` is `failed`. A review that goes back to active sends
    nothing, and the review note is sent once per task.
    The host forwards each to the other members and `phones` (fan-out, `task` kept) and updates the card.
 5. **Approval in the group.** The card answers the **member's own** allow question. The phone builds the card **only
@@ -232,6 +233,16 @@ person clicks "Share with group" on an artifact. Nothing is shared automatically
   phone shows them as file cards in the group.
 - **Member → group**: the member sends its file to the host only (`file` + `body.group` + `body.share`); the host
   re-uploads it as its own blob for the other members and phones (blobs are readable only by uploader and receivers).
+- **Phone or web app → group** (28 Dec 2026): the `body.attachments` of a text that joins the group (G8) go to every
+  member too, each as its own `file` message with its own `seq`, right after the words (a text may be only a file).
+  `by: you`, `via: phone`, `phone`; the host re-uploads the bytes. `origin.id` =
+  `"m_" + sha256("<text id>\n<blob id of the upload>")[:16 hex]`, so a retry is the same file. The copy to `phones` has
+  `shared_files` and `echo_of` = the id of that text: an app shows the file with those words. Voice recordings go as words.
+- **A file that can't go** (kind, size, limit, secret) or a member that can't get it is said in the group by the host,
+  with the file's name and the reason. Never silently.
+- **A member who joins later** gets the files shared with the whole group before (the newest 50), right after its ticket
+  card, with the `seq`, `origin` and time they had. That `seq` is below its own start: shown as late, no state (G12). A
+  file shared with one member only is not sent to it.
   A member shares a file only after **its person's click**, or when the file is the result of the task the host gave it.
 - `ticket_view` and `shared_files` never go to `ws_` receivers; the host ignores them from members. A removed member
   keeps the files it already fetched (the Members sheet says so).

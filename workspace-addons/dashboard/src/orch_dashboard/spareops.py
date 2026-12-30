@@ -1,4 +1,4 @@
-"""Settings > Spare computers (ORCH-6409): what `python -m orch.spare` did, as clicks.
+"""Settings > Computers, the spare ones (ORCH-6409): what `python -m orch.spare` did, as clicks.
 
 The page reads GET /api/spare (the owner's session only) and writes through the ops below. A write runs
 `orch.spare` itself in its own process with the signed-in person's one-time grant, so the rule of the core
@@ -16,6 +16,22 @@ from pathlib import Path
 GRANT_OPS = frozenset({"spare.add", "spare.use", "spare.on"})
 
 
+def _asked(c: dict, computers: list[dict]) -> dict:
+    """What the page shows about one computer, asked over ssh now. `swap`: its address cannot be reached but its
+    short name can, so the two were typed into each other's field; the page offers the swap, a person clicks it."""
+    from orch import spare
+
+    seen = spare.look(c)
+    free, line = spare.room_line(c, seen)
+    row = {"room": free, "line": line, "help": seen.get("help")}
+    if row["help"] and c["name"] != c["ssh"] and spare.NAME_RE.match(c["ssh"]):
+        others = [x for x in computers if x["name"] != c["name"]]
+        # never over another entry
+        taken = any(x["name"] == c["ssh"] or x["ssh"] == c["name"] for x in others)
+        row["swap"] = not taken and spare.answers(c["name"])
+    return row
+
+
 def status(root: Path, check: bool = False) -> dict:
     """The list, the choice and what there is to choose from. `check`: also ask each computer for room (ssh)."""
     from orch import dispatcher, keystore, spare, spare_auto, worktrees
@@ -24,8 +40,8 @@ def status(root: Path, check: bool = False) -> dict:
     rows = [dict(c) for c in computers]
     if check and computers:  # beside each other: one that is off must not make the others wait
         with ThreadPoolExecutor(max_workers=len(computers)) as pool:
-            for row, (free, line) in zip(rows, pool.map(spare.room_line, computers), strict=True):
-                row["room"], row["line"] = free, line
+            for row, asked in zip(rows, pool.map(lambda c: _asked(c, computers), computers), strict=True):
+                row.update(asked)
     try:
         keys = [
             k["name"]

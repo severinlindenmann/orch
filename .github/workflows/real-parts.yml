@@ -1,7 +1,9 @@
 name: real-parts
 # The tests that need a real part next to the server, which no other job has (ORCH-5030): app containers on a real
-# container engine (publish) and the built orch Companion against the relay. They are #[ignore] in cargo test and run
-# here: from the ci nightly (ci.yml, job real-parts) and by hand. Never on a pull request or in a queue group.
+# container engine (publish), the built orch Companion and a workspace's shared MCP servers against the relay, and
+# network reach from end to end (relay, workspace, computer, its closed sandbox).
+# They are #[ignore] in cargo test and run here: from the ci nightly (ci.yml, job real-parts) and by hand. Never on a
+# pull request or in a queue group.
 on:
   workflow_call:
   workflow_dispatch:
@@ -44,3 +46,42 @@ jobs:
         working-directory: relay
         env:
           ORCH_COMPANION_BIN: ${{ runner.temp }}/companion/orch Companion.app/Contents/MacOS/orch-companion
+  shared-mcp:
+    # GitHub's machine only: the workspace's own door against a started relay and a small MCP server (ORCH-5192)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25  # cold cargo build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable branch, 5 Dec 2026
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
+        with:
+          workspaces: relay
+      - uses: ./.github/actions/setup-uv
+      - run: uv sync
+        working-directory: workspace
+      - run: cargo test --test mcp_shared_door -- --ignored
+        working-directory: relay
+  reach:
+    # GitHub's machine only: it installs bubblewrap and gives it its profile, as the add-ons job does (ORCH-5236)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25  # cold cargo build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable branch, 5 Dec 2026
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
+        with:
+          workspaces: relay
+      - uses: ./.github/actions/setup-uv
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: bubblewrap apparmor-profiles
+      - name: let bubblewrap make its spaces
+        run: |
+          p=bwrap-userns-restrict
+          sudo cp "/usr/share/apparmor/extra-profiles/$p" /etc/apparmor.d/
+          sudo apparmor_parser -r "/etc/apparmor.d/$p"
+      # the sandbox's limits need this account's systemd session
+      - run: sudo loginctl enable-linger "$USER"
+      - run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          bash workspace-addons/network-reach/tests/e2e.sh

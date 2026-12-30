@@ -143,14 +143,15 @@ SERVER_CONTRACTS = (
     r"contracts/(look|relay-api|relay-signin|publish-api|crypto|msgsig|tool-alert|blocks|chat-groups|transcription"
     r"|message-standard|relay-partners|mcp-return|mcp-shared|common)[^/]*$"
     r"|contracts/(message|message-v2|phone-api|workspaces|subscriber-event)\.schema\.json$"
-    r"|contracts/(look|vectors|review|examples/message)/|contracts/examples/ticket/valid-refs\.json$"
+    r"|contracts/reach[^/]*$|contracts/(look|vectors|review|examples/message)/|contracts/examples/ticket/valid-refs\.json$"
 )
 # The relay path outside relay/ (ORCH-2552): ci.yml's filter w2w. A group that changes it runs the workspace-to-workspace
 # flows MSG-A to MSG-G on GitHub (e2e-w2w.yml: they need the built relay), so it is never checked here alone.
 # brand/tests/test_ci_w2w.py keeps this and the filter the same over every file of the repository.
 W2W = (
     r"workspace/src/orch/builtin/relay/|workspace/src/orch/(relay|chat|msg|phone_)[^/]*\.py$"
-    r"|workspace/src/orch/(cli_chat|people|cli_people|ticketchats)\.py$|workspace-addons/automation/src/"
+    r"|workspace/src/orch/(cli_chat|people|cli_people|ticketchats|cli|nextstep|refusals|errors)\.py$"
+    r"|workspace-addons/automation/src/"
     r"|contracts/(relay-api|message|phone-api)[^/]*$|e2e/scenarios_w2w\.py$|e2e/dash_chat_lines\.cjs$|e2e/fixtures/w2w-agent/"
     r"|\.github/workflows/e2e-w2w\.yml$"
 )

@@ -77,6 +77,19 @@ fn starts(t: &T) -> usize {
         .count()
 }
 
+/// The number the app writes, once it is over `over`. It empties the file before each write, so one look now and
+/// then finds nothing there: that says nothing about whether the app goes on.
+async fn number_over(t: &T, over: i64) -> i64 {
+    for _ in 0..500 {
+        let n = std::fs::read_to_string(data(t, "a")).unwrap().parse();
+        if let Some(n) = n.ok().filter(|n| *n > over) {
+            return n;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the app does not go on: its number stays at {over}");
+}
+
 async fn get(t: &T, uri: &str) -> Resp {
     call(&t.public, "GET", uri, &[], vec![]).await
 }
@@ -232,9 +245,8 @@ async fn backup_is_one_moment_and_restore_brings_it_back() {
     assert_eq!(r.status, 200, "{}", r.text());
     let id = r.json()["id"].as_str().unwrap().to_string();
     // the app goes on after it was held still
-    let was = std::fs::read_to_string(data(&t, "a")).unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_ne!(was, std::fs::read_to_string(data(&t, "a")).unwrap());
+    let was = number_over(&t, 0).await;
+    number_over(&t, was).await;
     assert_eq!(get(&t, "/a/shop/").await.status, 200);
 
     std::fs::write(data(&t, "order"), "broken").unwrap();

@@ -39,6 +39,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -524,12 +525,15 @@ def _save_registry(root: Path, reg: dict) -> None:
     )
 
 
-def count(root: Path, places: bool = False) -> int:
+def count(root: Path, places: bool = False, spare: bool = False) -> int:
     """How many registered copy folders currently exist (not vanished registry paths). `places`: only those
     that take a place under workflow.copies_max. ORCH-6434: the copy of a closed ticket that is only kept
-    (uncommitted changes) takes none, else closing a ticket would free no place."""
+    (uncommitted changes) takes none, else closing a ticket would free no place. The copies made
+    for a spare computer (`spare`) and the others each have their own places."""
     n = 0
     for ticket, v in registry(root).items():
+        if places and any(e.get("spare") is True for e in v["paths"]) != spare:
+            continue
         if places and _ticket_closed(root, ticket) and not _alive_here(root, ticket):
             continue
         if _is_multi(v["paths"]):  # one copy folder, however many projects it holds
@@ -764,18 +768,18 @@ def _drop_partial(top: Path, dest: Path, branch: str, made_branch: bool, head: s
             _git(["branch", "-D", branch], top, filters=False)
 
 
-def _create(root: Path, ticket: str) -> tuple[dict | None, str]:
+def _create(root: Path, ticket: str, start: str | None = None) -> tuple[dict | None, str]:
     """Make the copy of this ticket within CREATE_BUDGET seconds of git time (see _create_inner)."""
     before = getattr(_ctx, "deadline", None)
     _ctx.deadline = time.monotonic() + CREATE_BUDGET
     try:
         with _scoped(root):
-            return _create_inner(root, ticket)
+            return _create_inner(root, ticket, start)
     finally:
         _ctx.deadline = before
 
 
-def _create_inner(root: Path, ticket: str) -> tuple[dict | None, str]:
+def _create_inner(root: Path, ticket: str, start: str | None = None) -> tuple[dict | None, str]:
     """Make the copy of this ticket (lock held by the caller). (registry entry, "") or (None, why).
     A workspace folder that is not a git project but holds git projects one folder down gets the
     several-projects copy instead (_create_multi)."""
@@ -808,7 +812,7 @@ def _create_inner(root: Path, ticket: str) -> tuple[dict | None, str]:
         _git(["worktree", "prune"], top, filters=False)
     if dest.exists() or dest.is_symlink():
         return None, "That copy folder is already there."
-    entry, why = _add_copy(root, ticket, top, rel, head, dest, bring_back=True)
+    entry, why = _add_copy(root, ticket, top, rel, head, dest, bring_back=True, start=start)
     if entry is None:
         return None, why
     made_branch = entry.pop("_made", False)
@@ -818,7 +822,7 @@ def _create_inner(root: Path, ticket: str) -> tuple[dict | None, str]:
         mine["paths"] = [p for p in mine["paths"] if p.get("path") != entry["path"]] + [entry]
         _save_registry(root, reg)
     except OSError as e:
-        _drop_partial(top, dest, entry["branch"], made_branch, head)
+        _drop_partial(top, dest, entry["branch"], made_branch, entry["base"])
         return None, f"orch cannot write its list of copies: {e}"
     return entry, ""
 
@@ -852,13 +856,21 @@ def _copies_folder(root: Path, dest: Path) -> str:
 
 
 def _add_copy(
-    root: Path, ticket: str, top: Path, rel: str, head: str, dest: Path, bring_back: bool
+    root: Path,
+    ticket: str,
+    top: Path,
+    rel: str,
+    head: str,
+    dest: Path,
+    bring_back: bool,
+    start: str | None = None,
 ) -> tuple[dict | None, str]:
     """`git worktree add` of the project at `top` into `dest` on branch orch/<ticket>, filled without the
     project's tracked .orch. `bring_back`: the work goes back by orch's merge on Done, so the branch it goes
     back to and the commit it starts from are recorded (signed) first, and the project must be on a branch.
     (entry, "") with `_made` (this call made the branch) for the caller to pop, or (None, why); a failure
-    takes back what this call made."""
+    takes back what this call made. `start`: the commit a new branch starts at instead of `head` (a branch
+    that is there already stays as it is)."""
     branch = f"orch/{ticket}"
     rc, _, _ = _git(
         ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], top, read_only=True, filters=False
@@ -866,6 +878,12 @@ def _add_copy(
     if rc not in (0, 1):  # a timeout or a git that failed is not "no branch": never start a new round on it
         return None, "git could not read the copy's branch; try again"
     made_branch = rc == 1
+    shared = head  # recorded for the bring-back, which needs a commit the project has
+    if made_branch and start:
+        rc, shared, _ = _git(["merge-base", head, start], top, read_only=True)
+        if rc != 0:
+            return None, "your project's folder and origin share no history"
+        head = start
     if bring_back:
         # The branch the work goes back to and the commit it starts from are recorded (guarded store) BEFORE
         # anything is made: a detached HEAD or an unusable store is a plain reason, never a half-made copy.
@@ -877,7 +895,7 @@ def _add_copy(
             if made_branch:
                 r.clear()  # a new branch starts a new round: nothing of an earlier one applies
             r.setdefault("origin_branch", origin)
-            r.setdefault("base", head)
+            r.setdefault("base", shared)
 
         try:
             _copy_authority(root, ticket, record)
@@ -888,7 +906,7 @@ def _add_copy(
         "add",
         "--no-checkout",
     ]  # no checkout: the project's tracked .orch must never land in it
-    add += ["-b", branch, str(dest), "HEAD"] if made_branch else [str(dest), branch]
+    add += ["-b", branch, str(dest), head] if made_branch else [str(dest), branch]
     rc, _, err = _git(add, top, GIT_ADD_TIMEOUT, filters=False)
     if rc != 0:
         _drop_partial(top, dest, branch, made_branch, head)
@@ -1124,76 +1142,43 @@ def group_for(root: Path, ticket: str) -> Path | None:
         return None
 
 
-def make_project_copy(root: Path, ticket: str, project: str) -> tuple[Path, bool, list[str]]:
+def _register_copy(root: Path, ticket: str, project: str, entry: dict) -> None:
+    entry["project"] = project
+    from orch import sandbox_copies
+
+    if note := sandbox_copies._note_name(root / project, Path(entry["path"])):
+        entry["note"] = note  # for sandbox_copies.mend_notes
+    reg = registry(root)
+    mine = reg.setdefault(ticket, {"paths": [], "created_at": tickets.now()})
+    mine["paths"] = [p for p in mine["paths"] if p.get("project") != project] + [entry]
+    _save_registry(root, reg)
+
+
+def make_project_copy(
+    root: Path, ticket: str, project: str, spare: bool = False, start: str | None = None
+) -> tuple[Path, bool, list[str]]:
     """ORCH-3008 `orch copy make`: the ticket's copy of one project of a several-projects workspace, made when
     it is not there: (its folder, made now, notes of the setup command). Refused with a plain reason
-    otherwise. A new copy counts against workflow.copies_max; an existing one is found with copies off."""
+    otherwise. A new copy counts against workflow.copies_max; an existing one is found with copies off.
+    `spare`: for a helper on a spare computer (sandbox_copies._copy_due). `start`: see _add_copy."""
+    from orch import sandbox_copies, sandbox_door
+
+    if sandbox_door.inside():
+        return sandbox_copies._make_inside(root, ticket, project)
     with _scoped(root), start_lock(root):
-        names = several_projects(root)
-        if not names:
-            raise Refused(
-                "This workspace is not a folder of several git projects: orch makes this ticket's copy when "
-                "the helper starts."
-            )
-        if project not in names:
-            raise Refused(f"'{project}' is not one of this workspace's git projects ({', '.join(names)}).")
-        group = group_for(root, ticket)
-        if group is None and config.copies_mode(root) == "off":
-            raise Refused("Separate copies are turned off here: change the project in its own folder.")
-        reg = registry(root)
-        ent = (reg.get(ticket) or {}).get("paths") or []
-        if ent and not _is_multi(ent):
-            raise Refused(f"Ticket {ticket} already has a copy of the whole folder.")
-        for e in ent:
-            if e.get("project") == project:
-                there = Path(e["path"])
-                if _mine(root, ticket, e) and _git_has_worktree(root / project, there, e["branch"]):
-                    return there, False, []
-                raise Refused(
-                    f"The copy of {project} for {ticket} is not usable any more. Look at it with orch copy "
-                    "clean, or close the ticket and make a new one."
-                )
-        if config.copies_mode(root) == "off":  # an existing copy (above) is still found
-            raise Refused("Separate copies are turned off here: change the project in its own folder.")
-        if (
-            not ent
-            and config.copies_mode(root) == "together"
-            and not _had_project_copy(root, ticket)
-            and not sharedfolder.alive_in(root, root, ticket)
-        ):
-            raise Refused(
-                "No other helper works in this workspace, so no copy is made: change the project in its "
-                "own folder."
-            )
-        if not ent and count(root, places=True) >= config.copies_max(root):
-            raise Refused(
-                f"{config.copies_max(root)} separate copies exist already (the most at once): change the "
-                "project in its own folder, or close a ticket with a copy first."
-            )
-        if group is None:  # the helper kept running and the folder is gone: make it again
-            _, why = _group(root, ticket)
-            group = group_for(root, ticket)
-            if group is None:
-                raise Refused(why or f"orch cannot use the copy folder of ticket {ticket}.")
-        dest = group / project
-        if os.path.lexists(dest):
-            raise Refused(f"{dest} is already there and is not a copy orch made. Nothing was made.")
-        top = (root / project).resolve()
-        repo = _repo(root / project)
-        if repo is None or repo[1] != "" or repo[0] != top:
-            raise Refused(f"{project} is not a git project with a commit. Nothing was made.")
-        entry, why = _add_copy(root, ticket, repo[0], "", repo[2], dest, bring_back=False)
+        dest, top, head = sandbox_copies._copy_due(root, ticket, project, spare=spare)
+        if top is None:
+            return dest, False, []
+        entry, why = _add_copy(root, ticket, top, "", head, dest, bring_back=False, start=start)
         if entry is None:
             raise Refused(f"{project}: {why}")
         made = entry.pop("_made", False)
-        entry["project"] = project
+        if spare:
+            entry["spare"] = True
         try:
-            reg = registry(root)
-            mine = reg.setdefault(ticket, {"paths": [], "created_at": tickets.now()})
-            mine["paths"] = [p for p in mine["paths"] if p.get("project") != project] + [entry]
-            _save_registry(root, reg)
+            _register_copy(root, ticket, project, entry)
         except OSError as e:
-            _drop_partial(repo[0], dest, entry["branch"], made, entry["base"])
+            _drop_partial(top, dest, entry["branch"], made, entry["base"])
             raise Refused(f"orch cannot write its list of copies: {e}") from None
     with contextlib.suppress(Exception):  # a failed write must not undo the copy
         _record_on_ticket(root, ticket, entry)
@@ -1322,7 +1307,7 @@ def _write_copy_note(group: Path, ticket: str, names: list[str]) -> None:
         harness.write_text(f, text.rstrip("\n") + note)
 
 
-def create(root: Path, ticket: str) -> dict | None:
+def create(root: Path, ticket: str, start: str | None = None) -> dict | None:
     """Make (or find) the copy of a ticket: the registry entry, or None when copies cannot be made here
     (no git,
     git missing, no commit, a folder in the way). The caller then works in the project folder."""
@@ -1330,7 +1315,7 @@ def create(root: Path, ticket: str) -> dict | None:
         ent = (registry(root).get(ticket) or {"paths": []})["paths"]
         if ent and _mine(root, ticket, ent[0]):
             return ent[0]
-        entry, why = _create(root, ticket)
+        entry, why = _create(root, ticket, start)
         if entry is None:
             _note(root, ticket, why)
         return entry
@@ -1374,12 +1359,19 @@ def _ticket_of(group: Path) -> str:
     return group.name
 
 
-def _setup(root: Path, ticket: str, entry: dict) -> list[str]:
+def _setup(root: Path, ticket: str, entry: dict, boxed: bool = False) -> list[str]:
     """The person's own setup command, once per new copy, in the copy. Failure is a warning, the copy
     stays."""
     cmd = config.copy_setup(root)  # per-machine config only: never ticket data, never the workspace's files
     if not cmd:
         return []
+    from orch import sandbox
+
+    # `boxed`: a helper in the sandbox made this copy, whatever the setting says by now
+    if boxed or sandbox.limiting(
+        root, ticket
+    ):  # it runs the project's own scripts, which a helper may have written
+        return [f"The sandbox is on, so orch did not run the setup command. Run it in the copy first: {cmd}"]
     try:
         argv = adapters.split_command(cmd)
     except ValueError:
@@ -3239,26 +3231,22 @@ def _agent_ticket(root: Path) -> str | None:
 
 
 def update_copy(root: Path, ticket: str) -> str:
+    from orch import sandbox_copies, sandbox_door
+
     own = _agent_ticket(root)
     if own is not None and own != ticket:
         raise Refused("Only a person or this ticket's running helper can do this.")
-    with _scoped(root), runs.locked(root, LOCK_ID, wait=LOCK_WAIT):
-        top = _top_of(root)
-        want = _want(root, ticket)
-        if not top or not want or not _owned(root, want) or not _is_our_worktree(top, want):
-            raise Refused("This ticket has no usable copy.")
+    inside = sandbox_door.inside()  # then only the lock and the list are outside; git works here (ORCH-4382)
+    at = sandbox_door.ask("copy-update") if inside else {}
+    held = contextlib.nullcontext() if inside else runs.locked(root, LOCK_ID, wait=LOCK_WAIT)
+    with _scoped(root), held:
+        want, head = (Path(at["copy"]), at["head"]) if inside else sandbox_copies._update_from(root, ticket)
         if not _same(Path.cwd(), want) and want not in Path.cwd().resolve().parents:
             raise Refused("Run this command inside the ticket's copy.")
         if _bb_read(want, ["symbolic-ref", "-q", "HEAD"]) != f"refs/heads/orch/{ticket}":
             raise Refused("The copy is on another branch.")
         if own is None and _alive_here(root, ticket):
             raise Refused("The helper is working in this copy: ask it to update instead.")
-        # The branch the work goes back to (signed when the copy was made), never whatever the project folder
-        # happens to have checked out (a private branch of the person would travel along).
-        origin = _copy_authority(root, ticket).get("origin_branch")
-        if not isinstance(origin, str) or not origin.startswith("refs/heads/"):
-            raise Refused("The original project branch was not recorded. A person needs to check it.")
-        head = _bb_read(top, ["rev-parse", "--verify", origin + "^{commit}"])
         rc, _, _ = _git(
             [
                 "merge",
@@ -3276,7 +3264,8 @@ def update_copy(root: Path, ticket: str) -> str:
         return (
             "Resolve the conflicts in your copy and commit, then run orch copy update " + ticket + " again."
         )
-    on_run_ended(root, ticket)
+    if not inside:  # else the wrapper does it when the run ends
+        on_run_ended(root, ticket)
     return "Copy updated. Commit any remaining changes; saving will be retried when the run ends."
 
 
@@ -3746,7 +3735,6 @@ def _stale_index_lock(want: Path) -> Path | None:
 
 
 def stat_is_file(st) -> bool:
-    import stat
 
     return stat.S_ISREG(st.st_mode)
 

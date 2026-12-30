@@ -1,5 +1,6 @@
-"""The encrypted copy (ORCH-4876): once a day the tickets, their files and evidence, and the chats go, encrypted, to a
-folder the person picked (iCloud Drive, OneDrive, a USB disk). Format and keys: contracts/crypto.md §5.
+"""The encrypted copy (ORCH-4876): once a day the tickets, their files and evidence, the
+Spaces and the chats go, encrypted, to a folder the person picked (iCloud Drive, OneDrive, a USB disk).
+Format and keys: contracts/crypto.md §5.
 
 - The key is made here and kept in .orch/secrets/. The person writes it down as the recovery code; with that code
   and the folder a new computer gets everything back. Without it nobody reads the copy, orch included.
@@ -24,10 +25,11 @@ import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import history, net, procs, statefile
+from orch import history, net, procs, sandbox, statefile
 from orch import home as orch_home
 
 from . import paths, repo
+from .incoming import _fold
 
 SETTINGS = "run/sync/copy.json"  # {folder, since}: there = on
 STATE = "run/sync/copy-state.json"  # last_ok, last_try, last_error, counts
@@ -38,13 +40,14 @@ LOCK = "run/sync/copy.lock"
 ASKED = "run/sync/copy-asked"  # there = the person pressed Copy now; the next copy takes it away
 KEY = "sync-copy.json"  # in .orch/secrets/: {id, code, seen}
 # own-lines: which history lines this computer's person wrote (orch.history), so they read the same after a restore
-TOPS = ("tickets", "evidence", "chat", "run/own-lines")
+TOPS = ("tickets", "spaces", "evidence", "chat", "run/own-lines")
 COUNTER = "ticket-counter.json"
 PART = 8 * 1024 * 1024  # a file is read and encrypted in parts of this size, never whole
 ICLOUD = "Library/Mobile Documents/com~apple~CloudDocs"
 _USER = os.environ.get("USER") or "-"
 DISKS = ("/Volumes", f"/media/{_USER}", f"/run/media/{_USER}")  # where macOS and Linux show a plugged-in disk
 KEEP = 14  # how many daily copies stay
+NAMED = 50  # so many files left out are kept by name; the count has them all
 EVERY = 24 * 3600
 RETRY = 3600  # after a failed try
 LATE = 3 * 24 * 3600  # no good copy for this long: a Needs row
@@ -56,7 +59,7 @@ PART_ID = re.compile(r"[0-9a-f]{64}")
 CODE_BYTES = (
     20  # 160 random bits: 32 letters and digits, too many to guess, so no slow password step is needed
 )
-README = """This folder holds an encrypted copy of an orch workspace: tickets, their files and evidence, and chats.
+README = """This folder holds an encrypted copy of an orch workspace: tickets, their files and evidence, Spaces and chats.
 Nobody can read it without the recovery code.
 
 Get it back on a new computer: install orch, set up an empty workspace, turn on Backup, then run
@@ -412,7 +415,7 @@ def status(root):
         "on": bool(s),
         "folder": s["folder"] if s else None,
         "since": s.get("since") if s else None,
-        **{k: state.get(k) for k in ("last_ok", "last_try", "files", "bytes", "left_out")},
+        **{k: state.get(k) for k in ("last_ok", "last_try", "files", "bytes", "left_out", "left_out_names")},
         "last_error": error or state.get("last_error"),
         # the same without a command
         "problem": problem or error or state.get("problem") or state.get("last_error"),
@@ -461,15 +464,22 @@ def _never(name):
     return bool(paths.SECRET.fullmatch(name)) or name.lower() == ".git"
 
 
-def _local_only(name):
-    """Locks and temp files."""
+def _key_copy(name):
+    """The lock or temp file of a file named like a key (server.pem.tmp): never copied either."""
     low = name.lower()
-    return low.endswith((".lock", ".tmp")) or low.startswith((".lock-", ".tmp-"))
+    return low.endswith((".lock", ".tmp")) and _never(name.rpartition(".")[0])
+
+
+def _local_only(rel):
+    """Locks and temp files. Among a ticket's files only orch's own: a person's yarn.lock or draft.tmp is saved."""
+    low = rel.rpartition("/")[2].lower()
+    ending = low.endswith((".lock", ".tmp")) and not paths.ARTIFACT_FOLDER.fullmatch(rel)
+    return ending or low.startswith((".lock-", ".tmp-"))
 
 
 def _files(root, left_out):
     """(relative path, path) of everything the copy holds. Links are never followed."""
-    base = repo.safe(root, "")
+    base = repo.wide(repo.safe(root, ""), always=True)
     counter = base / COUNTER
     if counter.is_file() and not repo.is_link(counter):
         yield COUNTER, counter
@@ -488,9 +498,9 @@ def _files(root, left_out):
             dirs[:] = sorted(set(dirs) - set(skipped))
             for name in sorted(names):
                 p = here / name
-                if _local_only(name):
+                if _local_only(p.relative_to(base).as_posix()):
                     continue
-                if _never(name) or repo.is_link(p):
+                if _never(name) or _key_copy(name) or repo.is_link(p):
                     left_out.append(p.relative_to(base).as_posix())
                     continue
                 yield p.relative_to(base).as_posix(), p
@@ -619,10 +629,20 @@ def _copy(root, now, stop):
         old = known.get(rel)
         if old and old[0] == mark and _whole(mark[0], old[1], have):
             size, ids = mark[0], old[1]
-        elif sent := _send(box, target, path, have):
-            mark, size, ids = sent
         else:
-            continue
+            try:
+                sent = _send(box, target, path, have)
+            except PermissionError as e:
+                # Windows: a program may hold its lock or temp file closed to every reader. Name it and go on
+                if e.filename is not None and str(e.filename) != str(path):
+                    raise
+                if not rel.lower().endswith((".lock", ".tmp")):
+                    raise
+                left_out.append(rel)
+                continue
+            if not sent:
+                continue
+            mark, size, ids = sent
         files.append([rel, size, ids])
         marks[rel] = [mark, ids]
     doc = {
@@ -638,7 +658,12 @@ def _copy(root, now, stop):
     )  # last: now it counts
     _save(root, INDEX, {"id": rec["id"], "files": marks})
     _tidy(box, target, have)
-    return {"files": len(files), "bytes": sum(f[1] for f in files), "left_out": len(left_out)}
+    return {
+        "files": len(files),
+        "bytes": sum(f[1] for f in files),
+        "left_out": len(left_out),
+        "left_out_names": [paths.shown(Path(rel).name) for rel in left_out[:NAMED]],
+    }
 
 
 def run(root, now=None, stop=lambda: False):
@@ -665,10 +690,15 @@ def run(root, now=None, stop=lambda: False):
     return status(root)
 
 
+def _in_workspace(root, filename):
+    base = repo.safe(root, "")
+    return bool({base, repo.wide(base, always=True)} & {*Path(filename).parents})
+
+
 def _why(e, root):
     if isinstance(e, repo.Refused):
         return str(e)
-    if isinstance(e, PermissionError) and e.filename and repo.safe(root, "") in Path(e.filename).parents:
+    if isinstance(e, PermissionError) and e.filename and _in_workspace(root, e.filename):
         from .act import plain
 
         name = plain(Path(e.filename).name)  # a file name may hold control characters
@@ -732,6 +762,14 @@ def _fetch(box, target, size, ids, out):
 NOT_EMPTY = (
     "This workspace already has tickets. Restore into a new, empty one: make a new folder, run "
     "orch init --no-starter there, turn on Backup, then restore."
+)
+
+# with it on, orch goes by its own notes: what a copy brings has none, so its cards would take no answer for good.
+# Turning it on takes in what stands in the files, also an answer a helper wrote there, so the person reads them first
+SANDBOX_ON = (
+    "The helper sandbox is on here. Turn it off ({}) and restore. Then read the "
+    "restored answers, a helper may have written one, and turn on again what you turned off: from then on they all count. "
+    "Nothing was changed."
 )
 
 
@@ -858,6 +896,8 @@ def restore(root, folder, code, day=None):
     base = repo.safe(root, "")
     if _unused_here(base) is None:
         raise repo.Refused(NOT_EMPTY)
+    if sandbox.any_on(root):
+        raise repo.Refused(SANDBOX_ON.format(", then ".join(sandbox.off_commands(root))))
     box, target = Box(code), _find(folder)
     days = [d for d in _days(target) if day is None or d.name.startswith(day + "T")]
     if not days:
@@ -876,7 +916,8 @@ def restore(root, folder, code, day=None):
             f"{missing} files of this copy are not here yet. Let the cloud drive finish downloading, then try again. "
             "Nothing was changed."
         )
-    failed, kept, moved = [], [], []
+    failed, kept, moved, renamed = [], [], [], []
+    taken = set()  # the names this restore used, as other systems compare them
     stage = Path(tempfile.mkdtemp(dir=base, prefix=".tmp-restore-"))
     try:
         ready = []
@@ -914,11 +955,19 @@ def restore(root, folder, code, day=None):
             try:
                 place = repo.safe(root, rel)
                 if rel not in replaced and place.exists():
-                    kept.append(rel)
-                    continue
+                    if _fold(rel) not in taken:
+                        kept.append(rel)
+                        continue
+                    # two files of the copy, one name on this disk (Plan and plan from Linux): both come back
+                    n = 2
+                    while place.exists():
+                        place = repo.safe(root, paths.beside(rel, f" ({n})"))
+                        n += 1
+                    renamed.append([rel, place.name])
                 place.parent.mkdir(parents=True, exist_ok=True)
                 procs.replace(tmp, place)
                 moved.append(rel)
+                taken.add(_fold(rel.rpartition("/")[0] + "/" + place.name))
             except (OSError, repo.Refused):
                 failed.append(rel)
     finally:
@@ -929,6 +978,7 @@ def restore(root, folder, code, day=None):
         "tickets": sum(bool(paths.TICKET.fullmatch(r)) for r in moved),
         "failed": failed,
         "kept": kept,
+        "renamed": renamed,
         "synced": synced,
         "starter_removed": starter_removed,
         "code": _old_code(root, moved),

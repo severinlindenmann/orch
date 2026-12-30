@@ -561,7 +561,7 @@ def _first_line(text: str) -> str:
 
 # ---- connected services and logins --------------------------------------------------------------------------
 
-WHERE_OF_SOURCE = {"workspace": "workspace", "admin": "admin", "harness": "mine"}
+WHERE_OF_SOURCE = {"workspace": "workspace", "admin": "admin", "relay": "admin", "harness": "mine"}
 
 
 def _refreshed(root: Path, conns: list[dict]) -> list[dict]:
@@ -578,6 +578,28 @@ def _refreshed(root: Path, conns: list[dict]) -> list[dict]:
     return [c for c in new if c]
 
 
+def _team_servers(root: Path, conns: list[dict]) -> list[dict]:
+    """The servers the relay admin signed in to once for the team (ORCH-5192): a name and a label, and their name
+    wins over every other."""
+    from orch import mcplist
+
+    shared = mcplist.shared_servers(root)
+    own = {c["name"] for c in conns if c["name"] in shared and c.get("source") == "workspace"}
+    for c in conns:
+        if c["name"] in shared and c.get("source") in ("workspace", "admin"):
+            c["shadowed"] = True
+    return [
+        {
+            "name": n,
+            "source": "relay",
+            "label": mcplist.plain(label),
+            "says": "Web service, used through the relay"
+            + (". It is used instead of this workspace's own service of that name" if n in own else ""),
+        }
+        for n, label in shared.items()
+    ]
+
+
 def services(root: Path, account_home: Path | None = None) -> list[dict]:
     try:
         from orch import inventory
@@ -585,6 +607,7 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
         conns, _ = inventory.connections(root, account_home=account_home)
         managed = inventory.harness_manage_in(root, account_home)
         conns = [*conns, *_refreshed(root, conns)]
+        conns += _team_servers(root, conns)
     except Exception:  # noqa: BLE001  no inventory: nothing listed (the page says so)
         conns, managed = [], {}
     tl = _tools(root)
@@ -633,7 +656,9 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
             "where": WHERE_OF_SOURCE.get(c["source"], "workspace"),
             "on": on,
             "switch": "tool" if states or can_mark else None,
-            "description": "Program on this computer: " + c["command"]
+            "description": c["says"]
+            if c.get("says")
+            else "Program on this computer: " + c["command"]
             if c.get("command")
             else ("Web service at " + c["host"] if c.get("host") else "Connected service"),
             "tools": states,
@@ -787,6 +812,8 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
                 it["sign_in"] = "again"
             it["problems"].append(look["detail"])
             it["looks"].append(look)
+    elif e["source"] == "relay":
+        it["signin"], it["signin_state"] = "Signed in by your relay admin", "connected"
     elif e.get("own_signin"):
         it["signin"], it["signin_state"] = "Signs in on this computer", "own"
     else:
@@ -801,6 +828,8 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
     blocked = ", ".join(e.get("blocked_tools") or [])
     if blocked:
         it["blocked"] = blocked
+    if e.get("state") in ("needs-ok", "waits", "bad-name"):
+        it["waits"] = True  # ORCH-6733: no helper tool gets it yet, so its panel names none as seeing it
     if e.get("state") == "needs-ok":
         off = f" Blocked tools: {blocked}." if blocked else ""
         words, seen = _waits_for_ok(root, e)
@@ -819,7 +848,7 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
         look = _look(e.get("why") or "Not handed over", "Helpers do not get it yet.", "Fix it in .orch/mcp.json.")
         it["problems"].append(look["detail"])
         it["looks"].append(look)
-    if not on:  # off here: no helper tool gets it, so the row names none
+    if not on or it.get("waits"):  # off here, or it waits: no helper tool gets it, so the row names none
         return
     got = [t for t, r in reach.items() if r == "yes"]
     partly = [f"{t} ({REACH_WORDS[r]})" for t, r in reach.items() if r == "version"]
@@ -1209,9 +1238,10 @@ def _on_orch_list(root: Path, it: dict) -> bool:
     """True for a server of orch's own list that helpers get or that is off here (not one that waits)."""
     from orch import mcplist
 
-    source = {v: k for k, v in WHERE_OF_SOURCE.items()}.get(it.get("where"))
     return any(
-        e["name"] == it["server"] and e["source"] == source and e["state"] in ("on", "off")
+        e["name"] == it["server"]
+        and WHERE_OF_SOURCE.get(e["source"]) == it.get("where")
+        and e["state"] in ("on", "off")
         for e in mcplist.entries(root)
     )
 

@@ -480,7 +480,13 @@ def refuse_secret_in_evidence(root: Path, evidence: list) -> None:
             while key in body:  # never overwrite a field already in the body: every value is scanned
                 key += " "
             body[key] = v
-        secretscan.refuse_if_secret_in(root, body, "evidence", verb="saved", strict=True)
+        try:
+            secretscan.refuse_if_secret_in(root, body, "evidence", verb="saved", strict=True)
+        except Refused as e:
+            hint = tickets.app_link_hint(root, body)
+            if hint and "could not" not in str(e):
+                raise Refused(f"{e} {hint}") from None
+            raise
 
 
 def check_done(
@@ -1205,7 +1211,7 @@ def merge_refresh(
     """Merge what an add-on's refresh act printed: links matched by url change only title, status and thumb;
     ext only under the add-on's own name (checked with its schema). One history line per change.
     Returns (ticket, changes) with changes = [{what, url?, field, old, new}]."""
-    from orch import refs
+    from orch import refs, startnote
 
     if not isinstance(out, dict):
         raise Refused(f"The {addon} add-on did not say what to update.")
@@ -1257,6 +1263,7 @@ def merge_refresh(
                 if old.get(k) != v:
                     changes.append({"what": "ext", "name": k, "field": k, "old": old.get(k), "new": v})
             if merged != old:
+                startnote.field_set(root, tid, addon, mine, by, schema)
                 t.setdefault("ext", {})[addon] = merged
         if not changes:
             return tickets.NO_WRITE

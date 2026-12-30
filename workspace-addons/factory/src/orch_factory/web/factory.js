@@ -547,9 +547,11 @@
     const orders = array(data.orders), auto = data.autopilot;
     const needing = orders.filter(o => o.open || draftWaiting(o) || reviews(o).length);
     const minutes = needing.reduce((sum, o) => sum + (o.open && Number.isFinite(Number(o.owner_min)) && o.owner_min !== null ? Number(o.owner_min) : 0), 0);
+    // one thing per card below (ORCH-6729): an order can wait with a question and with its crew's work at once
+    const things = orders.reduce((n, o) => n + (draftWaiting(o) ? 1 : 0) + (o.open || o.phase === 'proposed' ? 1 : 0) + reviews(o).length, 0);
     // D3 B (ORCH-2284): one name, Factory, and the words every page uses: Needs you
-    view.append(heading('Factory', needing.length
-      ? plural(needing.length, 'thing in Factory needs you', 'things in Factory need you') + '.' + (minutes ? ' About ' + minutes + ' min of your time.' : '')
+    view.append(heading('Factory', things
+      ? plural(things, 'thing in Factory needs you', 'things in Factory need you') + '.' + (minutes ? ' About ' + minutes + ' min of your time.' : '')
       : 'Turn an idea into finished work, step by step.', ...settingsButton()));
     // What waits for you comes first, in one block; a kind with nothing in it gets no section of its own (owner
     // 16 Nov, ORCH-72): the missing kinds are named once in a quiet line at the end, not as a wall of empty sections.

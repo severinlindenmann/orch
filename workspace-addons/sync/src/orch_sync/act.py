@@ -17,8 +17,14 @@ WHY = {
     "File exceeds 25 MB": "too big, stays on this computer",
     "busy": "in use, sync tries again",
     "the local file cannot be synced; it was kept as it is": "stays on this computer",
-    paths.ODD_NAME: "its name has a character sync can't send (like ä or &): rename it to sync it",
+    paths.ODD_NAME: "its name has a character sync can't send (like : or ?): rename it to sync it",
+    paths.LONG_NAME: "its name is too long to sync: give it a shorter one",
+    paths.KEPT_NAME: "named like a key, password or lock file, stays on this computer",
+    paths.NO_TICKET: "its ticket is no longer here, so it stays on this computer",
+    paths.SAME_NAME: "another file has the same name except for capital letters or accents: rename it to sync it",
 }
+LISTED = 50  # so many files a page lists by name; the rest is a number
+SAID = 5  # so many the command line names
 SECRET_WHY = "may contain a password or access key"
 PUBLIC = "pending-public"  # run/sync/pending-public.json: a public address waiting for the person's choice
 NO_ADDRESS = "Sync can't use this address: https or ssh, without a password"
@@ -70,10 +76,14 @@ def _syncing(root):
 
 
 def _not_synced(root, state):
-    """[{name, why}]: what the last step kept here (state.skipped) and the files a person left out."""
-    from .pause import left_out_names
+    """[{name, why}]: the files that wait for a person, what the last step kept here (state.skipped) and the files
+    a person left out."""
+    from .pause import left_out_names, verified_pause, waiting
 
-    out = []
+    why = cli.WHY_ERROR["cannot-check"]
+    if not verified_pause(root, state):  # paused: nothing is saved, so "everything else" would not be true
+        why = f"waits for you on Home: it {why}. Everything else is saved"
+    out = [{"name": Path(p).name[:120], "why": why} for p in waiting(root, state)]
     for line in state.get("skipped") if isinstance(state.get("skipped"), list) else []:
         if not isinstance(line, str):
             continue
@@ -88,7 +98,17 @@ def _not_synced(root, state):
         else:
             out.append({"name": line[:120], "why": ""})
     out += [{"name": Path(p).name[:120], "why": _left_why(root, p)} for p in left_out_names(root)]
-    return out[:50]
+    return out
+
+
+def not_synced_text(root, state):
+    """What the last pass kept here, for the command line: the first five by name, each with its reason."""
+    kept = _not_synced(root, state)
+    if not kept:
+        return ""
+    named = "; ".join(plain(f["name"]) + (f" ({f['why']})" if f["why"] else "") for f in kept[:SAID])
+    more = f"; and {len(kept) - SAID} more" if len(kept) > SAID else ""
+    return f"Not synced, {len(kept)} file{'' if len(kept) == 1 else 's'}: {named}{more}."
 
 
 def _left_why(root, path):
@@ -142,6 +162,7 @@ def status(root, settings):
         else "never"
     )
     public = pending_public(root)
+    kept = _not_synced(root, state)
     # an address the person never confirmed (settings.json is agent-writable) is never shown as theirs (no pre-fill)
     confirmed = bool(settings.get("remote")) and cli.address_confirmed(root, settings["remote"])
     return {
@@ -157,7 +178,8 @@ def status(root, settings):
         # only while the status shows it: a pause, a running sync or off keeps its own line
         "problem": problems.status_line(result["last_error"]) if shown in ("offline", "problem") else None,
         "paused_needs": _paused_needs(root) if result["paused"] else 0,
-        "not_synced": _not_synced(root, state),
+        "not_synced": kept[:LISTED],
+        "not_synced_more": max(0, len(kept) - LISTED),
         "public": cli.safe_address(public["remote"]) if public else None,
         "remote_allowed": result["remote_allowed"],
         "running": result["running"],
@@ -361,11 +383,13 @@ def look_again(root, settings):
 
 
 def _pair(target):
-    """`<ticket>:<add-on>` of a held add-on change."""
-    tid, sep, addon = str(target).partition(":")
+    """`<ticket>:<add-on>:<code of the line shown>` of a held add-on change. A page from before the code sends none:
+    its click counts for nothing (ORCH-6688)."""
+    tid, sep, rest = str(target).partition(":")
+    addon, _, shown = rest.partition(":")
     if not sep:
-        raise repo.Refused("Say the ticket and the add-on: <ticket>:<add-on>")
-    return tid, addon
+        raise repo.Refused("Say the ticket, the add-on and the code of the change: <ticket>:<add-on>:<code>")
+    return tid, addon, shown
 
 
 def copy_card(root):
@@ -443,6 +467,10 @@ def act(root, settings, args):
     verb, target = args.verb, args.target
     if verb.startswith("copy-"):
         return copy_act(root, verb, target, args.by)
+    if verb in ("keep-mine", "keep-theirs", "include", "leave-out", "delete-them"):
+        from .needs import file_of
+
+        target = file_of(root, target)
     if verb == "status":
         return status(root, settings)
     if verb == "check":
@@ -465,6 +493,17 @@ def act(root, settings, args):
             "paused": bool(result.get("paused")),
             "text": "Kept your version." if verb == "keep-mine" else "Kept the other version.",
         }
+    if verb in ("include", "leave-out"):
+        from .pause import answer_waiting, verified_pause, waiting
+
+        state = cli.read(root, "state")
+        asked = target.startswith("waiting:") or target in waiting(root, state)
+        if asked and not verified_pause(root, state):
+            files, result = answer_waiting(root, target, verb == "include")
+            done = "Included." if verb == "include" else "Left out. It stays on this computer."
+            if verb == "leave-out" and len(files) > 1:
+                done = "Left out. They stay on this computer."
+            return {"paused": bool(result.get("paused")), "text": done}
     if verb == "include":
         from .pause import resolve, unchecked
 
@@ -487,9 +526,12 @@ def act(root, settings, args):
     if verb in ("allow", "ignore"):
         from .approval import approve
 
-        tid, addon = _pair(target)
+        tid, addon, shown = _pair(target)
         args.ignore = verb == "ignore"
-        return {**approve(root, tid, addon, args), "text": "Allowed." if verb == "allow" else "Ignored."}
+        return {
+            **approve(root, tid, addon, args, shown),
+            "text": "Allowed." if verb == "allow" else "Ignored.",
+        }
     if verb in ("undo-address", "keep-address"):
         return cli.answer_address_change(root, settings, verb == "undo-address", args)
     if verb in ("leave-deleted", "restored"):

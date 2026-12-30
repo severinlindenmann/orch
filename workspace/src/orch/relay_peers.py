@@ -14,7 +14,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import history, msgsummary, net, people, relay_space, runs, startrule, tickets
+from orch import history, msgsummary, net, people, relay_space, runs, startnote, startrule, tickets
 from orch import home as orch_home
 from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
@@ -885,6 +885,9 @@ def _route_peer_text(
     data = relay._request_file(root, msg) if is_file and not force and (hit is None or not hit[1]) else None
     if hit is not None:
         tid, general, rule = hit
+        if not general and startnote.counts(root) and startnote.unreadable(root):
+            # nobody can tell whether it waits: not taken in yet, the next pull asks everything again
+            raise LockBusy("orch cannot read its own note of what waits for you just now. Try again.")
         # still waits for the person's OK
         hold = (
             None if general else _waiting_request(root, tid) or _waiting_task(root, tickets.load(root, tid))
@@ -1017,15 +1020,15 @@ def _route_peer_text(
         if closing:
             _keep_line(r, got)
             tickets.add_history(t, by, line, "relay")
-            inbox_drop.several(t, r, {frm})
+            inbox_drop.several(root, t, r, {frm})
             return
         if not freed:  # a helper's next send to them counts on from here
             relay_space.count(r, frm, n)
         if rule == "their_ticket" and not msg.get("reply_to"):
-            relay._next_ask(r, msg)
+            relay._next_ask(root, t, msg)
         _keep_line(r, got)
         tickets.add_history(t, by, line, "relay")
-        if inbox_drop.several(t, r, {frm}):  # ORCH-5543: from a workspace this ticket does not answer
+        if inbox_drop.several(root, t, r, {frm}):  # ORCH-5543: from a workspace this ticket does not answer
             stopped.append(True)
         if t.get("status") == "done":  # Review/Done: the other workspace has more on it
             t["status"] = "open"
@@ -1189,7 +1192,7 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     mid, frm = msg["id"], msg["from"]
     for t in tickets.list_all(root, ext="relay"):
         r = (t.get("ext") or {}).get("relay") or {}
-        if r.get("request_message") == mid:
+        if r.get("request_message") == mid and startnote.from_here(root, t, frm, mid):
             asked = any(x.get("kind") == "relay:request" for x in t.get("questions") or [])
             # a crash before its card: ask now, never skip it
             if not asked and not startrule.ask("peer_request", None, sender=relay.may_give_tasks(root, frm)):
@@ -1213,6 +1216,7 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     if starts := startrule.ask("peer_request", None, sender=relay.may_give_tasks(root, frm)):
         ext["started_by_rule"] = True  # the ticket page says so and links to the setting (ORCH-6262)
     tid = tickets.create(root, title, by, ext={"relay": ext})["id"]
+    startnote.made_for(root, tid, frm, mid)  # its result goes back there (ORCH-6681)
     if starts:
         tickets.apply_op(
             root,
@@ -1280,11 +1284,24 @@ def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
         f'and you press Send. {REQUEST_NO}: {who} is told "Not taken on"; no helper starts.'
     )
     options = [REQUEST_YES, REQUEST_ANSWER, REQUEST_NO]
-    card = {"who": who, "title": f"{who} asks this workspace to do something", "said": said}
+    card = {
+        "who": who,
+        "title": f"{who} asks this workspace to do something",
+        "said": said,
+    }
     card |= {"notes": relayask.request_notes(who), **relayask.first_and_whole(root, msg["body"].get("text"))}
     if whole:
         card["more"] = f"({shortened(whole)})"  # the person sees that this is not all of it
-    _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:request", request=card)
+    # first: not noted, no card, and the next pull tries again
+    startnote.note_wait(root, tid, startnote.REQUEST, to=msg.get("from"))
+    try:
+        _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:request", request=card)
+    except BaseException:
+        with contextlib.suppress(Refused, OSError):
+            startnote.note_wait(
+                root, tid, startnote.REQUEST, on=False
+            )  # no card was asked: nothing waits for it
+        raise
     return q["id"]
 
 
@@ -1302,10 +1319,10 @@ def _waiting_request(root: Path, tid: str) -> str | None:
     something else, or answered by anyone but a person), else None."""
     from orch import relayask
 
-    t = history.shown_ticket(root, tickets.load(root, tid))
+    t = history.acted_ticket(root, tickets.load(root, tid))
     q = relayask.request_question(t)
-    if q is None:
-        return None
+    if q is None:  # a card taken out of the file is still waited for (the id of no question)
+        return startnote.REQUEST if startnote.waits_for(root, tid, startnote.REQUEST) else None
     return None if relayask.choice(root, tid, q) == "go" else q["id"]
 
 
@@ -1330,7 +1347,7 @@ def _task_allow(root: Path, t: dict, q: dict) -> tuple[str | None, bool]:
 
 def _task_said_yes(root: Path, tid: str, qid: str) -> bool:
     """`qid` is a handed-over task's question that a person already answered with Do it."""
-    t = history.shown_ticket(root, tickets.load(root, tid))  # answered_by: as proven
+    t = history.acted_ticket(root, tickets.load(root, tid))  # answered_by: as proven
     q = next((q for q in t.get("questions") or [] if q.get("id") == qid), None)
     if not q or q.get("kind") != "relay:allow":
         return False
@@ -1381,7 +1398,7 @@ def _note_peer_status(root: Path, msg: dict) -> tuple[str, str | None]:
         tickets.set_outside(r)  # stays when the id drops off the list (dispatcher.refill)
         tickets.add_history(t, relay._by_relay(frm), line, "relay")
         if said and not _own_receipt(said):  # someone's words, whatever kind the sender gave them: ORCH-5594
-            inbox_drop.several(t, r, {frm})
+            inbox_drop.several(root, t, r, {frm})
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
     return f"noted on {tickets.load(root, tid).get('key') or tid}", tid

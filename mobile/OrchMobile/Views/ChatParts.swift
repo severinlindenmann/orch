@@ -91,11 +91,12 @@ struct ProgressBar: View {
 struct AttachmentBubble: View {
     let attachment: TicketSnapshot.Attachment
     var at: String = ""
+    @Environment(\.underDayHeading) private var underDayHeading
     var body: some View {
         HStack {
             HStack(alignment: .bottom, spacing: 8) {
                 AttachmentTile(attachment: attachment, large: true)
-                Text(ChatBuilder.timeText(at)).themeFont(12).foregroundStyle(Theme.muted)
+                Text(ChatBuilder.bubbleTime(at, underDayHeading: underDayHeading)).themeFont(12).foregroundStyle(Theme.muted)
             }.padding(10).background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous).stroke(Theme.border))
             Spacer(minLength: 48)
@@ -432,6 +433,8 @@ struct MessageBubble: View {
     var readOnly = false
     /// The day the time stamp is written for ("14:05" today, "Yesterday" the day after): a new day draws the bubble again.
     var day = Date.distantPast
+    @Environment(\.underDayHeading) private var underDayHeading
+    private var stampText: String { ChatBuilder.bubbleTime(item.at, underDayHeading: underDayHeading) }
     private var mine: Bool { item.side == .me }
     @State private var readerOpen = false
     @State private var gallery: GalleryStart?
@@ -535,11 +538,11 @@ struct MessageBubble: View {
                     if !chips.isEmpty { MessageChipRow(text: item.text, workspace: conversationId.workspace, attachments: attachments) }
                     if footerStamp {
                         if mine {
-                            ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), note: waitNote, onRetry: onRetry, onDiscard: onDiscard,
+                            ReceiptView(receipt: item.receipt ?? .sent, time: stampText, note: waitNote, onRetry: onRetry, onDiscard: onDiscard,
                                         tint: Theme.mineStamp, waitingWord: waitingWord, word: item.receiptWord)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                         } else {
-                            Text(ChatBuilder.timeText(item.at)).themeFont(12).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .trailing)
+                            Text(stampText).themeFont(12).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .trailing)
                         }
                     }
                 }.padding(mediaOnly ? 0 : 12).foregroundStyle(Theme.text)
@@ -630,8 +633,8 @@ struct MessageBubble: View {
     private var footerStamp: Bool { needsOwnLine || !(inlineStamp || mediaOnly || filesOnly) }
     @ViewBuilder private func stamp(onMedia: Bool) -> some View {
         Group {
-            if mine { ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), inline: true, tint: onMedia ? .white : Theme.mineStamp, waitingWord: waitingWord, word: item.receiptWord) }
-            else { Text(ChatBuilder.timeText(item.at)).themeFont(12).foregroundStyle(onMedia ? .white : Theme.muted) }
+            if mine { ReceiptView(receipt: item.receipt ?? .sent, time: stampText, inline: true, tint: onMedia ? .white : Theme.mineStamp, waitingWord: waitingWord, word: item.receiptWord) }
+            else { Text(stampText).themeFont(12).foregroundStyle(onMedia ? .white : Theme.muted) }
         }.padding(.horizontal, onMedia ? 8 : 0).padding(.vertical, onMedia ? 3 : 0)
             .background(onMedia ? Color.black.opacity(0.6) : Color.clear, in: Capsule())
     }
@@ -755,4 +758,9 @@ struct InlineStampLayout: Layout {
         let size = CGSize(width: max(full.width, stamp.width), height: full.height + stamp.height)
         return (size, full, CGPoint(x: size.width - stamp.width, y: full.height))
     }
+}
+
+extension EnvironmentValues {
+    /// The bubbles of a list with day headings (a chat): they say the time only (ORCH-6572).
+    @Entry var underDayHeading = false
 }

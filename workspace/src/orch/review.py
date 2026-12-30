@@ -19,7 +19,18 @@ import re
 import stat
 from pathlib import Path
 
-from orch import arrived, cardkinds, history, ownerpick, pictures, proofcheck, safefile, ticketindex, tickets
+from orch import (
+    arrived,
+    cardkinds,
+    history,
+    ownerpick,
+    pictures,
+    proofcheck,
+    safefile,
+    startnote,
+    ticketindex,
+    tickets,
+)
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -1097,6 +1108,8 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
     elif verdict == "no" and str(q.get("kind", "")).startswith("relay:") and card.get("no_label") in ids:
         # ORCH-6261: on a request card "no" is its Decline. A run card has a no_label too
         action, picked, changes = "use", card["no_label"], []
+    elif verdict == "no" and q.get("kind") == "sandbox:allow":  # ORCH-4383: No is its Don't allow
+        action, picked, changes = "use", ids[-1], []
     elif verdict == "no":
         action, picked, changes = ("none_of_these" if choose else "dont"), None, []
     else:  # talk: words never approve by themselves; a picked option with changes is "use with changes"
@@ -1941,6 +1954,7 @@ def decide(
     d = _decision(q, card, verdict, picked, note)
     if digest is not None and tickets.question_digest(q) != digest:  # before a merge, not only at the write
         raise Refused(f"{key} changed after it was shown. Look at the question again, then answer.")
+    startnote.question_here(root, ticket["id"], q)
     try:
         _merge_first(root, tid, q, d, by, via)
     except _merge_failed() as e:  # GitHub said no: the helper gets the reason and fixes it
@@ -2366,6 +2380,7 @@ def change(
     if digest is not None and tickets.question_digest(old) != digest:
         raise Refused(f"{qid} changed after it was shown. Look at the question again, then answer.")
     ownerpick.refuse_card(old, person)
+    startnote.question_here(root, ticket["id"], old)
     if (old.get("decision") or {}).get("replaced_by"):
         # ORCH-5067: refused HERE, before a merge card's pull request is merged for an answer that is
         # then not saved (tickets.record_answered says the same under the lock)
@@ -2399,7 +2414,14 @@ def change(
     }
     entry["answer"] = _plain_answer(old, d)
     entry["decision"] = d
+    if old.get("kind") == "sandbox:allow":  # ORCH-4383: checked and kept like the first answer
+        from orch import sandbox_allow
+
+        entry["facts"] = old.get("facts")
+        sandbox_allow.check_answer(root, tid, old, entry["answer"], by, person)
     out = tickets.record_answered(root, tid, entry, by, via, replaces=qid, person=person)
+    if old.get("kind") == "sandbox:allow":
+        sandbox_allow.changed(root, ticket["id"], qid, out, by)
     _mark_wont_do(root, tid, old, d, by)
     _open_after_changed_yes(root, tid, out, by)
     return out

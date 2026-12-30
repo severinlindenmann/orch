@@ -15,7 +15,7 @@ const h = (tag, props, ...kids) => ({tag, own: '', kids: kids.flat().filter(Bool
   get words() { return [this.text || '', ...this.kids.map(k => k.words)].filter(Boolean).join(' | '); },
   addEventListener() {}, replaceChildren(...k) { this.kids = k; }});
 const view = JSON.parse(process.argv[2]);
-const ctx = vm.createContext({window: {}, setTimeout: () => 0, clearTimeout: () => {},
+const ctx = vm.createContext({window: {}, document: {}, setTimeout: () => 0, clearTimeout: () => {},
   fetch: async () => ({ok: true, json: async () => view})});
 vm.runInContext(fs.readFileSync(process.argv[1], 'utf8'), ctx);
 const card = ctx.window.SkillsHealth({ask: null, say: null, h, P: '', embedded: process.argv[3] === 'yes', onUsage() {}});

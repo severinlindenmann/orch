@@ -184,7 +184,8 @@ of the error output and of each file, in that order, with nothing between.
 
 A log line never holds output. A named login's value is replaced by `[hidden]` in a logged command too; a password
 somebody typed into a command is logged as typed. In every logged field (title, name, command) a backslash and every
-control character, line breaks included, are written escaped, so no field can start a line of its own. The computer's file
+control character, line breaks included, are written escaped, so no field can start a line of its own; so is a pipe
+(`\|`), which stands between two fields of the computer's line. The computer's file
 is only ever added to by Companion; it is kept at least until 12 months after the ok ended.
 
 ## 8. What comes back to the workspace

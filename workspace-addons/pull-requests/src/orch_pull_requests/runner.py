@@ -102,6 +102,10 @@ back in line first, except the parts of a red group it was splitting: those are 
 the next runner goes on with them, so a restart never runs the whole red group again (ORCH-4929). Every group branch is written down before its push (store.groups) and stays there until
 its pull request is closed and the branch deleted; each round and each start finish what is left.
 
+No answer is not a "no" (ORCH-6726): when GitHub or the tickets give none right before the merge (Later), nothing is
+merged, but the green group is kept and its merge tried again (keep_green). `orch pause` (R8.6) holds every merge and
+every new group; checks that run already may end.
+
 New code (an orch update, or a fixed add-on file): before every round the runner compares the files of the code
 it runs with the ones it started from. When they changed it stops between rounds (no group is held) and the
 command starts a fresh runner, which goes on with the new code (cli._run). Without this a busy queue kept the
@@ -136,6 +140,7 @@ from .store import FINISHED, MERGED, OUT, RUNNING, WAITING, Refused
 MAX_GROUP = settings.DEFAULT_MAX_GROUP  # the setting max_group wins (settings.max_group)
 MAX_TRIES = 3
 LEAD_WAIT_SECS = 3 * 3600  # how long a green group built on top of another waits for that one to end
+LEAD_STEP_SECS = 30  # that wait looks this often whether automation was paused meanwhile
 PAUSE_SECS = 120  # before a group that hit trouble is tried again
 ROUND_FAILS = 5  # rounds in a row that end in an error before the runner stops (ORCH-3817)
 SHADOW_LOOK_SECS = 20  # an idle runner looks this often whether its side-by-side local check has ended
@@ -143,6 +148,10 @@ MARK_SECS = 60  # how long GitHub may take to mark the members of a merged group
 RED_PAUSE_SECS = 300  # an entry that waits for the fix of a red base branch is looked at again after this
 RED_LOOK_SECS = 60  # how long one look at the base branch's last push run is used
 SILENT_SECS = 1800  # a login lookup without an answer this long: the runner stops (the next add starts one)
+LOGIN_WAITS = (5, 15, 30)  # before a merge: pauses before GitHub is asked again which login gh uses
+MARK_WAITS = (5, 15)  # pauses before the queue's mark is set again when GitHub did not take it
+KEEP_SECS = 30  # a green group whose merge had to wait (keep_green) is tried again this often
+TIDY_WAIT_SECS = 60  # how long the clean-up waits for room in the write limit while others are in line
 SETTLE_SECS = (
     15  # new code must stay the same this long before a fresh runner takes over (an update in progress)
 )
@@ -162,6 +171,7 @@ LABEL_LINE = (
     f"The {LABEL} label of a member is on this group (ORCH-1363): every other member's own banned-words check is "
     "green at the head that is in it."
 )
+NO_LOGIN = "GitHub does not say which login gh uses"
 NO_ROOM = "this computer's GitHub write limit had no room for the group"
 # what a look at one pull request found
 OK, GONE_MERGED, LEAVE, AGAIN, UNKNOWN = "ok", "merged", "out", "again", "unknown"
@@ -173,6 +183,7 @@ SECURITY_LOOK_SECS = 120  # how often a pull request that waits for its security
 LOOK_SECS = (
     60  # how often the entries that wait for something outside the queue are looked at while a group runs
 )
+GONE_AGAIN_SECS = 900  # a Merge card's address GitHub did not find is asked about again after this
 START_AGAIN_SECS = 1800  # a security review that could not be started now is tried again after this
 MEMBER_LOOK_SECS = 120  # how often the members of a group being checked are listed (one GitHub read)
 IN_LINE = "waiting in line"  # store.add's why: not looked at yet
@@ -194,6 +205,26 @@ NOT_OWNER = (
 )
 NO_WAKE = ("closed", "owner merges", "draft", "fork")  # left the queue on purpose: nobody is woken for it
 BAD_REVIEW = {"CHANGES_REQUESTED": "changes were requested", "REVIEW_REQUIRED": "it still needs a review"}
+
+
+class Later(str):
+    """A reason not to merge now that says nothing about the pull requests: GitHub or the tickets gave no answer, or
+    automation is paused. No answer is never read as a "no": the green result stays and the merge is tried again."""
+
+
+class _Asked:
+    """before_merge for the waiter, remembering what it said last."""
+
+    def __init__(self, before):
+        self.before, self.why = before, None
+
+    def __call__(self, head):
+        self.why = None  # a check that breaks said nothing
+        self.why = self.before(head)
+        return self.why
+
+    def later(self, o) -> bool:
+        return o.status == "held" and isinstance(self.why, Later)
 
 
 @dataclass
@@ -291,6 +322,10 @@ class Runner:
         self._opens: dict[tuple[str, str], tuple[float, dict[int, dict]]] = {}
         self._commits: dict[tuple[str, int, str], frozenset[str]] = {}
         self._newer: dict[tuple, tuple[str, list]] = {}  # (url, checked, newest): GitHub.newer
+        # (pull request, a Merge card's): two different ones, as GitHub said (card_before_rename)
+        self._apart: set[tuple[str, str]] = set()
+        # a Merge card's pull request GitHub did not find: until when that is kept
+        self._gone: dict[str, float] = {}
         self._start_tried: dict[tuple[str, str], float] = {}
         self.me: str | None = None
         self.red_checks: frozenset[str] = frozenset()  # failed check names of the last red group
@@ -342,6 +377,21 @@ class Runner:
                     if r.get("state") == RUNNING and r.get("why") == said[0]:
                         store.set_state(self.root, r["url"], RUNNING, "in the group being checked")
 
+    # -- the brake (R8.6) --------------------------------------------------------------------------------
+    def paused(self) -> str | None:
+        """Core's sentence while `orch pause` is on in this workspace: no merge and no new group. Checks that run
+        already may end."""
+        return picture.paused_words(self.root)
+
+    def until_on(self, needed=lambda: True) -> None:
+        """Wait while automation is paused, for as long as something needs it."""
+        said = False
+        while needed() and (why := self.paused()):
+            if not said:
+                self.log(f"{why} Until then the merge queue merges nothing and opens no group.")
+                said = True
+            self.sleep(KEEP_SECS)
+
     # -- the loop ----------------------------------------------------------------------------------------
     def run(self) -> int:
         """Work until no pull request of this login waits. Returns how many rounds ran."""
@@ -376,6 +426,8 @@ class Runner:
         a group is checked. On 22 Dec #5684 and #5723 stood for over an hour with a second run that was red long ago,
         because only the start of a round looked. One that may go on says "waiting in line" again."""
 
+        if self.paused():
+            return
         self.make_cards()
 
         def due(r: dict) -> bool:
@@ -425,6 +477,7 @@ class Runner:
                 self.tidy()
             self.red_on_top()  # the next group may have run on top of one of these parts
         while True:
+            self.until_on(self.mine)
             if rounds or idle:  # the login is checked again before every round
                 now = self.gh.login()
                 if now is None:  # GitHub does not answer: wait, the entries keep their tries
@@ -690,9 +743,11 @@ class Runner:
             return [] if mine else None
         cards = merge_cards(self.root)
         if cards is None:  # tickets unreadable: nothing is merged until it is known who merges what
-            self.log("The tickets could not be read; the merge queue waits and tries again.")
+            self.log(f"{_unread(self.root)} The merge queue waits and tries again.")
             self.sleep(PAUSE_SECS)
             return []
+        # read again: merge_cards may just have marked some
+        only = {r["url"] for r in store.waiting(self.root) if r.get("check_only")}
         bases = settings.bases(self.root)
         # fixes first (--first, or a red-run ticket of the release keeper): also while the base branch is green, so a
         # fix for a red release does not wait behind the whole line while develop moves on (ORCH-1023). Sorted
@@ -732,7 +787,7 @@ class Runner:
             if full and not seek:
                 continue
             # `check_only`: added with a Merge card, so it is never merged here, whatever the card does since
-            carded = bool(cards.get(pr_key(r["url"]))) or bool(r.get("check_only"))
+            carded = bool(cards.get(pr_key(r["url"]))) or r["url"] in only
             v, kind, line, status = self.look(dict(r, head=None, proof=carded), cards, bases)
             if seek and kind != OK:
                 continue
@@ -966,13 +1021,22 @@ class Runner:
         return ""
 
     def mark(self, repo: str, sha: str, text: str, target: str = "") -> bool:
-        """Set the queue's mark on a commit it checked (False: no room in the write limit or GitHub refused)."""
+        """Set the queue's mark on a commit it checked (False: no room in the write limit, or GitHub did not
+        take it three times)."""
         set_status = getattr(self.gh, "set_status", None)
         if set_status is None:
             return True
-        if not self.take("other", f"{repo} mark {sha[:12]}"):
-            return False
-        return bool(set_status(repo, sha, text, target))
+        has_mark = getattr(self.gh, "has_mark", None)
+        for secs in (0, *MARK_WAITS):  # one unanswered write must not cost a whole group (ORCH-6726)
+            if secs:
+                self.sleep(secs)
+                if has_mark and has_mark(repo, sha):  # it was set, only the answer got lost: no second write
+                    return True
+            if not self.take("other", f"{repo} mark {sha[:12]}"):
+                return False
+            if set_status(repo, sha, text, target):
+                return True
+        return False
 
     def unmark(self, repo: str, sha: str, text: str) -> None:
         """Take the queue's mark back from a head it marked but did not merge, so nobody merges it past the queue
@@ -1012,6 +1076,10 @@ class Runner:
             return v, LEAVE, f"{u} is closed; it left the merge queue.", "closed"
         if v.get("isDraft"):
             return v, LEAVE, f"{u} is a draft: mark it ready, then add it again.", "draft"
+        if other := other_address(u, v):
+            return v, LEAVE, f"{other}; it left the merge queue.", ""
+        if not e.get("proof") and (moved := self.card_before_rename(u, cards)):
+            return v, *moved, ""
         b = v.get("baseRefName") or ""
         if b not in bases:
             line = f"{u} goes into {b or '(unknown)'}; the merge queue merges only into {', '.join(bases) or '-'}."
@@ -1022,7 +1090,10 @@ class Runner:
         if review:
             return v, LEAVE, f"{u}: {review}; it left the merge queue. Add it again when that is done.", ""
         if e.get("head") and v.get("headRefOid") != e["head"]:
-            if not self.goes_on(e, v):
+            goes_on = self.goes_on(e, v)
+            if goes_on is None:
+                return v, UNKNOWN, f"GitHub did not say what is new in {u}", ""
+            if not goes_on:
                 return v, AGAIN, f"{u} got a new commit", ""
             # everything below is about the commit that would be merged: the checked one
             files = self._newer[(u, e["head"], v.get("headRefOid"))][1]
@@ -1035,6 +1106,37 @@ class Runner:
         if held:  # never into a group (nor merged) without an OK for the very head it would merge
             return v, HOLD, held, str(v.get("headRefOid") or "")  # for HOLD, the last item is the head
         return v, OK, "", ""
+
+    def card_before_rename(self, u: str, cards: dict) -> tuple[str, str] | None:
+        """ORCH-6687: with the sandbox on, (kind, line) when a Merge card was made for this pull request before its
+        repository was renamed, or when GitHub does not say so now; None: there is none. A rename keeps the number,
+        so only a card with the same number in another repository is asked about."""
+        from orch import startnote
+
+        look = getattr(self.gh, "now_at", None)
+        if look is None or not startnote.counts(self.root):
+            return None
+        key = pr_key(u)
+        for other in sorted({*cards, *startnote.carded(self.root)} - {key}):
+            repo, _, number = other.partition("#")
+            if number != key.partition("#")[2] or (key, other) in self._apart:
+                continue
+            if self.clock() < self._gone.get(other, 0):
+                continue
+            old = f"https://github.com/{repo}/pull/{number}"
+            now = look(old)
+            if now is None:
+                return UNKNOWN, f"GitHub did not say where {old}, which has a Merge card, is now"
+            if pr_key(now) == key:
+                with contextlib.suppress(Refused, OSError):  # not noted: found again at the next look
+                    startnote.card_moved(self.root, key)
+                store.only_check(self.root, {u})
+                return AGAIN, f"{u} is only checked now, a person merges it (it has a Merge card as {old})"
+            if now:
+                self._apart.add((key, other))
+            else:  # asked again later: a sign-in that cannot see it now may see it then
+                self._gone[other] = self.clock() + GONE_AGAIN_SECS
+        return None
 
     def goes_on(self, e: dict, v: dict) -> bool | None:
         """True when the group being checked keeps the commit it has of this pull request although it got a newer
@@ -1296,26 +1398,47 @@ class Runner:
                 self.settle(e, kind, line, status)
         return good
 
+    def not_now(self) -> str | None:
+        """Why the queue merges nothing at all right now: automation is paused, or gh's login is not known to be ours."""
+        paused = self.paused()
+        if paused:
+            return Later(paused)
+        now = self.gh.login()
+        for secs in LOGIN_WAITS:
+            if now is not None:
+                break
+            self.sleep(secs)
+            now = self.gh.login()
+        if now is None:  # never merged while the login is not known
+            return Later(NO_LOGIN)
+        if not settings.same_login(now, self.me):
+            return "gh no longer uses the login that added these pull requests"
+        return None
+
     def why_not(self, entries: list[dict], base: str) -> str | None:
         """For the waiter, right before the merge: the first reason one of the entries must not be merged now,
         or None. Changes nothing (the caller settles the entries after)."""
-        if not settings.same_login(self.gh.login(), self.me):
-            return "gh no longer uses the login that added these pull requests"
+        why = self.not_now()
+        if why:
+            return why
         cards = merge_cards(self.root)
         if cards is None:
-            return "the tickets could not be read"
+            return Later("the tickets could not be read")
         bases = settings.bases(self.root)
         for e in entries:
             _, kind, line, _ = self.look(e, cards, bases, base)
+            if kind == UNKNOWN or (kind == HOLD and line == NOT_COMPARED):
+                return Later(line)
             if kind != OK:
                 return line or f"{e['url']} could not be looked at"
-        return None
+        paused = self.paused()  # again: the looks above take time, and a pause set meanwhile counts
+        return Later(paused) if paused else None
 
     def why_not_group(self, url: str, base: str, head: str) -> str | None:
         """The group pull request itself, right before its merge: still open, same head, same allowed base."""
         v = self.gh.pr(url)
         if v is None:
-            return f"GitHub did not show the group {url}"
+            return Later(f"GitHub did not show the group {url}")
         if v.get("state") != "OPEN" or v.get("headRefOid") != head:
             return f"the group {url} was closed or got another commit"
         b = v.get("baseRefName") or ""
@@ -1325,6 +1448,7 @@ class Runner:
 
     # -- rounds ------------------------------------------------------------------------------------------
     def process(self, batch: list[dict]) -> None:
+        self.until_on()
         if len(batch) == 1:
             self.alone(batch[0])
             return
@@ -1546,7 +1670,8 @@ class Runner:
         marked: list[str] = []
         o = None
         try:
-            o = self.waiter(e["url"], lambda head: self.before_direct(e, base, head, marked))
+            asked = _Asked(lambda head: self.before_direct(e, base, head, marked))
+            o = self.waiter(e["url"], asked)
         finally:  # marked, then not merged (also when the waiter failed): every mark it set is taken back
             if marked and not (o is not None and o.ok and o.status == "merged"):
                 why_not = (o.status if o is not None else "") or "no verdict"
@@ -1560,7 +1685,7 @@ class Runner:
             self.on_base(e, why)  # on a red base: the repair lane, nobody blamed for the base's failures
         elif o.status == "held":
             if self.check_members([dict(e, head=None)], base):  # held for another reason: a counted try
-                self.retry([e], o.line)
+                self.retry([e], o.line, count=not asked.later(o))
         elif o.status == "changed":
             store.back_to_front(
                 self.root, [e["url"]], "it got a new commit while its checks ran; waits again"
@@ -1586,11 +1711,14 @@ class Runner:
         stopped = self.pr_run_stopped(e)
         if stopped and stopped != "on_base":
             return True
-        ended: list[tuple[str, str, str] | None] = []
+        ended: list[tuple[str, str, str] | Later] = []
 
         def before(now: str) -> str:
             why = self.why_not([dict(e, head=head)], base)
-            said = (approved_merges(self.root) or {}).get(pr_key(e["url"]))
+            clicks = approved_merges(self.root)
+            if not why and clicks is None:
+                why = Later("the tickets could not be read")
+            said = (clicks or {}).get(pr_key(e["url"]))
             if why or now != head or not said or said["head"] != head:
                 return why or "the Merge on its card no longer stands for this commit"
             line = (
@@ -1600,13 +1728,27 @@ class Runner:
             ended.append(self.merge_said(e, said, line))
             return "the merge queue merges it itself"  # never the waiter: the review goes first
 
-        o = None if stopped else self.waiter(e["url"], before)
+        asked = _Asked(before)
+        o = None if stopped else self.waiter(e["url"], asked)
         if not ended and o is not None and o.status == "held" and not self.check_members([e], base):
             return True  # it waits for its security review, or it changed: settled there, the proof stays
+        silent = not ended and o is not None and (asked.later(o) or getattr(o, "unanswered", False))
+        since = float(e.get("silent_since") or 0)
+        if not silent or self.paused():  # a pause has no limit: the time starts over after it
+            if since:
+                store.set_state(self.root, e["url"], RUNNING, str(e.get("why") or ""), silent_since=0)
+            since = 0
+        if silent:
+            since = since or self.clock()
+            if self.clock() - since >= SILENT_SECS:
+                return False  # silent too long: a round of its own, which counts its tries
+            store.set_state(self.root, e["url"], RUNNING, o.line, silent_since=since)
+            self.retry([e], o.line, count=False)  # the proof stays: no second round for a missing answer
+            return True
         if not ended:  # the round that follows decides
             return False
-        if ended[0] is None:
-            self.retry([e], "the write limit had no room for the review", count=False)
+        if isinstance(ended[0], Later):
+            self.retry([e], ended[0], count=False)
         else:
             self.finish(e, *ended[0])
         return True
@@ -1689,7 +1831,8 @@ class Runner:
         if not self.mark(e["repo"], head, text):
             return "the queue's mark could not be set on it"
         marked.append(head)
-        return None
+        # the mark may have waited an hour for room: looked at once more (a reason takes the mark back)
+        return self.why_not([dict(e, head=head)], base)
 
     def on_base(self, e: dict, why: str = "") -> None:
         """One pull request in a queue group of its own, built on top of the base branch. A fork leaves the
@@ -1721,6 +1864,7 @@ class Runner:
             e.pop("newer", None)
             if e.pop("proved", None):
                 store.set_state(self.root, e["url"], RUNNING, "in the group being checked", proved=None)
+        self.until_on()
         ahead = self._ahead
         least = 1 if alone or ahead is not None else 2  # on top of a running group, one is a group too
         forks = [e for e in batch if e.get("fork")]
@@ -1903,10 +2047,13 @@ class Runner:
         elif mode == "shadow":  # next to GitHub's run; GitHub's verdict decides
             shadow = _Shadow(self, repo, sha, on, label)
             started.append(shadow)
-        # the develop rule requires the mark (a green local check has set it already)
-        if local is None and not self.mark(repo, sha, "Built by the orch merge queue"):
+        # the develop rule requires the mark (a green local check has set it already). A proof group never merges, so
+        # it needs none: one write less
+        proof = len(inside) == 1 and bool(inside[0].get("proof"))
+        if local is None and not proof and not self.mark(repo, sha, "Built by the orch merge queue"):
             self.retry(inside, "the queue's mark was not set on the group commit")
             return []
+        self.until_on()  # paused since the round began: no new group is opened
         good = self.check_members(inside, base)  # just before the group pull request is opened
         if len(good) < len(inside):  # someone changed: this branch is not used (tidy deletes it)
             return self.group(good, alone)
@@ -1932,7 +2079,7 @@ class Runner:
             self._since_lone = 0
         for e in inside:
             store.set_state(self.root, e["url"], RUNNING, f"in the group {url}", group=url)
-        if len(inside) == 1 and inside[0].get("proof"):
+        if proof:
             return self._proof(repo, base, url, inside[0])
         if self._ahead is not None:
             for e in inside:
@@ -2178,15 +2325,42 @@ class Runner:
         """The waiter, plus ONE rerun of the failed jobs when the group is red only in known flaky checks; red
         again, the caller splits it as before. Runs before tidy, so the group pull request stays open."""
 
+        asked = _Asked(before)
+
         def call():
-            return self.waiter(url, before) if stop is None else self.waiter(url, before, stop=stop)
+            o = self.waiter(url, asked) if stop is None else self.waiter(url, asked, stop=stop)
+            if asked.later(o):
+                o.unanswered = True
+            return o
 
         with self.watching(url, inside[0]["base"], inside):
             o = call()
             if self.flaky_rerun(repo, url, o, inside, self.stop_for(url, stop)):
                 o = call()
+            o = self.keep_green(url, o, call, self.stop_for(url, stop))
         if o.status == "stopped":
             self.cancel_rest(repo, url)
+        return o
+
+    def keep_green(self, url: str, o, call, stop):
+        """No answer is no "no" (30 Dec: two groups green after 20 minutes were thrown away because GitHub did not
+        say which login gh uses). The group stays as it is and the waiter is called again: it reads the checks,
+        what landed on the base branch and every member anew, so nothing old is merged. For SILENT_SECS at most; a
+        pause (`orch pause`) has no limit."""
+        since, said = self.clock(), ""
+        while getattr(o, "unanswered", False):
+            if self.paused():
+                since = self.clock()
+            elif self.clock() - since >= SILENT_SECS:
+                break
+            if o.line != said:
+                said = o.line
+                self.log(f"The group {url} is kept and its merge is tried again: {o.line}")
+            self.sleep(KEEP_SECS)
+            # a member that changed or was taken out ends the group all the same
+            if self.paused() and not stop():
+                continue
+            o = call()
         return o
 
     def flaky_rerun(self, repo: str, url: str, o, inside: list[dict], stop=None) -> bool:
@@ -2273,7 +2447,8 @@ class Runner:
     def follow(self, lead: Lead) -> None:
         """Build the next group on top of the running one (beside it when it is a part of a red group) and
         check it at the same time."""
-        if lead.done.is_set():  # it ended already: the next round starts from the base branch
+        # it ended already: the next round starts from the base branch
+        if lead.done.is_set() or self.paused():
             return
         batch = self.next_batch(follow=lead)
         if not batch:
@@ -2292,8 +2467,13 @@ class Runner:
 
     def _after_lead(self, lead: Lead) -> str | None:
         """Right before the merge of a group on top of another: that one must have ended merged."""
-        if not lead.done.wait(LEAD_WAIT_SECS):
-            return f"the group {lead.url} before it did not end in time"
+        left = LEAD_WAIT_SECS
+        while not lead.done.wait(min(left, LEAD_STEP_SECS)):
+            if why := self.paused():  # a pause has no limit: keep_green holds the green result and asks again
+                return Later(why)
+            left -= LEAD_STEP_SECS
+            if left <= 0:
+                return f"the group {lead.url} before it did not end in time"
         return lead.failed() or (self.base_moved(lead) if lead.beside else None)
 
     def base_moved(self, lead: Lead) -> str | None:
@@ -2303,7 +2483,7 @@ class Runner:
         try:
             now = self.make_git(lead.repo).fetch(lead.base, [])["base"]
         except Exception:  # noqa: BLE001 - not known to stand still: not merged
-            return f"{lead.base} could not be read before the merge beside the group {lead.url}"
+            return Later(f"{lead.base} could not be read before the merge beside the group {lead.url}")
         if not lead.on or now != lead.on:
             return f"{lead.base} moved while it was checked beside the group {lead.url}"
         return None
@@ -2358,7 +2538,13 @@ class Runner:
             o = self.waiter(url, None, merge=False)
         if o.status == "stopped":
             self.cancel_rest(repo, url)
-        self.tidy()  # never merged here: the group pull request is closed, its branch deleted
+        try:
+            return self._proved(repo, base, url, e, o)
+        finally:  # never merged here: its branch goes, after the mark and the merge the person waits for
+            self.tidy()
+
+    def _proved(self, repo: str, base: str, url: str, e: dict, o) -> list[dict]:
+        """What the ended checks of a proof group mean (_proof)."""
         unknown = bool(getattr(getattr(o, "verdict", None), "unknown", False))
         if o.ok and o.status == "checks passed":
             if not self.check_members([e], base):  # it changed meanwhile: settled there
@@ -2373,12 +2559,10 @@ class Runner:
             said = (approved_merges(self.root) or {}).get(pr_key(e["url"]))
             if said and said["head"] == e["head"]:  # the person said Merge on this commit (ORCH-1118)
                 got = self.merge_said(e, said, line)
-                if got is None:
-                    self.retry(  # no room is no fault of the pull request: no try used, like NO_ROOM
-                        [e],
-                        f"its group {url} was green, but the write limit had no room for the review",
-                        count=False,
-                    )
+                if isinstance(
+                    got, Later
+                ):  # no fault of the pull request: no try used, like NO_ROOM; the proof stays
+                    self.retry([e], f"its group {url} was green, but {got}", count=False)
                 else:
                     self.finish(e, *got)
                 return []
@@ -2395,17 +2579,28 @@ class Runner:
         self.retry([e], f"the group {url} gave no verdict: {o.line}")
         return []
 
-    def merge_said(self, e: dict, said: dict, line: str) -> tuple[str, str, str] | None:
+    def merge_said(self, e: dict, said: dict, line: str) -> tuple[str, str, str] | Later:
         """ORCH-1118 (#2829): a person answered Merge on the card of their own pull request, and GitHub never
         takes a review from the author. The queue approves that very commit with its own login (the code
         owner's review, when the rules count it) and merges the pull request itself. (state, line, status), or
-        None when the write limit had no room (it waits in line again)."""
+        Later (it waits in line again, the next round settles it): the write limit had no room, or after the wait for
+        it the pull request may not be merged any more or the Merge no longer stands."""
         u, card = e["url"], said["card"]
         approve, merge = getattr(self.gh, "approve", None), getattr(self.gh, "merge_pr", None)
         if approve is None or merge is None:
             return OUT, line + f"a person merges it on GitHub ({card} said Merge).", "owner merges"
         if not self.take("other", f"{u} review"):
-            return None
+            return Later("the write limit had no room for the review")
+        why = self.why_not([e], str(e.get("base") or ""))  # that may have taken an hour
+        clicks = None if why else approved_merges(self.root)
+        if not why and (clicks or {}).get(pr_key(u), {}).get("head") != e["head"]:
+            why = (
+                "the tickets could not be read"
+                if clicks is None
+                else "the Merge on its card no longer stands"
+            )
+        if why:
+            return Later(why)
         body = f"{said['by']} said Merge on the orch Merge card {card}; the merge queue checked it green."
         why = approve(u, e["head"], body)
         if why:
@@ -2527,30 +2722,35 @@ class Runner:
         except Exception as e:  # noqa: BLE001 - the note stays; the next round or runner tries again
             self.log(f"Group branches were not cleaned up now ({e.__class__.__name__}: {str(e)[:120]}).")
 
+    def _tidy_room(self, what: str) -> bool:
+        """A place of the write limit for the clean-up. While others are in line it never waits for the next hour, and
+        it leaves the last third of the hour to the pushes and marks of the next groups (ghlimit.kept)."""
+        if self._take is not None or not store.waiting(self.root):
+            return self.take("other", what)
+        return self._limit_take("other", what, wait=TIDY_WAIT_SECS, helper=True)
+
     def _tidy(self) -> None:
         for g in store.groups(self.root):
-            repo, branch, url = g["repo"], g["branch"], g.get("url")
+            repo, branch, url, still_open = g["repo"], g["branch"], g.get("url"), False
             if branch in self._live:  # its checks run now (a group with the next one on top of it)
                 continue
             if url and not g.get("closed"):
                 v = self.gh.pr(url)
                 if v is None and self.gh.login() is None:  # GitHub does not answer at all: next round, no try
                     continue
-                # not shown while GitHub answers (gone, or not readable): the delete below closes it and counts
-                # its tries, so the record is never skipped forever (ORCH-3982)
-                if v is not None and v.get("state") == "OPEN":
-                    if not self.take("other", f"{url} close"):
-                        continue  # no room: next round
-                    if self.gh.close(url):
-                        store.change_group(self.root, repo, branch, closed=True)
-                    # a close GitHub refused: deleting the branch below closes the pull request too
-                elif v is not None:
+                # not shown while GitHub answers (gone, or not readable): the delete below counts its tries, so the
+                # record is never skipped forever (ORCH-3982)
+                still_open = v is not None and v.get("state") == "OPEN"
+                if v is not None and not still_open:
                     store.change_group(self.root, repo, branch, closed=True)
-            if not self.take("other", f"{repo} delete {branch}"):
-                continue
+            if not self._tidy_room(f"{repo} delete {branch}"):
+                break  # nor for the ones after it: next round
+            # GitHub closes an open group pull request with its branch
             if self.gh.delete_branch(repo, branch):
                 store.change_group(self.root, repo, branch, drop=True)
                 continue
+            if still_open and self._tidy_room(f"{url} close") and self.gh.close(url):
+                store.change_group(self.root, repo, branch, closed=True)
             tries = int(g.get("tries") or 0) + 1
             if tries >= TIDY_TRIES:
                 self.log(
@@ -2942,14 +3142,19 @@ def _no_answer(x: Exception) -> bool:
 
 
 def _card_at(root: Path, url: str, head: str) -> str | None:
-    """The ticket with a Merge card, answered or not, for exactly this commit of the pull request."""
-    from orch import review, tickets
+    """The ticket with a Merge card, answered or not, for exactly this commit of the pull request. Not one that was
+    taken back, or whose answer orch did not record (ORCH-6686): no person can click that one."""
+    from orch import review, startnote, tickets
 
     for t in tickets.list_all(root):
         for q in t.get("questions") or []:
             u = review.merge_url(q) if isinstance(q, dict) else None
             act = q.get("action") if u else None
             if u and pr_key(u) == pr_key(url) and isinstance(act, dict) and act.get("head") == head:
+                if q.get("answer") is not None and (
+                    tickets.taken_back_text(q) or not startnote.answer_here(root, t.get("id"), q)
+                ):
+                    continue
                 return str(t.get("key") or t.get("id"))
     return None
 
@@ -3152,6 +3357,8 @@ def admit(root: Path, gh, url: str) -> dict:
         raise Refused(f"{url} is closed; not queued.")
     if v.get("isDraft"):
         raise Refused(f"{url} is a draft: mark it ready, then add it again.")
+    if other := other_address(url, v):
+        raise Refused(f"{other}; not queued.")
     bases = settings.bases(root)
     b = v.get("baseRefName") or ""
     if b not in bases:
@@ -3249,48 +3456,78 @@ def pr_key(url: str) -> str | None:
     return f"{m[1].lower()}#{int(m[2])}" if m else None
 
 
+def other_address(url: str, v: dict) -> str:
+    """Why GitHub's pull request `v`, read at `url`, is not taken under that address, or "". GitHub leads the old
+    name of a renamed or moved repository on to the new one, and a Merge card is known by its address: under the
+    other one the queue would merge past it (ORCH-6686)."""
+    now = v.get("url")
+    if not now or pr_key(now) == pr_key(url):
+        return ""
+    return f"{url} is {now} now (its repository was renamed or moved): link and add it with that address"
+
+
+def _says_merge(q: dict) -> bool:
+    """The answer on this Merge card is Merge, and it was not taken back. Read from the file: anything may be there."""
+    from orch import tickets
+
+    d = q.get("decision")
+    return isinstance(d, dict) and d.get("action") == "approve" and not tickets.taken_back_text(q)
+
+
 def approved_merges(root: Path) -> dict[str, dict] | None:
     """{pull request key: {card, head, by, ticket}} for every pull request whose Merge card a person on this machine
     answered Merge that did not merge it (ORCH-1118: their own pull request, which GitHub wants another login to
     approve): the queue may merge exactly that commit. The newest answer on a pull request's Merge cards decides:
-    a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge. None when
-    the tickets cannot be read."""
-    from orch import history, review, tickets
+    a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge, and at the
+    very same time the one that is no Merge counts. An answer
+    orch did not record (startnote.answer_here) is never a Merge. It may be a person's "send back" from another
+    computer, so one that is no Merge still ends an earlier one, unless its time lies ahead of now: that would
+    also end the Merge a person says next. None when the tickets cannot be read."""
+    from orch import history, review, startnote, tickets
 
     newest: dict[str, tuple[str, dict | None]] = {}
+
+    def heard(k: str, at: str, said: dict | None) -> None:
+        if k not in newest or (at, said is None) >= (newest[k][0], newest[k][1] is None):
+            newest[k] = (at, said)
+
     try:
         rows = tickets.list_all(root)
     except Exception:  # noqa: BLE001 - unreadable tickets: nothing counts as said
         return None
+    if startnote.unreadable(root):  # nobody can tell which answers a helper wrote or took out
+        return None
+    for u, at in startnote.lost_merges(
+        root, rows
+    ):  # an answer taken out of its ticket still ends an older one
+        if k := pr_key(u):
+            heard(k, at, None)
     for raw in rows:
         if not any(isinstance(q, dict) and review.merge_url(q) for q in raw.get("questions") or []):
             continue  # no Merge card: nothing to prove (read every round now, ORCH-6107)
-        t = history.shown_ticket(root, raw)  # answered_by: as proven on this machine
-        for q in t.get("questions") or []:
+        t = history.acted_ticket(root, raw)  # answered_by: as proven on this machine
+        for q, stored in zip(t.get("questions") or [], raw.get("questions") or [], strict=True):
             if not isinstance(q, dict) or q.get("answer") is None:
                 continue
             u = review.merge_url(q)
             k = pr_key(u) if u else None
             if not k:
                 continue
+            at = str(q.get("answered_at") or "")
+            merge = _says_merge(q)
+            if not startnote.answer_here(root, raw.get("id"), stored) and (merge or at > tickets.now()):
+                continue
             by = str(q.get("answered_by") or "")
             head = (q.get("action") or {}).get("head") if isinstance(q.get("action"), dict) else None
             said = None
-            if (
-                not tickets.taken_back_text(q)
-                and by.startswith("human:")
-                and (q.get("decision") or {}).get("action") == "approve"
-                and head
-            ):
+            if merge and by.startswith("human:") and head:
                 said = {
                     "card": f"{t.get('key') or t.get('id')} {q.get('id')}",
                     "head": str(head),
                     "by": by,
                     "ticket": str(t.get("id") or ""),
                 }
-            at = str(q.get("answered_at") or "")
-            if k not in newest or at >= newest[k][0]:
-                newest[k] = (at, said)
+            heard(k, at, said)
     return {k: said for k, (_, said) in newest.items() if said}
 
 
@@ -3323,14 +3560,41 @@ def move_clicked_up(root: Path, gh, log=lambda s: None) -> None:
         _tell_ticket(root, r.get("ticket") or yes["ticket"], u, text, "next to merge", merged=False)
 
 
+def _unread(root: Path) -> str:
+    """Why merge_cards gave None, for the log: orch's own note of Merge cards says itself what to do."""
+    from orch import startnote
+
+    try:
+        startnote.carded(root)
+    except Exception as x:  # noqa: BLE001 - said, never raised
+        return str(x)
+    return "The tickets could not be read."
+
+
 def merge_cards(root: Path) -> dict[str, str] | None:
     """{pull request key: ticket key} for every unanswered Merge card in the workspace: a person merges those.
-    None when the tickets cannot be read (the caller then merges nothing)."""
-    from orch import review, ticketindex
+    None when the tickets cannot be read (the caller then merges nothing).
+    A helper in the sandbox (ORCH-6686) can make its card look answered or gone, so every entry orch made a Merge
+    card for while it was on (startnote.carded) is marked `check_only` too: the queue then only checks it, and merges
+    it on nothing but the person's click orch recorded (approved_merges)."""
+    from orch import review, startnote, ticketindex, tickets
 
     out = {}
     try:
-        rows = ticketindex.load_where(root, lambda r: r["questions_open"])  # only their files (ORCH-5741)
+        if startnote.counts(root):
+            rows = tickets.list_all(root, include_general=True)  # never by an index a helper may have changed
+            ever = startnote.carded(root, rows)
+        else:
+            rows = ticketindex.load_where(root, lambda r: r["questions_open"])  # only their files (ORCH-5741)
+            ever = startnote.carded(root)
+        if ever:
+            line = [
+                r["url"]
+                for r in store.read(root)
+                if r.get("state") not in FINISHED and not r.get("check_only")
+            ]
+            if held := {u for u in line if pr_key(u) in ever}:
+                store.only_check(root, held)
     except Exception:  # noqa: BLE001 - unreadable tickets: fail closed
         return None
     for t in rows:

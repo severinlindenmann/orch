@@ -124,6 +124,8 @@ def test_a_new_workspace_server_says_it_waits_for_a_persons_ok(ws, monkeypatch):
     row = _item(model.build(ws), "files")
     assert row["looks"] and row["looks"][0]["say"] == "Helpers get it after your OK."
     assert row["looks"][0]["fix"] == "It is a program on this computer: npx files-mcp."
+    assert row["waits"] is True  # ORCH-6733: its panel names no helper tool as seeing it yet
+    assert "reach" not in row
 
 
 def test_the_allow_button_says_yes_to_exactly_what_the_page_shows(ws, monkeypatch):
@@ -225,6 +227,29 @@ def test_a_program_the_relay_admin_shared_says_what_waits(ws, monkeypatch):
     )
     mcplist.approve(ws, "crm", checked=True)
     assert _item(model.build(ws), "crm")["looks"] == []
+
+
+def test_a_server_with_the_team_sign_in_offers_no_sign_in(ws, monkeypatch):
+    """ORCH-5192: the relay admin signed in once; the workspace only sees who did, and turns it off for itself."""
+    from orch import mcplist, net
+
+    kept = {}
+    monkeypatch.setattr(mcplist, "_record", lambda root: dict(kept))
+    monkeypatch.setattr(mcplist, "_write_record", lambda root, rec: kept.update(rec))
+    monkeypatch.setattr(mcplist, "_record_lock", lambda root: contextlib.nullcontext())
+    _ws_server(ws, "crm", {"url": "https://own.example/mcp"})
+    mcplist.record_admin(ws, {}, {"crm": {"label": "Customer list"}})
+    assert _item(model.build(ws), "crm")["where"] == "workspace"  # no relay here: nothing about it shows
+    net.secrets_dir(ws).mkdir(parents=True, exist_ok=True)
+    (net.secrets_dir(ws) / "relay.json").write_text("{}")
+    mcplist.block(ws, "crm", ["delete_customer"])
+    (row,) = [i for i in model.build(ws)["services"] if i.get("server") == "crm"]
+    assert (row["name"], row["where"]) == ("Customer list", "admin")
+    assert (row["signin"], row["signin_state"]) == ("Signed in by your relay admin", "connected")
+    assert "sign_in" not in row and row["looks"] == [] and row["blocked"] == "delete_customer"
+    assert "instead of this workspace's own" in row["description"] and "own.example" not in json.dumps(row)
+    assert model._on_orch_list(ws, row) and model._mark(ws, "crm", True)
+    assert not next(i for i in model.build(ws)["services"] if i.get("server") == "crm")["on"]
 
 
 def test_a_server_names_its_blocked_tools_also_while_it_waits_for_the_ok(ws, monkeypatch):

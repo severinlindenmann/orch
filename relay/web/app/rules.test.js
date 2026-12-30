@@ -96,6 +96,16 @@ test('linkParts: a 64 KiB run of closing brackets does not freeze the page', () 
     assert.deepStrictEqual(parts.filter((p) => p.href).map((p) => p.href), [tail[0] === '(' ? 'https://x.ch/()' : 'https://x.ch/']);
   }
 });
+
+test('a text the workspace did not accept is marked, a normal reply is not (ORCH-6737)', () => {
+  const ids = R.refusedIds([
+    { reply_to: 'm_a', text: 'The workspace did not accept it: this browser is not tied to a person yet.' },
+    { reply_to: 'm_b', text: 'Got it' },
+    { text: 'The workspace did not accept it' },
+  ]);
+  assert.deepEqual([...ids], ['m_a']);
+});
+
 // ORCH-5400: the button that puts something live has one name, as on the Review page (review.js liveWord)
 test('reviewButtons: Merge, and a plain yes on a link card, say Put it live', () => {
   const yes = (c) => R.reviewButtons(c)[0].label;
@@ -112,6 +122,16 @@ test('groupsOf: my devices are me, another person is not, a second copy is left 
   const items = [copy('m1', 1, { id: 'o1', from: 'ph_browser' }), copy('m2', 2, { id: 'o2', from: 'ph_myphone' }), copy('m3', 3, { id: 'o3', from: 'ph_ben' }), copy('m4', 4, { id: 'o1', from: 'ph_browser' })];
   const lines = R.groupsOf(items, { [host]: 'Alpha' }, ['ph_browser', 'ph_myphone'])[0].lines;
   assert.deepStrictEqual(lines.map((l) => [l.sender, l.origin]), [['you', 'o1'], ['you', 'o2'], ['other', 'o3']]);
+});
+
+// ORCH-6583: every member gets the file, and an app shows it with the words it came with
+test('groupsOf: a file stands in the bubble of its words, a file without words is one bubble', () => {
+  const host = 'ws_aaaaaaaaaa', group = { id: 'grp_t_abc123', host, title: 'Launch', members: [{ ws: host, name: 'Alpha' }] };
+  const item = (seq, body) => ({ message: { id: 'm' + seq, from: host, to: 'phones', ticket: 't_abc123', created_at: '2026-12-28T10:0' + seq + ':00Z', body: { by: 'you', group: { ...group, seq }, ...body } } });
+  const file = (seq, text, name) => item(seq, { text: name, echo_of: text, origin: { id: 'f' + seq, from: 'ph_ben' }, shared_files: ['b_' + seq], update: { kind: 'note' }, ticket_view: { attachments: [{ blob_id: 'b_' + seq, name, size: 9 }] } });
+  const items = [file(3, 'o1', 'b.pdf'), item(1, { text: 'Two bills', origin: { id: 'o1', from: 'ph_ben' } }), file(2, 'o1', 'a.pdf'), file(4, 'o4', 'alone.pdf')];
+  const lines = R.groupsOf(items, { [host]: 'Alpha' }, ['ph_me'])[0].lines;
+  assert.deepStrictEqual(lines.map((l) => [l.origin, l.text, l.files.map((f) => f.name)]), [['o1', 'Two bills', ['a.pdf', 'b.pdf']], ['o4', '', ['alone.pdf']]]);
 });
 
 // ORCH-5924: a tap on the name of a file that is still on the computer

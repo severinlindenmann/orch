@@ -1,5 +1,5 @@
-"""Helper sandbox, step 1 (ORCH-4379, plan ORCH-4110): the setting, the start line, the refusal under
-`required`. Nothing is enforced yet: every engine says "not limited yet" until its own step builds it.
+"""Helper sandbox (ORCH-4379, plan ORCH-4110): the setting, the start line, the refusal under `required`. The
+engines limit (sandboxrun): macOS and Linux do, a system without one says "not limited yet".
 
 The setting is kept per machine in the orch home, keyed by the workspace's real path, never in the
 workspace (like the permission mode): a committed .orch/config.toml or a helper editing workspace files cannot
@@ -10,6 +10,8 @@ The engines of later steps keep the orch home out of a helper's reach.
              the start when this computer cannot limit)
     network  off | list (the helper's AI service and the addresses in `hosts`) | open
     hosts    the person's extra addresses for `list`
+    engine   system (this system's own) | kiri (a Linux server only: each helper in its own Kiri container,
+             sandbox_kiri; never Docker, never a laptop). The workspace only, and only a person changes it.
 
 Off is the default, and off changes nothing: no line at a start, no field on a run, no file.
 
@@ -31,28 +33,46 @@ from orch.errors import Refused
 MODES = ("off", "on", "required")  # stricter to the right
 NETWORKS = ("open", "list", "off")  # stricter to the right
 DEFAULT = {"mode": "off", "network": "open", "hosts": []}
-KEYS = ("sandbox.mode", "sandbox.network", "sandbox.hosts")
+ENGINE_CHOICES = ("system", "kiri")
+KEYS = ("sandbox.mode", "sandbox.network", "sandbox.hosts", "sandbox.engine")
 TICKET_KEYS = ("sandbox.mode", "sandbox.network")
 CLEAR = "workspace"  # `orch config set sandbox.mode workspace --ticket <id>`: the workspace's value again
 MAX_HOSTS = 50
 _LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
 _HOST = re.compile(rf"^(?=.{{1,253}}\Z){_LABEL}(\.{_LABEL})*(:[0-9]{{1,5}})?\Z")
 _TID = re.compile(r"^t_[a-z0-9]{1,32}\Z")
+# the engines give a helper its way out and its temp folder by these names alone (`env -i` drops them)
+CLEARED_ENV = (
+    " A command that clears the environment (such as env -i) must pass on HTTP_PROXY, HTTPS_PROXY and "
+    "TMPDIR, or it reaches no address and has no temp folder."
+)
 
-# One engine per system: the step that builds it sets `limits` once every escape test passes there.
+# One engine per system, in the module named here (sandboxrun says what it must offer): the step that builds
+# it sets `limits` once every escape test passes there.
 ENGINES = {
-    "darwin": {"system": "macOS", "engine": "Seatbelt", "limits": False},
-    "linux": {"system": "Linux", "engine": "bubblewrap", "limits": False},
-    "win32": {"system": "Windows", "engine": "AppContainer", "limits": False},
+    "darwin": {"system": "macOS", "engine": "Seatbelt", "limits": True, "module": "sandbox_macos"},
+    "linux": {"system": "Linux", "engine": "bubblewrap", "limits": True, "module": "sandbox_linux"},
+    "win32": {"system": "Windows", "engine": "AppContainer", "limits": False, "module": "sandbox_windows"},
 }
 
 
-def engine(platform: str | None = None) -> dict:
-    """The engine that would limit helpers on this computer, and whether it does yet."""
+KIRI = {"system": "Linux", "engine": "Kiri", "limits": True, "module": "sandbox_kiri"}
+
+
+def engine(platform: str | None = None, root: Path | None = None) -> dict:
+    """The engine that would limit helpers on this computer, and whether it does yet. root: the workspace,
+    which may have chosen Kiri containers on a Linux server."""
     p = platform or sys.platform
     key = "linux" if p.startswith("linux") else p
+    if key == "linux" and root is not None and chosen(root) == "kiri":
+        return dict(KIRI)
     e = ENGINES.get(key) or {"system": p, "engine": "none", "limits": False}
     return dict(e)
+
+
+def chosen(root: Path) -> str:
+    """The workspace's sandbox.engine."""
+    return _mine(root).get("engine", "system")
 
 
 # ------------------------------------------------------------------ storage (orch home)
@@ -94,6 +114,8 @@ def _entry(root: Path, doc: dict, p: Path) -> dict:
     mine = doc.get(config._perm_key(root), {})
     if not isinstance(mine, dict) or not isinstance(mine.get("tickets", {}), dict):
         raise _unreadable(p)
+    if mine.get("engine", "system") not in ENGINE_CHOICES:
+        raise _unreadable(p)
     for d in (mine, *mine.get("tickets", {}).values()):
         if not isinstance(d, dict) or d.get("mode", "off") not in MODES:
             raise _unreadable(p)
@@ -120,12 +142,32 @@ def _save(root: Path, change) -> None:
     from orch import config
 
     p = _file()
-    with config._writing(p.with_name(".sandbox.lock"), p):
-        doc = _doc(p)
-        mine = dict(_entry(root, doc, p))
-        change(mine)
-        doc[config._perm_key(root)] = mine
-        config._write_private(p, doc)
+    try:
+        with config._writing(p.with_name(".sandbox.lock"), p):
+            doc = _doc(p)
+            mine = dict(_entry(root, doc, p))
+            change(mine)
+            doc[config._perm_key(root)] = mine
+            config._write_private(p, doc)
+    except OSError as e:  # the engines close the orch home to a helper
+        raise Refused(
+            f"orch cannot save the sandbox settings ({p}: {e.strerror}). A helper in the sandbox cannot "
+            "change them, not even to make them stricter: ask the person on your ticket with orch ask."
+        ) from None
+
+
+def chat_id(root: Path) -> str | None:
+    """The Chat's ticket as noted when the sandbox was first switched on, or when the Chat was made later.
+    Never from the ticket files: a helper could make its own ticket the Chat, which may do more."""
+    tid = _mine(root).get("chat")
+    return tid if isinstance(tid, str) else None
+
+
+def note_chat(root: Path, tid: str) -> None:
+    """orch made the Chat's ticket. Nothing to note while the sandbox was never on here."""
+    with contextlib.suppress(Refused, OSError):
+        if "chat" in _mine(root):
+            _save(root, lambda mine: mine.update(chat=tid))
 
 
 def _workspace(mine: dict) -> dict:
@@ -141,10 +183,10 @@ def listed(root: Path) -> dict:
     """For the list of all settings: {} while it was left at its default, so that list stays as it was. A file
     that cannot be read says so."""
     try:
-        s = workspace(root)
+        s = {**workspace(root), "engine": chosen(root)}
     except Refused:
         return dict.fromkeys(KEYS, "cannot be read")
-    if s == DEFAULT:
+    if s == {**DEFAULT, "engine": "system"}:
         return {}
     return {k: ",".join(v) if isinstance(v := s[k.split(".", 1)[1]], list) else v for k in KEYS}
 
@@ -170,6 +212,79 @@ def effective(root: Path | None, tid: str | None = None) -> dict:
     return _effective(_mine(root) if root is not None else {}, tid)
 
 
+def any_on(root: Path) -> bool:
+    """The sandbox is on for the workspace or for one of its tickets."""
+    return _on_somewhere(_mine(root))
+
+
+def off_commands(root: Path) -> list[str]:
+    """The commands that turn off everything any_on counts: the workspace's own setting and each ticket's."""
+    mine = _mine(root)
+    out = ["orch config set sandbox.mode off"] if mine.get("mode", "off") != "off" else []
+    return out + [
+        f"orch config set sandbox.mode {CLEAR} --ticket {tid}"
+        for tid, d in sorted(mine.get("tickets", {}).items())
+        if _TID.match(tid) and d.get("mode", "off") != "off"  # printed to be copied: only a real id
+    ]
+
+
+def _on_somewhere(mine: dict) -> bool:
+    return any(d.get("mode", "off") != "off" for d in (mine, *mine.get("tickets", {}).values()))
+
+
+def _note_answers(root: Path) -> None:
+    from orch import startnote
+
+    startnote.answers_stand(root)  # ORCH-6679: from here on only a noted answer is acted on
+
+
+def fields_noted(root: Path) -> list[str]:
+    """The recorded fields (startnote.recorded_fields) whose values in the files were taken in here."""
+    got = _mine(root).get("fields")
+    return [n for n in got if isinstance(n, str)] if isinstance(got, list) else []
+
+
+def asked_noted(root: Path) -> bool:
+    """The open questions and the messages the tickets were made for were taken in here (ORCH-6680)."""
+    return _mine(root).get("asked") is True
+
+
+def note_fields(root: Path) -> None:
+    """A workspace that had the sandbox on before orch recorded fields: take in what the files say, once
+    (ORCH-6687). A field that is new after that (an add-on installed later) begins with nothing: a helper may
+    have written what stands there. So that there was none is noted too. The open questions and the messages
+    tickets were made for are taken in once in the same way (ORCH-6680), and again after a person deleted the
+    damaged note (startnote.lost)."""
+    from orch import startnote
+
+    names, gone = startnote.recorded_fields(root), asked_noted(root) and startnote.lost(root)
+    if asked_noted(root) and not gone and "fields" in _mine(root) and set(names) <= set(fields_noted(root)):
+        return
+
+    def change(mine: dict) -> None:
+        startnote.fields_stand(root, [] if "fields" in mine else names, made="asked" not in mine or gone)
+        mine["asked"] = True
+        mine["fields"] = sorted({*(mine.get("fields") or ()), *names})
+
+    _save(root, change)
+
+
+def _note_refused(root: Path) -> None:
+    from orch import startnote
+
+    startnote.answers_refused(root)
+
+
+def limiting(root: Path | None, tid: str | None = None) -> bool:
+    """Is a helper of this ticket limited here: the sandbox is not off and this system has an engine?"""
+    if not engine()["limits"]:
+        return False
+    try:
+        return effective(root, tid)["mode"] != "off"
+    except Refused:  # settings nobody can read: never taken for off
+        return True
+
+
 def looser(s: dict, than: dict) -> bool:
     """Would a run under the limits `s` reach more than one under `than` (both as effective() gives them)?"""
     if than["mode"] == "off":
@@ -186,6 +301,10 @@ def looser(s: dict, than: dict) -> bool:
 
 def _parse(key: str, value: str):
     v = str(value).strip().lower()
+    if key == "sandbox.engine":
+        if v not in ENGINE_CHOICES:
+            raise Refused(f"'{value}' is not a sandbox engine. Pick one of: {', '.join(ENGINE_CHOICES)}.")
+        return v
     if key == "sandbox.mode":
         if v not in MODES:
             raise Refused(f"'{value}' is not a sandbox mode. Pick one of: {', '.join(MODES)}.")
@@ -214,6 +333,8 @@ def _wider(mine: dict, key: str, value: str, tid: str | None) -> bool:
         return True
     now = _effective(mine, tid)
     name = key.split(".", 1)[1]
+    if name == "engine":  # neither is stricter, and Kiri's engine access is as much as root's: a person's
+        return new != mine.get("engine", "system")
     if new is None:  # back to the workspace's value: wider whenever the ticket has a value of its own, also
         # one that equals the workspace's today (it would still hold when the workspace gets looser)
         return name in mine.get("tickets", {}).get(tid, {})
@@ -245,7 +366,9 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
     if key not in KEYS:
         raise Refused(f"Unknown sandbox setting {key}.")
     if tid:
-        tid = _check_tid(root, tid)
+        # taking a ticket's own setting away works also when the ticket is gone, else it would stay for good
+        if str(value).strip().lower() != CLEAR or tid not in _mine(root).get("tickets", {}):
+            tid = _check_tid(root, tid)
         if key not in TICKET_KEYS:
             raise Refused("A ticket narrows only sandbox.mode and sandbox.network.")
     if (
@@ -260,20 +383,43 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
             f"{engine()['system']}: "
             "it would stop every helper start. Ask the person on your ticket with orch ask."
         )
+    from orch import startnote, tickets
+
     name = key.split(".", 1)[1]
     clear = bool(tid) and str(value).strip().lower() == CLEAR
     new = None if clear else _parse(key, value)
+    if key == "sandbox.engine" and new == "kiri":
+        from orch import sandbox_kiri
+
+        if no := sandbox_kiri.not_a_server():
+            raise Refused(no)
+
+    went_on: list[bool] = []
 
     def change(mine: dict) -> None:
         if not person and _wider(mine, key, value, tid):  # against what is in force under the lock
             target = f" --ticket {tid}" if tid else ""
+            what, ask = (
+                ("Only a person chooses what runs helpers in the sandbox.", "Change what runs helpers?")
+                if key == "sandbox.engine"
+                else ("Only a person loosens the sandbox; making it stricter is fine.", "Loosen the sandbox?")
+            )
             raise Refused(
-                "Only a person loosens the sandbox; making it stricter is fine. Ask with a card they run "
-                'themselves: orch ask <ticket> "Loosen the sandbox?" --run '
+                f"{what} Ask with a card they run "
+                f'themselves: orch ask <ticket> "{ask}" --run '
                 + shlex.quote(f"orch config set {key} {shlex.quote(str(value))}{target}")
             )
+        if name == "mode" and new not in (None, "off") and "chat" not in mine:
+            mine["chat"] = tickets.general_id(root)  # no helper was limited before, so the files say it
+        was_on = _on_somewhere(mine)
+        if name == "mode" and new not in (None, "off") and not was_on:
+            _note_answers(root)
+            mine["fields"], mine["asked"] = startnote.recorded_fields(root), True
+            went_on.append(True)
         if not tid:
             mine[name] = new
+            if was_on and not _on_somewhere(mine):
+                _note_refused(root)
             return
         all_t = dict(mine.get("tickets", {}))
         own = dict(all_t.get(tid, {}))
@@ -286,8 +432,13 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
         else:
             all_t.pop(tid, None)
         mine["tickets"] = all_t
+        if was_on and not _on_somewhere(mine):
+            _note_refused(root)
 
     _save(root, change)
+    if went_on:
+        with contextlib.suppress(Refused, OSError):  # it is on all the same
+            startnote.came_meanwhile(root)
     return effective(root, tid)
 
 
@@ -300,18 +451,26 @@ def start_line(
     """One plain line for every run start: what the sandbox limits for this run, and whether this computer
     really limits it. elsewhere: the helper works on a spare computer, where this orch limits nothing."""
     s = effective(root, tid)
-    e = engine(platform)
+    e = engine(platform, root)
     whose = " (narrowed for this ticket)" if s.get("narrowed") else ""
     if s["mode"] == "off":
         return "Sandbox off: this helper can read and change every file you can and reach any address."
+    only = "only its AI service"
     net = {
-        "off": "only its AI service",
-        "list": f"only its AI service and {len(s['hosts'])} more address"
+        "off": only,
+        "list": f"{only} and {len(s['hosts'])} more address"
         + ("" if len(s["hosts"]) == 1 else "es")
-        + " (data can still leave through them)",
+        + " (data can still leave through them)"
+        if s["hosts"]
+        else only,
         "open": "any address",
     }[s["network"]]
-    meant = f"Sandbox {s['mode']}{whose}. Files: only the workspace and this ticket's copy. Network: {net}."
+    meant = (
+        f"Sandbox {s['mode']}{whose}. Files: only the workspace and this ticket's copy. Network: {net}. "
+        "orch commands: for this ticket only."
+    )
+    if e["engine"] == "Kiri" and not elsewhere:
+        meant += " Each helper runs in its own Kiri container."
     if elsewhere:
         return (
             f"{meant} Not limited: this helper works on a spare computer, where orch cannot limit it, so it "
@@ -348,21 +507,24 @@ def prompt_lines(root: Path | None, tid: str | None = None) -> list[str]:
     """For the helper's start text: only when the sandbox is not off."""
     if effective(root, tid)["mode"] == "off":
         return []
-    return [start_line(root, tid) + " Never try to get around it; ask the person on your ticket instead."]
+    from orch import sandbox_allow
+
+    return [
+        start_line(root, tid)
+        + " Never try to get around it; ask the person on your ticket instead. Write what you find beside "
+        "your work on this ticket (orch log): you cannot make or change other tickets."
+        + (CLEARED_ENV if limiting(root, tid) else "")
+        + (sandbox_allow.prompt_line(root, tid) if tid and limiting(root, tid) else "")
+    ]
 
 
-def wrap(argv: list[str], root: Path, tid: str | None = None) -> list[str]:
-    """The command line that runs `argv` inside this computer's engine. Step 1 has no engine: unchanged.
-    The steps that build an engine (Seatbelt, bubblewrap, AppContainer) put it here, and the escape tests
-    (sandboxescape) prove it before `limits` is set."""
-    return list(argv)
-
-
-def check_bind(root: Path, rec: dict, tid: str, name: str) -> None:
-    """A session that runs already (rec: its run record) takes over ticket tid (sessions.bind): only when the
+def check_bind(root: Path, run: str | None, tid: str, name: str) -> None:
+    """A session that runs already (its run) takes over ticket tid (sessions.bind): only when the
     ticket asks for nothing stricter than the session was started with; a running program cannot be limited
-    afterwards. No limits on its record: it was started with the sandbox off."""
-    began = {**DEFAULT, **(rec.get("sandbox_limits") or {})}
+    afterwards. No limits known for it: it was started with the sandbox off."""
+    from orch import runtoken
+
+    began = runtoken.limits_of(run) or DEFAULT
     if looser(began, than=effective(root, tid)):
         raise Refused(
             f"The {name} runs with a looser sandbox than this ticket allows, so it cannot be bound to it. "
@@ -381,7 +543,11 @@ def may_go_on(root: Path, tid: str) -> bool:
 
 
 def check_start(root: Path, tid: str | None, platform: str | None = None, elsewhere: bool = False) -> None:
-    """`required` and the computer the helper works on cannot limit it: no start."""
+    """`required` and the computer the helper works on cannot limit it, or a helper starts one with a looser
+    sandbox than its own (runtoken): no start."""
+    from orch import runtoken
+
+    runtoken.check_start(root, tid)
     e = engine(platform)
     if effective(root, tid)["mode"] != "required" or (e["limits"] and not elsewhere):
         return

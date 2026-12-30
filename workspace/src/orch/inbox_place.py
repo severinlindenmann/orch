@@ -306,7 +306,7 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
             inbox_drop.mark_outside(r)
         tickets.add_history(tk, BY, note, VIA, chat=True)
         if item.get("source") == "workspace":  # ORCH-5543: as inbox_drop.put
-            inbox_drop.several(tk, r, {item.get("from")})
+            inbox_drop.several(root, tk, r, {item.get("from")})
         wrote.append(True)
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -317,11 +317,12 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
     failed = []
     for p in saved:
         try:
+            data = p.read_bytes()
             kept = tickets.attach(
                 root,
                 tid,
-                p.name,
-                p.read_bytes(),
+                inbox_drop.kept_name(p.name, data),
+                data,
                 BY,
                 originals=True,
                 any_type=any_type(item, how),

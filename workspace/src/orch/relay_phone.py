@@ -463,6 +463,53 @@ def _continue(
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
 
 
+def _to_group(root: Path, tid: str, msg: dict, final: bool) -> bool:
+    """G8: only a reply to a group copy joins the group, its files too. Transient: the relay did not take a
+    file just now, so this message comes again. Any other trouble never holds the text back."""
+    from orch import chat_groups
+
+    try:
+        return chat_groups.phone_text(root, tid, msg, final)
+    except relay.Transient:
+        raise
+    except (Refused, OSError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _tell_not_accepted(root: Path, msg: dict, note: str) -> None:
+    """A text the people list refused is never dropped in silence (ORCH-6737): the sender gets one reply to it
+    with the reason, in the ticket it wrote to, else in General. The silent actions of the app (move, load,
+    Inbox) get none, and a phone that is not paired any more gets nothing. Not kept in this workspace's Chat:
+    Settings, People lists it under "Messages not accepted"."""
+    from orch import chat, onesend
+
+    mid, frm = msg["id"], str(msg.get("from", ""))
+    body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
+    if any(k in body for k in ("move", "load", "inbox", "find")) or relay._paired_phone(root, frm) is None:
+        return
+    st = _v3_state(root)
+    if mid in st["acked"]:
+        return
+    st["acked"].append(mid)
+    _v3_save(root, st)
+    # every paired device reads this reply (the relay's fan-out), so it names the sender, never "this" one
+    kind = "browser" if people.paired_kind(root, frm) == "browser" else "phone"
+    said = onesend.not_accepted(note, kind)
+    said = said.replace(f"this {kind}", _line(relay.name_of(root, frm), 60) or f"one {kind}")
+    out = {"text": said[:200]}
+    tid = msg.get("ticket") if msg.get("ticket") and _ticket_exists(root, msg["ticket"]) else None
+    if tid is None or relay._is_general(root, tid):
+        tid = None
+        out |= {
+            "general": True,
+            "day": chat.day_key(root),
+            "by": relay._cfg(root)["workspace"],
+            "via": "helper",
+        }
+    with contextlib.suppress(Refused):
+        relay._message(root, frm, "text", out, tid, mid)
+
+
 def _phone_text(root: Path, msg: dict, final: bool = False) -> tuple[str, str]:
     """With the people list on, a text is let in only from a tied phone whose person may write; whether it
     may also start a helper is checked when that run would start (runs.human_waiting, people may-start)."""
@@ -472,6 +519,7 @@ def _phone_text(root: Path, msg: dict, final: bool = False) -> tuple[str, str]:
         relay._sorted(
             root, msg, None, "refused", _line(relay.name_of(root, msg["from"]), 100), f"refused: {e}"
         )
+        _tell_not_accepted(root, msg, f"refused: {e}")
         return f"refused: {e}", ""
     with people.acting(who):
         return _phone_text_checked(root, msg, final)
@@ -521,6 +569,8 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     if tid is not None and _relay_ext(root, tid).get("message") != mid:
         # a re-run of a text that continued a ticket: only an ack that did not go out is still sent
         _ack_once(root, mid, frm, tid, general, "Got it")
+        if not general:
+            _to_group(root, tid, msg, final)  # and a file the relay did not take the first time
         return f"added to {tid}", tid
     if tid is not None and (st := _v3_state(root)) and mid in st["described"] and mid in st["acked"]:
         # the listener made this ticket already (_take_texts): nothing twice, and a place the person gave the
@@ -558,9 +608,8 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         added = False
         with contextlib.suppress(Refused, OSError, KeyError, TypeError, ValueError):
             added = bool((chat_groups.phone_team(root, tid, msg, person) or {}).get("added"))
-        with contextlib.suppress(Refused, OSError, KeyError, TypeError, ValueError):
-            if chat_groups.phone_text(root, tid, msg):  # G8: only a reply to a group copy joins the group
-                return f"added to {tid} and the group", tid
+        if _to_group(root, tid, msg, final or isinstance(body.get("team"), dict)):  # an Add has no second try
+            return f"added to {tid} and the group", tid
         return (f"added to {tid}; added a workspace to its chat" if added else f"added to {tid}"), tid
     if tid is None:
         spoken = body.get("voice", {}).get("transcript", "") if isinstance(body.get("voice"), dict) else ""

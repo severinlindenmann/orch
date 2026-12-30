@@ -2011,6 +2011,23 @@ def _override(text: str, reach: str | None, auth: bool | None) -> str:
     return text
 
 
+# ORCH-6708: an app runs in a browser sandbox without its own origin (#614), so these throw or stay empty
+_BROWSER_STORAGE = re.compile(rb"\b(?:localStorage|sessionStorage|indexedDB)\b|\bdocument\.cookie\b")
+_PAGE_CODE = (".html", ".htm", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue", ".svelte")
+
+
+def app_storage(files: list[str]) -> str:
+    """The warning for app pages that use browser storage, "" when none. A warning, never a refusal."""
+    if not files:
+        return ""
+    more = f" and {len(files) - 5} more" if len(files) > 5 else ""
+    return (
+        f"\nWarning, these files mention browser storage: {', '.join(files[:5])}{more}\n"
+        "localStorage, sessionStorage, IndexedDB and cookies throw or stay empty in a published app. "
+        "Keep saves on the app's server."
+    )
+
+
 def pack(
     folder: Path,
     reach: str | None = None,
@@ -2031,6 +2048,7 @@ def pack(
     buf = io.BytesIO()
     scanned: list[str] = []
     skipped: list[str] = []
+    stored: list[str] = []
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for dirpath, dirs, files in os.walk(folder):
             for d in dirs:  # ORCH-6478: a secrets/ folder stays here as for a folder share, and is named
@@ -2050,6 +2068,8 @@ def pack(
                 # mac.md §2.1: a file from This Mac never leaves. Checked on the bytes as they are on disk,
                 # before an override changes the manifest (security review ORCH-4688)
                 macheld.refuse_if_held(root, raw, rel)
+                if rel.lower().endswith(_PAGE_CODE) and _BROWSER_STORAGE.search(raw):
+                    stored.append(rel)
                 if rel == "app.toml" and (reach is not None or auth is not None):
                     text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")  # as read_text does
                     raw = _override(text, reach, auth).encode("utf-8")
@@ -2066,6 +2086,8 @@ def pack(
     scan_names(root, scanned, name, "app")  # the names only: contents are not scanned (ORCH-4021, R5.2)
     if report is not None:
         report["skipped"] = sorted(_shown_skipped(root, r) for r in skipped)
+        if stored:
+            report["browser_storage"] = sorted(stored)
     data = buf.getvalue()
     if len(data) > MAX_APP:
         raise Refused("The app folder is bigger than 100 MB.")
@@ -2196,6 +2218,8 @@ def deploy(
             pack(folder, reach, auth, root, m["name"], shown),
         )
     res["skipped"] = shown["skipped"]  # the files that stayed behind are named, never silent (ORCH-5479)
+    if "browser_storage" in shown:
+        res["browser_storage"] = shown["browser_storage"]
     needs_link = auth if auth is not None else manifest_auth(m)
     res.setdefault("reach", reach or m.get("reach", "public"))
     res["auth"] = needs_link

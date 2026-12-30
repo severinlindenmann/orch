@@ -95,7 +95,17 @@ _popen = subprocess.Popen  # tests replace nothing here: they put their own `ssh
 
 # ---------------------------------------------------------------- what runs on the spare computer (POSIX sh)
 
-_BASE = 'b="$HOME/orch-spare"; mkdir -p "$b" || exit 3\n'
+# A computer kept for another job says so with this file; then it takes no session (contracts/reach.md §1).
+_BASE = (
+    'm="${ORCH_MACHINE_DIR:-/var/tmp}"\n'  # the mark of another account counts too: its home may be private
+    # a mark is a folder of the account it names: nobody makes one for somebody else
+    'mark() { [ -d "$1" ] && [ ! -L "$1" ] && [ "$(ls -ldn "$1" | awk \'{print $3}\')" = "${1##*.}" ]; }\n'
+    'kept() { [ -e "$HOME/.orch-no-spare" ] && return 0\n'
+    '  for f in "$m"/orch-no-spare.*; do mark "$f" && return 0; done; return 1; }\n'
+    'no() { echo "it is kept for another job and shares no computing power" >&2; exit 3; }\n'
+    "kept && no\n"
+    'b="$HOME/orch-spare"; mkdir -p "$b" || exit 3\n'
+)
 _LIVE = (
     'live() { p=$(cat "$1/.live" 2>/dev/null); case "$p" in ""|*[!0-9]*) p=0;; esac\n'
     '  [ "$p" -gt 1 ] && kill -0 "$p" 2>/dev/null && return 0\n'
@@ -119,6 +129,11 @@ PLACE = (
     'for d in $(find "$b" -mindepth 1 -maxdepth 1 -type d -mtime +"$3" -name "*-????????"); do\n'
     '  live "$d" || rm -rf "$d"; done\n'
     '[ "$(count)" -ge "$2" ] && { echo full; exit 0; }\n'
+    # for the whole machine: network reach does not turn on beside this, whatever account asks
+    'k="$m/orch-spare.$(id -u)"; new=; mkdir "$k" 2>/dev/null && new=1\n'
+    'mark "$k" && touch -c "$k" || { echo "$k cannot be made, so no session starts there" >&2; exit 3; }\n'
+    # again, now that the other job sees the mark: it may have been turned on since the first look
+    'if kept; then [ -n "$new" ] && rmdir "$k"; no; fi\n'
     'mkdir "$b/$1" && echo 0 > "$b/$1/.live" && echo ok\n'
 )
 FILES = 'j="$HOME/orch-spare/$1"; mkdir "$j/tree" && tar -xf - -C "$j/tree"\n'
@@ -291,12 +306,34 @@ def _number(v: str | None) -> float | None:
         return None
 
 
+def reach_help(host: str, rc: int, err: str) -> str | None:
+    """What a person can look at when ssh did not get through (its own words for why, always English)."""
+    low = err.lower()
+    if rc != 255 or "ssh could not start" in low:
+        return None  # it was reached, or no computer was asked: the reason itself says what to do
+    if "could not resolve" in low:
+        return f"No computer is known by the address {host}. Look for a typing mistake in it."
+    if "has changed" in low:  # never "say yes" here: it can be another computer
+        return "It is not the computer ssh knew by this address. Find out why before you use it."
+    if "host key" in low:
+        return f"ssh does not know it yet. Type ssh {host} in a terminal where orch runs and say yes."
+    if "permission denied" in low or "authentication fail" in low:
+        return f"It is on, but asks for a password. Set up an ssh key, so that ssh {host} asks nothing."
+    return "Check that it is on and awake, in the same network, and that remote login (ssh) is on there."
+
+
+def answers(host: str) -> bool:
+    """ssh gets through to this address now. Nothing is written there."""
+    return _ssh(host, "exit 0")[0] == 0
+
+
 def look(c: dict) -> dict:
     """What the computer says about itself now: {"ok": True, cores, load, disk_gb, mem_gb, sessions}, or
-    {"ok": False, "why": plain words}."""
+    {"ok": False, "why": plain words, "help": what to look at or None}."""
     rc, out, err = _ssh(c["ssh"], LOOK)
     if rc != 0:
-        return {"ok": False, "why": f"not reached ({err or f'ssh ended with code {rc}'})"}
+        why = f"not reached ({err or f'ssh ended with code {rc}'})"
+        return {"ok": False, "why": why, "help": reach_help(c["ssh"], rc, err)}
     got = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
     vals = {k: _number(got.get(k)) for k in ("cores", "load", "disk_kb", "mem_kb", "sessions")}
     if vals["load"] is None or vals["disk_kb"] is None or vals["sessions"] is None:
@@ -805,9 +842,10 @@ def stop_on_term() -> None:
 # ------------------------------------------------------------------ the command line
 
 
-def room_line(c: dict) -> tuple[bool, str]:
-    """(it takes a session now, what it says about itself or why it takes none), asked over ssh now."""
-    seen = look(c)
+def room_line(c: dict, seen: dict | None = None) -> tuple[bool, str]:
+    """(it takes a session now, what it says about itself or why it takes none), asked over ssh now, or from
+    `seen`, the look() just taken."""
+    seen = look(c) if seen is None else seen
     no = no_room(c, seen)
     if not seen.get("ok"):
         return False, str(no)

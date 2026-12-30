@@ -35,6 +35,9 @@ from orch import (
     startrule,
     tickets,
 )
+from orch.lazy import lazy
+
+startnote = lazy("orch.startnote")  # only a start reads it: `orch check add` loads this module too
 
 # ---------------------------------------------------------------- the plan
 
@@ -81,7 +84,9 @@ def plan(
     folder = runs.workdir_for(root, runs.read(root, tid), tid)
     if a["from_settings"] and (why := config.agent_copy_refused(root, name, folder)):  # ORCH-6495
         raise runs.Refused(why)
-    subscription = (runs.read(root, tid) or {}).get("subscription") if not prepare else None
+    subscription = (
+        startnote.trusted(root, tid, runs.read(root, tid)).get("subscription") if not prepare else None
+    )
     if sid:
         from orch import acctrun
 
@@ -159,19 +164,21 @@ def plan(
             if ticket.get("general") is True:
                 from orch import chat
 
-                text = chat.helper_prompt(root, ticket, items, runs._items_text(items) if items else "")
+                text = chat.helper_prompt(
+                    root, ticket, items, runs._items_text(items, root, tid) if items else ""
+                )
             elif ticket.get("manager") is True:
                 from orch import manager
 
-                text = manager.prompt(root, ticket, runs._items_text(items) if items else "")
+                text = manager.prompt(root, ticket, runs._items_text(items, root, tid) if items else "")
             elif tickets.hidden_kind(ticket) == "empty":
                 from orch import sessions
 
-                text = sessions.empty_prompt(ticket, runs._items_text(items) if items else "")
+                text = sessions.empty_prompt(ticket, runs._items_text(items, root, tid) if items else "")
             elif tickets.hidden_kind(ticket) == tickets.SPACE_LEAD:
                 from orch import spacelead
 
-                text = spacelead.prompt(root, ticket, runs._items_text(items) if items else "")
+                text = spacelead.prompt(root, ticket, runs._items_text(items, root, tid) if items else "")
             elif prepare:
                 text = runs.prepare_prompt(ticket, items, root)
             else:
@@ -622,7 +629,7 @@ def start(
         from orch import acctrun
 
         # the ticket's last run on a subscription: tried first, so a resumed conversation stays on its account
-        before = (runs.read(root, tid) or {}).get("subscription")
+        before = startnote.trusted(root, tid, runs.read(root, tid)).get("subscription")
         wanted = picked.pop("subscriptions")
         subscription, said_sub = acctrun.pick(name, wanted, root, previous=before)
         notes += said_sub
@@ -727,6 +734,8 @@ def start(
     def tell_began(run: str) -> None:
         """ORCH-5433: only now, never at the question: a start that waits in line is asked about again."""
         used = credit or subscription or {}
+        # it began: its place in line is over; a prepare run leaves a waiting Start there
+        startnote.over(root, tid, prepare=_prepare)
         startask.began(
             root, tid, run, name, tells, account=used.get("account"),
             key=subscription["key"] if subscription else None, why=other_why, retry_of=_retry_of,
@@ -815,6 +824,7 @@ def start(
     mode_notes = notes[said:]
     notes += copy_notes
     try:
+        startnote.began(root, tid, rec, credit, subscription)
         if mode_notes or no_live:
             # why this run has no screen to open, on its record: the ticket page says it and a problem report
             # carries it (ORCH-2391: the words were only printed by the start, lost for a start from a page)
@@ -832,6 +842,7 @@ def start(
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, one_step, "orch")
         keep_subscription(root, tid, rec["run"], subscription, by)
+        runs.first_brief(root, tid, by, text)
         p = runs.plan(
             root,
             tid,
@@ -1000,15 +1011,20 @@ def _drop_prepare_slot(root: Path, tid: str) -> None:
         ]  # fmt: skip
         if len(keep) != len(items):
             runs._pending_write(root, tid, keep)
+            left = [i for i in keep if i.get("via") == "slots" and not i.get("delivered_at")]
+            startnote.queued(root, tid, startnote.line(root, tid, left))
 
 
-def _start_pressed(root: Path, tid: str) -> str | None:
-    """Who pressed Start while the prepare run worked (claim's Busy path queued that start), or None. An
-    item written from inside a helper is stored as agent:<tool> whatever it says (_pending_add_locked), so a
-    helper can never pass for a person here."""
+def _start_pressed(root: Path, tid: str, run: str) -> str | None:
+    """Who pressed Start while the prepare run worked (claim's Busy path queued that start), or None. A
+    helper can write the pending file itself, so with the sandbox on orch's note of this run must say the same
+    (startnote)."""
+    counts = startnote.counts(root)
+    noted = startnote.pressed_by(root, tid, run) if counts else None
     for i in runs.undelivered(root, tid):
         if i.get("kind") == "event" and i.get("via") is None and history.is_person_line(i):
-            return i["by"]
+            if not counts or i["by"] == noted:
+                return i["by"]
     return None
 
 
@@ -1076,7 +1092,7 @@ def _agent_environ(root: Path) -> dict:
     agent working in a copy of the folder still writes to the real tickets. When a helper starts this run,
     what orch handed to that helper alone (its key, its gateway address and token, the key of its MCP door)
     is left behind (ORCH-5165)."""
-    drop = ("ORCH_VIA", "ORCH_ADDON")
+    drop = ("ORCH_VIA", "ORCH_ADDON", "ORCH_RUN_TOKEN_FILE")  # the last: runtoken.TOKEN_ENV, its starter's
     env = {k: v for k, v in launchenv.without_handed(dict(os.environ)).items() if k not in drop}
     if os.name != "nt":  # a run started from a terminal app: none of its variables or folders (ORCH-3317)
         env = launchenv.without_terminal(env)
@@ -1096,6 +1112,24 @@ def _close_door() -> None:
     door = sys.modules.get("orch.mcpdoor")  # never opened: nothing to load, nothing to close
     if door is not None:
         door.close_all()
+
+
+def _boxed(root: Path, run: str, tid: str, name: str, work: Path) -> dict:
+    """ORCH-4379: {"box": ...} for _run_turn while the sandbox is not off; {} leaves the turn as it was."""
+    try:
+        if sandbox.effective(root, tid)["mode"] == "off":
+            return {}
+    except runs.Refused:
+        pass  # a setting nobody can read: box_for refuses this turn and says why
+    from orch import sandboxrun
+
+    return {"box": lambda: sandboxrun.box_for(root, run, tid, name, work)}
+
+
+def _end_boxes() -> None:
+    boxes = sys.modules.get("orch.sandboxrun")  # never opened: nothing to load, nothing to end
+    if boxes is not None:
+        boxes.end_all()
 
 
 def open_log(path: Path):
@@ -1120,14 +1154,24 @@ def _run_turn(
     watchdog: float | None = None,
     flags: dict | None = None,
     key: dict | None = None,
+    box=None,
     on_spoke=None,
 ):
     """One agent process. Returns (exit code, the output of this turn). watchdog: an agent that wrote no
     output within that many seconds is hung: its process tree is ended (kill_tree: SIGTERM, then SIGKILL)
     and flags["hung"] is set. key: a run on an API key (wrap: root, run, tid, name, credit, turns): the key is
     handed to this process only (keystart.handoff), and the turn's spend is written before and after it.
+    box: opens the sandbox of this process (sandboxrun.box_for); None while it is off.
     on_spoke: called at a watched turn's first output, while it still runs."""
     log.parent.mkdir(parents=True, exist_ok=True)
+    if box is not None:
+        try:
+            box = box()
+        except (runs.Refused, OSError) as e:
+            said = f"{e}\n"
+            with open_log(log) as out:
+                out.write(said.encode())
+            return 1, said
     start = log.stat().st_size if log.exists() else 0
     hand = None
     secret = None
@@ -1165,10 +1209,13 @@ def _run_turn(
                     )
                     out.write(said.encode())
                     return 1, said
+            env = adapters.with_binary_dir(env, argv)
+            if box is not None:
+                argv, env = box.wrap(argv, env)
             proc = subprocess.Popen(
                 argv,
                 cwd=root,
-                env=adapters.with_binary_dir(env, argv),
+                env=env,
                 stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                 stdout=out,
                 stderr=subprocess.STDOUT,
@@ -1188,6 +1235,8 @@ def _run_turn(
                 hand.close()
                 hand.forget()
             env = {}  # nothing below needs it; a key in it does not stay around in this frame
+        if box is not None:
+            box.started(proc.pid)
         if on_proc:
             on_proc(proc)
         if on_started:
@@ -1217,6 +1266,8 @@ def _run_turn(
             with contextlib.suppress(OSError):
                 os.killpg(proc.pid, 0)  # raises when the group is empty
                 runs.end_leftovers(proc.pid)
+        if box is not None:
+            box.end()
     if key is not None:
         from orch import keystart
 
@@ -1263,6 +1314,7 @@ def set_process_fields(root: Path, tid: str, run: str, **fields) -> None:
         if rec and rec["run"] == run:
             rec.update(fields)
             runs._write(root, rec)
+            startnote.ran(root, tid, run, fields)
 
 
 def _on_term(root: Path, tid: str, run: str, current: dict) -> None:
@@ -1289,6 +1341,7 @@ def term_release(root: Path, tid: str, run: str, current: dict) -> None:
     if proc is not None and proc.poll() is None:
         runs.kill_tree(proc.pid)
     _close_door()  # its programs lead groups of their own
+    _end_boxes()
     if current.get("guard") is not None:  # wait out a check under way before the claim goes
         current["guard"].acquire(timeout=30)  # longer than the worst check: lock wait 10 s + tmux 5 x 3 s
     with contextlib.suppress(Exception):
@@ -1440,7 +1493,10 @@ def wrap(root: Path, run: str, tid: str, name: str, argv: list[str], **kw) -> in
         return _wrap(root, run, tid, name, argv, **kw)
     except Exception:
         with contextlib.suppress(Exception):
+            from orch import runtoken
+
             rec = runs.read(root, tid)
+            rec = rec and runtoken.with_processes(root, tid, rec)
             if (
                 rec
                 and rec["run"] == run
@@ -1454,6 +1510,7 @@ def wrap(root: Path, run: str, tid: str, name: str, argv: list[str], **kw) -> in
         raise
     finally:
         _close_door()
+        _end_boxes()
 
 
 def _wrap(
@@ -1488,7 +1545,7 @@ def _wrap(
     }
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
     door, env = _open_door(root, run, tid, work, env)
-    log = root / (rec.get("log") or f".orch/run/logs/{tid}-{run}.log")
+    log = runs.log_file(root, rec) or runs.run_dir(root) / "logs" / f"{tid}-{run}.log"
     mode = rec.get("mode") or "oneshot"
     current: dict = {}
     runs._on_term(root, tid, run, current)
@@ -1499,7 +1556,8 @@ def _wrap(
             root, tid, run, agent_pid=proc.pid, agent_pid_started=runs.pid_started(proc.pid)
         )
 
-    credit = rec.get("credit") if isinstance(rec.get("credit"), dict) else None
+    credit = startnote.trusted(root, tid, rec).get("credit")
+    credit = credit if isinstance(credit, dict) else None
     key = None
     if credit is not None:  # a run on an API key (keystart.py): the key goes to each turn's process only
         from orch import keystart
@@ -1533,6 +1591,7 @@ def _wrap(
     while True:
         ids = list(item_ids or [])
         turn_items = [i for i in runs._pending_read(root, tid) if i["id"] in ids]
+        fresh = startnote.fresh(root, tid, turn_items)
         flags: dict = {}
         rc, out = collected(
             runs._run_turn(
@@ -1546,6 +1605,7 @@ def _wrap(
                 watch,
                 flags,
                 key,
+                **_boxed(root, run, tid, name, work),
                 **heard,
             )
         )
@@ -1561,7 +1621,7 @@ def _wrap(
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
             flags.clear()
             args = (door.fill(argv), work, stdin, log, env, None, on_proc, watch, flags, key)
-            rc, out = collected(runs._run_turn(*args, **heard))
+            rc, out = collected(runs._run_turn(*args, **_boxed(root, run, tid, name, work), **heard))
         elif resumed and rc != 0 and adapters.session_missing(name, out, root):
             # only "that session does not exist" starts fresh; the input of this turn goes in with it
             p = runs.plan(
@@ -1573,10 +1633,10 @@ def _wrap(
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
             flags.clear()
             args = (door.fill(argv), work, stdin, log, env, None, on_proc, watch, flags, key)
-            rc, out = collected(runs._run_turn(*args, **heard))
+            rc, out = collected(runs._run_turn(*args, **_boxed(root, run, tid, name, work), **heard))
         if flags.get("hung"):  # the last try hung too: no further try; this turn's input waits for the next
             again = [i["id"] for i in turn_items if i.get("via") != "start"]  # a start prompt is made anew
-            if runs.undeliver(root, tid, again):
+            if runs.undeliver(root, tid, again, fresh):
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, runs.HANG_AGAIN, "orch")
         if watch and rc == 0 and not flags.get("hung"):  # a turn that ended before the watch saw its output
@@ -1585,7 +1645,8 @@ def _wrap(
         sid = new_session or adapters.parse_session(name, out, root)
         from orch import acctrun
 
-        on = (runs.read(root, tid) or {}).get("subscription")  # saved where this run's account keeps them
+        # saved where this run's account keeps them
+        on = startnote.trusted(root, tid, runs.read(root, tid)).get("subscription")
         unsaved = flags.get("hung") or acctrun.transcript_exists(name, on, sid or "", root, work) is False
         if sid and new_session and unsaved:
             sid = None  # orch chose the id, but the tool never saved that conversation: never resume it
@@ -1643,7 +1704,7 @@ def _wrap(
         prepared = bool(rec.get("prepare"))  # this turn was Prepare, not work on the ticket
         if prepared:  # marked before the claim goes, so a Start right after sees how it ended
             runs._prepare_end(root, tid, run, rc, f"agent:{name}", spent)
-            starter = _start_pressed(root, tid) if rc == 0 else None
+            starter = _start_pressed(root, tid, run) if rc == 0 else None
             # a person pressed Start meanwhile and Prepare ended well: the same conversation goes on into the
             # work. Anything else (an error, not Working) leaves the Start queued for a normal start.
             if starter and _prepared_by(root, tid, run):
@@ -1822,8 +1883,9 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         import signal
 
         signal.signal(signal.SIGINT, signal.SIG_IGN)  # Escape/^C belong to the agent, not to this wrapper
-    credit = rec.get("credit") if isinstance(rec.get("credit"), dict) else None
-    meter = None
+    credit = startnote.trusted(root, tid, rec).get("credit")
+    credit = credit if isinstance(credit, dict) else None
+    meter = box = None
     try:
         work = runs.workdir_for(root, rec, tid)
         door, env = _open_door(root, run, tid, work, env)
@@ -1831,6 +1893,9 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         env = _permission_env(root, tid, name, env)  # the mode the caller planned this start in, just now
         if credit is not None:  # ORCH-4376: a model gateway; the key goes to the tool's process alone
             env, meter = _live_key(root, run, tid, name, credit, env, argv, work, rec.get("spend_session"))
+        if open_box := _boxed(root, run, tid, name, work).get("box"):
+            box = open_box()
+            argv, env = box.wrap(argv, env)
         proc = subprocess.Popen(argv, cwd=work, env=env)
     except (OSError, runs.Refused) as e:
         said = (
@@ -1850,10 +1915,13 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         with contextlib.suppress(Exception):
             tickets.wait_for_start(root, tid, said, f"agent:{name}")
         _close_door()
+        _end_boxes()
         runs.release(root, tid, run, failed=True)
         return 127 if isinstance(e, OSError) else 1
     finally:
         env = {}  # nothing below needs it; a key in it does not stay around in this frame
+    if box is not None:
+        box.started(proc.pid)
     current["proc"] = proc
     runs.set_process_fields(root, tid, run, agent_pid=proc.pid, agent_pid_started=runs.pid_started(proc.pid))
     counter = None
@@ -1878,6 +1946,7 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         watcher.start()
     rc = proc.wait()
     _close_door()
+    _end_boxes()
     current["stop"].set()  # nothing more is checked or written by the watcher from here on
     if watcher is not None:
         watcher.join(30)  # one check at most: run lock wait 10 s + its tmux calls (3 s each)

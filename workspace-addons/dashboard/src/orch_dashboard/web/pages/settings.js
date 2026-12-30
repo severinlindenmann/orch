@@ -575,22 +575,41 @@ const SYNC_WHERE = [['off', 'Off', 'No copy is kept.'],
   ['local', 'On this computer only', 'Saves earlier versions in the workspace folder every 5 minutes. Nothing is sent to another device.'],
   ['remote', 'Another computer or your own storage', 'A copy in a private place you own, such as a GitHub repository. You give its address next.']];
 const SYNC_EVERY = [['5', '5 min'], ['15', '15 min'], ['60', '1 hour']];
-const SYNC_PUBLIC = 'This sync address is public. Anyone can read your tickets.';
-const SYNC_STATUS = {synced:['ok', 'Last synced'], never:['', 'Not synced yet'], offline:['', 'No connection. Backup goes on by itself.'], syncing:['live', 'Syncing…'], paused:['you', 'Paused, review below'], problem:['you', 'Not synced, see below']};
+const SYNC_PUBLIC = 'This backup address is public. Anyone can read your tickets.';
+const SYNC_STATUS = {synced:['ok', 'Last backup'], never:['', 'No backup yet'], offline:['', 'No connection. Backup goes on by itself.'], syncing:['live', 'Backing up…'], paused:['you', 'Paused, review below'], problem:['you', 'Not backed up, see below']};
 // card = the add-on's last status answer; draft = the person's unsaved choice (the review line shows while it differs)
 const syncUi = {card:null, loading:false, failed:false, draft:null, check:null, note:'', busy:false, nowBusy:false, details:false, wasOff:false, timer:null};
 const syncSaved = card => ({where:card?.mode === 'remote' ? 'remote' : card?.mode === 'local' ? 'local' : 'off', addr:card?.mode === 'remote' ? card.remote || '' : '', every:String(card?.interval && card.mode === 'remote' ? card.interval : 15)});
+// ORCH-6583: a place is chosen and a copy was made there. Added alone is not a backup, so "On" waits for this.
+const backupMade = card => !!card && ((card.mode !== 'off' && !!card.last_ok) || (!!card.copy?.on && !!card.copy.last_ok));
+const backupPlaced = card => !!card && (card.mode !== 'off' || !!card.copy?.on);
+// The word beside an add-on's switch: none for Backup without a copy, its amber chip says it (nothing while it is not read).
+function addonOnWord(a) {
+  return a.name === SYNC && a.active && !snapshot && !backupMade(syncUi.card) ? null : h('span', {className:'switch-text', 'aria-hidden':'true'}, a.active ? 'On' : 'Off');
+}
+function backupNoneChip(a) {
+  return a.name === SYNC && a.active && !snapshot && syncUi.card && !backupMade(syncUi.card) ? h('span', {className:'chip warning', 'data-key':'backup-none'}, 'Added, no backup yet') : null;
+}
+// The line under Backup in the add-on lists while there is no copy: what is missing, with the way to it.
+function backupNoneLine(a) {
+  if (a.name !== SYNC || !a.active || snapshot) return null;
+  if (!syncUi.loading && !syncUi.timer) queueMicrotask(syncLoad);
+  if (!syncUi.card || backupMade(syncUi.card)) return null;
+  const placed = backupPlaced(syncUi.card);
+  return h('p', {className:'meta mkt-row-note', 'data-key':'backup-none-line'}, placed ? 'The first copy is not made yet. ' : 'No copy is kept. ',
+    h('a', {href:addonSettingsPlace(SYNC), 'data-key':'backup-choose'}, placed ? 'Look at Backup' : 'Choose where to keep one'));
+}
 const syncNow = () => syncUi.draft || syncSaved(syncUi.card);
 const syncSame = (a, b) => a.where === b.where && (a.where !== 'remote' || (a.addr === b.addr && a.every === b.every));
 const syncHost = addr => { const text = String(addr || '').trim(); const scp = /^[^@\s/]+@([^:\s/]+):/.exec(text); if (scp) return scp[1]; try { return new URL(text).host || text; } catch (_) { return text; } };
 const syncEveryLabel = every => (SYNC_EVERY.find(([v]) => v === String(every)) || SYNC_EVERY[1])[1];
 // The shapes sync takes (https, ssh, git@host:path; a plain path or file: only for a test install): anything else is wrong before Save
 const syncAddrOk = addr => { const t = String(addr || '').trim(); return !/\s/.test(t) && (/^(https|ssh):\/\/[^/\s:@]+/i.test(t) || /^git@[A-Za-z0-9.-]+:\S+$/.test(t) || /^(\/|file:)/.test(t)); };
-const SYNC_BAD_ADDR = 'This is not a valid sync address. Use one that starts with https:// or ssh://, or looks like git@host:name.';
+const SYNC_BAD_ADDR = 'This is not a valid backup address. Use one that starts with https:// or ssh://, or looks like git@host:name.';
 function syncReviewText(s) {
   if (s.where === 'off') return 'Backup will stop. Your tickets stay on this computer as they are.';
   if (s.where === 'local') return 'Backup will keep a copy on this computer only.';
-  if (!s.addr.trim()) return 'Enter a sync address first.';
+  if (!s.addr.trim()) return 'Enter a backup address first.';
   if (!syncAddrOk(s.addr)) return SYNC_BAD_ADDR;
   return 'Backup will copy tickets to ' + syncHost(s.addr) + ' every ' + syncEveryLabel(s.every) + '.';
 }
@@ -599,7 +618,7 @@ async function syncAct(verb, target, extra = {}) {
   const result = await act('addon.act', {addon:SYNC, verb, target, ...extra});
   if (verb !== 'status' && verb !== 'check' && typeof addonViews === 'object') delete addonViews[SYNC];  // the Sync page's saved view is old now: it asks again, so Settings and the page agree (ORCH-184)
   const answer = result.ok && result.state?.act_answer?.addon === SYNC ? result.state.act_answer.answer : null;
-  return {...result, answer};
+  return {...result, text:result.text && backupWords(result.text), answer};
 }
 // The card's status is a read, not a click (ORCH-413): GET with the rights of /api/state, so a page opened without a
 // signed-in session shows the setting and sends no click that is refused (no 'Sign in to do this' banner).
@@ -613,7 +632,7 @@ async function syncRead() {
 // The Sync card lives in Settings › General and on the Sync page itself (#addon/sync): both change settings in place.
 // The settings say Sync is installed but off (ORCH-960): the 15 s look stops instead of reading a status that is refused.
 const syncTurnedOff = () => array(state.settings?.addons).find(a => a.name === SYNC)?.active === false;
-const syncPageOpen = () => { const r = route(); return r.kind === 'settings' || (r.kind === 'addon' && r.id === SYNC); };
+const syncPageOpen = () => { const r = route(); return r.kind === 'settings' || r.kind === 'addons' || (r.kind === 'addon' && r.id === SYNC); };
 async function syncLoad() {
   if (syncUi.loading || snapshot) return;
   clearTimeout(syncUi.timer); syncUi.timer = null;
@@ -660,31 +679,37 @@ function syncReview(event) {
 }
 function syncStatusLine(card) {
   const shown = syncUi.nowBusy ? 'syncing' : card.shown, [dot] = SYNC_STATUS[shown] || SYNC_STATUS.never;
-  const text = syncUi.nowBusy ? 'Syncing…' : syncStatusText(card);
+  const text = backupWords(syncUi.nowBusy ? 'Syncing…' : syncStatusText(card));
   let label = text;
   if (shown === 'paused') {
     label = h('a', {href:'#home', 'data-key':'sync-paused-link'}, text);
     label.addEventListener('click', syncReview);
   }
-  const n = array(card.not_synced).length;
-  const skipped = n ? h('button', {type:'button', className:'sync-skipped', 'aria-controls':'sync-details', 'data-key':'sync-skipped'}, n + (n === 1 ? ' file not synced' : ' files not synced')) : null;
+  const n = array(card.not_synced).length + (card.not_synced_more || 0);
+  const skipped = n ? h('button', {type:'button', className:'sync-skipped', 'aria-controls':'sync-details', 'data-key':'sync-skipped'}, n + (n === 1 ? ' file not backed up' : ' files not backed up')) : null;
   skipped?.addEventListener('click', () => { syncUi.details = true; render(); });
   return h('span', {className:'sync-status-line', 'data-key':'sync-status-line'},
     h('span', {className:'sync-status' + (shown === 'paused' || shown === 'problem' ? ' you' : ''), role:'status', 'data-key':'sync-status'}, h('span', {className:'dot ' + dot, 'aria-hidden':'true'}), label), skipped);
 }
 // "Not synced: tickets/t_x.json: secret" in the words a person reads; other texts stay as the add-on wrote them.
-const SYNC_WHY = {secret:'it may contain a password or access key', path:'its name or folder is never synced', 'cannot-check':'it could not be checked'};
-const SYNC_STOP = {secret:'a ticket or file may contain a password or access key', path:'a file name or folder is never synced', 'cannot-check':'a file could not be checked'};
+const SYNC_WHY = {secret:'it may contain a password or access key', path:'its name or folder is never backed up', 'cannot-check':'it could not be checked'};
+const SYNC_STOP = {secret:'a ticket or file may contain a password or access key', path:'a file name or folder is never backed up', 'cannot-check':'a file could not be checked'};
+// The page has one word, Backup; the add-on's own texts and its commands say sync (`orch sync now`). The names of files stay.
+function backupWords(text) {
+  const say = [['last synced', 'last backup'], ['not synced', 'not backed up'], ['syncing', 'backing up'], ['synced', 'backed up'], ['to sync it', 'to back it up'], ['to sync', 'to back up'], ['syncs', 'backups'], ['sync again', 'back up again'], ['sync', 'backup']];
+  return say.reduce((t, [a, b]) => t.replace(new RegExp('(^|[\\s(“"\'])' + a + '(?=$|[\\s,:;)”"\'…]|[.!?](?:\\s|$))', 'gi'), (_, lead, at, all) =>
+    lead + (/[A-Z]/.test(all[at + lead.length]) ? capitalise(b) : b)), String(text ?? ''));
+}
 function syncPlainError(text) {
   const m = /^Not synced: (.+): (secret|path|cannot-check)$/.exec(String(text));
-  if (!m) return String(text);
+  if (!m) return backupWords(text);
   const file = m[1].split('/').pop();
-  return 'Not synced: ' + file + ' (' + SYNC_WHY[m[2]] + ').';
+  return 'Not backed up: ' + file + ' (' + SYNC_WHY[m[2]] + ').';
 }
 function syncLastError(card) {
   if (!card.last_error) return 'Last error: none';
   const when = time(card.last_try);
-  return 'Last error' + (when ? ' ' + when : '') + ': ' + (card.problem ? card.problem + '.' : card.last_error === 'offline' ? 'could not reach the sync address.' : syncPlainError(card.last_error));
+  return 'Last error' + (when ? ' ' + when : '') + ': ' + (card.problem ? backupWords(card.problem) + '.' : card.last_error === 'offline' ? 'could not reach the backup address.' : syncPlainError(card.last_error));
 }
 // Paused: what is wrong in one plain line, and the one button that goes to the place where the person decides.
 function syncPausedHelp(card) {
@@ -738,7 +763,7 @@ function syncInfo(card) {
   const failed = card.shown === 'offline' || (card.last_error && card.shown !== 'paused' && card.shown !== 'syncing');
   const banner = failed ? h('div', {className:'banner error', role:'alert', 'data-key':'sync-error'},
     h('div', {className:'grow'}, h('strong', {}, 'The last copy was not finished.'),
-      h('p', {}, card.problem ? card.problem + '.' : card.shown === 'offline' || card.last_error === 'offline' ? 'orch could not reach your storage. Check the address or your internet connection.' : 'orch will try again by itself, or you can try now.')),
+      h('p', {}, card.problem ? backupWords(card.problem) + '.' : card.shown === 'offline' || card.last_error === 'offline' ? 'orch could not reach your storage. Check the address or your internet connection.' : 'orch will try again by itself, or you can try now.')),
     (() => { const b = button('Try again', 'primary sm', syncNowClick); b.dataset.key = 'sync-error-retry'; return b; })()) : null;
   const history = array(card.history).slice(0, 5);
   return h('div', {className:'stack', 'data-key':'sync-info'}, banner,
@@ -754,8 +779,8 @@ function syncInfo(card) {
       box('sync-when-info', 'When', h('strong', {}, 'Every ' + (card.interval || (card.mode === 'local' ? 5 : 15)) + ' minutes while running'),
         h('p', {className:'meta'}, 'Last copy: ' + (syncWhen(card.last_ok) || 'not yet')),
         h('p', {className:'meta', 'data-key':'sync-service'}, card.shown === 'paused' ? 'Paused. Review what needs you below.' : !card.running ? 'Backup is stopped. Turn it off and on to start it again.' : card.shown === 'offline' ? 'Waiting for a connection. Backup goes on by itself.' : 'Next: ' + (syncWhen(card.next_run) || 'waiting for the first run')))),
-    history.length ? h('section', {className:'card', 'data-key':'sync-history'}, h('header', {className:'card-h'}, h('h3', {}, 'Last ' + history.length + (history.length === 1 ? ' sync' : ' syncs'))),
-      history.map(e => h('div', {className:'card-row', 'data-key':'sync-history-row'}, h('span', {className:'dot ' + (e.ok ? 'ok' : 'bad'), 'aria-hidden':'true'}), h('span', {className:'meta'}, syncWhen(e.at)), h('span', {className:'grow'}, capitalise(e.text || ''))))) : null);
+    history.length ? h('section', {className:'card', 'data-key':'sync-history'}, h('header', {className:'card-h'}, h('h3', {}, history.length === 1 ? 'Last backup' : 'Last ' + history.length + ' backups')),
+      history.map(e => h('div', {className:'card-row', 'data-key':'sync-history-row'}, h('span', {className:'dot ' + (e.ok ? 'ok' : 'bad'), 'aria-hidden':'true'}), h('span', {className:'meta'}, syncWhen(e.at)), h('span', {className:'grow'}, capitalise(backupWords(e.text)))))) : null);
 }
 // What needs the person on the Backup page (paused, a public address, files left out): said there, with the way to
 // the Settings page where it is fixed.
@@ -766,7 +791,7 @@ function syncPageNeeds(card) {
   return h('section', {className:'card', 'data-key':'sync-page-needs'}, h('header', {className:'card-h'}, h('h3', {}, paused || card.public ? 'Needs you' : 'Left out'), syncStatusLine(card)),
     paused ? h('div', {className:'card-row'}, syncPausedHelp(card)) : null,
     card.public ? h('p', {className:'card-row'}, SYNC_PUBLIC + ' Choose what to do in Backup settings.') : null,
-    card.last_error || notSynced.length ? h('div', {className:'sync-details', 'data-key':'sync-details'}, h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not synced: ' + f.name + (f.why ? ' (' + f.why + ')' : ''))))) : null);
+    card.last_error || notSynced.length ? h('div', {className:'sync-details', 'data-key':'sync-details'}, h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not backed up: ' + f.name + (f.why ? ' (' + backupWords(f.why) + ')' : ''))), card.not_synced_more ? h('li', {'data-key':'sync-not-synced-more'}, 'And ' + card.not_synced_more + ' more') : null)) : null);
 }
 // The add-on is off: what the card knew is dropped, the 15 s status look stops (ORCH-960), and turning it on again
 // offers "On this computer only" in the review line (wasOff).
@@ -816,12 +841,12 @@ function syncCard(settings) {
     chip.addEventListener('click', () => { syncUi.draft = {...syncNow(), every:value}; render(); });
     return chip;
   });
-  const now = h('button', {type:'button', className:'btn ' + (blocked ? 'ghost' : 'primary'), 'data-key':'sync-now', disabled:off || syncUi.nowBusy || saved.where === 'off'}, iconEl('refresh'), 'Sync now');
+  const now = h('button', {type:'button', className:'btn ' + (blocked ? 'ghost' : 'primary'), 'data-key':'sync-now', disabled:off || syncUi.nowBusy || saved.where === 'off'}, iconEl('refresh'), 'Back up now');
   now.addEventListener('click', syncNowClick);
   const remoteBox = cur.where === 'remote' ? h('div', {className:'sync-sub', 'data-key':'sync-remote'},
-    h('div', {className:'sync-field'}, h('label', {className:'meta', for:'sync-addr'}, 'Sync address'), h('div', {className:'sync-field-line'}, addr, check), res,
+    h('div', {className:'sync-field'}, h('label', {className:'meta', for:'sync-addr'}, 'Backup address'), h('div', {className:'sync-field-line'}, addr, check), res,
       h('span', {className:'meta', 'data-key':'sync-addr-example'}, 'For example: github.com/your-name/orch-copy, a private repository you own.')),
-    h('div', {className:'sync-every'}, h('span', {className:'meta', id:'sync-every-lbl'}, 'Sync every'), h('div', {className:'sync-chips', role:'group', 'aria-labelledby':'sync-every-lbl'}, chips)),
+    h('div', {className:'sync-every'}, h('span', {className:'meta', id:'sync-every-lbl'}, 'Back up every'), h('div', {className:'sync-chips', role:'group', 'aria-labelledby':'sync-every-lbl'}, chips)),
     h('div', {className:'sync-act'}, now, syncUi.note ? h('span', {className:'sync-note', role:'status', 'data-key':'sync-note'}, syncUi.note) : null)) : null;
   const review = changed ? h('div', {className:'sync-review', role:'group', 'aria-label':'Review before saving', 'data-key':'sync-review'},
     h('p', {'data-key':'sync-review-text'}, syncReviewText(cur)),
@@ -842,12 +867,12 @@ function syncCard(settings) {
     }))) : null;
   const notSynced = array(card?.not_synced);
   const details = card && card.mode !== 'off' && (card.last_error || notSynced.length) ? h('div', {className:'sync-details', id:'sync-details', 'data-key':'sync-details'},
-    h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not synced: ' + f.name + (f.why ? ' (' + f.why + ')' : ''))))) : null;
+    h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not backed up: ' + f.name + (f.why ? ' (' + backupWords(f.why) + ')' : ''))), card.not_synced_more ? h('li', {'data-key':'sync-not-synced-more'}, 'And ' + card.not_synced_more + ' more') : null)) : null;
   const status = card && card.mode !== 'off' ? syncStatusLine(card) : null;
   const retry = () => { const b = button('Try again', 'outline sm', () => { syncUi.failed = false; render(); return syncLoad(); }); b.dataset.key = 'sync-unread-retry'; return b; };
   const unread = card ? null : syncUi.failed
-    ? h('div', {className:'sync-warn', role:'alert', 'data-key':'sync-unread'}, h('p', {}, 'Can’t read the sync setting right now. Nothing was changed.'), retry())
-    : h('p', {className:'meta sync-unread', role:'status', 'data-key':'sync-unread'}, 'Reading the sync setting…');
+    ? h('div', {className:'sync-warn', role:'alert', 'data-key':'sync-unread'}, h('p', {}, 'Can’t read the backup setting right now. Nothing was changed.'), retry())
+    : h('p', {className:'meta sync-unread', role:'status', 'data-key':'sync-unread'}, 'Reading the backup setting…');
   return wrap([
     // The card sits on the add-on's Settings page, whose heading already names the add-on: the card names the choice.
     h('header', {className:'card-h', 'data-key':'sync-where-head'}, h('h3', {id:'sync-where-title'}, 'Where to keep a copy'), status),
@@ -962,13 +987,18 @@ function copyChooseBody(copy) {
       h('div', {className:'row'}, copyButton('Cancel', 'quiet', 'copy-cancel', () => { copyUi.choose = null; copyUi.error = ''; render(); }),
         copyButton(copy.on ? 'Use this folder' : 'Turn on', 'primary', 'copy-turn-on', copyTurnOn, !copyFolder())))];
 }
+// Which files those are: the first five by name (a copy made by an older orch has only the number).
+function copyLeftNames(copy) {
+  const names = array(copy.left_out_names).slice(0, 5), more = copy.left_out - names.length;
+  return names.length ? ': ' + names.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') : '';
+}
 function copyOnBody(copy) {
   const row = (key, title, says, action) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, h('h3', {}, title), h('p', {className:'meta'}, says)), action || null);
   const copying = copy.shown === 'copying', problem = copy.shown === 'problem', damaged = !!copy.key_damaged;
   const show = () => copyButton('Show code', 'outline sm', 'copy-code-show', copyShowCode);
   const days = Math.floor((now() - new Date(copy.last_ok)) / 864e5);
   const last = copy.last_ok ? capitalise(time(copy.last_ok)) + (problem && days > 1 ? ', ' + days + ' days ago' : '') + ' · ' + Number(copy.files || 0).toLocaleString('en-US') + (copy.files === 1 ? ' file' : ' files') + ' · ' + syncSize(copy.bytes) + '. The last 14 days stay.' : '';
-  const left = copy.last_ok && copy.left_out ? ' Left out: ' + copy.left_out + (copy.left_out === 1 ? ' file' : ' files') + ' that may be a key or a link.' : '';
+  const left = copy.last_ok && copy.left_out ? ' Left out: ' + copy.left_out + (copy.left_out === 1 ? ' file' : ' files') + ' that may be a key or a link' + copyLeftNames(copy) + '.' : '';
   return [
     problem ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-problem'}, h('p', {}, String(copy.problem || 'The copy was not made. Try again.')),
       // ORCH-5508: a damaged key never gets better by trying again; the way on is the folder choice (a new copy, a new code)
@@ -989,7 +1019,7 @@ function copyCard() {
   const status = copy.on ? h('span', {className:'sync-status' + (copy.shown === 'problem' ? ' you' : ''), role:'status', 'data-key':'copy-status'}, h('span', {className:'dot ' + dot, 'aria-hidden':'true'}), words + (copy.shown === 'copied' ? ' ' + time(copy.last_ok) : '')) : null;
   const body = copyUi.choose ? copyChooseBody(copy) : copy.on ? copyOnBody(copy)
     : h('div', {className:'card-row set-item', 'data-key':'copy-what'}, h('div', {className:'grow'}, h('h3', {}, 'Keep a copy outside this computer'),
-      h('p', {className:'meta'}, 'Once a day, your tickets with their files, evidence and chats go into a folder you choose. Only your recovery code opens them.')),
+      h('p', {className:'meta'}, 'Once a day, your tickets with their files and evidence, your Spaces and your chats go into a folder you choose. Only your recovery code opens them.')),
       copyButton('Choose a folder', 'outline sm', 'copy-choose', copyChoose));
   return h('div', {className:'card sync-card', id:'copy-card', 'data-key':'settings-copy'}, h('header', {className:'card-h', 'data-key':'copy-head'}, h('h3', {}, 'Encrypted copy'), status), body);
 }
@@ -1019,7 +1049,7 @@ async function syncNowClick() {
   const result = await syncAct('now', SYNC);
   syncUi.nowBusy = false;
   if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
-  else if (result.answer?.still_paused || result.answer?.choose_first) syncUi.note = String(result.answer.text || '');
+  else if (result.answer?.still_paused || result.answer?.choose_first) syncUi.note = backupWords(result.answer.text);
   await syncLoad();
 }
 // A signed add-on click in two phases: the add-on says what it signs ({target, review}, worked out from the same bytes
@@ -1033,7 +1063,8 @@ async function signedAct(args, done, after) {
     return null;
   }
   const {title, body, here, there, value} = got.review;
-  return signStep({title, body, here, there, value, done, run:async () => {
+  const say = args.addon === SYNC ? backupWords : String;
+  return signStep({title:say(title), body:body && say(body), here, there, value, done:done && say(done), run:async () => {
     const result = await act('addon.act', {...args, sign:true, seen:typeof got.target === 'string' ? got.target : null});
     if (after) await after(result);
     return result;
@@ -1223,10 +1254,10 @@ function addonDetailRows(addon, connection = true) {
   const item = (title, line, control, key) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, settingsText('h3', {}, title), line ? settingsText('p', {className:'meta'}, line) : null), control);
   // ORCH-5699: Backup turned on keeps no copy until a place is picked: this line then claims neither (syncInfoLine and
   // the choice below say it). Also while the place is not read yet.
-  const card = syncUi.card, noCopy = addon.name === SYNC && addon.active && !(card && (card.mode !== 'off' || card.copy?.on));
+  const card = syncUi.card, noCopy = addon.name === SYNC && addon.active && !backupPlaced(card), noneYet = addon.name === SYNC && addon.active && !backupMade(card);
   const settingsRows = [
-    item(noCopy ? label + ' add-on' : label + (addon.active ? ' is on' : ' is off'), noCopy ? (card ? 'Choose below where to keep a copy.' : '') : addon.description || '',
-      fragment(switchBusy(addon), h('span', {className:'switch-text', 'aria-hidden':'true'}, addon.active ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':!!addon.active, 'aria-label':label + ' on or off', 'data-key':'settings-switch-' + addon.name, 'data-action':'settings-addon', 'data-name':addon.name, disabled:snapshot || settingsBusy.has('addon-' + addon.name)}, addon.active ? 'On' : 'Off')), 'addon-detail-switch'),
+    item(noneYet ? label : label + (addon.active ? ' is on' : ' is off'), noCopy ? (card ? 'No copy is kept. Choose below where to keep one.' : '') : noneYet ? 'The first copy is not made yet.' : addon.description || '',
+      fragment(switchBusy(addon), backupNoneChip(addon), addonOnWord(addon), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':!!addon.active, 'aria-label':label + ' on or off', 'data-key':'settings-switch-' + addon.name, 'data-action':'settings-addon', 'data-name':addon.name, disabled:snapshot || settingsBusy.has('addon-' + addon.name)}, addon.active ? 'On' : 'Off')), 'addon-detail-switch'),
     addon.page?.live_session === true && addon.active && typeof state.settings?.typing_on === 'boolean' ? item('Let me type into the helper\u2019s screen', 'When on, you can click the helper\u2019s live screen and type into it.',
       fragment(h('span', {className:'switch-text', 'aria-hidden':'true'}, state.settings.typing_on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':state.settings.typing_on, 'aria-label':'Let me type into the helper\u2019s screen', 'data-action':'session-typing', 'data-key':'addon-detail-typing', disabled:snapshot || settingsBusy.has('session-typing')}, state.settings.typing_on ? 'On' : 'Off')), 'addon-detail-typing-row') : null,
     connection && addon.active && d ? item('Connection', connected && d.address ? 'Connection address: ' + d.address : '', connected ? h('span', {className:'on-dot', 'data-key':'addon-detail-status'}, 'Connected') : h('span', {className:'off-dot', 'data-key':'addon-detail-status'}, 'Not connected yet'), 'addon-detail-connection') : null,
@@ -1376,7 +1407,7 @@ function settingsPage() {
   ));
 }
 // The page names of Settings (layout M): the home's rows lead to these.
-const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', limits:'Limits', computers:'Spare computers', safety:'Safety rules', notify:'Notifications', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
+const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', limits:'Limits', computers:'Computers', safety:'Safety rules', notify:'Notifications', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
 // ---- About & updates (Settings): the installed release, the newest one, what changed, one Update button, the steps.
 // Data: GET /api/update-info (orch asks its install source; nothing is sent). The click runs a detached `orch update`.
 // The phase comes from update.js ("orch-update-state" events).
@@ -2320,6 +2351,23 @@ function startAddon(id) {
 // the add-on of the open tab, so a view can never address another add-on.
 // ORCH-6585: an act whose answer names its way back (`undo`: {verb, target}, contracts/addon-manifest.md) ends in a
 // message with Undo.
+// ORCH-6733: the act draws the list again and the keyboard was on nothing. It goes back to the button that was pressed (its
+// verb may be another one now: Stop, Start), else (its row is gone) to the row that took its place, else to the last one.
+// Asked before the act, given back after it.
+const actRows = () => [...document.querySelectorAll('#addon-blocks li, #addon-blocks .short-row, #addon-blocks tbody tr')];
+const actRowStart = row => row?.querySelector('summary,a[href],button:not(:disabled)');
+const actTwins = target => [...document.querySelectorAll('#addon-blocks [data-addon-act]')].filter(n => n.dataset.target === target);
+// the list as it is after the act: a read that was under way (the 15 s look) is followed by one more
+const addonSettled = id => new Promise(done => { const look = () => addonBusy.has(id) || addonAgain.has(id) ? setTimeout(look, 100) : done(); look(); });
+function actPlace(id, control) {
+  const target = control.dataset.target, nth = actTwins(target).indexOf(control), at = actRows().indexOf(control.closest('li,.short-row,tr'));
+  return async () => {
+    await addonSettled(id);
+    if (shownAddon() !== id) return;
+    const twins = actTwins(target), rows = actRows();
+    window.UI?.handBack?.(twins[nth], ...twins, ...(at < 0 ? [] : [actRowStart(rows[Math.min(at, rows.length - 1)]), main]));
+  };
+}
 function addonActUndo(id, answer) {
   const undo = answer?.undo, words = typeof answer?.next === 'string' ? clean(answer.next.split(/(?<=\.)\s/)[0]).replace(/\.$/, '').slice(0, 160) : '';
   if (typeof undo?.verb !== 'string' || typeof undo.target !== 'string' || !words) return;
@@ -2327,6 +2375,8 @@ function addonActUndo(id, answer) {
     const back = await act('addon.act', {addon:id, verb:undo.verb, target:undo.target});
     window.orch.toast(back.ok ? 'Undone' : back.text || 'Could not undo it. Try again.', back.ok ? 'ok' : 'error');
     await loadAddon(id);
+    await addonSettled(id);
+    if (shownAddon() === id) window.UI?.handBack?.(actRowStart(actTwins(undo.target)[0]?.closest('li,.short-row,tr')), main);
   });
 }
 // One add-on action runs at a time: a click during another one waits its turn, its button busy meanwhile (ORCH-1806).
@@ -2343,6 +2393,7 @@ async function addonAct(control, still) {
   if (control.dataset.review) return addonReview(id, control);
   const send = async () => {
     if (still && !still()) { window.orch.toast('This changed while the question was open. Nothing was done.', 'error'); return; }
+    const giveBack = actPlace(id, control);
     locks.add('addon-act'); control.disabled = true;
     const result = await act('addon.act', {addon:id, verb:control.dataset.verb, target:control.dataset.target});
     const answer = result.ok && result.state?.act_answer?.addon === id ? result.state.act_answer.answer : null;
@@ -2353,12 +2404,13 @@ async function addonAct(control, still) {
       actions.append(button('Open Helper settings', 'primary', async () => { await window.orch.close(d); location.hash = '#settings/helper'; }));
       d.append(actions); window.orch.open(d);
     } else if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
-    else if (answer?.undo) { await loadAddon(id); addonActUndo(id, answer); return; }   // the list first: what was deleted is gone when the message says so
+    else if (answer?.undo) { await loadAddon(id); await giveBack(); addonActUndo(id, answer); return; }   // the list first: what was deleted is gone when the message says so
     else if (control.closest('.blk-split,.vb-board') || control.dataset.say) {   // list and panel: say what happened, in the add-on's own words
       const said = answer?.next;
       if (typeof said === 'string' && said) window.orch.toast(clean(said.split(/(?<=\.)\s/)[0]).slice(0, 160), 'ok');   // the first sentence: no path, no command
     }
     await loadAddon(id);
+    await giveBack();
   };
   if (!control.dataset.confirm) return send();
   const {d, actions} = dialog(control.dataset.confirm, 'dialog');

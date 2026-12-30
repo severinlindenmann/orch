@@ -209,6 +209,24 @@ def test_the_dispatcher_offers_only_what_would_wait_here(setup, monkeypatch, wor
     assert dispatcher.run(proj, dry_run=True, load=lambda: (load, 8)) and len(offered) == int(sent)
 
 
+def test_an_offer_that_fails_says_why(setup, monkeypatch):
+    """ORCH-5363: the refusal was hidden, so a ticket stayed in To do and nothing said why."""
+
+    def refuse(root, skip=()):
+        raise Refused("Not from inside a helper.")
+
+    monkeypatch.setattr(
+        dispatcher, "_pass",
+        lambda *a: {
+            "on": True, "running": 1, "started": [], "target": 1, "most": 1, "held": None, "why": "full",
+        },
+    )  # fmt: skip
+    monkeypatch.setattr(spare_auto, "offer", refuse)
+    res = dispatcher.run(setup)
+    assert res["spare_error"] == "Not from inside a helper."
+    assert "nothing sent to a spare computer: Not from inside a helper" in dispatcher.text(res)
+
+
 def test_the_offer_starts_one_process_and_waits_before_the_next(setup, monkeypatch):
     _, proj, _, tid = setup
     calls = []
@@ -222,8 +240,10 @@ def test_the_offer_starts_one_process_and_waits_before_the_next(setup, monkeypat
 
 
 @needs_sh
-def test_the_ticket_is_worked_on_there_with_the_stores_sign_in(setup, monkeypatch, capsys):
+@pytest.mark.parametrize("base", ["main", None])
+def test_the_ticket_is_worked_on_there_with_the_stores_sign_in(setup, monkeypatch, capsys, base):
     fake, proj, origin, tid = setup
+    chosen(proj, key="spare-key", account="second", base=base)  # None: the branch the folder is on
     # origin is newer than the person's folder: the work starts from there
     other = fake / "other"
     git(fake, "clone", "-q", "-b", "main", str(origin), str(other))

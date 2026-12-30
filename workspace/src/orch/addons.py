@@ -3342,7 +3342,8 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     if "refresh" in verbs and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
     try:
-        return subprocess.run(cmd, cwd=root, env=env, **renew.hand_on(m.get("acts", {}), verbs)).returncode
+        proof = renew.hand_on(name, env, m.get("acts", {}), verbs)
+        return subprocess.run(cmd, cwd=root, env=env, **proof).returncode
     finally:
         if argv[:1] not in (["needs"], ["view"]):
             from orch import needs

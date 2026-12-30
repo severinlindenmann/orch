@@ -11,6 +11,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 
 # name -> pattern. Run on the raw bytes (also with NUL bytes removed, which exposes UTF-16 text).
 PATTERNS = {
@@ -18,7 +19,9 @@ PATTERNS = {
     "orn-token": rb"(?<![A-Za-z0-9_])orn_[A-Za-z0-9_-]{20,}",
     "orcc-code": rb"(?<![A-Za-z0-9_])orcc_[A-Za-z0-9_-]{20,}",  # the relay's one-time connect code (ORCH-4461)
     "private-key": rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
-    "github-token": rb"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})",
+    # the last one: a GitHub App's token since 2 Oct 2026, ghs_<app number>_<JWT>
+    "github-token": rb"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"
+    rb"|ghs_\d++_eyJ[A-Za-z0-9_-]{10,}+(?:\.[A-Za-z0-9_-]++)*+)",
     "api-key": rb"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}",
     "aws-key": rb"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])",
     # Slack bot, user, app-level (xapp-), refresh (xoxe-, xoxe.xoxp-) and client (xoxc-) tokens, as orch.secretscan
@@ -114,6 +117,7 @@ def _ignorable(c):
     )
 
 
+@lru_cache(maxsize=20_000)  # the same names on every pass
 def norm_segment(seg):
     """The one form every path comparison uses: NFKC, default-ignorable code points (zero-width etc.) removed,
     casefolded. macOS/Windows are case-insensitive and Unicode-normalizing, so `Secrets`, `se\u200bcrets` and

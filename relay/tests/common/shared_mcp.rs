@@ -518,6 +518,12 @@ impl Case {
         self.send(w, &[], &m).go().await
     }
 
+    /// The first tool of the server, ticked by `new`.
+    pub fn first_tool(&self) -> String {
+        let t = self.real.tools.lock().unwrap();
+        t[0]["name"].as_str().unwrap().into()
+    }
+
     pub async fn session(&self, w: &Ws) -> String {
         self.connect(w).await.headers["mcp-session-id"].clone()
     }

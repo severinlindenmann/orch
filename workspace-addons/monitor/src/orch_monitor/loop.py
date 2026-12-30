@@ -171,7 +171,9 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
     for rule in all_rules:
         if _ended(root, rule, now):
             if store.remove_rule(root, rule["id"]):
-                store.audit(root, {"rule": rule["id"], "do": "ended", "why": rule.get("ends")})
+                store.audit(
+                    root, {"rule": rule["id"], "do": "ended", "why": rule.get("ends"), "title": rule.get("title")}
+                )
                 trycard.withdraw(root, st["rules"].get(rule["id"]))
             continue
         if rule["state"] == "off":

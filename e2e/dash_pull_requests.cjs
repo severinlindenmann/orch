@@ -91,6 +91,12 @@ test('Pull requests page: nav entry, open pull requests with ticket, checks and 
       const num = page.locator('.blk-table a.cell-link', {hasText: '#418'}).first();
       assert.equal(await num.getAttribute('href'), 'https://github.com/acme/billing/pull/418');
       assert.match(await page.locator('.blk-table a.cell-ref').first().getAttribute('href'), /^#ticket\/t_/);
+      if (size[0] < 720) {   // ORCH-6729: "#9" was 18 by 17 beside a title that leads somewhere else
+        for (const link of await page.locator('.blk-table tr:not([hidden]) td a:visible').all()) {
+          const box = await link.boundingBox();
+          assert.ok(box.width >= 24 && box.height >= 24, `${await link.innerText()}: ${box.width} by ${box.height}`);
+        }
+      }
       if (size[0] >= 1280) {   // a chart column says its numbers on hover
         await page.locator('.blk-chart .chart-col').last().hover();
         await page.locator('.blk-chart .chart-tip:not([hidden])').first().waitFor();

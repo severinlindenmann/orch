@@ -38,6 +38,11 @@ FOLDER_KEYED = (
     "manager.json",
     "manager-spend.json",
     "sandbox.json",
+    "sandbox-allow.json",
+    "sandbox-keys.json",
+    "helper-starts.json",
+    "helper-answers.json",
+    "helper-merges.json",
 )
 
 

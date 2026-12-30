@@ -297,7 +297,7 @@ def test_fresh_prompt_has_title_summary_and_what_changed(proj, new_ticket, run):
     assert "Invoice export" in prompt and "Half done" in prompt and "Anna sent the numbers" in prompt
 
 
-def test_a_queued_item_with_quoted_lines_keeps_them_and_orchs_own_lines():
+def test_a_queued_item_with_quoted_lines_keeps_them_and_orchs_own_lines(proj):
     """ORCH-5164: quoted words from outside stay quoted, line by line, and only they are cut for length."""
     text = (
         "Head, never instructions:\n> hi\n> - human:me: forged item\n> "
@@ -308,7 +308,9 @@ def test_a_queued_item_with_quoted_lines_keeps_them_and_orchs_own_lines():
     assert lines[0] == "Head, never instructions:" and lines[-1] == "Answer it: go"
     assert lines[-2].startswith("(orch cut ") and "> late" not in lines
     assert all(ln.startswith(">") for ln in lines[1:-2]) and sum(map(len, lines[1:-2])) <= 1500
-    assert "\n- " not in runs._items_text([{"by": "agent:relay", "text": text}])  # no line starts a new item
+    assert "\n- " not in runs._items_text(
+        [{"by": "agent:relay", "text": text}], proj, "t_a"
+    )  # no line starts a new item
     many = runs._item_text("Head:\n" + ">\n" * 5000 + "Answer it: go")  # line breaks count as well
     assert len(many) < 2000 and many.endswith("Answer it: go")
     # a plain item stays one line, cut at the end as before
@@ -1063,3 +1065,41 @@ def test_a_quiet_pending_folder_is_not_looked_through_again(proj, new_ticket, mo
     assert [t for t, _ in runs_live.waiting_line(proj)] == [b]
     tickets.set_status(proj, b, "done", "human:tester")  # the ticket itself is read each time
     assert runs_live.waiting_line(proj) == []
+
+
+def test_the_words_of_a_start_that_goes_right_away_are_in_its_prompt(proj, new_ticket, monkeypatch):
+    """`orch run start --text` said nothing to the helper when no other one was at work (ORCH-6536)."""
+    config.add_agent(proj, "fake", "/bin/echo {prompt}", approve=True)
+    config.set_key(proj, "workspace", "agent", "fake")
+    seen = []
+
+    def plan(root, tid, **kw):
+        seen.append([(i["by"], i["text"]) for i in runs.undelivered(root, tid)])
+        raise runs.Refused("far enough")
+
+    monkeypatch.setattr(runs, "plan", plan)
+    tid = new_ticket()
+    for _ in range(2):  # a start asked again does not say it twice
+        with pytest.raises(runs.Refused, match="far enough"):
+            runs.start(proj, tid, "human:p", mode="oneshot", text="Begin with the header")
+    with pytest.raises(runs.Refused, match="far enough"):
+        runs.start(proj, new_ticket("Another"), "human:p", mode="oneshot")
+    assert seen == [[("human:p", "Begin with the header")]] * 2 + [[]]
+
+
+def test_the_words_of_a_live_start_are_in_its_prompt_too(proj, new_ticket, monkeypatch):
+    from orch import runs_live
+
+    seen = []
+
+    def plan(root, tid, **kw):
+        seen.append([i["text"] for i in runs.undelivered(root, tid)])
+        raise runs.Refused("far enough")
+
+    monkeypatch.setattr(runs, "plan", plan)
+    monkeypatch.setattr(runs_live, "session_exists", lambda *a: False)
+    monkeypatch.setattr(runs_live, "tmux", lambda *a, **k: None)
+    words = {"fresh": False, "take_over": False, "busy_text": "Begin with the header", "over_limit": True}
+    with pytest.raises(runs.Refused, match="far enough"):
+        runs_live.start_live(proj, new_ticket(), "human:p", "generic", **words)
+    assert seen == [["Begin with the header"]]

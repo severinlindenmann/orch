@@ -103,6 +103,7 @@ def listing(root: Path, orch_bin: str | None, tid: str) -> dict:
         else None,
         "running": sc.get("running") is True,
         "script": sc.get("script") is True,
+        "asks": sc.get("asks") is True,  # its open question holds the next run (ORCH-6729)
     }
     return {"available": True, "runs": runs, "totals": totals, "schedule": schedule}
 

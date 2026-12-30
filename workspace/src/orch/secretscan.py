@@ -30,7 +30,8 @@ _RX = [
     ),
     re.compile(
         r"(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"
-    ),
+        r"|(?<![A-Za-z0-9])ghs_\d++_eyJ[A-Za-z0-9_-]{10,}+(?:\.[A-Za-z0-9_-]++)*+"
+    ),  # the last one: an app's token since 2 Oct 2026, ghs_<app number>_<JWT>
     # Slack: bot, user, app-level (xapp-), refresh (xoxe-, xoxe.xoxp-) and client (xoxc-) tokens
     re.compile(
         r"(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{16,}"

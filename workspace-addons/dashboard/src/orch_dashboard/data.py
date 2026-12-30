@@ -919,7 +919,26 @@ def _shape_ticket(
     _mark_wait_workspace(root, t)
     _mark_wait_unreceived(root, t)
     _mark_unmerged(t)
+    _mark_sandbox(root, t)
     return t
+
+
+def _mark_sandbox(root: Path, t: dict) -> None:
+    """ORCH-4383: `sandbox` on a ticket whose helper was stopped at a folder or an address, or that a person allowed
+    one: {"stopped": [...], "allowed": [...]}, looked up by the core now, never from the ticket's file."""
+    t.pop("sandbox", None)
+    try:
+        from orch import sandbox_allow
+
+        view = sandbox_allow.view(root, t)
+    except Exception:  # noqa: BLE001 - an older orch, or a file that cannot be read: the question itself still shows
+        return
+    if view:  # each row with the digest of the question it shows: the click is bound to what was seen
+        digests = {q.get("id"): q.get("digest") for q in t.get("questions") or [] if isinstance(q, dict)}
+        t["sandbox"] = {
+            **view,
+            "stopped": [{**x, "digest": digests.get(x["question"])} for x in view["stopped"]],
+        }
 
 
 def _mark_unmerged(t: dict) -> None:
@@ -2515,6 +2534,18 @@ def person_list(root: Path) -> dict:
     return orch_people.view(root)
 
 
+def people_waiting(root: Path) -> list[dict]:
+    """Home (ORCH-6737): the paired phones and browsers that wrote and were not accepted because the owner has
+    not said whose they are: [{id, name, kind}]."""
+    view = person_list(root)
+    wrote = {r.get("device") for r in view.get("refused") or []}
+    return [
+        {"id": p["id"], "name": p["name"], "kind": p["kind"]}
+        for p in view.get("phones") or []
+        if p["paired"] and not p["person"] and not p["cut"] and p["id"] in wrote
+    ]
+
+
 def person_names(root: Path) -> dict:
     """{person id: name} so history lines by `human:pr_...` read as the person's name ("Lea (removed)")."""
     try:
@@ -2522,6 +2553,13 @@ def person_names(root: Path) -> dict:
     except ImportError:
         return {}
     return orch_people.names(root)
+
+
+def machine_person(root: Path) -> str | None:
+    """The name of the person at this computer while the people list is on (its owner), else None. History lines
+    under the computer's login are theirs, also in the browser of another signed-in person."""
+    rows = person_list(root).get("people") or []
+    return next((p["name"] for p in rows if p.get("owner") and not p.get("removed")), None)
 
 
 def _prepare_cost(root: Path) -> str:
@@ -3319,11 +3357,14 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     return None if unread else out
 
 
-def patch_tickets(root: Path, orch_bin: str | None, state: dict, tids: list[str]) -> tuple[dict, set[str]]:
+def patch_tickets(
+    root: Path, orch_bin: str | None, state: dict, tids: list[str], beside: int | None = None
+) -> tuple[dict, set[str]]:
     """patch_ticket for clicks that wait at the same moment: (the copy, the tickets that cannot be read). What
     costs the same for one ticket as for ten (the look at the ticket files, the totals, the revision) is done once
     (ORCH-5740: on a slow computer it took longer than the time between two clicks, so each click waited longer
-    than the one before)."""
+    than the one before). `beside`: how many other changed tickets are read in too (CATCH_UP)."""
+    beside = CATCH_UP if beside is None else beside
     out, unread, moves = state, set(), []
     with _reuse_index():  # begun after these clicks wrote their tickets, so the one look holds them all
         for tid in dict.fromkeys(tids):
@@ -3339,9 +3380,11 @@ def patch_tickets(root: Path, orch_bin: str | None, state: dict, tids: list[str]
             # what else changed: a full build no longer follows at once, so this copy is what a reload shows
             near = {t.get("parent") for move in moves for t in move}
             for tid in [i for i in _behind(rows, out, near) if i not in tids][:CATCH_UP]:
+                if beside < 1:
+                    break
                 got = _patch_one(root, orch_bin, out, tid)
-                if got is not None:
-                    out = got[0]
+                if got is not None:  # one that cannot be read never holds up the next
+                    out, beside = got[0], beside - 1
         if out is state:
             return state, unread
         if rows is not None:
@@ -3537,11 +3580,14 @@ def without_cards(state: dict, tids: list[str]) -> dict:
     return {**out, "rev": state_rev(out)}
 
 
-def catch_up(root: Path, orch_bin: str | None, state: dict) -> dict | None:
-    """The copy with what changed outside a click read in (state_cache: while clicks hold the full build back); None
-    when it holds everything already."""
-    out, _unread = patch_tickets(root, orch_bin, state, [])
-    return None if out is state else out
+def rows_read(before: dict, after: dict) -> list[str]:
+    """The tickets a quick copy (`after`) shows otherwise than the copy it was made from."""
+    held = {t["id"]: t for t in before.get("tickets") or []}
+    return [
+        t["id"]
+        for t in after.get("tickets") or []
+        if (old := held.get(t["id"])) is not t and old != t  # an unchanged row is the same object
+    ]
 
 
 def _starts_waits(root: Path) -> bool | None:
@@ -3668,6 +3714,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         for t in tickets:
             t.pop("wait_workspace", None)
             t.pop("wait_unreceived", None)
+            t.pop("sandbox", None)  # folders of this computer
     kinds = link_kinds(raw) if with_addons else []
     if with_settings:
         _KINDS[str(root)] = kinds  # a click's answer shapes its ticket's links the same way
@@ -3703,6 +3750,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         else None,  # the "You: ..." switch (live page only)  # who "You" is in a history line (the live page only)
         # human:pr_... -> the person's name (people list, ORCH-1161); live page only, never in a shared copy
         "person_names": person_names(root) if with_settings else None,
+        **({"machine_person": machine} if with_settings and (machine := machine_person(root)) else {}),
         "tickets": ticket_rows_view(tickets) if with_settings else tickets,
         # every ticket's count per status, finished ones too (the live rows above are open and recent only)
         "ticket_counts": counts,
@@ -3755,6 +3803,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "start_line": line,
         # Home: the computer's record of the add-ons that are on is damaged (ORCH-5696); live page only
         "addon_record": addon_record(root) if with_settings else None,
+        # Home: who wrote and waits for the owner to match them to a person (ORCH-6737); live page only
+        "people_waiting": people_waiting(root) if with_settings else None,
     }
     if with_settings:
         state["late"] = parts.late()  # ORCH-6428: the parts that still load; the page shows their last value

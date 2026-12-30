@@ -56,6 +56,8 @@ def world(proj, run, new_ticket, tmp_path, monkeypatch):
     (fake / "agent.sh").write_text(AGENT)
     (fake / "one").mkdir()
     monkeypatch.setenv("FAKE_SSH", str(fake))
+    (fake / "machine").mkdir()
+    monkeypatch.setenv("ORCH_MACHINE_DIR", str(fake / "machine"))  # never the real /var/tmp
     monkeypatch.setenv("PATH", f"{fake / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(spare, "path", lambda: tmp_path / "computers.json")
     for limit in ("MIN_DISK_GB", "MIN_MEM_GB", "HOME_MIN_MEM_GB"):
@@ -70,7 +72,7 @@ def world(proj, run, new_ticket, tmp_path, monkeypatch):
     git(proj, "add", "a.txt")
     git(proj, "commit", "-qm", "first")
     origin = tmp_path / "origin.git"
-    git(tmp_path, "init", "-q", "--bare", str(origin))
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
     git(proj, "remote", "add", "origin", str(origin))
     git(proj, "push", "-q", "origin", "main")
     monkeypatch.chdir(proj)
@@ -218,3 +220,103 @@ def test_a_key_in_the_job_is_not_sent(world, monkeypatch, capsys):
 
     assert not (fake / "brief").exists() and runs.read(proj, tid) is None
     assert "looks like a key" in capsys.readouterr().err
+
+
+def test_an_empty_branch_is_the_folders_own_when_origin_has_it(world):
+    _, proj, _, _ = world
+    assert spare_ticket.current_branch(proj) == "main"
+
+    git(proj, "checkout", "-q", "-b", "only-here")
+    assert spare_ticket.current_branch(proj) is None
+    git(proj, "checkout", "-q", "--detach")
+    assert spare_ticket.current_branch(proj) is None
+
+
+def test_without_a_branch_a_start_is_never_refused_and_older_work_is_not_redirected(world, monkeypatch):
+    fake, proj, origin, tid = world
+    git(proj, "checkout", "-q", "-b", "side")
+    git(proj, "push", "-q", "origin", "side")
+    git(origin, "branch", "-D", "side")  # merged and deleted there; nobody pruned here
+
+    assert start(world, monkeypatch, "--push") == 0
+    assert "--base" not in (fake / "gh.log").read_text().splitlines()
+
+    git(proj, "push", "-q", "origin", "side")
+    folder = spare_ticket.own_copy(proj, tid, None)  # it has the first session's commit
+    assert spare_ticket.from_current(proj, folder, "no-such-project") is None
+
+
+@pytest.mark.parametrize("how", ["chosen", "current", "only-here"])
+def test_a_new_copy_never_holds_a_commit_that_is_only_in_the_folder(
+    world, monkeypatch, capsys, tmp_path, how
+):
+    fake, proj, origin, tid = world
+    other = tmp_path / "other"  # somebody else's push: the folder is behind origin
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    git(other, "config", "user.name", "Other")
+    git(other, "config", "user.email", "other@example.invalid")
+    (other / "newer.txt").write_text("n\n")
+    git(other, "add", "newer.txt")
+    git(other, "commit", "-qm", "newer")
+    git(other, "push", "-q", "origin", "main")
+    if how == "only-here":
+        git(proj, "checkout", "-q", "-b", "only-here")
+    (proj / "mine.txt").write_text("not pushed\n")
+    git(proj, "add", "mine.txt")
+    git(proj, "commit", "-qm", "mine, never pushed")
+
+    base = ["--base", "main"] if how == "chosen" else []
+    assert start(world, monkeypatch, "--push", *base) == 0, capsys.readouterr().err
+
+    branch = git(origin, "for-each-ref", "--format=%(refname:short)", "refs/heads/orch")
+    files = git(origin, "ls-tree", "--name-only", branch).split()
+    assert "mine.txt" not in files and {"work.txt", "newer.txt"} <= set(files)
+
+
+def test_a_later_run_keeps_the_commits_of_the_earlier_one(world, monkeypatch, capsys):
+    _, proj, _, tid = world
+    assert start(world, monkeypatch) == 0, capsys.readouterr().err
+    folder = spare_ticket.own_copy(proj, tid, None)
+    made = git(folder, "rev-parse", "HEAD")
+
+    assert spare_ticket.own_copy(proj, tid, None) == folder
+    assert git(folder, "rev-parse", "HEAD") == made and (folder / "work.txt").exists()
+
+
+def test_origin_out_of_reach_refuses_only_a_folder_with_its_own_commits(world, tmp_path):
+    _, proj, origin, tid = world
+    origin.rename(tmp_path / "gone.git")
+    (proj / "mine.txt").write_text("not pushed\n")
+    git(proj, "add", "mine.txt")
+    git(proj, "commit", "-qm", "mine, never pushed")
+
+    with pytest.raises(Refused, match="not on origin"):
+        spare_ticket.own_copy(proj, tid, None)
+    assert git(proj, "for-each-ref", "refs/heads/orch") == ""  # nothing is left for a later run to keep
+
+    git(proj, "reset", "-q", "--hard", "HEAD~1")
+    assert (spare_ticket.own_copy(proj, tid, None) / "a.txt").exists()
+
+
+@pytest.mark.parametrize("folder_is", ["behind", "ahead", "both"])
+def test_work_in_a_new_copy_can_still_come_back_on_done(world, monkeypatch, capsys, tmp_path, folder_is):
+    _, proj, origin, tid = world
+    if folder_is != "ahead":
+        other = tmp_path / "other"
+        git(tmp_path, "clone", "-q", str(origin), str(other))
+        git(other, "config", "user.name", "Other")
+        git(other, "config", "user.email", "other@example.invalid")
+        (other / "newer.txt").write_text("n\n")
+        git(other, "add", "newer.txt")
+        git(other, "commit", "-qm", "newer")
+        git(other, "push", "-q", "origin", "main")
+    if folder_is != "behind":
+        (proj / "mine.txt").write_text("not pushed\n")
+        git(proj, "add", "mine.txt")
+        git(proj, "commit", "-qm", "mine, never pushed")
+    assert start(world, monkeypatch) == 0, capsys.readouterr().err
+    tickets.set_status(proj, tid, "done", "human:tester")
+
+    back = worktrees.bring_back(proj, tid)
+
+    assert back and back.get("reason") != worktrees.BASE_CHANGED, back

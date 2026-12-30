@@ -18,6 +18,7 @@ from .picture import block_now, block_text, picture
 from .store import FINISHED, MERGED, Refused
 
 POLL_SECS = 15
+QUEUE_GOES_ON = "The merge queue still merges what is in line. To hold it too: orch pause"
 LOOK_EVERY = 4  # `--wait` asks GitHub itself every LOOK_EVERY polls (a minute) whether a waiting one merged
 
 
@@ -83,6 +84,15 @@ def _person_merges(root: Path, gh, url: str, old: dict | None) -> bool:
                 f"Merge card on {card}; not queued."
             )
     return True
+
+
+def _had_card(root: Path, url: str) -> bool:
+    """orch made a Merge card for it while the sandbox was on: the queue only checks it (ORCH-6686)."""
+    from orch import startnote
+
+    from .runner import pr_key
+
+    return pr_key(url) in startnote.carded(root)
 
 
 # -- the runner process ------------------------------------------------------------------------------------
@@ -559,7 +569,13 @@ def _switch_cmd(args, root: Path) -> int:
         return 0
     if args.cmd == "stop":
         stopped = service.stop(root)
-        say({"stopped": stopped}, "Merge when green watcher stopped." if stopped else "It was not running.")
+        got = {"stopped": stopped}
+        text = "Merge when green watcher stopped." if stopped else "It was not running."
+        # the runner is no service and works on (it holds a checked group); the stop of a restart needs no word
+        if os.environ.get("ORCH_SERVICE_RESTART") != "1" and store.needs_runner(root) and runner_alive(root):
+            got["warning"] = QUEUE_GOES_ON
+            text += f" {QUEUE_GOES_ON}"
+        say(got, text)
         return 0
     pid = service.running_pid(root)
     say(
@@ -807,7 +823,7 @@ def main(argv: list[str] | None = None) -> int:
         url = store.canonical(args.url)
         ticket = _ticket(root, args.ticket)
         old = store.find(store.read(root), url)
-        person = _person_merges(root, _github(), url, old) or args.check_only
+        person = _person_merges(root, _github(), url, old) or args.check_only or _had_card(root, url)
         seen = {} if old and old.get("state") not in FINISHED else admit(root, _github(), url)
         if person:
             seen["check_only"] = True

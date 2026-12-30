@@ -196,5 +196,6 @@ and the workspace's folder name. Code: `workspace-addons/sync/src/orch_sync/safe
 - A restore needs a workspace with no tickets; the unused starter task of `orch init` does not count and makes way. It then
   says what is not in the copy and must be set again (settings, logins and keys, a new encrypted copy) and, for a
   `synced` copy, that unproven history lines stay "not verified here".
-- In the copy: `ticket-counter.json`, `tickets/` (with files and evidence), `evidence/`, `chat/`, `run/own-lines/`. Never: `secrets/`,
-  settings, links, files and folders named like a key (`.env`, `*.pem`, ...).
+- In the copy: `ticket-counter.json`, `tickets/` (with files and evidence), `spaces/` (with the files of their to-dos; since
+  ORCH-6583, a copy without them restores as before), `evidence/`, `chat/`, `run/own-lines/`. Never: `secrets/`, settings,
+  links, files and folders named like a key (`.env`, `*.pem`, ...).

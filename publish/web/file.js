@@ -304,6 +304,47 @@ function renderMarkdown(src) {
   return out.join("\n");
 }
 
+// The letters of a text file. Excel on Windows saves a table in Windows letters, not UTF-8 (ORCH-6583): that is what a file
+// is when UTF-8 can read none of its special letters. `cut`: the end is missing, maybe in the middle of a letter.
+function textOf(bytes, cut) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: !!cut });
+  } catch (e) {
+    const text = new TextDecoder("utf-8").decode(bytes);
+    return /[^\x00-\x7f\ufffd]/.test(text) ? text : new TextDecoder("windows-1252").decode(bytes);
+  }
+}
+
+// What parts the columns (ORCH-6583): a Swiss or German Excel writes ; and "Text" is saved with tabs. It is the one
+// that is in the first line and as often in the lines below it (the first ten count).
+function tableSep(text, ext) {
+  const none = () => ({ "\t": 0, ";": 0, ",": 0 });
+  const lines = [];
+  let line = none();
+  let q = false;
+  let used = false;
+  for (let i = 0; i < text.length && lines.length < 10; i++) {
+    const c = text[i];
+    if (c === '"') { q = !q; used = true; }
+    else if (!q && (c === "\n" || c === "\r")) { if (used) lines.push(line); line = none(); used = false; }
+    else { if (!q && c in line) line[c]++; used = true; }
+  }
+  if (used && lines.length < 10) lines.push(line);
+  const first = lines[0] || none();
+  if (ext === "tsv" && first["\t"]) return "\t";
+  const same = (sep) => lines.filter((l) => l[sep] === first[sep]).length;
+  return Object.keys(first).filter((sep) => first[sep]).sort((a, b) => same(b) - same(a) || first[b] - first[a])[0] || ",";
+}
+
+// The columns that hold only numbers (1200, 1'200.50, 1.200,50, 12 %): they stand on the right, as in Excel.
+const NUMBER = /^[-+]?(\d+|\d{1,3}(['’ .,]\d{3})+)([.,]\d+)?\s?%?$/;
+function numberCols(rows) {
+  return (rows[0] || []).map((_, i) => {
+    const cells = rows.slice(1).map((r) => (r[i] || "").trim()).filter(Boolean);
+    return cells.length > 0 && cells.every((c) => NUMBER.test(c));
+  });
+}
+
 // CSV/TSV to rows (quotes, doubled quotes, newlines in quotes). Stops after maxRows rows.
 function parseCsv(text, sep, maxRows) {
   const rows = [];
@@ -386,7 +427,7 @@ function expiryLabel(iso, locale, tz) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { decryptBlob, firstPart, loadBlob, collect, needs, isPhone, isSafari, PIECE, b64urlToBytes, FAIL, unbundle, BROKEN, BUNDLE_TYPE, previewKind, highlight, renderMarkdown, parseCsv, esc, crc32, cleanNote, expiryLabel, NOTE_MAX };
+  module.exports = { decryptBlob, firstPart, loadBlob, collect, needs, isPhone, isSafari, PIECE, b64urlToBytes, FAIL, unbundle, BROKEN, BUNDLE_TYPE, previewKind, highlight, renderMarkdown, parseCsv, tableSep, textOf, numberCols, esc, crc32, cleanNote, expiryLabel, NOTE_MAX };
 }
 
 if (typeof document !== "undefined") {
@@ -518,7 +559,7 @@ if (typeof document !== "undefined") {
     }
     function decodeText(bytes) {
       const cut = bytes.length > TEXT_CAP;
-      return { text: new TextDecoder("utf-8").decode(cut ? bytes.subarray(0, TEXT_CAP) : bytes), cut };
+      return { text: textOf(cut ? bytes.subarray(0, TEXT_CAP) : bytes, cut), cut };
     }
     function copyButton(label, text, done) {
       const b = button(label === "Copy link" ? "chain" : "copy", label, "small");
@@ -694,15 +735,16 @@ if (typeof document !== "undefined") {
         if (t.cut) info("first 1 MB");
       } else if (k.kind === "csv" || k.kind === "tsv") {
         const t = decodeText(c);
-        const p = parseCsv(t.text, k.kind === "tsv" ? "\t" : ",", CSV_ROWS + 1);
+        const p = parseCsv(t.text, tableSep(t.text, k.kind), CSV_ROWS + 1);
         const rows = p.rows;
         const wrap = el("div", "table-wrap");
         const table = el("table", "sheet");
         const cols = rows.reduce((n, row) => Math.max(n, row.length), 0);
+        const nums = numberCols(rows);
         rows.forEach((row, i) => {
           const tr = el("tr");
           tr.appendChild(el(i === 0 ? "th" : "td", "rownum", i === 0 ? "#" : String(i)));
-          row.forEach((cell) => tr.appendChild(el(i === 0 ? "th" : "td", "", cell)));
+          row.forEach((cell, at) => tr.appendChild(el(i === 0 ? "th" : "td", nums[at] ? "num" : "", cell)));
           table.appendChild(tr);
         });
         wrap.appendChild(table);

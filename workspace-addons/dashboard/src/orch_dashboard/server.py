@@ -31,6 +31,7 @@ from . import (
     framepass,
     mcpapps,
     pwlogin,
+    reachops,
     reffiles,
     relaylogin,
     rolefiles,
@@ -137,7 +138,7 @@ MID_BODY = (
 )  # an add-on click: a Save carries its text (at most 160 KB as UTF-8, escaped twice as JSON)
 # app.env.set: an 8 KB value may double when escaped as JSON; mcp-app.call: an app's arguments, 64 KB
 MID_OPS = ("addon.act", "app.env.set", "mcp-app.call")
-BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.upload", "inbox.drop")
+BIG_OPS = ("ticket.new", "ticket.paste", "ticket.attach", "link.upload", "inbox.drop", *reachops.FILE_OPS)
 _BIG_READS = threading.BoundedSemaphore(1)
 # ORCH-3705: a big body waits at most BIG_WAIT s for the slot and must arrive within BIG_GRACE s plus 16 KB/s
 BIG_WAIT, BIG_GRACE, BIG_MIN_RATE = 30.0, 30.0, 16 * 1024
@@ -2233,15 +2234,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if m:  # ORCH-4589: a workspace file the ticket's session touched, or the change of one of its steps
             q = parse_qs(query, keep_blank_values=True)
             one = lambda k: (q.get(k) or [""])[0]
-            hide = sessiontalk.scrubber(self.root)
-            if hide is None:
-                code, body, ctype, extra = chatfiles.NOT_FOUND
-            elif one("s"):
-                code, body, ctype, extra = chatfiles.change(self.root, m.group(1), one("s"), hide)
+            if one("s"):
+                code, body, ctype, extra = chatfiles.change(self.root, m.group(1), one("s"))
             else:
-                code, body, ctype, extra = chatfiles.file(
-                    self.root, m.group(1), one("p"), hide, one("raw") == "1"
-                )
+                code, body, ctype, extra = chatfiles.file(self.root, m.group(1), one("p"), one("raw") == "1")
             extra = {**extra, "Cache-Control": "no-store"}
             if ctype.startswith("text/html"):
                 csp = chatfiles.PAGE_CSP
@@ -2303,7 +2299,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )
         if path == "/api/places":  # ORCH-4249: the person's other workspaces, for the switcher
             return relaylogin.places_get(self)
-        if path == "/api/spare":  # ORCH-6409: Settings > Spare computers, the owner's own session only
+        if path == "/api/spare":  # ORCH-6409: Settings > Computers, the owner's own session only
             from . import spareops
 
             doc = {"owner_only": True}
@@ -2318,6 +2314,11 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(
                 200, json.dumps(doc).encode(), "application/json", {"Cache-Control": "no-store"}
             )
+        if path in (
+            "/api/reach",
+            "/api/reach/ok",
+        ):  # ORCH-5235: computers in a customer's network, the owner only
+            return self._reach_get(path, query)
         if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
             from orch import runonce
 
@@ -2512,7 +2513,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|ticketsetup|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|manager|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|settings-spare|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|pinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|browsesignins|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|ticketsetup|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|manager|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|settings-spare|settings-reach|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|pinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|browsesignins|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -3184,6 +3185,28 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             code, text = termbridge.resize(body["ticket"], body["cols"], body["rows"], body.get("page"), may)
         self._send(code, text.encode(), "application/json" if code == 200 else "text/plain; charset=utf-8")
 
+    def _reach_get(self, path: str, query: str):
+        """What Settings > Computers shows of a customer's network, and the customer's letter as a download."""
+        if not self._owner_session():
+            return self._send(200, b'{"owner_only": true}', "application/json", {"Cache-Control": "no-store"})
+        if path == "/api/reach":
+            doc = reachops.status(self.orch_bin, self.root)
+            if doc is None:  # never "none yet" for a list that was not read
+                return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
+            return self._send(
+                200, json.dumps(doc).encode(), "application/json", {"Cache-Control": "no-store"}
+            )
+        got = reachops.ok_file(self.orch_bin, self.root, (parse_qs(query).get("customer") or [""])[0])
+        if got is None:
+            return self._send(404, b"This file is not there any more.", "text/plain; charset=utf-8")
+        hdr = {
+            "Content-Disposition": ticketfiles.download_disposition(got[0]),
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-store",
+        }
+        return self._send(200, got[1], "application/octet-stream", hdr)
+
     def _owner_value(self, ask, refused):
         """A secret value for the owner's eyes: POST /api/chat/key (ORCH-4590, Show or Copy on a connection or key
         card in Chat) and POST /api/copy-code (ORCH-5201, the encrypted copy's recovery code). The owner's own
@@ -3361,8 +3384,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         )
 
     def _inbox_file(self, mid: str, name: str):
-        """ORCH-4001: the Inbox copy of a file, byte for byte. Only a picture orch itself recognised is shown
-        inline; any other file (PDF, office, HTML, text) is a download, sandboxed, never run on the page."""
+        """ORCH-4001: the Inbox copy of a file, byte for byte. Only a picture, PDF or recording orch itself
+        recognised is shown inline (ORCH-6720); any other file (office, HTML, text) is a download, sandboxed,
+        never run on the page."""
         from orch import inbox_drop
         from orch.errors import Refused
 
@@ -3372,14 +3396,31 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except (Refused, OSError):
             return self._send(404, b"not found", "text/plain")
         mime = inbox_drop._mime(raw[:200000], name)
-        inline = inline and mime in inbox_drop.INLINE
+        inline = inline and mime in inbox_drop.INLINE + inbox_drop.PLAYED
         hdr = {
             "Content-Disposition": ticketfiles.download_disposition(name, inline=inline),
             "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "sandbox; default-src 'none'",
             "Cache-Control": "private, no-store",
         }
-        return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
+        csp = "sandbox; default-src 'none'"
+        if inline and mime == "application/pdf":
+            csp = chatfiles.PDF_CSP  # a sandbox would stop the browser's own PDF viewer (as /api/file)
+        if inline and mime.startswith("audio/"):
+            csp = chatfiles.MEDIA_CSP
+            hdr["Accept-Ranges"] = "bytes"
+            rng = re.fullmatch(r"bytes=(\d{0,15})-(\d{0,15})", self.headers.get("Range") or "")
+            if rng and raw and (rng.group(1) or rng.group(2)):  # Safari plays sound only with byte ranges
+                size = len(raw)
+                if rng.group(1):
+                    a = int(rng.group(1))
+                    b = min(int(rng.group(2)), size - 1) if rng.group(2) else size - 1
+                else:
+                    a, b = max(0, size - int(rng.group(2))), size - 1
+                if a >= size or a > b:
+                    return self._send(416, b"", "text/plain", {"Content-Range": f"bytes */{size}"})
+                hdr["Content-Range"] = f"bytes {a}-{b}/{size}"
+                return self._send(206, raw[a : b + 1], mime, hdr, csp=csp)
+        return self._send(200, raw, mime if inline else "application/octet-stream", hdr, csp=csp)
 
     def _chat_peer_file(self, mid: str):
         """ORCH-5126: the file another workspace sent with a message of a conversation, for the chip in Chat.
@@ -4011,6 +4052,9 @@ def act_reply(body: dict, extra) -> dict:
         reply["created"] = {"id": extra["id"][:40]}
     if body.get("op") == "inbox.new" and isinstance(extra, dict) and isinstance(extra.get("ticket"), str):
         reply["created"] = {"id": extra["ticket"][:40]}  # ORCH-4702: Make ticket and start starts it by id
+    if body.get("op") in ("reach.add", "reach.code") and isinstance(extra, dict):
+        # ORCH-5235: what the customer's person types on their computer, shown once
+        reply["reach"] = {k: str(extra.get(k) or "")[:300] for k in reachops.JOIN}
     if body.get("op") in ("triage.run", "triage.undo") and isinstance(extra, dict):
         # ORCH-4983: what the pass did, for the notice
         n = lambda k: len(extra[k]) if isinstance(extra.get(k), list) else 0

@@ -233,6 +233,9 @@ header says "Automation is stopped", Next run and Next runs read "None while Aut
 Start Automation. A failed script run reads "the script failed" with a button "What it printed"; a repeat of
 scripts only has no Helper strength and no Time limit row.
 
+A repeat held by its open question (ORCH-6729) follows the same rule without a page of its own: Next run and Next runs
+read "After your answer", the last run says "It tries again after your answer." The question card holds the one Answer.
+
 `?state=held` (ORCH-5369): the whole workspace is paused (`orch pause`). Same places, "Automation is paused", each
 with **Turn on Automation** (the Turn on of the paused line on Review).
 
@@ -437,6 +440,9 @@ ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` 
   accept the result without you."
 - 26 Dec 2026 (ORCH-6262): `ticket-request.html`: no Always button; the sender's first line with `Their whole message`
   under it (plain text), and the quiet line to Settings after Do it and on a ticket the rule started.
+- 28 Dec 2026 (ORCH-4383, draft A): `ticket-working.html?sandbox=ask`, `problem`, `allowed`: what the sandbox stopped the
+  helper at, on one card at the top, each place with its own Allow for this ticket and no suggestion; what is allowed stands
+  after Progress with Take back. Product: `pages/ticket.js` (`ticketStopped`, `ticketAllowed`), core `sandbox_allow.py`.
 
 ### ticket-setup.html (ORCH-6421, draft R of ORCH-6356, 27 Dec)
 

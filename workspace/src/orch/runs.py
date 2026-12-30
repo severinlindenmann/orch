@@ -28,6 +28,7 @@ import sys
 import threading
 import time
 import uuid  # noqa: F401
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -52,7 +53,10 @@ from orch import (
     tickettext,  # noqa: F401
 )
 from orch.errors import LockBusy, Refused
+from orch.lazy import lazy
 from orch.procs import pid_started, same_start
+
+startnote = lazy("orch.startnote")  # `orch check add` loads this module too
 
 LEASE_SECONDS = 30 * 60
 FINISHED = ("review", "done", "dropped")  # as runs_live.FINISHED
@@ -159,7 +163,11 @@ def _break_dead(lock: Path) -> bool:
     its name is never free for a third process while a waiter looks (ORCH-5660; a waiter that judged a moment
     too early used to rename away the fresh lock of the process that took over; the put-back could fail)."""
     seen = _lock_text(lock)
-    if not seen or not procs.owner_dead(seen):
+    try:
+        age = time.time() - lock.stat().st_mtime
+    except OSError:
+        return False
+    if not seen or not procs.owner_dead(seen, age):
         return False
     return tickets.break_stale(lock)
 
@@ -306,6 +314,8 @@ def _delete(root: Path, tid: str) -> None:
 
 
 def _running(pid, started) -> bool:
+    if isinstance(pid, int) and procs.boxed():
+        return True  # inside the sandbox no outside process can be asked after: never settle its run
     if not isinstance(pid, int) or not services.pid_alive(pid):
         return False
     now_started = pid_started(pid) if started else None
@@ -619,6 +629,7 @@ def _pending_write(root: Path, tid: str, items: list[dict]) -> None:
     keep = [i for i in items if not i.get("delivered_at")] + delivered[-200:]  # ids stay for dedupe
     keep.sort(key=lambda i: items.index(i))
     _atomic(pending_path(root, tid), "".join(json.dumps(i, ensure_ascii=False) + "\n" for i in keep))
+    startnote.kept(root, tid, keep)
 
 
 def read_state(root: Path, tid: str, ids) -> dict[str, bool]:
@@ -660,7 +671,7 @@ def person_wrote_since(root: Path, tid: str, at: str) -> bool:
         and _human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone"))
         and str(i.get("at") or "") >= at  # whole seconds: the same one counts
         and _writer_may(root, i)
-        for i in _pending_read(root, tid)
+        for i in startnote.messages(root, tid, _pending_read(root, tid), read=True)
     )
 
 
@@ -668,9 +679,9 @@ def human_waiting(root: Path, tid: str) -> list[dict]:
     """Undelivered input a person wrote (owner, phone, a page), never an agent's (agent:*, or written from
     inside an agent) and never a run's own start prompt or slot request. Only this may start a run. The
     stored flag is never trusted alone: the allowlist (by/via/phone) is checked again (older lines have no
-    flag)."""
+    flag). With the sandbox on it must be one orch itself took in (startnote)."""
     out = []
-    for i in undelivered(root, tid):
+    for i in startnote.messages(root, tid, undelivered(root, tid)):
         if i.get("via") in ("start", "slots"):
             continue
         rule = _human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone"))
@@ -720,9 +731,10 @@ def unread_for_finish(root: Path, tid: str) -> list[dict]:
 def human_sent(root: Path, tid: str) -> list[dict]:
     """The messages a person wrote to the ticket's helper, read or not, oldest first (the last 200 read ones
     are kept for dedupe): what the chat of a session shows as theirs after a reload. The same allowlist as
-    human_waiting; a run's start prompt, a slot request, an answer or an agent's line is never in it."""
+    human_waiting; a run's start prompt, a slot request, an answer or an agent's line
+    is never in it, nor (sandbox on) one orch did not take in: a helper may have written it (ORCH-6769)."""
     out = []
-    for i in _pending_read(root, tid):
+    for i in startnote.as_noted(root, tid, _pending_read(root, tid)):
         if i.get("via") in ("start", "slots") or i.get("kind") != "message":
             continue
         if _human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone")) and i.get("human") in (
@@ -741,12 +753,14 @@ def _drop_start_prompts_locked(root: Path, tid: str) -> None:
     items = _pending_read(root, tid)
     keep = [i for i in items if i.get("delivered_at") or i.get("via") != "start"]
     if len(keep) == len(items):
+        startnote.kept(root, tid, items, whole=False)  # what the helper read in the sandbox
         return
     held = {x for i in items if i not in keep for x in i.get("carries") or []}
     for i in keep:
         if i["id"] in held:
             i.pop("delivered_at", None)
     _pending_write(root, tid, keep)
+    startnote.back(root, tid, list(held), [i["id"] for i in items if i not in keep])
 
 
 START_TEXT_MAX = 40000  # the start prompt orch builds itself (a person's own text stays at 8000)
@@ -803,6 +817,7 @@ def _pending_add_locked(
         # ORCH-4023: "at" has whole seconds and a file's mtime can be equal too (coarse clock), so two starts
         # queued in the same moment stood in line by their random ticket ids; seq keeps the order they came in
         item["seq"] = _next_seq()
+    startnote.came(root, tid, item, bool(tool))
     _pending_write(root, tid, items + [item])
     return item
 
@@ -898,11 +913,13 @@ def prompt_add_locked(root: Path, tid: str, by: str, prompt: str, item_ids: list
     new = _pending_add_locked(root, tid, by, "text", prompt, "start", None)
     items = _pending_read(root, tid, True)
     unread = [i["id"] for i in items if i["id"] in item_ids and not i.get("delivered_at")]
+    fresh = startnote.fresh(root, tid, [i for i in items if i["id"] in unread])
     for i in items:
         if i["id"] == new["id"]:
             i["carries"] = unread
     _pending_write(root, tid, items)
     mark_delivered_locked(root, tid, unread)
+    startnote.holds(root, tid, new["id"], fresh)
 
 
 def not_there_yet(rec: dict | None, items: list[dict]) -> bool:
@@ -919,8 +936,9 @@ def not_there_yet(rec: dict | None, items: list[dict]) -> bool:
     )
 
 
-def undeliver(root: Path, tid: str, ids: list[str]) -> bool:
+def undeliver(root: Path, tid: str, ids: list[str], fresh: Sequence[str] = ()) -> bool:
     """The agent may never have read these (its start hung): they wait again for the next start, not lost.
+    fresh: those of them that could start the ticket when this start took them in (startnote.fresh).
     Returns True when something was put back."""
     if not ids:
         return False
@@ -930,6 +948,7 @@ def undeliver(root: Path, tid: str, ids: list[str]) -> bool:
             if i["id"] in ids:
                 i.pop("delivered_at", None)
         _pending_write(root, tid, items)
+        startnote.back(root, tid, [i for i in ids if i in fresh])
         rec = read(root, tid)
         if rec is not None:
             rec["pending"] = True
@@ -995,6 +1014,13 @@ def _same_event_waits(root: Path, tid: str, by: str, text: str) -> bool:
     )
 
 
+def first_brief(root: Path, tid: str, by: str, text: str | None) -> None:
+    """The words given with a start that begins right away (`orch run start --text`) wait as input just before
+    the prompt is built, so they are in it (ORCH-6536: only a busy ticket and the waiting line kept them)."""
+    if (text or "").strip() and not _same_event_waits(root, tid, by, text):
+        pending_add(root, tid, by, "event", text)
+
+
 def claim(
     root: Path,
     tid: str,
@@ -1057,6 +1083,8 @@ def claim(
                     # a repeated start queues its note once (#1293)
                     if not _same_event_waits(root, tid, by, busy_text):
                         _pending_add_locked(root, tid, by, "event", busy_text, None, None)
+                    if history.is_person_line(by) and not tickets.agent_tool():
+                        startnote.pressed(root, tid, cur["run"], by)
                     cur["pending"], queued = True, True
                 if queued or st == "maybe-stale":
                     _write(root, cur)
@@ -1090,6 +1118,7 @@ def claim(
             _end_locked(root, tid, cur, _last_seen(cur), new=rec)
         else:
             _write(root, rec)
+        startnote.ran(root, tid, rec["run"], rec)
         runs_live.note_ran(root, tid)
     if cur:
         _say_ended(root, tid, cur)
@@ -1169,6 +1198,7 @@ def set_process(root: Path, tid: str, run: str, pid: int, **fields) -> bool:
         rec["pid"], rec["pid_started"] = pid, pid_started(pid)
         rec.update(fields)
         _write(root, rec)
+        startnote.ran(root, tid, run, {**fields, "pid": rec["pid"], "pid_started": rec["pid_started"]})
         return True
 
 
@@ -1681,10 +1711,10 @@ def start_failure_reason(root: Path, rec: dict) -> str:
         if binary and not adapters.find_binary(binary):
             return "helper command not found"
     tail = ""
-    log = rec.get("log")
+    log = log_file(root, rec)
     if log:
         with contextlib.suppress(OSError):
-            data = (root / log).read_bytes()[-2000:].decode("utf-8", "replace")
+            data = log_bytes(log, 2000).decode("utf-8", "replace")
             lines = [ln.strip() for ln in data.splitlines() if ln.strip()]
             tail = lines[-1] if lines else ""
     if tail and _NO_LOGIN.search(tail):
@@ -1715,6 +1745,40 @@ TIMED_OUT = (
 
 _NO_FOLDER = re.compile(r"PermissionError|Operation not permitted|Permission denied|getcwd", re.I)
 _NO_PROGRAM = re.compile(r"command not found|No such file or directory|No module named|ModuleNotFound", re.I)
+
+
+_LOG_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,120}\.log\Z")
+
+
+def log_file(root: Path, rec: dict | None) -> Path | None:
+    """The output file a run record names; None when it names none, or anything but a log in .orch/run/logs.
+    A helper can write its own record, and orch opens the file outside the helper's sandbox: so never another
+    place, and never through a link (ORCH-4381)."""
+    from orch import runfiles
+
+    rel = (rec or {}).get("log")
+    folder = run_dir(root) / "logs"
+    if not isinstance(rel, str) or not rel.startswith(".orch/run/logs/"):
+        return None
+    name = rel.removeprefix(".orch/run/logs/")
+    if not _LOG_NAME.match(name) or any(
+        runfiles.is_link(p) for p in (root / ".orch", run_dir(root), folder, folder / name)
+    ):
+        return None
+    return folder / name
+
+
+def log_bytes(path: Path | None, last: int) -> bytes:
+    """The last bytes of such a file, opened without following a link; OSError when it cannot be read."""
+    from orch import runfiles
+
+    if path is None:
+        raise FileNotFoundError("no log")
+    fd = os.open(path, os.O_RDONLY | runfiles.NOFOLLOW | runfiles.NONBLOCK | getattr(os, "O_BINARY", 0))
+    with os.fdopen(fd, "rb") as f:
+        size = f.seek(0, os.SEEK_END)
+        f.seek(max(0, size - last))
+        return f.read(last)
 
 
 def _died_at_once(rec: dict) -> bool:
@@ -1752,11 +1816,11 @@ def _keep_last_lines(root: Path, tid: str, rec: dict) -> None:
             rec["log"] = log.relative_to(root).as_posix()
 
 
-def _log_detail(root: Path, rec: dict) -> str:
+def _log_detail(log: Path) -> str:
     from orch.phone_view import redact
 
     with contextlib.suppress(OSError):
-        data = (root / rec["log"]).read_bytes()[-2000:].decode("utf-8", "replace")
+        data = log_bytes(log, 2000).decode("utf-8", "replace")
         lines = [ln.strip() for ln in data.splitlines() if ln.strip()]
         return _clip(redact(lines[-1]), 200) if lines else ""
     return ""
@@ -1873,9 +1937,14 @@ def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
     """A start that only ran out of time is started again ONCE on its own (ORCH-3658): never a retry, a
     prepare run or Chat. True when the new start is going (the ticket stays Working) or waits in line for a
     free helper place (ORCH-5512), else False (it waits as before)."""
+
+    st = start_state(rec, at)
+    try:
+        rec = startnote.trusted(root, tid, rec)
+    except Refused:
+        return False
     if rec.get("retry_of") or rec.get("prepare") or tickets.is_general(root, tid):
         return False
-    st = start_state(rec, at)
     # ORCH-3992: the first start's API credit, model, --allow, fresh and priority, not only its tool and mode
     opts = rec.get("start_opts") if isinstance(rec.get("start_opts"), dict) else {}
     credit = rec.get("credit") if isinstance(rec.get("credit"), dict) else opts.get("credit")
@@ -1934,6 +2003,9 @@ def _retry_in_line(root: Path, tid: str, run: str) -> bool:
 def _stop_leftovers(root: Path, tid: str, rec: dict) -> None:
     """What is left of the start: its wrapper (only when the pid is the one recorded with its start time: a
     reused pid is never killed) and a live run's terminal session (exact name)."""
+    from orch import runtoken
+
+    rec = runtoken.with_processes(root, tid, rec)
     pid = rec.get("pid")
     if isinstance(pid, int) and rec.get("pid_started") and _running(pid, rec["pid_started"]):
         with contextlib.suppress(Exception):
@@ -1948,9 +2020,9 @@ def _stop_leftovers(root: Path, tid: str, rec: dict) -> None:
 def _say_start_failed(root: Path, tid: str, rec: dict, text: str) -> None:
     """Where a person looks: the run line (ticket waits with the reason), Chat, ticket history, the log."""
     by = f"agent:{rec.get('agent')}"
-    if rec.get("log"):
-        detail = _log_detail(root, rec)  # read BEFORE orch's own line goes in: it is the agent's last line
-        with contextlib.suppress(OSError), open_log(root / rec["log"]) as f:
+    if log := log_file(root, rec):
+        detail = _log_detail(log)  # read BEFORE orch's own line goes in: it is the agent's last line
+        with contextlib.suppress(OSError), open_log(log) as f:
             f.write((text + "\n").encode("utf-8"))
             if detail:  # the agent's own last line, for the person who opens this log: redacted
                 f.write(("orch: the helper's last line was: " + detail + "\n").encode("utf-8"))
@@ -2116,10 +2188,12 @@ from orch.runs_start import (  # noqa: E402, F401
     _agent_environ,
     _ask_addons,
     _ask_left_in_reply,
+    _boxed,
     _close_door,
     _count_live,
     _credit_allowed,
     _drop_prepare_slot,
+    _end_boxes,
     _helper_at_work,
     _live_key,
     _live_sessions,

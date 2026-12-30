@@ -544,6 +544,24 @@ def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
             ],
             "pending",
         ),
+        (  # ORCH-6645: only the short Windows set ran: yellow for good, the release does not wait for it
+            [
+                {
+                    "context": "windows (winvm)",
+                    "state": "PENDING",
+                    "targetUrl": "https://github.com/x/y/blob/develop/docs/ci-checks.md#windows-not-fully-checked",
+                },
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "green",
+        ),
+        (  # the same check while it still runs
+            [
+                {"context": "windows (winvm)", "state": "PENDING", "targetUrl": ""},
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "pending",
+        ),
     ],
 )
 def test_checks_green(rollup, want):
@@ -1920,6 +1938,20 @@ def test_red_develop_push_run_opens_the_red_develop_ticket_once(tmp_path, capsys
     assert out["state"]["develop_red_sha"] == DEV
     again = go(tmp_path, capsys, state=out["state"], runs=runs, jobs=jobs)
     assert not any(d.startswith("ticket:") for d in again["did"])
+
+
+# ORCH-6591: queue groups leave the short macOS check to develop, so a red one there must be seen and must
+# hold the release, and a commit whose Mac check still waits for a machine is no release candidate yet.
+def test_a_red_mac_smoke_on_develop_opens_the_ticket_and_stops_the_release(tmp_path, capsys):
+    mac = "cli-smoke / smoke (macos-15)"
+    runs = {"ci.yml": [run(DEV, "push", "failure", rid=7, attempt=2)], "e2e.yml": []}
+    red = {"7": [*CI_JOBS, job(mac, "failure"), job("gate", "failure")]}
+    assert "ticket:ci run is red on develop (dddddddd)" in go(tmp_path, capsys, runs=runs, jobs=red)["did"]
+    assert world(tmp_path, runs=runs, jobs=red).green_develop() is None
+    waits = {"7": [*CI_JOBS, job(mac, None, "queued")]}
+    assert world(tmp_path, runs=runs, jobs=waits).green_develop() is None
+    passed = {"7": [*CI_JOBS, job(mac)]}
+    assert world(tmp_path, runs=runs, jobs=passed).green_develop() == DEV
 
 
 def test_red_develop_with_an_open_ticket_makes_no_second(tmp_path, capsys):

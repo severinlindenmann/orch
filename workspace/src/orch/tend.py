@@ -78,6 +78,7 @@ from orch import (
     procs,
     runs,
     runs_live,
+    runtoken,
     runwatch,
     startwhen,
     stuck,
@@ -453,6 +454,7 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
         if not runs.snapshot(root, rec=rec).alive or (only is not None and rec["ticket"] != only):
             continue
         tid = rec["ticket"]
+        rec = runtoken.with_processes(root, tid, rec)  # what gets stopped below hangs off these numbers
         live_now = rec.get("mode") == "live" and not rec.get("closing")
         watchers = _old_watchers(rec, table) if live_now else []
         ending = {w["pid"] for w in watchers}

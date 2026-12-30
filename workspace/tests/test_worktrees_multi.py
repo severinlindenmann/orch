@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import addons, config, publish, runs, tickets, worktrees
+from orch import addons, config, publish, runs, spare_ticket, tickets, worktrees
 from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="uses POSIX links")
@@ -482,6 +482,35 @@ def test_copy_make_makes_one_project_copy_on_its_own_branch(ws):
     assert not os.path.lexists(group)
 
 
+def test_copies_for_spare_computers_and_for_here_have_their_own_places(ws, new_ticket):
+    """ORCH-5363: a ticket goes to a spare computer just when every place and copy here is taken."""
+    one, two = ws.tids
+    config.set_copies_max(ws, "1")
+    worktrees.make_project_copy(ws, one, "app")
+    with pytest.raises(worktrees.Refused, match="1 separate copies exist"):
+        worktrees.make_project_copy(ws, two, "app")
+    folder = spare_ticket.own_copy(ws, two, "app")
+    assert folder == worktrees.path_for(addons.workspace_id(ws), two) / "app"
+    with pytest.raises(worktrees.Refused, match="1 separate copies exist"):  # they have a limit too
+        spare_ticket.own_copy(ws, new_ticket("Three"), "app")
+    assert worktrees.count(ws) == 2
+    tickets.set_status(ws, one, "dropped", "human:test")
+    worktrees.sweep(ws)
+    worktrees.make_project_copy(
+        ws, new_ticket("Four"), "app"
+    )  # what came back from there takes no place here
+
+
+def test_a_spare_computers_work_gets_a_copy_also_when_no_other_helper_works_here(ws):
+    config.set_copies_mode(ws, "together")
+    with pytest.raises(worktrees.Refused, match="No other helper"):
+        worktrees.make_project_copy(ws, ws.tids[0], "app")
+    assert spare_ticket.own_copy(ws, ws.tids[0], "app") != ws / "app"
+    config.set_copies_mode(ws, "off")  # the person's word
+    with pytest.raises(worktrees.Refused, match="turned off"):
+        spare_ticket.own_copy(ws, ws.tids[1], "app")
+
+
 def test_an_unused_copy_folder_goes_when_the_ticket_closes(ws):
     t = ws.tids[0]
     _start(ws, t)
@@ -669,3 +698,23 @@ def test_a_page_in_a_projects_copy_can_be_shared(ws):
         publish.check(ws, folder / "app" / ".drafts")
     with pytest.raises(Refused, match="whole copy"):
         publish.check(ws, folder)
+
+
+def test_a_spare_copy_of_a_project_starts_on_origin(ws, tmp_path):
+    from orch import spare_ticket
+
+    name = sorted(p.name for p in ws.iterdir() if (p / ".git").is_dir())[0]
+    project, t = ws / name, ws.tids[0]
+    origin = tmp_path.parent / f"{tmp_path.name}_origin.git"
+    git(ws, "init", "-q", "--bare", str(origin))
+    git(project, "remote", "add", "origin", str(origin))
+    git(project, "push", "-q", "origin", "HEAD:main")
+    git(origin, "symbolic-ref", "HEAD", "refs/heads/main")
+    pushed = git(project, "rev-parse", "HEAD")
+    (project / "mine.txt").write_text("not pushed\n")
+    git(project, "add", "mine.txt")
+    git(project, "commit", "-qm", "mine, never pushed")
+
+    folder = spare_ticket.own_copy(ws, t, name)
+
+    assert git(folder, "rev-parse", "HEAD") == pushed

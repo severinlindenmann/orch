@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -596,6 +597,37 @@ def test_checks_in_plain_words():
         "failed",
         "1 check failed: a",
     )
+
+
+def _windows(url: str) -> dict:
+    return {"context": "windows (winvm)", "state": "PENDING", "targetUrl": url}
+
+
+def test_a_windows_check_that_is_yellow_for_good_never_holds_a_merge_and_is_said():
+    """ORCH-6645: only the short Windows set ran. Nothing waits for it, and the card says so."""
+    link = (
+        "https://github.com/severinlindenmann/orch/blob/develop/docs/ci-checks.md#windows-not-fully-checked"
+    )
+    ok = {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS", "workflowName": "ci"}
+    yellow = _windows(link)
+    assert ghmerge.passed([ok, yellow]) and ghmerge.failed_names([ok, yellow]) == []
+    assert ghmerge.checks_state([ok, yellow]) == ("done", "The check passed, Windows not fully checked")
+    assert not ghmerge.passed([yellow])  # alone it is no green
+    assert ghmerge.checks_state([yellow])[0] == "working"
+    red = {**ok, "name": "b", "conclusion": "FAILURE"}
+    assert ghmerge.failed_names([ok, red, yellow]) == [("b", "FAILURE")]
+    # a Windows check that still runs (no link), or another check with that link, is waited for as before
+    for other in (_windows(""), {**yellow, "context": "x"}):
+        assert not ghmerge.passed([ok, other]) and ghmerge.failed_names([ok, other]) is None
+        assert ghmerge.checks_state([ok, other])[0] == "working"
+
+
+def test_the_yellow_windows_link_is_the_one_the_test_computer_writes():
+    root = Path(__file__).resolve().parents[2]
+    written = (root / "e2e" / "winvm" / "dispatch.py").read_text(encoding="utf-8")
+    assert f"blob/develop{ghmerge.NOT_FULL_ANCHOR}" in written
+    assert f'CONTEXT = "{ghmerge.WINDOWS_STATUS}"' in written
+    assert "### Windows not fully checked\n" in (root / "docs" / "ci-checks.md").read_text(encoding="utf-8")
 
 
 def test_a_doc_box_takes_status_rows_and_foot_only_in_shape():
@@ -1614,3 +1646,127 @@ def test_the_queue_leaves_a_helpers_card_for_the_version_it_checked(tk, run, gh)
     assert _ask(run, tid)[0] == 0
     mergecards.checked(root, PR, HEAD)
     assert [q["id"] for q in _open(tickets.load(root, tid))] == ["q1"]
+
+
+# ------------------------------------------------- ORCH-6718 (#7328): another merge in the same seconds
+
+BASE_MOVED = "GraphQL: Base branch was modified. Review and try the merge again. (mergePullRequest)\n"
+
+
+def _base_moves(monkeypatch, gh, times, meanwhile=lambda: None):
+    """The next `times` merges meet another merge in the base branch; meanwhile() runs after each."""
+    left = {"n": times}
+
+    def run(argv, **kw):
+        if argv[1:3] == ["pr", "merge"] and left["n"]:
+            left["n"] -= 1
+            gh.calls.append(argv[1:])
+            meanwhile()
+            return subprocess.CompletedProcess(argv, 1, "", BASE_MOVED)
+        return gh(argv, **kw)
+
+    monkeypatch.setattr(ghmerge.subprocess, "run", run)
+
+
+def _click(run, tid):
+    return run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)
+
+
+def test_a_click_that_meets_another_merge_tries_again(tk, run, gh, clock, monkeypatch):
+    root, tid = tk
+    assert _ask(run, tid)[0] == 0
+    _base_moves(monkeypatch, gh, 2)
+    code, out, err = _click(run, tid)
+    assert code == 0, out + err
+    assert _q(root, tid)["decision"]["action"] == "approve" and gh.state == "MERGED"
+    assert clock.slept == [3, 6] and len(gh.merges) == 3
+    assert all(c[-2:] == ["--match-head-commit", HEAD] for c in gh.merges)
+
+
+def test_other_merges_all_the_time_keep_the_card_open(tk, run, gh, clock, monkeypatch):
+    root, tid = tk
+    assert _ask(run, tid)[0] == 0
+    _base_moves(monkeypatch, gh, 10_000)
+    code, out, err = _click(run, tid)
+    assert code == 2 and "Base branch was modified" in out + err and "Merge failed" not in out + err
+    q = _q(root, tid)
+    assert q["answer"] is None and "decision" not in q
+    assert sum(clock.slept) <= ghmerge.RETRY_FOR
+    clock.slept.clear()
+    with pytest.raises(ghmerge.BaseMoved):
+        ghmerge.merge(PR, HEAD, retry_for=ghmerge.RETRY_PHONE)
+    assert clock.slept == [3, 6, 12]  # a phone answer: a short while
+
+
+def test_a_new_commit_between_two_tries_is_not_merged(tk, run, gh, clock, monkeypatch):
+    root, tid = tk
+    assert _ask(run, tid)[0] == 0
+    _base_moves(monkeypatch, gh, 1, lambda: setattr(gh, "head", NEW))
+    assert _click(run, tid)[0] == 0
+    d = _q(root, tid)["decision"]
+    assert d["action"] == "send_back" and ghmerge.CHANGED in d["changes"][0]
+    assert len(gh.merges) == 1 and gh.state == "OPEN"
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        {"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"},
+        {"name": "ci", "status": "IN_PROGRESS"},
+    ],
+)
+def test_checks_that_no_longer_count_stop_the_next_try(tk, run, gh, clock, monkeypatch, check):
+    root, tid = tk
+    assert _ask(run, tid)[0] == 0
+    gh.rollup = GREEN
+    _base_moves(monkeypatch, gh, 1, lambda: setattr(gh, "rollup", [check]))
+    code, out, err = _click(run, tid)
+    assert code == 2 and "have not all passed" in out + err
+    assert _q(root, tid)["answer"] is None and len(gh.merges) == 1 and gh.state == "OPEN"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)",
+        "X Pull request acme/app#12 is not mergeable: the merge commit cannot be cleanly created.",
+        'GraphQL: Required status check "ci" is expected. (mergePullRequest)',
+        "X Pull request acme/app#12 is not mergeable: the base branch policy prohibits the merge.",
+    ],
+)
+def test_any_other_answer_is_still_a_failure_at_once(gh, clock, said):
+    gh.merge_rc, gh.merge_err = 1, said
+    with pytest.raises(ghmerge.MergeFailed):
+        ghmerge.merge(PR, HEAD)
+    assert clock.slept == [] and len(gh.merges) == 1
+
+
+def test_the_review_is_added_once_over_two_tries(gh, clock, monkeypatch):
+    gh.review = "REVIEW_REQUIRED"
+    # GitHub still shows the old decision on the second try: the review is not sent again
+    _base_moves(monkeypatch, gh, 1, lambda: setattr(gh, "review", "REVIEW_REQUIRED"))
+    assert ghmerge.merge(PR, HEAD, add_review=True)["already"] is False
+    assert len([c for c in gh.calls if c[:3] == ["api", "-X", "POST"]]) == 1
+
+
+def test_two_merge_clicks_wait_for_each_other(gh, monkeypatch):
+    """The merge call holds a lock file of this computer; a lock that stays busy only delays the merge."""
+    from orch import addons, procs
+
+    lock = addons.home() / "github-merge.lock"
+    free = []
+
+    def run(argv, **kw):
+        if argv[1:3] == ["pr", "merge"]:
+            with procs.file_lock(lock, wait=0) as got:
+                free.append(got)
+        return gh(argv, **kw)
+
+    monkeypatch.setattr(ghmerge.subprocess, "run", run)
+    ghmerge.merge(PR, HEAD)
+    assert free == [False]  # nobody else can merge meanwhile
+    gh.state = "OPEN"
+    monkeypatch.setattr(ghmerge, "TURN_WAIT", 0.05)
+    with procs.file_lock(lock, wait=0) as got:
+        assert got  # free again after the merge
+        assert ghmerge.merge(PR, HEAD)["already"] is False

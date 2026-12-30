@@ -39,6 +39,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -1044,13 +1045,29 @@ def run_bytes(
     return _raw_bytes(argv, cwd, timeout, None, root, extra or None, max_bytes)
 
 
+def settings(ask: str, file: Path | None, root: Path) -> tuple[int, str, str]:
+    """(exit code, output, error) of the settings whose names match `ask`, with where each stands: of this
+    one file without what it includes, or (file None) of the computer and the person. It names no project,
+    so it works for a damaged one, and reading settings runs no filter or other program."""
+    cwd = Path(tempfile.gettempdir())
+    if why := unusable_root(root):
+        return REFUSED, "", why
+    argv = ["git", *base_args(_NOOP, True, _no_hooks(cwd, root)), "config", "--null", "--show-origin"]
+    argv += ["--file", str(file), "--no-includes"] if file is not None else ["--includes"]
+    return _raw([*argv, "--get-regexp", ask], cwd, 15, None, root)
+
+
 # ---------------------------------------------------------------- a copy's own origin (ORCH-5363)
 
 _BRANCH = re.compile(r"(?!.*(\.\.|//|@\{|\.lock$))[A-Za-z0-9_][A-Za-z0-9._/+-]{0,199}")
 
 
+ORIGIN_HEAD = "refs/orch/origin-head"  # not FETCH_HEAD: any other fetch in that folder rewrites it
+
+
 def origin(what: str, branch: str, cwd: Path, timeout: float = 300) -> tuple[int, str]:
-    """`fetch` the newest `branch` of origin into origin/<branch>, or `push` the branch of that name: (exit
+    """`fetch` the newest `branch` of origin into origin/<branch> ("HEAD": origin's default branch, into
+    ORIGIN_HEAD), or `push` the branch of that name: (exit
     code, error text). With the person's own login for that remote, and without hooks or a file watcher: a
     pre-push hook could run code that just came back from another computer. Never forced, never a prompt."""
     if what not in ("fetch", "push") or not _BRANCH.fullmatch(branch):
@@ -1061,6 +1078,8 @@ def origin(what: str, branch: str, cwd: Path, timeout: float = 300) -> tuple[int
         "push": ["push", "-q", "--no-verify", "--recurse-submodules=no", "-u", "origin"],
     }[what]
     spec = f"+{ref}:refs/remotes/origin/{branch}" if what == "fetch" else f"{ref}:{ref}"
+    if what == "fetch" and branch == "HEAD":
+        spec = f"+HEAD:{ORIGIN_HEAD}"
     quiet = ["-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false"]
     try:
         r = subprocess.run(

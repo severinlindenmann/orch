@@ -198,6 +198,10 @@ def test_the_build_never_waits_for_the_connected_servers(ws, monkeypatch, quick_
 
 
 def test_a_part_that_ends_late_reaches_the_page_by_itself(ws, monkeypatch, quick_limits):
+    # The tickets are always in time here: when they are late too, the build ends before it asks for the spaces and
+    # names only the tickets (a GitHub machine at its limit, ORCH-6690).
+    seen = data.load_live_tickets(ws, None)
+    monkeypatch.setattr(data, "load_live_tickets", lambda *a, **k: seen)
     cache = _cache(ws)
     go, real = threading.Event(), data.load_spaces
     try:
@@ -207,7 +211,8 @@ def test_a_part_that_ends_late_reaches_the_page_by_itself(ws, monkeypatch, quick
         assert state["spaces"] == real(ws) and _late(state)["spaces"]["since"]
         go.set()
         until = time.monotonic() + 10
-        while cache.state["late"] and time.monotonic() < until:
+        # both: a build begun before the hang may be stored now, with the old spaces and nothing late
+        while (cache.state["spaces"] != [{"id": "new"}] or cache.state["late"]) and time.monotonic() < until:
             time.sleep(0.02)
         assert cache.state["spaces"] == [{"id": "new"}] and cache.state["late"] == []
     finally:
@@ -381,14 +386,19 @@ def test_a_copy_from_before_a_rest_says_how_old_it_is(ws):
     assert cache.behind() >= 40
 
 
-def test_a_late_review_does_not_undo_a_card_that_came_live(ws, hang, quick_limits):
+def test_a_late_review_does_not_undo_a_card_that_came_live(ws, hang, quick_limits, monkeypatch):
     cache = _cache(ws)
     try:
         _in_time(cache.get)
         hang.add("review")
         _in_time(cache.fresh)
         card = {"id": "core:q:t_newcard1:q1", "ticket": "t_newcard1"}
-        cache._read_in(lambda s: {**s, "review": {**s["review"], "cards": [card]}})
+
+        def with_card(root, orch_bin, s, tids, beside=None):
+            return {**s, "review": {**s["review"], "cards": [card]}}, set()
+
+        monkeypatch.setattr(state_cache, "patch_tickets", with_card)
+        assert cache._read_in(lambda held: ["t_newcard1"])
         state, _age = _in_time(cache.fresh)
         assert state["review"]["cards"] == [card]
     finally:
@@ -403,7 +413,7 @@ def test_the_last_copy_shows_at_once_and_without_decided_cards_when_a_ticket_rea
     cards = [{"id": "core:q:t_7k3f9q:q1"}, {"id": "core:q:t_other001:q1"}]
     state_cache.write_saved(ws, {"tickets": [], "rev": "old", "review": {"cards": cards}})
     go = threading.Event()
-    monkeypatch.setattr(state_cache, "patch_tickets", lambda r, o, s, ids: (go.wait(30), (s, set()))[1])
+    monkeypatch.setattr(state_cache, "patch_tickets", lambda r, o, s, ids, **k: (go.wait(30), (s, set()))[1])
     monkeypatch.setattr(
         state_cache, "load_state", lambda *a, **kw: (go.wait(30), {"tickets": [], "rev": "n"})[1]
     )

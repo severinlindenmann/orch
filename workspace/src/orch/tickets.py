@@ -615,9 +615,9 @@ def break_stale(lock: Path, _depth: int = 0, after: float | None = None) -> bool
         holder = lock.read_text(encoding="utf-8", errors="replace").strip()
         age = time.time() - lock.stat().st_mtime
         if after is not None:
-            stale = age > after or (bool(holder) and procs.owner_dead(holder))
+            stale = age > after or (bool(holder) and procs.owner_dead(holder, age))
         elif holder:
-            stale = procs.owner_dead(holder)  # a live or unverifiable holder keeps it
+            stale = procs.owner_dead(holder, age)  # a live or unverifiable holder keeps it
         else:
             stale = age > NAMELESS_STALE
         if stale:
@@ -644,7 +644,7 @@ def left_behind(lock: Path, after: float, looked: dict[str, float]) -> bool:
     if not holder or time.monotonic() - looked.get(holder, -1.0) < 0.5:
         return False
     looked[holder] = time.monotonic()
-    return procs.owner_dead(holder)
+    return procs.owner_dead(holder, age)
 
 
 @contextlib.contextmanager
@@ -682,6 +682,12 @@ def locked(root: Path, tid: str, wait: float = 5.0):
     the lock and checks again after taking it, so the sync step (which holds the gate and takes this same lock
     for every file it writes) never has a writer inside a file it replaces. Never waits for the gate while
     holding the lock."""
+    from orch import sandbox_door
+
+    if tid != "key" and sandbox_door.saves_outside(root):  # ORCH-6769: Linux, inside the sandbox
+        with sandbox_door.held(tid, wait):
+            yield
+        return
     gated = bool(ID_RE.fullmatch(tid)) or tid == "key"  # chat / relay state is never synced
     what = f"ticket {tid}" if tid != "key" else "the ticket counter"
     lock = tickets_dir(root) / f".lock-{tid}"
@@ -726,7 +732,7 @@ def locked(root: Path, tid: str, wait: float = 5.0):
             elif time.monotonic() - looked.get(holder, -1.0) < 0.5:
                 stale = False
             else:
-                stale = procs.owner_dead(holder)  # a writer killed mid-write: its ticket is free at once
+                stale = procs.owner_dead(holder, age)  # a writer killed mid-write: its ticket is free at once
                 looked[holder] = time.monotonic()
             if stale and break_stale(lock):
                 broke = True
@@ -850,13 +856,30 @@ def drop_link_keys(obj, own: tuple | list = ()):
     return obj
 
 
-def write(root: Path, ticket: dict) -> None:
+def write(root: Path, ticket: dict, done_stands: str = "") -> None:
     """Lock-free atomic write (tmp + fsync + os.replace). Callers hold the lock. The temp file names the
-    ticket, so the next writer cleans up after a writer that was killed before the replace."""
+    ticket, so the next writer cleans up after a writer that was killed before the replace. done_stands: how
+    it came to be done, for startnote.accepted ("": the file said so before, not orch)."""
+    from orch import startnote
+
     drop_link_keys(ticket, own_link_secrets(root))
     settle_waits(ticket)
     p = ticket_path(root, ticket["id"])
     people.stamp_lines(root, history.created_lines(ticket))  # new lines name the person and device (list on)
+    if given := history.created_answers(ticket):  # ORCH-6679: before the file, so nobody acts on it unnoted
+        startnote.answered(root, ticket["id"], given)
+    new = history.created_answers(ticket, "asked")
+    if shown := [*new, *(q for q in given if itself_open(q))]:  # ORCH-6680
+        startnote.asked(root, ticket["id"], shown)
+    startnote.accepted(root, ticket, done_stands)  # ORCH-6697
+    startnote.cards_made(root, ticket.get("questions"), new=bool(new))
+    from orch import sandbox_door
+
+    if sandbox_door.saves_outside(root):
+        history.take_over(root, ticket["id"])
+        sandbox_door.save(ticket["id"], json.dumps(ticket, indent=2, ensure_ascii=False) + "\n")
+        history.register_written(root, ticket)
+        return
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".tmp-{ticket['id']}-", suffix=".json")
     try:
@@ -998,6 +1021,11 @@ def apply_op(
         from orch import holders
 
         holders.touch(root, tid, by)
+    if (info.get("status_to") in CLOSED) != (info.get("status") in CLOSED):  # finished, or opened again
+        with contextlib.suppress(Exception):  # ORCH-4383: what a person allowed this ticket ends with it
+            from orch import sandbox_allow
+
+            sandbox_allow.ended(root, tid)
     if info.get("status_to") in ("review", *CLOSED) and info.get("status") != info.get("status_to"):
         # ORCH-4226: a ticket a space's lead holds is let go once it is finished (after the ticket lock)
         try:
@@ -1010,6 +1038,16 @@ def apply_op(
     if isinstance(parent, str) and info.get("status") not in CLOSED and info.get("status_to") in CLOSED:
         kids_finished(root, parent)  # ORCH-4302: the last sub-ticket sends a waiting epic to Review
     return out
+
+
+def _done_by(root: Path, ticket: dict) -> str:
+    """Before a change of the stored ticket: what a Done in it rests on afterwards (startnote.accepted)."""
+    from orch import startnote
+
+    if ticket.get("status") != "done":
+        return startnote.GIVEN
+    noted = startnote.group_task(root, ticket) and startnote.accepted_here(root, ticket)
+    return startnote.KEPT if noted else ""
 
 
 def _op_name(fn) -> str:
@@ -1045,6 +1083,7 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
             raise _conflict(root, ticket, parent.split(".")[-1] or leaf, _get(ticket, parent or leaf))
         was_review = ticket.get("status") == "review"
         wont_before = _wont_view(ticket)
+        stands = _done_by(root, ticket)
         result = fn(ticket)
         if ticket.get("status") != eff_status and history.status_here(
             root, {"id": tid, "status": eff_status}
@@ -1070,7 +1109,7 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
         if not info.get("keep_revision"):
             ticket["revision"] = revision(ticket) + 1
         ticket["updated_at"] = now()
-        write(root, ticket)
+        write(root, ticket, stands)
         info.update(status_to=ticket.get("status"), revision_to=revision(ticket), written=True)
         after = ticket.get("status")
         closed_now = after in CLOSED and eff_status not in CLOSED
@@ -1545,6 +1584,14 @@ def create(
     history.created("status", ticket)  # ORCH-5298: made on this computer
     if tid is not None and ticket_path(root, tid).exists():
         raise Refused(f"That ticket already exists. Open it with: orch ticket show {tid}")
+    if plan_first:  # ORCH-6679: noted where a helper cannot take it away
+        from orch import startnote
+
+        startnote.note_wait(root, ticket["id"], startnote.PLAN)
+    for addon, data in (ext or {}).items():  # ORCH-6687
+        from orch import startnote
+
+        startnote.field_set(root, ticket["id"], addon, data, by)
     save(
         root, ticket
     )  # under the ticket lock; it also refuses an id that appeared meanwhile (revision differs)
@@ -1710,6 +1757,7 @@ def ext_set(
         raise Refused("ext data must be a JSON object.") from None
     if not isinstance(obj, dict):
         raise Refused("ext data must be a JSON object.")
+    from orch import startnote
 
     def op(ticket):
         ext = ticket.setdefault("ext", {})
@@ -1718,6 +1766,10 @@ def ext_set(
         merged = {**cur, **obj} if isinstance(cur, dict) and not replace else obj
         if schema is not None:
             validate_ext(schema, merged, addon)  # small schema check; no subprocess
+        startnote.field_set(root, tid, addon, obj, by, schema)
+        if replace and isinstance(cur, dict):
+            for key in cur.keys() - obj.keys():
+                startnote.field_gone(root, tid, addon, key)
         ext[addon] = merged
         # the add-on's own notes of a run are no change of the plan; anyone else's write always leaves a line
         if not (by == f"agent:{addon}" and bookkeeping_only(cur, merged, schema)):
@@ -1749,7 +1801,10 @@ def ext_unset(
             "Name the data as <add-on> or <add-on>.<key>; the add-on is lowercase letters, digits or -."
         )
 
+    from orch import startnote
+
     def op(ticket):
+        startnote.field_gone(root, tid, addon, key)  # also when a helper took it out of the file
         cur = (ticket.get("ext") or {}).get(addon)
         if cur is None or (key and not (isinstance(cur, dict) and key in cur)):
             return NO_WRITE  # checked inside the lock, after the --if-revision check
@@ -1805,6 +1860,7 @@ from orch.tickets_fields import (  # noqa: E402, F401
     _keep_name,
     _set_field,
     _set_parent,
+    app_link_hint,
     clean_field,
     edit,
     kept_open,
