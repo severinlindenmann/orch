@@ -248,6 +248,10 @@
   document.addEventListener('toggle', (e) => { const det = e.target; if (!det.matches || !det.matches('[data-more]')) return; if (det.open) F.moreOpen = det.dataset.more; else if (F.moreOpen === det.dataset.more) F.moreOpen = null; }, true);
   document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text], [data-new] [name=text]')) draftKeep(); if (e.target.matches('[data-comment]')) e.target.removeAttribute('aria-invalid'); });
   document.getElementById('picture').addEventListener('close', pictureClear);
+  // ORCH-6737: the account menu at the top right closes with Escape and with a click beside it
+  const accountMenu = () => document.querySelector('.b-me[open]');
+  document.addEventListener('pointerdown', (e) => { const m = accountMenu(); if (m && !m.contains(e.target)) m.open = false; }, true);
+  document.addEventListener('keydown', (e) => { const m = e.key === 'Escape' && accountMenu(); if (m) { m.open = false; m.querySelector('summary').focus(); } });
   // The message box grows while it is typed in. With a mouse and keyboard Enter sends and Shift+Enter starts a new
   // line; on a touch screen Enter starts a new line and the Send button sends.
   document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text]')) growBox(); });
