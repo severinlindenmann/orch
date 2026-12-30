@@ -23,6 +23,7 @@ const LEGACY = [
 ].join('\n');
 
 module.exports = {
+  LEGACY,  // the sandbox card's click-through signs in the same person (ORCH-6767)
   name: 'Another person: tickets yes, the setup only the owner',
   covers: ['session:me'],
   async run({ page, open, reload, python, workspace, must }) {
