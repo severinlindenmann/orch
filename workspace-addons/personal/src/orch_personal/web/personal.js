@@ -75,13 +75,15 @@
   // is drawn over the field and hears of no change made here (ORCH-6751: it went on showing "Never").
   function savesItself(field, save) {
     const key = field.type === 'checkbox' ? 'checked' : 'value';
-    let saved = field[key], last = 0;
+    let saved = field[key], savedBy = 0, last = 0, waiting = 0;
     field.addEventListener('change', async () => {
       const want = field[key], mine = ++last;
       let ok = false;
+      waiting++;
       try { ok = await save(want) !== false; } catch (e) { say(e.message); }
-      if (ok) saved = want;
-      else if (mine === last) { field[key] = saved; if (window.UI && UI.select) UI.select.sync(); }
+      if (ok && mine > savedBy) { saved = want; savedBy = mine; }
+      // two quick changes: only when every answer is in is it known what is saved
+      if (!--waiting && field[key] !== saved) { field[key] = saved; if (window.UI && UI.select) UI.select.sync(); }
     });
   }
   const count = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');

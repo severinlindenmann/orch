@@ -81,6 +81,20 @@ for (const [hash, part, label, was, to, get] of [
   assert.equal(sel.value, to);  // the last saved one, not the one the page opened with
 });
 
+test('two quick changes: the field ends on what is saved, whichever answer comes first', async () => {
+  const body = SRC.slice(SRC.indexOf('  function savesItself('), SRC.indexOf('  const count = '));
+  const savesItself = new Function('say', 'window', `${body}\nreturn savesItself;`)(() => {}, {});
+  for (const [order, answers, end] of [[[1, 0], [true, false], 'all'], [[0, 1], [true, true], 'never'], [[1, 0], [true, true], 'never'], [[0, 1], [false, false], 'attached']]) {
+    const ends = [], field = {type: 'select-one', value: 'attached', addEventListener(_t, f) { this.change = f; }};
+    savesItself(field, () => new Promise(r => ends.push(r)));
+    field.value = 'all'; const a = field.change();
+    field.value = 'never'; const b = field.change();
+    for (const i of order) { ends[i](answers[i]); await tick(); }
+    await Promise.all([a, b]);
+    assert.equal(field.value, end);
+  }
+});
+
 test('away: Try again, a look every 10 seconds, and when the line is back', async () => {
   const web = {down: true};
   const p = await page('', web, [{part: 'notes', label: 'Notes', line: '2 notes', uses: 'nothing'}]);

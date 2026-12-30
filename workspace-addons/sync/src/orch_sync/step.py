@@ -481,7 +481,11 @@ def stage(root, head, index, state, now, theirs=frozenset()):
         if any(path.startswith(f"tickets/{tid}/") for tid in spent):  # left deleted: its files go with it
             if path in old:
                 repo.git(root, "update-index", "--force-remove", "--", path, index=index)
-            if repo.safe(root, path).exists():  # only here, or changed since the last backup: never lost
+            try:
+                here = repo.safe(root, path).exists()
+            except repo.Refused:  # a link: it stays, as links do, and never stops the backup
+                here = True
+            if here:  # only here, or changed since the last backup: never lost
                 state["skipped"].append(f"{paths.shown(path)}: {paths.NO_TICKET}")
             continue
         if any(path.startswith(f"tickets/{tid}/") for tid in preserved):
@@ -740,6 +744,39 @@ def reach_gate(root, counters, keys, decisions):
         raise pause.Pause(pause.JUMP, ["ticket-counter.json"])
 
 
+def _whole_tickets(root, index, ours, theirs, allowed, merges, now):
+    """A ticket one computer left deleted (its files went with it) and the other goes on with stays whole: git takes
+    each file by itself and would bring the ticket without its files, or a new file without its ticket (ORCH-6751).
+    ours, theirs: what each computer really has. A file its own computer removed stays removed."""
+
+    def now_there():
+        return entries(root, repo.git(root, "write-tree", index=index).stdout.decode().strip())
+
+    rows = now_there()
+    owner = lambda path: "/".join(path.split("/")[:2]) + ".json"
+    for path in sorted({owner(p) for p in rows if paths.ARTIFACT.fullmatch(p)} - rows.keys()):
+        if path in theirs:
+            doc = document(path, blob(root, theirs[path]))
+            merges[path] = {"base": {}, "local": {}, "remote": doc, "now": now}
+            data = merge_document(root, path, {}, {}, doc, now)
+            put(root, index, path, blob(root, theirs[path]) if data == doc else encoded(data))
+        elif path in ours:
+            put(root, index, path, blob(root, ours[path]))
+    rows = now_there()
+    for has, lacks in ((ours, theirs), (theirs, ours)):
+        for path, (mode, obj) in has.items():
+            ticket = owner(path)
+            if (
+                paths.ARTIFACT.fullmatch(path)
+                and path not in rows
+                and ticket in rows
+                and ticket in has
+                and ticket not in lacks
+                and f"{path}:{obj}" not in allowed
+            ):
+                repo.git(root, "update-index", "--add", "--cacheinfo", f"{mode},{obj},{path}", index=index)
+
+
 def merged_tree(root, head, remote, index, now, first=False):
     checked_remote = pause.checked_tree(root, remote, index)
     ancestor = repo.git(root, "merge-base", head, remote, allowed_codes=(0, 1)).stdout.decode().strip()
@@ -852,6 +889,8 @@ def merged_tree(root, head, remote, index, now, first=False):
             continue
         versions = conflicts.get(path, {1: base.get(path), 2: ours.get(path), 3: theirs[path]})
         b, a, t = [incoming.strict_load(blob(root, versions.get(n)) or b"{}") for n in (1, 2, 3)]
+        if path not in ours:
+            b = a = {}  # left deleted here and changed there: it comes back as the other computer has it
         if path == "ticket-counter.json":
             doc = merge.merge_counter(b, a, t)
         else:
@@ -886,6 +925,8 @@ def merged_tree(root, head, remote, index, now, first=False):
             data = data if doc == original else encoded(doc)
             document(path, data)
         put(root, index, path, data)
+    if base:  # without a common past nobody deleted anything
+        _whole_tickets(root, index, ours, entries(root, remote), pause.deletable(root), merges, now)
     renumber(root, index, now, merges, held={Path(p).stem for p in ours if paths.TICKET.fullmatch(p)})
     tree = repo.git(root, "write-tree", index=index).stdout.decode().strip()
     validate_tree(root, tree)

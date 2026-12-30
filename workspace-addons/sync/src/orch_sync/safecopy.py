@@ -781,9 +781,12 @@ def _empty_folder(base, ticket):
     return not any(p.is_file() or repo.is_link(p) for p in (base / "tickets" / ticket.stem).rglob("*"))
 
 
-def _chat_words(base):
-    """Someone wrote in the Chat here (a day of its record has a message)."""
+def _chat_words(base, known=()):
+    """Someone wrote in the Chat here (a day of its record has a message). `known`: days an unfinished restore put
+    here, with nothing added since."""
     for p in sorted(base.glob("chat/*.json")):
+        if f"chat/{p.name}" in known:
+            continue
         try:
             if repo.is_link(p) or statefile.read_json(p).get("messages"):
                 return True
@@ -805,7 +808,7 @@ def _slot(t):
     return kind, tickets.session_number(t) if kind in tickets.SESSION_KINDS else 1
 
 
-def _unused(base, path):
+def _unused(base, path, known=()):
     """What this ticket is when nobody used it: STARTER for the starter task `orch init` added, its slot for a
     hidden ticket orch made when a terminal, the Chat or the Manager was opened (ORCH-5415). None: it is
     someone's and stays."""
@@ -827,7 +830,7 @@ def _unused(base, path):
         return None
     if slot:
         # a hidden ticket holds a conversation, never work: it is the person's once it has words in it
-        mine = steps or said or (slot[0] == "general" and _chat_words(base))
+        mine = steps or said or (slot[0] == "general" and _chat_words(base, known))
         return None if mine else slot
     untouched = (
         t.get("title") == init.STARTER_TITLE
@@ -840,11 +843,11 @@ def _unused(base, path):
     return STARTER if untouched else None
 
 
-def _unused_here(base, before=()):
+def _unused_here(base, before=(), known=()):
     """{ticket file: what it is} when every ticket here is one nobody used ({} in an empty workspace): at most
     the starter task, and hidden tickets without words. None: a ticket here is someone's. The tickets a restore
     that did not end put here (`before`) do not count: they came from the copy, and one changed since is kept."""
-    out = {p: _unused(base, p) for p in _tickets_here(base) if f"tickets/{p.name}" not in before}
+    out = {p: _unused(base, p, known) for p in _tickets_here(base) if f"tickets/{p.name}" not in before}
     if None in out.values() or list(out.values()).count(STARTER) > 1:
         return None
     return out
@@ -899,7 +902,7 @@ def _sweep_restores(base):
 
 def _unfinished(root):
     """{file: its digests}: what a restore that was ended in the middle may have put in place here ({}: none)."""
-    files = _read(root, RESTORING).get("files")
+    files = _read(root, RESTORING, max_bytes=256 * 1024 * 1024).get("files")
     if not isinstance(files, dict):
         return {}
     return {
@@ -943,7 +946,8 @@ def restore(root, folder, code, day=None):
 def _restore(root, folder, code, day):
     base = repo.safe(root, "")
     before = _unfinished(root)
-    if _unused_here(base, before) is None:
+    chats = {rel: digests for rel, digests in before.items() if rel.startswith("chat/")}
+    if _unused_here(base, before, _as_restored(root, chats)) is None:
         raise repo.Refused(NOT_EMPTY)
     box, target = Box(code), _find(folder)
     days = [d for d in _days(target) if day is None or d.name.startswith(day + "T")]
@@ -979,16 +983,21 @@ def _restore(root, folder, code, day):
                 failed.append(rel)
         # the tickets themselves last: a ticket never shows up before its files
         ready.sort(key=lambda r: (r[0] == COUNTER, bool(paths.TICKET.fullmatch(r[0]))))
-        unused = _unused_here(base, before)
+        unused = _unused_here(base, before, _as_restored(root, chats))
         if unused is None:
             raise repo.Refused("A ticket was made or changed here meanwhile. " + NOT_EMPTY)
         placed = {rel: list(digests) for rel, digests in before.items()}
         for rel, tmp in ready:
-            placed[rel] = [*placed.get(rel, []), _digest(tmp)]
+            placed[rel] = list(dict.fromkeys([*placed.get(rel, []), _digest(tmp)]))
         _save(
             root, RESTORING, {"files": placed}
         )  # before the first file moves: from here on it can be done again
-        for rel in _as_restored(root, before):  # what the unfinished one left makes way for this one
+        same, bad = _as_restored(root, before), set(failed)
+        for rel in same:  # what the unfinished one left makes way for this one
+            ticket = "/".join(rel.split("/")[:2]) + ".json"
+            # but not a file this copy can't give again, nor one of a ticket somebody worked on since: that one stays
+            if rel in bad or (rel != ticket and ticket not in same and repo.safe(root, ticket).exists()):
+                continue
             repo.safe(root, rel).unlink(missing_ok=True)
         synced = doc.get("synced") is not False
         if synced:

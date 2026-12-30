@@ -1,12 +1,14 @@
 """ORCH-6751: Leave deleted takes the ticket away that the backup had put back, and it stays away."""
 
 import json
+import os
 
 import pytest
 from test_step import ART, NOW, TICKET, configure, save, success, ticket, tracked
 
 from orch_sync import cli, needs, repo
 
+SECRET = "ghp_" + "A1b2C3d4E5" * 3
 FOLDER = "tickets/t_abc123/artifacts/"
 
 
@@ -83,6 +85,32 @@ def test_ok_keeps_it(root):
     assert cli.main(["--dir", str(root), "act", "restored", "--json", "--", "t_abc123"]) == 0
     success(root)
     assert repo.safe(root, TICKET).exists() and {TICKET, ART} <= tracked(root)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need a right on Windows")
+def test_a_link_in_the_tickets_folder_never_stops_the_backup(root, tmp_path):
+    missing(root, ["a.txt", "b.txt"])
+    (tmp_path / "elsewhere.txt").write_text("not here")
+    os.symlink(tmp_path / "elsewhere.txt", root / ".orch" / FOLDER / "link.txt")
+    backed_up = root / ".orch" / FOLDER / "b.txt"  # a file of the backup that is a link by now
+    backed_up.unlink()
+    os.symlink(tmp_path / "elsewhere.txt", backed_up)
+    assert leave(root) == 0
+    for _ in range(2):
+        success(root)
+        assert tracked(root) == {"tickets/t_def456.json"}
+    assert (tmp_path / "elsewhere.txt").read_text() == "not here" and backed_up.is_symlink()
+
+
+def test_words_the_backup_only_has_hidden_are_kept_on_this_computer(root):
+    missing(root)
+    live = {**ticket(), "history": [{"at": NOW, "by": "human:x", "text": f"the key is {SECRET}"}]}
+    save(root, TICKET, live)
+    assert not success(root).get("paused")
+    assert SECRET.encode() not in repo.git(root, "show", f"HEAD:{TICKET}").stdout
+    assert leave(root) == 0 and not repo.safe(root, TICKET).exists()
+    (kept,) = (root / ".orch/run/sync/mine/tickets").glob("t_abc123.json-*")
+    assert SECRET in kept.read_text()
 
 
 def words(rows):

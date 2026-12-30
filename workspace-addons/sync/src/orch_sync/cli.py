@@ -214,7 +214,11 @@ def _ends_cleanly():
         raise SystemExit(1)
 
     names = ("SIGTERM", "SIGHUP") if threading.current_thread() is threading.main_thread() else ()
-    old = {n: signal.signal(getattr(signal, n), end) for n in names if hasattr(signal, n)}
+    # one that is ignored (nohup) stays ignored
+    names = [
+        n for n in names if hasattr(signal, n) and signal.getsignal(getattr(signal, n)) != signal.SIG_IGN
+    ]
+    old = {n: signal.signal(getattr(signal, n), end) for n in names}
     try:
         yield
     finally:
@@ -624,13 +628,22 @@ def _take_away(root, ticket, rows):
     """Leave deleted (ORCH-6751): the backup put the ticket back, so its file goes again here, with the files of it
     that are as the last backup has them. A file only this computer has (new, or changed since) is never lost: it
     stays, and step.stage leaves it out of the copy. The caller holds the ticket's lock."""
+    import hashlib
+
     from . import step
 
-    folder = f"tickets/{ticket}/"
-    repo.safe(root, f"tickets/{ticket}.json").unlink(missing_ok=True)
+    folder, own = f"tickets/{ticket}/", f"tickets/{ticket}.json"
+    live = repo.safe(root, own)
+    if live.is_file() and (data := live.read_bytes()) != step.blob(root, rows[own]):
+        # words the backup only has as [hidden] (hiding.py): this computer's own copy is kept, as a choice keeps it
+        step.write(root, f"run/sync/mine/{own}-{hashlib.sha256(data).hexdigest()}", data)
+    live.unlink(missing_ok=True)
     for path, entry in rows.items():
         if path.startswith(folder):
-            p = repo.safe(root, path)
+            try:
+                p = repo.safe(root, path)
+            except repo.Refused:  # a link by now: it stays, as links do
+                continue
             if p.is_file() and not repo.is_link(p) and p.read_bytes() == step.blob(root, entry):
                 p.unlink()
     for name in ("artifacts", ""):  # only empty folders

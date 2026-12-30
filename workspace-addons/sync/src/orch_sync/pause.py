@@ -449,11 +449,12 @@ def resolve(root, path, keep, args=None, *, now=None):
                 if any(f.code != "cannot-check" for f in issues):
                     raise repo.Refused("This copy contains a secret or cannot be accepted; edit it first")
                 hashed = hashlib.sha256(data).hexdigest()
-                approved = cli.read(root, "checked-files")
-                approved[path] = records.make(
-                    root, "file", f"{path}:{hashed}", {"path": path, "sha256": hashed}
-                )
-                step.write(root, "run/sync/checked-files.json", step.encoded(approved))
+                with _answers(root):  # another answer may be saved at the same time
+                    approved = cli.read(root, "checked-files")
+                    approved[path] = records.make(
+                        root, "file", f"{path}:{hashed}", {"path": path, "sha256": hashed}
+                    )
+                    step.write(root, "run/sync/checked-files.json", step.encoded(approved))
             covers = None
             if paths.TICKET.fullmatch(path):
                 doc = step.document(path, data)
@@ -633,12 +634,13 @@ def leave_out(root, path, args, *, now=None):
             raise repo.Refused("This file is not waiting for a choice")
         data = left_bytes(root, path)
         hashed = hashlib.sha256(data).hexdigest()
-        left = cli.read(root, "left-out")
         why = "cannot-check" if unchecked(root, path) == "here" else "secret"
-        left[path] = records.make(
-            root, "left-out", f"{path}:{hashed}", {"path": path, "sha256": hashed, "why": why}
-        )
-        step.write(root, "run/sync/left-out.json", step.encoded(left))
+        with _answers(root):  # another answer may be saved at the same time
+            left = cli.read(root, "left-out")
+            left[path] = records.make(
+                root, "left-out", f"{path}:{hashed}", {"path": path, "sha256": hashed, "why": why}
+            )
+            step.write(root, "run/sync/left-out.json", step.encoded(left))
         paused["files"].remove(path)
         state["paused"] = paused if paused["files"] else None
         step.write(root, "run/sync/state.json", step.encoded(state))

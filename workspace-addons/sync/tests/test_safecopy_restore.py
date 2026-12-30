@@ -5,11 +5,13 @@
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
+import time
 
 import pytest
-from test_safecopy import content, empty, made, work
+from test_safecopy import DAY, NOW, T, content, empty, made, work
 
 from orch_sync import cli, repo, safecopy
 
@@ -271,10 +273,82 @@ def test_work_done_between_the_two_tries_is_kept(many, empty, monkeypatch):
     here.write_text(json.dumps({"id": here.stem, "title": "my own words"}), encoding="utf-8")
     r = safecopy.restore(empty, folder, code)
     assert "my own words" in here.read_text(encoding="utf-8")
-    assert r["kept"] == [f"tickets/{here.name}"]
+    assert set(r["kept"]) == {f"tickets/{here.name}", f"tickets/{here.stem}/artifacts/a.txt"}
+    assert (
+        content(empty)[f"tickets/{here.stem}/artifacts/a.txt"]
+        == files[f"tickets/{here.stem}/artifacts/a.txt"]
+    )
     assert {k: v for k, v in content(empty).items() if k not in r["kept"]} == {
         k: v for k, v in files.items() if k not in r["kept"]
     }
+
+
+def ended(empty, folder, code, monkeypatch, moves):
+    with monkeypatch.context() as m, pytest.raises(Killed):
+        killed_after(m, moves)
+        safecopy.restore(empty, folder, code)
+
+
+def test_the_chat_opened_between_the_two_tries_does_not_stop_the_second(many, empty, monkeypatch):
+    """The Chat's words came from the copy; the hidden ticket an open Chat makes is nobody's work."""
+    from orch import tickets
+
+    _, files, folder = many
+    _, code = made(many)
+    ended(empty, folder, code, monkeypatch, len(files) - 11)  # every file but the tickets and the counter
+    assert (empty / ".orch/chat/2026-12-20.json").exists() and not list(
+        (empty / ".orch/tickets").glob("t_*.json")
+    )
+    tickets.ensure_general(empty, "human:tester")
+    r = safecopy.restore(empty, folder, code)
+    assert r["tickets"] == 10 and files.items() <= content(empty).items()
+
+
+def test_a_file_the_copy_cannot_give_again_stays(many, empty, monkeypatch):
+    _, files, folder = many
+    _, code = made(many)
+    ended(empty, folder, code, monkeypatch, len(files) - 1)
+    rel = f"tickets/{T}/evidence/proof.png"
+    real = safecopy._fetch
+
+    def damaged(box, target, size, ids, dest):
+        return False if size == 3000 else real(box, target, size, ids, dest)
+
+    monkeypatch.setattr(safecopy, "_fetch", damaged)
+    r = safecopy.restore(empty, folder, code)
+    assert r["failed"] == [rel] and content(empty) == files
+
+
+def test_a_ticket_worked_on_since_keeps_its_files_when_an_older_copy_is_taken(many, empty, monkeypatch):
+    root, files, folder = many
+    later = root / f".orch/tickets/{T}/artifacts/later.txt"
+    made(many)
+    later.write_text("added a day later")
+    safecopy.run(root, NOW + DAY)
+    code = safecopy.recovery_code(root)
+    ended(
+        empty, folder, code, monkeypatch, len(files)
+    )  # one file more than before: only the counter is missing
+    mine = empty / f".orch/tickets/{T}.json"
+    mine.write_text(json.dumps({"id": T, "title": "my own words"}), encoding="utf-8")
+    first = time.strftime("%Y-%m-%d", time.gmtime(NOW))
+    safecopy.restore(empty, folder, code, first)
+    assert "my own words" in mine.read_text(encoding="utf-8")
+    assert (empty / f".orch/tickets/{T}/artifacts/later.txt").read_text() == "added a day later"
+
+
+def test_an_ignored_hangup_stays_ignored():
+    """nohup orch sync copy restore: closing the terminal must not end it."""
+    was = signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    try:
+        with cli._ends_cleanly():
+            assert signal.getsignal(signal.SIGTERM) == signal.SIG_IGN
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        with cli._ends_cleanly():
+            assert signal.getsignal(signal.SIGTERM) != signal.SIG_DFL
+        assert signal.getsignal(signal.SIGTERM) == signal.SIG_DFL
+    finally:
+        signal.signal(signal.SIGTERM, was)
 
 
 def test_a_new_ticket_after_an_unfinished_restore_still_refuses(many, empty, monkeypatch):
