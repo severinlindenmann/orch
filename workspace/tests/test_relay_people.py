@@ -64,11 +64,13 @@ def test_a_refused_text_is_answered_with_the_reason(proj, run, rel, team):
     body = replies[0]["body"]
     assert body["general"] is True and "update" not in body
     assert body["text"].startswith("The workspace did not accept it: ") and "not tied" in body["text"]
+    assert "Pixel" in body["text"]  # which device: every paired one reads the reply
     assert "Please book" not in json.dumps(replies[0])
 
 
-def test_a_silent_action_of_an_unmatched_phone_gets_no_reply(proj, run, rel, team):
-    rel.inbox.append(msg("m_mov0000000000001", "text", {"general": True, "move": {}}, frm=NEW))
+@pytest.mark.parametrize("action", ["move", "find"])
+def test_a_silent_action_of_an_unmatched_phone_gets_no_reply(proj, run, rel, team, action):
+    rel.inbox.append(msg("m_mov0000000000001", "text", {"general": True, action: {}}, frm=NEW))
     run("relay", "inbox")
     assert not [m for m in rel.sent if m.get("reply_to") == "m_mov0000000000001"]
 

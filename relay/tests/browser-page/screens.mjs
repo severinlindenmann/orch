@@ -80,7 +80,7 @@ function png(name) {
   };
   const shot = async (name, full) => { await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: !!full }); if (!full) { await snap(name); await uxCheck(page, name); } };
   // SNAP=<folder>: also keep the page's HTML of the main screens for the mockup (snap.mjs)
-  const snap = makeSnap(page, { 'signin-1280': 'signin', 'home-chat-1280': 'index', 'ticket-1280': 'ticket', 'needs-1280': 'needs', 'new-1280': 'new', 'settings-1280': 'settings' });
+  const snap = makeSnap(page, { 'signin-1280': 'signin', 'home-chat-1280': 'index', 'ticket-1280': 'ticket', 'needs-1280': 'needs', 'new-1280': 'new', 'settings-1280': 'settings', 'not-accepted-1280': 'not-accepted', 'paused-list-1280': 'tickets-paused', 'paused-ticket-1280': 'ticket-paused' });
 
   // ---- sign in: the shared-computer choice is on the sign-in screen ----
   await page.goto(PUB + '/app');

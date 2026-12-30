@@ -485,18 +485,18 @@ def _tell_not_accepted(root: Path, msg: dict, note: str) -> None:
 
     mid, frm = msg["id"], str(msg.get("from", ""))
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
-    if any(k in body for k in ("move", "load", "inbox")) or relay._paired_phone(root, frm) is None:
+    if any(k in body for k in ("move", "load", "inbox", "find")) or relay._paired_phone(root, frm) is None:
         return
     st = _v3_state(root)
     if mid in st["acked"]:
         return
     st["acked"].append(mid)
     _v3_save(root, st)
-    out = {
-        "text": onesend.not_accepted(
-            note, "browser" if people.paired_kind(root, frm) == "browser" else "phone"
-        )
-    }
+    # every paired device reads this reply (the relay's fan-out), so it names the sender, never "this" one
+    kind = "browser" if people.paired_kind(root, frm) == "browser" else "phone"
+    said = onesend.not_accepted(note, kind)
+    said = said.replace(f"this {kind}", _line(relay.name_of(root, frm), 60) or f"one {kind}")
+    out = {"text": said[:200]}
     tid = msg.get("ticket") if msg.get("ticket") and _ticket_exists(root, msg["ticket"]) else None
     if tid is None or relay._is_general(root, tid):
         tid = None
