@@ -122,6 +122,44 @@ def _mime(data: bytes, name: str) -> str:
     return "application/octet-stream"
 
 
+_EXT_OF = {
+    "application/pdf": "pdf",
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "image/heic": "heic",
+}
+
+
+def kept_name(name: str, data: bytes) -> str:
+    """ORCH-6720: the name an Inbox file gets on a ticket. A ticket keeps only names with a type at the end,
+    so a file without one gets it from its content: a picture, PDF, zip, text (txt), else bin. A hidden file
+    (.env) keeps its name and so stays refused."""
+    name = str(name)
+    _, dot, ext = name.rpartition(".")
+    if name.startswith(".") or (dot and re.fullmatch(r"[A-Za-z0-9_-]{1,16}", ext)):
+        return name
+    ext = _EXT_OF.get(_mime(data, name))
+    if not ext:
+        if data.startswith(b"PK\x03\x04"):
+            ext = "zip"
+        else:
+            ext = "txt" if _is_text(data) else "bin"
+    return f"{name.rstrip('. ')}.{ext}"
+
+
+def _is_text(data: bytes) -> bool:
+    """All of it is UTF-8 with no NUL byte, as a ticket asks of a text file."""
+    if b"\x00" in data:
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 def _has_secret(text: str) -> bool:
     from orch import secretscan
 
@@ -700,11 +738,12 @@ def put(
         bad = False
         for name, p in _saved(root, e):
             try:
+                data = p.read_bytes()
                 final = tickets.attach(
                     root,
                     tid,
-                    name,
-                    p.read_bytes(),
+                    kept_name(name, data),
+                    data,
                     BY,
                     originals=True,
                     any_type=inbox_place.any_type(e, how),
@@ -788,8 +827,9 @@ def _refuse_unsavable(root: Path, items: list[dict]) -> None:
         bad = []
         for name, p in _saved(root, e):
             try:
+                data = p.read_bytes()
                 tickets.attach_check(
-                    name, p.read_bytes(), originals=True, any_type=inbox_place.any_type(e, "person")
+                    kept_name(name, data), data, originals=True, any_type=inbox_place.any_type(e, "person")
                 )
             except (Refused, OSError, ValueError) as err:
                 bad.append(f"{name} ({str(err).splitlines()[0][:300]})")

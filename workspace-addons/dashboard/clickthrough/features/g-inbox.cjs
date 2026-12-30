@@ -145,6 +145,35 @@ module.exports = {
     must(await prices.count() === 1, 'a file dropped again after Delete does not wait exactly once');
     await shot('inbox-after');
 
+    // ORCH-6720: a file with no type in its name opens as its text, and goes on a ticket as .txt
+    const forms = JSON.parse(python([
+      'import json',
+      'from pathlib import Path',
+      'from orch import inbox_drop',
+      'words = b\'{"rating": 5, "words": "The photo book is lovely, <b>thank you</b>"}\\n\'',
+      't = inbox_drop.drop(Path.cwd(), [("answer", words)], source="webhook", frm="Website form", by="human:you")',
+      'o = inbox_drop.drop(Path.cwd(), [("export", b"\\x00\\x01\\x02\\x03")], source="webhook", frm="Website form", by="human:you")',
+      'print(json.dumps({"text": t["batch"], "other": o["batch"]}))',
+    ].join('\n')).trim().split('\n').pop());
+    await reload();
+    const formCard = page.locator(`article[data-drop="${forms.text}"]`);
+    await formCard.locator('button.ib-title').click();
+    const item = page.locator('dialog.item-dialog[open]');
+    await page.waitForFunction(() => document.querySelector('dialog.item-dialog pre.item-words')?.textContent.includes('photo book'), null, { timeout: 5000 });
+    must(/<b>thank you<\/b>/.test(await item.locator('pre.item-words').innerText()), 'the text is not shown as it is written');
+    await shot('inbox-text-preview');
+    await page.keyboard.press('Escape');
+    await page.locator(`article[data-drop="${forms.other}"] button.ib-title`).click();
+    await item.getByText('There is no preview for this kind of file.').waitFor();
+    await shot('inbox-no-preview');
+    await page.keyboard.press('Escape');
+    await formCard.getByText('Somewhere else', { exact: true }).click();
+    await act('inbox.new', () => formCard.getByRole('button', { name: 'New ticket', exact: true }).click());
+    await formCard.waitFor({ state: 'detached' });
+    const typed = python(['from pathlib import Path', 'print([p.name for p in Path(".orch/tickets").glob("*/artifacts/answer.txt")])'].join('\n'));
+    must(/answer\.txt/.test(typed), 'the file without a type is not on the new ticket: ' + typed);
+    await reload();
+
     // ORCH-4692: a zip another workspace sent goes on a ticket too (before: "That kind of file cannot be attached")
     const zip = JSON.parse(python([
       'import json',

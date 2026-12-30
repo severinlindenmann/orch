@@ -317,11 +317,12 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
     failed = []
     for p in saved:
         try:
+            data = p.read_bytes()
             kept = tickets.attach(
                 root,
                 tid,
-                p.name,
-                p.read_bytes(),
+                inbox_drop.kept_name(p.name, data),
+                data,
                 BY,
                 originals=True,
                 any_type=any_type(item, how),

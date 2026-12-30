@@ -690,3 +690,36 @@ def test_long_words_do_not_push_out_the_name_of_a_missing_file(proj):
     r = inbox_drop.from_phone(proj, msg, "Tester", lambda att: None, final=True)
     said = inbox_drop._message(proj, r["items"][0]["id"])["body"]["text"]
     assert said.endswith("Files that could not be fetched: wall.jpg")
+
+
+# ------------------------------------------------------------------ a file with no type in its name (ORCH-6720)
+
+
+@pytest.mark.parametrize(
+    "name,data,kept",
+    [
+        ("file", b'{"rating": 5, "words": "lovely"}\n', "file.txt"),
+        ("photo", JPEG, "photo.jpg"),
+        ("scan", b"%PDF-1.7\n", "scan.pdf"),
+        ("bundle", b"PK\x03\x04rest", "bundle.zip"),
+        ("blob", b"\x00\x01\x02", "blob.bin"),
+    ],
+)
+def test_a_file_without_an_extension_goes_on_a_ticket_typed_by_its_content(proj, name, data, kept):
+    tid = _ticket(proj, "Feedback")
+    r = inbox_drop.drop(proj, [(name, data)], by=ME)
+    out = inbox_drop.put(proj, [r["items"][0]["id"]], tid, how="person", by=ME)
+    assert out["files"] == [kept] and not out["failed"]
+    assert (proj / ".orch" / "tickets" / tid / "artifacts" / kept).read_bytes() == data
+
+
+def test_a_file_from_outside_without_an_extension_is_kept_when_a_person_puts_it(proj):
+    tid = _ticket(proj, "Feedback")
+    r = inbox_drop.drop(proj, [("file", b"a form answer\n")], source="webhook", frm="Website form", by=ME)
+    out = inbox_place.put(proj, r["items"][0]["id"], tid, how="person", by=ME)
+    assert out["files"] == ["file.txt"]
+
+
+def test_a_hidden_file_is_not_typed_by_its_content(proj):
+    with pytest.raises(Refused):
+        tickets.attach_check(inbox_drop.kept_name(".env", b"A=1\n"), b"A=1\n", any_type=True)
