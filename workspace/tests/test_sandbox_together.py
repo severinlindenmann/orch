@@ -323,6 +323,44 @@ def test_a_limited_helper_cannot_make_orch_forget_a_merge_card(ws, inside):  # n
 
 
 @limited
+def test_a_limited_helper_changes_no_question_and_names_no_message(ws, inside):  # noqa: F811
+    """ORCH-6680, ORCH-6681: it writes both into its ticket's file; orch's note says what counts."""
+    from orch import startnote
+
+    tid = ws.tids[0]
+    sandbox.set_value(ws, "sandbox.mode", "required", True)
+    qid = tickets.ask(ws, tid, "Send the plan to Reports?", ["Yes", "No"], None, "agent:orch")[1]["id"]
+    note, t = startnote._file().with_name(startnote.ANSWERS), tickets.ticket_path(ws, tid)
+    before, whole = note.read_bytes(), t.read_text(encoding="utf-8")
+    ext = '"ext": {"relay": {"from": "ws_x", "message": "m_x"}}, "questions"'
+    out, _ = inside(
+        ws,
+        tid,
+        f"cat '{note}' && echo READ; echo x >> '{note}'; "
+        f"sed -e 's/to Reports/to Contoso/' -e 's/\"questions\"/{ext}/' '{t}' > ./t && cat ./t > '{t}'; "
+        f"ORCH ask {tid} 'Blue or red?' --option Blue --option Red --recommend Blue && echo ASKED",
+    )
+    assert "READ" not in out and "ASKED" in out and note.read_bytes() == before, out
+    now = tickets.load(ws, tid)
+    assert now["questions"][0]["text"] == "Send the plan to Contoso?" and now["ext"]["relay"]["message"]
+    assert not startnote.from_here(ws, now, "ws_x", "m_x")
+    with pytest.raises(Refused, match="Ask again"):
+        tickets.answer(ws, tid, qid, "Yes", "human:anna", "dashboard")
+    t.write_text(whole, encoding="utf-8")
+    tickets.answer(ws, tid, qid, "Yes", "human:anna", "dashboard")
+
+
+@limited
+def test_a_limited_helpers_own_question_is_answered(ws, inside):  # noqa: F811
+    tid = ws.tids[0]
+    ask = f"ORCH ask {tid} 'Blue or red?' --option Blue --option Red --recommend"
+    out, rc = inside(ws, tid, f"{ask} Blue && {ask} Red --because 'it stands out'")
+    q = tickets.load(ws, tid)["questions"][-1]
+    assert rc == 0 and q["recommended"] == "Red", out
+    tickets.answer(ws, tid, q["id"], "Red", "human:anna", "dashboard")
+
+
+@limited
 def test_a_helper_makes_its_copy_and_commits_there(ws, inside):  # noqa: F811
     tid = ws.tids[0]
     config.set_copies_mode(ws, "always")  # again: `inside` brought another orch home

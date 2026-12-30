@@ -1021,7 +1021,9 @@ def _messages_of(ticket: dict) -> dict:
     if not isinstance(r, dict):
         return {}
     asks = r["asks"] if isinstance(r.get("asks"), list) else []
-    rows = [(FROM, r.get("message"), r.get("from")), (ALLOW, r.get("allow_message"), r.get("from"))]
+    rows = [(ALLOW, r.get("allow_message"), r.get("from"))]
+    if not r.get("several"):  # it holds words of others too: nothing goes back, whoever takes the mark away
+        rows += [(FROM, r.get("message"), r.get("from"))]
     rows += [(FROM, a.get("message"), a.get("from")) for a in asks if isinstance(a, dict)]
     return {k + mid: frm for k, mid, frm in rows if isinstance(mid, str) and isinstance(frm, str)}
 

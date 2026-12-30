@@ -89,6 +89,12 @@ moment: what one that still runs writes after that counts. An answer orch refuse
 off. After an update to the first version that records answers, a workspace that had the sandbox on acts on none given before it. Read
 those answers first: turning the sandbox off and on takes in every answer that stands in the files then, also one a helper
 wrote. When you are not sure of one, leave the sandbox on and let the helper ask that question again.
+A question orch asked outside the sandbox takes no answer once its words were changed in the ticket's file, and neither does
+one a helper made up there that only orch itself asks (the card of another workspace, for example): "This question changed
+or can't be checked. Ask again." A question a helper asks with `orch ask` is its own words, also when it corrects them that way.
+A result goes back by itself only to the message orch made the ticket for, not to one a helper wrote into the file. For both, what
+stands in the files counts when you turn the sandbox on, and once at the update to the first version that notes them.
+Not promised: a helper that asks a question itself chooses its words, so read what the card says will happen.
 A pull request orch ever made a Merge card for is merged only by a person's own click while the sandbox is on, and those
 from that time also after you turn it off: the merge queue checks it and asks with a new card, also when the card was taken
 back or is gone from the ticket. When its repository was renamed since the card was made, the queue finds that out only
