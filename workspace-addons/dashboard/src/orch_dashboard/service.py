@@ -181,7 +181,7 @@ def _preferred_port() -> int | None:
 
 def _last_port(root: Path) -> int | None:
     """The port this dashboard had last time, for a start without `orch start`: a browser's sign-in belongs to
-    the port, so another one signs the person out (ORCH-6744)."""
+    the port, so on another one the login is lost (ORCH-6744)."""
     from orch import services
 
     from . import remote
