@@ -215,7 +215,7 @@ def set_again(root, r):
     lines += [
         "- logins and keys",
         "- the encrypted copy: orch sync copy on <folder>. It gets a new recovery code, write that one down.",
-        "Spaces and your private notes are not in the copy either.",
+        "Your private notes are not in the copy either.",
     ]
     if r["synced"]:
         lines.append(
@@ -708,6 +708,7 @@ def main(argv=None):
     p = sub.add_parser("approve", help=said.HELP["approve"], description=said.HELP["approve"])
     p.add_argument("ticket")
     p.add_argument("addon")
+    p.add_argument("--value", help="the code of the change, as orch sync needs shows it")
     p.add_argument("--ignore", action="store_true")
     p.add_argument("--by")
     p.add_argument("--json", action="store_true")
@@ -864,7 +865,7 @@ def main(argv=None):
         elif args.cmd == "approve":
             from .approval import approve
 
-            result = approve(root, args.ticket, args.addon, args)
+            result = approve(root, args.ticket, args.addon, args, args.value)
         elif args.cmd == "needs":
             from .needs import rows
 
