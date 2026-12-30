@@ -137,7 +137,7 @@ def kept_name(name: str, data: bytes) -> str:
     so a file without one gets it from its content: a picture, PDF, zip, text (txt), else bin."""
     name = str(name)
     _, dot, ext = name.rpartition(".")
-    if (dot and re.fullmatch(r"[A-Za-z0-9_-]{1,16}", ext)):
+    if dot and re.fullmatch(r"[A-Za-z0-9_-]{1,16}", ext):
         return name
     ext = _EXT_OF.get(_mime(data, name))
     if not ext:
