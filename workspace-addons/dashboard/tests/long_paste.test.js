@@ -216,3 +216,21 @@ test('ORCH-6537: a one-row box is as high as its hint where the browser leaves t
   look();
   assert.equal(field.style.minHeight, '');
 });
+
+test('a row box that takes no files shows no clip and no drop words; one that takes files keeps both (ORCH-6736)', () => {
+  const UI = load();
+  const dragOver = options => {
+    const on = {}, target = {...fakeEl(), addEventListener(kind, fn) { on[kind] = fn; }};
+    const box = mount(UI, {layout:'row', dropTarget:target, ...options});
+    let kept = false;
+    on.dragenter({dataTransfer:{types:['Files']}, preventDefault() { kept = true; }});
+    return {html:box.root.innerHTML, words:!target.children[0].hidden, kept};
+  };
+  const group = dragOver({attach:false}), own = dragOver({});
+  assert.doesNotMatch(group.html, /data-attach|type="file"/, 'no button that takes a file and does nothing');
+  assert.equal(group.words, false, 'no "Drop to add"');
+  assert.equal(group.kept, true, 'a dropped file never opens in place of the page');
+  assert.match(group.html, /<textarea /);
+  assert.match(own.html, /data-attach/);
+  assert.equal(own.words, true);
+});

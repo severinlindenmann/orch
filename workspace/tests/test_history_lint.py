@@ -269,7 +269,7 @@ SHOWN = {
     ): "q from history.shown_ticket(root, raw); `raw` only for the proof (history.answer_proven)",
     (
         "workspace/src/orch/webhookcheck.py",
-        "settle",
+        "decision",
     ): "t = history.shown_ticket(root, tickets.load(...)) before a held call's answered_by is read",
     (
         "workspace/src/orch/reviewer.py",

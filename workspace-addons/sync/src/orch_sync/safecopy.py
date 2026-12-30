@@ -25,7 +25,7 @@ import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import history, net, procs, statefile
+from orch import history, net, procs, sandbox, statefile
 from orch import home as orch_home
 
 from . import paths, repo
@@ -768,6 +768,14 @@ NOT_EMPTY = (
     "orch init --no-starter there, turn on Backup, then restore."
 )
 
+# with it on, orch goes by its own notes: what a copy brings has none, so its cards would take no answer for good.
+# Turning it on takes in what stands in the files, also an answer a helper wrote there, so the person reads them first
+SANDBOX_ON = (
+    "The helper sandbox is on here. Turn it off ({}) and restore. Then read the "
+    "restored answers, a helper may have written one, and turn on again what you turned off: from then on they all count. "
+    "Nothing was changed."
+)
+
 
 def _tickets_here(base):
     return sorted(base.glob("tickets/t_*.json"))
@@ -949,6 +957,8 @@ def _restore(root, folder, code, day):
     chats = {rel: digests for rel, digests in before.items() if rel.startswith("chat/")}
     if _unused_here(base, before, _as_restored(root, chats)) is None:
         raise repo.Refused(NOT_EMPTY)
+    if sandbox.any_on(root):
+        raise repo.Refused(SANDBOX_ON.format(", then ".join(sandbox.off_commands(root))))
     box, target = Box(code), _find(folder)
     days = [d for d in _days(target) if day is None or d.name.startswith(day + "T")]
     if not days:

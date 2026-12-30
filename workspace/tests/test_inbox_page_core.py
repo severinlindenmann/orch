@@ -166,8 +166,12 @@ def test_dropping_a_deleted_item_again_brings_it_back_and_a_retry_does_not(proj)
     assert r["items"][0]["id"] == d["items"][0]["id"]
     row = inbox_drop.listing(proj)["groups"][0]
     assert row["batch"] == "b_second0" and row["items"][0]["files"][0]["name"] == "other name.txt"
-    inbox_drop.drop(proj, [("a.txt", b"one")], by=ME, batch="b_third00")  # it waits: the newest group has it
+    again = [("other name.txt", b"one")]
+    inbox_drop.drop(proj, again, by=ME, batch="b_third00")  # it waits: the newest group has it
     assert [g["batch"] for g in inbox_drop.listing(proj)["groups"]] == ["b_third00"]
+    inbox_drop.drop(proj, [("a.txt", b"one")], by=ME, batch="b_fourth0")
+    assert {g["batch"] for g in inbox_drop.listing(proj)["groups"]} == {"b_third00", "b_fourth0"}  # ORCH-6731
+    inbox_drop.delete(proj, ["b_fourth0"], by=ME)
 
     for source, batch in (("webhook", "b_hook0000"), ("phone", "b_phone000")):  # one message once more
         kw = {"source": source, "frm": "x", "by": "orch", "batch": batch}

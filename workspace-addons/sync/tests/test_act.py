@@ -344,4 +344,6 @@ def test_unknown_verbs_and_targets_are_refused(root, capsys):
 
     with pytest.raises(repo.Refused, match="not available"):
         act.act(root, dict(cli.DEFAULTS), SimpleNamespace(verb="fly", target="x"))
-    assert refused(root, capsys, "allow", "t_abc123") == "Say the ticket and the add-on: <ticket>:<add-on>"
+    assert refused(root, capsys, "allow", "t_abc123") == (
+        "Say the ticket, the add-on and the code of the change: <ticket>:<add-on>:<code>"
+    )

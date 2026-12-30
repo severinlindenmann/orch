@@ -5,6 +5,7 @@
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -75,7 +76,35 @@ def test_restore_says_what_to_set_again(work, empty, capsys, monkeypatch, synced
     assert "Set again on this computer" in text and "settings" in text and "logins and keys" in text
     assert "orch config set workspace.code ABC" in text
     assert "new recovery code" in text
+    assert "private notes are not in the copy" in text and "Spaces" not in text  # the copy holds the Spaces
     assert ("not verified here" in text) is synced
+
+
+def test_a_restore_waits_until_the_sandbox_is_off_so_that_what_it_brings_counts(work, empty, monkeypatch):
+    """With the sandbox on orch goes by its own notes, and a copy brings none: an answer given before counted
+    never again and a card of orch took none, also after turning the sandbox off and on."""
+    from orch import sandbox, startnote, tickets
+
+    monkeypatch.setattr(tickets, "agent_tool", lambda *a: None)
+    root, _, folder = work
+    tid = tickets.create(root, "Newsletter", "human:tester")["id"]
+    old = tickets.ask(root, tid, "Old?", ["Yes", "No"], None, "agent:orch")[1]["id"]
+    tickets.answer(root, tid, old, "Yes", "human:tester", "dashboard")
+    request = {"who": "Reports", "title": "For Reports", "to": "ws_host00001"}
+    card = {"kind": "relay:answer", "request": request}
+    new = tickets.ask(root, tid, "Send it?", ["Yes", "No"], None, "agent:orch", **card)[1]["id"]
+    _, code = made(work)
+    sandbox.set_value(empty, "sandbox.mode", "on", True)
+    before = content(empty)
+    with pytest.raises(repo.Refused, match="sandbox.mode off"):
+        safecopy.restore(empty, folder, code)
+    assert content(empty) == before
+    sandbox.set_value(empty, "sandbox.mode", "off", True)
+    safecopy.restore(empty, folder, code)
+    sandbox.set_value(empty, "sandbox.mode", "on", True)
+    questions = {q["id"]: q for q in tickets.load(empty, tid)["questions"]}
+    assert startnote.answer_here(empty, tid, questions[old])
+    tickets.answer(empty, tid, new, "Yes", "human:tester", "dashboard")
 
 
 def test_only_a_real_ticket_code_reaches_the_printed_command(empty):
@@ -410,3 +439,26 @@ def test_one_ticket_is_one_ticket(work, empty, capsys, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO(code + "\n"))
     assert cli.main(["--dir", str(empty), "copy", "restore", str(folder)]) == 0
     assert "Restored 1 ticket, 7 files in all" in capsys.readouterr().out
+
+
+def test_the_command_a_restore_names_also_turns_off_what_one_ticket_has_on(work, empty, monkeypatch):
+    """A ticket can have the sandbox on by itself, also one whose folder is gone. The refusal names a command
+    for it, and that command works."""
+    from orch import sandbox, tickets
+
+    _, _, folder = work
+    _, code = made(work)
+    tid = tickets.create(empty, "Lost", "human:tester")["id"]
+    sandbox.set_value(empty, "sandbox.mode", "on", True, tid)
+    for p in (empty / ".orch/tickets").glob(f"{tid}*"):
+        shutil.rmtree(p) if p.is_dir() else p.unlink()
+    sandbox.set_value(empty, "sandbox.mode", "on", True)
+    with pytest.raises(repo.Refused) as no:
+        safecopy.restore(empty, folder, code)
+    both = f"(orch config set sandbox.mode off, then orch config set sandbox.mode workspace --ticket {tid})"
+    assert both in str(no.value)
+    sandbox.set_value(empty, "sandbox.mode", "off", True)
+    with pytest.raises(sandbox.Refused, match="Only a person"):  # a helper still loosens nothing
+        sandbox.set_value(empty, "sandbox.mode", "workspace", False, tid)
+    sandbox.set_value(empty, "sandbox.mode", "workspace", True, tid)
+    safecopy.restore(empty, folder, code)
