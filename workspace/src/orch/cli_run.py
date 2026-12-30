@@ -406,7 +406,7 @@ def _waiting_input(root: Path, tid: str) -> list[dict]:
     """The messages a person wrote that the agent has not read yet (what `run take-back` can remove)."""
     return [
         {"id": i["id"], "text": i["text"][:2000], "at": i.get("at")}
-        for i in startnote.as_noted(root, tid, runs.undelivered(root, tid))
+        for i in startnote.as_noted(root, tid, runs.undelivered(root, tid), unread=True)
         if i.get("by") != history.UNRECORDED_BY
         and i.get("kind") == "message"
         and i.get("via") not in ("start", "slots")

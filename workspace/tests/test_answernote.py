@@ -837,3 +837,13 @@ def test_the_chat_shows_no_message_orch_did_not_take_in_and_none_twice(proj, new
     assert [i["text"] for i in runs.human_sent(proj, tid)] == ["Use blue"], "read, and still the person's"
     again = {k: v for k, v in real.items() if k != "delivered_at"}
     assert startnote.as_noted(proj, tid, [again], unread=True)[0]["by"] == history.UNRECORDED_BY
+
+
+def test_a_question_written_twice_gives_no_second_answer_line(proj, new_ticket):
+    tid = new_ticket()
+    qid = _asked(proj, tid)
+    tickets.answer(proj, tid, qid, "Yes", ME, "cli", person=True)
+    q = tickets.load(proj, tid)["questions"][0]
+    line = {"by": ME, "text": startnote.line_of(q)}
+    left = startnote.lines_of({}, [q, dict(q)])  # answered before the sandbox was on: no line is noted
+    assert startnote.line_recorded(left, line) and not startnote.line_recorded(left, line)

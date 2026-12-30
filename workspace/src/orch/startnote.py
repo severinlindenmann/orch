@@ -523,7 +523,7 @@ def lines_of(notes: dict, now: list[dict]) -> Counter:
     out: Counter = Counter()
     for noted in notes.values():
         out.update(noted.get("said") or ())
-    for q in now:
+    for q in {str(q.get("id")): q for q in now}.values():  # a question written twice counts once
         if not (notes.get(q.get("id")) or {}).get("said"):
             out[_line_sum(q.get("answered_by"), line_of(q))] += 1
     return out
