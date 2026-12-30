@@ -23,10 +23,6 @@ NOTICE = """<task-notification>
 </task-notification>"""
 
 
-def _same(s):
-    return s
-
-
 def test_claude_notice_becomes_the_card_fields():
     got = notices.parse(NOTICE)
     assert got["name"] == "Verify ADF slice"
@@ -85,9 +81,9 @@ def test_a_report_that_quotes_tags_and_a_cut_notice_keep_their_words():
 
 def test_one_card_per_task_a_second_notice_updates_it():
     cards = []
-    notices.merge(cards, notices.parse(NOTICE), "2026-12-09T10:38:00Z", _same)
+    notices.merge(cards, notices.parse(NOTICE), "2026-12-09T10:38:00Z")
     again = notices.parse(NOTICE.replace("completed", "failed"))
-    notices.merge(cards, again, "2026-12-09T10:50:00Z", _same)
+    notices.merge(cards, again, "2026-12-09T10:50:00Z")
     assert len(cards) == 1
     c = notices.finish(cards)[0]
     assert c["state"] == "failed" and c["at"] == "2026-12-09T10:38:00Z" and c["end"] == "2026-12-09T10:50:00Z"
@@ -103,7 +99,6 @@ def test_running_card_for_a_launch_without_its_notice_yet():
             "toolu_new": {"what": "Verify ADF slice (PROD)", "since": now - 178},
             "toolu_old": {"what": "Lost", "since": now - 5 * 3600},
         },
-        _same,
         now=now,
     )
     out = notices.finish(cards)
@@ -111,10 +106,10 @@ def test_running_card_for_a_launch_without_its_notice_yet():
     assert out[0]["state"] == "running" and out[0]["since"] == notices.iso(now - 178)
 
 
-def test_report_has_secrets_hidden_then_is_cut():
+def test_report_is_shown_as_written_and_a_long_one_cut():
     fields = dict(notices.parse(NOTICE), report="key sk-live " + "x" * (notices.REPORT + 50))
-    c = notices.card(fields, None, lambda s: s.replace("sk-live", "[hidden]"))
-    assert c["text"].startswith("key [hidden]") and len(c["text"]) == notices.REPORT
+    c = notices.card(fields, None)
+    assert c["text"].startswith("key sk-live ") and len(c["text"]) == notices.REPORT
 
 
 # --- the Chat's conversation (GET /api/talk/<ticket>) ---------------------------------------------------------
@@ -228,12 +223,11 @@ def test_running_and_finished_card_of_one_launch_share_the_key_and_an_empty_repo
     notices.running(
         run,
         {"toolu_0155P4MX9PiEipTD9KBi4Y55": {"what": "x", "since": 1_765_276_000.0}},
-        _same,
         now=1_765_276_100.0,
     )
     done = []
-    notices.merge(done, notices.parse(NOTICE), "2026-12-09T10:38:00Z", _same)
+    notices.merge(done, notices.parse(NOTICE), "2026-12-09T10:38:00Z")
     assert notices.finish(run)[0]["key"] == notices.finish(done)[0]["key"] == "toolu_0155P4MX9PiEipTD9KBi4Y55"
     empty = notices.parse(NOTICE.replace(notices.parse(NOTICE)["report"], ""))
-    notices.merge(done, empty, "2026-12-09T10:50:00Z", _same)
+    notices.merge(done, empty, "2026-12-09T10:50:00Z")
     assert "CONFIRMED" in notices.finish(done)[0]["text"]
