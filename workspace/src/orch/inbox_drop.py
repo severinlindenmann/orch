@@ -1343,8 +1343,9 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
 
 
 def file_info(root: Path, mid: str, name: str) -> tuple[Path, bool]:
-    """(path, inline) of a file the item lists, for the dashboard: inline only for a picture, PDF or recording
-    orch recognised in an item with no secret. Refused for anything else (a temp file, a name the item does not list)."""
+    """(path, inline) of a file the item lists, for the dashboard: inline only for a picture, PDF or
+    recording orch recognised in an item with no secret. Refused for anything else (a temp file, a name the
+    item does not list)."""
     e = next((x for x in inbox_sorted.items(root) if x["id"] == mid), None)
     f = next((x for x in (e or {}).get("files") or [] if x.get("name") == name), None)
     if e is None or f is None or not _is_drop(e):
