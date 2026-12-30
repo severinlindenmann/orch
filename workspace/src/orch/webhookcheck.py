@@ -477,6 +477,22 @@ def released_line(reasons: list[str]) -> str:
     )
 
 
+def decision(root: Path, rec: dict) -> str | None:
+    """What a held call becomes by its card: "released" or "dropped", None while it waits for the person."""
+    try:
+        t = history.shown_ticket(root, tickets.load(root, rec["ticket"]))
+    except (Refused, ValueError, OSError):
+        return "dropped"
+    q = next((x for x in t.get("questions") or [] if x.get("id") == rec.get("question")), None)
+    if t.get("status") in ("done", "dropped") or q is None or q.get("taken_back"):
+        return "dropped"
+    if q.get("answer") is None:
+        return None
+    if not str(q.get("answered_by") or "").startswith("human:") or not history.answer_proven(root, t, q):
+        return None  # ORCH-2575's rule: only a person's answer acts (proven here when sync is on)
+    return "released" if q["answer"] == RELEASE else "dropped"
+
+
 def settle(root: Path, by: str = tickets.SYSTEM) -> list[dict]:
     """Act on the persons' answers to held calls; returns the released calls whose helper has not started yet:
     [{message, ticket, webhook, text, line}]."""
@@ -490,22 +506,8 @@ def settle(root: Path, by: str = tickets.SYSTEM) -> list[dict]:
     for mid, rec in waiting.items():
         if rec["state"] == "released":
             continue
-        try:
-            t = history.shown_ticket(root, tickets.load(root, rec["ticket"]))
-        except (Refused, ValueError, OSError):
-            decided[mid] = "dropped"
-            continue
-        q = next((x for x in t.get("questions") or [] if x.get("id") == rec.get("question")), None)
-        if t.get("status") in ("done", "dropped") or q is None or q.get("taken_back"):
-            decided[mid] = "dropped"
-        elif q.get("answer") is None:
-            continue
-        elif not str(q.get("answered_by") or "").startswith("human:") or not history.answer_proven(
-            root, t, q
-        ):
-            continue  # ORCH-2575's rule: only a person's answer acts (proven here when sync is on)
-        else:
-            decided[mid] = "released" if q["answer"] == RELEASE else "dropped"
+        if state := decision(root, rec):
+            decided[mid] = state
     if decided:
 
         def fn(d):

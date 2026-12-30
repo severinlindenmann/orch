@@ -15,7 +15,7 @@ HELP = {
     "keep-key": "choose which ticket keeps its number when two have the same one",
     "take-remote": "go on from the other computer's history",
     "send-mine": "send this computer's copy again after the other one was emptied",
-    "approve": "allow (or --ignore) what an add-on wrote on another computer",
+    "approve": "allow (or --ignore) one change of an add-on from another computer, as orch sync needs shows it",
     "address": "undo or keep a new backup address",
     "deleted": "say what happens to a ticket that is missing on the other side",
     "act": "what a click on the dashboard runs",

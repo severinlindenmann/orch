@@ -127,8 +127,9 @@ while the sandbox is on; what it found then holds after you turn it off too.
 helper wrote it into the ticket's file. What was on when you turned the sandbox on, or at the update to the first version
 that records it, stays on, also one a helper had written there by then: look at which tickets have it on. One switched on
 on another computer works there. Here it counts once you allow it yourself with **Allow** (signed in on the dashboard, or
-`orch sync approve` in your own terminal); otherwise the ticket says that it does not count: turn it off and on again here
-if you want it here too.
+the `orch sync approve` line that `orch sync needs` shows, in your own terminal); otherwise the ticket says that it does
+not count: turn it off and on again here if you want it here too. The line says which ticket and setting change, from what
+to what; your Allow counts for exactly that, and a newer change asks again.
 Not promised: on a ticket where you switched "Merge when green" on, the helper chooses which pull requests the ticket
 names. Any of them that is green and has no Merge card can then be merged without asking you, also one that is not the
 helper's own. Leave the switch off where you want to say yes to each one.

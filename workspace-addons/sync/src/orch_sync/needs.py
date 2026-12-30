@@ -7,7 +7,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import approval, cli, paths, pause, problems, safecopy
+from . import approval, cli, heldline, paths, pause, problems, safecopy
 
 
 def action(label, verb=None, target=None, *, review=None, op=None, later=False, view=None):
@@ -236,7 +236,6 @@ def row(
 
 
 TID = re.compile(r"t_[a-z0-9]{6,16}")
-ADDON = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
 
 def _ticket_of(path):
@@ -563,50 +562,54 @@ def rows(root):
         )
     grouped, dates = {}, {}
     for _, block in approval.held(root):
-        grouped.setdefault(block["ticket"], []).append(block["addon"])
+        grouped.setdefault(block["ticket"], []).append(block)
         dates[block["ticket"]] = min(dates.get(block["ticket"], now), block.get("since", now))
     installed = approval.manifests()
-    for tid, names in grouped.items():
-        # LOW-7: an add-on name from the other computer is shown only when it is an installed add-on's
-        # (never free text from the peer in a person's row or an agent's --json)
-        shown = sorted(
-            {n if n in installed and ADDON.fullmatch(n) else "an add-on not installed here" for n in names}
-        )
-        first = min((n for n in names if n in installed and ADDON.fullmatch(n)), default=None)
+    for tid, blocks in grouped.items():
+        # one change at a time (ORCH-6688): the line says exactly what its buttons mean. LOW-7: text of the other
+        # computer (an unknown add-on's or setting's name, free text) is never in a person's row or --json
+        blocks.sort(key=lambda b: (not heldline.installed(b["addon"], installed), b["addon"]))
+        name, more = blocks[0]["addon"], len(blocks) - 1
+        text, code = heldline.look(root, tid, blocks[0], installed)
+        known = heldline.installed(name, installed)
+        if known:
+            text += " Allow?"
+        if more:
+            text += f" {more} more {'change waits' if more == 1 else 'changes wait'} after this."
+        target = f"{tid}:{name}:{code}"
+        said = heldline.label(name, installed)
         out.append(
             row(
                 "held",
                 tid,
-                f"A synced ticket wants {', '.join(shown)} to run something. Allow?",
+                text,
                 dates[tid],
-                f"orch sync approve {shlex.quote(tid)} {shlex.quote(first)}"
-                if first
-                else "orch sync needs --json",
-                ["Allow", "Ignore"] if first else None,
+                heldline.command(tid, name, code) if known else "orch sync needs --json",
+                ["Allow", "Ignore"] if known else None,
                 ticket=tid,
                 actions=[
                     action(
                         "Allow",
                         "allow",
-                        f"{tid}:{first}",
+                        target,
                         review={
-                            "title": f"Allow {first} to run something on this ticket?",
-                            "body": "The change from the other computer is used here.",
+                            "title": f"Allow this change of {said}?",
+                            "body": text,
                             "done": "Allowed.",
                         },
                     ),
                     action(
                         "Ignore",
                         "ignore",
-                        f"{tid}:{first}",
+                        target,
                         review={
-                            "title": f"Ignore this change of {first}?",
+                            "title": f"Ignore this change of {said}?",
                             "body": "It is not used here. A different change asks again.",
                             "done": "Ignored.",
                         },
                     ),
                 ]
-                if first
+                if known
                 else None,
             )
         )
