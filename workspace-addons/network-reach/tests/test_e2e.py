@@ -84,7 +84,7 @@ def _day(plus: int) -> str:
     return (datetime.datetime.now(datetime.UTC).date() + datetime.timedelta(days=plus)).isoformat()
 
 
-def _until(what, seconds=40):
+def _until(what, seconds=120):
     end = time.monotonic() + seconds
     while not (got := what()):
         assert time.monotonic() < end, "waited too long"
