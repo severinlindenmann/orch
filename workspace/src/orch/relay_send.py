@@ -554,12 +554,13 @@ def _queued_recently(p: Path) -> bool:
 UPDATE_KINDS = ("ack", "working", "note", "result", "question", "failure", "stopped")
 
 
-def _update_title(root: Path, ticket: str) -> str | None:
+def _update_title(root: Path, ticket: str, outside: bool = False) -> str | None:
     """The ticket's title as the phone's one-line title (letters, numbers, punctuation, symbols, spaces), with
     secrets and stored key values hidden like every text of the ticket view (send_text itself hides nothing).
-    No value hider: no title (fail closed)."""
+    No value hider: no title (fail closed). outside: it goes to another workspace (startnote.shown_title)."""
     try:
-        title = tickets.load(root, ticket)["title"]
+        t = tickets.load(root, ticket)
+        title = startnote.shown_title(root, t) if outside else t["title"]
     except (Refused, ValueError, KeyError):
         return None
     return _phone_line(root, title)
@@ -683,7 +684,7 @@ def ticket_line(root: Path, tid: str | None) -> dict | None:
     if t.get("general") is True:
         return None
     line: dict = {
-        "title": relay._line(t.get("title") or "", 200) or "Ticket",
+        "title": relay._line(startnote.shown_title(root, t), 200) or "Ticket",
         "status": str(t.get("status") or "open"),
     }
     if t.get("key"):
@@ -874,7 +875,7 @@ def send_text(
         if not ticket and not general:
             raise Refused("An update belongs to a ticket. Add --ticket <id>.")
         body["update"] = {"kind": update}
-        if ticket and tells and (title := _update_title(root, ticket)):
+        if ticket and tells and (title := _update_title(root, ticket, to.startswith("ws_"))):
             body["update"]["title"] = title
     to_phone = to == "phones" or to.startswith("ph_")
     if general and not update and sender != "you" and to_phone:

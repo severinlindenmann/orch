@@ -41,6 +41,26 @@ def test_a_done_given_on_another_computer_counts_here(pair):
     assert not startnote.accepted_here(a, load(a))
 
 
+def test_a_done_given_elsewhere_does_not_cover_a_result_file_that_is_only_here(pair):
+    """Result files are not synced: the person on the other computer did not see this one."""
+    a, b = pair
+    ref = f".orch/tickets/{TID}/evidence/letter.txt"
+    (a / ref).parent.mkdir(parents=True, exist_ok=True)
+    (a / ref).write_text("412", encoding="utf-8")
+    ev = {"type": "file", "ref": ref, "role": "result", "at": tickets.now(), "by": "agent:orch"}
+    step = {"id": "c1", "text": "Look", "done": True, "evidence": [ev]}
+    tickets.apply_op(a, TID, lambda t: t.update(checklist=[step]), by=tickets.SYSTEM)
+    success(a)
+    success(b)
+    tickets.set_status(b, TID, "done", "human:severin")
+    success(b)
+    success(a)
+    assert load(a)["status"] == "done" and not startnote.accepted_here(a, load(a))
+    tickets.set_status(a, TID, "review", "human:severin")
+    tickets.set_status(a, TID, "done", "human:severin")
+    assert startnote.accepted_here(a, load(a))
+
+
 def test_a_done_given_elsewhere_counts_only_for_the_result_it_was_given_for(pair):
     a, b = pair
     tickets.set_status(b, TID, "done", "human:severin")
