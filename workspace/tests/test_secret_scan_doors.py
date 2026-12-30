@@ -639,8 +639,16 @@ def test_more_token_shapes_are_found(text):
     assert secretscan.find(text), text
 
 
+@pytest.mark.parametrize("around", ["{}", "it said {} twice", "MY_{}", "https://api.github.com/x?t={}"])
+def test_a_github_app_token_of_the_new_form_is_found(around):
+    """GitHub's app tokens since 2 Oct 2026: ghs_, the app's number, then a JWT (about 520 characters)."""
+    token = "ghs_" + "1234567_eyJhbGciOiJSUzI1NiJ9." + "eyJpc3MiOiJnaXRodWIifQ." + "Ab3-dE6_gH9jK2mN" * 20
+    assert "github-token" in {h["kind"] for h in secretscan.find(around.format(token))}
+
+
 def test_plain_words_next_to_the_new_shapes_stay_clean():
-    for text in ("task_test_field_name_value_here", "SKIP" + "0" * 32, "the xoxo-greeting", "whsec_short"):
+    words = ("task_test_field_name_value_here", "SKIP" + "0" * 32, "the xoxo-greeting", "whsec_short")
+    for text in (*words, "ghs_APPID_JWT", "ghs_1234567_name_of_a_thing"):
         assert not secretscan.find(text), text
 
 
