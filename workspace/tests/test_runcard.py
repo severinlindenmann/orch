@@ -2,6 +2,8 @@
 
 import json
 import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -1264,3 +1266,34 @@ def test_on_windows_the_resolver_and_env_use_the_windows_folders(monkeypatch, tm
     assert "C:\\Program Files\\Git\\cmd" in seen["path"]  # joined with this computer's separator
     assert "/usr/bin" not in seen["path"]
     assert runcard.safe_dirs(login=True) == runcard.win_dirs(WIN_ENV, login=True)
+
+
+@pytest.mark.skipif(not hasattr(os, "getuid"), reason="Linux only")
+def test_card_environment_reaches_the_linux_service_manager(tmp_path, monkeypatch):
+    from orch import userbus
+
+    run = tmp_path / "run"
+    monkeypatch.setattr(userbus, "RUN_USER", run)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/somewhere/else")  # never copied from the dashboard
+    envs = (runcard._env, runcard._cardrun_env, runcard._login_env)
+    assert not any("XDG_RUNTIME_DIR" in f(tmp_path) for f in envs)
+    mine = run / str(os.getuid())
+    mine.mkdir(parents=True)
+    (mine / "bus").touch()
+    for f in envs:
+        env = f(tmp_path)
+        assert env["XDG_RUNTIME_DIR"] == str(mine)
+        assert env["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={mine / 'bus'}"
+
+
+@pytest.mark.skipif(
+    not Path(f"/run/user/{getattr(os, 'getuid', lambda: -1)()}/bus").exists()
+    or not shutil.which("systemctl"),
+    reason="needs a real Linux user service manager",
+)
+def test_card_environment_really_reaches_systemctl(tmp_path):
+    cp = subprocess.run(
+        ["systemctl", "--user", "show-environment"],
+        env=runcard._env(tmp_path), capture_output=True, text=True, timeout=30,
+    )  # fmt: skip
+    assert cp.returncode == 0, cp.stderr
