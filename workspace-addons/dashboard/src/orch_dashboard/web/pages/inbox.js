@@ -111,7 +111,7 @@ function inboxItemMeta(it) {
   if (!f) { const lines = String(it.text || it.summary || '').split('\n').filter(Boolean).length || 1; return 'Text · ' + lines + (lines === 1 ? ' line' : ' lines'); }
   const meta = f.meta || {}, taken = inboxTaken(meta);
   if (taken) return [(inboxKind(it) === 'voice' ? 'Recorded ' : 'Taken ') + taken, inboxPlace(meta) || clean(meta.camera || '')].filter(Boolean).join(' · ');
-  return [inboxType(f), inboxSize(f.size), f.inline || !f.here || inboxIsText(it, f) ? '' : 'download'].filter(Boolean).join(' · ');
+  return [inboxType(f), inboxSize(f.size), f.inline || !f.here || inboxShows(it, f) ? '' : 'download'].filter(Boolean).join(' · ');
 }
 const inboxFileUrl = (it, f, download) => '/api/inbox/file/' + encodeURIComponent(it.id) + '/' + encodeURIComponent(f.name) + (download ? '?download=1' : '');
 
@@ -119,11 +119,17 @@ const inboxFileUrl = (it, f, download) => '/api/inbox/file/' + encodeURIComponen
 // by the name, and is only ever added as text
 const INBOX_TEXT_MAX = 1024 * 1024;
 const inboxIsText = (it, f) => String(f?.mime || '').startsWith('text/') && !it.secret;
+const inboxShows = (it, f) => inboxIsText(it, f) || (!it.secret && /^(application\/pdf$|audio\/)/.test(String(f?.mime || '')));
 function inboxFileView(it, f, name) {
   if (!f.here) return null;
   if (f.inline) return h('img', {className:'item-view', src:inboxFileUrl(it, f), alt:name});
   const say = words => h('p', {className:'meta'}, words);
   if (it.secret) return say('A password or key may be in this, so it is not shown here.');
+  const mime = String(f.mime || '');
+  if (mime === 'application/pdf' && !snapshot) return h('div', {},
+    h('object', {className:'item-view', type:mime, data:inboxFileUrl(it, f), 'aria-label':name}, say('This browser cannot show the PDF here.')),
+    h('a', {className:'btn ghost sm', href:inboxFileUrl(it, f), target:'_blank', rel:'noopener'}, 'Open in new tab'));
+  if (mime.startsWith('audio/') && !snapshot) return h('audio', {className:'item-view', controls:'', preload:'metadata', src:inboxFileUrl(it, f), 'aria-label':name});
   if (!inboxIsText(it, f) || snapshot) return say('There is no preview for this kind of file.');
   if (Number(f.size) > INBOX_TEXT_MAX) return say('This file is too large to show here.');
   const box = h('pre', {className:'item-words', tabindex:'0', role:'region', 'aria-label':name}, 'Loading…');

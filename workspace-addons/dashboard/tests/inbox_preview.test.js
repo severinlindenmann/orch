@@ -35,3 +35,10 @@ test('what cannot be shown says so and is not fetched', () => {
   assert.equal(say(item({secret:true}), file()), 'A password or key may be in this, so it is not shown here.');
   assert.deepEqual(fetched, []);
 });
+
+test('a PDF opens in a viewer and a recording gets a player; with a secret, neither', () => {
+  const c = ctx([]);
+  assert.equal(c.inboxFileView(item(), file({mime:'audio/mp4'}), 'x').tag, 'audio');
+  assert.equal(c.inboxFileView(item(), file({mime:'application/pdf'}), 'x').tag, 'div');
+  assert.equal(c.inboxFileView(item({secret:true}), file({mime:'application/pdf'}), 'x').tag, 'p');
+});

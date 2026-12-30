@@ -23,6 +23,7 @@
   after). A proposed workspace gives "Send to Kitchen", one click (owner, 26 Dec: nothing goes by itself). The window
   is not in the static page: the click-through `g-inbox-forward.cjs` takes its pictures.
 - ORCH-6720: the item window shows a text file's words (told by its content, so also with no type in its name);
-  any other file that is not a picture says "There is no preview for this kind of file." and offers the download. A file
+  a PDF opens in it and a recording gets a player
+  (`inbox-pdf`, `inbox-voice`); any other file that is not a picture says "There is no preview for this kind of file." and offers the download. A file
   without a type gets one from its content when it goes on a ticket (answer → answer.txt). `g-inbox.cjs` takes
   `inbox-text-preview` and `inbox-no-preview`.

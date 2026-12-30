@@ -167,6 +167,28 @@ module.exports = {
     await item.getByText('There is no preview for this kind of file.').waitFor();
     await shot('inbox-no-preview');
     await page.keyboard.press('Escape');
+    // ORCH-6720: a PDF opens in the window and a recording gets a player that can read its length
+    const media = JSON.parse(python([
+      'import json, struct',
+      'from pathlib import Path',
+      'from orch import inbox_drop',
+      'n = 8000',
+      'wav = b"RIFF" + struct.pack("<I", 36 + n) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 8000, 8000, 1, 8) + b"data" + struct.pack("<I", n) + bytes([128]) * n',
+      'v = inbox_drop.drop(Path.cwd(), [("memo.wav", wav)], source="computer", by="human:you")',
+      'p = inbox_drop.drop(Path.cwd(), [("offer.pdf", b"%PDF-1.4\\n1 0 obj<<>>endobj\\ntrailer<<>>\\n%%EOF\\n")], source="computer", by="human:you")',
+      'print(json.dumps({"voice": v["batch"], "pdf": p["batch"]}))',
+    ].join('\n')).trim().split('\n').pop());
+    await reload();
+    await page.locator(`article[data-drop="${media.voice}"] button.ib-title`).click();
+    await page.waitForFunction(() => document.querySelector('dialog.item-dialog audio')?.duration === 1, null, { timeout: 5000 });
+    await shot('inbox-voice');
+    await page.keyboard.press('Escape');
+    await page.locator(`article[data-drop="${media.pdf}"] button.ib-title`).click();
+    await item.locator('object[type="application/pdf"]').waitFor({ state: 'attached' });
+    await item.getByRole('link', { name: 'Open in new tab' }).waitFor();
+    await shot('inbox-pdf');
+    await page.keyboard.press('Escape');
+
     await formCard.getByText('Somewhere else', { exact: true }).click();
     await act('inbox.new', () => formCard.getByRole('button', { name: 'New ticket', exact: true }).click());
     await formCard.waitFor({ state: 'detached' });

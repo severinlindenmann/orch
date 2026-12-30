@@ -725,3 +725,21 @@ def test_a_secret_in_text_with_a_byte_that_is_not_utf8_is_still_found(proj):
     r = inbox_drop.drop(proj, [("note", data)], source="webhook", frm="Website form", by=ME)
     e = _row(proj, r["items"][0]["id"])
     assert e["files"][0]["mime"] == "text/plain" and e["secret"] is True
+
+
+@pytest.mark.parametrize(
+    "name,data,mime",
+    [
+        ("memo.m4a", b"\x00\x00\x00\x18ftypmp42\x00\x00", "audio/mp4"),
+        ("memo", b"\x00\x00\x00\x18ftypM4A \x00\x00", "audio/mp4"),
+        ("memo.webm", b"\x1a\x45\xdf\xa3\x00", "audio/webm"),
+        ("memo.ogg", b"OggS\x00", "audio/ogg"),
+        ("offer", b"%PDF-1.7\n", "application/pdf"),
+        ("clip.mp4", b"\x00\x00\x00\x18ftypmp42\x00\x00", "application/octet-stream"),
+    ],
+)
+def test_a_pdf_and_a_recording_are_told_by_their_content_and_may_show(proj, name, data, mime):
+    mid = inbox_drop.drop(proj, [(name, data)], by=ME)["items"][0]["id"]
+    assert _row(proj, mid)["files"][0]["mime"] == mime
+    stored = _row(proj, mid)["files"][0]["name"]
+    assert inbox_drop.file_info(proj, mid, stored)[1] is (mime != "application/octet-stream")

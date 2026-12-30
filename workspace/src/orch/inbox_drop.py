@@ -67,6 +67,8 @@ LIMITS = {
 }
 SOURCE_TIMES = 3  # all senders of one source together get 3 times one sender's daily room
 INLINE = ("image/png", "image/jpeg", "image/webp", "image/gif")  # safe to show on a page (orch's own sniff)
+# ORCH-6720: shown in the item's window too (a PDF viewer, a sound player), served as what they are
+PLAYED = ("application/pdf", "audio/mp4", "audio/webm", "audio/ogg", "audio/wav", "audio/mpeg")
 HOW = ("guess", "agent", "named", "person", "space")
 WAITING, BIN = ("drop",), ("deleted", "expired")
 BY = tickets.SYSTEM
@@ -119,7 +121,24 @@ def _mime(data: bytes, name: str) -> str:
         return m
     if data[:6] in (b"GIF87a", b"GIF89a"):
         return "image/gif"
-    return "application/octet-stream"
+    return _audio(data, name) or "application/octet-stream"
+
+
+def _audio(data: bytes, name: str) -> str | None:
+    """ORCH-6720: a recording, told by its first bytes. An mp4 or webm box can also be a video: then the name
+    has to say sound (.m4a, .webm, what a phone and a browser record), or the box itself (brand M4A)."""
+    ext = str(name).rpartition(".")[2].lower()
+    if data[4:8] == b"ftyp":
+        return "audio/mp4" if data[8:11] == b"M4A" or ext == "m4a" else None
+    if data[:4] == b"\x1a\x45\xdf\xa3":
+        return "audio/webm" if ext == "webm" else None
+    if data[:4] == b"OggS":
+        return "audio/ogg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return "audio/wav"
+    if data[:3] == b"ID3" or (ext == "mp3" and data[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")):
+        return "audio/mpeg"
+    return None
 
 
 _EXT_OF = {
@@ -129,6 +148,10 @@ _EXT_OF = {
     "image/webp": "webp",
     "image/gif": "gif",
     "image/heic": "heic",
+    "audio/mp4": "m4a",
+    "audio/ogg": "ogg",
+    "audio/wav": "wav",
+    "audio/mpeg": "mp3",
 }
 
 
@@ -1320,14 +1343,14 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
 
 
 def file_info(root: Path, mid: str, name: str) -> tuple[Path, bool]:
-    """(path, inline) of a file the item lists, for the dashboard: inline only for a picture orch recognised
-    in an item with no secret. Refused for anything else (a temp file, a name the item does not list)."""
+    """(path, inline) of a file the item lists, for the dashboard: inline only for a picture, PDF or recording
+    orch recognised in an item with no secret. Refused for anything else (a temp file, a name the item does not list)."""
     e = next((x for x in inbox_sorted.items(root) if x["id"] == mid), None)
     f = next((x for x in (e or {}).get("files") or [] if x.get("name") == name), None)
     if e is None or f is None or not _is_drop(e):
         raise Refused("That file is not in the Inbox.")
     p = file_path(root, mid, name)
-    return p, f.get("mime") in INLINE and not e.get("secret")
+    return p, f.get("mime") in INLINE + PLAYED and not e.get("secret")
 
 
 def file_path(root: Path, mid: str, name: str) -> Path:
