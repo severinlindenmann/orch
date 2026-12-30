@@ -36,7 +36,7 @@ import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import history, inbox_sorted, startrule, tickets
+from orch import history, inbox_sorted, startnote, startrule, tickets
 from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
@@ -662,7 +662,7 @@ def sent_by(item: dict) -> str | None:
     return f"agent:relay from {item['from']}" if item.get("source") == "workspace" else None
 
 
-def several(tk: dict, r: dict, senders: set) -> bool:
+def several(root: Path, tk: dict, r: dict, senders: set) -> bool:
     """ORCH-4711, ORCH-5543: inside a ticket write, after a message of the workspaces `senders` went on ticket
     `tk` (r: its ext.relay). When the ticket answers a workspace by itself at Review and one of the senders is
     not among those it answers, it answers nobody any more and says so once: what one workspace sent is never
@@ -677,6 +677,7 @@ def several(tk: dict, r: dict, senders: set) -> bool:
     handed = isinstance(r.get("message"), str) and str(r.get("from")).startswith("ws_")
     if handed and not r.get("several") and senders - {r["from"]}:
         r["several"] = stopped = True
+    startnote.senders_mixed(root, tk, senders)
     if stopped:
         tickets.add_history(tk, BY, SEVERAL, VIA)
     return stopped
@@ -807,7 +808,7 @@ def put(
         if any(not is_own(e) for e in todo):
             mark_outside(r)
         tickets.add_history(tk, BY, note, VIA, chat=True)
-        several(tk, r, {e.get("from") for e in todo if e.get("source") == "workspace"})
+        several(root, tk, r, {e.get("from") for e in todo if e.get("source") == "workspace"})
         wrote.extend(new)
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -924,6 +925,7 @@ def _ask_back(root: Path, tid: str, items: list[dict]) -> None:
             return
         r = tk.setdefault("ext", {}).setdefault("relay", {})
         relay.add_ask(r, asked[0]["from"], asked[0]["relay_message"])
+        startnote.made_for(root, tid, asked[0]["from"], asked[0]["relay_message"])
         if hops := max(int(e.get("hops") or 0) for e in asked):
             r["hops"] = hops
 

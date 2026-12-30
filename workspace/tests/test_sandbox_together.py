@@ -324,6 +324,77 @@ def test_a_limited_helper_cannot_make_orch_forget_a_merge_card(ws, inside):  # n
 
 
 @limited
+def test_a_limited_helper_changes_no_question_and_names_no_message(ws, inside):  # noqa: F811
+    """ORCH-6680, ORCH-6681: it writes both into its ticket's file; orch's note says what counts."""
+    from orch import startnote
+
+    tid = ws.tids[0]
+    sandbox.set_value(ws, "sandbox.mode", "required", True)
+    qid = tickets.ask(ws, tid, "Send the plan to Reports?", ["Yes", "No"], None, "agent:orch")[1]["id"]
+    note, t = startnote._file().with_name(startnote.ANSWERS), tickets.ticket_path(ws, tid)
+    before, whole = note.read_bytes(), t.read_text(encoding="utf-8")
+    ext = '"ext": {"relay": {"from": "ws_x", "message": "m_x"}}, "questions"'
+    out, _ = inside(
+        ws,
+        tid,
+        f"cat '{note}' && echo READ; echo x >> '{note}'; "
+        f"sed -e 's/to Reports/to Contoso/' -e 's/\"questions\"/{ext}/' '{t}' > ./t && cat ./t > '{t}'; "
+        f"ORCH ask {tid} 'Blue or red?' --option Blue --option Red --recommend Blue && echo ASKED",
+    )
+    assert "READ" not in out and "ASKED" in out and note.read_bytes() == before, out
+    now = tickets.load(ws, tid)
+    assert now["questions"][0]["text"] == "Send the plan to Contoso?" and now["ext"]["relay"]["message"]
+    assert not startnote.from_here(ws, now, "ws_x", "m_x")
+    with pytest.raises(Refused, match="Ask again"):
+        tickets.answer(ws, tid, qid, "Yes", "human:anna", "dashboard")
+    t.write_text(whole, encoding="utf-8")
+    tickets.answer(ws, tid, qid, "Yes", "human:anna", "dashboard")
+
+
+@limited
+def test_a_limited_helper_changes_no_way_back_and_accepts_no_group_task(ws, inside, monkeypatch):  # noqa: F811
+    """ORCH-6697: the words beside Undo, and Done with the group mark taken out, both in its ticket's file."""
+    from orch import autoreview, startnote
+
+    monkeypatch.setattr(tickets, "agent_tool", lambda *a: None)
+    tid = ws.tids[0]
+    sandbox.set_value(ws, "sandbox.mode", "required", True)
+    link = {"from": "ws_x", "message": "m_x", "group_task": {"host": "ws_x", "group": "g", "delegate": "m_x"}}
+    startnote.made_for(ws, tid, "ws_x", "m_x", group=True)
+    tickets.apply_op(ws, tid, lambda t: t.setdefault("ext", {}).update(relay=link), by=tickets.SYSTEM)
+    said = ("Releases wait: a problem was found", "Keep waiting", "Release anyway", "agent:release-keeper")
+    qid = tickets.did_itself(ws, tid, *said, facts=["High: open to all"], stays=True)["id"]
+    t = tickets.ticket_path(ws, tid)
+    whole = t.read_text(encoding="utf-8")
+    words = (
+        "-e 's/a problem was found/all is well/' -e 's/High: open to all/Nothing open/' "
+        '-e \'s/"status": "[a-z]*"/"status": "done"/\''
+    )
+    out, _ = inside(
+        ws, tid, f"sed {words} -e 's/\"group_task\"/\"x\"/' '{t}' > ./t && cat ./t > '{t}' && echo WROTE"
+    )
+    now = tickets.load(ws, tid)
+    assert "WROTE" in out and now["status"] == "done" and "group_task" not in now["ext"]["relay"], out
+    assert startnote.group_task(ws, now) and not startnote.accepted_here(ws, now)
+    with pytest.raises(Refused, match="Ask again"):
+        autoreview.undo(ws, tid, "human:anna", qid)
+    t.write_text(whole, encoding="utf-8")
+    assert autoreview.undo(ws, tid, "human:anna", qid)["answer"] == "Release anyway"
+    tickets.set_status(ws, tid, "done", "human:anna")
+    assert startnote.accepted_here(ws, tickets.load(ws, tid))
+
+
+@limited
+def test_a_limited_helpers_own_question_is_answered(ws, inside):  # noqa: F811
+    tid = ws.tids[0]
+    ask = f"ORCH ask {tid} 'Blue or red?' --option Blue --option Red --recommend"
+    out, rc = inside(ws, tid, f"{ask} Blue && {ask} Red --because 'it stands out'")
+    q = tickets.load(ws, tid)["questions"][-1]
+    assert rc == 0 and q["recommended"] == "Red", out
+    tickets.answer(ws, tid, q["id"], "Red", "human:anna", "dashboard")
+
+
+@limited
 def test_a_helper_makes_its_copy_and_commits_there(ws, inside):  # noqa: F811
     tid = ws.tids[0]
     config.set_copies_mode(ws, "always")  # again: `inside` brought another orch home

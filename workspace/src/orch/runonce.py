@@ -577,7 +577,7 @@ def once(
 ) -> dict:
     """Run once on a run card with a command orch did not check: starts its job; the card is answered when
     it ends with exit 0 (ended)."""
-    from orch import localrun, runcard, tickets
+    from orch import localrun, runcard, startnote, tickets
 
     attempt = {"at": _now(), "by": by, "via": via, "ticket": tid, "question": qid, "once": True}
     try:
@@ -596,6 +596,7 @@ def once(
             raise Refused(f"{qid} is answered already.")
         if digest is None or tickets.question_digest(q) != digest:
             raise Refused(runcard.CHANGED)
+        startnote.question_here(root, t["id"], q)
         spec = runcard.check_spec(root, card.get("run"))
         if spec["class"] != "copy":
             raise Refused("This card has Run it now: use that.")
