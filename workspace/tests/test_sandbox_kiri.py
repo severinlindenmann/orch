@@ -76,7 +76,12 @@ def test_a_helper_never_changes_the_engine_either_way(proj, run, server):
     for now, wanted in (("system", "kiri"), ("kiri", "system")):
         sandbox.set_value(proj, "sandbox.engine", now, True)
         code, _, err = run("config", "set", "sandbox.engine", wanted, *H)
-        assert code == 2 and "Only a person chooses what runs helpers" in err and sandbox.chosen(proj) == now
+        assert (
+            code == 2
+            and "Only a person chooses what" in err
+            and "Change what runs" in err
+            and sandbox.chosen(proj) == now
+        )
 
 
 def test_a_ticket_cannot_choose_its_engine(proj, run, server):

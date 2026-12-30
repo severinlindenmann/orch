@@ -327,14 +327,14 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
     def change(mine: dict) -> None:
         if not person and _wider(mine, key, value, tid):  # against what is in force under the lock
             target = f" --ticket {tid}" if tid else ""
-            what = (
-                "Only a person chooses what runs helpers in the sandbox."
+            what, ask = (
+                ("Only a person chooses what runs helpers in the sandbox.", "Change what runs helpers?")
                 if key == "sandbox.engine"
-                else "Only a person loosens the sandbox; making it stricter is fine."
+                else ("Only a person loosens the sandbox; making it stricter is fine.", "Loosen the sandbox?")
             )
             raise Refused(
                 f"{what} Ask with a card they run "
-                'themselves: orch ask <ticket> "Loosen the sandbox?" --run '
+                f'themselves: orch ask <ticket> "{ask}" --run '
                 + shlex.quote(f"orch config set {key} {shlex.quote(str(value))}{target}")
             )
         if name == "mode" and new not in (None, "off") and "chat" not in mine:
