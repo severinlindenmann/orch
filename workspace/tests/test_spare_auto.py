@@ -7,6 +7,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import time
 
 import pytest
@@ -296,10 +297,83 @@ def test_the_built_in_line_lets_the_session_work_where_bubblewrap_is(tmp_path):
         f.chmod(0o755)
     argv = [w.replace("{model}", "sonnet") for w in adapters.load("claude")["spare"]["argv"]]
     env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"}
-    subprocess.run(argv, env=env, check=True)
+    subprocess.run(argv, env={**env, "CLAUDE_CODE_OAUTH_TOKEN": KEY}, check=True)
     got = said.read_text().split()
     assert got[0] == "scrub=0"
     assert "--dangerously-skip-permissions" in got and got[got.index("--model") + 1] == "sonnet"
+
+
+# a stand-in for Claude Code, doing what its documentation says: the sign-in is in the environment or in
+# the --settings file, read at the start; hooks run before the first tool; then a command looks for it
+CLAUDE = """
+import json, os, subprocess, sys
+from pathlib import Path
+f = Path(sys.argv[sys.argv.index("--settings") + 1]) if "--settings" in sys.argv else None
+s = json.loads(f.read_text()) if f else {}
+got = {"argv": sys.argv[1:], "file": str(f), "input": sys.stdin.read(),
+       "token": {**os.environ, **s.get("env", {})}.get("CLAUDE_CODE_OAUTH_TOKEN"),
+       "modes": [oct(p.stat().st_mode & 0o777) for p in (f, f.parent)] if f else []}
+for event in ("SessionStart", "PreToolUse") if os.environ["HOOKS"] == "1" else ():
+    for group in s.get("hooks", {}).get(event, []):
+        for hook in group["hooks"]:
+            subprocess.run(["sh", "-c", hook["command"]], check=True)
+    got[event] = bool(f and f.parent.exists())
+envs, pid = [repr(dict(os.environ))], os.getpid()
+while Path(f"/proc/{pid}/environ").exists() and pid != int(os.environ["TOP"]):  # itself and what started it
+    envs.append(Path(f"/proc/{pid}/environ").read_text())
+    pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+got["seen"] = [i for i, e in enumerate(envs) if "made-up" in e]
+Path(os.environ["SAID"]).write_text(json.dumps(got))
+if os.environ["HOOKS"] == "stopped":
+    os.killpg(0, 15)  # as orch stops a session there: the whole group
+sys.exit(7)
+"""
+
+
+def built_in(tmp_path, hooks="1", key=KEY):
+    """(exit code, error text, what the stand-in saw or None) of the built-in line for a spare computer."""
+    (tmp_path / "claude.py").write_text(CLAUDE)
+    exe = tmp_path / "claude"
+    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tmp_path}/claude.py" "$@"\n')
+    exe.chmod(0o755)
+    said = tmp_path / "said.json"
+    argv = [w.replace("{model}", "sonnet") for w in adapters.load("claude")["spare"]["argv"]]
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "TMPDIR": str(tmp_path), "SAID": str(said), "HOOKS": hooks}
+    env |= {"TOP": str(os.getpid()), "CLAUDE_CODE_OAUTH_TOKEN": key}
+    r = subprocess.run(argv, env=env, input="the brief", capture_output=True, text=True, check=False,
+                       start_new_session=True)  # fmt: skip
+    return r.returncode, r.stdout + r.stderr, json.loads(said.read_text()) if said.exists() else None
+
+
+@needs_sh
+def test_the_commands_of_a_session_there_cannot_read_its_sign_in(tmp_path):
+    """ORCH-6774: Claude Code takes the sign-in out of what its commands inherit, but on Linux they still
+    found it in /proc/<its number>/environ. It gets it in a file that is gone before the first tool runs."""
+    rc, said, got = built_in(tmp_path)
+
+    assert rc == 7  # the session's own code
+    assert got["token"] == KEY and got["input"] == "the brief"  # it is signed in and has its job
+    assert got["seen"] == []  # in no environment, neither its own nor of what started it
+    assert KEY not in " ".join(got["argv"]) + said
+    assert got["modes"] == ["0o600", "0o700"]  # nobody else on that computer, also in that short time
+    assert got["SessionStart"] is False and got["PreToolUse"] is False
+
+
+@needs_sh
+@pytest.mark.parametrize("hooks", ["1", "0", "stopped"])  # no hook ran in the last two
+def test_the_sign_in_file_never_outlives_the_session(tmp_path, hooks):
+    rc, _, got = built_in(tmp_path, hooks)
+
+    assert rc == (143 if hooks == "stopped" else 7)
+    assert got["token"] == KEY and got["file"] != "None" and not os.path.lexists(os.path.dirname(got["file"]))
+
+
+@needs_sh
+@pytest.mark.parametrize("key", ['made-up"sign-in', "made-up\\sign-in"])
+def test_a_sign_in_that_would_break_the_file_starts_no_session(tmp_path, key):
+    rc, said, got = built_in(tmp_path, key=key)
+
+    assert rc == 70 and got is None and "made-up" not in said
 
 
 @needs_sh
