@@ -40,6 +40,7 @@ RULES: dict[str, tuple[str, str, str]] = {
     "sandbox.mode": (STRICTER, "the helper sandbox", "sandbox"),
     "sandbox.network": (STRICTER, "the network of helpers", "sandbox"),
     "sandbox.hosts": (STRICTER, "the addresses helpers may reach", "sandbox"),
+    "sandbox.engine": (STRICTER, "what runs helpers inside their limits", "sandbox"),
     # What orch runs or does with your own rights, also after the helper that set it is gone (ORCH-5172)
     "workflow.copy_setup": (PERSON, "the command that prepares a new copy", ""),
     "workflow.copies": (STRICTER, "how often tickets get their own copy", "copies"),
@@ -105,6 +106,7 @@ CHECKED_BEFORE = frozenset(
         "sandbox.mode",  # sandbox.set_value: also for one ticket (--ticket)
         "sandbox.network",
         "sandbox.hosts",
+        "sandbox.engine",
     }
 )
 
@@ -149,6 +151,8 @@ def _current(root: Path, key: str):
     if key.startswith("sandbox."):
         from orch import sandbox
 
+        if key == "sandbox.engine":
+            return sandbox.chosen(root)
         v = sandbox.workspace(root)[key.split(".", 1)[1]]
         return ",".join(v) if isinstance(v, list) else v
     if key.startswith("models."):

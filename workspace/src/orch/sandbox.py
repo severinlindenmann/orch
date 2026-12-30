@@ -10,6 +10,8 @@ The engines of later steps keep the orch home out of a helper's reach.
              the start when this computer cannot limit)
     network  off | list (the helper's AI service and the addresses in `hosts`) | open
     hosts    the person's extra addresses for `list`
+    engine   system (this system's own) | kiri (a Linux server only: each helper in its own Kiri container,
+             sandbox_kiri; never Docker, never a laptop). The workspace only, and only a person changes it.
 
 Off is the default, and off changes nothing: no line at a start, no field on a run, no file.
 
@@ -31,7 +33,8 @@ from orch.errors import Refused
 MODES = ("off", "on", "required")  # stricter to the right
 NETWORKS = ("open", "list", "off")  # stricter to the right
 DEFAULT = {"mode": "off", "network": "open", "hosts": []}
-KEYS = ("sandbox.mode", "sandbox.network", "sandbox.hosts")
+ENGINE_CHOICES = ("system", "kiri")
+KEYS = ("sandbox.mode", "sandbox.network", "sandbox.hosts", "sandbox.engine")
 TICKET_KEYS = ("sandbox.mode", "sandbox.network")
 CLEAR = "workspace"  # `orch config set sandbox.mode workspace --ticket <id>`: the workspace's value again
 MAX_HOSTS = 50
@@ -48,12 +51,23 @@ ENGINES = {
 }
 
 
-def engine(platform: str | None = None) -> dict:
-    """The engine that would limit helpers on this computer, and whether it does yet."""
+KIRI = {"system": "Linux", "engine": "Kiri", "limits": True, "module": "sandbox_kiri"}
+
+
+def engine(platform: str | None = None, root: Path | None = None) -> dict:
+    """The engine that would limit helpers on this computer, and whether it does yet. root: the workspace,
+    which may have chosen Kiri containers on a Linux server."""
     p = platform or sys.platform
     key = "linux" if p.startswith("linux") else p
+    if key == "linux" and root is not None and chosen(root) == "kiri":
+        return dict(KIRI)
     e = ENGINES.get(key) or {"system": p, "engine": "none", "limits": False}
     return dict(e)
+
+
+def chosen(root: Path) -> str:
+    """The workspace's sandbox.engine."""
+    return _mine(root).get("engine", "system")
 
 
 # ------------------------------------------------------------------ storage (orch home)
@@ -94,6 +108,8 @@ def _entry(root: Path, doc: dict, p: Path) -> dict:
 
     mine = doc.get(config._perm_key(root), {})
     if not isinstance(mine, dict) or not isinstance(mine.get("tickets", {}), dict):
+        raise _unreadable(p)
+    if mine.get("engine", "system") not in ENGINE_CHOICES:
         raise _unreadable(p)
     for d in (mine, *mine.get("tickets", {}).values()):
         if not isinstance(d, dict) or d.get("mode", "off") not in MODES:
@@ -156,10 +172,10 @@ def listed(root: Path) -> dict:
     """For the list of all settings: {} while it was left at its default, so that list stays as it was. A file
     that cannot be read says so."""
     try:
-        s = workspace(root)
+        s = {**workspace(root), "engine": chosen(root)}
     except Refused:
         return dict.fromkeys(KEYS, "cannot be read")
-    if s == DEFAULT:
+    if s == {**DEFAULT, "engine": "system"}:
         return {}
     return {k: ",".join(v) if isinstance(v := s[k.split(".", 1)[1]], list) else v for k in KEYS}
 
@@ -217,6 +233,10 @@ def looser(s: dict, than: dict) -> bool:
 
 def _parse(key: str, value: str):
     v = str(value).strip().lower()
+    if key == "sandbox.engine":
+        if v not in ENGINE_CHOICES:
+            raise Refused(f"'{value}' is not a sandbox engine. Pick one of: {', '.join(ENGINE_CHOICES)}.")
+        return v
     if key == "sandbox.mode":
         if v not in MODES:
             raise Refused(f"'{value}' is not a sandbox mode. Pick one of: {', '.join(MODES)}.")
@@ -245,6 +265,8 @@ def _wider(mine: dict, key: str, value: str, tid: str | None) -> bool:
         return True
     now = _effective(mine, tid)
     name = key.split(".", 1)[1]
+    if name == "engine":  # neither is stricter, and Kiri's engine access is as much as root's: a person's
+        return new != mine.get("engine", "system")
     if new is None:  # back to the workspace's value: wider whenever the ticket has a value of its own, also
         # one that equals the workspace's today (it would still hold when the workspace gets looser)
         return name in mine.get("tickets", {}).get(tid, {})
@@ -296,12 +318,22 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
     name = key.split(".", 1)[1]
     clear = bool(tid) and str(value).strip().lower() == CLEAR
     new = None if clear else _parse(key, value)
+    if key == "sandbox.engine" and new == "kiri":
+        from orch import sandbox_kiri
+
+        if no := sandbox_kiri.not_a_server():
+            raise Refused(no)
 
     def change(mine: dict) -> None:
         if not person and _wider(mine, key, value, tid):  # against what is in force under the lock
             target = f" --ticket {tid}" if tid else ""
+            what = (
+                "Only a person chooses what runs helpers in the sandbox."
+                if key == "sandbox.engine"
+                else "Only a person loosens the sandbox; making it stricter is fine."
+            )
             raise Refused(
-                "Only a person loosens the sandbox; making it stricter is fine. Ask with a card they run "
+                f"{what} Ask with a card they run "
                 'themselves: orch ask <ticket> "Loosen the sandbox?" --run '
                 + shlex.quote(f"orch config set {key} {shlex.quote(str(value))}{target}")
             )
@@ -335,7 +367,7 @@ def start_line(
     """One plain line for every run start: what the sandbox limits for this run, and whether this computer
     really limits it. elsewhere: the helper works on a spare computer, where this orch limits nothing."""
     s = effective(root, tid)
-    e = engine(platform)
+    e = engine(platform, root)
     whose = " (narrowed for this ticket)" if s.get("narrowed") else ""
     if s["mode"] == "off":
         return "Sandbox off: this helper can read and change every file you can and reach any address."
@@ -350,6 +382,8 @@ def start_line(
         f"Sandbox {s['mode']}{whose}. Files: only the workspace and this ticket's copy. Network: {net}. "
         "orch commands: for this ticket only."
     )
+    if e["engine"] == "Kiri" and not elsewhere:
+        meant += " Each helper runs in its own Kiri container."
     if elsewhere:
         return (
             f"{meant} Not limited: this helper works on a spare computer, where orch cannot limit it, so it "
