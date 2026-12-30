@@ -784,6 +784,12 @@ test('ORCH-5508: with "On this computer only" and the encrypted copy both on, th
   assert.equal(text(c.syncInfoLine({...BASE, mode:'local', remote:null, copy:ON_COPY}, false)), 'Backed up to this computer, last time 10:15.');
 });
 
+test('ORCH-6781: Off does not say that no copy is kept while the encrypted copy is on', () => {
+  const says = copy => { const {c, ui} = context(); ui.card = {...BASE, mode:'off', shown:'off', remote:null, copy}; return text(byKey(c.syncCard(ON), 'sync-where-says-off')); };
+  assert.equal(says(ON_COPY), 'Only the encrypted copy is kept.');
+  for (const copy of [OFF_COPY, undefined]) assert.equal(says(copy), 'No copy is kept.');
+});
+
 test('ORCH-5508: a failing encrypted copy shows its problem with Try again on the Backup page, with both on and with the copy alone', async () => {
   const failing = {...ON_COPY, shown:'problem', problem:NOT_THERE, last_ok:'2026-11-07T09:15:00Z'};
   for (const card of [{...BASE, ...INFO, mode:'local', remote:null, copy:failing}, {...BASE, mode:'off', shown:'off', remote:null, copy:failing}]) {
