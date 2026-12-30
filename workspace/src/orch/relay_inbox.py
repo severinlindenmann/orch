@@ -712,8 +712,6 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
                     rejournal.append(v.message)
             continue
         m = v.message
-        if v.kind != "notice":
-            m.pop("refused", None)  # a mark of ours only (group_authors.refused_notice), never from outside
         if not msgtrust.inbox_slot_free(d / f"{m['id']}.json", m):
             continue  # another sender's message already has this id
         # ORCH-3550: a key kept on the person's own phone goes to the workspace keys; its value is never saved

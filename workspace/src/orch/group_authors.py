@@ -90,8 +90,8 @@ def refused_notice(m: dict, code: str) -> dict | None:
     """What is kept of a group copy the host sent (its own envelope checked out) but whose author could not be
     checked (msgtrust): a line of our own words with the copy's id and number, so the later lines do not wait
     behind it (ORCH-6736). Nothing the message carried is in it, and it names no origin: the member's message
-    still counts as new when it comes again. `refused` is ours alone (_pull takes it off
-    every message that comes in)."""
+    still counts as new when it comes again. `refused` is ours alone (check_incoming
+    takes it off every message that comes in)."""
     from orch import chat_groups
 
     if not chat_groups.is_group_message(m) or chat_groups.message_errors(m):

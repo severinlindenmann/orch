@@ -1147,9 +1147,36 @@ def test_a_members_answer_goes_on_with_its_own_signature(three, run, rel):
     bad = three.resign(copy, text="The other one")
     assert msgtrust.check_incoming(three.bank, bad).code == "author_mismatch"
     # an answer never counts as a task or anything but a quiet line
-    bad = three.resign(copy, update={"kind": "done"})
-    assert msgtrust.check_incoming(three.bank, bad).code == "author_mismatch"
+    # and the host adds nothing the member did not sign: no "for you" pick, no news about the member list
+    for more in (
+        {"update": {"kind": "done"}},
+        {"update": None},
+        {"mentions": [OTHER]},
+        {"group_event": {"kind": "closed"}},
+    ):
+        assert msgtrust.check_incoming(three.bank, three.resign(copy, **more)).code == "author_mismatch", more
     assert msgtrust.check_incoming(three.bank, json.loads(json.dumps(copy))).kind == "ok"
+
+
+def test_a_members_text_names_only_whom_the_member_named(three, run, rel):
+    rel.inbox.append(three.from_home("text", {"text": "Please look", "mentions": [WS]}))
+    inbox(run)
+    (copy,) = [x for x in rel.sent if x["to"] == OTHER and x["body"].get("origin")]
+    assert msgtrust.check_incoming(three.bank, three.resign(copy, mentions=[OTHER])).code == "author_mismatch"
+    assert msgtrust.check_incoming(three.bank, copy).kind == "ok"
+
+
+def test_our_own_mark_for_a_refused_line_never_comes_from_outside(ws, run, rel, person):
+    """`refused` makes this side write into the group in its own name: a sender's is dropped on every way in,
+    also on a message that was held and let in after Accept."""
+    msgtrust.withdraw(ws, PEER, "human:tester", "cli")
+    m = {**signed_msg(SEED_PEER), "refused": {"from": OTHER, "text": "words of somebody else"}}
+    rel.inbox.append(m)
+    inbox(run)
+    assert [h["id"] for h in msgtrust.held(ws)] == [m["id"]]
+    kept = {"id": m["id"], "result": "released"}
+    assert accept(ws, PEER)["released"] == [kept]
+    assert "refused" not in json.loads((ws / ".orch" / "inbox" / f"{m['id']}.json").read_text())
 
 
 def _group_line(seq: int, text: str, by: str = PEER, author: dict | None = None, **body) -> dict:
