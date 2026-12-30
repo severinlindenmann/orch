@@ -63,7 +63,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from orch import brake, config, history, holders, runs, runs_live, startrule, tickets, worklimits
+from orch import brake, config, history, holders, runs, runs_live, startnote, startrule, tickets, worklimits
 from orch.errors import Refused
 
 BY = "agent:dispatcher"
@@ -455,8 +455,9 @@ def _own_items(root: Path) -> set[str]:
     return {e["id"] for e in inbox_sorted.items(root) if inbox_drop.is_own(e)}
 
 
-def _plan_waits(t: dict) -> bool:
-    """The person has not said yes to this ticket's plan yet."""
+def _plan_waits(root: Path, t: dict) -> bool:
+    """The person has not said yes to this ticket's plan yet (a yes a limited helper wrote is none)."""
+    t = startnote.plan_ticket(root, t)
     return runs._plan_open(t) or any(
         isinstance(q, dict)
         and q.get("answer") is None
@@ -465,11 +466,11 @@ def _plan_waits(t: dict) -> bool:
             str(q.get("text") or "").startswith(runs.PLAN_READY)
             or (isinstance(q.get("card"), dict) and q["card"].get("kind") == "plan")
         )
-        for q in t.get("questions") or []
+        for q in t["questions"]
     )
 
 
-def _held_above(t: dict, by_id: dict[str, dict], own: set[str]) -> bool:
+def _held_above(root: Path, t: dict, by_id: dict[str, dict], own: set[str]) -> bool:
     """A ticket above it has a plan the person has not said yes to, came from outside and still sits in
     Backlog, or cannot be read (then nobody knows)."""
     seen = set()
@@ -479,7 +480,7 @@ def _held_above(t: dict, by_id: dict[str, dict], own: set[str]) -> bool:
             return True
         seen.add(up)
         above = by_id[up]
-        if _plan_waits(above) or (above.get("status") == "open" and _from_outside(above, own)):
+        if _plan_waits(root, above) or (above.get("status") == "open" and _from_outside(above, own)):
             return True
         up = above.get("parent")
     return False
@@ -501,7 +502,7 @@ def _may_move(root: Path, t: dict, by_id: dict[str, dict], queued: set[str], own
             isinstance(v, dict) and v.get("role") in ("order", "crew") for v in (t.get("ext") or {}).values()
         )  # a Factory run and its work start when a person presses Start
         and not _from_outside(t, own)
-        and not _held_above(t, by_id, own)
+        and not _held_above(root, t, by_id, own)
         and why_not(root, t, queued) == IN_BACKLOG  # nothing else holds it
         and history.status_here(root, t)  # ORCH-5298: sync put it in Backlog: it is not moved here
         and not _moved_before(root, t)

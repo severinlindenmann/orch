@@ -8,7 +8,7 @@ docs = "docs.json"
 run = "orch_reach"
 skill = "skills/orch-network-reach"
 agents_block = "skills/orch-network-reach/AGENTS-block.md"
-read_commands = ["status"]                  # result and ok-file show a customer's data: not for another workspace's helper
+read_commands = []                          # a helper of another workspace runs none: status, result and ok-file show customers
 needs = true                                # ends the reach of tickets that were closed; gives no rows
 
 [about]

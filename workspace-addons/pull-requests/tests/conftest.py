@@ -9,6 +9,8 @@ from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parents[2] / "workspace" / "src"))
+# isolated_orch_home redirects orch's home only when this is loaded: also for the first test
+import orch.addons  # noqa: F401
 
 
 def pytest_sessionfinish(session, exitstatus):

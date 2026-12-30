@@ -80,3 +80,20 @@ def test_a_try_again_answer_given_on_this_computer_still_starts(ws):
     )  # what core records for the answer
     assert Scheduler(ws).tick(T(8)) == ["t_mine02"]
     assert runs_started(ws) == ["t_mine02"]
+
+
+def test_with_the_sandbox_on_a_try_again_a_helper_wrote_starts_no_run(ws, monkeypatch):
+    """ORCH-6679: a limited helper writes its ticket's file; only an answer orch recorded counts."""
+    from orch import sandbox, startnote
+
+    q = {**TRY, "answered_by": "human:owner", "via": "cli", "answered_at": "2026-11-04T07:00:00Z"}
+    sandbox.set_value(ws, "sandbox.mode", "on", True)
+    add_ticket(ws, "t_evil02", status="active", questions=[q])
+    assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
+    startnote.answered(ws, "t_evil02", [q])  # what core does when it records the answer
+    with monkeypatch.context() as m:
+        m.setattr(startnote, "answer_used", lambda *a: False)  # its use cannot be noted: nothing starts yet
+        assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
+    assert Scheduler(ws).tick(T(8, 1)) == ["t_evil02"]
+    add_ticket(ws, "t_evil02", status="active", questions=[q])  # as if it had not been acted on
+    assert Scheduler(ws).tick(T(8, 2)) == []

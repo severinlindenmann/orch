@@ -66,7 +66,7 @@ elif what == 'command':
 
 module.exports = {
   name: 'Settings Computers: a computer in a customer’s network, from the ok to its removal',
-  covers: ['reach.add', 'reach.check', 'reach.end', 'reach.ok', 'reach.code', 'reach.remove'],
+  covers: ['reach.add', 'reach.check', 'reach.allow', 'reach.end', 'reach.ok', 'reach.code', 'reach.remove'],
   async run({ page, open, reload, act, must, orch, orchAsPerson, python, workspace, home, standins, until, addonOn, addonOff, shot }) {
     const r = standins.relay, k = key => page.locator(`[data-key="${key}"]`), dlg = page.locator('dialog[open]');
     const tests = path.resolve(__dirname, '../../../network-reach/tests');
@@ -126,7 +126,13 @@ module.exports = {
 
     // one ticket, its commands, and one nobody answers
     const tid = JSON.parse(orch('ticket', 'new', 'Check the stock export', '--json')).id;
-    orchAsPerson('network-reach', 'allow', tid, 'Muster AG');
+    await reload();
+    await k('reach-allow-Muster AG').click();
+    await dlg.locator('select[name="ticket"]').selectOption(tid);
+    await shot('allow');
+    await act('reach.allow', () => dlg.getByRole('button', { name: 'Allow', exact: true }).click());
+    await says('reach-Muster AG', /Check the stock export.*Allowed by.*Another ticket/);
+    must(!/Allowed by unknown/.test(await words('reach-Muster AG')), 'the allow does not say who gave it');
     there('command', tid, 'psql -h db.intern -c "select count(*) from stock"', 'db.intern:5432');
     there('command', tid, 'curl https://wiki.intern/', 'wiki.intern:443');
     python(['import sys', 'from pathlib import Path', 'from orch_reach import workspace as ws', 'root = Path(sys.argv[1])',
@@ -137,7 +143,7 @@ module.exports = {
     await says('reach-Muster AG', /ls \/archive\/2026.*it is not known whether it ran No answer/);
     await says('reach-Muster AG', /curl.*not on the customer’s list Refused.*select count.* Done/);
     must(!await page.getByRole('button', { name: /try again|run again/i }).count(), 'the page offers to send a command again');
-    await shot('allowed');
+    await shot('allowed', k('reach-Muster AG'));
     await act('reach.end', () => k('reach-end-' + tid).click());
     await reload();
     await says('reach-Muster AG', /Allowed for No ticket/);
