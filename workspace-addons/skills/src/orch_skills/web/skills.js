@@ -87,11 +87,13 @@
     if (!embedded) return say('Open Skills from the dashboard to allow it.', 'error');
     if (busy) return;
     busy = true;
+    const back = place(it.id);
     const r = await tellDashboard({type: 'orch.allow', server: it.allow.server, seen: it.allow.seen}, 60000);
     busy = false;
     if (r.ok) say('Allowed: ' + plain(it.name) + '. Helpers get it from their next start.');
     else say(r.error || 'That did not work. Nothing was changed.', 'error');
     await load(true);
+    back();
   }
   function say(text, kind, undo) {
     $('local-feedback').textContent = text;
@@ -101,6 +103,7 @@
     if (!embedded) { say('Open Skills from the dashboard to change it.', 'error'); return load(); }
     if (busy) return;
     busy = true;
+    const back = place(it.id, 'input.switch');
     if (control) control.disabled = true;
     const r = await askDashboard(on ? 'on' : 'off', it.id);
     busy = false;
@@ -108,29 +111,45 @@
     else if (r.ok) say((on ? 'Turned on: ' : 'Turned off: ') + plain(it.name) + (on ? '' : '. Helpers no longer see it here.'), null, () => turn(it, !on));
     else say(r.error || 'That could not be saved. Nothing was changed.', 'error');
     await load(true);
+    back();
   }
+  // ORCH-6733: an act draws the list again and the keyboard was on nothing. It goes back to the switch or button that was
+  // pressed (`own`), else to the row of the same thing, else to the row that took its place; asked before the act.
+  function place(id, own) {
+    const at = rowsNow().findIndex(x => x.id === id);
+    return () => {
+      const tr = [...document.querySelectorAll('#list tbody tr')], now = rowsNow().findIndex(x => x.id === id);
+      const row = tr[now < 0 ? Math.min(Math.max(at, 0), tr.length - 1) : now], first = row && (row.hasAttribute('tabindex') ? row : row.querySelector('button:not(:disabled)'));
+      window.UI?.handBack?.(own && now >= 0 ? row?.querySelector(own) : null, first, document.querySelector('[role=tab][aria-selected=true]'));
+    };
+  }
+  const rowsNow = () => (tab === 'bin' ? binRows() : rows());
   const ACT = {remove: 'Remove from here', restore: 'Get it back', check: 'Check sign-in'};
   async function other(it, verb, control) {
     if (!embedded) { say('Open Skills from the dashboard to change it.', 'error'); return load(); }
     if (busy) return;
     busy = true;
+    const back = place(it.id);
     if (control) { control.disabled = true; control.textContent = verb === 'check' ? 'Checking…' : control.textContent; }
     const r = await askDashboard(verb, it.id);
     busy = false;
     if (r.ok) say(r.answer?.next || 'Done.');
     else say(r.error || 'That did not work. Nothing was changed.', 'error');
     await load(true);
+    back();
   }
 
-  async function change(verb, target, done, control) {
+  async function change(verb, target, done, control, land) {
     if (!embedded) { say('Open Skills from the dashboard to change it.', 'error'); return false; }
     if (busy) return false;
     busy = true;
+    const back = land || place(target);
     if (control) control.disabled = true;
     const r = await askDashboard(verb, target);
     busy = false;
     if (!r.ok) { if (control) control.disabled = false; say(r.error || 'That could not be saved. Nothing was changed.', 'error'); }
     await load(true);
+    back();
     if (r.ok) done();
     return r.ok;
   }
@@ -145,7 +164,9 @@
     }, control);
   }
   function restore(row, control) {
-    return change('restore', row.id, () => say('Restored: ' + row.name + '. It is back where it was.'), control);
+    // from the message's Undo the row that came back; from the Bin the next one there
+    const came = () => { const it = tab === 'bin' ? null : rows().find(x => x.name === row.name && x.where === row.where); place(it?.id)(); };
+    return change('restore', row.id, () => say('Restored: ' + row.name + '. It is back where it was.'), control, tab === 'bin' ? null : came);
   }
 
   // ---- drawing ----
@@ -208,7 +229,7 @@
   }
   function turnApps(it, on, control) {
     return change(on ? 'apps-on' : 'apps-off', 'apps:' + it.server + ':' + it.apps.code,
-      () => say(on ? 'Apps from ' + plain(it.name) + ' show in Chat without asking.' : 'Chat asks before it shows an app from ' + plain(it.name) + '.'), control);
+      () => say(on ? 'Apps from ' + plain(it.name) + ' show in Chat without asking.' : 'Chat asks before it shows an app from ' + plain(it.name) + '.'), control, place(it.id, '.app-cell input'));
   }
   const from = it => it.from || WHERE[it.where] || '';
   // ORCH-4114: a shared skill that arrived or got a newer version since the person's last OK on the Home note
@@ -370,7 +391,7 @@
         : it.removed ? null : [h('p', {className: 'eyebrow', text: 'What helpers see'}), sees],
       facts([['File', it.file], ['Words', it.words ? String(it.words) : ''], ['Sign-in', it.signin],
         ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Blocked tools', it.blocked], ['Apps in Chat', it.apps ? appWord(it) : ''], ['Counts for', it.kind === 'service' ? it.scope : ''],
-        ...tools.map(([t, s]) => [t, s === 'on' ? 'Sees it' : 'Off here']),
+        ...tools.filter(([, s]) => !it.waits || s !== 'on').map(([t, s]) => [t, s === 'on' ? 'Sees it' : 'Off here']),  // ORCH-6733: nobody sees a service that waits
         ...FIELDS.map(([k, label]) => [label, k === 'status' ? (STATUS[f[k]] || f[k]) : k === 'platforms' && f[k] ? f[k].split(',').map(x => PLATFORM[x.trim()] || x.trim()).join(', ') : f[k]]),
         ...Object.entries(f).filter(([k]) => !FIELDS.some(x => x[0] === k))]),
       h('div', {className: 'row'},

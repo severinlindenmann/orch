@@ -828,6 +828,8 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
     blocked = ", ".join(e.get("blocked_tools") or [])
     if blocked:
         it["blocked"] = blocked
+    if e.get("state") in ("needs-ok", "waits", "bad-name"):
+        it["waits"] = True  # ORCH-6733: no helper tool gets it yet, so its panel names none as seeing it
     if e.get("state") == "needs-ok":
         off = f" Blocked tools: {blocked}." if blocked else ""
         words, seen = _waits_for_ok(root, e)
@@ -846,7 +848,7 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
         look = _look(e.get("why") or "Not handed over", "Helpers do not get it yet.", "Fix it in .orch/mcp.json.")
         it["problems"].append(look["detail"])
         it["looks"].append(look)
-    if not on:  # off here: no helper tool gets it, so the row names none
+    if not on or it.get("waits"):  # off here, or it waits: no helper tool gets it, so the row names none
         return
     got = [t for t, r in reach.items() if r == "yes"]
     partly = [f"{t} ({REACH_WORDS[r]})" for t, r in reach.items() if r == "version"]
