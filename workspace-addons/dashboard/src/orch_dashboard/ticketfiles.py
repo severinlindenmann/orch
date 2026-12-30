@@ -235,7 +235,6 @@ def preview_kind(name: str) -> str:
 # A reviewed copy of a card (.orch/tickets/<tid>/reviewed/<sha12>/<name>, written by `orch ask` for a card): the
 # name is "<sha12>/<name>", exactly two plain parts. Only what a card may show; a page runs sandboxed and inert.
 REVIEWED_SHA = re.compile(r"[0-9a-f]{12}")
-REVIEWED_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,119}")
 REVIEWED_TYPES = {
     **IMAGES,
     "html": "text/html; charset=utf-8",
@@ -260,7 +259,8 @@ def read_reviewed(root: Path, tid: str, name) -> tuple[int, bytes, str, dict]:
     if not (isinstance(tid, str) and TID.fullmatch(tid) and isinstance(name, str)):
         return nope
     sha, _, fname = name.partition("/")
-    if not (REVIEWED_SHA.fullmatch(sha) and REVIEWED_NAME.fullmatch(fname) and ".." not in fname):
+    # the name is whatever `orch ask` copied (letters of every language, Büro.png): one part, as the reader takes it
+    if not (REVIEWED_SHA.fullmatch(sha) and safefile._parts(fname) == [fname]):  # noqa: SLF001
         return nope
     ctype = REVIEWED_TYPES.get(fname.rsplit(".", 1)[-1].lower() if "." in fname else "")
     if ctype is None:

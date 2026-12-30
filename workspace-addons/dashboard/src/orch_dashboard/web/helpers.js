@@ -285,7 +285,8 @@
   function personName(by, st) {
     if (listedName(by)) return listedName(by);
     const b = String(by || '').replace(/^(?:agent|human):/, ''), s = st || {};
-    const me = s.people && s.people.me;
+    // people on: the login is the computer's own person, not whoever signed in to this browser
+    const me = s.machine_person || (s.people && s.people.me);
     if (/^human:/.test(String(by || '')) && PERSON_ID.test(b)) return 'Someone';  // an id without its name
     return /^human:/.test(String(by || '')) && me && isLogin(b, s) ? me : b;
   }
@@ -355,6 +356,9 @@
       return null;
     };
     const hidden = new Set();
+    // a replaced ticket is stored as Won't do: its last move there, naming the ticket that replaces it, was to Superseded
+    const replaced = ticket && ticket.status === 'dropped' && ticket.superseded_by
+      ? [...list].reverse().find(e => /^Patched [a-z_, ]*superseded_by[a-z_, ]* \(status \w+ -> dropped\)$/.test(String((e && e.text) || '').trim())) : null;
     for (const e of list) {
       const text = String((e && e.text) || '').trim(), by = String((e && e.by) || '');
       // a line stamped with a person (people list on) reads as that person's name; "You" stays "You"
@@ -374,7 +378,8 @@
             sentence = who + ' asked for changes' + (n && n.note ? ': ' + n.note : '');
           } else if (m[2] === 'done') sentence = who + ' marked it Done';
           else sentence = who + ' moved it to ' + (STATUS_WORD[m[2]] || m[2]);
-        } else if ((m = /^Patched ([a-z_, ]+?)(?: \(status \w+ -> (\w+)\))?$/.exec(text))) {
+        } else if (e === replaced) sentence = who + ' moved it to Superseded';
+        else if ((m = /^Patched ([a-z_, ]+?)(?: \(status \w+ -> (\w+)\))?$/.exec(text))) {
           const parts = m[1].split(/,\s*/).map(f => FIELD_WORD[f.trim()] || f.trim());
           sentence = who + ' changed ' + (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]) + (m[2] ? ' and moved it to ' + (STATUS_WORD[m[2]] || m[2]) : '');
         }

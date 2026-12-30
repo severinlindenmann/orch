@@ -134,3 +134,11 @@ def test_the_page_and_the_kit_module_are_served(ws):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_reviewed_file_with_letters_of_another_language_is_served(rv):
+    """ORCH-6732: orch keeps the name as given (Büro.png); the card must get the picture, not a 404."""
+    folder = rv / ".orch" / "tickets" / "t_other000x" / "reviewed" / SHA
+    for name in ("Büro.png", "東京 (1).png", "_draft.png"):
+        (folder / name).write_bytes(b"\x89PNG")
+        assert ticketfiles.read_reviewed(rv, "t_other000x", f"{SHA}/{name}")[0] == 200, name
