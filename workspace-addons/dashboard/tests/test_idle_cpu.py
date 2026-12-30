@@ -495,7 +495,9 @@ def test_a_changed_ticket_waits_for_the_budgeted_build_while_nobody_acts(tmp_pat
     ticket every few seconds kept it running outside any budget; while nobody acts on a page the change waits for
     the next background build instead. Somebody at the page gets the quick copy as before."""
     patched = []
-    monkeypatch.setattr(state_cache, "patch_ticket", lambda *a: patched.append(a[-1]))
+    monkeypatch.setattr(
+        state_cache, "patch_tickets", lambda r, o, held, tids, **k: patched.extend(tids) or (held, set(tids))
+    )
     monkeypatch.setattr(
         state_cache, "load_state", lambda *a, **kw: {"tickets": [{"id": "t_aaaaaa"}], "rev": "r"}
     )

@@ -21,14 +21,15 @@ from pathlib import Path
 
 from . import state_delta
 from .data import (
+    CATCH_UP,
     addon_record,
     card_tickets,
-    catch_up,
     closed_cards,
     load_paused,
     load_state,
     patch_ticket,
     patch_tickets,
+    rows_read,
     start_line,
     without_cards,
 )
@@ -62,6 +63,11 @@ BUILD_BURST = 10.0
 # it waits until none came for that long. Never longer than CLICK_MOST: other changes must reach the page too.
 CLICK_ROW = 2.0
 CLICK_MOST = 30.0
+# ORCH-6693: what was clicked while a build ran is read into it before the build takes the lock that every answer needs,
+# at most this many times (each time only what came since); then the rest, with the lock.
+REPLAY_ROUNDS = 3
+# ... and the watcher reads other changed tickets this long at most before it looks at every file again (a new question)
+CATCH_UP_MOST = 1.0
 # ORCH-3671: an open page nobody clicked on for IDLE_AFTER seconds (a tab left open overnight, a phone on the
 # table) gets IDLE_SHARE instead: on a workspace where helpers change files all the time the builds otherwise took
 # a quarter of a processor for hours. A changed ticket then waits for that build too (no quick copy in _changed),
@@ -279,7 +285,10 @@ class StateCache:
         self.clicks = 0  # clicks being answered now (clicking())
         self.click_at = -CLICK_ROW  # when the last click began or was answered
         self.in_row = False  # the last click came within CLICK_ROW of the one before it
-        self.changes: list = []  # the clicks' quick copies made since the running full build began (see _loop)
+        # the quick copies made since the running full build began (see _loop): each one the function that made it, or
+        # (tickets that must be read again, all tickets it read)
+        self.changes: list = []
+        self.owed = False  # one ticket was read in alone: what else changed follows (_catch_up)
         self.wake = threading.Event()  # ends the builder's rest early (a click, close)
         # ORCH-6428: each part of a build with its time limit and its last known value
         self.parts = Parts(again=self.kick, on_slow=self.note_slow)
@@ -330,21 +339,34 @@ class StateCache:
             # idle budget. Each quick copy reads the whole Review list again, and helpers that write a ticket every
             # few seconds kept that going for hours outside any budget.
             if tid and state and not self.idle() and any(t["id"] == tid for t in state["tickets"]):
-                patched = patch_ticket(self.root, self.orch_bin, state, tid)
-                if patched is not None:
-                    self._store(patched, None, gen=gen)
+                patched, unread = patch_tickets(self.root, self.orch_bin, state, [tid], beside=0)
+                if not unread and self._store(patched, None, gen=gen):
+                    self.owed = True
             self._catch_up()
         finally:
             self.kick()  # refresh the rest too, including simultaneous changes outside this ticket
 
     def _catch_up(self):
         """While clicks hold the full build back, what changed elsewhere (a ticket made in a terminal) does not wait
-        for it: read into the copy, and into a build that runs now (_store_build)."""
+        for it: read into the copy, and into a build that runs now (_store_build). The same after one
+        that was read in alone. One ticket at a time, and the cards are looked at in between: an answer given in the terminal
+        waited until all of them were read (ORCH-6693)."""
         with self.lock:
-            if self.state is None or self._click_rest(time.monotonic()) <= 0:
+            due = self.owed or self._click_rest(time.monotonic()) > 0
+            self.owed = False
+            if self.state is None or not due:
                 return
-
-        self._read_in(lambda held: catch_up(self.root, self.orch_bin, held) or held)
+        began = time.monotonic()
+        for _ in range(CATCH_UP):
+            if not self._read_in(beside=1):
+                return
+            if look := getattr(self.revisions, "look_at_cards", None):
+                look()
+            if (
+                time.monotonic() - began > CATCH_UP_MOST
+            ):  # clicks were read first: the next look goes on with it
+                self.owed = True
+                return
 
     def _show_waiting(self, tid):
         """ORCH-5935: somebody can watch Review for hours without a click. What newly waits for them does not wait
@@ -353,29 +375,29 @@ class StateCache:
         was decided elsewhere, and not only while idle: after one quick copy the next change waited for the whole
         build, minutes on a slow one."""
         named = [tid] if tid else list(getattr(self.revisions, "changed_tickets", ()))
-        with self.lock:
-            state = self.state
-        if state is None:
-            return
-        tids = [i for i in named if _newly_waits(self.root, state, i)]
-        self.follow_cards(named, tids)
+        self.follow_cards(named, new=True)
 
-    def follow_cards(self, named, more=()):
-        """Read into the copy those of these tickets whose card is decided by now, and `more`."""
+    def follow_cards(self, named, new=False):
+        """Read into the copy those of these tickets whose card is decided by now, and with `new` those that newly wait
+        for the person: only these, so the pages have it at once (ORCH-6693)."""
+        named = list(named)
+
+        def due(held) -> list[str]:
+            waits = [i for i in named if _newly_waits(self.root, held, i)] if new else []
+            return list(dict.fromkeys([*waits, *closed_cards(self.root, held, named)]))
+
         with self.lock:
             state = self.state
-        if state is None:
-            return
-        tids = list(dict.fromkeys([*more, *closed_cards(self.root, state, list(named))]))
-        if tids:
-            self._read_in(lambda held: patch_tickets(self.root, self.orch_bin, held, tids)[0])
+        # looked at again with the lock: a click may have read the same ticket in meanwhile
+        if state is not None and due(state) and self._read_in(due):
+            self.owed = True
 
     def _settled(self, state):
         """A copy read from files a while ago, before it is stored or served: a card decided meanwhile is read again,
         so an old copy never brings it back (ORCH-6431)."""
         try:
             tids = closed_cards(self.root, state)
-            return patch_tickets(self.root, self.orch_bin, state, tids)[0] if tids else state
+            return patch_tickets(self.root, self.orch_bin, state, tids, beside=0)[0] if tids else state
         except Exception:  # noqa: BLE001 - the copy as it was read; the next build says
             return state
 
@@ -394,20 +416,49 @@ class StateCache:
             rested = 0.0 if self.old_at is None else time.time() - self.old_at  # see _mark_old
             return max(rested, 0.0 if self.behind_since is None else time.monotonic() - self.behind_since)
 
-    def _read_in(self, change):
-        """Put `change(copy)` into the copy, and into a full build that runs now (_store_build)."""
+    def _read_in(self, due=None, beside=0) -> bool:
+        """Read the tickets `due(copy)` names, and up to `beside` others that changed, into the copy and into a full
+        build that runs now (_store_build). False: the copy holds it all already."""
         with self.patching:
             with self.lock:
                 held = self.state
-            state = change(held)
-            if state is not held:
-                with self.lock:
-                    self.changes.append(change)
-                # a late part's reading from before this change must not undo it in the next build
-                self.parts.learn(state, held)
-                self._store(state, None)
-                if state.get("late"):  # that reading no longer calls for a build when it ends
-                    self.kick()
+            tids = due(held) if due else []
+            if not tids and not beside:
+                return False
+            state = patch_tickets(self.root, self.orch_bin, held, tids, beside=beside)[0]
+            if state is held:
+                return False
+            self._note_read(held, state, tids)
+            # a late part's reading from before this change must not undo it in the next build
+            self.parts.learn(state, held)
+            self._store(state, None)
+            if state.get("late"):  # that reading no longer calls for a build when it ends
+                self.kick()
+            return True
+
+    def _note_read(self, held, state, tids, must=()):
+        """(with `patching` held) What this quick copy read, for a build that runs now (_replay)."""
+        read = [*tids, *rows_read(held, state)]
+        with self.lock:
+            self.changes.append((must, read))
+
+    def _replay(self, state, changes):
+        """A build's copy with these quick copies in it: every ticket they read, read once more, all in one go. None
+        when a clicked one cannot be read just now."""
+        must, tids = set(), []
+        for change in changes:
+            if callable(change):
+                state = change(state)
+                if state is None:
+                    return None
+            else:
+                must.update(change[0])
+                tids += change[1]
+        if tids:
+            state, unread = patch_tickets(self.root, self.orch_bin, state, list(dict.fromkeys(tids)))
+            if unread & must:
+                return None
+        return state
 
     def _files_look(self, tickets=None):
         """The files' fingerprint. `tickets` (a dict): also filled with each ticket file's and run record's time and
@@ -894,16 +945,27 @@ class StateCache:
 
     def _store_build(self, gen, state, sig, began, addons=None):
         """Store a full build. Clicks answered while it ran are put into it (ORCH-5740: it was thrown away, and while
-        somebody clicked on, no build ever landed); any other newer copy still wins."""
+        somebody clicked on, no build ever landed); any other newer copy still wins. Nearly all of them are read
+        before the lock is taken: an answer that came meanwhile waited for all (ORCH-6693: 13 s for 24 clicks where
+        one ticket took a quarter second)."""
+        done = 0
+        for _ in range(REPLAY_ROUNDS):
+            with self.lock:
+                changes, moved = list(self.changes), self.gen - gen
+            if moved > len(changes) or len(changes) - done <= 1:
+                break
+            state = self._replay(state, changes[done:])
+            if state is None:  # cannot be read just now: the next build (it is due) has it
+                return
+            done = len(changes)
         with self.patching:
             with self.lock:
                 changes, moved = self.changes, self.gen - gen
                 self.changes = []
             if moved and moved == len(changes):
-                for change in changes:
-                    state = change(state)
-                    if state is None:  # cannot be read just now: the next build (it is due) has it
-                        return
+                state = self._replay(state, changes[done:])
+                if state is None:  # as above
+                    return
                 gen += moved
             self._store(self._settled(state), sig, began, addons, gen=gen)
 
@@ -1004,17 +1066,11 @@ class StateCache:
     def _patch_group(self, group: list[_Click]):
         """(with `patching` held) One quick copy for all these clicks."""
         tids = [c.tid for c in group]
-
-        def change(held: dict) -> dict | None:  # what a full build that runs now takes in (_store_build)
-            got, unread = patch_tickets(self.root, self.orch_bin, held, tids)
-            return None if unread else got
-
         try:
             held = self.get()[0]
             state, unread = patch_tickets(self.root, self.orch_bin, held, tids)
             if state is not held:
-                with self.lock:
-                    self.changes.append(change)
+                self._note_read(held, state, tids, must=tids)
                 self.quick(state)
             for c in group:
                 c.state = None if c.tid in unread else dict(state)
