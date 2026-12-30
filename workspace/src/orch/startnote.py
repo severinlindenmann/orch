@@ -956,7 +956,11 @@ _ACTS = {"add_workspace", "start_when", "triage", "manager", "offer"}
 
 
 def _open(ticket: dict) -> list[dict]:
-    return [q for q in _all_questions([ticket]) if isinstance(q, dict) and q.get("answer") is None]
+    """Its questions a person can still click on, also the way back of what orch did by itself."""
+    from orch import tickets
+
+    rows = [q for q in _all_questions([ticket]) if isinstance(q, dict)]
+    return [q for q in rows if q.get("answer") is None or tickets.itself_open(q)]
 
 
 def _only_orch(q: dict) -> bool:

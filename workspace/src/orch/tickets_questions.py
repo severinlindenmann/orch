@@ -211,6 +211,9 @@ def take_back_itself(root: Path, tid: str, qid: str, by: str) -> dict:
             why = (q.get("itself") or {}).get("why") if isinstance(q.get("itself"), dict) else None
             why = why or (f"the answer is {q['answer']}" if q.get("answer") else None)
             raise Refused(f"{qid} cannot be changed any more" + (f": {why}." if why else "."))
+        if not startnote.answer_here(root, ticket["id"], q):
+            raise Refused(startnote.CHANGED)
+        startnote.question_here(root, ticket["id"], q)
         q["answer"], q["answered_by"], q["via"] = q["options"][1], by, tickets.env_via()
         q["answered_at"] = q["at"] = tickets.now()
         q["person"] = True

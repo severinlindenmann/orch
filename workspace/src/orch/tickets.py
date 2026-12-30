@@ -861,8 +861,10 @@ def write(root: Path, ticket: dict) -> None:
     people.stamp_lines(root, history.created_lines(ticket))  # new lines name the person and device (list on)
     if given := history.created_answers(ticket):  # ORCH-6679: before the file, so nobody acts on it unnoted
         startnote.answered(root, ticket["id"], given)
-    if new := history.created_answers(ticket, "asked"):  # ORCH-6680
-        startnote.asked(root, ticket["id"], new)
+    new = history.created_answers(ticket, "asked")
+    if shown := [*new, *(q for q in given if itself_open(q))]:  # ORCH-6680
+        startnote.asked(root, ticket["id"], shown)
+    startnote.accepted(root, ticket, done_stands)  # ORCH-6697
     startnote.cards_made(root, ticket.get("questions"), new=bool(new))
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".tmp-{ticket['id']}-", suffix=".json")

@@ -10,6 +10,7 @@ from test_relay_answer_back import ASK, OTHER, _file, _finish, _listed, _request
 from test_relay_client import PEER, connect, msg
 
 from orch import (
+    autoreview,
     chat_groups,
     inbox_drop,
     relay,
@@ -354,3 +355,60 @@ def test_forged_answers_of_a_changed_question_still_count_for_nothing(proj, new_
     _forge(proj, tid, qid, "Yes", text="Tidy up?")
     with pytest.raises(Refused, match=AGAIN):
         review.change(proj, tid, qid, "ok", "Yes", by=ME, via="dashboard", person=True)
+
+
+# ------------------------------------------------------------------ a line about what orch did by itself
+
+
+def _line(root, tid):
+    said = ("The rule was changed as you said", "Keep", "Undo", "agent:usage")
+    return tickets.did_itself(root, tid, *said, kind="usage:rule", facts=["Limit: 5"], stays=True)["id"]
+
+
+@pytest.fixture
+def person(monkeypatch):
+    monkeypatch.setattr(tickets, "agent_tool", lambda *a: None)
+
+
+@pytest.mark.parametrize(
+    "change", [{"text": "Tidied up"}, {"facts": ["Limit: 500"]}, {"options": ["Keep", "Fine"]},
+               {"kind": "a:b"}, {"answer": "Kept"}, {"itself": {}}],
+)  # fmt: skip
+def test_the_way_back_of_a_line_changed_in_the_file_is_refused(proj, new_ticket, person, change):
+    _on(proj)
+    tid = new_ticket()
+    qid = _line(proj, tid)
+    if change == {"itself": {}}:  # only its mark, its words are as orch wrote them
+        _change(proj, tid, **change)
+        assert autoreview.undo(proj, tid, ME, qid)["answer"] == "Undo"
+        return
+    _change(proj, tid, **change)
+    for value in ("on", "off", "on"):  # refused then, refused after
+        _on(proj, value)
+        with pytest.raises(Refused, match=AGAIN):
+            autoreview.undo(proj, tid, ME, qid)
+    assert _stored(proj, tid, qid)[1]["answered_by"] == "agent:usage"
+
+
+def test_the_way_back_of_a_line_orch_never_wrote_is_refused(proj, new_ticket, person):
+    _on(proj)
+    tid = new_ticket()
+    forged = {"options": ["Keep", "Undo"], "answer": "Keep", "answered_by": "agent:usage", "itself": {}}
+    _plant(proj, tid, **forged)
+    with pytest.raises(Refused, match=AGAIN):
+        autoreview.undo(proj, tid, ME, "q1")
+
+
+@pytest.mark.parametrize("when", ["on", "before it was on", "before the update", "off"])
+def test_the_way_back_of_a_line_as_orch_wrote_it_works_and_counts(proj, new_ticket, person, when):
+    if when in ("on", "before the update"):
+        _on(proj)
+    tid = new_ticket()
+    qid = _line(proj, tid)
+    if when == "before it was on":
+        _on(proj)
+    if when == "before the update":
+        _older(proj)
+    assert autoreview.undo(proj, tid, ME, qid)["answer"] == "Undo"
+    t, q = _stored(proj, tid, qid)
+    assert startnote.answer_here(proj, tid, q) and history.answer_proven(proj, t, q)
