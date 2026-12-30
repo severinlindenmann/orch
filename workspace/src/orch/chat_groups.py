@@ -2208,7 +2208,9 @@ def chat_of_ticket(root: Path, tid: str, g: dict | None = None) -> dict:
             who, name = "member", _line(names[by] or "", 60)
         else:
             who, name = "helper", ""
-        text = phone_view.redact(h["text"].removeprefix("Group: "))[:CHAT_LINE_MAX]
+        # a file's place in this workspace's folder is nothing for another one: only its name
+        said = h["text"].removeprefix("Group: ").replace(f".orch/tickets/{tid}/artifacts/", "")
+        text = phone_view.redact(said)[:CHAT_LINE_MAX]
         line = {"who": who, "text": text}
         if name:
             line["name"] = name
@@ -3160,7 +3162,11 @@ def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list) -> dict:
     )  # fmt: skip
     errors.extend(missed)
     _tell_missed(root, g, m["id"], name, missed)
-    _history(root, g["ticket"], _by_name(g, frm), f"Group file: {ttl}", chat=True, mid=m["id"])
+    # the file is on the ticket too, and the line names where: the page shows it there to open (ORCH-6736)
+    saved, _ = relay._attach_request_file(root, g["ticket"], name, raw, _by_name(g, frm))
+    where = f".orch/tickets/{g['ticket']}/artifacts/{saved}" if saved else ""
+    line = where if where and ttl in (name, saved) else f"{ttl} ({where})" if where else ttl
+    _history(root, g["ticket"], _by_name(g, frm), f"Group file: {line}", chat=True, mid=m["id"])
     return {
         "handled": True,
         "auto": False,

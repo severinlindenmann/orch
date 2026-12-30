@@ -1237,11 +1237,18 @@ def test_the_mark_of_a_refused_line_never_comes_from_outside(ws, run, rel, perso
 
 
 def test_a_later_member_gets_a_members_file_only_with_its_own_signature(three, run, rel):
+    from orch import tickets
+
     for i in (1, 2):
         rel.blobs[f"b_memberfile00000{i}"] = PDF
         body = _file_body(f"b_memberfile00000{i}", name=f"f{i}.pdf", title=f"The offer {i}")
         rel.inbox.append(three.from_home("file", body))
     inbox(run)
+    # the host ticket has the file and says where; another workspace never reads that place
+    place = f".orch/tickets/{three.tid}/artifacts/f1.pdf"
+    assert (three.root / place).read_bytes() == PDF
+    t = tickets.load(three.root, three.tid)
+    assert f"Group file: The offer 1 ({place})" in [h.get("text") for h in t["history"]]
     path = three.root / ".orch/secrets/groups.json"
     st = json.loads(path.read_text())
     st["hosted"]["grp_" + three.tid]["files"][1].pop("author")  # shared through an orch from before
@@ -1255,6 +1262,7 @@ def test_a_later_member_gets_a_members_file_only_with_its_own_signature(three, r
     assert f["body"]["name"] == "f1.pdf" and f["body"]["author"]["sig"]
     (note,) = [x for x in rel.sent if x["to"] == late and "not passed on" in x["body"].get("text", "")]
     assert "f2.pdf (Home)" in note["body"]["text"]
+    assert ".orch/tickets" not in json.dumps([x["body"] for x in rel.sent if x["to"] == late])
 
 
 def test_after_a_lost_list_old_actions_are_refused(ws, person, homes):
