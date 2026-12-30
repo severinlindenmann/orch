@@ -1063,10 +1063,14 @@ class Scheduler:
         """The next planned time of any repeat that is on, or None."""
         times = []
         for t in rows:
-            sched = (t.get("ext") or {}).get("automation") or {}
-            cron = sched.get("cron")
-            if scheduled(t) and switched_on(t) and sched.get("recurring") is True and isinstance(cron, str):
-                times.append(next_after(cron, now, self.tz_of(sched)))
+            try:
+                sched = (t.get("ext") or {}).get("automation") or {}
+                cron = sched.get("cron")
+                on = scheduled(t) and switched_on(t) and sched.get("recurring") is True
+                if on and isinstance(cron, str):
+                    times.append(next_after(cron, now, self.tz_of(sched)))
+            except Exception:  # noqa: BLE001, S112 - ORCH-3795: the pass itself named the bad one
+                continue
         return min(filter(None, times), default=None)
 
     def _rest(self, secs: float) -> float:

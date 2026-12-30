@@ -78,3 +78,11 @@ def test_a_repeat_that_is_off_or_plans_nothing_brings_no_look_forward(ws, clock)
     repeat(ws, "* * * * *", paused=True)
     clock(3)
     assert set(clock.looks) == {60}
+
+
+def test_one_repeat_that_cannot_be_read_never_stops_the_others(ws, clock):
+    repeat(ws, "* * * * *", created="2026-11-04T08:41:04Z")
+    bad = {"recurring": True, "cron": "* * * * *", "tz": ["not", "a", "zone"], "script": "helper-tend"}
+    add_ticket(ws, "t_bad00001", status="ready", ext={"automation": bad})
+    assert [int(s) for s in clock(3)] == [64, 124]
+    assert [c for c in calls(ws) if c["args"][:2] == ["run", "own-passes"]]  # the rest of the pass still runs
