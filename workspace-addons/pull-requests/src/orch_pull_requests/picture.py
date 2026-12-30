@@ -54,6 +54,14 @@ def since(stamp, now: float) -> float | None:
     return max(0.0, now - at)
 
 
+def paused_words(root: Path) -> str | None:
+    """Core's sentence while `orch pause` is on in this workspace, else None."""
+    from orch import brake
+
+    rec = brake.paused(root)
+    return brake.paused_words(rec) if rec is not None else None
+
+
 def _is_fix(root: Path, row: dict) -> bool:
     from .runner import _release_fix
 
@@ -64,12 +72,15 @@ def why_waits(
     root: Path, row: dict, alive: bool, blocks: list[dict], now: float
 ) -> tuple[str, str, float | None]:
     """(state, why, tried again at) of one unfinished entry, the worst reason first: no runner lives, a check
-    blocks the queue, a pause, else what the runner wrote."""
+    blocks the queue, automation or the entry is paused, else what the runner wrote."""
     why = str(row.get("why") or "")
     if row.get("state") == store.RUNNING:
         return CHECKED, why if alive else STOPPED, None  # nobody looks at its checks now
     if not alive and (since(row.get("added"), now) or 0) >= START_GRACE:
         return NO_RUNNER, STOPPED, None
+    held = paused_words(root)
+    if held:  # `orch pause`: the runner lives and waits
+        return PAUSED, held, None
     b = block_now(blocks, row.get("repo") or "", row.get("base"), now)
     if b is not None and not _is_fix(root, row):  # a fix runs while the block holds the others
         return HELD, _again(block_text(b), float(b["retry_at"]), now), float(b["retry_at"])

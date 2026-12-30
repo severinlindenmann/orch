@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 
 from . import poll, service, settings, store
 from . import prread as gh
-from .picture import CHECKED, DEFAULT_WHY, NO_RUNNER, START_GRACE, STOPPED, picture  # noqa: F401 - START_GRACE: tests
+from .picture import CHECKED, DEFAULT_WHY, NO_RUNNER, START_GRACE, STOPPED, paused_words, picture  # noqa: F401 - START_GRACE: tests
 from .runner import pr_key
 
 # D5: the notice when GitHub is not set up or not signed in (no command, nothing about "this computer")
@@ -397,7 +397,9 @@ def queue_blocks(root, data: dict, alive: bool, now: float, tz: tzinfo | None = 
             check = {
                 "label": "Being checked",
                 "value": "Nothing right now",
-                "text": "The next group starts by itself." if waiting else "Nothing waiting.",
+                "text": (paused_words(root) or "The next group starts by itself.")
+                if waiting
+                else "Nothing waiting.",
             }
         # a group is only ever taken by a runner: one being checked with no runner alive is a queue that died
         # at it, however long ago and with nobody in line (ORCH-5367)
