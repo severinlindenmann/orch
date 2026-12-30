@@ -74,6 +74,14 @@ CATCH_UP_MOST = 1.0
 # and the next click is back at BUILD_SHARE with the budget full.
 IDLE_AFTER = 300.0
 IDLE_SHARE = 0.05
+# ORCH-6800: ... and the minutes before that are no reason for a quarter either. A budget is a share of the time, so a
+# cheaper build only came more often. Nobody clicked for CALM_AFTER seconds: CALM_SHARE, and CALM_BURST seconds of
+# building saved up at most. A single changed ticket still reaches the page at once (the quick copy in _changed), the
+# rest within CALM_REST_MOST, and a click is back at BUILD_SHARE.
+CALM_AFTER = 45.0
+CALM_SHARE = 0.08
+CALM_BURST = 2.0
+CALM_REST_MOST = 20.0  # under STATE_OLD_MS (app.js), so a calm page does not say it is old
 # ORCH-6691: ... and the budget never keeps a change from the page longer than this, however slow the last build was.
 # One build of 40 s (a slow disk, a computer under load) put the next one off for two minutes, and the page stayed
 # old with changes waiting. A debt over this is forgotten, so it does not slow the builds after the next one either.
@@ -1007,16 +1015,24 @@ class StateCache:
 
     def _share(self, now):
         """(with the lock held) The share of the time builds may take: less once nobody clicked for a while."""
-        return BUILD_SHARE if now - self.clicked < IDLE_AFTER else IDLE_SHARE
+        return self._pace(now)[0]
+
+    def _pace(self, now):
+        """(share of the time, longest rest, most saved up) for builds, by how long ago somebody clicked."""
+        since = now - self.clicked
+        if since >= IDLE_AFTER:
+            return IDLE_SHARE, IDLE_REST_MOST, min(CALM_BURST, BUILD_BURST)
+        if since >= CALM_AFTER:
+            return CALM_SHARE, CALM_REST_MOST, min(CALM_BURST, BUILD_BURST)
+        return BUILD_SHARE, BUILD_REST_MOST, BUILD_BURST
 
     def _credit(self):
         """The budget now (with the lock held): it fills up by the share (_share) of the time that passed. It is never
-        further below zero than BUILD_REST_MOST (IDLE_REST_MOST) pays back."""
+        further below zero than the longest rest (_pace) pays back."""
         now = time.monotonic()
-        share = self._share(now)
-        most = BUILD_REST_MOST if share == BUILD_SHARE else IDLE_REST_MOST
+        share, most, burst = self._pace(now)
         credit = max(self.credit, -most * share)
-        self.credit = min(BUILD_BURST, credit + (now - self.credit_at) * share)
+        self.credit = min(burst, credit + (now - self.credit_at) * share)
         self.credit_at = now
         return self.credit
 

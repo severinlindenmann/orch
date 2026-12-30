@@ -453,6 +453,49 @@ def test_a_page_nobody_clicks_on_gets_a_twentieth_of_the_time(tmp_path, monkeypa
         cache.close()
 
 
+def test_a_page_that_sits_open_builds_less_soon_after_the_last_click(tmp_path, monkeypatch):
+    """ORCH-6800: for five minutes after a click the builds took a quarter of a processor while helpers wrote. A
+    budget is a share of the time, so cheaper builds only came more often. Nobody clicked for CALM_AFTER: CALM_SHARE."""
+    builds = []
+
+    def slow(*a, **kw):
+        builds.append(time.monotonic())
+        time.sleep(0.1)
+        return {"tickets": [], "rev": f"r{len(builds)}"}
+
+    monkeypatch.setattr(state_cache, "load_state", slow)
+    monkeypatch.setattr(state_cache, "BUILD_BURST", 0.0)
+    monkeypatch.setattr(state_cache, "CALM_AFTER", 0.0)
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.active()  # a click just now: not idle yet, only calm
+    cache.credit = 0.0
+    cache.get()
+    end = _churn(cache)
+    try:
+        assert _until(lambda: len(builds) >= 4, 20)
+        gap = builds[3] - builds[2]
+        assert gap >= 0.1 / state_cache.CALM_SHARE - 0.1, f"builds {gap:.2f} s apart"
+        monkeypatch.setattr(state_cache, "CALM_AFTER", 60.0)
+        n = len(builds)
+        cache.active()  # somebody clicks on the page
+        assert _until(lambda: len(builds) >= n + 3, 6)
+        after = builds[n + 2] - builds[n + 1]
+        assert after < 0.1 / state_cache.BUILD_SHARE + state_cache.MIN_GAP + 0.4, f"{after:.2f} s apart"
+    finally:
+        end()
+        cache.close()
+
+
+def test_a_long_burst_saved_up_while_clicking_is_not_spent_on_a_page_that_sits_open(tmp_path, monkeypatch):
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.active()
+    cache.credit = state_cache.BUILD_BURST
+    assert cache._credit() == state_cache.BUILD_BURST
+    monkeypatch.setattr(state_cache, "CALM_AFTER", 0.0)
+    assert cache._credit() == state_cache.CALM_BURST
+    cache.close()
+
+
 def test_the_watcher_looks_less_often_while_nobody_acts_even_when_files_change(tmp_path, monkeypatch):
     """ORCH-3671: helpers change some file every few seconds, so a look rarely finds nothing new and the watcher
     stayed at REST_FACTOR: a tenth of a processor for a tab nobody used. While the state cache says nobody acted
