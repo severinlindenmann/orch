@@ -5,12 +5,12 @@ is one list. A finding names a kind and a line, never the matched text."""
 from __future__ import annotations
 
 import bisect
-import functools
 import re
 import sys
 import unicodedata
 from pathlib import Path
 
+from orch import secretplaces
 from orch.errors import Refused
 
 MAX_BYTES = 1_000_000
@@ -1138,52 +1138,11 @@ def _judge_annotated(t: str, hit, start: int, code: bool | str, before: str, tes
     return _judge(before + tail, bare, at, code, before, test)
 
 
-_PLACE_VALUE = re.compile(r"([A-Za-z_]\w*+)(?::\d{1,6}+)?+(?=[`'\")\],.;:*]*+(?:\s|\Z))")
-_DEFINED = re.compile(r"^[ \t]*+(?:async[ \t]++)?+(?:def|class)[ \t]++(\w++)", re.M)
-
-
-_PLACE_LABEL = re.compile(r"[`'\")\]*]*+\s*+(?::|=)")  # after a place: the function name read as a label
-
-
-@functools.cache
-def _own_modules() -> frozenset[str]:
-    return frozenset(p.stem for p in Path(__file__).parent.glob("*.py"))
-
-
-@functools.lru_cache(maxsize=256)
-def _defined_in(module: str) -> frozenset[str]:
-    """The functions and classes of orch's own module `module` (one of _own_modules)."""
-    try:
-        text = (Path(__file__).parent / f"{module}.py").read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return frozenset()
-    return frozenset(_DEFINED.findall(text))
-
-
-def _code_place(name: str, t: str, start: int) -> re.Match[str] | None:
-    """`cli_secret:_scan`, `secretscan:refuse_if_secret:241`: a place in orch's own code, as its logs name
-    it (ORCH-6745). Only a function orch really has in that module, written right after the colon. None too
-    when a value may follow: the function's name is a label itself (`runtoken:ticket_key: <value>`), or one
-    of the next three words looks like a value (`cli_secret:_scan <value>`)."""
-    from orch import phone_view
-
-    module = name.removeprefix("orch.").removesuffix(".py")
-    if t[start - 1 : start] != ":" or module not in _own_modules():
-        return None
-    m = _PLACE_VALUE.match(t, start)
-    if m is None or m.group(1) not in _defined_in(module):
-        return None
-    if phone_view.secret_name(m.group(1)) and _PLACE_LABEL.match(t, m.end()) is not None:
-        return None
-    after = t[m.end() :].split(None, 4)[:4]  # the first may be only the place's closing marks
-    return None if any(_random_piece(w) or _value_word(w.strip("`'\"()[],.;:*=")) for w in after) else m
-
-
 def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bool = False) -> bool:
     """Is one `name: value` hit of the line t (the value at t[start:]) a secret? before: the line up to the
     secret name. test: the line is in a test file (is_test)."""
     name, sep = hit.group(1), hit.group(2).strip()
-    if sep == ":" and _code_place(name, t, start) is not None:
+    if sep == ":" and secretplaces.code_place(name, t, start) is not None:
         return False
     words = re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
     if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
@@ -1328,7 +1287,7 @@ def _kv_value_at(t: str, code: bool | str = False, test: bool = False) -> int | 
         # ${API_TOKEN:-}, auth::Token: no new name inside a reference or a quoted type
         ref = None if code is True else _REF_AT.match(t, pos + start) or _CODE_TYPE.match(t, pos + start)
         # a code place is one thing: its function's name and line number are no `name: value` of their own
-        ref = _code_place(hit.group(1), t, pos + start) or ref
+        ref = secretplaces.code_place(hit.group(1), t, pos + start) or ref
         pos = ref.end() if ref is not None else pos + max(start, 1)
     return -1  # a line with that many secret names is not judged one by one: it counts (fail closed)
 
