@@ -279,3 +279,8 @@ demo data. `team=`: `ok`, `empty` (before the first sign-in), `problem` (the sig
 `none`; `&waiting` stays at "Open the sign-in page". Not in the draft and new here: the sign-in windows, Look, All calls,
 the stopped state, a tool's full text behind its name, and switches beside the names on a phone. Left out: "Needs a newer
 orch first", because the relay cannot know it yet (open point 2 of `contracts/mcp-shared.md`); one sentence says it.
+
+## 30 Dec 2026 — not accepted, and a stopped helper (ORCH-6737)
+
+- `web-app/not-accepted.html`: a text the workspace did not accept says "Not accepted", with the reason under it.
+- `web-app/tickets-paused.html` and `web-app/ticket-paused.html`: a started ticket with no helper on it is Paused, never Working.

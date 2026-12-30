@@ -80,7 +80,7 @@ function png(name) {
   };
   const shot = async (name, full) => { await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: !!full }); if (!full) { await snap(name); await uxCheck(page, name); } };
   // SNAP=<folder>: also keep the page's HTML of the main screens for the mockup (snap.mjs)
-  const snap = makeSnap(page, { 'signin-1280': 'signin', 'home-chat-1280': 'index', 'ticket-1280': 'ticket', 'needs-1280': 'needs', 'new-1280': 'new', 'settings-1280': 'settings' });
+  const snap = makeSnap(page, { 'signin-1280': 'signin', 'home-chat-1280': 'index', 'ticket-1280': 'ticket', 'needs-1280': 'needs', 'new-1280': 'new', 'settings-1280': 'settings', 'not-accepted-1280': 'not-accepted', 'paused-list-1280': 'tickets-paused', 'paused-ticket-1280': 'ticket-paused' });
 
   // ---- sign in: the shared-computer choice is on the sign-in screen ----
   await page.goto(PUB + '/app');
@@ -250,10 +250,39 @@ function png(name) {
   await page.locator('[data-new] .pick-row', { hasText: 'Altyca office' }).click();
   await page.locator('[data-new] .segmented label', { hasText: 'The helper finishes by itself' }).click();
   await page.getByRole('button', { name: 'Start ticket' }).click();
-  await page.getByText('Sent. A helper starts once Altyca office has it.').waitFor();
+  await page.getByText('Sent to Altyca office.').waitFor();
   const topic = (await inboxOf(office)).find((m) => m.type === 'text' && m.body.text === 'Check the prices of three monitors for the office.');
   must(topic && !topic.ticket && topic.body.human_review === false, 'New ticket: sent to the picked workspace, no ticket, the helper finishes by itself');
   await page.locator('#b-thread .b-thread-h', { hasText: 'Altyca office' }).waitFor();
+
+  // ---- a text the workspace does not accept says so, with the reason; a stopped helper shows as Paused (ORCH-6737) ----
+  await wsSend(office, { to: 'phones', type: 'text', reply_to: topic.id, body: { general: true, text: 'The workspace did not accept it: Chrome on Mac is not tied to a person yet; the owner ties it in Settings, People.' } });
+  await page.locator('#b-thread [data-refused]', { hasText: 'Not accepted' }).waitFor({ timeout: 20000 });
+  must(true, 'Not accepted: the bubble says so and the reason stands under it');
+  await shot('not-accepted-1280');
+  await page.setViewportSize({ width: 390, height: 844 }); await shot('not-accepted-390');
+  await page.setViewportSize({ width: 1920, height: 1080 }); await shot('not-accepted-1920');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await wsSend(office, { to: 'phones', type: 'text', ticket: 't_flyer1', key: 'ALT-90', body: { text: 'Status: ready', update: { kind: 'note', title: 'Flyer for the fair' }, ticket_view: { title: 'Flyer for the fair', status: 'ready', started: true, running: false, done: 1, total: 3, checklist: [step('Collect the texts', true), step('Lay out the flyer', false), step('Send it to the printer', false)], history_tail: [], attachments: [] } } });
+  await page.locator('.x-filter [data-tab=tickets]').click(); // the news arrives on the open page
+  await page.locator('.short-row', { hasText: 'Flyer for the fair' }).locator('.short-fact', { hasText: 'the helper stopped' }).waitFor({ timeout: 20000 });
+  must(true, 'Tickets: a stopped helper is Paused, not Working');
+  await shot('paused-list-1280');
+  await page.locator('.short-row', { hasText: 'Flyer for the fair' }).click();
+  await page.locator('#b-thread .b-thread-h .badge', { hasText: 'Paused' }).waitFor();
+  await shot('paused-ticket-1280');
+  await page.setViewportSize({ width: 390, height: 844 }); await shot('paused-ticket-390');
+  await page.setViewportSize({ width: 1920, height: 1080 }); await shot('paused-ticket-1920');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // ---- the account menu closes with Escape and with a click beside it (ORCH-6737) ----
+  const menuOpen = () => page.locator('.b-me').evaluate((d) => d.open);
+  await page.locator('.b-me summary').click();
+  await page.keyboard.press('Escape');
+  must(!(await menuOpen()), 'Account menu: Escape closes it');
+  await page.locator('.b-me summary').click();
+  await page.locator('#b-thread h1').click();
+  must(!(await menuOpen()), 'Account menu: a click beside it closes it');
 
   // ---- Settings: mute, the shared computer ----
   await page.locator('.b-me summary').click();
