@@ -58,7 +58,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import agentsdata, history, procs
+from orch import agentsdata, history, procs, startnote
 from orch.errors import Refused
 
 POLICY = 1  # bump when the rules below change: a card made under older rules is refused at run time
@@ -905,6 +905,7 @@ def _checked(
         _refuse(PERSON_REFUSAL)
     if digest is None or tickets.question_digest(q) != digest:
         _refuse(CHANGED)
+    startnote.question_here(root, t["id"], q)  # ORCH-6680: before the command runs
     spec = check_spec(root, card.get("run"))
     if via == "phone" and not (PHONE_RUN and spec["class"] == "orch"):
         _refuse("The phone runs only orch's own commands. Run this one at your computer.")

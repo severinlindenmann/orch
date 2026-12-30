@@ -95,6 +95,22 @@ moment: what one that still runs writes after that counts. An answer orch refuse
 off. After an update to the first version that records answers, a workspace that had the sandbox on acts on none given before it. Read
 those answers first: turning the sandbox off and on takes in every answer that stands in the files then, also one a helper
 wrote. When you are not sure of one, leave the sandbox on and let the helper ask that question again.
+A question orch asked outside the sandbox takes no answer once its text, its answers to pick, the facts under it, its card or
+the workspace it names were changed in the ticket's file, and neither does one a helper made up there that only orch itself asks
+(the card of another workspace, for example): "This question changed or can't be checked. Ask again." The same holds for the
+way back (**Undo**, **Release anyway**) of a line about what orch did by itself. A question a helper asks with `orch ask` is its own
+words, also when it corrects them that way.
+A result goes back by itself only to the message orch made the ticket for, not to one a helper wrote into the file. The result of a
+group's task goes only after orch set the ticket to Done here (your click, your phone, your terminal, or the Reviewer where you turned
+it on) and only with the summary and the list of files it had then; Done written into the file sends nothing, and what orch tells about the task before that leaves the summary out. When a helper changed the summary after your
+accept and nothing went out, open the ticket again and accept it again. Where you let helpers finish tickets themselves, no accept is
+waited for. For all of this, what stands in the files counts when you turn the sandbox on, once at the update to the first
+version that notes it, and once more after `helper-answers.json` was damaged and you deleted it: look at the open questions first then.
+Not promised: a helper that asks a question itself chooses its words, so read what the card says will happen. On a plain question
+the suggested answer and its reason are not checked, also when orch asked it: a helper may change both, so decide by the
+question and its answers. What is inside a result file is not checked again between your accept and the moment it is sent
+(seconds, longer while the relay is away). With sync, a Done that comes from another of your computers counts as given there, for
+the summary and files it had there, and a card only orch asks can be answered only on the computer that asked it.
 A pull request orch ever made a Merge card for is merged only by a person's own click while the sandbox is on, and those
 from that time also after you turn it off: the merge queue checks it and asks with a new card, also when the card was taken
 back or is gone from the ticket. When its repository was renamed since the card was made, the queue finds that out only
