@@ -408,7 +408,7 @@ def test_an_inbox_download_keeps_its_real_name(ws, orch):
         r = urllib.request.urlopen(base + f"/api/inbox/file/{pdf_id}/{quote('Frühling.pdf')}")
         cd = r.headers["Content-Disposition"]
         assert r.read() == b"%PDF-1.4 plan"
-        assert cd.startswith('attachment; filename="Fr_hling.pdf"; ')
+        assert cd.startswith('inline; filename="Fr_hling.pdf"; ')  # ORCH-6720: a PDF shows
         assert unquote(cd.split("filename*=UTF-8''", 1)[1]) == "Frühling.pdf"
         r = urllib.request.urlopen(base + f"/api/inbox/file/{pic_id}/{quote('Zürich See.jpg')}")
         cd = r.headers["Content-Disposition"]

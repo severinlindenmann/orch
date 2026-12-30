@@ -3389,8 +3389,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         )
 
     def _inbox_file(self, mid: str, name: str):
-        """ORCH-4001: the Inbox copy of a file, byte for byte. Only a picture orch itself recognised is shown
-        inline; any other file (PDF, office, HTML, text) is a download, sandboxed, never run on the page."""
+        """ORCH-4001: the Inbox copy of a file, byte for byte. Only a picture, PDF or recording orch itself
+        recognised is shown inline (ORCH-6720); any other file (office, HTML, text) is a download, sandboxed,
+        never run on the page."""
         from orch import inbox_drop
         from orch.errors import Refused
 
@@ -3400,14 +3401,31 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except (Refused, OSError):
             return self._send(404, b"not found", "text/plain")
         mime = inbox_drop._mime(raw[:200000], name)
-        inline = inline and mime in inbox_drop.INLINE
+        inline = inline and mime in inbox_drop.INLINE + inbox_drop.PLAYED
         hdr = {
             "Content-Disposition": ticketfiles.download_disposition(name, inline=inline),
             "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "sandbox; default-src 'none'",
             "Cache-Control": "private, no-store",
         }
-        return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
+        csp = "sandbox; default-src 'none'"
+        if inline and mime == "application/pdf":
+            csp = chatfiles.PDF_CSP  # a sandbox would stop the browser's own PDF viewer (as /api/file)
+        if inline and mime.startswith("audio/"):
+            csp = chatfiles.MEDIA_CSP
+            hdr["Accept-Ranges"] = "bytes"
+            rng = re.fullmatch(r"bytes=(\d{0,15})-(\d{0,15})", self.headers.get("Range") or "")
+            if rng and raw and (rng.group(1) or rng.group(2)):  # Safari plays sound only with byte ranges
+                size = len(raw)
+                if rng.group(1):
+                    a = int(rng.group(1))
+                    b = min(int(rng.group(2)), size - 1) if rng.group(2) else size - 1
+                else:
+                    a, b = max(0, size - int(rng.group(2))), size - 1
+                if a >= size or a > b:
+                    return self._send(416, b"", "text/plain", {"Content-Range": f"bytes */{size}"})
+                hdr["Content-Range"] = f"bytes {a}-{b}/{size}"
+                return self._send(206, raw[a : b + 1], mime, hdr, csp=csp)
+        return self._send(200, raw, mime if inline else "application/octet-stream", hdr, csp=csp)
 
     def _chat_peer_file(self, mid: str):
         """ORCH-5126: the file another workspace sent with a message of a conversation, for the chip in Chat.
