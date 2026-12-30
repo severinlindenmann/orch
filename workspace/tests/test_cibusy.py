@@ -10,12 +10,14 @@ import pytest
 from orch import cibusy
 
 REPO = "acme/app"
+NOW = 1_763_401_200.0  # 2025-11-17T17:40:00Z
 
 
 class Api:
     def __init__(self, queued=(), running=(), jobs=None, fail=False):
         self.queued, self.running, self.jobs, self.fail = list(queued), list(running), jobs or {}, fail
         self.calls: list[str] = []
+        self.created = "2025-11-17T17:20:00Z"  # 20 minutes before NOW
 
     def __call__(self, path):
         self.calls.append(path)
@@ -26,7 +28,7 @@ class Api:
         if "status=in_progress" in path:
             return {"workflow_runs": [{"id": i} for i in self.running]}
         rid = int(path.split("/runs/")[1].split("/")[0])
-        return {"jobs": [{"status": s} for s in self.jobs.get(rid, [])]}
+        return {"jobs": [{"status": s, "created_at": self.created} for s in self.jobs.get(rid, [])]}
 
 
 @pytest.fixture(autouse=True)
@@ -78,12 +80,48 @@ def test_wait_room_gives_up_after_its_time(monkeypatch):
 
 
 def test_cli_says_the_count_and_refuses_while_busy(proj, run, monkeypatch):
-    monkeypatch.setattr(cibusy, "count", lambda repo, api=None: 4)
+    monkeypatch.setattr(cibusy, "look", lambda repo, api=None, now=0: {"n": 4, "runs": 1, "waited": 9})
     code, out, _ = run("github", "ci-waiting", "--repo", REPO)
     assert code == 0 and "4 jobs of acme/app wait for a machine (limit 20)" in out
-    monkeypatch.setattr(cibusy, "count", lambda repo, api=None: 25)
+    monkeypatch.setattr(cibusy, "look", lambda repo, api=None, now=0: {"n": 25, "runs": 1, "waited": 9})
     code, out, err = run("github", "ci-waiting", "--repo", REPO, "--json")
     assert code == 2 and json.JSONDecoder().raw_decode(out)[0]["waiting"] == 25
     assert "start no runs now" in out + err
     code, out, err = run("github", "ci-waiting")
     assert code == 2 and "--repo owner/name" in out + err
+
+
+def _full(api, now=NOW):
+    cibusy.waiting(REPO, api=api, fresh=True, clock=lambda: now)
+    return [v["full"] for v in cibusy.peaks(REPO).values() if "full" in v]
+
+
+def test_one_full_run_that_fills_the_queue_is_a_peak_but_not_a_full_queue():
+    """ORCH-6694: one full check run has about 70 jobs, over the limit all by itself."""
+    assert _full(Api(running=[1, 2], jobs={1: ["queued"] * 23, 2: ["queued"] * 3})) == []
+    assert [v["n"] for v in cibusy.peaks(REPO).values()] == [26]
+
+
+def test_a_burst_of_runs_is_a_full_queue_also_after_a_higher_peak_of_one_run():
+    assert _full(Api(running=[1], jobs={1: ["queued"] * 60})) == []
+    small = {n: ["queued"] * 5 for n in range(1, 7)}
+    (full,) = _full(Api(queued=list(small), jobs=small), NOW + 600)
+    assert (full["n"], full["runs"]) == (30, 6)
+    assert [v["n"] for v in cibusy.peaks(REPO).values()] == [60]
+
+
+def test_two_full_runs_at_once_are_a_full_queue():
+    (full,) = _full(Api(running=[1, 2], jobs={1: ["queued"] * 50, 2: ["queued"] * 40}))
+    assert (full["n"], full["runs"]) == (90, 2)
+
+
+def test_jobs_of_one_run_that_wait_over_an_hour_are_a_full_queue():
+    api = Api(running=[1], jobs={1: ["queued"] * 23})
+    assert _full(api) == []
+    (full,) = _full(api, NOW + cibusy.LONG_WAIT)
+    assert full["runs"] == 1 and full["waited"] >= cibusy.LONG_WAIT
+
+
+def test_a_job_that_waits_for_a_persons_go_does_not_count_as_waiting_long():
+    api = Api(running=[1], jobs={1: ["waiting"] * 23})
+    assert _full(api, NOW + 5 * cibusy.LONG_WAIT) == []

@@ -3,7 +3,8 @@
 The night of 17/18 Nov 2026: about 22 pull request runs restarted at once on top of eleven develop runs,
 281 jobs waited for a machine, the 01:00 nightly started 7 hours late and the nightly e2e did not run. So orch
 counts the waiting jobs before it starts CI work itself (a rerun, taking the base branch in) and holds that
-work while LIMIT or more jobs wait; the Development expert reads the day's peak and says so on a ticket.
+work while LIMIT or more jobs wait; the Development expert says so on a ticket when many runs did it, or when
+jobs waited over LONG_WAIT (is_full). One full run alone queues about 70 jobs and is no news (ORCH-6694).
 
 One count is a few GitHub reads (the queued and running runs, then the jobs of each run that are still
 waiting for a machine), at most MAX_RUNS runs; the answer is kept CACHE_SECS for the whole computer, per
@@ -27,6 +28,7 @@ LIMIT = 20  # this many jobs waiting for a machine or more: orch starts no CI wo
 CACHE_SECS = 120
 MAX_RUNS = 30  # runs whose jobs are read in one count (beyond that the count is a lower bound)
 DAYS = 14
+LONG_WAIT = 3600  # a job waiting this long is news, whatever queued it (one full run: 13 minutes at most)
 WAIT_SECS = 1800  # how long wait_room waits for room before it says so
 POLL_SECS = 60
 WAITING = ("queued", "waiting", "pending", "requested")
@@ -74,9 +76,17 @@ def _gh_api(path: str) -> dict | None:
     return d if isinstance(d, dict) else None
 
 
-def count(repo: str, api: Callable[[str], dict | None] = _gh_api) -> int | None:
-    """Jobs of the repository waiting for a machine now (queued runs and the waiting jobs of running ones);
-    None when GitHub could not be read."""
+def _age(job: dict, now: float) -> int:
+    """Seconds since the job was queued; 0 when GitHub does not say."""
+    try:
+        return max(0, int(now - datetime.fromisoformat(str(job.get("created_at"))).timestamp()))
+    except ValueError:
+        return 0
+
+
+def look(repo: str, api: Callable[[str], dict | None] = _gh_api, now: float = 0) -> dict | None:
+    """What waits for a machine now: {"n": jobs, "runs": runs they belong to, "biggest": jobs of the run with
+    the most, "waited": seconds the oldest waits}; None when GitHub could not be read."""
     if not REPO_RE.match(repo or ""):
         return None
     ids: list[int] = []
@@ -87,13 +97,32 @@ def count(repo: str, api: Callable[[str], dict | None] = _gh_api) -> int | None:
         for r in d.get("workflow_runs") or []:
             if isinstance(r, dict) and isinstance(r.get("id"), int) and r["id"] not in ids:
                 ids.append(r["id"])
-    n = 0
+    each, waited = [], 0
     for rid in ids[:MAX_RUNS]:
         d = api(f"repos/{repo}/actions/runs/{rid}/jobs?filter=latest&per_page=100")
         if d is None:
             continue  # a run that ended meanwhile: its jobs wait no more
-        n += sum(1 for j in d.get("jobs") or [] if isinstance(j, dict) and j.get("status") in WAITING)
-    return n
+        jobs = [j for j in d.get("jobs") or [] if isinstance(j, dict) and j.get("status") in WAITING]
+        if jobs:
+            each.append(len(jobs))
+        # only "queued" waits for a machine for sure: "waiting" can be a person's go for a deploy
+        waited = max([waited, *(_age(j, now) for j in jobs if j["status"] == "queued")])
+    return {"n": sum(each), "runs": len(each), "biggest": max(each, default=0), "waited": waited}
+
+
+def count(repo: str, api: Callable[[str], dict | None] = _gh_api) -> int | None:
+    """Jobs of the repository waiting for a machine now (queued runs and the waiting jobs of running ones);
+    None when GitHub could not be read."""
+    seen = look(repo, api)
+    return seen and seen["n"]
+
+
+def is_full(seen: dict) -> bool:
+    """LIMIT or more jobs wait, and not only because one run is that big: no single run reaches LIMIT, or the
+    others reach it without the biggest one, or a job waits over LONG_WAIT."""
+    n, biggest = seen["n"], seen.get("biggest", 0)
+    many = biggest < LIMIT or n - biggest >= LIMIT
+    return n >= LIMIT and (many or seen.get("waited", 0) >= LONG_WAIT)
 
 
 def _day(t: float) -> str:
@@ -118,14 +147,19 @@ def waiting(
     at, n = last.get("at"), last.get("n")
     if not fresh and isinstance(at, (int, float)) and isinstance(n, int) and 0 <= now - at < CACHE_SECS:
         return n
-    got = count(repo, api)
-    if got is None:
+    seen = look(repo, api, now)
+    if seen is None:
         return None
+    got = seen["n"]
     peaks = cur.get("peaks") if isinstance(cur.get("peaks"), dict) else {}
     day = _day(now)
     old = peaks.get(day) if isinstance(peaks.get(day), dict) else {}
-    if got > int(old.get("n") or 0) or not old:
-        peaks[day] = {"n": got, "at": datetime.fromtimestamp(now, UTC).isoformat(timespec="seconds")}
+    row = {"n": got, "at": datetime.fromtimestamp(now, UTC).isoformat(timespec="seconds")}
+    full = old.get("full") if isinstance(old.get("full"), dict) else None
+    if is_full(seen) and got > int((full or {}).get("n") or 0):
+        full = {**row, "runs": seen["runs"], "waited": seen["waited"]}
+    top = row if got > int(old.get("n") or 0) or not old else {k: v for k, v in old.items() if k != "full"}
+    peaks[day] = {**top, **({"full": full} if full else {})}
     keep = sorted(peaks)[-DAYS:]
     repos[key] = {"last": {"at": now, "n": got}, "peaks": {d: peaks[d] for d in keep}}
     doc["repos"] = repos
@@ -134,7 +168,8 @@ def waiting(
 
 
 def peaks(repo: str) -> dict[str, dict]:
-    """{day (UTC): {"n": highest count, "at": when}} of the last DAYS days, as counted on this computer."""
+    """{day (UTC): {"n": highest count, "at": when}} of the last DAYS days, as counted on this computer. A day
+    with a full queue (is_full) has its highest one too: "full": {"n", "at", "runs", "waited"}."""
     doc = _read()
     repos = doc.get("repos") if isinstance(doc.get("repos"), dict) else {}
     cur = repos.get((repo or "").lower())
