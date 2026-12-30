@@ -444,6 +444,17 @@ def test_orch_6744_the_dashboard_comes_back_on_its_last_port(ws, monkeypatch, ca
         service.stop(ws)
 
 
+def test_orch_6744_a_last_port_now_used_by_other_computers_is_not_taken(ws, monkeypatch):
+    from orch import services
+
+    from orch_dashboard import remote
+
+    services.remember_port(ws, "dashboard", 24185)
+    assert service._last_port(ws) == 24185
+    monkeypatch.setattr(remote, "saved_ports", lambda root: (None, 24185))
+    assert service._last_port(ws) is None
+
+
 def _no_agent(monkeypatch):
     from orch import adapters
 

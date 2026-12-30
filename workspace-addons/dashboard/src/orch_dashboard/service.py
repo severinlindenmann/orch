@@ -184,8 +184,17 @@ def _last_port(root: Path) -> int | None:
     the port, so another one signs the person out (ORCH-6744)."""
     from orch import services
 
+    from . import remote
+
     v = services.last_port(root, "dashboard")
-    return _usable(v) if v else None
+    if not v:
+        return None
+    try:
+        if remote._config() is not None and remote.saved_ports(root)[1] == v:
+            return None  # since given to other computers: both sockets on it would fail
+    except Exception:  # noqa: BLE001 - a broken settings file is reported by kept_port, not here
+        return None
+    return _usable(v)
 
 
 def _remember(root: Path, port: int) -> None:
