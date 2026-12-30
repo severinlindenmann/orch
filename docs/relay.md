@@ -142,7 +142,8 @@ In more words:
 - **An answer comes back to where it was asked.** You ask from a ticket: the answer lands on the ticket. You ask
   from Chat, or with `orch relay send --no-ticket`: the answer lands in Chat, under your question ("Answers your
   message"). When a person asked, they read it there; when a helper asked, the Chat helper gets it. It never
-  becomes a new request with a card.
+  becomes a new request with a card. The same holds for a task you hand over for no ticket (ORCH-6779): its result,
+  the files with it and a question about it land in Chat, never on another ticket that wrote to them.
 - **Work still asks first.** A helper never starts on another workspace's words without the person's OK: a
   helper's text for no ticket here, a file with words and a handed-over task are requests, with their card.
 
@@ -275,8 +276,8 @@ an answer, a text or ticket from the phone, a person's own words) waits in one l
 a ticket. For one release orch still reads the older lists and writes them along, so going back a version loses and
 repeats nothing. Status updates and group copies are not passed on.
 Two kinds of text reach no ticket and still make none (ORCH-5124, "A chat line, a request, an answer" above): the
-answer (`reply_to`) to a text this workspace sent for no ticket lands in Chat (a person asked: it stays a line of
-the conversation, no pickup; a helper asked: the Chat ticket, rule `chat`, "answer to a message sent with no
+answer (`reply_to`) to a text or a task (ORCH-6779) this workspace sent for no ticket lands in Chat (a person
+asked: it stays a line of the conversation, no pickup; a helper asked: the Chat ticket, rule `chat`, "answer to a message sent with no
 ticket"); and a text whose `body.via` says a person typed it, with no `ticket` and
 no `reply_to`, stays a chat line (the Sorted list's `chat` line with no ticket, no pickup, no receipt), or lands on
 the one open ticket whose newest text to that workspace asks for something and has no answer yet (rule `waiting`).

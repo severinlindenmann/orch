@@ -199,6 +199,7 @@ def _message(
     reply_to: str | None = None,
     mid: str | None = None,
     created_at: str | None = None,
+    by: str | None = None,
 ) -> dict:
     """Save the exact bytes first, then post. When the relay can't be reached the file stays in
     .orch/outbox/ and the result carries sent=False: the next orch relay command sends the same bytes."""
@@ -231,7 +232,7 @@ def _message(
         _replace_outbox(path, raw)
     from orch import relay_view
 
-    relay_view.record_sent(root, cut_links(root, msg))  # the sent log never keeps a link's key or token
+    relay_view.record_sent(root, cut_links(root, msg), by)  # the sent log never keeps a link's key or token
     if any(x["id"] != msg["id"] for x in relay.outbox_list(root)):
         return _send_after_older(root, msg)
     try:
@@ -1314,7 +1315,7 @@ def send_delegate(
         body["allow_token"] = tok
     if hops:
         body["hops"] = hops
-    m = relay._message(root, to, "delegate", body, ticket)
+    m = relay._message(root, to, "delegate", body, ticket, by=tickets.acting_actor(by))
     if ticket and not _DRY_RUN.get():
         _note_delegated(root, ticket, to, m, by)
     return m
@@ -1338,7 +1339,9 @@ def _note_delegated(root: Path, tid: str, to: str, m: dict, by: str | None = Non
         tickets.apply_op(root, tid, op, by=by)
 
 
-def send_start(root: Path, target: str, key: str, text: str, ticket: str | None) -> dict:
+def send_start(
+    root: Path, target: str, key: str, text: str, ticket: str | None, by: str | None = None
+) -> dict:
     if not re.fullmatch(r"[a-z0-9-]{1,48}", key):
         raise Refused("A start key has lowercase letters, digits and dashes (max 48).")
     to = relay.resolve(root, target)
@@ -1350,7 +1353,7 @@ def send_start(root: Path, target: str, key: str, text: str, ticket: str | None)
     if to.startswith("ws_") and tickets.acting_actor().startswith("agent:"):
         if n := relay_space.next_hops(root, to, ticket, None):
             body["hops"] = n
-    return relay._message(root, to, "start", body, ticket)
+    return relay._message(root, to, "start", body, ticket, by=tickets.acting_actor(by))
 
 
 from orch import relay  # noqa: E402  (see the module text above)
