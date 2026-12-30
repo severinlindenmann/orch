@@ -379,6 +379,31 @@ def test_the_encrypted_copy_saves_a_tickets_lock_and_tmp_files(work, empty):  # 
     assert not {".lock-x", ".tmp-x", "other.lock"} & back
 
 
+def test_a_temp_copy_of_a_key_is_not_in_the_encrypted_copy(work):  # noqa: F811
+    root, _, folder = work
+    files = root / f".orch/tickets/{T}/artifacts"
+    for name in ("server.pem.tmp", "deploy.key.lock"):
+        (files / name).write_bytes(b"x")
+    made(root, folder)
+    assert {"server.pem.tmp", "deploy.key.lock"} <= {*safecopy.status(root)["left_out_names"]}
+
+
+def test_a_tmp_file_another_program_holds_does_not_stop_the_copy(work, monkeypatch):  # noqa: F811
+    """On Windows an open file may refuse every reader: such a file was skipped before it was saved at all."""
+    root, _, folder = work
+    (root / f".orch/tickets/{T}/artifacts/held.tmp").write_bytes(b"x")
+    real = os.open
+
+    def held(path, *args, **kwargs):
+        if str(path).endswith("held.tmp"):
+            raise PermissionError(13, "in use", path)  # as os.open raises it: with what it was given
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(safecopy.os, "open", held)
+    made(root, folder)
+    assert "held.tmp" in safecopy.status(root)["left_out_names"]
+
+
 def test_two_names_that_are_one_here_both_come_back(work, empty):  # noqa: F811
     """A copy from Linux holds Plan.txt and plan.txt; on a Mac or Windows the second gets a name of its own."""
     root, _, folder = work
