@@ -163,6 +163,8 @@ test('group-feed-v1.json: who wrote each line, its words, its files, and whether
     assert.deepStrictEqual({ sender: kind === 'member' ? 'member:' + ws : kind, text: l.text, files: (l.files || []).map((f) => f.name), reply: R.groupReplyTo(g) === c.item.id, ...(l.event ? { event: l.event.kind } : {}) }, c.expect, c.name);
     assert.deepStrictEqual(g.names, vec.names, c.name);
   }
+  // ORCH-6785: a member's question that names its group is a card of the member, never a line of the group
+  for (const c of vec.questions) assert.deepStrictEqual(R.groupItems([c.item]), [], c.name);
 });
 
 // ORCH-5924: a tap on the name of a file that is still on the computer

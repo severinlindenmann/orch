@@ -203,7 +203,8 @@ matches it by `reply_to` = its delegate). The member's allow question to `phones
    The host forwards each to the other members and `phones` (fan-out, `task` kept) and updates the card.
 5. **Approval in the group.** The card answers the **member's own** allow question. The phone builds the card **only
    from that question itself** (never from the host's text or label) and shows answer buttons only when all hold:
-   the question is in the phone's own `/v1/phone/questions`, its `from` = `group_event.ws`, it carries `allow_question: true` (a `relay:allow`
+   the question is in the phone's own `/v1/phone/questions` or came to it as a request on the one feed (ORCH-6785; its answer
+   is then the feed's own, message-standard.md §12.3), its `from` = `group_event.ws`, it carries `allow_question: true` (a `relay:allow`
    question (options `once` / `always` / `no`, shown as Allow once / Always / No)), its `scope` names the host, and it is still open. Then the buttons
    `POST /v1/phone/answer` to it (existing). **Otherwise** (e.g. the phone is not a `phones` receiver of Bank, or any
    check fails) the card says **"Answer in Bank"** with no buttons (messenger review). The host's dashboard never answers
