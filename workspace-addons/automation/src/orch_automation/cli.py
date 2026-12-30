@@ -10,6 +10,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+from orch.plainargs import PlainParser
+
 from . import actions, orchcli, plain, scripts, service
 from .cron import fmt, next_after, valid
 from .listen import NOT_LISTENING
@@ -291,7 +293,7 @@ def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None)
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(
+    ap = PlainParser(
         prog="orch automation",
         description="Starts helper runs: at a time or on a repeat.",
     )

@@ -152,8 +152,7 @@ struct Composer: View {
                                                              card: reply?.request?.workspaceRequest ?? reply?.answering?.message.body.requestCard) {
                 Text(length.words).themeFont(13).foregroundStyle(length.over ? Theme.warn : Theme.muted).accessibilityIdentifier("answer-length")
             }
-            if target == nil { Text(unavailableText).themeFont(13).foregroundStyle(Theme.muted) }
-            else if let note, !hasAudio, !isAnswering {
+            if let note = Self.lineUnderField(hasTarget: target != nil, note: note, hasAudio: hasAudio, answering: isAnswering) {
                 let line = Text(note).themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("composer-note")
                 if let computer { WhenAway(workspace: computer) { _ in EmptyView() } here: { line } } else { line }
             }
@@ -231,6 +230,11 @@ struct Composer: View {
                                 Task { await sendText() }
                             })
             }
+    }
+    /// The quiet line under the field. Without a target the field itself says why (unavailableText), so there is no
+    /// second line with the same words (ORCH-6741).
+    static func lineUnderField(hasTarget: Bool, note: String?, hasAudio: Bool, answering: Bool) -> String? {
+        hasTarget && !hasAudio && !answering ? note : nil
     }
     private var nothingToSend: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && answerFiles.isEmpty }
     /// The files that go with the answer, each with its own remove button.

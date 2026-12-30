@@ -34,8 +34,23 @@ def _number(text):
 def add_parsers(sub, common) -> None:
     r = sub.add_parser("job", parents=[common], help=argparse.SUPPRESS).add_subparsers(dest="sub")
 
+    said = {
+        "start": "start a job: a long command whose progress the ticket shows",
+        "step": "name the step the job is in",
+        "progress": "how far the job is",
+        "artifact": "add a file the job made",
+        "metric": "add a number the job measured",
+        "table": "add a table",
+        "result": "add the result table",
+        "link": "add a link",
+        "log": "add a line to the job's log",
+        "end": "end the job",
+        "done": "end the job: it worked",
+        "fail": "end the job: it did not work",
+    }
+
     def add(name):
-        p = r.add_parser(name, parents=[common], help=argparse.SUPPRESS)
+        p = r.add_parser(name, parents=[common], help=said[name])
         p.add_argument("--job")
         p.add_argument(
             "--token",
@@ -81,10 +96,10 @@ def add_parsers(sub, common) -> None:
         p.add_argument("--summary")
         p.add_argument("--exit", dest="exit_code")
     r.add_parser("run", parents=[common], help=argparse.SUPPRESS).add_argument("rest", nargs="*")
-    p = r.add_parser("list", parents=[common], help=argparse.SUPPRESS)
+    p = r.add_parser("list", parents=[common], help="the jobs of a run or ticket")
     p.add_argument("--run")
     p.add_argument("--ticket")
-    p = r.add_parser("show", parents=[common], help=argparse.SUPPRESS)
+    p = r.add_parser("show", parents=[common], help="one job: its steps, numbers and log")
     p.add_argument("job_id", nargs="?")
     p.add_argument("--job")
 

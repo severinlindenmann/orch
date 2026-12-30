@@ -14,6 +14,8 @@ import shlex
 import sys
 from pathlib import Path
 
+from orch.plainargs import PlainParser
+
 from . import firewall, runstate, setupflags, store
 from . import plan as planmod
 from .fleetfile import Refused, load
@@ -32,9 +34,7 @@ def _secret_check(text: str) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog="orch fleet", description="Set up a whole orch installation from one file."
-    )
+    p = PlainParser(prog="orch fleet", description="Set up a whole orch installation from one file.")
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("apply", help="show (--plan) what the fleet file would change on this server")
     a.add_argument("file", help="the fleet file (fleet.yaml)")

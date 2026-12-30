@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from orch.errors import Refused
+from orch.plainargs import PlainParser
 
 from . import wire
 from . import workspace as ws
@@ -20,7 +21,7 @@ NOT_YOUR_RUN = "Only the helper that works on a ticket can run a command there, 
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    p = PlainParser(
         prog="orch network-reach",
         description="Run single commands on a computer inside a customer's network: with the customer's written ok, for "
         "one ticket at a time, only to the addresses in that ok.",

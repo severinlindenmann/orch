@@ -12,6 +12,8 @@ import threading
 import time
 from pathlib import Path
 
+from orch.plainargs import PlainParser
+
 from . import remote, service, sockets
 from .actions import SELF
 from .data import find_workspace
@@ -112,7 +114,7 @@ def _hand_words(hand, text: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(
+    ap = PlainParser(
         prog="orch dashboard", description="The dashboard of this workspace: tickets, questions and answers."
     )
     ap.add_argument(
