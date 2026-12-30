@@ -8,8 +8,10 @@
 // Text from outside (a call's preview, a file name, a delivery's words, a name) is set as text only, never as markup,
 // and no link in it is clickable (the core already writes https:// as https[:]//).
 const WH_STALE_MS = 20000;  // read again on a page draw when older; the server keeps the relay's answer for a minute
-const whUi = {data:null, at:0, loading:false, again:false, failed:false, filter:'all', q:'', opened:null, more:new Set(), openCalls:new Set(), quotes:new Set(), busy:new Set()};
+const whUi = {data:null, at:0, loading:false, again:false, failed:false, filter:'all', q:'', opened:null, more:new Set(), openCalls:new Set(), quotes:new Set(), busy:new Set(), answered:new Set()};
 const whArr = v => Array.isArray(v) ? v : [];
+// the calls that wait for the person; one just answered here is gone at once, whatever an older list says (ORCH-6731)
+const whHeld = d => whArr(d?.held).filter(x => !whUi.answered.has(x.message));
 const WH_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const WH_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WH_REASONS = {
@@ -75,7 +77,7 @@ const whTicketLink = w => w.ticket
 
 // ---- one model for the page: every webhook as an item, its events newest first
 function whItems(d) {
-  const calls = whArr(d?.calls), held = whArr(d?.held), cut = Date.now() - 3 * 24 * 3600 * 1000;
+  const calls = whArr(d?.calls), held = whHeld(d), cut = Date.now() - 3 * 24 * 3600 * 1000;
   const byHook = new Map();
   for (const c of calls) { if (!byHook.has(c.webhook)) byHook.set(c.webhook, []); byHook.get(c.webhook).push(c); }
   const items = [];
@@ -161,7 +163,7 @@ function whHeldCard(x) {
 // ---- the rows of a drawer
 const whFact = (label, ...value) => h('div', {className:'rlog-fact'}, h('span', {className:'muted'}, label), h('span', {className:'grow'}, ...value));
 function whCallRow(it, c) {
-  const w = it.w, held = c.did === 'held' && whArr(whUi.data?.held).some(x => x.message === c.id);
+  const w = it.w, held = c.did === 'held' && whHeld(whUi.data).some(x => x.message === c.id);
   const problem = whCheckOf(c) !== 'safe' && whCheckOf(c) !== 'none';
   const link = whTicketLink(w);
   const check = whCheckOf(c);
@@ -245,7 +247,7 @@ function webhooksPage() {
       ? pageNotice({tone:'error', what:'Can’t show the webhooks right now.', still:'Nothing was changed.', action:h('button', {type:'button', className:'btn primary sm', 'data-wh-retry':'', 'data-key':'wh-error'}, 'Try again'), dataKey:'wh-error-notice'})
       : h('div', {className:'stack', 'data-key':'wh-loading', 'aria-busy':'true'}, skeletonFor('section')));
   }
-  const all = whItems(d), held = whArr(d.held).slice().sort((a, b) => whMs(b.at) - whMs(a.at));
+  const all = whItems(d), held = whHeld(d).sort((a, b) => whMs(b.at) - whMs(a.at));
   if (!whUi.opened) whUi.opened = new Set(all.slice(0, 2).map(it => it.id));
   const empty = !all.length && !held.length;
   // ORCH-4802: a relay never connected is no error: one empty page with its one step (R1.1)
@@ -285,13 +287,14 @@ function webhooksPage() {
 // ---- clicks
 // Drop and Release answer the call's question card on its ticket, as the signed-in person: the same op as a click on the card
 async function whAnswer(message, word) {
-  const x = whArr(whUi.data?.held).find(k => k.message === message);
-  const q = whArr(ticketOf(x?.ticket)?.questions).find(k => k.id === x.question);
+  const x = whHeld(whUi.data).find(k => k.message === message);
+  const q = whArr(ticketOf(x?.ticket)?.questions).find(k => k.id === x?.question);
   if (!x || !q?.digest) { window.orch.toast('This call was already answered. The page shows the newest state.', 'error'); await webhooksLoad(true); return; }
   whUi.busy.add(message); render();
   const r = await act('answer', {ticket:x.ticket, question:x.question, digest:q.digest, answer:word});
   whUi.busy.delete(message);
   if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); await webhooksLoad(true); render(); return; }
+  whUi.answered.add(message); render();
   window.orch.toast(word === 'Drop' ? 'Dropped. The ticket is not woken.' : 'Released. The helper reads it as data.', 'ok');
   await webhooksLoad(true);
 }

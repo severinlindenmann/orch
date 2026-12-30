@@ -112,7 +112,8 @@ if (typeof module === 'object' && module.exports) {
       // after a press the choice shows from its top, so the title and Starting… are seen, never under the pane header
       // (ORCH-1361): the button pressed may sit lower in a short pane that was scrolled to reach it
       const top = () => { const pb = host.closest('.live-pb'); if (pb) pb.scrollTop = 0; };
-      built.set(host, window.UI.startButton(host, {ticket:t.id, inline:true, send:(op, args) => { top(); return act(op, args, {quiet:true}); },
+      built.set(host, window.UI.startButton(host, {ticket:t.id, inline:true, before:ops => window.liveFreshBefore?.(t.id, ops) || [],
+        send:async (op, args) => { top(); const r = await act(op, args, {quiet:true}); if (op === 'run.send' && r?.ok) window.liveFreshSent?.(t.id, args.text); return r; },
         toast:(text, kind, again) => window.orch?.toast?.(text, kind || 'ok', again), ...facts}));
     });
   };
