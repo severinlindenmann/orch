@@ -83,7 +83,7 @@ def test_the_manager_takes_no_slot_and_never_waits_in_line(proj, run, monkeypatc
 
 @pytest.mark.parametrize("by", ["human:t", "agent:claude"])
 def test_a_busy_computer_or_a_full_disk_never_holds_the_manager(proj, monkeypatch, by):
-    """ORCH-6797: "Manager did not start: the computer is very busy (41 'xcodebuild' at once)". """
+    """ORCH-6797: "Manager did not start: the computer is very busy (41 'xcodebuild' at once)"."""
     mid = tickets.ensure_manager(proj, "human:t")
     for why in ("the computer is very busy", "the disk is almost full"):
         monkeypatch.setattr(runs_live, "_pressure", lambda root, why=why: why)
