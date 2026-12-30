@@ -357,19 +357,25 @@ class Revisions:
         before, self.card_marks = self.card_marks, marks
         return [t for t, m in marks.items() if before.get(t) != m]
 
+    def look_at_cards(self):
+        """Tell the state cache which tickets with a card changed. In the watcher's own thread: between two looks at
+        every file, and between the other changed tickets the cache reads (ORCH-6693)."""
+        if self.cards is None:
+            return
+        moved = []
+        try:
+            moved = self._cards_moved()
+            if moved:
+                self.on_cards(moved)
+        except Exception:  # noqa: BLE001 - the watcher keeps running; the next look tries these again
+            for tid in moved:
+                self.card_marks.pop(tid, None)
+
     def _pause(self, rest):
         """The rest between two looks at every file; the tickets with a card are looked at meanwhile."""
         end = time.monotonic() + rest
         while True:
-            if self.cards is not None:
-                moved = []
-                try:
-                    moved = self._cards_moved()
-                    if moved:
-                        self.on_cards(moved)
-                except Exception:  # noqa: BLE001 - the watcher keeps running; the next look tries these again
-                    for tid in moved:
-                        self.card_marks.pop(tid, None)
+            self.look_at_cards()
             left = end - time.monotonic()
             with self.condition:
                 if not self.clients or self.closed or left <= 0:

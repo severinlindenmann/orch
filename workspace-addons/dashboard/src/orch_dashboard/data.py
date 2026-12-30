@@ -3338,11 +3338,14 @@ def patch_ticket(root: Path, orch_bin: str | None, state: dict, tid: str) -> dic
     return None if unread else out
 
 
-def patch_tickets(root: Path, orch_bin: str | None, state: dict, tids: list[str]) -> tuple[dict, set[str]]:
+def patch_tickets(
+    root: Path, orch_bin: str | None, state: dict, tids: list[str], beside: int | None = None
+) -> tuple[dict, set[str]]:
     """patch_ticket for clicks that wait at the same moment: (the copy, the tickets that cannot be read). What
     costs the same for one ticket as for ten (the look at the ticket files, the totals, the revision) is done once
     (ORCH-5740: on a slow computer it took longer than the time between two clicks, so each click waited longer
-    than the one before)."""
+    than the one before). `beside`: how many other changed tickets are read in too (CATCH_UP)."""
+    beside = CATCH_UP if beside is None else beside
     out, unread, moves = state, set(), []
     with _reuse_index():  # begun after these clicks wrote their tickets, so the one look holds them all
         for tid in dict.fromkeys(tids):
@@ -3358,9 +3361,11 @@ def patch_tickets(root: Path, orch_bin: str | None, state: dict, tids: list[str]
             # what else changed: a full build no longer follows at once, so this copy is what a reload shows
             near = {t.get("parent") for move in moves for t in move}
             for tid in [i for i in _behind(rows, out, near) if i not in tids][:CATCH_UP]:
+                if beside < 1:
+                    break
                 got = _patch_one(root, orch_bin, out, tid)
-                if got is not None:
-                    out = got[0]
+                if got is not None:  # one that cannot be read never holds up the next
+                    out, beside = got[0], beside - 1
         if out is state:
             return state, unread
         if rows is not None:
@@ -3556,11 +3561,14 @@ def without_cards(state: dict, tids: list[str]) -> dict:
     return {**out, "rev": state_rev(out)}
 
 
-def catch_up(root: Path, orch_bin: str | None, state: dict) -> dict | None:
-    """The copy with what changed outside a click read in (state_cache: while clicks hold the full build back); None
-    when it holds everything already."""
-    out, _unread = patch_tickets(root, orch_bin, state, [])
-    return None if out is state else out
+def rows_read(before: dict, after: dict) -> list[str]:
+    """The tickets a quick copy (`after`) shows otherwise than the copy it was made from."""
+    held = {t["id"]: t for t in before.get("tickets") or []}
+    return [
+        t["id"]
+        for t in after.get("tickets") or []
+        if (old := held.get(t["id"])) is not t and old != t  # an unchanged row is the same object
+    ]
 
 
 def _starts_waits(root: Path) -> bool | None:
