@@ -38,6 +38,11 @@ MAX_HOSTS = 50
 _LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
 _HOST = re.compile(rf"^(?=.{{1,253}}\Z){_LABEL}(\.{_LABEL})*(:[0-9]{{1,5}})?\Z")
 _TID = re.compile(r"^t_[a-z0-9]{1,32}\Z")
+# the engines give a helper its way out and its temp folder by these names alone (`env -i` drops them)
+CLEARED_ENV = (
+    " A command that clears the environment (such as env -i) must pass on HTTP_PROXY, HTTPS_PROXY and "
+    "TMPDIR, or it reaches no address and has no temp folder."
+)
 
 # One engine per system, in the module named here (sandboxrun says what it must offer): the step that builds
 # it sets `limits` once every escape test passes there.
@@ -392,6 +397,7 @@ def prompt_lines(root: Path | None, tid: str | None = None) -> list[str]:
         start_line(root, tid)
         + " Never try to get around it; ask the person on your ticket instead. Write what you find beside "
         "your work on this ticket (orch log): you cannot make or change other tickets."
+        + (CLEARED_ENV if limiting(root, tid) else "")
         + (sandbox_allow.prompt_line(root, tid) if tid and limiting(root, tid) else "")
     ]
 
