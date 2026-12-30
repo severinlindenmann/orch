@@ -58,13 +58,43 @@ tests of the iOS app run in CI only (only in a workspace that holds an iPhone ap
 `.xcworkspace` folder, or a CI workflow that runs `xcodebuild`, up to three folders deep), and orch refuses a helper's command that starts an iOS Simulator or an Xcode
 build (`xcodebuild`, `xcrun simctl boot`, the Simulator app) with the name of the CI workflow to use instead. Only
 a person changes the setting. It reads the command as text: a script that runs `xcodebuild` is not seen.
-The helper sandbox (off by default; being built, ORCH-4110) limits which files and addresses a helper reaches:
+The helper sandbox (off by default, ORCH-4110) limits which files and addresses a helper reaches:
 `orch config set sandbox.mode on` (`required` refuses a start this computer cannot limit), `sandbox.network
 off|list|open`, and `sandbox.hosts a.example,b.example` for `list`. It is kept in the orch home, not in the workspace.
 A ticket can only narrow it: `orch config set sandbox.network off --ticket <id>` (`workspace` follows the workspace
 again). A helper may make it stricter; only a person loosens it, in a terminal of their own. While it is on, every start
-says what it limits, and "Not limited yet" until the part for that system is built; `python -m orch.sandboxescape` shows
-which ways out are open on this computer.
+says what it limits. macOS and Linux limit it (Linux needs `bwrap`, bubblewrap); Windows says "Not limited yet".
+`python -m orch.sandboxescape` shows which ways out are open on this computer.
+While it is on, `orch copy make` and `orch copy update` work inside, but orch does not run the setup command of a new
+copy: it says which one to run there first. The settings of agent tools and editors (`.claude`, `.vscode`, `.envrc`)
+stay closed in the workspace and in the copy: a merge that changes them there needs a person. So do git's
+hooks and settings, a hooks folder or further settings file those name (also in submodules and further working copies),
+every link on the way there, the script a linked hook leads to, `.github/hooks` and the git folders of submodules.
+Not closed: what a hook calls (`npm test`, a script of the project) and programs git's settings name (a file watcher
+or filter in the project). Look at a helper's changes to those before you commit.
+A helper that works in a copy of the workspace only looks into the workspace itself. A copy made in this run
+gets that from the helper's next start on, so look at its changes before you open it in an editor. `orch lock` works across helpers. A lock another Linux process space holds
+is freed only by its age (5 minutes), as nobody can see from outside whether its holder still runs.
+Of the workspace's `.orch` folder a helper reads only named parts (tickets, inbox, settings); secrets, recorded
+conversations, messages, people and the add-ons' data stay closed. The folder above another orch workspace inside this one cannot
+be moved while a helper works. On a Mac a helper copies folders file by file, never as one clone.
+A workspace with more than 200,000 folders in it starts no limited helper: orch could not check them all. A folder orch
+itself cannot open is closed for the helper too.
+While it is on, a helper's orch commands work for its own ticket only: it reads other tickets, but changes no other
+ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
+answer its own question. It may make the sandbox of its own ticket stricter.
+A helper that needs a closed folder or address asks for it with `orch ask <ticket> "<why>" --folder <path>` (or
+`--address <name>`) and goes on with its other steps. The ticket shows what it was stopped at. **Allow for this ticket**
+is a person's click only (someone who may start work); it holds for that ticket until it is done, and **Take back** ends it
+(`orch answer <ticket> <question> --take-back`). A folder is to look only and opens when the helper starts next; an address
+opens and closes at once. Hidden folders, your home folder as a whole, folders of the system and orch workspaces can't be
+allowed. What the helper knows can also be sent to an address you allow.
+While it is on, a helper also starts clean: only listed environment settings, a private folder of its own as home and
+settings folder (your instructions, skills and plain settings copied in, never back; plugins stay out), and your
+subscription's sign-in without the part that renews it (orch passes a renewed one on). It never gets your GitHub
+sign-in. For git and `gh` make a fine-grained token on GitHub for this workspace's repositories only and store it:
+`orch secret add github-sandbox --type token`. Store it again after a new project came into the workspace. orch refuses a token
+that opens private repositories of other work; which public ones it may write, GitHub does not say.
 Any number of helpers may work at once. To allow fewer, run `orch config set workspace.live_max 3`
 (2 to 20; `none` is no limit again; while a number is set, Settings > Limits shows it too): the next start waits in line
 until one is finished.

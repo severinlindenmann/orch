@@ -113,6 +113,15 @@ document.addEventListener('scroll',e=>{if(e.target.classList?.contains('tabs'))t
 document.addEventListener('click',e=>{const row=e.target.closest?.('.tabs');if(!row)return;if(e.target===row){if(row.dataset.moreEnd!==undefined&&e.clientX>row.getBoundingClientRect().right-32)row.scrollBy({left:Math.round(row.clientWidth*.7),behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});return}const tab=e.target.closest('button,a');if(tab&&row.dataset.more!==undefined)tabReveal(row,tab)});
 // By keyboard too (ORCH-5118): a browser leaves a tab that shows only in part where it is, so its ring was cut. Not on a press: the tab would move away under the pointer.
 document.addEventListener('focusin',e=>{const row=e.target.closest?.('.tabs'),tab=e.target.closest?.('button,a');if(row&&tab&&row.dataset.more!==undefined&&tab.matches(':focus-visible'))tabReveal(row,tab)});
+/* UI.textOf(bytes, cut): the letters of a text file. Excel on Windows saves a table in Windows letters, not UTF-8: that is what a
+   file is when UTF-8 can read none of its special letters. cut: the end is missing, maybe in the middle of a letter (ORCH-6583).
+   UI.tableSep(text, name): what parts the columns. A Swiss or German Excel writes ; and "Text" is saved with tabs: it is the
+   one that is in the first line and as often in the lines below it (the first ten count). publish/web/file.js does the same. */
+UI.textOf=(bytes,cut)=>{try{return new TextDecoder('utf-8',{fatal:true}).decode(bytes,{stream:!!cut})}catch(_){const text=new TextDecoder().decode(bytes);return /[^\x00-\x7f\ufffd]/.test(text)?text:new TextDecoder('windows-1252').decode(bytes)}};
+UI.tableSep=(text,name)=>{const none=()=>({'\t':0,';':0,',':0}),lines=[];let line=none(),q=false,used=false;text=String(text||'');
+ for(let i=0;i<text.length&&lines.length<10;i++){const c=text[i];if(c==='"'){q=!q;used=true}else if(!q&&(c==='\n'||c==='\r')){if(used)lines.push(line);line=none();used=false}else{if(!q&&c in line)line[c]++;used=true}}
+ if(used&&lines.length<10)lines.push(line);const first=lines[0]||none();if(/\.tsv$/i.test(name||'')&&first['\t'])return '\t';
+ const same=sep=>lines.filter(l=>l[sep]===first[sep]).length;return Object.keys(first).filter(sep=>first[sep]).sort((a,b)=>same(b)-same(a)||first[b]-first[a])[0]||','};
 function init(){menus();$$('details.menu-layer').forEach(layer);$$('input.switch').forEach(n=>n.setAttribute('role','switch'));$$('[role=tablist]').forEach(g=>$$('[role=tab]',g).forEach(b=>b.tabIndex=b.getAttribute('aria-selected')==='true'?0:-1))}
 document.addEventListener('DOMContentLoaded',()=>{init();fitSoon();tabRowsSoon();document.fonts?.ready?.then(tabRowsSoon);new MutationObserver(fitSoon).observe(document.body,{attributes:true});new MutationObserver(()=>{init();fitSoon();tabRowsSoon()}).observe(document.body,{childList:true,subtree:true})});
 })();

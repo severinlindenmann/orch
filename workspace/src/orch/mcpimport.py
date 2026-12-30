@@ -66,7 +66,7 @@ def found(root: Path, *, account_home: Path | None = None, environ: dict | None 
     print only public()."""
     env = os.environ if environ is None else environ  # not a copy: Windows looks names up in any case
     there = mcplist.workspace_servers(root)
-    admin = mcplist.admin_servers(root)
+    admin = mcplist.admin_names(root)
     out = []
     for tool, label, spec in tools(root):
         mine = {}
@@ -397,7 +397,7 @@ def move(
     if rename and len(names) != 1:
         raise Refused("--as gives one server another name: name one server.")
     rows = found(root, account_home=account_home, environ=environ)
-    there, admin = mcplist.workspace_servers(root), mcplist.admin_servers(root)
+    there, admin = mcplist.workspace_servers(root), mcplist.admin_names(root)
     todo: dict[str, dict] = {}
     variables: dict[str, str] = {}
     for name in names:

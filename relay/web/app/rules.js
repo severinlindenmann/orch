@@ -311,6 +311,16 @@
         const files = atts.filter((a) => a && a.blob_id && ids.includes(a.blob_id)).map((a) => ({ blob_id: a.blob_id, name: a.name || a.title, size: a.size, ...(a.mime ? { mime: a.mime } : {}) }));
         return { id: m.id, at: m.created_at, seq: b.group.seq == null ? null : b.group.seq, sender, text: b.text || '', ...(b.origin && b.origin.id ? { origin: b.origin.id } : {}), event: b.group_event || null, task: b.task || null, ...(files.length ? { files } : {}), quiet: !!(b.update && ['ack', 'working', 'note'].includes(b.update.kind)), to: m.to, from: m.from };
       });
+      // a file that came with a person's text (echo_of names that text) stands in the bubble of its words; a text
+      // that was only a file is one bubble, without the file's name as its words
+      for (const m of x.msgs) {
+        const of = m.body.echo_of, l = lines.find((n) => n.id === m.id);
+        if (!of || !l || !l.files) continue;
+        const words = lines.find((n) => n !== l && n.origin === of);
+        if (!words) { l.origin = of; l.text = ''; continue; }
+        words.files = [...(words.files || []), ...l.files];
+        lines.splice(lines.indexOf(l), 1);
+      }
       const lastText = [...lines].reverse().find((l) => !l.quiet && !l.event && l.text);
       const who = (l) => (l.sender === 'you' ? 'You' : l.sender === 'other' ? 'Someone else' : names[l.sender.split(':')[1]] || 'Workspace');
       out.push({ key: x.key, host: x.host, id: x.id, ticket: x.ticket, title: cleanName(g.title).slice(0, 120), members: g.members.map((mb) => ({ ws: mb.ws, name: names[mb.ws], added_by: mb.added_by || null, joined_at: mb.joined_at || null })), hostName, names, externals, closed, lines, last: lastText ? { at: lastText.at, text: who(lastText) + ': ' + String(lastText.text).split('\n')[0] } : null, at: lines.length ? lines[lines.length - 1].at : null });

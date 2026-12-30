@@ -11,14 +11,14 @@ from . import act
 from . import problems as storage
 
 STATE = {
-    "off": ("Sync is off", "neutral"),
-    "never": ("Sync is on, nothing synced yet", "neutral"),
-    "synced": ("Everything is synced", "good"),
-    "syncing": ("Syncing now", "neutral"),
-    "paused": ("Sync is paused, something needs you", "needs-you"),
+    "off": ("Backup is off", "neutral"),
+    "never": ("No backup yet", "neutral"),
+    "synced": ("Everything is backed up", "good"),
+    "syncing": ("Backing up now", "neutral"),
+    "paused": ("Backup is paused, something needs you", "needs-you"),
     "offline": (storage.LIST[storage.OFFLINE].status.split(". ")[0], "warn"),  # the one list's words
     "problem": (
-        "Sync can't send the backup, something needs you",
+        "Backup can't send your copy, something needs you",
         "needs-you",
     ),  # the line is the problem's own
 }
@@ -90,9 +90,9 @@ def build(root, settings, now=None):
         else:
             rows.append({"label": "Backed up to", "value": clean(f"{place(s)}, last time {last}", 120)})
         rows.append({"label": "Status", "value": clean(text, 120), "tone": tone})
-        rows.append({"label": "Last synced", "value": local_time(s["last_ok"])})
+        rows.append({"label": "Last backup", "value": local_time(s["last_ok"])})
         if s.get("next_run"):
-            rows.append({"label": "Next sync", "value": local_time(s["next_run"])})
+            rows.append({"label": "Next backup", "value": local_time(s["next_run"])})
         rows.append({"label": "Where", "value": clean(f"This computer: the {s['folder']} folder", 120)})
         if s["mode"] == "remote" and s["remote"]:
             rows.append({"label": "Your own storage", "value": clean(s["remote"], 120)})
@@ -133,7 +133,7 @@ def build(root, settings, now=None):
         blocks.append(
             {
                 "type": "list",
-                "title": "Last 5 syncs",
+                "title": "Last 5 backups",
                 "items": [
                     {
                         "title": f"{local_time(e['at'])}: {clean(e['text'])}",
@@ -143,19 +143,19 @@ def build(root, settings, now=None):
                 ],
             }
         )
-    problems = s["not_synced"]
+    problems, more = s["not_synced"], s.get("not_synced_more", 0)
     if problems:
         blocks.append(
             {
                 "type": "list",
-                "title": f"Kept here, not synced \u00b7 {len(problems)}",
+                "title": f"Not backed up \u00b7 {len(problems) + more}",
                 "items": [
                     {"title": clean(p["name"]), "subtitle": clean(p["why"]), "tone": "warn"}
                     if p["why"]
                     else {"title": clean(p["name"]), "tone": "warn"}
-                    for p in problems[:50]
+                    for p in problems
                 ],
-                "more": max(0, len(problems) - 50),
+                "more": more,
             }
         )
     view = {
@@ -165,7 +165,7 @@ def build(root, settings, now=None):
     }
     if unreadable:
         view.update(
-            notice="Can\u2019t read sync status. The saved setting is shown above. Nothing here was changed.",
+            notice="Can\u2019t read the backup status. The saved setting is shown above. Nothing here was changed.",
             notice_tone="warn",
             button={"label": "Try again", "action": {"op": "addon.refresh"}},
         )

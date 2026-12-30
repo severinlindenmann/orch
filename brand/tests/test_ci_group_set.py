@@ -589,9 +589,11 @@ def test_a_group_whose_broken_tests_cannot_be_picked_is_sent_to_github(tmp_path,
         monkeypatch.setattr(light, "changed", lambda base, files=files: files)
         assert light.main(["--group"]) == 0, files
         assert not any(re.match(json.loads(out.read_text())["pattern"], f) for f in files), files
-    # by hand with every workspace test nothing is left unpicked
-    monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/cli.py"])
+    # by hand with every workspace test nothing is left unpicked; cli.py still needs the message flows (ORCH-6650)
+    monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/tickets_files.py"])
     assert light.main(["--group", "--all-tests"]) == 0
+    monkeypatch.setattr(light, "changed", lambda base: ["workspace/src/orch/cli.py"])
+    assert light.main(["--group", "--all-tests"]) == light.GITHUB_ONLY_EXIT
 
 
 def test_the_queue_is_told_what_only_github_checks(tmp_path, monkeypatch):

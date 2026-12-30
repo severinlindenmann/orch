@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import test_run_wrap
 
-from orch import adapters, cli, config, runs, runs_live, tickets
+from orch import adapters, cli, config, runs, runs_live, sandbox, startnote, tickets
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="detached wrapper tests use shell stubs")
 
@@ -183,6 +183,21 @@ def test_a_start_while_prepare_waits_in_line_makes_the_place_one_for_the_work(pr
     runs_live._queue_for_slot(proj, tid, "human:t", "human:t asked for more work.", "normal")
     items = [i for i in runs.undelivered(proj, tid) if i.get("via") == "slots"]
     assert len(items) == 1 and "prepare" not in items[0] and items[0]["priority"] == "normal"
+
+
+@pytest.mark.parametrize("prepare", [True, False])
+def test_a_waiting_start_stays_noted_while_a_prepare_run_works(proj, run, helper, prepare):
+    """ORCH-6575: with the sandbox on anywhere here, a start that is not noted leaves the line."""
+    helper("nothing")
+    sandbox.set_value(proj, "sandbox.mode", "on", True, tid=_new(run, "Another one"))
+    tid = _new(run)
+    runs_live._queue_for_slot(proj, tid, "human:t", "Go", start={"mode": "oneshot"})
+    runs.start(proj, tid, "human:t", mode="oneshot", _prepare=prepare)
+    left = startnote._entry(proj, tid).get("line", [])
+    assert [i["text"] for i in left] == (["Go"] if prepare else [])
+    end = time.monotonic() + 25
+    while runs.snapshot(proj, tid).held and time.monotonic() < end:
+        time.sleep(0.05)
 
 
 def test_a_prepare_run_that_died_reads_not_prepared_yet(proj, run, helper):
