@@ -353,3 +353,147 @@ def test_their_next_message_is_no_way_out_for_the_result(proj, run, rel, task):
     assert (_told(run, rel), len(_files(rel))) == ((0, 0), 0)
     _click(proj, run, tid)
     assert (_told(run, rel), len(_files(rel))) == ((1, 1), 0)
+
+
+def _accepted_with_a_file(proj, run, rel, task, monkeypatch):
+    """Accepted with one result file; returns (ticket, the file, the bytes of every file that leaves)."""
+    _on(proj)
+    tid = task()
+    _file_on(proj, rel, tid, role="result")
+    _click(proj, run, tid)
+    left, send = [], relay.send_file
+
+    def seen(root, to, path, *a, **k):
+        left.append(path.read_bytes())
+        return send(root, to, path, *a, **k)
+
+    monkeypatch.setattr(relay, "send_file", seen)
+    return tid, tickets.tickets_dir(proj) / tid / "evidence" / "notes.txt", left
+
+
+@pytest.mark.parametrize("how", ["overwritten", "removed"])
+def test_a_result_file_changed_after_the_accept_sends_nothing(proj, run, rel, task, monkeypatch, how):
+    tid, f, left = _accepted_with_a_file(proj, run, rel, task, monkeypatch)
+    f.write_text("other numbers", encoding="utf-8") if how == "overwritten" else f.unlink()
+    assert (_told(run, rel), left) == ((0, 0), [])
+    # orch writing the ticket afterwards does not take the new file in
+    tickets.apply_op(
+        proj, tid, lambda t: tickets.add_history(t, "agent:relay", "x", "relay"), by=tickets.SYSTEM
+    )
+    assert (_told(run, rel), left) == ((0, 0), [])
+    f.write_text("private numbers", encoding="utf-8")  # as it was accepted
+    assert (_told(run, rel), left) == ((1, 1), [b"private numbers"])
+
+
+def test_a_file_that_was_not_here_at_the_accept_does_not_go_later(proj, run, rel, task, monkeypatch):
+    """A Done given on another computer: result files are not synced, so none is here to be accepted."""
+    _on(proj)
+    tid = task()
+    _file_on(proj, rel, tid, role="result")
+    f = tickets.tickets_dir(proj) / tid / "evidence" / "notes.txt"
+    f.unlink()
+    _click(proj, run, tid)
+    f.write_text("other numbers", encoding="utf-8")
+    assert (_told(run, rel), len(_files(rel))) == ((0, 0), 0)
+
+
+def test_a_file_missing_at_the_accept_is_not_taken_in_by_a_later_write(proj, run, rel, task):
+    """It appears between orch's look at the accept and its write."""
+    _on(proj)
+    tid = task()
+    _file_on(proj, rel, tid, role="result")
+    f = tickets.tickets_dir(proj) / tid / "evidence" / "notes.txt"
+    f.unlink()
+    _click(proj, run, tid)
+    f.write_text("other numbers", encoding="utf-8")
+    startnote.accepted(proj, tickets.load(proj, tid), startnote.KEPT)
+    assert not startnote.accepted_here(proj, tickets.load(proj, tid))
+
+
+def test_the_bytes_that_leave_are_the_ones_that_were_checked(proj, run, rel, task, monkeypatch):
+    _, f, left = _accepted_with_a_file(proj, run, rel, task, monkeypatch)
+    read = relay._result_files
+
+    def then_overwritten(*a, **k):
+        got = read(*a, **k)
+        f.write_text("other numbers", encoding="utf-8")
+        return got
+
+    monkeypatch.setattr(relay, "_result_files", then_overwritten)
+    _told(run, rel)
+    assert left in ([], [b"private numbers"])
+
+
+def test_a_new_title_waits_for_the_accept(proj, run, rel, task):
+    _on(proj)
+    tid = task()
+    made = tickets.load(proj, tid)["title"]
+    _edit(proj, tid, lambda t: t.update(title="The letter says 412", status="review"))
+    assert relay.ticket_line(proj, tid)["title"] == made
+    for _ in range(3):
+        run("relay", "inbox")
+    assert "412" not in json.dumps([m["body"].get("task") for m in sent(rel, to=FIN)])
+    assert "412" not in json.dumps([m["body"].get("ticket_line") for m in sent(rel, to=FIN)])
+    _click(proj, run, tid)
+    assert relay.ticket_line(proj, tid)["title"] == "The letter says 412"
+
+
+def test_a_title_changed_after_the_accept_does_not_leave(proj, run, rel, task):
+    _on(proj)
+    tid = task()
+    made = tickets.load(proj, tid)["title"]
+    _click(proj, run, tid)
+    _edit(proj, tid, lambda t: t.update(title="Renamed 977"))
+    assert relay.ticket_line(proj, tid)["title"] == made
+    for _ in range(3):
+        run("relay", "inbox")
+    assert "977" not in json.dumps([m["body"].get("ticket_line") for m in sent(rel, to=FIN)])
+    assert "977" not in json.dumps([m["body"].get("task") for m in sent(rel, to=FIN)])
+
+
+@pytest.mark.parametrize("how", ["closed in the file", "could not start"])
+def test_no_part_of_a_message_has_the_new_title(proj, run, rel, task, how):
+    _on(proj)
+    tid = task()
+    _edit(proj, tid, lambda t: t.update(title="Renamed 977"))
+    NO_RESULT[how](proj, tid)
+    for _ in range(3):
+        run("relay", "inbox")
+    assert "977" not in json.dumps([m["body"] for m in sent(rel, to=FIN)])
+
+
+def test_a_file_that_proves_two_steps_is_read_once(proj, run, rel, task, monkeypatch):
+    from orch import safefile
+
+    _on(proj)
+    tid = task()
+    _file_on(proj, rel, tid, role="result")
+
+    def twice(t):
+        t["checklist"].append({**t["checklist"][0], "id": "c2"})
+
+    tickets.apply_op(proj, tid, twice, by="agent:test")
+    reads, read = [], safefile.read_ticket_file
+    monkeypatch.setattr(safefile, "read_ticket_file", lambda *a: reads.append(a) or read(*a))
+    got = relay._result_files(proj, tickets.load(proj, tid))
+    assert ([n for n, _ in got], len(reads)) == (["notes.txt", "notes.txt"], 1)
+
+
+def test_one_more_result_file_added_by_the_person_after_the_accept(proj, run, rel, task):
+    _on(proj)
+    tid = task()
+    folder = tickets.tickets_dir(proj) / tid / "evidence"
+
+    def add(name, t):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(name, encoding="utf-8")
+        ref = f".orch/tickets/{tid}/evidence/{name}"
+        ev = {"type": "file", "ref": ref, "role": "result", "at": tickets.now(), "by": ME}
+        step = {"id": f"c{len(t['checklist']) + 1}", "text": name, "done": True, "evidence": [ev]}
+        t["checklist"].append(step)
+
+    for name in ("a.txt", "b.txt", "c.txt"):
+        tickets.apply_op(proj, tid, lambda t, name=name: add(name, t), by="agent:test")
+    _click(proj, run, tid)
+    tickets.apply_op(proj, tid, lambda t: add("d.txt", t), by=ME)
+    assert startnote.accepted_here(proj, tickets.load(proj, tid))
