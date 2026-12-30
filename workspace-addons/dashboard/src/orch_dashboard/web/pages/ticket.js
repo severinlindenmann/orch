@@ -2106,6 +2106,7 @@ const sandboxName = x => x.kind === 'folder' ? 'Folder “' + clean(String(x.sho
 // ORCH-6767: an answer on its way is not sent again (Enter repeats the click a mouse is held back from), and the keyboard
 // stays with the card after it.
 const sandboxSending = new Set();
+let sandboxMovedAt = 0;  // when the keyboard was last moved to another button
 async function sandboxAct(op, args, done) {
   const key = args.ticket + ' ' + args.question;
   if (sandboxSending.has(key)) return;
@@ -2129,17 +2130,19 @@ function sandboxKeep(spot, ticket, {ok, allowed}) {
   if (!spot) return;
   const at = document.activeElement;
   if (at && at !== document.body && at !== spot.from && at.isConnected) return;  // the person went on to something else
+  if (!ok && spot.from.isConnected) return;  // not saved: the same button, never from Don't allow on to Allow
   if (!document.querySelector(`[data-key="ticket-page-${ticket}"]`)) return;
   const i = spot.rows.indexOf(spot.row);
   const next = [...spot.rows.slice(ok ? i + 1 : i), ...spot.rows.slice(0, i).reverse()]
     .map(row => document.querySelector(`[data-key="${spot.box}"] [data-key="${row}"] button:not([disabled])`)).find(Boolean);
   const head = (ok && allowed && document.getElementById('sandbox-allowed-h-' + ticket)) || document.querySelector('.ticket-page h1');
+  if (next) sandboxMovedAt = Date.now();
   (next || head)?.focus({preventScroll:true});
 }
-// A key held down would answer the place the keyboard moves to next as well.
+// A key held down, or pressed again right after the keyboard moved on, would answer the next place unread.
 function sandboxButton(label, cls, click, attrs) {
   const node = ticketButton(label, cls, click, attrs);
-  node.onkeydown = e => { if (e.repeat) e.preventDefault(); };
+  node.onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && (e.repeat || Date.now() - sandboxMovedAt < 1000)) e.preventDefault(); };
   return node;
 }
 // Why the buttons are grey for this person (owneronly.js), in words on the card: a phone shows no hover text.

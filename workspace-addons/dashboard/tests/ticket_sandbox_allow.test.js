@@ -94,8 +94,9 @@ test('a second press while the answer is being saved sends nothing', async () =>
 test('a held-down Enter answers nothing more', () => {
   let stopped = 0;
   const allow = buttons(page().ticketStopped(ticket([ADDRESS])))[0];
-  allow.onkeydown({repeat:false, preventDefault:() => stopped++});
-  allow.onkeydown({repeat:true, preventDefault:() => stopped++});
+  allow.onkeydown({key:'Enter', repeat:false, preventDefault:() => stopped++});
+  allow.onkeydown({key:'Tab', repeat:true, preventDefault:() => stopped++});
+  allow.onkeydown({key:'Enter', repeat:true, preventDefault:() => stopped++});
   assert.equal(stopped, 1);
 });
 
@@ -107,7 +108,7 @@ test('after an answer the keyboard stays with the card', () => {
   let there = {};
   c.document = {body, activeElement:body,
     querySelector:sel => there[sel] || null, getElementById:id => there['#' + id] || null};
-  const spot = {from:{}, box:'sandbox-ask-t_a00001', row:'sandbox-q1', rows:['sandbox-q1', 'sandbox-q2']};
+  const spot = {from:{isConnected:false}, box:'sandbox-ask-t_a00001', row:'sandbox-q1', rows:['sandbox-q1', 'sandbox-q2']};
   const page1 = {'[data-key="ticket-page-t_a00001"]':{}, '.ticket-page h1':target('ticket heading'), '#sandbox-allowed-h-t_a00001':target('allowed heading')};
   there = {...page1, '[data-key="sandbox-ask-t_a00001"] [data-key="sandbox-q2"] button:not([disabled])':target('next button')};
   c.sandboxKeep(spot, 't_a00001', {ok:true, allowed:true});
@@ -120,4 +121,14 @@ test('after an answer the keyboard stays with the card', () => {
   there = {};  // another page by now: nothing is taken
   c.sandboxKeep(spot, 't_a00001', {ok:true, allowed:true});
   assert.deepEqual(focused, ['next button', 'allowed heading', 'ticket heading']);
+  // not saved and the pressed button still there: the keyboard is not moved (never from Don't allow on to Allow)
+  there = {...page1, '[data-key="sandbox-ask-t_a00001"] [data-key="sandbox-q1"] button:not([disabled])':target('allow')};
+  c.sandboxKeep({...spot, from:{isConnected:true}}, 't_a00001', {ok:false, allowed:false});
+  assert.equal(focused.length, 3);
+  // right after the keyboard moved on, a second press answers nothing
+  there = {...page1, '[data-key="sandbox-ask-t_a00001"] [data-key="sandbox-q2"] button:not([disabled])':target('next button')};
+  c.sandboxKeep(spot, 't_a00001', {ok:true, allowed:false});
+  let stopped = 0;
+  buttons(c.ticketStopped(ticket([ADDRESS])))[0].onkeydown({key:'Enter', repeat:false, preventDefault:() => stopped++});
+  assert.equal(stopped, 1);
 });

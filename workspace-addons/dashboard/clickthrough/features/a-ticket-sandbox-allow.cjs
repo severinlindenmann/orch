@@ -41,6 +41,9 @@ module.exports = {
 
       let sent = 0;
       await page.route('**/api/act', async route => { sent++; await new Promise(done => setTimeout(done, 1500)); await route.continue(); });
+      await page.keyboard.press('Enter');  // right after the keyboard moved here: nothing is allowed unread
+      await page.waitForTimeout(1200);
+      must(sent === 0, 'a second press right after Don’t allow answered the next place');
       await act('answer', async () => {
         await page.keyboard.press('Enter');
         await page.waitForTimeout(300);
