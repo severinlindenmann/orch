@@ -488,8 +488,7 @@ def finish(root: Path, ref, by: str) -> dict:
     if busy:
         k = busy[0].get("key") or busy[0]["id"]
         raise Refused(
-            f"A helper works on {k} in this space. Let it finish or stop it first (orch run status {k}), "
-            "then finish the space."
+            f"A helper works on {k} in this space. Let it finish or stop it first, then finish the space."
         )
 
     def fn(s):

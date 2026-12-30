@@ -19,6 +19,7 @@ import contextlib
 import json
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 from orch import history, procs, tickets
@@ -98,6 +99,15 @@ def _read(path: Path) -> list[dict]:
         if isinstance(e, dict) and isinstance(e.get("id"), str) and isinstance(e.get("at"), str):
             out.append(e)
     return out
+
+
+def local_minute(iso: str) -> str:
+    """A saved time as the person's own clock shows it, "2026-12-30 14:56", as on the Inbox page
+    (ORCH-6731: the lists printed the saved world time)."""
+    try:
+        return datetime.fromisoformat(iso).astimezone().strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return iso[:16].replace("T", " ")
 
 
 def _line(text, limit: int) -> str:
@@ -584,7 +594,7 @@ def line(e: dict) -> str:
     extra = f" (+{n} file{'s' if n != 1 else ''})" if files and e.get("type") != "file" else ""
     n_moved = len(e.get("earlier") or [])
     moved = f", moved {n_moved} time{'s' if n_moved != 1 else ''}" if n_moved else ""
-    when = e["came_at"][:16].replace("T", " ")
+    when = local_minute(e["came_at"])
     if pt := e.get("point"):
         said = ", ".join(x for x in (pt.get("who"), pt.get("at")) if x)
         who = f"{pt.get('title') or 'call'}" + (f" ({said})" if said else "")

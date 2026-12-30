@@ -9,15 +9,22 @@
 
 // --- the model (plain data, tested in tests/live_stopped.test.js) ---
 const LIVE_STOP_HINT = 'A message that starts with ! runs on this computer and does not start the helper.';
+const LIVE_BANG_EMPTY = 'Type a command after !';
 const LIVE_BANG_OK_KEY = 'orch.live.bang.ok';
 // The server's own line (actions.LOCAL_RUN_OWNER_ONLY): only the sign-in link's session runs "!" lines (ORCH-3279).
 const LIVE_BANG_OWNER_ONLY = 'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.';
 const LIVE_MODEL_WORDS = {sonnet:'Sonnet', opus:'Opus', haiku:'Haiku', fable:'Fable'};
+// ORCH-6731: a helper worked on it (its run is on record; one that only prepared the ticket is no work) but kept no
+// conversation: after a reload its pane is still the stopped helper's chat, with its messages and commands.
+function liveStoppedRan(t) {
+  const prepared = Date.parse(t?.prepare?.at) || 0;
+  return (Array.isArray(t?.runs) ? t.runs : []).some(r => r && r.id && r.id !== t.prepare?.run && Date.parse(r.started) > prepared);
+}
 // The stopped pane, not the Start choice: a ticket's session with no helper running whose ticket kept a conversation
 // (or that this page saw working). A ticket that never had a helper keeps the Start choice.
 function liveStoppedShows(sess, t, sawRunning = false) {
   if (!sess || sess.kind || sess.running) return false;
-  return sawRunning || (Array.isArray(t?.sessions) && t.sessions.some(s => s && typeof s === 'object' && s.id));
+  return sawRunning || (Array.isArray(t?.sessions) && t.sessions.some(s => s && typeof s === 'object' && s.id)) || liveStoppedRan(t);
 }
 // The command of a "!" line, or null when the text is a normal message: "!" alone, "\!..." (sent as "!..."), several
 // lines (a pasted script is never run), or leading spaces before the "!" are allowed.
@@ -81,7 +88,7 @@ function liveJobText(lines) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {LIVE_STOP_HINT, LIVE_BANG_OWNER_ONLY, liveStoppedShows, liveBang, liveBangRefused, liveBangAsksFirst, liveStoppedText, liveStoppedLast, liveContinueLabel, liveJobRows, liveJobState, liveJobText};
+  module.exports = {LIVE_BANG_EMPTY, liveStoppedRan, LIVE_STOP_HINT, LIVE_BANG_OWNER_ONLY, liveStoppedShows, liveBang, liveBangRefused, liveBangAsksFirst, liveStoppedText, liveStoppedLast, liveContinueLabel, liveJobRows, liveJobState, liveJobText};
 } else {
   // --- the page ---
   const liveJobs = new Map();  // ticket id -> {at, jobs, busy}
@@ -156,6 +163,7 @@ if (typeof module === 'object' && module.exports) {
   // Send in a stopped pane: a "!" line runs here; anything else continues the helper (files first, as Send does).
   window.liveStoppedSend = async function liveStoppedSend(sess, message) {
     const files = Array.isArray(message.files) ? message.files : [];
+    if (!files.length && String(message.text ?? '').trim() === '!') return {ok:false, text:LIVE_BANG_EMPTY};  // ORCH-6731
     const cmd = files.length ? null : liveBang(message.text);
     if (cmd !== null) {
       const refused = liveBangRefused(window.orchLogin);
@@ -190,6 +198,28 @@ if (typeof module === 'object' && module.exports) {
     else window.orch?.toast?.(res?.state === 'queued' ? 'Your message waits. The helper starts with it when a helper place is free.' : 'The helper goes on with your message.', 'ok');
     if (typeof liveLayerFill === 'function') liveLayerFill();
     return {ok:true, text:''};
+  };
+  // ORCH-6731: Fresh start takes the words (and files) that wait in the stopped helper's box with it, as its Send says
+  // ("Start fresh with this message instead."): they go onto the ticket first, then the helper starts and reads them.
+  // A "!" line is for this computer, so it stays in the box. Returns the steps before the start, null = stop.
+  const freshBox = id => (typeof liveMsgBoxes === 'object' ? liveMsgBoxes.get(id + ':stopped')?.composer : null) || null;
+  window.liveFreshBefore = async function liveFreshBefore(id, ops) {
+    if (!freshOpen.has(id) || !ops.some(([op, a]) => op === 'run.start' && a.fresh)) return [];
+    const words = String((typeof liveMsgDraft === 'object' && liveMsgDraft.get(id)) || '').trim(), files = freshBox(id)?.files?.() || [];
+    if (!files.length && (!words || words === '!' || liveBang(words) !== null)) return [];
+    let text = liveStoppedText(words);
+    if (files.length) {
+      const kept = await ticketAttachFiles(id, files);
+      if (!kept.ok) { window.orch?.toast?.(kept.text || 'The files were not added, so no helper started. Try again.', 'error'); return null; }
+      text = ticketTalkText(text, kept.names);
+    }
+    return [['run.send', {ticket:id, text}]];
+  };
+  // the message is on the ticket: the box is empty again
+  window.liveFreshSent = function liveFreshSent(id, text) {
+    freshBox(id)?.clear?.();
+    if (window.oneDraft) window.oneDraft(id, ''); else if (typeof liveMsgDraft === 'object') liveMsgDraft.delete(id);
+    if (typeof liveChatNote === 'function') liveChatNote(id, text);
   };
   // Fresh start: today's Start choice, in place of the stopped pane until the helper runs or the pane closes.
   const freshOpen = new Map();  // ticket id -> its run was seen not running since Fresh start opened

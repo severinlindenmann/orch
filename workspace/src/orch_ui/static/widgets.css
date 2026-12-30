@@ -1274,10 +1274,20 @@ dialog.review-viewer>.ui-overlay-close{position:absolute;top:var(--s3);right:var
   .live-stat{flex:0 1 auto;min-width:0;overflow:hidden}
   .live-stat .pill{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .live-ph[data-compact]>.live-pt{min-width:0}
+  .live-msg>[data-key="live-stop-hint"]{display:none}  /* three lines here; the chat needs the room */
+  /* ORCH-6731: the title gets a row of its own under the state and the buttons, so the state is never cut */
+  .live-panel:not([data-n="1"]) .live-ph[data-compact]{flex-wrap:wrap}
+  .live-panel:not([data-n="1"]) .live-ph[data-compact]>.live-pt{order:1;flex:1 0 100%}
 }
 /* two panes on the right at 1280 (about 307 px each): state, key, title and three buttons need about 331 px, so More
    slid under the next pane (queue group of the 27 Nov train, axe target-size). The key waits in the More heading. */
-@container live-pane (max-width:339px){.live-ph .key{display:none}}
+@container live-pane (max-width:339px){
+  .live-ph .key{display:none}
+  /* ORCH-6731: the words get a row of their own over the clip and Send; beside them the box was a circle */
+  .live-msg .composer-row .composer-line{flex-wrap:wrap}
+  .live-msg .composer-row .composer-line textarea{order:-1;flex:1 0 100%}
+  .live-msg .composer-row .composer-line>[type=submit]{flex:1 1 0;min-width:0;padding-inline:var(--s2);line-height:16px;white-space:normal}
+}
 @container live-pane (max-width:639px){.live-term-tools .term-copy-w{display:none}}
 @container live-pane (max-width:479px){.live-term-tools .term-copy{display:none}}  /* a selection still copies with Ctrl+C or Cmd+C */
 .live-ph .key{flex:none;color:var(--text-muted);font-variant-numeric:tabular-nums}
@@ -4951,6 +4961,7 @@ a.plan-ask:hover{text-decoration:underline}
 .plan-needs>.short-row:first-of-type{border-top:0}
 .plan-add{display:flex;flex-wrap:wrap;gap:var(--s2);padding:var(--s3) var(--s4) 0}
 .plan-add>.input{flex:1}
+.plan-add>.meta{flex:1 0 100%;margin:0}  /* how many typed tasks are still being saved (ORCH-6731) */
 .plan-add-to{flex:none;width:auto;min-width:calc(var(--s9) + var(--s6))}
 .plan-add-files{flex:1 1 100%;display:grid;gap:var(--s2);padding:var(--s3);border:1px dashed var(--border-strong);border-radius:var(--radius);background:var(--bg)}
 .plan-add-files>.meta{display:flex;align-items:center;gap:var(--s2);margin:0}

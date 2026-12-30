@@ -690,3 +690,36 @@ def test_long_words_do_not_push_out_the_name_of_a_missing_file(proj):
     r = inbox_drop.from_phone(proj, msg, "Tester", lambda att: None, final=True)
     said = inbox_drop._message(proj, r["items"][0]["id"])["body"]["text"]
     assert said.endswith("Files that could not be fetched: wall.jpg")
+
+
+# ------------------------------------------------------------------ full test ft05 (ORCH-6731)
+
+
+@pytest.mark.parametrize("source,frm", [("computer", ""), ("phone", "ph_me")])
+def test_files_with_the_same_content_keep_their_own_names(proj, source, frm):
+    def hand_in(*names):
+        return inbox_drop.drop(proj, [(n, b"same") for n in names], source=source, frm=frm, by=ME)["items"]
+
+    first = hand_in("offer.txt", "copy.txt")
+    assert [x["new"] for x in first] == [True, True] and first[0]["id"] != first[1]["id"]
+    (third,) = hand_in("third.txt")
+    names = {i["files"][0]["name"] for i in inbox_sorted.items(proj)}
+    assert third["new"] and names == {"offer.txt", "copy.txt", "third.txt"}
+    again = hand_in("offer.txt", "copy.txt")  # a retry: the same two items
+    assert [(x["id"], x["new"]) for x in again] == [(x["id"], False) for x in first]
+
+
+def test_the_list_shows_the_persons_own_time(proj, monkeypatch):
+    if not hasattr(time, "tzset"):
+        pytest.skip("the time zone of a process cannot be set here")
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    time.tzset()
+    try:
+        assert inbox_sorted.local_minute("2026-12-30T13:56:07Z") == "2026-12-30 14:56"
+        assert inbox_sorted.local_minute("2026-07-30T13:56:07Z") == "2026-07-30 15:56"
+        inbox_drop.drop(proj, text="A note", by=ME)
+        d = inbox_drop.listing(proj)
+        assert inbox_sorted.local_minute(d["groups"][0]["came_at"]) in inbox_drop.text_list(d)
+    finally:
+        monkeypatch.undo()
+        time.tzset()

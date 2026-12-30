@@ -543,7 +543,7 @@ function spWorkTab(d, rows, finished) {
     files.length ? h('div', {className:'plan-add-files', 'data-key':'space-add-files'}, h('div', {className:'task-files'}, files.map((f, i) => h('span', {className:'task-file', 'data-key':'add-tile-' + i},
       h('span', {className:'task-file-pic'}, f.url ? h('img', {src:f.url, alt:''}) : iconEl('file')), h('span', {className:'task-file-n', title:f.name}, f.name),
       h('button', {type:'button', className:'task-file-x', 'data-sp-act':'add-unfile', 'data-i':String(i), 'aria-label':'Remove ' + f.name}, iconEl('x'))))),
-      h('p', {className:'meta'}, iconEl('clip'), 'Goes with the new task. Type what it is about and press Enter.')) : null);
+      h('p', {className:'meta'}, iconEl('clip'), 'Goes with the new task. Type what it is about and press Enter.')) : null, spAddWaits(sid));
   const stages = SP_STAGES.map(([k, w]) => {
     const mine = open.filter(x => x.stage === k);
     return h('section', {className:'plan-stage', 'data-sp-stage':k, 'data-space':sid, 'aria-label':w, 'data-key':'stage-group-' + k},
@@ -744,11 +744,12 @@ function spListTab(d, tab) {
 }
 
 // ---- clicks and typing
-async function spDo(op, args, said, undo, sid = args.space) {
+// o.id: the click id to send; o.failed(answer): says a refusal in its own way (true: said)
+async function spDo(op, args, said, undo, sid = args.space, o = {}) {
   spMoves();
-  const r = await act(op, args);
+  const r = await act(op, args, o.id ? {id:o.id} : {});
   spMoves();  // the answer may take a while: the rows glide when the change shows
-  if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); render(); return null; }
+  if (!r.ok) { if (!o.failed?.(r)) window.orch.toast(r.text || 'That did not work. Try again.', 'error'); render(); return null; }
   if (sid) spaceLoad(sid, true);
   spUi.list = null;
   if (said) window.orch.toast(said, 'ok', undo || undefined);
@@ -776,24 +777,61 @@ async function spAttach(sid, id, kind, files) {
 }
 // ORCH-6543: Enter takes the words (and the pictures pasted with them) at once and frees the box; tasks typed while one
 // is still being saved wait in line, so each stays its own task and the order stays.
+// ORCH-6731: what still waits is kept in this tab with the id of its click, so a reload sends the rest (the server
+// answers an id it has done already with its first result: nothing is added twice). Pictures cannot be kept: the page
+// asks before it is closed while anything waits.
 let spAddLine = Promise.resolve();
+const SP_ADD_KEY = 'orch.space.adds', SP_ADD_AGAIN = 10 * 60 * 1000;  // shorter than the server remembers an id (actids.TTL)
+const spAdding = [];  // {id, sid, text, stage, at, files}, oldest first
+function spAddKeep() {
+  try {
+    if (spAdding.length) sessionStorage.setItem(SP_ADD_KEY, JSON.stringify(spAdding.map(({files, ...x}) => ({...x, pics:files.length}))));
+    else sessionStorage.removeItem(SP_ADD_KEY);
+  } catch (_) { /* no storage: the page still asks before it closes */ }
+}
+function spAddPush(x) {
+  spAdding.push(x); spAddKeep();
+  spAddLine = spAddLine.then(() => spAddOne(x)).catch(() => {}).then(() => {
+    const i = spAdding.indexOf(x);
+    if (i >= 0) spAdding.splice(i, 1);
+    spAddKeep(); render();
+  });
+}
+// After a reload: the tasks that still waited go on, in their order.
+function spAddResume(now = Date.now()) {
+  let kept = [];
+  try { kept = JSON.parse(sessionStorage.getItem(SP_ADD_KEY) || '[]'); } catch (_) { /* nothing kept */ }
+  if (!Array.isArray(kept)) return;
+  for (const x of kept) {
+    if (!x || !x.id || !x.sid || !x.text || !(now - x.at < SP_ADD_AGAIN)) continue;
+    // its pictures are gone with the page, and it may be saved with them already: said, never sent a second time without
+    if (x.pics) window.orch.toast('“' + x.text + '” may be missing: it had a file with it. Look in the list, and add it again if it is not there.', 'error');
+    else spAddPush({id:x.id, sid:x.sid, text:x.text, stage:x.stage, at:x.at, files:[]});
+  }
+  spAddKeep();
+}
+function spAddWaits(sid) {
+  const n = spAdding.filter(x => x.sid === sid).length;
+  return n > 1 ? h('p', {className:'meta', role:'status', 'data-key':'space-add-waits'}, 'Saving ' + n + ' tasks…') : null;
+}
 function spAddTask(sid) {
   const input = document.querySelector('[data-sp-add-in="' + sid + '"]'), to = document.querySelector('[data-sp-add-to="' + sid + '"]');
   const text = String(input?.value || '').trim();
   if (!text) { input?.focus(); return; }
   const stage = to?.value || 'next', files = spUi.addFiles;
   input.value = ''; spUi.addFiles = []; spUi.addStage = stage;
-  if (files.length) render();
+  spAddPush({id:newActId(), sid, text, stage, at:Date.now(), files});
+  render();
   input.focus();
-  spAddLine = spAddLine.then(() => spAddOne(sid, text, stage, files)).catch(() => {});
 }
-async function spAddOne(sid, text, stage, files) {
+async function spAddOne({id, sid, text, stage, files}) {
   const list = files.length ? await spReadFiles(files.map(f => f.file)) : [];
-  const r = list && await spDo('space.todo', {space:sid, text, stage, ...(list.length ? {files:list} : {})}, 'Added to ' + spStageWord(stage) + (list.length ? ' with ' + (list.length === 1 ? 'a file' : list.length + ' files') : ''));
+  const r = list && await spDo('space.todo', {space:sid, text, stage, ...(list.length ? {files:list} : {})}, 'Added to ' + spStageWord(stage) + (list.length ? ' with ' + (list.length === 1 ? 'a file' : list.length + ' files') : ''), undefined, sid, {id});
   const box = () => document.querySelector('[data-sp-add-in="' + sid + '"]');
   if (!r) {  // refused: the words and pictures come back, in front of what was typed since
     const input = box();
     if (input) { input.value = [text, input.value].filter(Boolean).join(' '); spUi.addFiles = [...files, ...spUi.addFiles]; render(); }
+    else window.orch.toast('Not added: “' + text + '”', 'error');  // the person is on another page: no box to give the words back to
     return;
   }
   files.forEach(f => f.url && URL.revokeObjectURL(f.url));
@@ -848,7 +886,16 @@ function spFinishAsk(sid) {
   const sp = spUi.data.get(sid);
   const {d, actions} = dialog('Finish ' + clean(sp?.name || 'this space') + '?', 'dialog sheet-phone');
   const go = h('button', {type:'button', className:'btn primary', 'data-key':'space-finish-go'}, 'Finish space');
-  go.addEventListener('click', async () => { go.disabled = true; const r = await spDo('space.finish', {space:sid}, 'Finished. Its open tickets stay on Tickets.', () => spDo('space.reopen', {space:sid}, 'Open again')); go.disabled = false; if (r) await window.orch.close(d); });
+  // ORCH-6731: a helper still works in it: the refusal has the way to that helper
+  const failed = r => {
+    const key = /^A helper works on (\S+) in this space/.exec(r.text || '')?.[1], t = key && array(state?.tickets).find(x => x.key === key || x.id === key);
+    if (!t) return false;
+    const see = async () => { await window.orch.close(d); typeof window.LiveLayer?.open === 'function' ? window.LiveLayer.open(t.id, true) : location.hash = href(t.id); };
+    see.label = 'Open the helper';
+    window.orch.toast(r.text, 'error', see);
+    return true;
+  };
+  go.addEventListener('click', async () => { go.disabled = true; const r = await spDo('space.finish', {space:sid}, 'Finished. Its open tickets stay on Tickets.', () => spDo('space.reopen', {space:sid}, 'Open again'), sid, {failed}); go.disabled = false; if (r) await window.orch.close(d); });
   actions.prepend(go);
   d.append(h('p', {}, 'Its open tickets stay on the Tickets list. Its files and notes are kept, and you can open it again.'), actions);
   window.orch.open(d);
@@ -1000,3 +1047,6 @@ document.addEventListener('drop', e => {
   if (!x || (!before && x.stage === to)) return;
   spDo('space.move', {space:sid, item:id, stage:to, ...(before ? {before} : {})}, 'Moved to ' + spStageWord(to), x.stage !== to ? () => spDo('space.move', {space:sid, item:id, stage:x.stage}, 'Back in ' + spStageWord(x.stage)) : undefined);
 });
+// ORCH-6731: tasks that still wait: the browser asks before the page goes; after a reload they go on once the page has its state
+window.addEventListener?.('beforeunload', e => { if (spAdding.length) { e.preventDefault(); e.returnValue = ''; } });
+if (typeof sessionStorage === 'object' && !(typeof snapshot !== 'undefined' && snapshot)) (function go() { if (typeof state === 'object' && state?.rev) spAddResume(); else setTimeout(go, 300); })();
