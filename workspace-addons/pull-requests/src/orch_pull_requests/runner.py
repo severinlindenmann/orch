@@ -148,6 +148,7 @@ RED_PAUSE_SECS = 300  # an entry that waits for the fix of a red base branch is 
 RED_LOOK_SECS = 60  # how long one look at the base branch's last push run is used
 SILENT_SECS = 1800  # a login lookup without an answer this long: the runner stops (the next add starts one)
 LOGIN_WAITS = (5, 15, 30)  # before a merge: pauses before GitHub is asked again which login gh uses
+MARK_WAITS = (5, 15)  # pauses before the queue's mark is set again when GitHub did not take it
 KEEP_SECS = 30  # a green group whose merge had to wait (keep_green) is tried again this often
 TIDY_WAIT_SECS = 60  # how long the clean-up waits for room in the write limit while others are in line
 SETTLE_SECS = (
@@ -1012,13 +1013,22 @@ class Runner:
         return ""
 
     def mark(self, repo: str, sha: str, text: str, target: str = "") -> bool:
-        """Set the queue's mark on a commit it checked (False: no room in the write limit or GitHub refused)."""
+        """Set the queue's mark on a commit it checked (False: no room in the write limit, or GitHub did not
+        take it three times)."""
         set_status = getattr(self.gh, "set_status", None)
         if set_status is None:
             return True
-        if not self.take("other", f"{repo} mark {sha[:12]}"):
-            return False
-        return bool(set_status(repo, sha, text, target))
+        has_mark = getattr(self.gh, "has_mark", None)
+        for secs in (0, *MARK_WAITS):  # one unanswered write must not cost a whole group (ORCH-6726)
+            if secs:
+                self.sleep(secs)
+                if has_mark and has_mark(repo, sha):  # it was set, only the answer got lost: no second write
+                    return True
+            if not self.take("other", f"{repo} mark {sha[:12]}"):
+                return False
+            if set_status(repo, sha, text, target):
+                return True
+        return False
 
     def unmark(self, repo: str, sha: str, text: str) -> None:
         """Take the queue's mark back from a head it marked but did not merge, so nobody merges it past the queue

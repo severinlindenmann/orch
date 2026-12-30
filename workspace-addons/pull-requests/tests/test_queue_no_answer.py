@@ -301,3 +301,36 @@ def test_stop_says_that_the_queue_goes_on(ws, monkeypatch, capsys, line, alive, 
         monkeypatch.setenv("ORCH_SERVICE_RESTART", "1")
     assert cli.main(["stop", "--json"]) == 0
     assert (json.loads(capsys.readouterr().out).get("warning") == cli.QUEUE_GOES_ON) is said
+
+
+@pytest.mark.parametrize("fails, landed, writes, waits", [
+    (0, False, 1, ()), (1, False, 2, (5,)), (2, False, 3, (5, 15)), (1, True, 1, (5,))])  # fmt: skip
+def test_the_mark_is_set_again_before_a_group_is_given_up(ws, fails, landed, writes, waits):
+    """30 Dec 15:21: one failed write of the mark sent #7294 back in line before any check had run."""
+    for n in (1, 2):
+        store.add(ws, url(n), None, "agent:t", login="bot", base="develop")
+    gh, tried, slept = tq.FakeGitHub({1: {}, 2: {}}), [], []
+    gh.set_status = lambda repo, sha, *a, **k: tried.append(sha) or len(tried) > fails
+    gh.has_mark = lambda repo, sha: landed
+    r, calls = tq.make(ws, gh, tq.FakeGit())
+    plain = r.sleep
+    r.sleep = lambda secs: slept.append(secs) or plain(secs)
+    r.run()
+    assert tried == ["c" * 40] * writes and len(calls) == 1
+    assert tuple(x for x in slept if x in runner.MARK_WAITS) == waits
+
+
+def test_a_mark_github_never_takes_is_given_up_after_three_writes(ws):
+    tried = []
+    gh = tq.FakeGitHub({1: {}})
+    gh.set_status = lambda *a, **k: tried.append(a) and False
+    gh.has_mark = lambda repo, sha: None  # no answer is not a mark
+    r, _ = tq.make(ws, gh, tq.FakeGit())
+    assert r.mark(tq.REPO, "c" * 40, "text") is False and len(tried) == 3
+
+
+def test_the_mark_is_not_tried_again_without_room(ws):
+    took = []
+    r, _ = tq.make(ws, tq.FakeGitHub({1: {}}), tq.FakeGit())
+    r._take = lambda kind, what: took.append(what) and False
+    assert r.mark(tq.REPO, "c" * 40, "text") is False and len(took) == 1
