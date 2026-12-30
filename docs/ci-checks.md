@@ -391,16 +391,6 @@ pending status "host full, try later", gets no re-run, and the dispatcher picks 
 fourth 77 on one commit (`WINVM_HOST_FULL_MAX`) counts as failed, and a real failure whose re-run finds the host
 full stays a failure.
 The VM is ARM64, so release checks and pull requests keep GitHub's x86-64 Windows run.
-
-### Windows not fully checked
-
-A yellow `windows (winvm)` that says "Not fully checked" means: the test computer had too little free memory for the
-full Windows tests (they need 8 GB), so only the short set ran, and it passed (ORCH-6645). Most tests, the CLI smoke
-and the standard-user install did not run. It is a final result, not a running check: GitHub has no yellow end result,
-so it stands as pending with a link to this section, and by that link orch tells it from a running one. The commit is
-not run again, and neither a release nor the Merge click waits for it; releases get GitHub's own full Windows run. It
-does not end a red Windows result either: only a full green run does. With enough free memory the next commit gets the
-full run again, green or red.
 **Switch back:** delete the variable or set it to `github`. GitHub runs the Windows parts again on the next push,
 and the dispatcher stays idle. Logs: `~/.orch-test/winvm-runs/` on the Mac.
 
@@ -420,6 +410,16 @@ waited on: the release keeper cancels the run (force-cancels it when GitHub has 
 runs its failed jobs once more and writes both on its role ticket; a second hang of that run is cancelled and goes
 the normal red way (ORCH-3395). The limit is read from the workflow files at the run's commit, through reusable
 workflows; a limit it cannot read counts as GitHub's default of 360 minutes.
+
+### Windows not fully checked
+
+A yellow `windows (winvm)` that says "Not fully checked" means: the test computer had too little free memory for the
+full Windows tests (they need 8 GB), so only the short set ran, and it passed (ORCH-6645). Most tests, the CLI smoke
+and the standard-user install did not run. It is a final result, not a running check: GitHub has no yellow end result,
+so it stands as pending with a link to this section, and by that link orch tells it from a running one. The commit is
+not run again, and neither a release nor the Merge click waits for it; releases get GitHub's own full Windows run. It
+does not end a red Windows result either: only a full green run does. With enough free memory the next commit gets the
+full run again, green or red.
 
 ## Known red
 
