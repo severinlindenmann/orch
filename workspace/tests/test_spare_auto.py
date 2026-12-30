@@ -13,6 +13,7 @@ import pytest
 from test_spare_ticket import git, world  # noqa: F401 - the fixture: a spare computer, origin and gh
 
 from orch import (
+    adapters,
     brake,
     config,
     dispatcher,
@@ -284,6 +285,26 @@ def test_the_ticket_is_worked_on_there_with_the_stores_sign_in(setup, monkeypatc
 
 
 @needs_sh
+@pytest.mark.skipif(os.name == "nt", reason="a spare computer runs a POSIX shell")
+def test_the_built_in_line_lets_the_session_work_where_bubblewrap_is(tmp_path):
+    """ORCH-5363, the first real ticket: with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 Claude Code drops its
+    permission flag (as in ORCH-913), and nobody answers there. It was set where bubblewrap is installed."""
+    said = tmp_path / "said"
+    for name, text in {
+        "bwrap": "exit 0",
+        "claude": f'echo "scrub=$CLAUDE_CODE_SUBPROCESS_ENV_SCRUB $*" > "{said}"',
+    }.items():
+        f = tmp_path / name
+        f.write_text(f"#!/bin/sh\n{text}\n")
+        f.chmod(0o755)
+    argv = [w.replace("{model}", "sonnet") for w in adapters.load("claude")["spare"]["argv"]]
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1"}
+    subprocess.run(argv, env=env, check=True)
+    got = said.read_text().split()
+    assert got[0] == "scrub=0"
+    assert "--dangerously-skip-permissions" in got and got[got.index("--model") + 1] == "sonnet"
+
+
 def test_what_is_left_goes_on_here_and_is_not_sent_twice(setup):
     fake, proj, _, tid = setup
     (fake / "half").touch()
