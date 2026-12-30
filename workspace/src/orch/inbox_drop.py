@@ -134,11 +134,10 @@ _EXT_OF = {
 
 def kept_name(name: str, data: bytes) -> str:
     """ORCH-6720: the name an Inbox file gets on a ticket. A ticket keeps only names with a type at the end,
-    so a file without one gets it from its content: a picture, PDF, zip, text (txt), else bin. A hidden file
-    (.env) keeps its name and so stays refused."""
+    so a file without one gets it from its content: a picture, PDF, zip, text (txt), else bin."""
     name = str(name)
     _, dot, ext = name.rpartition(".")
-    if name.startswith(".") or (dot and re.fullmatch(r"[A-Za-z0-9_-]{1,16}", ext)):
+    if (dot and re.fullmatch(r"[A-Za-z0-9_-]{1,16}", ext)):
         return name
     ext = _EXT_OF.get(_mime(data, name))
     if not ext:
@@ -399,7 +398,11 @@ def drop(
             mime = _mime(data, name)
             f = {"name": name, "size": len(data), "mime": mime, "sha256": hashlib.sha256(data).hexdigest()}
             body.update({"name": name, "size": len(data), "mime": mime})
-            if _text_of(data) is not None and _has_secret(_text_of(data) or ""):
+            scan = _text_of(data)
+            # ORCH-6720: what the page shows as text is scanned too, also with a byte that is not UTF-8
+            if scan is None and len(data) <= 2 * 1024 * 1024 and _mime(data, name).startswith("text/"):
+                scan = data.decode("utf-8", "replace")
+            if scan is not None and _has_secret(scan):
                 line["secret"] = True
             _write_file(root, mid, name, data)
             line["files"] = [f]

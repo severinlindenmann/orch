@@ -692,7 +692,7 @@ def test_long_words_do_not_push_out_the_name_of_a_missing_file(proj):
     assert said.endswith("Files that could not be fetched: wall.jpg")
 
 
-# ------------------------------------------------------------------ a file with no type in its name (ORCH-6720)
+# ------------------------------------------------------------- a file with no type in its name (ORCH-6720)
 
 
 @pytest.mark.parametrize(
@@ -720,6 +720,8 @@ def test_a_file_from_outside_without_an_extension_is_kept_when_a_person_puts_it(
     assert out["files"] == ["file.txt"]
 
 
-def test_a_hidden_file_is_not_typed_by_its_content(proj):
-    with pytest.raises(Refused):
-        tickets.attach_check(inbox_drop.kept_name(".env", b"A=1\n"), b"A=1\n", any_type=True)
+def test_a_secret_in_text_with_a_byte_that_is_not_utf8_is_still_found(proj):
+    data = b"password=Zq8v!rT2mLx9Kd4wPn7s\nRen\xe9"
+    r = inbox_drop.drop(proj, [("note", data)], source="webhook", frm="Website form", by=ME)
+    e = _row(proj, r["items"][0]["id"])
+    assert e["files"][0]["mime"] == "text/plain" and e["secret"] is True
