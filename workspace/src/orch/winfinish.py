@@ -306,7 +306,7 @@ def run_uv(env):
     done = threading.Event()
 
     def beat():
-        end = time.time() + job["uv_timeout"]  # a finisher stuck past uv's limit lets the marks age
+        end = time.time() + job["uv_timeout"]  # a finisher that hangs past uv's limit lets the marks age
         while not done.wait(job.get("beat", 15)) and time.time() < end:
             busy()
 

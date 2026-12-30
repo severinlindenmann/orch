@@ -3651,7 +3651,7 @@ REFUSED_TRIES = 3
 def _give_up(root: Path, tid: str, since: str | None) -> None:
     """ORCH-6783: a start in line that orch refused REFUSED_TRIES times leaves the line: what refuses it does
     not pass by itself, and each try writes on the ticket."""
-    lines = tickets.load(root, tid).get("history") or []
+    lines = history.lines(root, tickets.load(root, tid))
     refused = [
         x for x in lines if " did not start: " in x.get("text", "") and x.get("at", "") >= (since or "")
     ]

@@ -1,6 +1,9 @@
 """A start orch refuses while it builds the command leaves the ticket where it was (ORCH-6783): on Windows a
 .cmd helper is refused only there, after the claim has marked the ticket Working."""
 
+import sys
+from pathlib import Path
+
 import pytest
 
 from orch import adapters, config, runs, runs_live, tickets
@@ -23,14 +26,12 @@ def _as_it_was(proj, tid, before):
 
 
 @pytest.mark.parametrize("status", ["open", "review"])
-def test_a_refused_one_step_start(proj, new_ticket, run, monkeypatch, tmp_path, status):
+def test_a_refused_one_step_start(proj, new_ticket, run, monkeypatch, status):
     tid = new_ticket()
     if status == "review":
         run("ticket", "status", tid, "review", "--by", "human:t")
-    exe = tmp_path / "agent.sh"
-    exe.write_text("#!/bin/sh\n")
-    exe.chmod(0o755)
-    config.add_agent(proj, "probe", f'"{exe.as_posix()}" {{prompt}}', approve=True)
+    # a program that is there on every system: the refusal comes after it was found
+    config.add_agent(proj, "probe", f'"{Path(sys.executable).as_posix()}" {{prompt}}', approve=True)
     monkeypatch.setattr(adapters, "direct_program", _refuse)
     before = tickets.load(proj, tid)
     assert before["status"] == status
