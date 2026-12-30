@@ -14,13 +14,15 @@
     const s = view && view.status;
     if (s === 'review') return 'review';
     if (s === 'done' || s === 'dropped') return 'done';
+    // ORCH-6737, as the phone app: started, and no helper works on it now (stopped, or none came after an answer)
+    if (view && view.started === true && (s === 'ready' || s === 'open' || (s === 'active' && view.running === false))) return 'paused';
     return 'working';
   }
 
   // The Tickets tab: three groups in this order; a group with nothing in it is left out. Inside a group the newest first.
-  const GROUPS = [['needs', 'Needs you'], ['working', 'Working'], ['done', 'Done']];
+  const GROUPS = [['needs', 'Needs you'], ['working', 'Working'], ['paused', 'Paused'], ['done', 'Done']];
   function ticketGroups(tickets) {
-    const by = { needs: [], working: [], done: [] };
+    const by = { needs: [], working: [], paused: [], done: [] };
     // read = its open questions were marked as read here (ORCH-6352): it no longer stands under Needs you
     for (const t of tickets) by[t.read ? 'working' : t.status === 'review' ? 'needs' : t.status].push(t);
     const at = (t) => Date.parse(t.at || 0) || 0;
@@ -75,6 +77,7 @@
     if (step) return step;
     if (t.status === 'working' && typeof v.total === 'number' && v.total > 0) return 'step ' + Math.min(v.total, (v.done || 0) + 1) + ' of ' + v.total;
     if (t.status === 'done') return 'done';
+    if (t.status === 'paused') return 'the helper stopped';
     return 'working';
   }
 
@@ -107,7 +110,7 @@
   }
 
   // The words on a ticket's status badge (one word set for list and page).
-  const STATUS_WORD = { needs: 'Needs you', review: 'Review', working: 'Working', done: 'Done', accepted: 'Accepted' };
+  const STATUS_WORD = { needs: 'Needs you', review: 'Review', working: 'Working', paused: 'Paused', done: 'Done', accepted: 'Accepted' };
 
   // The install row: 'button' = an Install button (the browser offered its install prompt: Chrome, Edge, Android),
   // 'share' = the one line for iPhone and iPad Safari (Share, then Add to Home Screen), 'none' = nothing (already
@@ -348,6 +351,12 @@
     return { queued: 'Queued', working: 'Working', done: 'Done', failed: 'Failed', denied: 'No' }[status] || 'Waiting for ' + name + ' to start';
   }
   // A reply in a group goes to the host's newest text to the person's devices (GroupStore.replyTarget).
+  // ORCH-6737: a workspace that does not accept a text answers it with the reason. The ids of the texts answered so:
+  // their bubble says "Not accepted", never "Sent" alone. `replies`: {from, text, reply_to} of one workspace.
+  const NOT_ACCEPTED = 'The workspace did not accept it';
+  function refusedIds(replies) {
+    return new Set(replies.filter((r) => r.reply_to && String(r.text || '').startsWith(NOT_ACCEPTED)).map((r) => r.reply_to));
+  }
   function groupReplyTo(group) {
     if (!group || group.closed) return null;
     for (let i = group.lines.length - 1; i >= 0; i--) { const l = group.lines[i]; if (l.from === group.host && l.to === 'phones') return l.id; }
@@ -543,7 +552,7 @@
   const api = { suggestion, oneFile, nextNeed, idleLists, stepWords, awayWords, NOT_REACHABLE, reviewSaid, topWord, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
-    feedbackText, locationOf, mapLink, canSpeak };
+    feedbackText, locationOf, mapLink, canSpeak, refusedIds };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.OrchWebRules = api;
 })(typeof window !== 'undefined' ? window : globalThis);

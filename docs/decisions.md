@@ -748,3 +748,4 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-28 (ORCH-6585, owner's yes on the list proposals-1-jan): **an answer on the ticket page waits 5 seconds with
   Undo, as on Home**; no plain question sends at once there any more. Pulse takes who is working, idle or waiting from
   the same record as Live, never from the age of the last line.
+- 2026-12-30 (ORCH-6743, owner): **the Chat on a ticket shows keys, tokens and whole links as the helper wrote them**, no more [hidden] (replaces ORCH-2352). What leaves the computer by relay, sync or publish is checked as before.

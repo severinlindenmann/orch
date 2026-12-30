@@ -491,11 +491,13 @@ def _schedules(
     waiting: frozenset = frozenset(),
     scripts_waiting: frozenset = frozenset(),
     ws=None,
+    asking: frozenset = frozenset(),
 ) -> list[dict]:
     """`running` False (background work stopped): nothing will start, so a schedule shows Paused, not a countdown.
     `waiting`: ids of schedules that arrived by sync and are not allowed on this computer yet: they offer
     "Allow on this computer" (the person signs it) instead of Start now. `scripts_waiting`: ids of repeats whose
-    script is set up here but not allowed yet: "Allow this script" shows its command first."""
+    script is set up here but not allowed yet: "Allow this script" shows its command first. `asking`: ids of
+    repeats held by their open question (fixcheck.waits_for_answer): no next time."""
     rows = []
     for t in tickets:
         if not scheduled(t) or not (cron := _repeats(t, True)):
@@ -520,7 +522,11 @@ def _schedules(
                         "schedule": _name(t),
                         "repeats": clean(words, 200),
                         # ORCH-3745: a repeat turned off is Paused (was "None"); its switch says Off
-                        "next": "Paused" if paused or not running else clean(nxt_s, 40),
+                        "next": "Paused"
+                        if paused or not running
+                        else "After your answer"
+                        if t["id"] in asking
+                        else clean(nxt_s, 40),
                         "last": last_words,
                     },
                     "link": t["id"],
@@ -768,7 +774,11 @@ def build(root: Path, now: datetime | None = None) -> dict:
         return unlisted[tid]
 
     ws = zone(workspace_tz(root))
-    events = _events(tickets, now, now + timedelta(days=7), ws)
+    from . import fixcheck
+
+    asking = frozenset(t["id"] for t in tickets if scheduled(t) and fixcheck.waits_for_answer(root, t))
+    comes = [t for t in tickets if t["id"] not in asking]  # nothing starts these before the person's answer
+    events = _events(comes, now, now + timedelta(days=7), ws)
     runs = _runs(root)
     pid = service.running_pid(root, clean=False)
     blocks: list[dict] = []
@@ -776,7 +786,7 @@ def build(root: Path, now: datetime | None = None) -> dict:
     waiting = frozenset(t["id"] for t in tickets if scheduled(t) and not allowed(root, t))
     scripts_waiting = frozenset(t["id"] for t in tickets if scheduled(t) and _script_waits(root, t))
     held = workspace_paused(root)  # `orch pause`: nothing starts by itself (R8.6)
-    sched_rows = _schedules(tickets, now, bool(pid) and not held, runs, waiting, scripts_waiting, ws)
+    sched_rows = _schedules(tickets, now, bool(pid) and not held, runs, waiting, scripts_waiting, ws, asking)
     if sched_rows:
         # ORCH-537 (owner 18 Nov): repeats and one-time wake-ups in two compact tables, the first rows shown
         # and the rest behind "Show more"
@@ -827,7 +837,7 @@ def build(root: Path, now: datetime | None = None) -> dict:
             days.append(
                 {
                     "date": start.strftime("%Y-%m-%d"),
-                    "items": _day_items(tickets, now, start, start + timedelta(days=1), n == 0, ws),
+                    "items": _day_items(comes, now, start, start + timedelta(days=1), n == 0, ws),
                 }
             )
         first, last = local_now.date(), (local_now + timedelta(days=6)).date()

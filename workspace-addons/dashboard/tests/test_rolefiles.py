@@ -69,6 +69,14 @@ def test_keeps_only_checked_fields(monkeypatch, tmp_path):
     )
 
 
+def test_a_repeat_that_waits_for_an_answer_says_so_to_the_page(monkeypatch, tmp_path):
+    """ORCH-6729: the page promised "The next run tries again" while the open question held every run."""
+    for sent, kept in ((True, True), (False, False), ("yes", False), (None, False)):
+        answer = {"runs": [], "schedule": {"repeats": "Every 5 minutes", "next": [], "asks": sent}}
+        monkeypatch.setattr(rolefiles, "run_orch", lambda *a, _d=answer, **k: _d)
+        assert rolefiles.listing(tmp_path, "orch", "t_role01")["schedule"]["asks"] is kept
+
+
 def test_unavailable_when_orch_cannot_answer(monkeypatch, tmp_path):
     monkeypatch.setattr(rolefiles, "run_orch", lambda *a, **k: None)
     assert rolefiles.listing(tmp_path, "orch", "t_role01")["available"] is False

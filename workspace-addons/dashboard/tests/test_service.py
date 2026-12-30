@@ -128,7 +128,8 @@ def test_start_waits_for_a_server_that_is_silent_for_long(ws, monkeypatch):
     try:
         assert service.running(ws) == cur
     finally:
-        monkeypatch.undo()
+        # never monkeypatch.undo() before a stop: it also undoes the private ORCH_HOME (the stop writes ports.json)
+        monkeypatch.setattr(service, "ident", real)
         service.stop(ws)
 
 
@@ -426,6 +427,33 @@ def test_start_prefers_the_last_port_then_falls_back(ws, monkeypatch):
             assert cur2["port"] != pref
         finally:
             assert service.stop(ws) == "stopped"
+
+
+@pytest.mark.parametrize("by", ["start", "restart"])
+def test_orch_6744_the_dashboard_comes_back_on_its_last_port(ws, monkeypatch, capsys, by):
+    """A browser's sign-in belongs to the port, so `orch dashboard start` and `restart` (no ORCH_PREFERRED_PORT:
+    only `orch start` sets it) must come back on the port of the last run, or the person is signed out."""
+    monkeypatch.delenv("ORCH_PREFERRED_PORT", raising=False)
+    port = _free_low_port()
+    service.start(ws, port=port)  # e.g. a fallback port: 8420 was taken then
+    try:
+        if by == "start":
+            assert service.stop(ws) == "stopped"
+        assert main(["--dir", str(ws), by, "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["url"] == service.url(port)
+    finally:
+        service.stop(ws)
+
+
+def test_orch_6744_a_last_port_now_used_by_other_computers_is_not_taken(ws, monkeypatch):
+    from orch import services
+
+    from orch_dashboard import remote
+
+    services.remember_port(ws, "dashboard", 24185)
+    assert service._last_port(ws) == 24185
+    monkeypatch.setattr(remote, "saved_ports", lambda root: (None, 24185))
+    assert service._last_port(ws) is None
 
 
 def _no_agent(monkeypatch):

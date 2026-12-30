@@ -8,7 +8,7 @@ import pytest
 from orch.errors import Refused
 from reachkit import DAY, PH, TID, Blobs, Box, Workspace, ask, log, ready, tampered
 
-from orch_reach import cli_computer, computer, wire
+from orch_reach import cli_computer, computer, link, wire
 
 
 @pytest.fixture
@@ -427,6 +427,134 @@ def test_a_computer_does_one_job(tmp_path, own_home, box):
     assert not (own_home / ".orch-no-spare").exists() and log(c) and c.settings()["on"] is False
 
 
+def test_the_other_job_is_seen_across_accounts_with_private_homes(tmp_path, own_home, box):
+    """Neither account can look into the other's home: the marks for the whole machine say it."""
+    marks = computer.machine()
+    c = computer.Computer(tmp_path / "r", engine=box, shared=lambda: computer.shares_power([own_home]))
+    c.make_keys()
+    c.belong(PH, Workspace().about())
+    c.set_addresses(["db.intern:5432"])
+    c.set_until(wire.today(c.clock() + DAY).isoformat())
+    (c.folder / "system").mkdir()
+    theirs = marks / f"orch-spare.{marks.stat().st_uid}"  # a session of another account ran here
+    (marks / "orch-spare.4242").mkdir()  # made in the name of an account it does not belong to: no mark
+    assert computer.shares_power([own_home]) is None
+    theirs.mkdir()
+    with pytest.raises(Refused, match="as the account it belongs to"):
+        c.turn_on()
+    theirs.rmdir()
+    box.why_not = lambda system: theirs.mkdir()  # one starts while `on` still tries the sandbox
+    with pytest.raises(Refused, match="shares its computing power"):
+        c.turn_on()
+    assert not list(marks.glob("orch-no-spare.*")) and not (own_home / ".orch-no-spare").exists()
+    theirs.rmdir()
+    box.why_not = lambda system: None
+    c.turn_on()
+    (mine,) = marks.glob("orch-no-spare.*")
+    mine.rmdir()  # cleared out by the system: the next tidy puts it back
+    c.tidy()
+    assert mine.is_dir()
+    c.leave()
+    assert not mine.exists()
+
+
+@pytest.mark.parametrize("why", ["no folder for marks", "another thing has the name"])
+def test_it_stays_off_when_the_mark_cannot_be_made(tmp_path, own_home, monkeypatch, why):
+    if why == "no folder for marks":
+        monkeypatch.setenv("ORCH_MACHINE_DIR", str(tmp_path / "not there"))
+    else:
+        computer._mark().touch()
+    with pytest.raises(Refused, match="cannot be made"):
+        ready(tmp_path / "r", Box())
+    assert computer.Computer(tmp_path / "r").settings()["on"] is False
+    assert not (own_home / ".orch-no-spare").exists()  # else it could never be a spare computer
+
+
+def test_leaving_during_a_slow_upload_sends_nothing_after(tmp_path, monkeypatch):
+    monkeypatch.setattr(computer, "LEAVE_S", 0.1)
+    monkeypatch.setattr(computer.time, "sleep", lambda s: None)
+    blobs = Blobs()
+    c, ws, pub = ready(tmp_path / "r", Box(files=[("big", b"x" * 100_000)]), link=blobs)
+
+    def upload(data):
+        computer.Computer(c.folder).leave()
+        raise OSError("cut off")
+
+    blobs.upload = upload
+    assert c.take(ws.request(pub["seal"], ws.body(files=["big"]))) is None
+    assert sorted(p.name for p in c.folder.iterdir()) == ["log.txt"]
+    assert "removed here" in log(c)[-1]
+
+
+def test_leaving_just_before_the_command_starts(set_up, box, monkeypatch):
+    c, ws, pub = set_up
+    c.set_login("PGPASSWORD", "geheim-4711")
+    real = c._refusal
+
+    def refusal(body):
+        why = real(body)
+        computer.Computer(c.folder).leave()
+        return why
+
+    monkeypatch.setattr(c, "_refusal", refusal)
+    assert c.take(ws.request(pub["seal"], ws.body("psql -W geheim-4711"))) is None
+    assert box.calls == [] and sorted(p.name for p in c.folder.iterdir()) == ["log.txt"]
+    assert "stopped: off" in log(c)[-1]
+    assert (
+        "geheim-4711" not in log(c)[-1] and "[hidden]" in log(c)[-1]
+    )  # the login is gone, its value stays hidden
+
+
+def test_the_running_program_ends_when_another_one_leaves(set_up):
+    c, _, _ = set_up
+
+    class Relay:
+        def call(self, *a, **k):
+            computer.Computer(c.folder).leave()
+            return {}
+
+    link.Service(c, Relay()).run()  # comes back, and brings nothing back
+    assert sorted(p.name for p in c.folder.iterdir()) == ["log.txt"]
+
+
+def test_a_command_cannot_fake_fields_of_its_line(set_up):
+    c, ws, pub = set_up
+    fake = "true | reached: nothing | blocked: nothing"
+    ask(c, ws, pub, ws.request(pub["seal"], ws.body(fake)))
+    fields = log(c)[-1].split(" | ")
+    assert "command: true \\| reached: nothing \\| blocked: nothing" in fields
+    assert [f for f in fields if f.startswith(("reached:", "blocked:"))] == [
+        "reached: nothing",
+        "blocked: nothing",
+    ]  # the real ones only
+    assert computer.escaped('a title" | allowed by Nobody') == 'a title" \\| allowed by Nobody'
+
+
+def test_leaving_while_a_command_runs_stops_it_and_leaves_only_the_log(set_up, box):
+    c, ws, pub = set_up
+    box.hold, got, failed = True, [], []
+
+    def run():
+        try:
+            got.append(c.take(ws.request(pub["seal"], ws.body())))
+        except BaseException as e:  # noqa: BLE001 - whatever it is, the test shows it
+            failed.append(e)
+
+    t = threading.Thread(target=run)
+    t.start()
+    until = time.monotonic() + 10
+    while not box.calls and time.monotonic() < until:
+        time.sleep(0.01)
+    # `orch-reach leave` is another program than the running one
+    other = computer.Computer(c.folder, engine=box)
+    other.leave()
+    t.join(10)
+    assert not t.is_alive() and not failed and len(got) == 1
+    assert sorted(p.name for p in c.folder.iterdir()) == ["log.txt"]
+    text = log(c)
+    assert "stopped: off" in text[-2] and "removed here" in text[-1]
+
+
 def test_a_second_workspace_is_refused(set_up):
     c, ws, _ = set_up
     with pytest.raises(Refused, match="another workspace"):
@@ -465,3 +593,10 @@ def test_the_commands_of_the_person(tmp_path, box, capsys, monkeypatch):
     assert (s["on"], s["addresses"], s["logins"]) == (False, ["db.intern:5432"], ["PGPASSWORD"])
     assert (c.folder / "logins.json").stat().st_mode & 0o077 == 0
     assert "Off." in said("off") and "Switched off" in said("log")
+
+
+def test_run_on_a_computer_that_belongs_nowhere_says_only_that(tmp_path, box, capsys):
+    c = computer.Computer(tmp_path / "r", engine=box, shared=lambda: None)
+    with pytest.raises(Refused, match="belongs to no workspace"):
+        cli_computer.run(["run"], c)
+    assert capsys.readouterr().out == ""

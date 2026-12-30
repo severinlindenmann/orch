@@ -16,7 +16,7 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
-from orch import config, history, ownerpick
+from orch import config, history, ownerpick, startnote
 from orch.errors import Refused
 
 
@@ -211,6 +211,9 @@ def take_back_itself(root: Path, tid: str, qid: str, by: str) -> dict:
             why = (q.get("itself") or {}).get("why") if isinstance(q.get("itself"), dict) else None
             why = why or (f"the answer is {q['answer']}" if q.get("answer") else None)
             raise Refused(f"{qid} cannot be changed any more" + (f": {why}." if why else "."))
+        if not startnote.answer_here(root, ticket["id"], q):
+            raise Refused(startnote.CHANGED)
+        startnote.question_here(root, ticket["id"], q)
         q["answer"], q["answered_by"], q["via"] = q["options"][1], by, tickets.env_via()
         q["answered_at"] = q["at"] = tickets.now()
         q["person"] = True
@@ -1357,6 +1360,7 @@ def answer(
             expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
         ):
             raise Refused(QUESTION_CHANGED.format(qid=qid))
+        startnote.question_here(root, ticket["id"], q)  # ORCH-6680: as orch asked it
         ans = text
         for opt in q["options"]:  # an option matches case-insensitively: store its spelling; else free text
             if isinstance(opt, str) and opt.strip().casefold() == ans.casefold():

@@ -177,7 +177,7 @@
   function bubble(it) {
     const mine = it.k === 'me', other = it.k === 'other'; // other = another person, named (ORCH-5459)
     const files = (mine ? sentFiles(it.files || []) : (it.files || []).map((f) => fileChip(f)).join('')) + (it.location ? locationChip(it.location) : '');
-    const state = !mine ? '' : it.read ? '<span class="msg-state sent">Read</span>' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} ${it.waits ? 'Waits for the connection' : 'Waiting to send'}</span>` : it.delivered ? '<span class="msg-state sent">Delivered</span>' : '<span class="msg-state saved">Sent</span>'; // the iPhone's words (Receipts.swift)
+    const state = !mine ? '' : it.refused ? `<span class="msg-state x-wait" data-refused>${ic('x', 12)} Not accepted</span>` : it.read ? '<span class="msg-state sent">Read</span>' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} ${it.waits ? 'Waits for the connection' : 'Waiting to send'}</span>` : it.delivered ? '<span class="msg-state sent">Delivered</span>' : '<span class="msg-state saved">Sent</span>'; // the iPhone's words (Receipts.swift)
     return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : other ? personAvatar(it.who) : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${other ? esc(it.who) + (it.typed ? ' · not signed in' : '') : it.result ? 'Result' : 'Helper'}</span>`}
       ${it.text ? `<span class="thread-line-text">${rich(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${!mine && it.id && it.speak && DEV.web ? speakBtn(it.id, it.text, it.who) : ''}${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
   }
@@ -229,6 +229,12 @@
       if (m.kind === 'message' && ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // shown as the card's label
       out.push({ k: 'v2', at: m.created_at, id: m.id, m });
     }
+    const wsId = t ? t.ws : ws;
+    const refused = R.refusedIds([
+      ...D.messages.filter((i) => i.message.from === wsId).map((i) => ({ text: i.message.body && i.message.body.text, reply_to: i.message.reply_to })),
+      ...(t ? D.thread.map((u) => ({ text: u.text, reply_to: u.reply_to })) : []),
+      ...F.rows.filter((m) => wsOfItem(m) === wsId && !isDev(m.from)).map((m) => ({ text: m.summary, reply_to: m.reply_to }))]);
+    for (const x of out) if (x.k === 'me' && refused.has(x.id)) x.refused = true;
     const seen = new Set();
     return out.filter((x) => (seen.has(x.id) ? false : seen.add(x.id))).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   }

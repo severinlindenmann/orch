@@ -232,9 +232,10 @@ TICKET_REF = re.compile(r"\b(?:t_[a-z0-9]{6,16}|[A-Z][A-Z0-9]{0,9}-[0-9]{1,6})\b
 
 def _held_words(why):
     """Core's refusal without ticket ids: "ORCH-9 waits in line: the computer is very busy. It starts ..." -> "the
-    computer is very busy. It starts ..."; any other id becomes "it"."""
-    text = _text(why, 200)
-    text = re.sub(r"^\S+ waits in line: ", "", text)
+    computer is very busy. It starts ..."; any other id becomes "it". A command to type goes with its sentence part
+    (ORCH-6729: "orch run start it --take-over" is none): the order's ticket offers Take over."""
+    text = re.sub(r",? or start a helper anyway\b.*$", ", or take over on its ticket.", _text(why, 400))
+    text = re.sub(r"^\S+ waits in line: ", "", text)[:200]
     return TICKET_REF.sub("it", text)
 
 
@@ -914,15 +915,44 @@ def _crew(d, root, store):
     return out
 
 
-def _activity(ticket):
+def _answer_line(d, e):
+    """One answered Factory question as a line of the order's activity (ORCH-6729)."""
+    kind, data, said = e["row"]["kind"], e["data"], _text(e["q"]["answer"], 200)
+    if kind == "factory:stop":
+        stages = d.get("proposal", {}).get("line", [])
+        label = next((x.get("label") for x in stages if x["stage"] == data["stage"]), None)
+        name = "Put it live" if data["stage"] == "ship" else _text(label or data["stage"].capitalize())
+        return f"{name}: {said}"
+    if kind == "factory:change":
+        return f"Change \u201c{_text(data['title'])}\u201d: {said}"
+    what = "Autopilot" if kind == "factory:autopilot" else "Run"
+    return {"Start": f"{what} started", "Not now": f"{what} saved for later"}.get(
+        said, f"{what} plan: {said}"
+    )
+
+
+def _activity(ticket, d):
+    """What happened on the order, oldest first: the person's answers (start, pauses, changes), the small changes,
+    the end, and Factory's own lines of the ticket's history."""
     lines = [
-        {"at": h.get("at"), "text": _text(h.get("text"), 300)}
+        (h.get("at"), h["text"])
         for h in authority.history(ticket)
         if isinstance(h, dict)
         and isinstance(h.get("text"), str)
         and (h["text"].startswith("Factory") or h["text"].startswith("Decided by agent:factory"))
     ]
-    return lines[-ACTIVITY_MAX:]
+    for e in d["ents"]:
+        at = authority.answered_at(ticket, e["q"]) if authority.human(e["q"]) else None
+        if at is not None:
+            lines.append((_iso(at), _answer_line(d, e)))
+    for r in d["rows"]:
+        if r["type"] == "tiny-change":
+            lines.append((r.get("at"), "Small change: " + r.get("why", "")))
+        elif r["type"] == "shipped":
+            lines.append((r.get("at"), "Shipped"))
+    lines = [(at, text) for at, text in lines if isinstance(at, str)]
+    lines.sort(key=lambda x: x[0][:19])  # all UTC; the same second keeps its order
+    return [{"at": at, "text": _text(text, 300)} for at, text in lines[-ACTIVITY_MAX:]]
 
 
 def order(root, order_id):
@@ -957,7 +987,7 @@ def order(root, order_id):
         "changes": _changes(d),
         "tiny": _tiny(d),
         "stops": _stops(d, root, tickets),
-        "activity": _activity(ticket),
+        "activity": _activity(ticket, d),
     }
 
 

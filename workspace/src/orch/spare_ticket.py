@@ -132,14 +132,45 @@ def _git(folder: Path, *args: str) -> str:
     return out
 
 
-def own_copy(root: Path, tid: str, project: str | None) -> Path:
+def new_start(top: Path, tid: str, base: str | None) -> str | None:
+    """The commit a new copy starts at, so that it never holds a commit that is only in the person's folder
+    (a push would publish it): the newest of `base`, else of the branch the folder is on, else of origin's
+    default branch. None: as the folder is (the ticket's branch is there from an earlier run, there is no
+    origin, or origin is out of reach and the folder has no commit of its own)."""
+
+    def git(*args: str) -> tuple[int, str]:
+        rc, out, _ = safegit.run(list(args), top, read_only=True)
+        return rc, out.strip()
+
+    if git("show-ref", "--verify", "-q", f"refs/heads/orch/{tid}")[0] == 0:
+        return None
+    if git("config", "--get", "remote.origin.url")[0] != 0:
+        return None  # nothing can be pushed from here
+    for branch in [base] if base else [current_branch(top), "HEAD"]:
+        if not branch:
+            continue
+        rc, err = safegit.origin("fetch", branch, top)
+        if rc == 0:
+            ref = safegit.ORIGIN_HEAD if branch == "HEAD" else f"refs/remotes/origin/{branch}"
+            return _git(top, "rev-parse", "--verify", ref).strip()
+        if base:
+            raise Refused(f"The newest {base} could not be fetched ({err[-200:]}).")
+    if not _git(top, "log", "-n1", "--format=%H", "HEAD", "--not", "--remotes=origin").strip():
+        return None
+    raise Refused(
+        "Origin could not be reached, and this folder has commits that are not on origin: no copy is made."
+    )
+
+
+def own_copy(root: Path, tid: str, project: str | None, base: str | None = None) -> Path:
     """The ticket's copy of the project: the session's commits never land in the person's own folder."""
     names = worktrees.several_projects(root)
     if names:
         if not project:
             raise Refused(f"This workspace holds several projects. Name one: --project {' | '.join(names)}")
-        return worktrees.make_project_copy(root, tid, project, spare=True)[0]
-    entry = worktrees.create(root, tid)
+        start = new_start(root / project, tid, base) if project in names else None
+        return worktrees.make_project_copy(root, tid, project, spare=True, start=start)[0]
+    entry = worktrees.create(root, tid, start=new_start(root, tid, base))
     if entry is None:
         raise Refused(
             "orch cannot make a separate copy of this folder (it needs a git project with a commit)."
@@ -378,7 +409,7 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
         # it works elsewhere: it takes none of the helper places here (runs_live.oneshot_alive)
         runs.set_process(root, tid, rec["run"], os.getpid(), spare=True)
         sandbox.say_started(root, tid, rec["run"], elsewhere=True)
-        folder = own_copy(root, tid, job.project)
+        folder = own_copy(root, tid, job.project, job.base)
         base = job.base or from_current(root, folder, job.project)
         if job.base:
             from_base(folder, job.base)

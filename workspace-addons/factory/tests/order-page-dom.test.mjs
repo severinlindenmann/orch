@@ -156,3 +156,12 @@ test('5055: after the draft stage every section is there as before', async () =>
   for (const sentence of EMPTY) assert.ok(page.words.includes(sentence), sentence);
   assert.ok(!page.words.includes(REST));
 });
+
+test('6: the head counts every card that needs you, not the orders (ORCH-6729)', async () => {
+  const built = {stage: 'build', tickets: ['t_crew0001'], tasks: [{ticket: 't_crew0001', title: 'Text', pictures: [], tests: null}]};
+  const o = order({phase: 'started', stage: 'build', proposal: PLAN, results: [built], reviews: [built],
+    open: {q: 'q2', kind: 'change', text: 'Add?', options: ['Accept', 'Edit'], data: {title: 'A map', adds_min: 25}}});
+  const page = await open('#/', {'/api/home': {...HOME, orders: [o]}});
+  assert.match(page.words, /2 things in Factory need you/);
+  assert.match((await open('#/', {'/api/home': {...HOME, orders: [{...o, results: [], reviews: []}]}})).words, /1 thing in Factory needs you/);
+});

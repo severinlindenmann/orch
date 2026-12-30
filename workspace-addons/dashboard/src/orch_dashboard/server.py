@@ -2234,15 +2234,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if m:  # ORCH-4589: a workspace file the ticket's session touched, or the change of one of its steps
             q = parse_qs(query, keep_blank_values=True)
             one = lambda k: (q.get(k) or [""])[0]
-            hide = sessiontalk.scrubber(self.root)
-            if hide is None:
-                code, body, ctype, extra = chatfiles.NOT_FOUND
-            elif one("s"):
-                code, body, ctype, extra = chatfiles.change(self.root, m.group(1), one("s"), hide)
+            if one("s"):
+                code, body, ctype, extra = chatfiles.change(self.root, m.group(1), one("s"))
             else:
-                code, body, ctype, extra = chatfiles.file(
-                    self.root, m.group(1), one("p"), hide, one("raw") == "1"
-                )
+                code, body, ctype, extra = chatfiles.file(self.root, m.group(1), one("p"), one("raw") == "1")
             extra = {**extra, "Cache-Control": "no-store"}
             if ctype.startswith("text/html"):
                 csp = chatfiles.PAGE_CSP

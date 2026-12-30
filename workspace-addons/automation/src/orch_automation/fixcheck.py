@@ -133,6 +133,15 @@ def holds_repeat(root: Path, t: dict | None) -> bool:
     return on_for(root, t) and open_card(t) is not None
 
 
+def waits_for_answer(root: Path, t: dict | None) -> bool:
+    """The same for the pages (ORCH-6729): this repeat runs scripts and its open card holds it, so no next run is
+    promised."""
+    from .loop import script_of
+
+    sched = ((t or {}).get("ext") or {}).get("automation") or {}
+    return bool(script_of(t) or "group" in sched) and holds_repeat(root, t)
+
+
 # ---- starting a check
 
 
@@ -752,30 +761,40 @@ def fix_now(root: Path, t: dict, q: dict, start_script) -> str:
     return "started"
 
 
+def _only_allows(root: Path, text: object, names: set[str]) -> bool:
+    """The card's text asks for nothing but the allow of these scripts, and each one it names is allowed now."""
+    if not isinstance(text, str):
+        return False
+    ready = {n: scripts.missing(root, n) for n in names if scripts.command(root, n) is not None}
+    if any(text in (ALLOW_AGAIN.format(n), f"The script did not run: {why}") for n, why in ready.items()):
+        return True
+    start = "A script did not run: "  # a group: "<name>: <why>; <name>: <why>" in the order of its names
+    named = [f"{n}: {why}" for n, why in sorted(ready.items()) if f"{n}: {why}" in text]
+    return bool(named) and text == start + "; ".join(named)
+
+
 def settle_allowed(root: Path, only: str | None = None, rows: list[dict] | None = None) -> bool:
     """ORCH-5424: a card that only waits for a person's allow is settled once the script is allowed, whichever way
     (the page, the terminal), so its repeat goes on without a second answer. only: just this script's
     cards. rows: the tickets when the caller read them already. True when a card was settled."""
+    from .loop import group_of, script_of
+
     settled = False
-    for tid, st in load_state(root).items():
-        fix = (st or {}).get(STATE) if isinstance(st, dict) else None
-        name = (fix or {}).get("script")
-        if not name or (only and name != only) or scripts.command(root, name) is None:
-            continue
+    state = load_state(root)
+    for t in orchcli.tickets(root) if rows is None else rows:
         try:
-            rows = orchcli.tickets(root) if rows is None else rows
-            t = next((x for x in rows if x["id"] == tid), None)
-            q = open_card(t) if on_for(root, t) else None  # switch off: a card holds nothing
-            why = scripts.missing(root, name)
-            if q and q.get("text") in (
-                ALLOW_AGAIN.format(name),
-                f"The script did not run: {why}",  # Try again was chosen before the allow
-                f"A script did not run: {name}: {why}",  # the same for a group
-            ):
-                done = orchcli.take_back(root, t, q, ALLOWED)
-                settled = settled or done is not None
+            q = open_card(t)
+            if q is None or not on_for(root, t):  # switch off: a card holds nothing
+                continue
+            fix = (state.get(t["id"]) or {}).get(STATE) or {}
+            # ORCH-6729: also a script no helper ever checked (changed after its allow, or new here)
+            names = {n for n in (fix.get("script"), script_of(t), *group_of(t)) if n}
+            if (only and only not in names) or not _only_allows(root, q.get("text"), names):
+                continue
+            done = orchcli.take_back(root, t, q, ALLOWED)
+            settled = settled or done is not None
         except Exception as error:  # noqa: BLE001 - one ticket never stops the pass or the allow
-            print(f"{tid}: allow card: {type(error).__name__}: {error}", flush=True)
+            print(f"{t.get('id')}: allow card: {type(error).__name__}: {error}", flush=True)
     return settled
 
 

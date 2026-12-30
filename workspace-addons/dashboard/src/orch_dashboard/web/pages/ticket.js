@@ -3987,12 +3987,13 @@ function mountQuestion(host, q, context = {}) {
     if (host.isConnected && mounts.has(host)) { mounts.get(host).destroy(); mounts.delete(host); }
     render();
   };
+  // (as it is now, not a cached copy: an answer given in another window a moment ago is in it)
   // a refused click reads the workspace again: a question taken back meanwhile (by its helper, the phone) leaves
   const readAgain = async result => {
     let fresh = result.state;
     try {
       if (!fresh) {
-        const res = await fetch('/api/state', {cache:'no-store'});
+        const res = await fetch('/api/state?fresh=1', {cache:'no-store'});
         if (res.ok) fresh = await res.json();
       }
     } catch (_) { /* Keep the original error if the refresh also fails. */ }
@@ -4033,8 +4034,15 @@ function mountQuestion(host, q, context = {}) {
         if (takenBack()) { setTimeout(async () => { window.orch.toast(result.text || 'This question was taken back.', 'ok'); await release(lock); refresh(); }, 0); return {status:0, message:result.text, said:true}; }
         const win = window.DashHelpers.winningAnswer(fresh?.tickets, q.ticket, q.id);
         if (lock && !context.dialog) locks.delete(lock);
-        if (win !== null) return {status:409, other:{text:win.text, who:name(win.who), via:win.via}};
-        return {status:0, message:result.text};
+        if (win !== null) {
+          const other = {text:win.text, who:name(win.who), via:win.via};
+          // the fresh copy has no open question any more, so the card goes at the next draw: the words stand beside the page too
+          window.orch.toast('Already answered: ' + window.QuestionCardState.otherLine(other), 'ok');
+          if (host.isConnected) return {status:409, other};
+          return {status:0, message:result.text, said:true};
+        }
+        // never the question's inner name, should the other answer still not be readable
+        return {status:0, message:/^q[0-9]+ is already answered/.test(result.text || '') ? 'This question was already answered.' : result.text};
       }
       const answered = array(ticketOf(q.ticket)?.questions).find(x => x.id === q.id);
       const who = name(answered?.answered_by || result.state.who) || 'You';

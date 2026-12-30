@@ -138,7 +138,8 @@ async function api(path,method='GET',body,raw=false){
  let r;try{r=await fetch('/admin/api'+path,{method,headers,credentials:'same-origin',cache:'no-store',body:body===undefined?undefined:raw?body:JSON.stringify(body)})}catch{throw Error('Could not reach the relay. Check your connection and try again.')}
  let data=null;const text=await r.text();try{data=text?JSON.parse(text):null}catch{if(r.ok)throw Error('The relay returned an unreadable answer. Try again.')}
  if(r.status===401&&token===requestToken){token='';try{sessionStorage.removeItem('orch_admin')}catch{}if(!api.quiet)auth('Your session ended. Sign in again.');throw Object.assign(Error('Your session ended. Sign in again.'),{status:401})}
- if(!r.ok){const er=Error(r.status>=500?'Something went wrong on our side. Try again in a moment.':(data?.message||'Something went wrong. Try again.'));er.status=r.status;throw er}
+ // From 500 on an answer's own words are shown too (a partner that cannot be reached, a dead invite); not those of an internal error.
+ if(!r.ok){const own=data?.message&&!(r.status>=500&&data.error==='internal');const er=Error(own?data.message:r.status>=500?'Something went wrong on our side. Try again in a moment.':'Something went wrong. Try again.');er.status=r.status;throw er}
  if(requestToken!==token)throw new DOMException('Session changed','AbortError');return data;
 }
 async function all(path,each){let items=[],next=null;const seen=new Set();do{const r=await api(path+(next?(path.includes('?')?'&':'?')+'after='+enc(next):''));items.push(...(r.items||[]));if(each)each(r);next=r.next;if(next&&seen.has(next))throw Error('The relay repeated a page. Try again.');seen.add(next)}while(next);return items}
@@ -659,7 +660,7 @@ async function config(v){
  function teamTurn(t,i,on){const was=teamSet(),next=teamSet(i.name);if(on)next.push({name:i.name,hash:i.hash});change(on?'Helpers may now use '+i.name:'Helpers can no longer use '+i.name,()=>putTools(t,next),i.state==='gone'?null:()=>putTools(t,was,next))}
  const teamSays=i=>i.only_reads?'The service says: only reads':'Can change things';
  const lines=text=>String(text||'').split(/\n+/).filter(x=>x.trim()).map(x=>el('p',{},x));
- const inputsBox=x=>el('pre',{class:'copy-box'},JSON.stringify(x.inputSchema||{},null,1));
+ const inputsBox=x=>el('pre',{class:'copy-box full'},JSON.stringify(x.inputSchema||{},null,1));
  const rowText=i=>String((i.ticked_as||i).description||'').replace(/\s+/g,' ').trim(),ROW_MAX=160;
  // What a row cannot show: a long description, or anything a helper fills in. A helper reads every word of the inputs
  // too, so only a tool without any is turned on from its row; the others where all of their text stands.
