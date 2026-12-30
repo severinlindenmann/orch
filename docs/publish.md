@@ -717,7 +717,8 @@ How HTML stays safe (for security review):
   Not supported: `import.meta.url` in a script file, web workers from a file of the folder, service workers.
 - Scripts of the folder may import each other (ORCH-6611): `import "./x.js"`, `export ... from`, `import()` while the
   page runs, circles, and the page's own import map (`"chart": "./vendor/chart.js"`, `"kit/": "./kit/"`). As on any web
-  server a file needs `./`, `../` or `/` in front. `frame.js` gives each script file a name (`orch:/<page>/<path>`) and
+  server a file needs `./`, `../` or `/` in front. A script in the page that imports a file which is not there still asks
+  the server for that name, as before. `frame.js` gives each script file a name (`orch:/<page>/<path>`) and
   lists the names in an import map; it changes only the text of an import that points to a file of the folder.
   What a hostile page could try, each with a case in `e2e/walkthrough/publish-imports.mjs`:
   - an import of a file that is not there, of `../../..`, of a path of this server or of a file on the disk: refused.

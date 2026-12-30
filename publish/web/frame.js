@@ -63,15 +63,37 @@
   // orch:/<page number>/<path>, and an import map in the page says which blob: each name is. With names, files may
   // import each other in a circle. Only the text of an import is changed, and only when it points to a file that is
   // there: everything else stays as written and is allowed or refused by the browser and the CSP as before. A name the
-  // map does not know leads nowhere (no such protocol), so no file name of the folder is ever asked from the server.
+  // map does not know leads nowhere (no such protocol), so an import in a script file never asks the server for a name.
   const isScript = (p) => /^m?js$/.test(ext(p));
   const found = Object.create(null); // script file -> its imports
   let pageNo = 0; // the browser runs a module once per address: every page shown gets new ones
   let importing = false; // the page being written, or a script it loads, imports something
   const quoted = (s) => JSON.stringify(s).replace(/</g, "\\u003c");
-  // What to import instead of `ref` in the file `base`. As in every browser only ./ ../ and / name a file.
+  let pageMaps = []; // the page's own import maps
+  let pagePath = ""; // what their addresses start from
+  // The key of an import map that counts for `ref`: itself, else the longest "dir/" it starts with.
+  function keyFor(imports, ref) {
+    let best = null;
+    Object.keys(imports || {}).forEach(function (k) {
+      if (k === ref || (/\/$/.test(k) && ref.indexOf(k) === 0 && (best === null || k.length > best.length))) best = k;
+    });
+    return best;
+  }
+  // The file of the folder that the page's own import map means with `ref`, or null.
+  function named(ref) {
+    for (const m of pageMaps) {
+      const k = keyFor(m.imports, ref);
+      if (k === null) continue; // of two maps the first one counts
+      const to = m.imports[k];
+      return typeof to === "string" && (k === ref || /\/$/.test(to)) ? resolve(pagePath, to + ref.slice(k.length)) : null;
+    }
+    return null;
+  }
+  // What to import instead of `ref` in the file `base`. As in every browser only ./ ../ and / name a file; other names
+  // are the import map's. They too get this page's own name: a map of the page before stays in the window.
   function importName(base, ref) {
-    const p = typeof ref === "string" && /^\.{0,2}\//.test(ref) ? resolve(base, ref) : null;
+    if (typeof ref !== "string") return ref;
+    const p = /^\.{0,2}\//.test(ref) ? resolve(base, ref) : named(ref);
     if (!p) return ref;
     return isScript(p) ? "orch:/" + pageNo + "/" + p.split("/").map(encodeURIComponent).join("/") : url(p);
   }
@@ -84,7 +106,8 @@
     imports.forEach(function (i) {
       out += text.slice(at, i.from);
       at = i.to;
-      if (i.call) { out += i.call === "start" ? "__orchImport(" + quoted(base) + "," : ")"; return; }
+      // A function of the page may end up in a worker, where there is no __orchImport: there the text stays as it is.
+      if (i.call) { out += i.call === "start" ? "(globalThis.__orchImport||((b,r)=>r))(" + quoted(base) + "," : ")"; return; }
       const ref = text.slice(i.from + 1, i.to - 1);
       const name = importName(base, ref);
       out += name === ref ? text.slice(i.from, i.to) : quoted(name);
@@ -108,19 +131,28 @@
       if (folder === null) return;
       Object.keys(files).forEach(function (f) { // "lib/": "./vendor/": a blob: has no folder, so file by file
         const start = folder && folder + "/";
-        if (f.indexOf(start) === 0) { delete out[key]; out[key + f.slice(start.length)] = url(f); }
+        if (f.indexOf(start) !== 0) return;
+        delete out[key];
+        const name = key + f.slice(start.length);
+        if (keyFor(imports, name) === key) out[name] = url(f); // a more exact key of the page counts
       });
     });
     return out;
   }
+  const mapTags = (doc) => Array.from(doc.querySelectorAll('script[type="importmap" i]'));
+  function readMaps(path, doc) {
+    pagePath = path;
+    pageMaps = [];
+    mapTags(doc).forEach(function (n) {
+      try { pageMaps.push(JSON.parse(n.textContent) || {}); } catch (e) { /* the browser refuses it too */ }
+    });
+  }
   function addImportMap(path, doc) {
-    const own = Array.from(doc.querySelectorAll('script[type="importmap" i]'));
+    const own = mapTags(doc);
     if (!importing && !own.length) return;
     const map = { imports: Object.create(null), scopes: Object.create(null) };
     Object.keys(files).filter(isScript).forEach(function (p) { map.imports[importName("", "/" + p.split("/").map(encodeURIComponent).join("/"))] = url(p); });
-    own.forEach(function (n) {
-      let m;
-      try { m = JSON.parse(n.textContent) || {}; } catch (e) { return; }
+    pageMaps.forEach(function (m) {
       map.imports = Object.assign(mapped(path, m.imports), map.imports); // of two maps the first one counts
       Object.keys(m.scopes || {}).forEach(function (s) { map.scopes[s] = Object.assign(mapped(path, m.scopes[s]), map.scopes[s]); });
     });
@@ -230,6 +262,7 @@
     pageNo++;
     importing = false;
     Object.keys(urls).filter(isScript).forEach(function (p) { URL.revokeObjectURL(urls[p]); delete urls[p]; });
+    readMaps(path, doc); // before the first script is read
     attr("script[src],img[src],source[src],audio[src],video[src],track[src],embed[src],input[src]", "src");
     attr("link[href]", "href");
     attr("video[poster]", "poster");
@@ -329,14 +362,14 @@
         if (i === 1) return out;
       } else if (c === '"' || c === "'") {
         const from = i++;
-        while (i < size && text[i] !== c && text[i] !== "\n") i += text[i] === "\\" ? 2 : 1;
+        while (i < size && text[i] !== c && text[i] !== "\n") i += text[i] !== "\\" ? 1 : text.substr(i + 1, 2) === "\r\n" ? 3 : 2;
         i++;
         if (last === "from" || last === "import") out.push({ from: from, to: i });
         last = ")";
       } else if (c === "`") { i++; template(); }
       else if (c === "/") {
         const end = i >= noRegex && REGEX_AFTER.test(last) ? regexEnd() : 0;
-        if (!end && REGEX_AFTER.test(last)) noRegex = lineEnd(i);
+        if (!end && i >= noRegex && REGEX_AFTER.test(last)) noRegex = lineEnd(i); // the line is searched once
         last = end ? ")" : "/";
         i = end || i + 1;
       } else if (c === "(") {

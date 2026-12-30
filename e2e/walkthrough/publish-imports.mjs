@@ -60,6 +60,18 @@ const CASES = {
       'app.js': 'import { n } from "./n.js"; say(n + document.links[0].id)', 'n.js': 'export const n = "to ";',
     }, click: ['#two', '#one'], want: 'to two|',
   },
+  'an import map of its own on each page, and the more exact key counts': {
+    files: {
+      'index.html': SAY + '<script type="importmap">{"imports":{"chart":"./chart.js","own":"./a.js","kit/b.js":"./custom.js","kit/":"./kit/"}}</script><a id="two" href="s/two.html">Two</a><script type="module">import own from "own"; import b from "kit/b.js"; say(own + b)</script>',
+      's/two.html': SAY + '<script type="importmap">{"imports":{"chart":"../chart.js","own":"./a.js"}}</script><script type="module">import c from "chart"; import own from "own"; say(c + own + (await import("own")).default)</script>',
+      'a.js': 'export default "first "', 's/a.js': 'export default "second "', 'chart.js': 'export default "chart "', 'custom.js': 'export default "custom"', 'kit/b.js': 'export default "stock"',
+    }, click: ['#two'], want: 'chart second second |',
+  },
+  'import() in a function of the page that runs in a worker': {
+    files: {
+      'index.html': SAY + `<script>function w(){import("data:text/javascript,export default 1").then(()=>postMessage("worker ran"),(e)=>postMessage(e.name))}const x=new Worker(URL.createObjectURL(new Blob(["("+w+")()"])));x.onmessage=(e)=>say(e.data);x.onerror=()=>say("worker broke")</script>`,
+    }, want: /^(worker ran|TypeError)\|$/,
+  },
   'hostile: files that are not there and other addresses': {
     files: {
       'index.html': SAY + '<script type="module" src="gone.js"></script><script type="module" src="up.js"></script><script type="module" src="server.js"></script><script type="module" src="try.js"></script>',
