@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 SUITES = {
     "workspace": re.compile(r"^tests/test_[^/]+\.py$"),
     "workspace-addons/factory": re.compile(r"^tests/(.+/)?test_[^/]+\.py$"),
-    "workspace-addons/sync": re.compile(r"^tests/test_(windows|view_time)\.py$"),
+    "workspace-addons/sync": re.compile(r"^tests/test_(windows|view_time|names)\.py$"),
 }
 TIMES = "workspace/tests/ci_times_windows.json"  # seconds per slow test on Windows; a test not in it is quick
 BUDGET_S = 1500  # test seconds in one job: two of the 20 Windows parts, about 10 minutes with the runner's workers

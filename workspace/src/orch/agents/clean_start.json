@@ -1,0 +1,26 @@
+{
+  "note": "What a helper in the sandbox starts with (sandbox_env.py, ORCH-4380). An allow list: what is not named here stays outside.",
+  "env": ["PATH", "LANG", "LANGUAGE", "TZ", "TERM", "COLORTERM", "NO_COLOR", "SHELL", "USER", "LOGNAME", "USERNAME", "TRACEPARENT", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NO_PROXY", "no_proxy", "SystemRoot", "SystemDrive", "WINDIR", "COMSPEC", "PATHEXT", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "ORCH_ROOT", "ORCH_RUN", "ORCH_TICKET", "ORCH_AGENT", "ORCH_HOME", "ORCH_HOME_STRICT", "ORCH_HANDED_ENV", "ORCH_NO_PERSON_DIRS"],
+  "env_prefix": ["LC_", "ORCH_MCP_"],
+  "proxy_env": ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"],
+  "adapters": {
+    "claude": {
+      "home_env": "CLAUDE_CONFIG_DIR",
+      "home": ".claude",
+      "env": ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "MAX_THINKING_TOKENS", "ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS"],
+      "set": { "DISABLE_AUTOUPDATER": "1" },
+      "signin": {
+        "file": ".credentials.json",
+        "at": "claudeAiOauth",
+        "keep": ["accessToken", "expiresAt", "scopes", "subscriptionType", "rateLimitTier"],
+        "ends_ms": "expiresAt",
+        "keychain": "Claude Code-credentials",
+        "env": ["CLAUDE_CODE_OAUTH_TOKEN"],
+        "key_env": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]
+      },
+      "settings": { "file": "settings.json", "keys": ["env", "permissions", "hooks", "model", "effortLevel", "theme", "language", "outputStyle", "alwaysThinkingEnabled", "autoMode", "attribution", "includeCoAuthoredBy", "skipDangerousModePermissionPrompt"] },
+      "state": { "file": ".claude.json", "keys": ["hasCompletedOnboarding", "lastOnboardingVersion", "theme", "oauthAccount", "userID", "installMethod", "firstStartTime", "approvedAccountMoves", "hasSeenAutoModeEntryWarning"], "folder_keys": ["hasTrustDialogAccepted", "hasCompletedProjectOnboarding", "projectOnboardingSeenCount"] },
+      "seed": ["CLAUDE.md", "agents", "commands", "skills", "rules", "output-styles", "hooks", "keybindings.json"]
+    }
+  }
+}

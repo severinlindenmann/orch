@@ -76,6 +76,7 @@ def test_the_ignored_real_engine_and_companion_tests_run_in_the_nightly():
         "publish/src/runner.rs": "cargo test --lib make_deletable -- --ignored",
         "publish/tests/container.rs": "cargo test --test container -- --ignored",
         "relay/tests/mac_companion.rs": "cargo test --test mac_companion -- --ignored",
+        "relay/tests/mcp_shared_door.rs": "cargo test --test mcp_shared_door -- --ignored",
     }
     by_hand = {"relay/tests/speech.rs", "publish/tests/bigfiles.rs", "relay/tests/delivery_time.rs"}
     found = {

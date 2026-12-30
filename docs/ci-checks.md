@@ -76,7 +76,8 @@ request's own run). A pull request that touches the relay path also runs the wor
 MSG-G (ORCH-2552, `e2e-w2w.yml`: two jobs at once, `MSG flows (1/2)` and `(2/2)`, each with three test workspaces on a local relay with a scripted helper), and so does
 its queue group, so a break of workspace messaging is red before the merge. The relay path is the filter `w2w` in
 `ci.yml`: `relay/`, the relay client, Chat, messaging and phone view modules of `workspace/src/orch/`, the automation
-add-on's code, the relay contracts and the flows themselves. Each flow runs in exactly one of the two jobs
+add-on's code, the relay contracts, the flows themselves, and the four files that word what every command says
+(`cli.py`, `nextstep.py`, `refusals.py`, `errors.py`: the flows read those lines, ORCH-6650). Each flow runs in exactly one of the two jobs
 (split by measured time, ORCH-6347; `brand/tests/test_ci_w2w.py` holds both lists). The servers' build comes from a cache that only a run
 on develop writes, so the push to develop that changes the relay path runs the job too. These test servers are built
 without link-time optimisation (ORCH-6504; `e2e-story.yml` reads the same cache and sets the same). The phone walk in the iOS

@@ -178,6 +178,15 @@ def test_a_full_or_busy_computer_is_passed_over(world, monkeypatch, capfd):
     assert "two: only 0.0 GB of disk free" in capfd.readouterr().err
 
 
+def test_a_computer_kept_for_another_job_takes_no_session(world):
+    """contracts/reach.md §1: a computer shares computing power or does the other job, never both."""
+    fake, _ = world
+    (fake / "one" / ".orch-no-spare").touch()
+    got = spare.look({"name": "one", "ssh": "one", "sessions": 2})
+    assert got["ok"] is False and "kept for another job" in got["why"]
+    assert not (fake / "one" / "orch-spare").exists()  # the look leaves nothing behind either
+
+
 def test_the_last_place_is_given_once(world):
     fake, _ = world
     assert spare._ssh("one", spare.PLACE, "first", "1")[1].strip() == "ok"  # noqa: SLF001
