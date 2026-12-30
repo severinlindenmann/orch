@@ -4106,7 +4106,15 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return space_todo(root, orch_bin, args, session)
     if op in ("spare.add", "spare.remove", "spare.use", "spare.on", "spare.off"):  # ORCH-6409
         return spare_op(root, orch_bin, op, args, session)
-    if op in ("reach.add", "reach.ok", "reach.code", "reach.check", "reach.remove", "reach.end"):  # ORCH-5235
+    if op in (
+        "reach.add",
+        "reach.ok",
+        "reach.code",
+        "reach.check",
+        "reach.allow",
+        "reach.remove",
+        "reach.end",
+    ):
         return reach_op(root, orch_bin, op, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)
         return login_input(root, orch_bin, op, args, session)
@@ -4650,7 +4658,8 @@ DRAFT_GRANT_OPS = frozenset(
     }
 )
 # ORCH-6481: an add-on's button whose command adds a workspace to a chat for the person
-GRANT_ACTS = frozenset({("factory", "ask")})
+# ORCH-6687: and Allow of what another computer changed, recorded as said by a person
+GRANT_ACTS = frozenset({("factory", "ask"), ("sync", "allow")})
 # ORCH-818: a signed-in Start may raise a session's permission mode; without a session no grant, and the core
 # refuses a raise (keeping or lowering it starts as before)
 SESSION_GRANT_OPS = frozenset({"session.new"})
@@ -4811,7 +4820,8 @@ def reach_op(root: Path, orch_bin: str | None, op: str, args, session: bool) -> 
         ) as ok:  # all that can go wrong comes before the grant: _run_with_fds closes its pipe
             env, fds = _person_env(root, orch_bin, op, session)
             r = _run_with_fds(
-                [*argv0(orch_bin), "network-reach", tail[0], "--json", *ok, *tail[1:]], fds, check=False, cwd=root,
+                [*argv0(orch_bin), "network-reach", tail[0], "--by", actor(root), "--json", *ok, *tail[1:]],
+                fds, check=False, cwd=root,
                 capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
                 timeout=reachops.TIMEOUT, env=env,
             )  # fmt: skip

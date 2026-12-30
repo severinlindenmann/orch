@@ -9,16 +9,18 @@ const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/page
 
 const OK = {customer:'Muster AG', joined:true, checked:true, answers:true, last_seen:'2026-12-28T10:00:00Z', ok_until:'2027-12-01', ok_counts:true, ok_from:'Petra Keller',
   ok_date:'2026-12-02', ok_name:'ok.pdf', ok_back_ms:null, addresses:['db.intern:5432'], computer:'werk-pc-2', switch:{on:true, since:'2026-12-22T08:00:00Z'}, code_a:null};
-function page({customers = [], allowed = [], commands = [], away = null, on = true} = {}) {
+function page({customers = [], allowed = [], commands = [], away = null, on = true, tickets = []} = {}) {
   const h = (tag, attrs, ...kids) => ({tag, attrs:attrs || {}, dataset:{}, setAttribute() {}, kids:kids.flat(9).filter(x => x != null && x !== false)});
-  const asked = [];
+  const asked = [], forms = [], sent = [];
   const ctx = vm.createContext({h, settingsText:h, button:(t, c, click) => Object.assign(h('button', {}, t), {click}), array:v => Array.isArray(v) ? v : [], snapshot:false, settingsBusy:new Set(),
-    settingsAskedJustNow:() => false, settingsTab:'computers', route:() => ({kind:'settings'}), render() {}, clearTimeout() {}, setTimeout:() => 0, document:{visibilityState:'visible'}, age:() => 'just now',
-    window:{UI:{stamp:(v, o) => (o ? 'day ' : 'time ') + v}}, state:{settings:{addons:[{name:'network-reach', active:on}]}},
+    settingsAskedJustNow:() => false, settingsTab:'computers', route:() => ({kind:'settings'}), render() {}, clearTimeout() {}, tickets:() => tickets, clean:s => String(s || ''), spareForm:(...a) => forms.push(a), settingsSend:async (...a) => { sent.push(a); return {ok:true}; }, setTimeout:() => 0, document:{visibilityState:'visible'}, age:() => 'just now',
+    window:{orch:{toast() {}}, DashHelpers:{ticketKey:t => t.key}, UI:{stamp:(v, o) => (o ? 'day ' : 'time ') + v}}, state:{settings:{addons:[{name:'network-reach', active:on}]}},
     fetch:async url => { asked.push(url); return {ok:true, json:async () => ({customers, allowed, commands, away})}; }});
   vm.runInContext(src, ctx);
   const text = n => n == null ? '' : Array.isArray(n) ? n.map(text).join(' ') : typeof n === 'object' ? text(n.kids) : String(n);
-  return {asked, draw:async () => { ctx.settingsReach(); await new Promise(r => setTimeout(r, 5)); return text(ctx.settingsReach()).replace(/\s+/g, ' '); }};
+  const find = (n, key) => n == null || typeof n !== 'object' ? null : n.dataset?.key === key ? n : array(n).concat(array(n.kids)).map(k => find(k, key)).find(Boolean) || null;
+  const array = v => Array.isArray(v) ? v : [];
+  return {asked, forms, sent, text, find:key => find(ctx.settingsReach(), key), draw:async () => { ctx.settingsReach(); await new Promise(r => setTimeout(r, 5)); return text(ctx.settingsReach()).replace(/\s+/g, ' '); }};
 }
 
 test('nothing is asked with the add-on off, and nothing is shown without a customer', async () => {
@@ -61,6 +63,24 @@ test('no answer says that it is not known whether the command ran, and nothing o
 test('a ticket shows who allowed it and when it ends at the latest', async () => {
   const t = await page({customers:[OK], allowed:[{ticket:'t_abc123', key:'ORCH-7', title:'Check the export', customer:'Muster AG', by:'Severin', ends_ms:1.79e12}]}).draw();
   assert.match(t, /ORCH-7 Check the export Allowed by Severin\. Ends when the ticket is done, time .* at the latest\. End now/);
+});
+
+test('a person allows a ticket: only open ones of this workspace that are not allowed yet, those at work first', async () => {
+  const t = (id, more) => ({id, key:id.toUpperCase(), title:'T ' + id, status:'ready', updated_at:'2026-12-01', ...more});
+  const tickets = [t('a1'), t('a2', {status:'active'}), t('a3', {status:'done'}), t('a4', {ext:{relay:{origin:'workspace'}}}), t('a5', {general:true}), t('a6'), t('a7', {updated_at:'2026-12-05'})];
+  const p = page({customers:[OK], allowed:[{ticket:'a6', key:'A6', title:'', customer:'Muster AG', by:'Severin', ends_ms:1.79e12}], tickets});
+  assert.match(await p.draw(), /Allowed for A6 .*End now.*Another ticket Each ticket needs your ok\. Allow a ticket/);
+  p.find('reach-allow-Muster AG').click();
+  const [title, [[, pick, ends]], lead, label, send] = p.forms[0];
+  assert.deepEqual([title, label], ['Allow a ticket', 'Allow']);
+  assert.match(lead, /at Muster AG, only to db\.intern:5432\./);
+  assert.match(ends, /7 days at the latest/);
+  assert.deepEqual(pick.kids.map(o => o.attrs.value), ['a2', 'a7', 'a1']);
+  pick.value = 'a7';
+  await send();
+  assert.equal(JSON.stringify(p.sent[0].slice(0, 2)), JSON.stringify(['reach.allow', {ticket:'a7', customer:'Muster AG'}]));
+  for (const change of [{ok_counts:false}, {checked:false}]) assert.doesNotMatch(await page({customers:[{...OK, ...change}], tickets}).draw(), /Allow a ticket/);
+  assert.doesNotMatch(await page({customers:[OK]}).draw(), /Allow a ticket/, 'no ticket to allow');
 });
 
 test('every reason the add-on knows has plain words here', () => {

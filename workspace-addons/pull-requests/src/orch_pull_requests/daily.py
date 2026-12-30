@@ -123,7 +123,7 @@ def _own(ticket: dict) -> dict | None:
 
 def _settle(root: Path, data: dict) -> dict:
     """The last card was answered: All fine closes its ticket, any other answer hands it to a helper."""
-    from orch import tickets
+    from orch import startnote, tickets
     from orch.errors import Refused
 
     tid = data.get("open")
@@ -135,7 +135,7 @@ def _settle(root: Path, data: dict) -> dict:
         t = {"status": "dropped"}
     if t["status"] not in tickets.CLOSED:
         q = _own(t)
-        if q is None or q.get("answer") is None:
+        if q is None or q.get("answer") is None or not startnote.answer_here(root, t["id"], q):
             return data
         if q["answer"] == FINE:
             tickets.set_status(root, tid, "done", BY)

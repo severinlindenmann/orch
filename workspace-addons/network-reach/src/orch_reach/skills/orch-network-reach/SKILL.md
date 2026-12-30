@@ -33,7 +33,7 @@ Single commands run in a closed sandbox on a Linux computer in the customer's ne
 
 | It says | Do |
 |---|---|
-| not allowed for this ticket | Ask on the ticket; the person runs `orch network-reach allow <ticket>` |
+| not allowed for this ticket | Ask on the ticket; the person allows it on the dashboard (Settings > Computers, Allow a ticket) or with `orch network-reach allow <ticket>` |
 | the ok does not name, or not on the list | Ask the person. Only the customer can widen it |
 | switched off, or no answer yet | Say so on the ticket and go on with other tasks |
 | not known whether it ran | **Do not send it again.** Ask the person first |

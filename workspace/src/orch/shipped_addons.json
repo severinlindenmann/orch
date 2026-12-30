@@ -1734,9 +1734,7 @@
   "name": "network-reach",
   "needs": true,
   "orch_api": 1,
-  "read_commands": [
-   "status"
-  ],
+  "read_commands": [],
   "reads_record": false,
   "recommended": false,
   "requires": [],

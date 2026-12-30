@@ -1,7 +1,7 @@
 """Settings > Computers, "In a customer's network" (ORCH-5235): the page's reads and clicks on the network-reach add-on.
 
 Every read and write is the add-on's own command (`orch network-reach …`), so its rules stay the only ones: a customer, an
-ok and the two codes are a signed-in person's, whom the command knows by the page's one-time grant. The page asks only
+ok, the two codes and the allow for a ticket (ORCH-6609) are a signed-in person's, whom the command knows by the page's one-time grant. The page asks only
 while the add-on is on, and shows nothing before a customer was added."""
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 
 # these need the person's grant (actions.PERSON_GRANT_OPS); to end reach only takes something away
-GRANT_OPS = frozenset({"reach.add", "reach.ok", "reach.code", "reach.check", "reach.remove"})
+GRANT_OPS = frozenset({"reach.add", "reach.ok", "reach.code", "reach.check", "reach.remove", "reach.allow"})
 OPS = GRANT_OPS | {"reach.end"}
 FILE_OPS = ("reach.add", "reach.ok")  # these bring the customer's letter or mail (server.BIG_OPS)
 JOIN = ("relay", "code")  # of the answer to reach.add and reach.code: what the customer's person types there
@@ -26,6 +26,7 @@ FIELDS = {
     "reach.code": {"customer"},
     "reach.check": {"code"},
     "reach.remove": {"customer"},
+    "reach.allow": {"ticket", "customer"},
     "reach.end": {"ticket"},
 }
 FIELDS["reach.ok"] = FIELDS["reach.add"]
@@ -85,6 +86,8 @@ def words(op: str, args: dict, bad: type[Exception]) -> tuple[list[str], tuple[s
         return ["code", "--", name], None
     if op == "reach.remove":
         return ["remove", "--", name], None
+    if op == "reach.allow":
+        return ["allow", "--", text("ticket", "Which ticket?", 40), name], None
     who = text("from", "Who at the customer gave the ok?")
     date = text("date", "Which day was the ok given?", 10)
     until = text("until", "Which is its last day?", 10)

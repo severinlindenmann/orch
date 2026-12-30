@@ -87,12 +87,13 @@ def root_of(start: Path) -> Path:
 
 
 def _person(root: Path, by: str | None, what: str) -> str:
-    """The name of the person who runs this, never a helper (R2.4: it is visible to people outside)."""
-    from orch import ownerpick, tickets
+    """The name of the person who runs this, never a helper (R2.4: it is visible to people outside). A person
+    signed in on the page is kept as an id (pw.p_...): that is shown as their name, here and at the customer."""
+    from orch import ownerpick, people, tickets
 
     if not ownerpick.person_here(root, by):
         raise Refused(f'Only a person can {what}. Ask them on your ticket: orch ask <ticket> "..."')
-    who = tickets.current_actor(by).partition(":")[2]
+    who = people.show(root, tickets.current_actor(by)).removeprefix("human:")
     return "".join(c for c in who if c.isprintable()).strip()[:100] or "a person"
 
 
@@ -107,7 +108,13 @@ def _join_text(got: dict, name: str) -> str:
 def _check(root: Path, typed: str | None) -> str:
     if typed is None:
         end = time.monotonic() + 100
-        while not (w := ws.waiting_code(ws.load(root))):
+        while not (w := ws.waiting_code(st := ws.load(root))):
+            if at := ws.checks_from(st):
+                clock = time.strftime("%H:%M", time.localtime(at / 1000 + 60))  # the full minute after it
+                raise Refused(
+                    f"There were {ws.CHECKS_PER_HOUR} checks in one hour, the most for all customers together. The next "
+                    f"one works from {clock}. Then start again there: orch-reach check"
+                )
             if time.monotonic() > end:
                 raise Refused(
                     "The customer's computer did not start the check. There it needs: orch-reach check. Then run this again."

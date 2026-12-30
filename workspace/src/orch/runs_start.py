@@ -1589,6 +1589,7 @@ def _wrap(
     while True:
         ids = list(item_ids or [])
         turn_items = [i for i in runs._pending_read(root, tid) if i["id"] in ids]
+        fresh = startnote.fresh(root, tid, turn_items)
         flags: dict = {}
         rc, out = collected(
             runs._run_turn(
@@ -1633,7 +1634,7 @@ def _wrap(
             rc, out = collected(runs._run_turn(*args, **_boxed(root, run, tid, name, work), **heard))
         if flags.get("hung"):  # the last try hung too: no further try; this turn's input waits for the next
             again = [i["id"] for i in turn_items if i.get("via") != "start"]  # a start prompt is made anew
-            if runs.undeliver(root, tid, again):
+            if runs.undeliver(root, tid, again, fresh):
                 with contextlib.suppress(Exception):
                     tickets.log(root, tid, runs.HANG_AGAIN, "orch")
         if watch and rc == 0 and not flags.get("hung"):  # a turn that ended before the watch saw its output

@@ -41,6 +41,8 @@ FOLDER_KEYED = (
     "sandbox-allow.json",
     "sandbox-keys.json",
     "helper-starts.json",
+    "helper-answers.json",
+    "helper-merges.json",
 )
 
 

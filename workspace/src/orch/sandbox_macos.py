@@ -391,9 +391,10 @@ def _program(argv0: str, env: dict, home: str) -> list[str]:
 def _orch_rules(root: str, run: str, tids: list[str], tops: list[str], others: list[str]) -> list[str]:
     """What of the workspace's .orch is open, the last word on it; `others`: those of workspaces further down
     in the folders `tops`, only to read."""
+    from orch.history import OWN_LINES, SYNC_RUN
     from orch.sandboxrun import STORE_READ
 
-    orch = os.path.join(root, ".orch")
+    orch, own_lines = os.path.join(root, ".orch"), os.path.join(root, *OWN_LINES)
     base = _rx(orch) + "/" + _any_case("run")
     # the ticket's file, its folder, lock and temporary neighbours
     own = f"([.](lock-|tmp-)?)?({'|'.join(_rx(t) for t in tids)})([^a-z0-9].*)?"
@@ -426,6 +427,11 @@ def _orch_rules(root: str, run: str, tids: list[str], tops: list[str], others: l
         f' (require-not (regex #"^{base}/({kept})(/|$)"))))',
         "(allow file-read* file-read-data "  # both: a rule about the one is stronger than one about the other
         + _lit(f"{orch}/run/{n}-{who}.json" for n in ("hooks", "mcp") for who in (run, *tids))
+        # ORCH-6683: whose words its own ticket holds (history: checksums only), and the names in sync's
+        # folder, which say whether sync was ever used. Closed, orch in here takes the person's answer for
+        # a stranger's.
+        + " "
+        + _lit([os.path.join(root, *SYNC_RUN), own_lines, *(f"{own_lines}/{t}.json" for t in tids)])
         + ")",
     ]
 
