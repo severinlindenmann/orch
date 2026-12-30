@@ -242,6 +242,10 @@ def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | Non
     if limits["mode"] == "off":
         return None
     sandbox.check_start(root, tid)
+    from orch import sandbox_procs
+
+    with contextlib.suppress(OSError):  # of a run whose orch process was killed
+        sandbox_procs.sweep(root)
     limits = {k: limits[k] for k in ("mode", "network", "hosts")}
     from orch import addons, sandbox_allow, worktrees
 

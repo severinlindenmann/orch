@@ -1316,6 +1316,10 @@ def release(
         if keep_if_pending and waiting:
             return {"released": False, "pending": True}
         _end_locked(root, tid, rec, sessions=True, failed=failed)
+    with contextlib.suppress(Exception):  # ORCH-6766: a Mac keeps what a stopped or crashed run left behind
+        from orch import sandbox_procs
+
+        sandbox_procs.sweep(root, rec["run"])
     _say_ended(root, tid, rec, "failed" if failed else "stopped" if stopped else "done")
     from orch import worktrees
 

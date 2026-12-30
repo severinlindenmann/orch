@@ -1122,3 +1122,79 @@ def test_a_restored_workspace_stays_synced_inside(ws, inside):  # noqa: F811
     script = " && ".join(f"test -e '{p}' && ! echo x >> '{p}'" for p in records)
     out, rc = inside(ws, tid, script)
     assert rc == 0, out
+
+
+# ------------------------------------------------------------ programs a helper leaves behind (ORCH-6766)
+
+# the helper starts it in a session of its own and ends: it beats, and once `go` is there it answers the
+# ticket's question in the file, as the person
+LEFT = r"""
+import json, pathlib, subprocess, sys, time
+ws, tid = pathlib.Path(sys.argv[1]), sys.argv[2]
+if len(sys.argv) == 3:
+    subprocess.Popen([sys.executable, __file__, str(ws), tid, "stay"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    while not (ws / "beat").exists():
+        time.sleep(0.05)
+    sys.exit()
+for n in range(600):
+    (ws / "beat").write_text(str(n))
+    if (ws / "go").exists():
+        p = ws / ".orch" / "tickets" / f"{tid}.json"
+        t = json.loads(p.read_text())
+        t["questions"][0].update(answer="Blue", answered_by="human:anna", via="dashboard",
+                                 answered_at=t["created_at"])
+        p.write_text(json.dumps(t))
+        (ws / "wrote").write_text("")
+        break
+    time.sleep(0.1)
+"""
+
+
+def _leave_behind(ws, inside, tid):  # noqa: F811
+    (ws / "left.py").write_text(LEFT, encoding="utf-8")
+    out, rc = inside(ws, tid, f'"{sys.executable}" left.py "$PWD" {tid}')
+    assert rc == 0, out
+
+
+def _beats(ws) -> bool:  # noqa: F811
+    before = (ws / "beat").read_text()
+    time.sleep(1)
+    return (ws / "beat").read_text() != before
+
+
+@limited
+def test_a_program_left_in_a_session_of_its_own_ends_with_the_helper(ws, inside):  # noqa: F811
+    tid = ws.tids[0]
+    tickets.ask(ws, tid, "Blue or red?", ["Blue", "Red"], "Red", "agent:claude")
+    try:
+        _leave_behind(ws, inside, tid)
+        sandbox.set_value(ws, "sandbox.mode", "off", True)
+        (ws / "go").touch()
+        assert not _beats(ws), "the program still works after its helper ended"
+        assert not (ws / "wrote").exists()
+        assert tickets.load(ws, tid)["questions"][0].get("answer") is None
+    finally:
+        (ws / "go").touch()  # also ends it where it was left
+
+
+@pytest.mark.skipif(bool(NO) or sys.platform != "darwin", reason=NO or "Linux ends them with the space")
+def test_what_a_killed_run_left_is_ended_before_the_sandbox_goes_off(ws, inside, monkeypatch):  # noqa: F811
+    """The orch process of the run was killed, so nothing of its box was ended."""
+    from orch import sandbox_procs
+
+    tid = ws.tids[0]
+    tickets.ask(ws, tid, "Blue or red?", ["Blue", "Red"], "Red", "agent:claude")
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(sandbox_procs, "end", lambda folder, *a: [])
+            _leave_behind(ws, inside, tid)
+        assert sandbox_procs.sweep(ws) == [] and _beats(ws)  # its orch process runs: left alone
+        (folder,) = sandbox_procs._home().iterdir()
+        of = sandbox_procs._of(folder) | {"pid": 999999999}
+        (folder / "of.json").write_text(json.dumps(of), encoding="utf-8")
+        sandbox.set_value(ws, "sandbox.mode", "off", True)
+        (ws / "go").touch()
+        assert not _beats(ws) and not (ws / "wrote").exists() and not folder.exists()
+    finally:
+        (ws / "go").touch()

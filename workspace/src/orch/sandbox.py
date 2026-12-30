@@ -382,6 +382,16 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
             raise Refused(no)
 
     went_on: list[bool] = []
+    if name == "mode":  # ORCH-6766: what ended runs left behind goes before anything counts differently
+        from orch import sandbox_procs
+
+        left = sandbox_procs.sweep(root)
+        if left and new in (None, "off"):
+            raise Refused(
+                f"{len(left)} program(s) an earlier helper left behind still run and orch could not end them "
+                f"(process {', '.join(map(str, left))}). The sandbox stays on. End them or restart the "
+                "computer, then try again."
+            )
 
     def change(mine: dict) -> None:
         if not person and _wider(mine, key, value, tid):  # against what is in force under the lock
