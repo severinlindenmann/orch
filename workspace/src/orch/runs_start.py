@@ -164,19 +164,21 @@ def plan(
             if ticket.get("general") is True:
                 from orch import chat
 
-                text = chat.helper_prompt(root, ticket, items, runs._items_text(items) if items else "")
+                text = chat.helper_prompt(
+                    root, ticket, items, runs._items_text(items, root, tid) if items else ""
+                )
             elif ticket.get("manager") is True:
                 from orch import manager
 
-                text = manager.prompt(root, ticket, runs._items_text(items) if items else "")
+                text = manager.prompt(root, ticket, runs._items_text(items, root, tid) if items else "")
             elif tickets.hidden_kind(ticket) == "empty":
                 from orch import sessions
 
-                text = sessions.empty_prompt(ticket, runs._items_text(items) if items else "")
+                text = sessions.empty_prompt(ticket, runs._items_text(items, root, tid) if items else "")
             elif tickets.hidden_kind(ticket) == tickets.SPACE_LEAD:
                 from orch import spacelead
 
-                text = spacelead.prompt(root, ticket, runs._items_text(items) if items else "")
+                text = spacelead.prompt(root, ticket, runs._items_text(items, root, tid) if items else "")
             elif prepare:
                 text = runs.prepare_prompt(ticket, items, root)
             else:

@@ -1594,7 +1594,7 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
     if not _TID.fullmatch(tid):
         raise Refused("Say which ticket: orch run input <ticket id>")
     if not agent:
-        return input_text(runs.undelivered(root, tid)), 0
+        return input_text(startnote.as_noted(root, tid, runs.undelivered(root, tid))), 0
     with runs.locked(root, tid):
         rec = runs.read(root, tid)
         if not runs.snapshot(root, rec=rec).held:
@@ -1624,7 +1624,7 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
             runs._write(root, rec)
     if items:
         runs.notify_working(root)
-    return input_text(items) + _still_open(root, tid, items), len(items)
+    return input_text(startnote.as_noted(root, tid, items)) + _still_open(root, tid, items), len(items)
 
 
 def _still_open(root: Path, tid: str, items: list[dict]) -> str:

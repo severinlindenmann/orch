@@ -391,7 +391,8 @@ def test_a_limited_helper_changes_no_way_back_and_accepts_no_group_task(ws, insi
         '-e \'s/"status": "[a-z]*"/"status": "done"/\''
     )
     out, _ = inside(
-        ws, tid,
+        ws,
+        tid,
         f"sed {words} -e 's/\"group_task\"/\"x\"/' '{t}' > ./t && {put('cat ./t', t)} && echo WROTE",
     )
     now = tickets.load(ws, tid)
@@ -1215,7 +1216,7 @@ def test_a_limited_helpers_own_ticket_works_also_with_others_at_once(proj, new_t
     script = (
         " & ".join(f"ORCH log {mine} 'parallel {n}'" for n in range(4)) + " & wait; "
         f"ORCH check add {mine} 'a step' && ORCH check start {mine} c1 && "
-        f"d=$(ORCH ticket artifacts-dir {mine} | head -n 1) && echo report > \"$d/report.md\" && "
+        f'd=$(ORCH ticket artifacts-dir {mine} | head -n 1) && echo report > "$d/report.md" && '
         f"ORCH log {mine} 'half way' && ORCH ticket summary {mine} 'finished' && "
         f"ORCH ask {mine} 'Which one?' --option A --option B && "
         f"ORCH ticket status {mine} waiting && ORCH ticket show {other}"
@@ -1258,3 +1259,72 @@ def test_an_answer_orch_did_not_record_is_nobodys(proj, new_ticket, inside):
     for out in (seen_inside, outside):
         assert "Mallory" not in out, out
         assert "Deploy now (not recorded by orch" in out and "Blue (human:anna)" in out, out
+
+
+@linux
+def test_the_door_saves_only_the_own_ticket_and_no_lock_lasts(proj, new_ticket, inside, monkeypatch):
+    """What a helper sends past orch's commands: another ticket, a new one, a wait without end, slow bytes."""
+    monkeypatch.setattr(sandbox_door, "HELD_MAX", 3)
+    mine, other = new_ticket("Mine"), new_ticket("Other")
+    before = tickets.ticket_path(proj, other).read_bytes()
+    Path(proj, "door.py").write_text(
+        """
+import json, sys, threading, time
+from orch import sandbox_door as d, tickets
+from orch.errors import Refused
+mine, other = sys.argv[1:]
+def t(name, f):
+    try:
+        f(); print("did", name)
+    except Refused as e:
+        print("closed", name)
+def as_other():
+    with d.held(mine, 5):
+        d.save(mine, json.dumps({"id": other}))
+def hold(tid):
+    with d.held(tid, 5): pass
+t("other", lambda: hold(other))
+t("new", lambda: hold("t_zzzzzz"))
+t("path", lambda: hold("../../a"))
+t("wrong id", as_other)
+def slow():
+    try:
+        with d.held(mine, 5):
+            for _ in range(20):
+                d._held[mine].write(b" "); d._held[mine].flush(); time.sleep(0.5)
+    except (Refused, OSError):
+        pass
+th = threading.Thread(target=slow); th.start(); time.sleep(0.5)
+began = time.monotonic()
+connect = d.socket.create_connection
+d.socket.create_connection = lambda at, timeout: connect(at, timeout=40)
+try:
+    with d.held(mine, float("nan")): pass
+except tickets.LockBusy:
+    pass
+print("waited", time.monotonic() - began < 9)
+th.join()
+hold(mine)
+print("free")
+""",
+        encoding="utf-8",
+    )
+    out, rc = inside(proj, mine, f"'{sys.executable}' door.py {mine} {other}")
+    assert rc == 0 and "did " not in out and out.count("closed ") == 4, out
+    assert "waited True" in out and "free" in out, out
+    assert tickets.ticket_path(proj, other).read_bytes() == before
+    keep = " ".join(
+        f'{k}="${k}"'
+        for k in (
+            "PATH",
+            "HOME",
+            "HTTP_PROXY",
+            "TMPDIR",
+            "PYTHONPATH",
+            "ORCH_ROOT",
+            "ORCH_HOME",
+            "ORCH_RUN_TOKEN_FILE",
+        )
+    )
+    out, rc = inside(proj, mine, f"env -i {keep} ORCH log {mine} 'from a clean environment'")
+    assert rc == 0 and "from a clean environment" in json.dumps(tickets.load(proj, mine)), out

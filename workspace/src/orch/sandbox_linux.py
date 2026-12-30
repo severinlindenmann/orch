@@ -20,13 +20,13 @@ and passes every connection to orch's proxy (sandbox_proxy) through one Unix soc
 Where the system does not let bubblewrap work, `wrap` refuses in one sentence with what to do (`why_not`).
 
 Known limits: .orch/run/tickets and .orch/run/pending (a ticket's run and its waiting messages) are open for
-every ticket, not only the run's own; a helper's own ticket is changed by orch's commands only; a session bound
-to a ticket while it runs can attach no file to it until its next start; a workspace somebody makes inside this one while a helper runs is closed from the
-next start on; a file that is replaced outside while a helper runs
-(.git/config) loses its read-only mount for that run; SIGTERM ends the helper at once, without its two
-seconds; a git project the helper makes has the settings it gave: orch's own git calls ignore those (safegit),
-a person's do not; the names in LOCKED are closed at the top of a project and of the folder the helper works
-in, not in a folder further down (macOS closes them everywhere)."""
+every ticket, not only the run's own; a helper's own ticket is changed by orch's commands only; a session
+bound to a ticket while it runs can attach no file to it until its next start; a workspace somebody makes
+inside this one while a helper runs is closed from the next start on; a file that is replaced outside while
+a helper runs (.git/config) loses its read-only mount for that run; SIGTERM ends the helper at once, without
+its two seconds; a git project the helper makes has the settings it gave: orch's own git calls ignore those
+(safegit), a person's do not; the names in LOCKED are closed at the top of a project and of the folder the
+helper works in, not in a folder further down (macOS closes them everywhere)."""
 
 from __future__ import annotations
 

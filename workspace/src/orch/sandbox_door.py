@@ -25,6 +25,8 @@ import os
 import socket
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -36,10 +38,11 @@ MAX = 16 * 1024
 ANSWER_MAX = 16 * 1024 * 1024  # the recorded answers of a whole workspace
 TICKET_MAX = 32 * 1024 * 1024
 WAIT = 200  # seconds: the copies lock may be held by another start for LOCK_WAIT
-HELD_MAX = 120  # seconds a ticket's lock is held for a command that says nothing
+HELD_MAX = 120  # seconds a helper's command may hold its ticket's lock, whatever it sends
 NO_DOOR = "orch outside the sandbox did not answer. Try again in a moment."
 _held: dict[str, object] = {}  # ticket -> the open connection that holds its lock
-_answers: dict | None = None  # the recorded answers, asked once per command
+_answers: tuple[float, dict] = (0.0, {})  # when asked, the recorded answers
+FRESH = 1.0  # seconds they are good for: a command that waits for an answer lives long
 
 
 def inside() -> bool:
@@ -48,6 +51,13 @@ def inside() -> bool:
     from orch import runtoken
 
     return runtoken._NOW is not None and bool(os.environ.get(ENV))
+
+
+def limited() -> bool:
+    """Is this a helper's command in the sandbox, also one that lost ENV on the way (`env -i`)?"""
+    from orch import runtoken
+
+    return runtoken._NOW is not None
 
 
 def _address() -> tuple[str, int]:
@@ -74,21 +84,30 @@ def ask(kind: str, **asked) -> dict:
 
 
 def recorded(tid: str) -> dict:
-    """Inside: {question id: sum} of the answers orch recorded for this ticket; {} when nobody can tell."""
+    """Inside: startnote.notes_of, as orch outside has it; {} when nobody can tell."""
     global _answers
-    if _answers is None:
-        try:
-            _answers = ask("answers").get("sums") or {}
-        except Refused:
-            _answers = {}
-    got = _answers.get(tid)
+    if not _answers[0] or time.monotonic() - _answers[0] > FRESH:
+        got = {}
+        with contextlib.suppress(Refused):
+            got = ask("answers").get("sums")
+        _answers = (time.monotonic(), got if isinstance(got, dict) else {})
+    got = _answers[1].get(tid)
+    return got if isinstance(got, dict) else {}
+
+
+def inputs(tid: str) -> dict:
+    """Inside: {input id: sum} of the messages orch took in for the run's own ticket; {}: nobody can tell."""
+    try:
+        got = ask("inputs", ticket=tid).get("sums")
+    except Refused:
+        return {}
     return got if isinstance(got, dict) else {}
 
 
 def saves_outside(root: Path) -> bool:
     """Is this a command whose tickets folder is read only, with orch outside to save its ticket? Linux: the
     person's own commands write the folder, and so do orch's tests in a throw-away workspace."""
-    if not sys.platform.startswith("linux") or not (os.environ.get(ENV) or inside()):
+    if not sys.platform.startswith("linux") or not (os.environ.get(ENV) or limited()):
         return False
     folder = Path(root) / ".orch" / "tickets"
     return folder.is_dir() and not os.access(folder, os.W_OK)
@@ -108,7 +127,8 @@ def held(tid: str, wait: float):
         try:
             f.write(
                 f"POST http://{HOST}/ticket HTTP/1.1\r\nHost: {HOST}\r\nContent-Length: {len(body)}\r\n"
-                "\r\n".encode() + body
+                "\r\n".encode()
+                + body
             )
             f.flush()
             while f.readline(MAX) not in (b"\r\n", b""):  # the status and headers
@@ -160,6 +180,13 @@ def answer(box, kind: str, asked: object) -> dict:
             from orch import startnote
 
             return {"sums": startnote.recorded_sums(root)}
+        if kind == "inputs":
+            from orch import runtoken, startnote
+
+            of = asked.get("ticket") if isinstance(asked, dict) else None
+            if of not in runtoken.own_tickets(root, {**box.record, "ticket": tid}):
+                return {"sums": {}}
+            return {"sums": startnote.input_sums(root, of)}
         if kind == "copy-place" and isinstance(project, str):
             return sandbox_copies.place_for_copy(root, tid, project)
         if kind == "copy-made" and isinstance(project, str):
@@ -188,13 +215,26 @@ def hold(box, c: socket.socket, asked: object) -> None:
             refused=f"{str(tid)[:40]} is not the ticket of this run: a helper in the sandbox changes only "
             f'its own. Write it there (orch log {box.tid} "<text>") or ask the person.'
         )
+    # also refuses NaN, which would wait for ever
+    wait = float(wait) if isinstance(wait, int | float) and 0 <= wait <= 30 else 5.0
     c.settimeout(HELD_MAX)
+
+    def cut() -> None:  # a slow sender would never run into the timeout of one read
+        with contextlib.suppress(OSError):
+            c.shutdown(socket.SHUT_RDWR)
+
     try:
-        with tickets.locked(root, tid, min(float(wait), 30) if isinstance(wait, int | float) else 5.0):
-            say(held=True)
-            with c.makefile("rb") as f:
-                while line := f.readline(TICKET_MAX + 1):
-                    say(**_replace(root, tid, line))
+        with tickets.locked(root, tid, wait):
+            late = threading.Timer(HELD_MAX, cut)
+            late.daemon = True
+            late.start()
+            try:
+                say(held=True)
+                with c.makefile("rb") as f:
+                    while line := f.readline(TICKET_MAX + 1):
+                        say(**_replace(root, tid, line))
+            finally:
+                late.cancel()
     except tickets.LockBusy as e:
         say(refused=str(e), busy=True)
     except Refused as e:

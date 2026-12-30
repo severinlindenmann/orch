@@ -1154,12 +1154,26 @@ def shown_ticket(root: Path, ticket, _proof: _Proof | None = None):
     return _unrecorded(root, out, ticket)
 
 
-def _persons(q) -> bool:
-    """An answer that reads as a person's."""
-    if not isinstance(q, dict) or q.get("answer") is None:
+_ANSWERED = re.compile(r"\s*Answered\s+([^\s:]+)\s*:", re.I)
+
+
+def _claims(root: Path, by) -> bool:
+    """Reads as a person: also a bare name, no name at all (a page then says "You"), and an agent orch does
+    not know (a page shows "agent:Anna" as Anna)."""
+    if by in (UNRECORDED_BY, "agent:unknown") or is_reserved_label(by):
         return False
-    by = q.get("answered_by")
-    return q.get("person") is True or (isinstance(by, str) and by.startswith("human:"))
+    if needs_proof(by):
+        return True
+    from orch import adapters
+
+    label = by[6:]
+    if label in adapters.builtin_names():
+        return False
+    try:
+        adapters.load(label, root)
+    except Exception:  # noqa: BLE001 - not an agent of this workspace
+        return True
+    return False
 
 
 def _unrecorded(root: Path, shown: dict, raw: dict) -> dict:
@@ -1167,33 +1181,54 @@ def _unrecorded(root: Path, shown: dict, raw: dict) -> dict:
     did not record is nobody's, and neither is the history line that says a person gave it."""
     from orch import startnote
 
-    qs, was = shown.get("questions"), raw.get("questions")
-    if not isinstance(qs, list) or not isinstance(was, list) or len(qs) != len(was):
+    qs, was, hist = shown.get("questions"), raw.get("questions"), shown.get("history")
+    qs = qs if isinstance(qs, list) else []
+    was = was if isinstance(was, list) and len(was) == len(qs) else qs
+    hist = hist if isinstance(hist, list) else []
+
+    def persons(q) -> bool:
+        return (
+            isinstance(q, dict)
+            and q.get("answer") is not None
+            and (q.get("person") is True or _claims(root, q.get("answered_by")))
+        )
+
+    def answer_line(h) -> str | None:
+        found = _ANSWERED.match(str(h.get("text", ""))) if isinstance(h, dict) else None
+        return found[1] if found and _claims(root, h.get("by")) else None
+
+    if not (any(map(persons, qs)) or any(map(answer_line, hist))) or not startnote.shown_counts(root):
         return shown
-    if not any(_persons(q) for q in qs) or not startnote.shown_counts(root):
-        return shown
-    new, ids = [], []
+    notes = startnote.notes_of(root, raw.get("id"))
+    new, bad, good = [], 0, {}
     for q, old in zip(qs, was, strict=True):
         try:
-            fine = not _persons(q) or startnote.recorded(root, raw.get("id"), old)
+            fine = not persons(q) or startnote.recorded(notes, old)
         except Exception:  # noqa: BLE001 - nobody can tell: no person's
             fine = False
         if not fine:
-            ids.append(str(q.get("id")))
+            bad += 1
             q = {k: v for k, v in q.items() if k not in ("person", "via", "device")}
             q["answered_by"] = UNRECORDED_BY
+        elif isinstance(old, dict) and old.get("answer") is not None:
+            good[str(old.get("id"))] = old
         new.append(q)
-    if not ids:
+    lines = [
+        {
+            **{k: v for k, v in h.items() if k not in ("by_name", "person", "via", "device")},
+            "by": UNRECORDED_BY,
+        }
+        if (qid := answer_line(h)) is not None and not startnote.line_recorded(notes, qid, h, good.get(qid))
+        else h
+        for h in hist
+    ]
+    if not bad and all(a is b for a, b in zip(lines, hist, strict=True)):
         return shown
-    out = {**shown, "questions": new}
-    said = tuple(f"Answered {i}:" for i in ids)
-    if isinstance(out.get("history"), list):
-        out["history"] = [
-            {**{k: v for k, v in h.items() if k not in ("by_name", "person", "via")}, "by": UNRECORDED_BY}
-            if isinstance(h, dict) and needs_proof(h.get("by")) and str(h.get("text", "")).startswith(said)
-            else h
-            for h in out["history"]
-        ]
+    out = {**shown}
+    if qs:
+        out["questions"] = new
+    if hist:
+        out["history"] = lines
     return out
 
 
