@@ -35,6 +35,15 @@ the files when the sandbox is turned on counts, and once for a workspace that ha
 (`fields_once`). One that did not count stays refused when it is turned off: {"refused": <value>}, until orch
 sets the field again.
 
+A question (ORCH-6680) lies in the file while it waits, and so does the message a ticket was made for, to
+which its result goes back (ORCH-6681). While the sandbox is on, orch notes both among the answers of the
+ticket: "+asked:<question id>": {"value": a sum of what the person sees}, "+from:<message id>": {"value":
+<who sent it>}, and "+allow:<message id>" for the ticket whose card asks whether that task may start. A noted
+question whose words changed takes no answer (`question_here`), and neither does one only orch itself asks
+(`_only_orch`) that has no note; a helper's own question has none and is answered as it stands. A result goes
+to a noted message only (`from_here`). What stands in the files counts when the sandbox is turned on, and once
+at the update (sandbox.note_fields).
+
 A Merge card (ORCH-6686) holds its pull request for the person, and a helper can make it look answered, take
 it back or take it out of the file. So every pull request orch made one for is noted for good in
 `helper-merges.json`: {<workspace>: {"owner/name#12": <when>, "+off"?: [those made before the sandbox was
@@ -59,6 +68,10 @@ _PULL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/
 # next to a ticket's question ids: it has another workspace's request card / a plan that waits for a yes
 REQUEST, PLAN = "+request", "+plan"
 FIELD = "+field:"  # with <add-on>.<key>: what orch set that field to (ORCH-6687)
+ASKED = "+asked:"  # with a question's id: its words as orch asked it (ORCH-6680)
+FROM, ALLOW = "+from:", "+allow:"  # with a message's id: made for it / asks about it (ORCH-6681)
+VALUES = (FIELD, ASKED, FROM, ALLOW)  # noted as {"value"} or {"refused"}
+CHANGED = "This question changed or can't be checked. Ask again."
 REFUSED = "+refused"  # the answers orch refused when the sandbox was turned off
 OFF = "+off"  # in MERGES: the cards made until then
 ALL = ""  # no ticket has this id: under it, that the answers were noted when the sandbox was turned on
@@ -598,9 +611,7 @@ def _in_files(root: Path) -> dict:
             sums[REQUEST] = {"to": r.get("from") if isinstance(r, dict) else None}
         if runs._plan_open(t):
             sums[PLAN] = {}
-        for name in fields:
-            if (value := _field_of(t, name)) is not None:
-                sums[FIELD + name] = {"value": value}
+        sums |= {k: {"value": v} for k, v in _values(t, fields).items()}
         if sums:
             now[t["id"]] = sums
     return now
@@ -618,7 +629,7 @@ def answers_stand(root: Path) -> None:
         for tid, had in mine.items():
             for key, old in had.items():
                 v = (now.get(tid) or {}).get(key)
-                if key.startswith(FIELD):
+                if key.startswith(VALUES):
                     if v is not None and old.get("refused") == v["value"]:
                         now[tid][key] = old
                 elif v is None:
@@ -652,16 +663,20 @@ def answers_refused(root: Path) -> None:
         )
     _cards_stay(root)
     noted, fields = _answers(root).get(ALL), sandbox.fields_noted(root)
-    if not noted and not fields:
+    made = sandbox.asked_noted(root)
+    if not noted and not fields and not made:
         return
     rows = tickets.list_all(root, include_general=True)
 
     def change(mine: dict) -> None:
         for t in rows:
-            for name in fields:
-                value, had = _field_of(t, name), mine.get(t["id"]) or {}
-                if value is not None and (had.get(FIELD + name) or {}).get("value") != value:
-                    mine[t["id"]] = {**had, FIELD + name: {"refused": value}}
+            ours = {ASKED + str(q.get("id")) for q in _open(t) if _only_orch(q)}
+            for key, value in _values(t, fields, made).items():
+                had = mine.get(t["id"]) or {}
+                if key.startswith(ASKED) and key not in had and key not in ours:
+                    continue  # a helper's own question
+                if (had.get(key) or {}).get("value") != value:
+                    mine[t["id"]] = {**had, key: {"refused": value}}
             if not noted:
                 continue
             had = mine.get(t["id"]) or {}
@@ -808,10 +823,24 @@ def _field_of(ticket: dict, name: str) -> object:
     return part.get(key) if isinstance(part, dict) else None
 
 
-def _field_note(root: Path, tid: object, name: str) -> dict:
+def _values(ticket: dict, fields: list[str], made: bool = True) -> dict:
+    """What the ticket's file says now of what is noted by its value (VALUES). made: also its open questions
+    and messages."""
+    out = {FIELD + n: v for n in fields if (v := _field_of(ticket, n)) is not None}
+    if made:
+        out |= {ASKED + str(q.get("id")): v for q in _open(ticket) if (v := _question_sum(q))}
+        out |= _messages_of(ticket)
+    return out
+
+
+def _value_note(root: Path, tid: object, key: str) -> dict:
     mine = _answers(root).get(tid) if isinstance(tid, str) else None
-    noted = mine.get(FIELD + name) if isinstance(mine, dict) else None
+    noted = mine.get(key) if isinstance(mine, dict) else None
     return noted if isinstance(noted, dict) else {}
+
+
+def _field_note(root: Path, tid: object, name: str) -> dict:
+    return _value_note(root, tid, FIELD + name)
 
 
 def field_set(root: Path, tid: str, addon: str, values: dict, by: str, schema: dict | None = None) -> None:
@@ -904,17 +933,138 @@ def fields_once(root: Path) -> None:
     sandbox.note_fields(root)
 
 
-def fields_stand(root: Path, names: list[str]) -> None:
-    """What the ticket files say in these fields counts, but not where orch noted something already."""
+def fields_stand(root: Path, names: list[str], made: bool = False) -> None:
+    """What the ticket files say in these fields counts, but not where orch noted something already. made:
+    also the open questions and the messages the tickets were made for."""
     from orch import tickets
 
     rows = tickets.list_all(root, include_general=True)
 
     def change(mine: dict) -> None:
         for t in rows:
-            for name in names:
-                had = mine.get(t["id"]) or {}
-                if (value := _field_of(t, name)) is not None and FIELD + name not in had:
-                    mine[t["id"]] = {**had, FIELD + name: {"value": value}}
+            had = mine.get(t["id"]) or {}
+            if new := {k: {"value": v} for k, v in _values(t, names, made).items() if k not in had}:
+                mine[t["id"]] = {**had, **new}
 
     _answers_change(root, change)
+
+
+# ------------------------------------------------------------------ questions as asked (ORCH-6680)
+
+# `orch ask` takes none of these from a caller (tickets.ask): only orch's own code asks such a question
+_ACTS = {"add_workspace", "start_when", "triage", "manager", "offer"}
+
+
+def _open(ticket: dict) -> list[dict]:
+    return [q for q in _all_questions([ticket]) if isinstance(q, dict) and q.get("answer") is None]
+
+
+def _only_orch(q: dict) -> bool:
+    act = q.get("action")
+    return (
+        q.get("request") is not None
+        or str(q.get("kind") or "").startswith(("relay:", "update:"))
+        or (isinstance(act, dict) and not _ACTS.isdisjoint(act))
+    )
+
+
+def _question_sum(q: dict) -> str | None:
+    """What the person is shown of the question. A plain one may be asked again with another suggestion, also
+    by a limited helper (tickets.ask), so its suggestion is not in it. None: it cannot be written down."""
+    from orch import tickets
+
+    if q.get("card") is None and not _only_orch(q):
+        q = {k: v for k, v in q.items() if k not in ("recommended", "because")}
+    d = tickets.question_digest(q)
+    return None if d == tickets.QUESTION_UNENCODABLE else d
+
+
+def asked(root: Path, tid: str, questions: list[dict]) -> None:
+    """orch itself asks these (tickets.write, before they are in the file). Inside a limited helper nothing
+    can be noted: its question is its own words."""
+    if not questions or _inside() or not counts(root):
+        return
+    new = {ASKED + q["id"]: {"value": _question_sum(q)} for q in questions}
+
+    def change(mine: dict) -> None:
+        mine[tid] = {**(mine.get(tid) or {}), **new}
+
+    _answers_change(root, change)
+
+
+def question_here(root: Path, tid: str, q: dict) -> None:
+    """Refused when the question in the file is not the one orch asked: asked before anything happens on the
+    person's answer. Turned off, one that did not hold then stays refused."""
+    if _inside():
+        return
+    on = counts(root)
+    if on:
+        fields_once(root)
+    now, noted = _question_sum(q), _value_note(root, tid, ASKED + str(q.get("id")))
+    if not on:
+        fine = "refused" not in noted or noted["refused"] != now
+    elif noted:
+        fine = now is not None and noted.get("value") == now
+    else:  # one answered already has its answer noted
+        fine = not _only_orch(q) or (q.get("answer") is not None and answer_here(root, tid, q))
+    if not fine:
+        raise Refused(CHANGED)
+
+
+# ------------------------------------------------------------------ what a ticket was made for (ORCH-6681)
+
+
+def _messages_of(ticket: dict) -> dict:
+    """{key: who sent it} of the messages the file names: where its result goes, what its card asks of."""
+    ext = ticket.get("ext")
+    r = ext.get("relay") if isinstance(ext, dict) else None
+    if not isinstance(r, dict):
+        return {}
+    asks = r["asks"] if isinstance(r.get("asks"), list) else []
+    rows = [(FROM, r.get("message"), r.get("from")), (ALLOW, r.get("allow_message"), r.get("from"))]
+    rows += [(FROM, a.get("message"), a.get("from")) for a in asks if isinstance(a, dict)]
+    return {k + mid: frm for k, mid, frm in rows if isinstance(mid, str) and isinstance(frm, str)}
+
+
+def made_for(root: Path, tid: str, frm: str, mid: str, what: str = FROM) -> None:
+    """orch makes this ticket for message `mid` of `frm`. Sandbox off: only an earlier refusal ends."""
+    on, key = counts(root), what + mid
+    if _inside() or not (on or _value_note(root, tid, key)):
+        return
+
+    def change(mine: dict) -> None:
+        had = {k: v for k, v in (mine.get(tid) or {}).items() if k != key}
+        mine[tid] = {**had, key: {"value": frm}} if on else had
+
+    _answers_change(root, change)
+
+
+def from_here(root: Path, ticket: dict, frm: object, mid: object, what: str = FROM) -> bool:
+    """Was this ticket made for message `mid` of `frm`? With the sandbox on the note says so, not the file."""
+    if _inside():
+        return True
+    noted = _value_note(root, ticket.get("id"), f"{what}{mid}")
+    if not counts(root):
+        return "refused" not in noted or noted["refused"] != frm
+    return "value" in noted and noted["value"] == frm
+
+
+def senders_mixed(root: Path, ticket: dict, senders: set) -> None:
+    """Words of `senders` went on the ticket, its file says by now whom it still answers
+    (inbox_drop.several): a message it no longer answers cannot be named there again."""
+    if _inside() or not counts(root):
+        return
+    here = _messages_of(ticket)
+
+    def change(mine: dict) -> None:
+        had = mine.get(ticket["id"]) or {}
+        named = {v.get("value") for k, v in had.items() if k.startswith(FROM)}
+        gone = [
+            k
+            for k, v in had.items()
+            if k.startswith(FROM) and senders - {v.get("value")} and (senders - named or k not in here)
+        ]
+        mine[ticket["id"]] = {k: v for k, v in had.items() if k not in gone}
+
+    if any(k.startswith(FROM) for k in _answers(root).get(ticket["id"]) or {}):
+        _answers_change(root, change)

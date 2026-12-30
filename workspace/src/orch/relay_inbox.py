@@ -866,7 +866,11 @@ def _task_of(msg: dict) -> str:
 def _allow_ticket(root: Path, mid: str) -> str | None:
     for t in tickets.list_all(root):
         r = t.get("ext", {}).get("relay", {})
-        if isinstance(r, dict) and r.get("allow_message") == mid:
+        if (
+            isinstance(r, dict)
+            and r.get("allow_message") == mid
+            and startnote.from_here(root, t, r.get("from"), mid, startnote.ALLOW)
+        ):
             return t["id"]
     return None
 
@@ -897,6 +901,7 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
     # who asked is in the ticket's first write: it never looks like the person's own ticket
     if tid is None:
         tid = tickets.create(root, f"{peer} wants to: {task}"[:200], by, ext={"relay": ext})["id"]
+        startnote.made_for(root, tid, msg["from"], msg["id"], startnote.ALLOW)
     else:
         tickets.ext_set(root, tid, "relay", json.dumps(ext), by)
     action = {
@@ -1954,6 +1959,7 @@ def _ticket_for(root: Path, msg: dict) -> str:
         # a re-run after a crash finds this ticket (allow_message) and reuses it, never makes a second
         first = {"allow_message": msg["id"], "from": msg["from"], **mark}
         tid = tickets.create(root, title, by, ext={"relay": first})["id"]
+        startnote.made_for(root, tid, msg["from"], msg["id"], startnote.ALLOW)
         if line := _allow_history(root, msg):
             tickets.apply_op(root, tid, lambda tk: tickets.add_history(tk, by, line, "relay"), by=by)
         # a New chat an Always let in has no card that shows the sender's first text: it opens the chat
@@ -1991,6 +1997,7 @@ def _ticket_for(root: Path, msg: dict) -> str:
         if card := relay._shared_card(msg):
             ext["shared_card"] = card  # the sender's whole ticket, kept as data (never an instruction)
             relay._note_shared(root, tid, by)
+    startnote.made_for(root, tid, msg["from"], msg["id"])
     tickets.ext_set(root, tid, "relay", json.dumps(ext), by)  # last: `done` finds the ticket by this
     return tid
 

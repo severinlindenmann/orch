@@ -212,19 +212,25 @@ def fields_noted(root: Path) -> list[str]:
     return [n for n in got if isinstance(n, str)] if isinstance(got, list) else []
 
 
+def asked_noted(root: Path) -> bool:
+    """The open questions and the messages the tickets were made for were taken in here (ORCH-6680)."""
+    return _mine(root).get("asked") is True
+
+
 def note_fields(root: Path) -> None:
     """A workspace that had the sandbox on before orch recorded fields: take in what the files say, once
     (ORCH-6687). A field that is new after that (an add-on installed later) begins with nothing: a helper may
-    have written what stands there. So that there was none is noted too."""
+    have written what stands there. So that there was none is noted too. The open questions and the messages
+    tickets were made for are taken in once in the same way (ORCH-6680)."""
     from orch import startnote
 
     names = startnote.recorded_fields(root)
-    if "fields" in _mine(root) and set(names) <= set(fields_noted(root)):
+    if asked_noted(root) and "fields" in _mine(root) and set(names) <= set(fields_noted(root)):
         return
 
     def change(mine: dict) -> None:
-        if "fields" not in mine:
-            startnote.fields_stand(root, names)
+        startnote.fields_stand(root, [] if "fields" in mine else names, made="asked" not in mine)
+        mine["asked"] = True
         mine["fields"] = sorted({*(mine.get("fields") or ()), *names})
 
     _save(root, change)
@@ -355,7 +361,7 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
         was_on = _on_somewhere(mine)
         if name == "mode" and new not in (None, "off") and not was_on:
             _note_answers(root)
-            mine["fields"] = startnote.recorded_fields(root)
+            mine["fields"], mine["asked"] = startnote.recorded_fields(root), True
         if not tid:
             mine[name] = new
             if was_on and not _on_somewhere(mine):

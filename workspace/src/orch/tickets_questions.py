@@ -16,7 +16,7 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
-from orch import config, history, ownerpick
+from orch import config, history, ownerpick, startnote
 from orch.errors import Refused
 
 
@@ -1357,6 +1357,7 @@ def answer(
             expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
         ):
             raise Refused(QUESTION_CHANGED.format(qid=qid))
+        startnote.question_here(root, ticket["id"], q)  # ORCH-6680: as orch asked it
         ans = text
         for opt in q["options"]:  # an option matches case-insensitively: store its spelling; else free text
             if isinstance(opt, str) and opt.strip().casefold() == ans.casefold():

@@ -4149,7 +4149,11 @@ def sync(root: Path) -> None:
                 for t in tickets.list_all(root):
                     r = t.get("ext", {}).get("relay", {})
                     gt = r.get("group_task") if isinstance(r, dict) else None
-                    if isinstance(gt, dict) and gt.get("delegate") == did:
+                    if (
+                        isinstance(gt, dict)
+                        and gt.get("delegate") == did
+                        and startnote.from_here(root, t, j["host"], did)
+                    ):
                         tid = t["id"]
                         status = _status_of(root, t)
                         if t.get("status") == "review":
