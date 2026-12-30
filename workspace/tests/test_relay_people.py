@@ -167,7 +167,7 @@ def test_tie_and_cut_from_cli_and_helpers_refused(proj, run, team, monkeypatch):
     code, out, err = run("people", "cut", NEW)
     assert code == 2 and "already" in out + err
     monkeypatch.setenv("ORCH_AGENT", "claude")
-    with pytest.raises(people.Refused, match="owner at this computer"):
+    with pytest.raises(people.Refused, match="Only the owner can change the people list"):
         people.tie(proj, NEW, "Lea")
 
 

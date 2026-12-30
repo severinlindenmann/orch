@@ -229,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     failed = sockets.failed_all(srv.remote_failed)
     # before the ready file: the start that waits for it reads this
     if getattr(args, "ready_file", None) or not _running_elsewhere(root):  # never over the background one's
-        sockets.save(root, [sockets.bad_setting(why)] if why else failed)
+        sockets.save(root, [sockets.bad_setting(why)] if why else failed, None if why else listen or [])
     if getattr(args, "ready_file", None):
         service.write_ready(Path(args.ready_file), srv.server_address[1])
     service.watch_superseded(root, srv)  # a later start replaced this one: it ends (ORCH-3967)
@@ -295,13 +295,16 @@ def _older_note(root: Path) -> str:
     return remote.older_note(s) if s else ""
 
 
-def _not_open(root: Path) -> list[dict]:
-    """The sockets for other computers the running dashboard could not open (ORCH-4446)."""
+def _not_open(root: Path, want: dict) -> tuple[list[dict], bool]:
+    """The sockets for other computers the running dashboard could not open (ORCH-4446), and whether it started
+    before `want` was set (it listens there only after a restart)."""
     try:
         cur = service.running(root, slow_ok=True)
     except (RuntimeError, OSError):
-        return []
-    return sockets.read(root, cur["pid"]) if cur else []
+        return [], False
+    if not cur:
+        return [], False
+    return sockets.read(root, cur["pid"]), sockets.needs_restart(root, cur["pid"], remote.addresses(want))
 
 
 def _remote(args, root: Path) -> int:
@@ -326,12 +329,14 @@ def _remote(args, root: Path) -> int:
             file=None if args.json else sys.stderr,
         )
         return 2
-    problems = _not_open(root) if args.action == "status" and s else []
+    problems, later = _not_open(root, s) if args.action == "status" and s else ([], False)
     if s is None:
         text = "Other computers cannot open the dashboard (off)."
     else:
         where = remote.url(s) or f"port {s['port']} of this computer"
-        if any(p.get("address") in (None, s["listen"]) for p in problems):
+        if later:
+            text = f"Other computers can open the dashboard at {where} after a restart: orch stop, then orch start."
+        elif any(p.get("address") in (None, s["listen"]) for p in problems):
             text = f"Other computers should open the dashboard at {where}, but cannot now."
         else:
             text = (

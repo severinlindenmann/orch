@@ -30,7 +30,7 @@ class TreeGit(FakeGit):
         self.trees[got["base"]] = ()
         return got
 
-    def build(self, base_sha, heads):
+    def build(self, base_sha, heads, titles=None):
         _, inc, con = super().build(base_sha, heads)
         sha = f"{len(self.trees):040x}"
         self.trees[sha] = tuple(inc)

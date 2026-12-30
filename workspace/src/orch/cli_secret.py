@@ -379,11 +379,12 @@ def ticket_line(root, tid: str, name: str, kept: bool, who: str) -> None:
         pass
 
 
-def _typed_here(what: str) -> None:
+def _typed_here(what: str, unseen: bool = False) -> None:
     """At a terminal these commands wait for typed text: say so (ORCH-6531)."""
     if term.is_terminal(sys.stdin):
         end = "Ctrl-Z and Enter" if sys.platform == "win32" else "Ctrl-D"
-        print(f"Paste {what} here, then press Enter and {end}.", file=sys.stderr)
+        quiet = " (it is not shown)" if unseen else ""
+        print(f"Paste {what} here{quiet}, then press Enter and {end}.", file=sys.stderr, flush=True)
 
 
 def _scan(args, root: Path) -> None:
@@ -504,15 +505,15 @@ def dispatch(args, root: Path) -> bool:
         if action == "add":
             if args.file is not None and args.type != "key-file":
                 raise Refused("Refused: --file is only for a key-file.")
-            if args.file is None:
-                _typed_here("the key")
-            if args.type == "key-file":
-                if args.file is not None:
-                    value = _file_bytes(args.file)
-                else:
-                    value = sys.stdin.buffer.read(keystore.FILE_MAX + 1)
+            if args.file is not None:
+                value = _file_bytes(args.file)
             else:
-                value = sys.stdin.read().removesuffix("\n").removesuffix("\r")
+                with term.hidden(sys.stdin) as unseen:  # off before the line that asks, so no letter shows
+                    _typed_here("the key", unseen)
+                    if args.type == "key-file":
+                        value = sys.stdin.buffer.read(keystore.FILE_MAX + 1)
+                    else:
+                        value = sys.stdin.read().removesuffix("\n").removesuffix("\r")
             if args.ticket is None:
                 keystore.add(root, args.name, args.type, value)
             else:

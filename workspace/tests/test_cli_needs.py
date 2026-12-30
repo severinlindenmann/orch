@@ -84,3 +84,15 @@ def test_counts_says_ready_tickets_wait_while_the_dispatcher_is_off(proj, run):
     )
     config.set_dispatcher(proj, True, "human:test")
     assert "Not started: 2\n" in run("counts")[1]
+
+
+def test_a_line_whose_text_begins_with_its_title_says_it_once():
+    row = {"ticket": None, "source": "monitor", "title": "web does not answer", "text": "web does not answer"}
+    assert cli_needs._line({**row, "cli": "orch monitor computers"}, {}).split(None, 1) == [
+        "monitor",
+        "web does not answer  (orch monitor computers)",
+    ]
+    row |= {"title": "New contact: Studio", "text": "New contact: Studio, connected by your admin."}
+    assert cli_needs._line(row, {}).count("New contact") == 1
+    row |= {"title": "Backup", "text": "One file waits"}
+    assert "Backup: One file waits" in cli_needs._line(row, {})

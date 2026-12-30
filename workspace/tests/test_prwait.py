@@ -148,6 +148,8 @@ def test_before_merge_is_asked_right_before_the_merge_and_can_stop_it(monkeypatc
     assert not o.ok and o.status == "held" and "it was closed" in o.line and merges == []
     assert asked == ["a" * 40] and order == ["room", "back"]  # asked after the wait for room
     o = prwait.run_one(src.url, True, src=src, before_merge=lambda head: None)
+    # the line a person reads has no brackets with the numbers of the checks (full test, 28 Dec)
+    assert o.line.startswith(f"Merged {src.url} on green checks; ") and "(" not in o.line.split(";")[0]
     assert o.ok and o.status == "merged" and len(merges) == 1
 
 

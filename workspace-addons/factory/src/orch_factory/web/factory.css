@@ -53,3 +53,5 @@
 .f-crew{grid-template-columns:minmax(0,1fr)}
 .f-crewlink{color:var(--text);font-weight:500;text-decoration:none;overflow-wrap:anywhere}
 .f-crewlink:hover{text-decoration:underline}
+/* Pauses on a phone: the button stands under the words */
+@media(max-width:600px){.setting-row.f-pauses{grid-template-columns:minmax(0,1fr)}}

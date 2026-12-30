@@ -222,14 +222,19 @@ def test_a_slot_is_never_seen_half_written(ws, monkeypatch):
     assert again is not None and again != slot and again.read_text(encoding="ascii") == me
 
 
-# 200 threads poll the slot file locks every 10-50 ms: on the 4-core Windows runner that took 42-194 s across
-# full runs (develop d0ee2a73: 193.9 s, over the 180 s budget; ORCH-4600). The point is the bound on children
-# at once, not the speed; the 300 s hang guard (pyproject.toml) still stops a stuck run.
+# Every caller polls the slot file locks every 10-50 ms, so the work grows much faster than their number: 200
+# need 7 times the processor time of 60. In 3 of 41 full runs on the 4-core Windows runner 200 callers took
+# 110-178 s instead of 5 s, and the tests beside them stood still as long: one went over its own budget
+# (ORCH-6701; 42-194 s before, ORCH-4600). The point is the bound on children at once: 60 callers still ask
+# many times over it. The larger budget stays: that Windows never stalls with 60 is likely, not proven.
+CALLERS = 60 if os.name == "nt" else 200
+
+
 @pytest.mark.budget(270)
 def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
-    """200 `orch needs` at once, each asking one add-on in line, starting the refresh of a late one and the
-    look at pull requests: never more background tasks than the budget, and never more add-ons asked at
-    once than their pool, however many callers there are."""
+    """CALLERS times `orch needs` at once, each asking one add-on in line, starting the refresh of a late one
+    and the look at pull requests: never more background tasks than the budget, and never more add-ons asked
+    at once than their pool, however many callers there are."""
     f = _Fakes(monkeypatch)
     # each caller may wait the whole pull time for its add-on, not only the 0.6 s of an add-on with a saved
     # answer: on a busy 4-core Windows runner the 200 callers took every slot only after their 0.6 s, so
@@ -242,7 +247,7 @@ def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     needs_mod._write_cache(ws, "late", [])
     needs_mod._write_cache(ws, "hello", [])
     needs_mod._set_late(ws, "late", True)
-    go = threading.Barrier(200)
+    go = threading.Barrier(CALLERS)
     errors = []
 
     def call():
@@ -253,7 +258,7 @@ def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
         except Exception as e:  # noqa: BLE001
             errors.append(e)
 
-    threads = [threading.Thread(target=call) for _ in range(200)]
+    threads = [threading.Thread(target=call) for _ in range(CALLERS)]
     for t in threads:
         t.start()
     for t in threads:
@@ -268,8 +273,8 @@ def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     assert 1 <= asks <= procs.ask_pool(ws) <= cap * procs.BG_ASK_TIMES, (
         f"{asks} add-ons asked at once, {procs.ask_pool(ws)} may be"
     )
-    assert tasks + asks <= 36  # 200 callers, two add-ons each: never the 400 processes of release 52
-    assert len(f.started) < 400
+    assert tasks + asks <= 36  # two add-ons per caller: never the 400 processes of release 52
+    assert len(f.started) < 2 * CALLERS
     assert any("--look-at-pulls" in a for a in f.started) and any("needs" in a for a in f.started)
 
 
