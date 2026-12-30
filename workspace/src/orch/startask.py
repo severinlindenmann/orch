@@ -335,9 +335,9 @@ def ask(
 def hold(root: Path, tid: str, w: Wait) -> None:
     """The ticket shows Waiting with the reason. It is a start hold (ORCH-4047): it names the add-on that said
     wait, when, and the status the ticket had, so the add-on can lift it when its reason ends (lift). With a
-    time, the usual time wake starts it again at the latest then (ORCH-6729: Usage lifts it when an account has
-    room earlier). Without one `orch run tend` lifts it once it is older than HOLD_S (expire) and the next start
-    asks again.
+    time, the usual time wake starts it again at the latest then (ORCH-6729: Usage lifts it when an account
+    has room earlier). Without one `orch run tend` lifts it once it is older than HOLD_S (expire) and the next
+    start asks again.
     A held start waits in line (ORCH-4807), so it is asked about again every few minutes: the same add-on
     saying the same with other numbers ("load 1.2" after "load 1.1") changes nothing, and another reason of
     it keeps where the ticket goes back to."""
@@ -406,7 +406,8 @@ def held_by(
     ticket: dict, names: set[str] | dict | None = None, root: Path | None = None
 ) -> tuple[str, float | None] | None:
     """(add-on, since) when the ticket is Waiting on a start hold, else None. A hold written before
-    ORCH-4047 (with a time: before ORCH-6729) has no `hold` field: it is known by its own history line ("Waiting: <why>" by agent:<add-on>,
+    ORCH-4047 (with a time: before ORCH-6729) has no `hold` field:
+    it is known by its own history line ("Waiting: <why>" by agent:<add-on>,
     the add-on one of `names`, the add-ons that answer before a start; read as shown in `root`, so a synced
     line nobody can prove here never counts)."""
     w = ticket.get("waiting_on")
@@ -475,7 +476,8 @@ def expire(root: Path, now: float | None = None, older: float = HOLD_S) -> list[
     the next start asks the add-ons again (a reason still true holds it again, with a fresh time). Asking here
     instead would not be a plain question: an add-on may switch an account on a go. Also holds written before
     ORCH-4047 (known by their history line) and holds of an add-on that is not on any more (R1.1: a missing
-    add-on never holds work). A hold with a time ends at that time, not here, while its add-on is on. Returns one "<key>: <why>" line per lifted ticket."""
+    add-on never holds work). A hold with a time ends at that time, not here, while its add-on
+    is on. Returns one "<key>: <why>" line per lifted ticket."""
     import time
 
     now = time.time() if now is None else now
