@@ -60,7 +60,7 @@ final class GroupFeedUITests: XCTestCase {
     @MainActor func testTheGroupAtTheLargestText() throws {
         let app = try openGroup("UICTContentSizeCategoryAccessibilityXXXL", "largest")
         // the room opens at the open question; at this size that fills the screen, the newest line is further down
-        XCTAssertTrue(element(app, "group-approval").waitForExistence(timeout: Self.slow))
+        XCTAssertTrue(app.staticTexts["Waiting for your OK"].firstMatch.waitForExistence(timeout: Self.slow))
         try snap(app, "largest-question")
         let newest = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "I will pay it on Friday")).firstMatch
         let jump = app.buttons["jump-latest"]
