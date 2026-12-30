@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import addons, config, publish, runs, tickets, worktrees
+from orch import addons, config, publish, runs, spare_ticket, tickets, worktrees
 from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="uses POSIX links")
@@ -480,6 +480,35 @@ def test_copy_make_makes_one_project_copy_on_its_own_branch(ws):
     tickets.set_status(ws, t, "dropped", "human:test")
     worktrees.sweep(ws)
     assert not os.path.lexists(group)
+
+
+def test_copies_for_spare_computers_and_for_here_have_their_own_places(ws, new_ticket):
+    """ORCH-5363: a ticket goes to a spare computer just when every place and copy here is taken."""
+    one, two = ws.tids
+    config.set_copies_max(ws, "1")
+    worktrees.make_project_copy(ws, one, "app")
+    with pytest.raises(worktrees.Refused, match="1 separate copies exist"):
+        worktrees.make_project_copy(ws, two, "app")
+    folder = spare_ticket.own_copy(ws, two, "app")
+    assert folder == worktrees.path_for(addons.workspace_id(ws), two) / "app"
+    with pytest.raises(worktrees.Refused, match="1 separate copies exist"):  # they have a limit too
+        spare_ticket.own_copy(ws, new_ticket("Three"), "app")
+    assert worktrees.count(ws) == 2
+    tickets.set_status(ws, one, "dropped", "human:test")
+    worktrees.sweep(ws)
+    worktrees.make_project_copy(
+        ws, new_ticket("Four"), "app"
+    )  # what came back from there takes no place here
+
+
+def test_a_spare_computers_work_gets_a_copy_also_when_no_other_helper_works_here(ws):
+    config.set_copies_mode(ws, "together")
+    with pytest.raises(worktrees.Refused, match="No other helper"):
+        worktrees.make_project_copy(ws, ws.tids[0], "app")
+    assert spare_ticket.own_copy(ws, ws.tids[0], "app") != ws / "app"
+    config.set_copies_mode(ws, "off")  # the person's word
+    with pytest.raises(worktrees.Refused, match="turned off"):
+        spare_ticket.own_copy(ws, ws.tids[1], "app")
 
 
 def test_an_unused_copy_folder_goes_when_the_ticket_closes(ws):

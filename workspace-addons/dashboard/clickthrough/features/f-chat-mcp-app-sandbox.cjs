@@ -93,6 +93,10 @@ module.exports = {
   name: 'MCP app in Chat: runs locked in from the real server and cannot reach out',
   covers: ['page:chat', 'mcp-app.call'],
   async run({ page, workspace, open, act, must, orchAsPerson, blockedOk }) {
+    // the call log may hold calls of the click-through before on this server (run.cjs leaves logs alone): read from here on
+    const callLog = path.join(workspace, '.orch', 'local', 'mcp-calls.jsonl');
+    const logged = () => (fs.existsSync(callLog) ? fs.readFileSync(callLog, 'utf8') : '');
+    const before = logged().length;
     orchAsPerson('mcp', 'add', 'weather', '--', 'weather-server');
     const store = path.join(workspace, '.orch', 'local', 'mcp-apps');
     fs.mkdirSync(store, { recursive: true });
@@ -231,11 +235,11 @@ module.exports = {
     r = await tool(62, 'book');
     must(r.startsWith('yes: ') && r.includes('weather book'), 'after the yes the tool answered ' + r);
     must(await page.evaluate(() => ct.tools.join()) === 'Book a trip,Book a trip', 'the person was not asked each time');
-    const lines = fs.readFileSync(path.join(workspace, '.orch', 'local', 'mcp-calls.jsonl'), 'utf8');
-    const log = lines.trim().split('\n').map(l => JSON.parse(l)).map(l => `${l.server} ${l.tool} ${l.outcome}`);
+    const lines = logged().slice(before), calls = lines.split('\n').filter(Boolean).map(l => JSON.parse(l));
+    const log = calls.map(l => `${l.server} ${l.tool} ${l.outcome}`);
     must(log.join() === 'weather refresh sent,weather refresh ok,weather book asked,weather book asked,weather book sent,weather book ok', 'the call log says ' + log.join());
     must(!lines.includes('Bern'), 'the call log holds what the app sent');
-    const yes = lines.trim().split('\n').map(l => JSON.parse(l)).map(l => /^human:./.test(l.yes_by || '') ? 'yes' : '-');
+    const yes = calls.map(l => /^human:./.test(l.yes_by || '') ? 'yes' : '-');
     must(yes.join() === '-,-,-,-,yes,yes', 'the call log does not name who said yes: ' + lines);
 
     // ---- a second app moves only its own frame; the app's own address is no page of its own

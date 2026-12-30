@@ -114,3 +114,52 @@ def test_only_the_owner_reads_the_list(live, monkeypatch, owner):  # noqa: F811
     st, _, body = req(port, "GET", "/api/spare", cookie=cookie, page=page)
     assert st == 200
     assert ("computers" in json.loads(body)) is owner
+
+
+@pytest.fixture
+def reach(root, monkeypatch):
+    """Which addresses ssh gets through to: the test's set, never a real connection."""
+    up: set[str] = set()
+
+    def ssh(host, script, *_words, **_kw):
+        if host not in up:
+            return 255, "", f"ssh: Could not resolve hostname {host}: Name or service not known"
+        return 0, "cores=8\nload=0.5\ndisk_kb=99999999\nmem_kb=9999999\nsessions=0\n", ""
+
+    monkeypatch.setattr(spare, "_ssh", ssh)
+    return up
+
+
+def rows(root) -> dict:
+    return {c["name"]: c for c in spareops.status(root, check=True)["computers"]}
+
+
+def test_the_check_says_what_to_look_at_and_whether_the_fields_were_mixed_up(root, reach):
+    spare.add({"name": "studio", "ssh": "spare-studio", "sessions": 3})
+    spare.add({"name": "attic", "ssh": "attic.example"})
+    reach.add("studio")
+    got = rows(root)
+    assert "typing mistake" in got["studio"]["help"]
+    assert got["studio"]["swap"] is True
+    assert "swap" not in got["attic"]  # attic.example cannot be a short name: nothing to turn round
+    # an offer, never a change
+    assert [c["ssh"] for c in spare.load()[0]] == ["spare-studio", "attic.example"]
+    reach.add("spare-studio")
+    got = rows(root)["studio"]
+    assert got["room"] and got["help"] is None and "swap" not in got
+
+
+@pytest.mark.parametrize(
+    "other", [{"name": "spare-studio", "ssh": "other"}, {"name": "other", "ssh": "studio"}]
+)
+def test_a_swap_is_never_offered_over_another_computer(root, reach, other):
+    spare.add({"name": "studio", "ssh": "spare-studio"})
+    spare.add(other)
+    reach.add("studio")
+    assert rows(root)["studio"]["swap"] is False
+
+
+def test_the_plain_list_asks_no_computer(root, monkeypatch):
+    spare.add(ADD)
+    monkeypatch.setattr(spare, "_ssh", lambda *a, **kw: pytest.fail("asked over ssh"))
+    assert spareops.status(root)["computers"] == [ADD]

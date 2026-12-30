@@ -240,6 +240,8 @@ struct SettingsView: View {
             Eyebrow(text: title)
             content().background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
         }
+        // Larger than this, "workspaces" and "automatically" broke inside the word in these rows (ORCH-6572).
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 }
 

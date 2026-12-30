@@ -1,28 +1,41 @@
 'use strict';
 // ORCH-6409: Settings > Computers (its second half: settings-reach.js). What `python -m orch.spare add/remove/list/use` did, as clicks. The list and
 // the choices come from GET /api/spare (the owner's session only); every change is one spare.* op, which the core
-// takes only from a signed-in person. Room is asked over ssh, so only on a click.
+// takes only from a signed-in person. Each computer is asked over ssh on a click, after Add, and while sending is on
+// (ORCH-6711: an address that cannot be reached shows at once, not days later).
 // Mockup: workspace-addons/dashboard/mockup/settings/settings-spare.html.
 
 const SPARE_RISK = 'This key is sent to your spare computers. A helper there works without asking and can read it.';
-const spareUi = {data:null, loading:false, at:0, failed:false, checking:false, again:false};
+const spareUi = {data:null, loading:false, at:0, failed:false, checking:false, ask:false, turn:0};
 
+// The list comes at once; whether each computer can be reached (`check`) takes ssh up to a minute, so it follows.
+// Only the newest question counts: an answer from before a change is dropped, and the check is asked again.
 function spareLoad(force = false, check = false) {
-  // a change while a slow check runs: its answer is from before, so ask once more after it
-  if (spareUi.loading && force) spareUi.again = true;
-  if (snapshot || typeof fetch !== 'function' || spareUi.loading || (!force && (spareUi.data || settingsAskedJustNow(spareUi)))) return;
+  if (snapshot || typeof fetch !== 'function' || (!force && (spareUi.loading || spareUi.data || settingsAskedJustNow(spareUi)))) return;
+  const turn = ++spareUi.turn;
   spareUi.loading = true; spareUi.checking = check; spareUi.at = Date.now();
+  if (check) spareUi.ask = true;
   fetch('/api/spare' + (check ? '?check=1' : ''), {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+    if (turn !== spareUi.turn) return;
     spareUi.loading = false; spareUi.checking = false;
     spareUi.failed = !d;
-    if (d) spareUi.data = d;
-    if (spareUi.again) { spareUi.again = false; spareLoad(true); }
+    if (check) spareUi.ask = false;
+    if (d) spareUi.data = check ? d : spareKeep(d);
+    const rows = array(d?.computers);
+    if (!check && rows.length && (spareUi.ask || (d.chosen?.on && rows.some(c => !c.line)))) spareLoad(true, true);
     if (route().kind === 'settings') render();
   });
+}
+// The plain list says nothing about reach: what the last check said stays, for a computer that did not change. Not the
+// swap: it depends on the other entries, so only a new check may offer it.
+function spareKeep(d) {
+  const before = array(spareUi.data?.computers);
+  return {...d, computers:array(d.computers).map(c => ({...before.find(x => x.name === c.name && x.ssh === c.ssh && x.sessions === c.sessions), swap:false, ...c}))};
 }
 async function spareSend(op, args, done) {
   const result = await settingsSend(op, args, 'spare');
   if (result.ok && done) window.orch.toast(done, 'ok');
+  if (result.ok && op === 'spare.add') spareUi.ask = true;
   spareLoad(true);
   return result;
 }
@@ -82,6 +95,17 @@ function spareToggle() {
   if (!chosen) return spareChoose();
   return settingsConfirm('Switch spare computers on?', SPARE_RISK, '', 'Switch on', async () => { await spareSend('spare.on', {}, 'Switched on.'); });
 }
+// The short name was typed as the address and the address as the short name: the person's click turns them round.
+async function spareSwap(c) {
+  const added = await spareSend('spare.add', {name:c.ssh, ssh:c.name, sessions:c.sessions});
+  if (added.ok) await spareSend('spare.remove', {name:c.name}, 'Swapped.');
+}
+function spareSwapRow(c) {
+  const b = button('Swap them', 'outline sm', () => spareSwap(c));
+  b.dataset.key = 'spare-swap-' + c.name;
+  b.disabled = settingsBusy.has('spare');
+  return h('div', {className:'row'}, settingsText('p', {className:'meta'}, 'The short name ' + c.name + ' can be reached as an address. Were the two mixed up?'), b);
+}
 function spareComputer(c) {
   const rm = button('Remove', 'ghost sm', () => settingsConfirm('Remove ' + c.name + '?', 'orch sends nothing to it any more. Nothing on it is deleted.', '', 'Remove',
     async () => { await spareSend('spare.remove', {name:c.name}, 'Removed.'); }, 'danger'));
@@ -89,9 +113,11 @@ function spareComputer(c) {
   rm.setAttribute('aria-label', 'Remove ' + c.name);
   return h('div', {className:'card-row', 'data-key':'spare-row-' + c.name},
     h('div', {className:'grow'},
-      h('p', {}, settingsText('strong', {}, c.name), c.line ? ' ' : null, c.line ? h('span', {className:'chip ' + (c.room ? 'success' : 'warning')}, c.room ? 'Has room' : c.line.startsWith('not reached') ? 'Not reached' : 'No room') : null),
+      h('p', {}, settingsText('strong', {}, c.name), c.line ? ' ' : null, c.line ? h('span', {className:'chip ' + (c.room ? 'success' : 'warning')}, c.room ? 'Has room' : c.line.startsWith('not reached') ? 'Not reached' : 'No room') : spareUi.checking ? settingsText('span', {className:'meta'}, ' Checking…') : null),
       settingsText('p', {className:'meta'}, c.ssh + ' · up to ' + c.sessions + ' at once'),
-      c.line ? settingsText('p', {className:'meta'}, c.line) : null),
+      c.help ? settingsText('p', {role:'status', 'data-key':'spare-help-' + c.name}, c.help) : null,
+      c.line ? settingsText('p', {className:'meta'}, c.line) : null,
+      c.swap ? spareSwapRow(c) : null),
     rm);
 }
 function settingsSparePage() {
@@ -102,6 +128,7 @@ function settingsSparePage() {
     : h('div', {className:'card-row'}, h('div', {className:'grow'}, aboutLoading('Loading the spare computers…', 2, 'spare-loading'))))];
   if (d.owner_only) return [h('div', {className:'card'}, h('div', {className:'card-row'}, settingsText('p', {className:'meta'}, 'Only the owner sees the spare computers.')))];
   const computers = array(d.computers), chosen = d.chosen, on = chosen?.on === true && computers.length > 0, busy = settingsBusy.has('spare');
+  const lost = on && computers.every(c => c.help);
   const can = computers.length && array(d.accounts).length && array(d.keys).length;
   const why = !computers.length ? 'Add a computer first.' : !array(d.keys).length ? 'No sign-in key is stored in this workspace yet.' : !array(d.accounts).length ? 'Usage shows no account yet.' : '';
   const toggle = h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Send waiting build tickets', 'aria-checked':chosen?.on === true, 'data-key':'spare-switch', disabled:busy || (!chosen?.on && !can)});
@@ -120,7 +147,8 @@ function settingsSparePage() {
       h('div', {className:'card-row'},
         h('div', {className:'grow'}, h('h3', {}, 'Send waiting build tickets'),
           settingsText('p', {className:'meta'}, 'When every helper place here is taken, a build ticket goes to a spare computer.'),
-          chosen?.on && !on ? settingsText('p', {className:'meta warn'}, 'On, but there is no computer to send to.') : why ? settingsText('p', {className:'meta'}, why) : null),
+          chosen?.on && !on ? settingsText('p', {className:'meta warn'}, 'On, but there is no computer to send to.')
+            : lost ? settingsText('p', {className:'meta warn', role:'status', 'data-key':'spare-lost'}, 'On, but nothing is sent: no computer on the list can be reached.') : why ? settingsText('p', {className:'meta'}, why) : null),
         h('span', {className:'switch-text', 'aria-hidden':'true'}, chosen?.on ? 'On' : 'Off'), toggle),
       h('div', {className:'card-row'},
         h('div', {className:'grow'}, h('h3', {}, 'Sign-in'),
