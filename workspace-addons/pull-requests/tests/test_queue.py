@@ -432,7 +432,7 @@ def test_a_red_group_is_split_and_the_good_ones_still_merge(ws):
     r.run()
     assert states(ws) == {1: "merged", 2: "merged", 3: "out", 4: "merged"}
     # [1,2,3,4] and [3,4] were red; #3 left alone is checked in a group of its own (ORCH-909): red too
-    assert len(gh.closed) == 3
+    assert len(gh.groups) == len(gh.deleted) and gh.closed == []  # its branch gone, GitHub closes each group
     assert url(3) not in gh.direct  # #3 alone is never merged on its own light checks (ORCH-909)
     assert gh.groups[calls[-1]] == [4]  # #4: develop changed its files, a group of one
 
@@ -470,7 +470,7 @@ def test_a_pull_request_red_on_top_of_its_base_leaves_the_queue(ws):
     assert row[
         "red_head"
     ]  # the commit it was dropped on: the Pull requests page keeps "checks failed" for it
-    assert gh.closed == [calls[0]]  # its group pull request is closed, the branch deleted
+    assert len(gh.deleted) == 1  # the branch of its group; GitHub closes the group pull request with it
 
 
 def test_a_pull_request_that_conflicts_with_its_base_leaves_with_what_to_do(ws):
@@ -781,7 +781,7 @@ def test_entries_a_dead_runner_left_running_go_back_in_line(ws):
     gh = FakeGitHub({1: {}, 2: {}})
     r, _ = make(ws, gh, FakeGit())
     r.run()
-    assert gh.closed == ["https://github.com/acme/app/pull/77"] and "orch-queue/develop-5" in gh.deleted
+    assert "orch-queue/develop-5" in gh.deleted  # GitHub closes its pull request with it
     assert store.groups(ws) == []
     assert states(ws) == {1: "merged", 2: "merged"}
 

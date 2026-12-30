@@ -577,6 +577,40 @@ def test_into_main_a_missing_required_check_is_waited_for():
     assert not v.green and v.unknown and "never reported: " + case["required"][0] in v.why
 
 
+@pytest.mark.parametrize("missed", [1, 2, 3, 99])
+def test_a_pull_request_not_shown_after_its_checks_passed_is_no_new_commit(monkeypatch, missed):
+    """ORCH-6726: no answer was read as "it got a new commit", and the green run was lost."""
+    merges = []
+    monkeypatch.setattr(prwait.time, "sleep", lambda s: None)
+    monkeypatch.setattr(
+        prwait, "_run", lambda argv, t=30: merges.append(argv) or subprocess.CompletedProcess(argv, 0)
+    )
+    src = _Green()
+    shown = {"state": "OPEN", "isDraft": False, "headRefOid": "a" * 40, "baseRefName": "develop"}
+    seen = iter([shown, *[None] * missed])
+    monkeypatch.setattr(src, "view", lambda: next(seen, shown))
+    monkeypatch.setattr(src, "is_draft", lambda: False)
+    o = prwait.run_one(src.url, True, src=src, queue=True)
+    if missed < prwait.READ_TRIES:
+        assert o.status == "merged" and len(merges) == 1 and not o.unanswered
+    else:
+        assert o.status == "checks passed" and not o.ok and o.unanswered and merges == []
+
+
+def test_a_failed_merge_github_says_nothing_about_after_is_unanswered(monkeypatch):
+    monkeypatch.setattr(
+        prwait, "_run", lambda argv, t=30: subprocess.CompletedProcess(argv, 1, "", "timed out")
+    )
+    for after, unanswered in ((None, True), ({"state": "OPEN"}, False)):
+        src = _Green()
+        shown = {"state": "OPEN", "isDraft": False, "headRefOid": "a" * 40, "baseRefName": "develop"}
+        seen = iter([shown, shown])
+        monkeypatch.setattr(src, "view", lambda seen=seen, after=after: next(seen, after))
+        monkeypatch.setattr(src, "is_draft", lambda: False)
+        o = prwait.run_one(src.url, True, src=src, queue=True)
+        assert not o.ok and o.unanswered is unanswered
+
+
 def test_a_pull_request_moved_to_another_base_while_waiting_is_not_merged(monkeypatch):
     merges = []
     monkeypatch.setattr(
