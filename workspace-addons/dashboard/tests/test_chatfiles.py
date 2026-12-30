@@ -265,3 +265,16 @@ def test_the_dashboard_serves_it_with_its_rules(ws, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_copy_that_can_leave_keeps_chat_links_masked():
+    """ORCH-6743: the live Chat shows the real address; a published copy does not."""
+    from orch_dashboard import snapshot
+
+    url = f"https://pub.example.org/a/?token={KEY}"
+    state = {
+        "chat": {"messages": [{"refs": [{"kind": "reference", "url": url, "title": url}]}]},
+        "ticket_chats": [{"preview": "see " + url}],
+    }
+    snapshot._mask_chat(state)
+    assert KEY not in json.dumps(state)

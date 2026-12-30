@@ -151,7 +151,7 @@ def clean_refs(root: Path, refs) -> list[dict]:
                 out.append({**c, "added_by": by})
         elif kind == "reference":
             url = str(r.get("url") or "").strip()  # as given, a token in it included (ORCH-6743)
-            if phone_view.safe_url(url):  # http(s) with a host and a real port
+            if len(url) <= 2000 and phone_view.safe_url(url):  # http(s) with a host and a real port
                 out.append(
                     {
                         "kind": "reference",
@@ -376,7 +376,7 @@ def days(root: Path) -> list[dict]:
                     {
                         "day": p.stem,
                         "count": len(d["messages"]),
-                        "last": phone_view._clip(last.get("text", ""), 120),
+                        "last": " ".join(str(last.get("text") or "").split())[:120],
                     }
                 )
     return sorted(out, key=lambda x: x["day"], reverse=True)

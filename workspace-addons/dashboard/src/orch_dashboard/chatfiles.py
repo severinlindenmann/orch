@@ -12,8 +12,7 @@ The rule, every part must hold (one plain 404 for every refusal, so it says noth
   a secret or a sign-in (`allowed`): the same rule decides whether a step's change is offered at all;
 - its kind is on the list (plain text and code, or a picture, sound, video or PDF; no SVG);
 - it is a plain file of at most MAX_TEXT (text) or MAX_MEDIA (the rest) bytes; text must read as UTF-8.
-Text and every change are scrubbed by the same hider as the Chat's steps before they leave (secrets hidden on the
-whole text first, then cut at a line end).
+Text and changes are shown as they are (ORCH-6743); a longer text is cut at a line end.
 """
 
 from __future__ import annotations
