@@ -4157,19 +4157,21 @@ def sync(root: Path) -> None:
                         and startnote.from_here(root, t, j["host"], did)
                     ):
                         tid = t["id"]
+                        if TASK_RANK.get(rec.get("status"), 0) == 4:
+                            break  # the host heard the end already: no result file is read for it
                         if t.get("status") == "done" and not startnote.accepted_here(root, t):
                             break  # ORCH-6697: a helper wrote that into the file
-                        status = _status_of(root, t)
+                        status, title = _status_of(root, t), startnote.shown_title(root, t)
                         if t.get("status") == "review":
                             # not accepted by the member's person yet: stay working, one generic note
                             if not j["tasks"][did].get("review_noted") and _report(
-                                root, st, j, did, "working", tid, t["title"],
+                                root, st, j, did, "working", tid, title,
                                 text=f"Ready for review in {_own_name(root, st)}", repeat=True,
                             ):  # fmt: skip
                                 j["tasks"][did]["review_noted"] = True
                         else:
                             _report(
-                                root, st, j, did, status, tid, t["title"],
+                                root, st, j, did, status, tid, title,
                                 text=(t.get("summary") if t.get("status") == "done" else None),
                             )  # fmt: skip
                         break

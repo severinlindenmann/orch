@@ -677,6 +677,28 @@ def test_a_closed_tickets_kept_copy_takes_no_place(ws, monkeypatch):
     assert worktrees.make_project_copy(ws, b, "app")[1]
 
 
+@pytest.mark.parametrize("status", ["waiting", "review"])
+def test_a_ticket_that_only_waits_takes_no_place_unless_the_person_set_the_number(ws, monkeypatch, status):
+    """ORCH-6786: waiting tickets held all 7 places, so free helpers were refused a copy."""
+    a, b = ws.tids
+    monkeypatch.setattr(config, "copies_max", lambda root: 1)
+    config.set_copies_mode(ws, "always")
+    _start(ws, a)
+    worktrees.make_project_copy(ws, a, "app")
+    runs.claim(ws, a, "agent:x", "claude", pid=os.getpid())
+    _start(ws, b)
+    tickets.set_status(ws, a, status, "human:test")
+    with pytest.raises(worktrees.Refused, match="the most at once"):  # its helper is still on it
+        worktrees.make_project_copy(ws, b, "app")
+    runs.release(ws, a)
+    assert worktrees.count(ws, places=True) == 0 and worktrees.count(ws) == 1  # the copy stays
+    monkeypatch.setattr(config, "copies_max_set", lambda root: True)  # the person's number is a hard cap
+    with pytest.raises(worktrees.Refused, match="the most at once"):
+        worktrees.make_project_copy(ws, b, "app")
+    monkeypatch.setattr(config, "copies_max_set", lambda root: False)
+    assert worktrees.make_project_copy(ws, b, "app")[1]
+
+
 def test_copy_make_makes_a_missing_folder_for_a_helper_that_kept_running(ws):
     t = ws.tids[0]
     _start(ws, t)
