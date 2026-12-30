@@ -41,6 +41,11 @@ def _held(root):
     return [r for r in needs.rows(root) if r["kind"] == "sync:held"]
 
 
+def _shown(root):
+    """What the button of the shown line carries: the ticket, the add-on and the code of exactly this change."""
+    return _held(root)[0]["actions"][0]["target"]
+
+
 def _counts(root):
     return startnote.field_here(root, load(root), "demo", "go")
 
@@ -48,7 +53,7 @@ def _counts(root):
 def _click(root, monkeypatch, verb="allow", by="human:severin"):
     """The button on the signed-in page: the dashboard hands the command the person's one-time proof."""
     monkeypatch.setenv(renew.GRANT_ENV, renew.grant(root))
-    assert cli.main(["--dir", str(root), "act", verb, "--by", by, "--json", "--", f"{TID}:demo"]) == 0
+    assert cli.main(["--dir", str(root), "act", verb, "--by", by, "--json", "--", _shown(root)]) == 0
 
 
 def test_a_persons_allow_is_recorded_and_counts(pair, monkeypatch):
@@ -67,7 +72,7 @@ def test_a_person_at_a_terminal_counts_too(pair, monkeypatch):
     a, b = pair
     _from_a(a, b, go="on")
     monkeypatch.setattr(tickets, "attended", lambda: True)
-    assert cli.main(["--dir", str(b), "approve", TID, "demo"]) == 0
+    assert cli.main(["--dir", str(b), "approve", TID, "demo", "--value", _shown(b).split(":")[2]]) == 0
     assert _counts(b)
 
 
@@ -76,8 +81,9 @@ def test_an_allow_no_person_is_proven_for_is_not_recorded(pair, monkeypatch, who
     a, b = pair
     _from_a(a, b, go="on")
     by = "agent:claude" if who == "an agent's name" else "human:severin"
+    value = _shown(b).split(":")[2]
     if who == "a name alone":
-        assert cli.main(["--dir", str(b), "approve", TID, "demo", "--by", by]) == 0
+        assert cli.main(["--dir", str(b), "approve", TID, "demo", "--value", value, "--by", by]) == 0
     else:
         if who == "a helper run":
             monkeypatch.setenv("ORCH_RUN", "r_1")
@@ -122,5 +128,5 @@ def test_an_allow_that_cannot_be_recorded_changes_nothing(pair, monkeypatch):
 
     monkeypatch.setattr(startnote, "_answers_change", full)
     monkeypatch.setenv(renew.GRANT_ENV, renew.grant(b))
-    assert cli.main(["--dir", str(b), "act", "allow", "--json", "--by", "human:s", "--", f"{TID}:demo"]) == 2
+    assert cli.main(["--dir", str(b), "act", "allow", "--json", "--by", "human:s", "--", _shown(b)]) == 2
     assert "ext" not in load(b) and _held(b) and not cli.read(b, "approved")
