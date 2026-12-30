@@ -13,6 +13,8 @@ import sys
 import time
 from pathlib import Path
 
+from orch.plainargs import PlainParser
+
 from . import store
 from .picture import block_now, block_text, picture
 from .store import FINISHED, MERGED, Refused
@@ -594,7 +596,7 @@ def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None)
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="orch pull-requests")
+    p = PlainParser(prog="orch pull-requests")
     sub = p.add_subparsers(dest="cmd", required=True)
     q = sub.add_parser("queue", help="the merge queue").add_subparsers(dest="sub", required=True)
     a = q.add_parser("add", help="put a pull request in the merge queue")

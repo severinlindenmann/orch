@@ -634,7 +634,7 @@ async fn app_restore(
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
     check(&st, &h)?;
-    app_exists(&st, &n)?;
+    // no app_exists here: restore says it with the next step (deploy it again first), ORCH-6741
     let b = serde_json::from_slice(&body).map_err(|e| ApiError::invalid(e.to_string()))?;
     crate::backup::restore(&st, &n, b).await.map(Json)
 }

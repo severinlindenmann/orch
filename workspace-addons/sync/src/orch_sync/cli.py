@@ -15,6 +15,7 @@ from urllib.parse import urlsplit, urlunsplit
 from orch import statefile
 from orch.errors import Refused as CoreRefused
 from orch.net import when as local_when
+from orch.plainargs import PlainParser
 
 from . import problems, repo, said
 from .settings import DEFAULTS, minutes
@@ -666,7 +667,7 @@ def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None)
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="orch sync")
+    ap = PlainParser(prog="orch sync")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("set", "status", "now", "look-again", "start", "stop", "needs", "run", "view"):

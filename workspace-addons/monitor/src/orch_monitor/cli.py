@@ -1124,7 +1124,9 @@ def cmd_loop(args, root: Path) -> int:
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="orch monitor", description="This computer's numbers, rules and what they did.")
+    from orch.plainargs import PlainParser  # here: loop.code_imports imports this module in a bare Python
+
+    p = PlainParser(prog="orch monitor", description="This computer's numbers, rules and what they did.")
     p.add_argument("--dir", help=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="cmd")
 

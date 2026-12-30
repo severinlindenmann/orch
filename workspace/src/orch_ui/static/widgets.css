@@ -4136,6 +4136,10 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
   .mrow>.mrow-title{grid-area:title;align-self:end}
   .mrow>.mrow-line{grid-area:line;display:flex;align-items:center;gap:var(--s1);min-width:0;align-self:start;font-size:var(--fs-meta);line-height:16px}
   .mrow-line>.mrow-end{order:-1;flex:none;font-size:var(--fs-meta)}
+  /* a row with a tag ("Anyone with the link") takes a second line, so the words after the tag (an app's state) are never cut away */
+  .mrow-line:has(.mrow-sub .chip){flex-wrap:wrap}
+  .mrow-line>.mrow-sub:has(.chip){flex-basis:100%;white-space:normal;overflow-wrap:anywhere}
+  .mrow-line:has(.mrow-sub .chip)>.mrow-end::after{content:none}
   .mrow-line>.mrow-end:not(:empty)::after{content:"\00b7";color:var(--text-faint)}
   .mrow>.mrow-pin,.mrow>.mrow-pin-none{grid-area:pin;width:44px;height:44px;opacity:1}
   .mrow>.mrow-acts{grid-area:acts}

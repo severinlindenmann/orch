@@ -14,15 +14,37 @@ from orch import keystore, renew, secretrun, secretscan, term, tickets
 from orch.errors import Refused
 
 SUBCOMMANDS = ("env", "file", "exec", "list", "get", "add", "remove", "profile", "scan")
+# one line each for `orch secret --help` (ORCH-6741); the group itself stays out of `orch --help`
+HELP = {
+    "env": "run a command with a profile's keys as environment variables",
+    "file": "run a command with a profile's keys as files",
+    "exec": "run one of the fixed commands of a profile",
+    "list": "the keys of this workspace, never their values",
+    "get": "print one key of a profile, when the profile allows it",
+    "add": "keep a new key (a person only)",
+    "remove": "remove a key (a person only)",
+    "profile": "say which command gets which keys",
+    "scan": "look for keys in a text before you send it",
+}
+PROFILE_HELP = {
+    "set": "make or change a profile",
+    "get-enable": "let `orch secret get` print this profile's keys",
+    "get-disable": "stop `orch secret get` for this profile",
+    "agents-enable": "let helpers use this profile",
+    "agents-disable": "stop helpers from using this profile",
+    "remove": "remove a profile",
+    "ticket-remove": "take a ticket away from this profile",
+    "ticket-add": "let one more ticket use this profile",
+}
 
 
 def add_parsers(sub, common) -> None:
-    def parser(parent, name):
-        return parent.add_parser(name, parents=[common], help=argparse.SUPPRESS)
+    def parser(parent, name, help=argparse.SUPPRESS):  # noqa: A002
+        return parent.add_parser(name, parents=[common], help=help)
 
     commands = parser(sub, "secret").add_subparsers(dest="sub")
     for name in SUBCOMMANDS:
-        p = parser(commands, name)
+        p = parser(commands, name, HELP[name])
         if name in ("env", "file", "exec"):
             p.add_argument("profile")
             p.add_argument("rest", nargs=argparse.REMAINDER)
@@ -39,11 +61,8 @@ def add_parsers(sub, common) -> None:
                 p.add_argument("--ticket")  # person: keep it as a key for this ticket's helper (ORCH-3003)
         elif name == "profile":
             actions = p.add_subparsers(dest="profile_action", required=True)
-            for action in (
-                "set", "get-enable", "get-disable", "agents-enable", "agents-disable",
-                "remove", "ticket-remove", "ticket-add",
-            ):  # fmt: skip
-                q = parser(actions, action)
+            for action, said in PROFILE_HELP.items():
+                q = parser(actions, action, said)
                 q.add_argument("name")
                 if action in ("ticket-remove", "ticket-add"):
                     q.add_argument("ticket")

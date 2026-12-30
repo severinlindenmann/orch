@@ -28,6 +28,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  click(d.querySelector('[data-edit]'));
  check('P-025 edit exposes readonly workspace id',()=>{assert.equal(d.querySelector('#workspace-id').readOnly,true);assert.equal(d.querySelector('#workspace-id').value,'ws_demo_a')});
  click(d.querySelector('[data-copy-id]'));await tick();check('P-025 Copy writes only workspace id',()=>assert.equal(copied,'ws_demo_a'));
+ check('ORCH-6741 the explanations of what a workspace can publish start with their words, not a lone dot',()=>{const help=[...d.querySelectorAll('#editor .check small')];assert.equal(help.length,4);for(const h of help)assert.match(h.textContent,/^[a-z]/i)});
  const form=d.querySelector('#editor form');check('ORCH-5069 plain links are off and said to be unencrypted',()=>{assert.equal(form.elements.raw.checked,false);assert.match(form.elements.raw.closest('label').textContent,/not encrypted/)});form.elements.name.value='';form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await tick();
  check('P-003 empty name error below field',()=>{assert.equal(d.querySelector('#name-error').hidden,false);assert.equal(d.querySelector('#name-error').textContent,'Enter a workspace name.');assert.equal(d.activeElement,form.elements.name);assert.ok(form.querySelector('.danger-zone'))});
  await go('api');const examples=d.querySelectorAll('[data-example]');
