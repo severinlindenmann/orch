@@ -48,7 +48,8 @@ only (`from_here`). What stands in the files counts when the sandbox is turned o
 A group task's result waits for the person's Done (ORCH-6697), and a helper writes the status and the group
 mark in the file. So orch notes "+group:<message id>" for such a ticket, and "+done": {"value": a sum of the
 summary and the result files} when it sets the ticket to Done outside a helper (tickets.write, or sync from
-another computer). The result goes only while both the file and that note say so (`accepted_here`).
+another computer). The result goes only while both the file and that note say so (`accepted_here`), and once:
+"sent" in the note, as a helper can take out of the file that it went.
 
 A Merge card (ORCH-6686) holds its pull request for the person, and a helper can make it look answered, take
 it back or take it out of the file. So every pull request orch made one for is noted for good in
@@ -639,7 +640,9 @@ def answers_stand(root: Path) -> None:
             for key, old in had.items():
                 v = (now.get(tid) or {}).get(key)
                 if key.startswith(VALUES):
-                    if v is not None and old.get("refused") == v["value"]:
+                    if v is not None and (
+                        old.get("refused") == v["value"] or (old.get("sent") and old["value"] == v["value"])
+                    ):
                         now[tid][key] = old
                 elif v is None:
                     if key.startswith("+") or "merge" in old or REFUSED in had:
@@ -841,7 +844,8 @@ def _values(ticket: dict, fields: list[str], made: bool = True) -> dict:
     if made:
         out |= {ASKED + str(q.get("id")): v for q in _open(ticket) if (v := _question_sum(q))}
         out |= _messages_of(ticket)
-        if ticket.get("status") == "done" and any(k.startswith(FROM) for k in out):
+        went = _relay_of(ticket).get("result_sent")
+        if ticket.get("status") == "done" and not went and any(k.startswith(FROM) for k in out):
             out[DONE] = _result_sum(ticket)
     return out
 
@@ -1154,16 +1158,39 @@ def accepted_here(root: Path, ticket: dict) -> bool:
     return "value" in noted and noted["value"] == _result_sum(ticket)
 
 
-def accepted(root: Path, ticket: dict, stands: bool) -> None:
-    """orch writes this ticket, before it is in the file. stands: it was not done until now, or done as noted
-    (accepted_here). Refused when an accept cannot be noted. Sandbox off: only an earlier refusal ends."""
+def result_went(root: Path, ticket: dict) -> bool:
+    """The result of this accept left already, whatever the ticket's file says."""
+    return counts(root) and bool(_value_note(root, ticket.get("id"), DONE).get("sent"))
+
+
+def result_goes(root: Path, tid: str) -> None:
+    """It left now: one accept sends once. The caller holds the ticket."""
+    if not counts(root) or "value" not in _value_note(root, tid, DONE):
+        return
+
+    def change(mine: dict) -> None:
+        had = mine.get(tid) or {}
+        if DONE in had:
+            mine[tid] = {**had, DONE: {**had[DONE], "sent": True}}
+
+    _answers_change(root, change)
+
+
+GIVEN, KEPT = "given", "kept"
+
+
+def accepted(root: Path, ticket: dict, stands: str) -> None:
+    """orch writes this ticket, before it is in the file. stands: GIVEN, it was not done until now; KEPT, it
+    was done as noted (accepted_here); "": it was done, but not by orch. Refused when an accept cannot be
+    noted. Sandbox off: only an earlier refusal ends."""
     if _inside() or not group_task(root, ticket):
         return
     noted, on = _value_note(root, ticket["id"], DONE), counts(root)
     done = ticket.get("status") == "done"
     if done and not stands:
         return
-    new = {DONE: {"value": _result_sum(ticket)}} if done and on else {}
+    sent = {"sent": True} if stands == KEPT and noted.get("sent") else {}
+    new = {DONE: {"value": _result_sum(ticket), **sent}} if done and on else {}
     if new.get(DONE, {}) == noted:
         return
 
@@ -1179,14 +1206,24 @@ def accepted(root: Path, ticket: dict, stands: bool) -> None:
         ) from None
 
 
-def synced(root: Path, old: dict | None, new: dict) -> None:
+def synced(root: Path, old: dict | None, new: dict, remote: dict | None) -> None:
     """Sync writes `new` over `old`, this computer's last synced state (the sync add-on, before the file is
-    written). A Done that is new in it was given on another computer. An open question of ours that got a new
-    number keeps its note; an answered one does not, or orch could act on its answer twice."""
+    written); `remote`: what came. A Done that is new was given on another computer, for the result that came
+    with it: not for words of this computer that only the merge put beside it. An open question of ours that
+    got a new number keeps its note; an answered one does not, or orch could act on its answer twice."""
     if _inside() or not (counts(root) or _value_note(root, new["id"], DONE)):
         return
     old = old or {}
-    accepted(root, new, old.get("status") != "done" or accepted_here(root, old))
+    stands = ""
+    if old.get("status") != "done" or accepted_here(root, old):
+        stands = KEPT if old.get("status") == "done" else GIVEN
+        ours = old if stands == KEPT else {}
+        theirs = remote if remote and remote.get("status") == "done" else {}
+        if new.get("status") == "done" and _result_sum(new) not in [
+            _result_sum(t) for t in (ours, theirs) if t
+        ]:
+            stands = ""
+    accepted(root, new, stands)
     tid, before = new["id"], {q.get("id") for q in _all_questions([old]) if isinstance(q, dict)}
     now = {q.get("id"): q for q in _all_questions([new]) if isinstance(q, dict)}
     moved = {}

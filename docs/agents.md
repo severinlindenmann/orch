@@ -102,8 +102,9 @@ waited for. For all of this, what stands in the files counts when you turn the s
 version that notes it, and once more after `helper-answers.json` was damaged and you deleted it: look at the open questions first then.
 Not promised: a helper that asks a question itself chooses its words, so read what the card says will happen. On a plain question
 the suggested answer and its reason are not checked, also when orch asked it: a helper may change both, so decide by the
-question and its answers. What is inside a result file is not checked again after your accept. With sync, a Done that
-comes from another of your computers counts as given there, and a card only orch asks can be answered only on the computer that asked it.
+question and its answers. What is inside a result file is not checked again between your accept and the moment it is sent
+(seconds, longer while the relay is away). With sync, a Done that comes from another of your computers counts as given there, for
+the summary and files it had there, and a card only orch asks can be answered only on the computer that asked it.
 A pull request orch ever made a Merge card for is merged only by a person's own click while the sandbox is on, and those
 from that time also after you turn it off: the merge queue checks it and asks with a new card, also when the card was taken
 back or is gone from the ticket. When its repository was renamed since the card was made, the queue finds that out only

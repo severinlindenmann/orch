@@ -160,6 +160,38 @@ def test_one_accept_sends_no_other_words(proj, run, rel, task):
     assert _told(run, rel) == (1, 1)
 
 
+@pytest.mark.parametrize("accepted", ["on", "before it was on"])
+def test_one_accept_sends_once_whatever_the_file_says_then(proj, run, rel, task, accepted):
+    """The helper takes out that it was sent, to have the file it exchanged go too."""
+    if accepted == "on":
+        _on(proj)
+    tid = task()
+    _click(proj, run, tid)
+    assert _told(run, rel) == (1, 1)
+    _on(proj)
+    _edit(proj, tid, lambda t: t["ext"]["relay"].pop("result_sent"))
+    assert _told(run, rel) == (1, 1)
+    tickets.apply_op(proj, tid, lambda t: t.update(summary=WORDS + ", changed by me"), by=ME)
+    assert _told(run, rel) == (1, 1)
+
+
+def test_that_it_went_is_noted_even_when_the_first_try_fails(proj, run, rel, task, monkeypatch):
+    _on(proj)
+    tid = task()
+    _click(proj, run, tid)
+
+    def full(*a):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(startnote, "result_goes", full)
+        run("relay", "inbox")
+    assert "result_sent" not in tickets.load(proj, tid)["ext"]["relay"]
+    _told(run, rel)
+    assert startnote.result_went(proj, tickets.load(proj, tid))
+    assert len({m["id"] for m in sent(rel, to=FIN) if m["body"].get("text", "").startswith("Finished")}) == 1
+
+
 def test_words_changed_through_orch_after_the_accept_go_as_they_are_then(proj, run, rel, task, monkeypatch):
     _on(proj)
     tid = task()

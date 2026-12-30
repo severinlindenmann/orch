@@ -41,6 +41,16 @@ def test_a_done_given_on_another_computer_counts_here(pair):
     assert not startnote.accepted_here(a, load(a))
 
 
+def test_a_done_given_elsewhere_counts_only_for_the_result_it_was_given_for(pair):
+    a, b = pair
+    tickets.set_status(b, TID, "done", "human:severin")
+    success(b)
+    edit(a, summary="a helper's new words", updated_at=at(50))
+    success(a)
+    assert load(a)["status"] == "done" and load(a)["summary"] == "a helper's new words"
+    assert not startnote.accepted_here(a, load(a))
+
+
 def test_a_done_a_helper_wrote_here_does_not_count_after_a_round_through_sync(pair):
     a, b = pair
     edit(a, status="done")

@@ -1137,8 +1137,8 @@ def sync_peer_results(root: Path) -> list[str]:
         # a group task's result leaves only once this workspace's person accepted it (chat-groups.md 3.4)
         if startnote.group_task(root, t):  # with the sandbox on not only by what the file says (ORCH-6697)
             finished = startnote.accepted_here(root, t)
-            if t.get("status") == "done" and not finished:
-                continue  # orch did not set it to Done, or the result was changed since
+            if t.get("status") == "done" and (not finished or startnote.result_went(root, t)):
+                continue  # orch did not set it to Done, or the result was changed since, or it went already
         else:
             finished = t.get("status") in ("review", "done")
         if finished and r.get("result_sent"):
@@ -1222,6 +1222,7 @@ def sync_peer_results(root: Path) -> list[str]:
 
         def mark(tk, mid=mid, line=line, n=n, frm=r["from"]):
             rr = tk["ext"]["relay"]
+            startnote.result_goes(root, tk["id"])  # cannot be noted: the next pass sends the same message id
             if rr.get("result_sent"):
                 return tickets.NO_WRITE
             rr["result_sent"], rr["results"] = mid, n + 1
