@@ -176,6 +176,16 @@ def test_every_flow_runs_in_exactly_one_part():
     assert registered == set(ran) | elsewhere, registered ^ (set(ran) | elsewhere)
 
 
+def test_a_flow_in_a_browser_runs_in_the_part_that_installs_it():
+    """ORCH-6736: MSG-GROUP-WEB stood in part 1, which installs no browser, and died there while loading Playwright."""
+    job = _job(W2W, "flows")
+    part = re.search(r"playwright-chromium\n\s+if: matrix\.part == (\d)", job)
+    assert part
+    for flow in ("MSG-CHAT-UI", "MSG-GROUP-WEB"):
+        assert flow in _parts()[int(part.group(1)) - 1], flow
+        assert f"{flow} +SKIP" in job, flow  # a skipped browser flow turns the job red
+
+
 def test_no_two_scenarios_share_an_id():
     """#6956: two flows were called MSG-O; the second took the place of the first, which never ran."""
     ids = Counter(
