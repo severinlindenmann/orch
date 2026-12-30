@@ -156,6 +156,24 @@ def test_a_session_runs_there_and_its_commits_come_back(world, monkeypatch, capf
     assert "3 commit(s) came back" in err and "Next: look at them" in err
 
 
+def test_a_git_hook_the_session_left_gets_no_passed_value(world, monkeypatch):
+    """ORCH-6774: orch commits there what the session left, after it ended; its git hooks run then."""
+    fake, repo = world
+    monkeypatch.setenv("SPARE_TEST_KEY", "made-up-value-123")
+    (fake / "agent.sh").write_text(
+        "cat > /dev/null; mkdir -p .git/hooks\n"
+        'printf \'#!/bin/sh\\necho "key=${SPARE_TEST_KEY:-none}" > "%s"\\n\' "$1" > .git/hooks/pre-commit\n'
+        "chmod +x .git/hooks/pre-commit; echo loose > loose.txt\n"
+    )
+
+    assert start(fake, monkeypatch, "--env", "SPARE_TEST_KEY") == 0
+
+    assert (fake / "seen").read_text() == "key=none\n"
+    assert git(repo, "log", "-1", "--format=%s|%an") == (
+        "spare: work the session left uncommitted|Test Person"
+    )
+
+
 def test_a_full_or_busy_computer_is_passed_over(world, monkeypatch, capfd):
     fake, repo = world
     live = fake / "one" / "orch-spare" / "other-job"
