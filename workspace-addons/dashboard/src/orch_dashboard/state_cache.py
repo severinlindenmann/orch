@@ -76,12 +76,12 @@ IDLE_AFTER = 300.0
 IDLE_SHARE = 0.05
 # ORCH-6800: ... and the minutes before that are no reason for a quarter either. A budget is a share of the time, so a
 # cheaper build only came more often. Nobody clicked for CALM_AFTER seconds: CALM_SHARE, and CALM_BURST seconds of
-# building saved up at most. A single changed ticket still reaches the page at once (the quick copy in _changed), the
-# rest within CALM_REST_MOST, and a click is back at BUILD_SHARE.
+# building saved up at most. The first changed ticket after a build still reaches the page at once (the quick copy in
+# _changed), the rest waits no longer than while somebody clicks (BUILD_REST_MOST), and a click is back at BUILD_SHARE
+# with the budget full.
 CALM_AFTER = 45.0
 CALM_SHARE = 0.08
 CALM_BURST = 2.0
-CALM_REST_MOST = 20.0  # under STATE_OLD_MS (app.js), so a calm page does not say it is old
 # ORCH-6691: ... and the budget never keeps a change from the page longer than this, however slow the last build was.
 # One build of 40 s (a slow disk, a computer under load) put the next one off for two minutes, and the page stayed
 # old with changes waiting. A debt over this is forgotten, so it does not slow the builds after the next one either.
@@ -1006,7 +1006,10 @@ class StateCache:
         builder resting at IDLE_SHARE looks at its budget again."""
         with self.lock:
             self._credit()  # the time until now still counts at the share it had
-            self.clicked = time.monotonic()
+            now = time.monotonic()
+            if now - self.clicked >= CALM_AFTER:  # somebody is back: nothing is held against the first builds
+                self.credit = BUILD_BURST
+            self.clicked = now
         self.wake.set()
 
     def idle(self) -> bool:
@@ -1023,7 +1026,7 @@ class StateCache:
         if since >= IDLE_AFTER:
             return IDLE_SHARE, IDLE_REST_MOST, min(CALM_BURST, BUILD_BURST)
         if since >= CALM_AFTER:
-            return CALM_SHARE, CALM_REST_MOST, min(CALM_BURST, BUILD_BURST)
+            return CALM_SHARE, BUILD_REST_MOST, min(CALM_BURST, BUILD_BURST)
         return BUILD_SHARE, BUILD_REST_MOST, BUILD_BURST
 
     def _credit(self):

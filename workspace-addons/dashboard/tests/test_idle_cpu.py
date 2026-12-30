@@ -460,7 +460,7 @@ def test_a_page_that_sits_open_builds_less_soon_after_the_last_click(tmp_path, m
 
     def slow(*a, **kw):
         builds.append(time.monotonic())
-        time.sleep(0.1)
+        time.sleep(0.2)
         return {"tickets": [], "rev": f"r{len(builds)}"}
 
     monkeypatch.setattr(state_cache, "load_state", slow)
@@ -474,13 +474,13 @@ def test_a_page_that_sits_open_builds_less_soon_after_the_last_click(tmp_path, m
     try:
         assert _until(lambda: len(builds) >= 4, 20)
         gap = builds[3] - builds[2]
-        assert gap >= 0.1 / state_cache.CALM_SHARE - 0.1, f"builds {gap:.2f} s apart"
+        assert gap >= 0.2 / state_cache.CALM_SHARE - 0.1, f"builds {gap:.2f} s apart"
         monkeypatch.setattr(state_cache, "CALM_AFTER", 60.0)
         n = len(builds)
         cache.active()  # somebody clicks on the page
         assert _until(lambda: len(builds) >= n + 3, 6)
         after = builds[n + 2] - builds[n + 1]
-        assert after < 0.1 / state_cache.BUILD_SHARE + state_cache.MIN_GAP + 0.4, f"{after:.2f} s apart"
+        assert after < 0.2 / state_cache.BUILD_SHARE + state_cache.MIN_GAP + 0.4, f"{after:.2f} s apart"
     finally:
         end()
         cache.close()
@@ -493,6 +493,8 @@ def test_a_long_burst_saved_up_while_clicking_is_not_spent_on_a_page_that_sits_o
     assert cache._credit() == state_cache.BUILD_BURST
     monkeypatch.setattr(state_cache, "CALM_AFTER", 0.0)
     assert cache._credit() == state_cache.CALM_BURST
+    cache.active()  # somebody is back on the page: the full budget again
+    assert cache.credit == state_cache.BUILD_BURST
     cache.close()
 
 
