@@ -1345,9 +1345,8 @@ class Runner:
                 self.settle(e, kind, line, status)
         return good
 
-    def why_not(self, entries: list[dict], base: str) -> str | None:
-        """For the waiter, right before the merge: the first reason one of the entries must not be merged now,
-        or None. Changes nothing (the caller settles the entries after)."""
+    def not_now(self) -> str | None:
+        """Why the queue merges nothing at all right now: automation is paused, or gh's login is not known to be ours."""
         paused = self.paused()
         if paused:
             return Later(paused)
@@ -1361,6 +1360,14 @@ class Runner:
             return Later(NO_LOGIN)
         if not settings.same_login(now, self.me):
             return "gh no longer uses the login that added these pull requests"
+        return None
+
+    def why_not(self, entries: list[dict], base: str) -> str | None:
+        """For the waiter, right before the merge: the first reason one of the entries must not be merged now,
+        or None. Changes nothing (the caller settles the entries after)."""
+        why = self.not_now()
+        if why:
+            return why
         cards = merge_cards(self.root)
         if cards is None:
             return Later("the tickets could not be read")
@@ -1650,7 +1657,7 @@ class Runner:
         stopped = self.pr_run_stopped(e)
         if stopped and stopped != "on_base":
             return True
-        ended: list[tuple[str, str, str] | None] = []
+        ended: list[tuple[str, str, str] | Later] = []
 
         def before(now: str) -> str:
             why = self.why_not([dict(e, head=head)], base)
@@ -1676,8 +1683,8 @@ class Runner:
             return True
         if not ended:  # the round that follows decides
             return False
-        if ended[0] is None:
-            self.retry([e], "the write limit had no room for the review", count=False)
+        if isinstance(ended[0], Later):
+            self.retry([e], ended[0], count=False)
         else:
             self.finish(e, *ended[0])
         return True
@@ -1760,7 +1767,8 @@ class Runner:
         if not self.mark(e["repo"], head, text):
             return "the queue's mark could not be set on it"
         marked.append(head)
-        return None
+        # the mark may have waited an hour for room: looked at once more (a reason takes the mark back)
+        return self.why_not([dict(e, head=head)], base)
 
     def on_base(self, e: dict, why: str = "") -> None:
         """One pull request in a queue group of its own, built on top of the base branch. A fork leaves the
@@ -2481,17 +2489,11 @@ class Runner:
             line = f"{e['url']} was checked green in its own queue group {url} on top of {base}; "
             said = (approved_merges(self.root) or {}).get(pr_key(e["url"]))
             if said and said["head"] == e["head"]:  # the person said Merge on this commit (ORCH-1118)
-                paused = self.paused()
-                if paused:  # merged after the pause: the proof stays (merge_proved)
-                    self.retry([e], paused, count=False)
-                    return []
                 got = self.merge_said(e, said, line)
-                if got is None:
-                    self.retry(  # no room is no fault of the pull request: no try used, like NO_ROOM
-                        [e],
-                        f"its group {url} was green, but the write limit had no room for the review",
-                        count=False,
-                    )
+                if isinstance(
+                    got, Later
+                ):  # no fault of the pull request: no try used, like NO_ROOM; the proof stays
+                    self.retry([e], f"its group {url} was green, but {got}", count=False)
                 else:
                     self.finish(e, *got)
                 return []
@@ -2508,17 +2510,28 @@ class Runner:
         self.retry([e], f"the group {url} gave no verdict: {o.line}")
         return []
 
-    def merge_said(self, e: dict, said: dict, line: str) -> tuple[str, str, str] | None:
+    def merge_said(self, e: dict, said: dict, line: str) -> tuple[str, str, str] | Later:
         """ORCH-1118 (#2829): a person answered Merge on the card of their own pull request, and GitHub never
         takes a review from the author. The queue approves that very commit with its own login (the code
         owner's review, when the rules count it) and merges the pull request itself. (state, line, status), or
-        None when the write limit had no room (it waits in line again)."""
+        Later (it waits in line again, the next round settles it): the write limit had no room, or after the wait for
+        it the pull request may not be merged any more or the Merge no longer stands."""
         u, card = e["url"], said["card"]
         approve, merge = getattr(self.gh, "approve", None), getattr(self.gh, "merge_pr", None)
         if approve is None or merge is None:
             return OUT, line + f"a person merges it on GitHub ({card} said Merge).", "owner merges"
         if not self.take("other", f"{u} review"):
-            return None
+            return Later("the write limit had no room for the review")
+        why = self.why_not([e], str(e.get("base") or ""))  # that may have taken an hour
+        clicks = None if why else approved_merges(self.root)
+        if not why and (clicks or {}).get(pr_key(u), {}).get("head") != e["head"]:
+            why = (
+                "the tickets could not be read"
+                if clicks is None
+                else "the Merge on its card no longer stands"
+            )
+        if why:
+            return Later(why)
         body = f"{said['by']} said Merge on the orch Merge card {card}; the merge queue checked it green."
         why = approve(u, e["head"], body)
         if why:

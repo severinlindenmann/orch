@@ -10,7 +10,7 @@ import pytest
 import test_queue as tq
 import test_queue_safety as qs
 from orch import brake, prwait
-from test_queue_alone import CI, SaidGitHub, _said_merge
+from test_queue_alone import CI, SaidGitHub, _said_merge, _two_cards
 from test_queue_safety import add, make, nothing_left_behind, states, url
 
 from orch_pull_requests import cli, picture, runner, store, view
@@ -233,6 +233,47 @@ def test_a_persons_merge_of_a_proved_change_waits_for_the_end_of_the_pause(ws):
     resume_after(r, ws, 4, lambda: then.append(gh.prs[3].get("state", "OPEN")))
     r.run()
     assert then == [None, "OPEN"] and states(ws) == {3: "merged"} and tries(ws) == []
+
+
+NOT_ANY_MORE = {
+    "paused": lambda ws, r, gh: brake.pause(ws, "human:p"),
+    "login not known": lambda ws, r, gh: setattr(gh, "me", None),
+    "another login": lambda ws, r, gh: setattr(gh, "me", "someone"),
+    "taken out": lambda ws, r, gh: store.set_state(
+        ws, url(3), store.RUNNING, "x", leave="taken out by human:p"
+    ),
+    "a draft": lambda ws, r, gh: gh.prs[3].update(isDraft=True),
+    "another base": lambda ws, r, gh: gh.prs[3].update(base="release"),
+    "a security hold": lambda ws, r, gh: setattr(r, "carried", lambda e, v: "contains commits of #9"),
+    "sent back": lambda ws, r, gh: _two_cards(
+        ws, 3, f"{3:040d}", ("approve", "2026-12-25T08:00:00Z"), ("send_back", "2099-12-25T09:00:00Z")
+    ),
+}
+
+
+@pytest.mark.parametrize("what", [None, *sorted(NOT_ANY_MORE)])
+def test_the_wait_for_room_is_no_reason_to_merge_what_may_not_be_merged_any_more(ws, what):
+    """The review of a person's Merge waits up to an hour for room in the write limit; what counts is read after it."""
+    store.add(ws, url(3), None, "agent:t", login="bot", base="develop")
+    _said_merge(ws, 3, f"{3:040d}")
+    gh = SaidGitHub({3: dict(CI)})
+    r, _ = tq.make(ws, gh, tq.FakeGit())
+    if what:
+        r._take = lambda kind, w: NOT_ANY_MORE[what](ws, r, gh) or True
+    e = dict(store.find(store.read(ws), url(3)), head=f"{3:040d}")
+    got = r.merge_said(e, runner.approved_merges(ws)[runner.pr_key(url(3))], "")
+    assert isinstance(got, runner.Later) is bool(what)
+    assert (gh.prs[3].get("state") == "MERGED") is (what is None)
+
+
+@pytest.mark.parametrize("what", ["paused", "a security hold"])
+def test_one_alone_that_changed_while_its_mark_waited_for_room_is_not_merged(ws, what):
+    store.add(ws, url(1), None, "agent:t", login="bot", base="develop")
+    gh = tq.FakeGitHub({1: {"fresh": True}})
+    r, _ = tq.make(ws, gh, tq.FakeGit())
+    r._take = lambda kind, w: (" mark " in w and NOT_ANY_MORE[what](ws, r, gh)) or True
+    r.process(r.next_batch())
+    assert states(ws) == {1: "waiting"} and gh.marks == [] and gh.unmarked == [f"{1:040d}"]
 
 
 def test_the_list_and_the_page_say_that_it_is_paused(ws, monkeypatch, capsys):
