@@ -1159,8 +1159,8 @@ def accepted_here(root: Path, ticket: dict) -> bool:
 
 
 def result_went(root: Path, ticket: dict) -> bool:
-    """The result of this accept left already, whatever the ticket's file says."""
-    return counts(root) and bool(_value_note(root, ticket.get("id"), DONE).get("sent"))
+    """The result of this accept left already, whatever the ticket's file says; sandbox off too."""
+    return bool(_value_note(root, ticket.get("id"), DONE).get("sent"))
 
 
 def result_goes(root: Path, tid: str) -> None:
@@ -1187,7 +1187,7 @@ def accepted(root: Path, ticket: dict, stands: str) -> None:
         return
     noted, on = _value_note(root, ticket["id"], DONE), counts(root)
     done = ticket.get("status") == "done"
-    if done and not stands:
+    if done and (not stands or (stands == KEPT and not on)):
         return
     sent = {"sent": True} if stands == KEPT and noted.get("sent") else {}
     new = {DONE: {"value": _result_sum(ticket), **sent}} if done and on else {}

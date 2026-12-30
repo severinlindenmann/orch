@@ -173,6 +173,10 @@ def test_one_accept_sends_once_whatever_the_file_says_then(proj, run, rel, task,
     assert _told(run, rel) == (1, 1)
     tickets.apply_op(proj, tid, lambda t: t.update(summary=WORDS + ", changed by me"), by=ME)
     assert _told(run, rel) == (1, 1)
+    if accepted == "on":  # sent then, sent after
+        _on(proj, "off")
+        tickets.apply_op(proj, tid, lambda t: tickets.add_history(t, ME, "x", "cli"), by=ME)
+        assert _told(run, rel) == (1, 1)
 
 
 def test_that_it_went_is_noted_even_when_the_first_try_fails(proj, run, rel, task, monkeypatch):
