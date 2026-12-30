@@ -1034,3 +1034,19 @@ def test_a_folder_orch_cannot_look_into_is_named_once(tmp_path, mode):
         assert sandboxrun.stores(tmp_path) == ([tmp_path / "c" / ".orch"], [tmp_path / "a"])
     finally:
         (tmp_path / "a").chmod(0o755)
+
+
+@limited
+def test_a_restored_workspace_stays_synced_inside(ws, inside):  # noqa: F811
+    """ORCH-6683: after a restore only the record in the orch home says that sync was used. Closed, a helper
+    read "never used" and took another computer's answer for the person's. The helper here looks for that
+    record in the account's real orch home, so the test asks about the file itself."""
+    from orch import history
+
+    tid = ws.tids[0]
+    history.enable_sync(ws)  # what a restore of a synced workspace does: the record and nothing else
+    records = [p for p in history._enabled_paths(ws) if p.exists()]
+    assert records
+    script = " && ".join(f"test -e '{p}' && ! echo x >> '{p}'" for p in records)
+    out, rc = inside(ws, tid, script)
+    assert rc == 0, out
