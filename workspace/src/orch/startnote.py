@@ -1222,10 +1222,11 @@ def result_goes(root: Path, tid: str) -> None:
 GIVEN, KEPT = "given", "kept"
 
 
-def accepted(root: Path, ticket: dict, stands: str, unseen: bool = False) -> None:
+def accepted(root: Path, ticket: dict, stands: str, known: dict | None = None) -> None:
     """orch writes this ticket, before it is in the file. stands: GIVEN, it was not done until now; KEPT, it
     was done as noted (accepted_here); "": it was done, but not by orch. Refused when an accept cannot be
-    noted. Sandbox off: only an earlier refusal ends. unseen: whoever accepted did not have the files here."""
+    noted. Sandbox off: only an earlier refusal ends. known (sync): the only files that count, {name: sha256}
+    of those accepted here before; whoever accepted elsewhere did not have the files that are here."""
     if _inside() or not group_task(root, ticket):
         return
     noted, on = _value_note(root, ticket["id"], DONE), counts(root)
@@ -1235,8 +1236,10 @@ def accepted(root: Path, ticket: dict, stands: str, unseen: bool = False) -> Non
     sent = {"sent": True} if stands == KEPT and noted.get("sent") else {}
     new = {}
     if done and on:
-        marks = _file_marks(root, ticket, [] if unseen else None)
-        if stands == KEPT:  # a file accepted before stays as it was, also when it changes just now
+        marks = _file_marks(root, ticket, None if known is None else [])
+        if known is not None:
+            marks = {k: known.get(k) for k in marks}
+        elif stands == KEPT:  # a file accepted before stays as it was, also when it changes just now
             old = noted.get("files") or {}
             marks = {k: v and (old.get(k) or v) for k, v in marks.items()}
         files = {"files": marks} if marks else {}
@@ -1273,7 +1276,10 @@ def synced(root: Path, old: dict | None, new: dict, remote: dict | None) -> None
         sums = [_result_sum(t, _file_marks(root, t)) for t in (new, ours, theirs) if t]
         if new.get("status") == "done" and sums[0] not in sums[1:]:
             stands = ""
-    accepted(root, new, stands, unseen=stands == GIVEN)
+    known = {}
+    if stands == KEPT:
+        known = _value_note(root, new["id"], DONE).get("files") or _file_marks(root, old)
+    accepted(root, new, stands, known)
     tid, before = new["id"], {q.get("id") for q in _all_questions([old]) if isinstance(q, dict)}
     now = {q.get("id"): q for q in _all_questions([new]) if isinstance(q, dict)}
     moved = {}
