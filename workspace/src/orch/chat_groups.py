@@ -2429,6 +2429,21 @@ def replay_pending(root: Path, g: dict) -> None:
             g["pending"].pop(oid, None)  # it can't be sent any more (e.g. the phone was unpaired)
 
 
+def _no_secret(root: Path, body: dict, what: str) -> None:
+    """R5.2: a key or password in what is written into a group stops the send and the writer is told, as for
+    one workspace. It is not sent with the key hidden: the others would read [hidden] and the writer never
+    knew (ORCH-6736). redact stays the second net, and what only it would hide counts too."""
+    from orch import secretscan
+
+    secretscan.refuse_if_secret_in(root, body, what)
+    for text in body.values():
+        if phone_view.redact(text).count(phone_view.HIDDEN) > text.count(phone_view.HIDDEN):
+            raise Refused(
+                f"The {what} has something that looks like a key or password, so nothing was sent. "
+                "Take it out and send it again."
+            )
+
+
 def say(
     root: Path,
     tid: str,
@@ -2448,6 +2463,7 @@ def say(
         via == tickets.PERSON_VIA
     ):  # "by you" is the person at this dashboard: an agent can't write as the person
         tickets.require_human("Write into the group as yourself?", "writing as the person", by)
+    _no_secret(root, {"text": text}, "message")
     gid = ensure_group(root, tid, by)
     me = _me(root)
     origin = tickets.PERSON_VIA if via == tickets.PERSON_VIA else me
@@ -2650,6 +2666,7 @@ def share_file(
     mime = _checked(data, path.name, by_click, confirm)
     if by_click:
         tickets.require_human("Share this file with the group?", "sharing a file", by)
+    _no_secret(root, {"name": path.name, "title": title or ""}, "file name")
     gid = ensure_group(root, tid, by)
     name = relay.safe_name(phone_view.redact(path.name))[:120] or "file"
     ttl = _line(title or name, 120) or name
@@ -4350,6 +4367,7 @@ def say_member(
     list; only those helpers are asked."""
     if not text.strip():
         raise Refused("A group message needs text.")
+    _no_secret(root, {"text": text}, "message")
     me = _me(root)
     with _state(root) as st:
         j = st["joined"].get(_jkey(host, gid))
@@ -4396,6 +4414,7 @@ def share_member(
             "The file changed after you approved it. Nothing was sent. Ask again."
         )  # the proof's bytes
     mime = _checked(data, path.name, True, confirm)
+    _no_secret(root, {"name": path.name, "title": title or ""}, "file name")
     with _state(root) as st:
         j = st["joined"].get(_jkey(host, gid))
         if j is None or j["left"] or j["closed"]:

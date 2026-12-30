@@ -259,7 +259,8 @@ person clicks "Share with group" on an artifact. Nothing is shared automatically
 - **No secrets**: never files from `.orch/secrets/`, `.env*`, key or token files, the agent's config, checked on the
   real path (symlinks resolved). All text fields (`text`, `answer`, `summary`, `question`, `checklist`, `title`,
   `group.title`, `share.title`, file names) go through `phone_view.redact` (existing: keys, tokens, passwords →
-  `[hidden]`). A text file or PDF (its extracted text) that contains a secret pattern is **refused, not redacted**
+  `[hidden]`). What is **written or shared here** with such a key in its words or file name is not sent at all and the
+  writer is told (ORCH-6736); the redaction stays as the second net, also for what older members send. A text file or PDF (its extracted text) that contains a secret pattern is **refused, not redacted**
   ("This file looks like it holds a password, so it was not shared"). Only a real secret match (content, or a key/
   `.env`/token file name) says "password": a file in a hidden or `secrets` folder (in the workspace or anywhere else,
   also through a link) is refused with "Files in hidden or secrets folders are not shared". A locked PDF or a PDF
