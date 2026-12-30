@@ -256,7 +256,7 @@ function png(name) {
   await page.locator('#b-thread .b-thread-h', { hasText: 'Altyca office' }).waitFor();
 
   // ---- a text the workspace does not accept says so, with the reason; a stopped helper shows as Paused (ORCH-6737) ----
-  await wsSend(office, { to: 'phones', type: 'text', reply_to: topic.id, body: { general: true, text: 'The workspace did not accept it: this browser is not tied to a person yet; the owner ties it in Settings, People.' } });
+  await wsSend(office, { to: 'phones', type: 'text', reply_to: topic.id, body: { general: true, text: 'The workspace did not accept it: Chrome on Mac is not tied to a person yet; the owner ties it in Settings, People.' } });
   await page.locator('#b-thread [data-refused]', { hasText: 'Not accepted' }).waitFor({ timeout: 20000 });
   must(true, 'Not accepted: the bubble says so and the reason stands under it');
   await shot('not-accepted-1280');
