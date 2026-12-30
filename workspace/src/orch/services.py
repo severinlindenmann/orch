@@ -216,6 +216,11 @@ def last_port(root: Path, name: str) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and 1024 <= v < 65536 else None
 
 
+def remember_port(root: Path, name: str, port: int) -> None:
+    """For an add-on that was started or stopped by its own command, not by `orch start` (ORCH-6744)."""
+    _remember_ports({name: port}, root)
+
+
 def _remember_ports(found: dict[str, int], root: Path) -> None:
     """Best effort; a start never fails because this file cannot be written."""
     if not found:

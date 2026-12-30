@@ -167,12 +167,31 @@ def write_ready(f: Path, port: int) -> None:
 SYSTEM_PORTS = 32768
 
 
+def _usable(port: int) -> int | None:
+    """A last port worth keeping. One the system picked (from before the folder's own fallback ports,
+    ORCH-2744) is not: the next start tries 8420 and then the folder's own ports, which stay the same."""
+    return port if 1024 <= port < SYSTEM_PORTS else None
+
+
 def _preferred_port() -> int | None:
-    """ORCH_PREFERRED_PORT (set by `orch start`: the port this service had last time), only when valid. A port
-    the system picked (one from before the folder's own fallback ports, ORCH-2744) is not kept: the next start
-    tries 8420 and then the folder's own ports, which stay the same."""
+    """ORCH_PREFERRED_PORT (set by `orch start`: the port this service had last time), only when valid."""
     v = os.environ.get("ORCH_PREFERRED_PORT", "")
-    return int(v) if v.isascii() and v.isdigit() and 1024 <= int(v) < SYSTEM_PORTS else None
+    return _usable(int(v)) if v.isascii() and v.isdigit() else None
+
+
+def _last_port(root: Path) -> int | None:
+    """The port this dashboard had last time, for a start without `orch start`: a browser's sign-in belongs to
+    the port, so another one signs the person out (ORCH-6744)."""
+    from orch import services
+
+    v = services.last_port(root, "dashboard")
+    return _usable(v) if v else None
+
+
+def _remember(root: Path, port: int) -> None:
+    from orch import services
+
+    services.remember_port(root, "dashboard", port)
 
 
 def kept_port(root: Path) -> int | None:
@@ -250,7 +269,7 @@ def start(root: Path, port: int | None = None) -> dict:
     from orch.procs import background_popen_kwargs, wait_port_free
 
     # sticky: `orch start` passes this service's last port; a watch-only restart tries the old one first
-    first = port or prefer or _preferred_port() or DEFAULT_PORT
+    first = port or prefer or _preferred_port() or _last_port(root) or DEFAULT_PORT
     if not wait_port_free(first) and port:
         if stale_holder(root, port):
             raise RuntimeError(
@@ -332,6 +351,7 @@ def start(root: Path, port: int | None = None) -> dict:
             "watch_only": pagesession.started_watch_only(dict(os.environ)),  # the child got this environment
         },
     )
+    _remember(root, bound)
     return {"pid": pid, "port": bound}
 
 
@@ -355,6 +375,8 @@ def stop(root: Path) -> str:
 
         if stop_tree(rec["pid"], verified=verified):
             res = "stopped"
+            if isinstance(hint, int):
+                _remember(root, hint)  # also one an older version started: a restart keeps its port
             runfiles.remove(_dir(root) / "server.json")
         elif seen and seen[-1] == SLOW:
             # our own busy process keeps its record for the next stop and is never signalled (ORCH-3703)
