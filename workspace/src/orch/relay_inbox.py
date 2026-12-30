@@ -18,7 +18,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from orch import diag, history, net, people, relay_space, secretscan, tickets
+from orch import diag, history, net, people, relay_space, secretscan, startnote, tickets
 from orch import home as orch_home
 from orch.errors import LockBusy, Refused, SecretInTicket
 from orch.text import clean_untrusted
@@ -1041,6 +1041,15 @@ def apply_allow_answers(root: Path) -> list[str]:
 
                     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
 
+            if startnote.counts(root):  # ORCH-6679: a helper writes allow_message and allow_applied
+                if startnote.was_used(root, t["id"], q):
+                    continue
+                if (q.get("action") or {}).get("message") != mid:
+                    skip(
+                        "This ticket now names another message than the question you answered, so the answer "
+                        "is not applied - see: orch relay inbox"
+                    )
+                    continue
             ids = [str(x.get("id")) if isinstance(x, dict) else "" for x in raw["questions"]]
             # which one was answered here cannot be told: none counts (only with sync; without it there is no
             # peer, and a sync-free workspace keeps its old behaviour)
@@ -1154,6 +1163,8 @@ def apply_allow_answers(root: Path) -> list[str]:
                     tk["status"], tk["waiting_on"] = status, None
 
             tickets.apply_op(root, t["id"], op, by=by)
+            # last: stopped before this, the next pass does the same for the same message again, never another
+            startnote.answer_used(root, t["id"], q["id"])
             notes.append(label)
     for mid in denied:  # outside relay.lock
         _group_denied(root, mid)

@@ -525,6 +525,11 @@ It may also remove the planned next start (`next_run`, `each_run`), and the whol
 A property may carry `"x-orch-bookkeeping": true`: a field the add-on writes by itself at every run (its last and next
 run). A write by the add-on itself (`agent:<name>`) that changes only such fields adds no line to the ticket's history;
 any other change, and any write by a person or another agent, still adds one.
+A property may carry `"x-orch-recorded": true`: a field the add-on starts work on. While the helper sandbox is on, orch
+notes outside every helper's reach what it was set to and by whom (`orch ticket set`, `orch ext set|unset`, a new ticket,
+the add-on's refresh, a person's own Allow of what sync holds back). The add-on asks `startnote.field_here` before it acts:
+a value a helper wrote into the ticket's file, or one from another computer that no person allowed here, does not count.
+With the sandbox off the file counts.
 Waiting is core (`waiting_on {kind: time|ticket|question|external, until?, ref?}`): the core records it and never promises
 that something wakes the ticket; an add-on (the scheduler) may wake `kind: time` tickets.
 

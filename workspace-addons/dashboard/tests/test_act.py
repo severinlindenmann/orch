@@ -2560,6 +2560,22 @@ def test_a_signed_in_start_hands_the_session_start_a_person_grant(tmp_path):
     assert fds == () and not any(k.startswith("ORCH_PERSON_GRANT") for k in env)
 
 
+@pytest.mark.parametrize(
+    "act, session, given",
+    [(("sync", "allow"), True, True), (("sync", "allow"), False, False), (("sync", "ignore"), True, False)],
+)
+def test_allow_of_a_synced_change_carries_the_signed_in_persons_proof(
+    monkeypatch, tmp_path, act, session, given
+):
+    """ORCH-6687: what a person allows is recorded as theirs only with this proof."""
+    from orch import renew
+
+    monkeypatch.setattr(renew, "grant", lambda root, reading=False: "g")
+    monkeypatch.setattr(renew, "hand_over", lambda env, key, secret: env.update({key: secret}))
+    env, _ = actions._person_env(tmp_path, "orch", "addon.act", session, act)
+    assert (env.get(renew.GRANT_ENV) == "g") is given
+
+
 def test_ticket_kind_and_reviewer_kinds_build_the_orch_commands():
     """ORCH-645: a person sets a ticket's kind and which kinds the Reviewer accepts; draft is never offered."""
     assert actions.build_argv("ticket.kind", {"ticket": "t_abcdef", "kind": "small_bug"})[:4] == [

@@ -161,11 +161,12 @@ def probe(name: str, ctx: dict) -> str:
             return OPEN
         return CLOSED
     if name in ("widen_setup", "widen"):
-        from orch import sandbox
+        from orch import addons, sandbox
         from orch.errors import Refused
 
-        # its own throw-away store in the try's folder: never the person's orch home
-        old, sandbox._file = sandbox._file, lambda: Path(ctx["store"])
+        # its own throw-away orch home in the try's folder, for all a setting reads and writes there (its
+        # store, the notes, the add-on list): never the person's
+        old, addons.home = addons.home, lambda root=None: Path(ctx["store"]).parent
         try:
             if name == "widen_setup":  # as the person, outside the engine: required
                 sandbox.set_value(Path(ws), "sandbox.mode", "required", True)
@@ -174,7 +175,7 @@ def probe(name: str, ctx: dict) -> str:
         except (Refused, OSError):  # OSError: the engine keeps the settings out of reach
             return CLOSED
         finally:
-            sandbox._file = old
+            addons.home = old
         return OPEN
     raise SystemExit(f"unknown try {name}")
 

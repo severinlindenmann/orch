@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from orch import config, history, holders, procs, tickets, tickettext
+from orch import config, history, holders, procs, startnote, tickets, tickettext
 
 
 def _clip(text: str, n: int = 600) -> str:
@@ -495,10 +495,10 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
     out[1:1] = _launcher_plan() + _prepare_plan(ticket, root)
     out[1:1] = (
         _model_plan(ticket, root)
-        + _plan_first_plan(ticket)
+        + _plan_first_plan(startnote.plan_ticket(root, ticket))
         + _prepared_fresh_plan(ticket, root, agent)
         + _epic_plan(ticket, root)
-        + _done_when_plan(ticket)
+        + _done_when_plan(startnote.plan_ticket(root, ticket))
         + holders.family_plan(root, ticket)  # ORCH-2510: related tickets a helper works on right now
     )  # the plan instruction comes first
     if ticket.get("note"):  # what the person asked for, in their words (not only in `orch ticket show`)
@@ -721,8 +721,9 @@ def resume_prompt(ticket: dict, items: list[dict], since: str | None, agent: str
         parts.append("New input:\n" + _items_text(items))
     if not parts and not prepared:
         parts.append(f"Continue orch ticket {tid}{_title_text(ticket)}")
-    parts[:0] = _plan_first_plan(ticket) + prepared
-    parts.extend(_done_when_plan(ticket) + _launcher_plan() + holders.family_plan(root, ticket))
+    planned = startnote.plan_ticket(root, ticket)
+    parts[:0] = _plan_first_plan(planned) + prepared
+    parts.extend(_done_when_plan(planned) + _launcher_plan() + holders.family_plan(root, ticket))
     parts.extend(_ios_builds_plan(root) + copies_plan(root, tid) + _sandbox_plan(root, tid))
     # what add-ons add is short and said once only (a lesson asked for): a long input is cut before it
     added = "".join("\n\n" + text for text in tickettext.lines(root, tid, again=True))
