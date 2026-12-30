@@ -114,7 +114,9 @@ def done_when_parts(done_when: str) -> list[str]:
     for line in done_when.splitlines():
         for chunk in line.split(";"):
             parts += sentences(chunk.strip())
-    return [p.strip() for p in parts if norm_words(p)]
+    # the "2." of a numbered list is cut off as a sentence of its own: no task can cover it (issue 7402)
+    number = r"(?:[-*]\s+)?\(?\d{1,3}\."
+    return [p.strip() for p in parts if norm_words(p) and not re.fullmatch(number, p.strip())]
 
 
 def proof_state(ticket: dict, root: Path | None = None, cache: bool = False) -> dict:
