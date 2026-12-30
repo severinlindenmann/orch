@@ -1033,7 +1033,8 @@ def msg_group(e, f: Fan):
     g.pull()
     g.share(M, "Offer Müller.txt", "The offer is 412.")
     g.pull()
-    e.orchj(P, "ask", g.tid, "Which account paid?", by="agent:e2e")
+    e.orchj(P, "ask", g.tid, "Which account paid?", "--option", "The household one", "--option", "The other one", "--recommend",
+            "The household one", by="agent:e2e")
     e.orch(P, "relay", "group", "ask", g.tid, M, "q1")
     e.orch(M, "relay", "inbox")
     q = next((m for m in (json.loads(p.read_text()) for p in (e.ws(M) / ".orch/inbox").glob("m_*.json"))
