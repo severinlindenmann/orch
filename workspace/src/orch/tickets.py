@@ -850,9 +850,10 @@ def drop_link_keys(obj, own: tuple | list = ()):
     return obj
 
 
-def write(root: Path, ticket: dict) -> None:
+def write(root: Path, ticket: dict, done_stands: bool = False) -> None:
     """Lock-free atomic write (tmp + fsync + os.replace). Callers hold the lock. The temp file names the
-    ticket, so the next writer cleans up after a writer that was killed before the replace."""
+    ticket, so the next writer cleans up after a writer that was killed before the replace. done_stands: that
+    it is done comes from orch, not from what the file said before (startnote.accepted)."""
     from orch import startnote
 
     drop_link_keys(ticket, own_link_secrets(root))
@@ -1026,6 +1027,12 @@ def apply_op(
     return out
 
 
+def _done_noted(root: Path, ticket: dict) -> bool:
+    from orch import startnote
+
+    return startnote.group_task(root, ticket) and startnote.accepted_here(root, ticket)
+
+
 def _op_name(fn) -> str:
     name = getattr(fn, "__name__", "") or "op"
     return "op" if name == "<lambda>" else name.strip("_")[:60] or "op"
@@ -1059,6 +1066,7 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
             raise _conflict(root, ticket, parent.split(".")[-1] or leaf, _get(ticket, parent or leaf))
         was_review = ticket.get("status") == "review"
         wont_before = _wont_view(ticket)
+        stands = eff_status != "done" or _done_noted(root, ticket)
         result = fn(ticket)
         if ticket.get("status") != eff_status and history.status_here(
             root, {"id": tid, "status": eff_status}
@@ -1084,7 +1092,7 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
         if not info.get("keep_revision"):
             ticket["revision"] = revision(ticket) + 1
         ticket["updated_at"] = now()
-        write(root, ticket)
+        write(root, ticket, stands)
         info.update(status_to=ticket.get("status"), revision_to=revision(ticket), written=True)
         after = ticket.get("status")
         closed_now = after in CLOSED and eff_status not in CLOSED

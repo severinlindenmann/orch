@@ -12,6 +12,7 @@ from test_relay_client import PEER, connect, msg
 from orch import (
     autoreview,
     chat_groups,
+    history,
     inbox_drop,
     relay,
     relayask,
@@ -24,6 +25,7 @@ from orch import (
 )
 from orch.errors import Refused
 
+NEW = ("+asked", "+from:", "+allow:", "+done", "+group:")
 AGAIN = "changed or can't be checked. Ask again"
 CARD = {"kind": relayask.KIND, "request": {"who": "Reports", "title": "For Reports", "to": PEER}}
 
@@ -51,7 +53,7 @@ def _older(root):
 
     def drop(mine):
         for t, had in mine.items():
-            mine[t] = {k: v for k, v in had.items() if not k.startswith(("+asked:", "+from:", "+allow:"))}
+            mine[t] = {k: v for k, v in had.items() if not k.startswith(NEW)}
 
     startnote._answers_change(root, drop)
 
@@ -337,7 +339,9 @@ def test_a_group_hears_only_from_the_ticket_made_for_its_task(proj, two, new_tic
     link = {"relay": {"group_task": {"host": OTHER, "group": "grp_x", "delegate": THEIRS}}}
     for tid in (real, mine):
         _edit(proj, tid, lambda t: t.update(ext=link, status="done", summary="Ours"))
+    _edit(proj, real, lambda t: t.update(status="active"))
     startnote.made_for(proj, real, OTHER, THEIRS)
+    tickets.set_status(proj, real, "done", ME)  # accepted through orch (ORCH-6697)
     joined = {"host": OTHER, "id": "grp_x", "left": False, "tasks": {THEIRS: {}}, "seq_max": 0, "seen_seq": 0}
     with chat_groups._state(proj) as st:
         st["joined"]["x"] = joined | {"seen_sent": 0}

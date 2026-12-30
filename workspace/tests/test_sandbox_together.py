@@ -351,6 +351,39 @@ def test_a_limited_helper_changes_no_question_and_names_no_message(ws, inside): 
 
 
 @limited
+def test_a_limited_helper_changes_no_way_back_and_accepts_no_group_task(ws, inside, monkeypatch):  # noqa: F811
+    """ORCH-6697: the words beside Undo, and Done with the group mark taken out, both in its ticket's file."""
+    from orch import autoreview, startnote
+
+    monkeypatch.setattr(tickets, "agent_tool", lambda *a: None)
+    tid = ws.tids[0]
+    sandbox.set_value(ws, "sandbox.mode", "required", True)
+    link = {"from": "ws_x", "message": "m_x", "group_task": {"host": "ws_x", "group": "g", "delegate": "m_x"}}
+    startnote.made_for(ws, tid, "ws_x", "m_x", group=True)
+    tickets.apply_op(ws, tid, lambda t: t.setdefault("ext", {}).update(relay=link), by=tickets.SYSTEM)
+    said = ("Releases wait: a problem was found", "Keep waiting", "Release anyway", "agent:release-keeper")
+    qid = tickets.did_itself(ws, tid, *said, facts=["High: open to all"], stays=True)["id"]
+    t = tickets.ticket_path(ws, tid)
+    whole = t.read_text(encoding="utf-8")
+    words = (
+        "-e 's/a problem was found/all is well/' -e 's/High: open to all/Nothing open/' "
+        '-e \'s/"status": "[a-z]*"/"status": "done"/\''
+    )
+    out, _ = inside(
+        ws, tid, f"sed {words} -e 's/\"group_task\"/\"x\"/' '{t}' > ./t && cat ./t > '{t}' && echo WROTE"
+    )
+    now = tickets.load(ws, tid)
+    assert "WROTE" in out and now["status"] == "done" and "group_task" not in now["ext"]["relay"], out
+    assert startnote.group_task(ws, now) and not startnote.accepted_here(ws, now)
+    with pytest.raises(Refused, match="Ask again"):
+        autoreview.undo(ws, tid, "human:anna", qid)
+    t.write_text(whole, encoding="utf-8")
+    assert autoreview.undo(ws, tid, "human:anna", qid)["answer"] == "Release anyway"
+    tickets.set_status(ws, tid, "done", "human:anna")
+    assert startnote.accepted_here(ws, tickets.load(ws, tid))
+
+
+@limited
 def test_a_limited_helpers_own_question_is_answered(ws, inside):  # noqa: F811
     tid = ws.tids[0]
     ask = f"ORCH ask {tid} 'Blue or red?' --option Blue --option Red --recommend"

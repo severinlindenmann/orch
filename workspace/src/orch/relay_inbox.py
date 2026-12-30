@@ -1997,7 +1997,7 @@ def _ticket_for(root: Path, msg: dict) -> str:
         if card := relay._shared_card(msg):
             ext["shared_card"] = card  # the sender's whole ticket, kept as data (never an instruction)
             relay._note_shared(root, tid, by)
-    startnote.made_for(root, tid, msg["from"], msg["id"])
+    startnote.made_for(root, tid, msg["from"], msg["id"], group="group_task" in ext)
     tickets.ext_set(root, tid, "relay", json.dumps(ext), by)  # last: `done` finds the ticket by this
     return tid
 

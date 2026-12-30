@@ -4155,6 +4155,8 @@ def sync(root: Path) -> None:
                         and startnote.from_here(root, t, j["host"], did)
                     ):
                         tid = t["id"]
+                        if t.get("status") == "done" and not startnote.accepted_here(root, t):
+                            break  # ORCH-6697: a helper wrote that into the file
                         status = _status_of(root, t)
                         if t.get("status") == "review":
                             # not accepted by the member's person yet: stay working, one generic note

@@ -40,9 +40,15 @@ which its result goes back (ORCH-6681). While the sandbox is on, orch notes both
 ticket: "+asked:<question id>": {"value": a sum of what the person sees}, "+from:<message id>": {"value":
 <who sent it>}, and "+allow:<message id>" for the ticket whose card asks whether that task may start. A noted
 question whose words changed takes no answer (`question_here`), and neither does one only orch itself asks
-(`_only_orch`) that has no note; a helper's own question has none and is answered as it stands. A result goes
-to a noted message only (`from_here`). What stands in the files counts when the sandbox is turned on, and once
-at the update (sandbox.note_fields).
+(`_only_orch`) that has no note; a helper's own question has none and is answered as it stands. A line about
+what orch did by itself is noted like a question while its way back works. A result goes to a noted message
+only (`from_here`). What stands in the files counts when the sandbox is turned on, and once at the update
+(sandbox.note_fields) or after the note was lost.
+
+A group task's result waits for the person's Done (ORCH-6697), and a helper writes the status and the group
+mark in the file. So orch notes "+group:<message id>" for such a ticket, and "+done": {"value": a sum of the
+summary and the result files} when it sets the ticket to Done outside a helper (tickets.write, or sync from
+another computer). The result goes only while both the file and that note say so (`accepted_here`).
 
 A Merge card (ORCH-6686) holds its pull request for the person, and a helper can make it look answered, take
 it back or take it out of the file. So every pull request orch made one for is noted for good in
@@ -70,11 +76,14 @@ REQUEST, PLAN = "+request", "+plan"
 FIELD = "+field:"  # with <add-on>.<key>: what orch set that field to (ORCH-6687)
 ASKED = "+asked:"  # with a question's id: its words as orch asked it (ORCH-6680)
 FROM, ALLOW = "+from:", "+allow:"  # with a message's id: made for it / asks about it (ORCH-6681)
-VALUES = (FIELD, ASKED, FROM, ALLOW)  # noted as {"value"} or {"refused"}
+DONE = "+done"  # the summary and files it was accepted with (ORCH-6697)
+GROUP = "+group:"  # with a message's id: a task of a group, its result waits for DONE
+VALUES = (FIELD, ASKED, FROM, ALLOW, DONE)  # noted as {"value"} or {"refused"}
 CHANGED = "This question changed or can't be checked. Ask again."
 REFUSED = "+refused"  # the answers orch refused when the sandbox was turned off
 OFF = "+off"  # in MERGES: the cards made until then
-ALL = ""  # no ticket has this id: under it, that the answers were noted when the sandbox was turned on
+ALL = ""  # no ticket has this id: under it, that the files were taken in (NOTED: the answers, MADE: the rest)
+NOTED, MADE = "+noted", "+asked"
 FIELDS = ("by", "agent", "mode", "start_opts", "retry_of", "prepare", "credit", "subscription")
 PIDS = ("pid", "pid_started", "agent_pid", "agent_pid_started")
 WORDS = ("id", "at", "by", "kind", "text", "via", "phone", "human")  # of an input: what its note covers
@@ -611,7 +620,7 @@ def _in_files(root: Path) -> dict:
             sums[REQUEST] = {"to": r.get("from") if isinstance(r, dict) else None}
         if runs._plan_open(t):
             sums[PLAN] = {}
-        sums |= {k: {"value": v} for k, v in _values(t, fields).items()}
+        sums |= {k: {"value": v} for k, v in _values(t, fields).items()} | _groups(t)
         if sums:
             now[t["id"]] = sums
     return now
@@ -639,7 +648,7 @@ def answers_stand(root: Path) -> None:
                     now[tid][key] = old
                 elif old.get("sum") == v.get("sum"):
                     v |= {k: True for k in ("used", "over") if old.get(k)}
-        now[ALL] = {"+noted": {}}
+        now[ALL] = {NOTED: {}, MADE: {}}
         mine.clear()
         mine.update(now)
 
@@ -662,7 +671,7 @@ def answers_refused(root: Path) -> None:
             "tickets counts then."
         )
     _cards_stay(root)
-    noted, fields = _answers(root).get(ALL), sandbox.fields_noted(root)
+    noted, fields = NOTED in _answers(root).get(ALL, {}), sandbox.fields_noted(root)
     made = sandbox.asked_noted(root)
     if not noted and not fields and not made:
         return
@@ -675,6 +684,8 @@ def answers_refused(root: Path) -> None:
                 had = mine.get(t["id"]) or {}
                 if key.startswith(ASKED) and key not in had and key not in ours:
                     continue  # a helper's own question
+                if key == DONE and not group_task(root, t):
+                    continue  # nothing waits for its accept
                 if (had.get(key) or {}).get("value") != value:
                     mine[t["id"]] = {**had, key: {"refused": value}}
             if not noted:
@@ -824,12 +835,14 @@ def _field_of(ticket: dict, name: str) -> object:
 
 
 def _values(ticket: dict, fields: list[str], made: bool = True) -> dict:
-    """What the ticket's file says now of what is noted by its value (VALUES). made: also its open questions
-    and messages."""
+    """What the ticket's file says now of what is noted by its value (VALUES). made: also its open questions,
+    its messages and that it is done."""
     out = {FIELD + n: v for n in fields if (v := _field_of(ticket, n)) is not None}
     if made:
         out |= {ASKED + str(q.get("id")): v for q in _open(ticket) if (v := _question_sum(q))}
         out |= _messages_of(ticket)
+        if ticket.get("status") == "done" and any(k.startswith(FROM) for k in out):
+            out[DONE] = _result_sum(ticket)
     return out
 
 
@@ -935,7 +948,7 @@ def fields_once(root: Path) -> None:
 
 def fields_stand(root: Path, names: list[str], made: bool = False) -> None:
     """What the ticket files say in these fields counts, but not where orch noted something already. made:
-    also the open questions and the messages the tickets were made for."""
+    also the open questions, the messages the tickets were made for and which are done."""
     from orch import tickets
 
     rows = tickets.list_all(root, include_general=True)
@@ -943,8 +956,11 @@ def fields_stand(root: Path, names: list[str], made: bool = False) -> None:
     def change(mine: dict) -> None:
         for t in rows:
             had = mine.get(t["id"]) or {}
-            if new := {k: {"value": v} for k, v in _values(t, names, made).items() if k not in had}:
+            new = {k: {"value": v} for k, v in _values(t, names, made).items()}
+            if new := {k: v for k, v in (new | (_groups(t) if made else {})).items() if k not in had}:
                 mine[t["id"]] = {**had, **new}
+        if made:
+            mine[ALL] = {**(mine.get(ALL) or {}), MADE: {}}
 
     _answers_change(root, change)
 
@@ -1020,9 +1036,7 @@ def question_here(root: Path, tid: str, q: dict) -> None:
 
 def _messages_of(ticket: dict) -> dict:
     """{key: who sent it} of the messages the file names: where its result goes, what its card asks of."""
-    ext = ticket.get("ext")
-    r = ext.get("relay") if isinstance(ext, dict) else None
-    if not isinstance(r, dict):
+    if not (r := _relay_of(ticket)):
         return {}
     asks = r["asks"] if isinstance(r.get("asks"), list) else []
     rows = [(ALLOW, r.get("allow_message"), r.get("from"))]
@@ -1032,15 +1046,16 @@ def _messages_of(ticket: dict) -> dict:
     return {k + mid: frm for k, mid, frm in rows if isinstance(mid, str) and isinstance(frm, str)}
 
 
-def made_for(root: Path, tid: str, frm: str, mid: str, what: str = FROM) -> None:
-    """orch makes this ticket for message `mid` of `frm`. Sandbox off: only an earlier refusal ends."""
+def made_for(root: Path, tid: str, frm: str, mid: str, what: str = FROM, group: bool = False) -> None:
+    """orch makes this ticket for message `mid` of `frm` (group: a group's task). Sandbox off: only an earlier
+    refusal ends."""
     on, key = counts(root), what + mid
     if _inside() or not (on or _value_note(root, tid, key)):
         return
 
     def change(mine: dict) -> None:
         had = {k: v for k, v in (mine.get(tid) or {}).items() if k != key}
-        mine[tid] = {**had, key: {"value": frm}} if on else had
+        mine[tid] = {**had, key: {"value": frm}, **({GROUP + mid: {}} if group else {})} if on else had
 
     _answers_change(root, change)
 
@@ -1074,3 +1089,106 @@ def senders_mixed(root: Path, ticket: dict, senders: set) -> None:
 
     if any(k.startswith(FROM) for k in _answers(root).get(ticket["id"]) or {}):
         _answers_change(root, change)
+
+
+# ------------------------------------------------------------------ a group task's accept (ORCH-6697)
+
+
+def _relay_of(ticket: dict) -> dict:
+    ext = ticket.get("ext")
+    r = ext.get("relay") if isinstance(ext, dict) else None
+    return r if isinstance(r, dict) else {}
+
+
+def _groups(ticket: dict) -> dict:
+    r = _relay_of(ticket)
+    return {GROUP + r["message"]: {}} if r.get("group_task") and isinstance(r.get("message"), str) else {}
+
+
+def group_task(root: Path, ticket: dict) -> bool:
+    """Its result waits for the person's Done: its file says so, or orch noted it. Any group task noted for
+    the ticket: a helper also writes which message its file names."""
+    if _relay_of(ticket).get("group_task"):
+        return True
+    mine = {} if _inside() else _answers(root).get(ticket.get("id")) or {}
+    return any(k.startswith(GROUP) for k in mine)
+
+
+def _result_sum(ticket: dict) -> str:
+    """The words and files that leave as its result."""
+    from orch import relay
+
+    return relay._told_mark(ticket)
+
+
+def accepted_here(root: Path, ticket: dict) -> bool:
+    """Is this group task done, with the result it has now? With the sandbox on only when orch set it to Done
+    itself, not a helper in the file; one refused then stays refused when it is turned off. Where the person
+    lets helpers finish tickets themselves (a setting closed to a limited helper) no accept is waited for."""
+    from orch import config
+
+    if ticket.get("status") != "done":
+        return False
+    if _inside() or config.agents_may_finish(root):
+        return True
+    noted = _value_note(root, ticket.get("id"), DONE)
+    if not counts(root):
+        return "refused" not in noted or noted["refused"] != _result_sum(ticket)
+    return "value" in noted and noted["value"] == _result_sum(ticket)
+
+
+def accepted(root: Path, ticket: dict, stands: bool) -> None:
+    """orch writes this ticket, before it is in the file. stands: it was not done until now, or done as noted
+    (accepted_here). Refused when an accept cannot be noted. Sandbox off: only an earlier refusal ends."""
+    if _inside() or not group_task(root, ticket):
+        return
+    noted, on = _value_note(root, ticket["id"], DONE), counts(root)
+    done = ticket.get("status") == "done"
+    if done and not stands:
+        return
+    new = {DONE: {"value": _result_sum(ticket)}} if done and on else {}
+    if new.get(DONE, {}) == noted:
+        return
+
+    def change(mine: dict) -> None:
+        mine[ticket["id"]] = {k: v for k, v in (mine.get(ticket["id"]) or {}).items() if k != DONE} | new
+
+    try:
+        _answers_change(root, change)
+    except OSError as e:
+        raise Refused(
+            f"Not saved: orch cannot write {ANSWERS} in its own folder ({e.strerror or e}). "
+            "Free some space or make the folder writable, then try again."
+        ) from None
+
+
+def synced(root: Path, old: dict | None, new: dict) -> None:
+    """Sync writes `new` over `old`, this computer's last synced state (the sync add-on, before the file is
+    written). A Done that is new in it was given on another computer. An open question of ours that got a new
+    number keeps its note; an answered one does not, or orch could act on its answer twice."""
+    if _inside() or not (counts(root) or _value_note(root, new["id"], DONE)):
+        return
+    old = old or {}
+    accepted(root, new, old.get("status") != "done" or accepted_here(root, old))
+    tid, before = new["id"], {q.get("id") for q in _all_questions([old]) if isinstance(q, dict)}
+    now = {q.get("id"): q for q in _all_questions([new]) if isinstance(q, dict)}
+    moved = {}
+    for q in _all_questions([old]):
+        if not isinstance(q, dict) or q.get("answer") is not None or not (value := _question_sum(q)):
+            continue
+        if _value_note(root, tid, ASKED + str(q.get("id"))).get("value") != value:
+            continue  # changed since orch asked it, or a helper's own
+        if _question_sum(now.get(q["id"]) or {}) == value:
+            continue
+        for i, to in now.items():
+            if i not in before and _question_sum(to) == _question_sum({**q, "id": i}):
+                moved[ASKED + str(q["id"])] = (ASKED + str(i), {"value": _question_sum(to)})
+                break
+    if not moved or not counts(root):
+        return
+
+    def change(mine: dict) -> None:
+        had = {k: v for k, v in (mine.get(tid) or {}).items() if k not in moved}
+        mine[tid] = had | dict(moved.values())
+
+    _answers_change(root, change)
