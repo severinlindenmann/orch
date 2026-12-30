@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import time
 from urllib.parse import quote
 
-from orch.ghmerge import FILES_SHOWN, MOVED, files_cut
+from orch.ghmerge import BASE_MOVED, FILES_SHOWN, MOVED, files_cut
 
 from .store import Refused, parse_url
 
@@ -15,6 +16,7 @@ VIEW = (
     "state,isDraft,baseRefName,headRefOid,number,title,closingIssuesReferences,isCrossRepository,"
     "reviewDecision,reviews,labels,files,changedFiles,headRefName"
 )
+MERGE_WAITS = (3, 6, 12)  # seconds before each next try of a merge that met another one
 # the commit status the queue sets on what it checked (a develop rule can require it)
 MARK = "orch/merge-queue"
 FILES_MOST = 3000  # and GitHub's own whole list here: with this many, some may be left out
@@ -640,9 +642,16 @@ class GitHub:
 
     def merge_pr(self, url: str, head: str) -> str:
         """Merge the pull request itself, only while its newest commit is head. '' when merged, else GitHub's
-        words."""
-        got = self._run("pr", "merge", url, "--merge", "--match-head-commit", head)
-        return "" if got.returncode == 0 else _first_line(got.stderr or got.stdout)
+        words. Another merge landed in the same seconds (ORCH-6718): tried again a few times; GitHub looks at
+        the commit and its required checks anew each time."""
+        for wait in (*MERGE_WAITS, None):
+            got = self._run("pr", "merge", url, "--merge", "--match-head-commit", head)
+            if got.returncode == 0:
+                return ""
+            if wait is None or not BASE_MOVED.search(f"{got.stderr}\n{got.stdout}"):
+                break
+            time.sleep(wait)
+        return _first_line(got.stderr or got.stdout)
 
     def newer(
         self, repo: str, base: str, old: str, new: str, login: str | None
