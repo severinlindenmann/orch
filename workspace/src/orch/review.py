@@ -19,7 +19,18 @@ import re
 import stat
 from pathlib import Path
 
-from orch import arrived, cardkinds, history, ownerpick, pictures, proofcheck, safefile, ticketindex, tickets
+from orch import (
+    arrived,
+    cardkinds,
+    history,
+    ownerpick,
+    pictures,
+    proofcheck,
+    safefile,
+    startnote,
+    ticketindex,
+    tickets,
+)
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -1943,6 +1954,7 @@ def decide(
     d = _decision(q, card, verdict, picked, note)
     if digest is not None and tickets.question_digest(q) != digest:  # before a merge, not only at the write
         raise Refused(f"{key} changed after it was shown. Look at the question again, then answer.")
+    startnote.question_here(root, ticket["id"], q)
     try:
         _merge_first(root, tid, q, d, by, via)
     except _merge_failed() as e:  # GitHub said no: the helper gets the reason and fixes it
@@ -2368,6 +2380,7 @@ def change(
     if digest is not None and tickets.question_digest(old) != digest:
         raise Refused(f"{qid} changed after it was shown. Look at the question again, then answer.")
     ownerpick.refuse_card(old, person)
+    startnote.question_here(root, ticket["id"], old)
     if (old.get("decision") or {}).get("replaced_by"):
         # ORCH-5067: refused HERE, before a merge card's pull request is merged for an answer that is
         # then not saved (tickets.record_answered says the same under the lock)

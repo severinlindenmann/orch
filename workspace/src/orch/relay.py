@@ -21,6 +21,7 @@ from orch import (
     runs,
     secretscan,
     skills,
+    startnote,
     tickets,
 )
 from orch import (
@@ -975,11 +976,14 @@ def add_ask(r: dict, frm: str, mid: str) -> None:
         r["asks"] = [*asks, {"from": frm, "message": mid}][-ASKS_KEEP:]
 
 
-def _next_ask(r: dict, msg: dict) -> None:
+def _next_ask(root: Path, t: dict, msg: dict) -> None:
     """A later request about the same ticket of theirs (rule their_ticket) after its result went back: the
     next result answers that one. Before the first result a second message is part of the same request."""
-    for a in r.get("asks") or []:
+    for a in t["ext"]["relay"].get("asks") or []:
         if isinstance(a, dict) and a.get("from") == msg["from"] and a.get("results"):
+            here = startnote.from_here(root, t, a["from"], a.get("message"))
+            if here and not startnote.group_task(root, t):  # its result waits for Done (ORCH-6697)
+                startnote.made_for(root, t["id"], a["from"], msg["id"])
             a["message"] = msg["id"]
             a.pop("told", None)  # result_sent stays until the ticket is opened again: no old result for it
 
@@ -993,7 +997,10 @@ def asked_by(root: Path, t: dict) -> list[str]:
     out = [
         _shown_name(root, a["from"], "another workspace")
         for a in asks or []
-        if isinstance(a, dict) and _asked_here(root, a) and ticket_words_for(root, a["from"])
+        if isinstance(a, dict)
+        and _asked_here(root, a)
+        and startnote.from_here(root, t, a["from"], a["message"])
+        and ticket_words_for(root, a["from"])
     ]
     return list(dict.fromkeys(out))
 
@@ -1036,6 +1043,8 @@ def _answer_asks(root: Path, t: dict) -> bool:
         if not finished:  # opened again: its next finish is told again
             change = {"result_sent": None}
         else:
+            if not startnote.from_here(root, t, a["from"], a["message"]):
+                continue  # ORCH-6681: the file names it, orch did not make the ticket for it
             if not _asked_here(root, a) or _waiting_request(root, tid):
                 continue  # not ours to answer, or no person here said yes to the request
             if not ticket_words_for(root, a["from"]):
@@ -1109,6 +1118,8 @@ def sync_peer_results(root: Path) -> list[str]:
     """Tell each handed-over ticket's result once per finish, and the result of each ticket made from another
     workspace's message. Returns the ticket ids told now."""
     told: list[str] = []
+    with contextlib.suppress(Refused, OSError):  # not taken in: then no note, and nothing goes
+        startnote.fields_once(root)
     for t in tickets.list_all(root, ext="relay"):
         r = (t.get("ext") or {}).get("relay")
         if isinstance(r, dict):
@@ -1125,7 +1136,12 @@ def sync_peer_results(root: Path) -> list[str]:
         if r.get("several"):
             continue  # ORCH-5594: it holds another workspace's words too: a person or helper answers by hand
         # a group task's result leaves only once this workspace's person accepted it (chat-groups.md 3.4)
-        finished = t.get("status") in (("done",) if r.get("group_task") else ("review", "done"))
+        if startnote.group_task(root, t):  # with the sandbox on not only by what the file says (ORCH-6697)
+            finished = startnote.accepted_here(root, t)
+            if t.get("status") == "done" and (not finished or startnote.result_went(root, t)):
+                continue  # orch did not set it to Done, or the result was changed since, or it went already
+        else:
+            finished = t.get("status") in ("review", "done")
         if finished and r.get("result_sent"):
             continue  # told already (the usual case: no file is read for it)
         dropped = _dropped_lately(root, t)  # ORCH-6226: closed as Won't do: they waited for ever
@@ -1140,7 +1156,7 @@ def sync_peer_results(root: Path) -> list[str]:
             and (r.get("failure_sent") or not _helper_not_started(t))
         ):
             continue  # at work, or waiting: nothing to tell
-        if not _handed_over_here(root, r):
+        if not _handed_over_here(root, r) or not startnote.from_here(root, t, r["from"], r["message"]):
             continue
         n = r.get("results") if isinstance(r.get("results"), int) else 0
         who = _shown_name(root, r["from"], "the other workspace")
@@ -1207,6 +1223,7 @@ def sync_peer_results(root: Path) -> list[str]:
 
         def mark(tk, mid=mid, line=line, n=n, frm=r["from"]):
             rr = tk["ext"]["relay"]
+            startnote.result_goes(root, tk["id"])  # cannot be noted: the next pass sends the same message id
             if rr.get("result_sent"):
                 return tickets.NO_WRITE
             rr["result_sent"], rr["results"] = mid, n + 1
