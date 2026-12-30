@@ -79,3 +79,10 @@ def test_the_nightly_runs_it_and_the_merge_queue_does_not():
     job = wf[wf.index("\n  own-load:") : wf.index("\n  pages:")]
     assert "if: ${{ !inputs.against_develop }}" in job
     assert "python3 e2e/perf/own_load.py" in job and "--against" in job and ".failed == false" in job
+
+
+def test_every_perf_job_installs_chromium_with_the_shared_step():
+    # ORCH-6695: a bare `--with-deps` stops at one unreachable Microsoft package list; the shared step sets it aside
+    wf = (PERF.parents[1] / ".github" / "workflows" / "perf.yml").read_text(encoding="utf-8")
+    assert wf.count("uses: ./.github/actions/playwright-chromium") == 3
+    assert "--with-deps" not in wf
