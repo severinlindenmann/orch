@@ -22,6 +22,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import threading
 import time
@@ -72,10 +73,20 @@ def _mark() -> Path:
 
 
 def _make_mark() -> None:
-    """A folder, so nothing is written through a name somebody else made. Its time is renewed: systems clear out
+    """A folder of this account, never a link or a name somebody else made. Its time is renewed: systems clear out
     what nobody touched for weeks."""
-    _mark().mkdir(exist_ok=True)
-    os.utime(_mark())
+    p = _mark()
+    with contextlib.suppress(FileExistsError):
+        p.mkdir()
+    if not _is_mark(p):
+        raise FileExistsError(17, "something else has that name")
+    os.utime(p)
+
+
+def _is_mark(p: Path) -> bool:
+    """Nobody can make a mark in another account's name: the folder belongs to the account it names."""
+    s = p.lstat()
+    return stat.S_ISDIR(s.st_mode) and p.name.rpartition(".")[2] == str(s.st_uid)
 
 
 def shares_power(homes: list[Path] | None = None) -> Path | None:
@@ -86,13 +97,15 @@ def shares_power(homes: list[Path] | None = None) -> Path | None:
         for top in ("/home", "/Users"):
             with contextlib.suppress(OSError):
                 homes += sorted(Path(top).iterdir())
-    places = [h / "orch-spare" for h in homes]
-    with contextlib.suppress(OSError):
-        places += sorted(machine().glob("orch-spare.*"))
-    for p in places:
+    for h in homes:
         with contextlib.suppress(OSError):
-            if p.is_dir():
-                return p
+            if (h / "orch-spare").is_dir():
+                return h / "orch-spare"
+    with contextlib.suppress(OSError):
+        for p in sorted(machine().glob("orch-spare.*")):
+            with contextlib.suppress(OSError):
+                if _is_mark(p):
+                    return p
     return None
 
 
@@ -231,16 +244,12 @@ class Computer:
 
     def turn_on(self) -> None:
         s, k = self.settings(), self._read("keys.json")
-        if where := self.shared():
-            raise Refused(
-                f"This computer shares its computing power ({where}), and a computer does one of the two. Remove it as "
-                "a spare computer there and delete that folder, or use another computer."
-            )
+        self._one_job()
         engine = self.engine()
         if not k.get("workspace"):
-            raise Refused("This computer belongs to no workspace yet. Connect it first.")
+            raise Refused("This computer belongs to no workspace yet. Run: orch-reach join <address> <code>")
         if not k["workspace"].get("checked"):
-            raise Refused("The two codes were not compared yet. Do that first.")
+            raise Refused("The two codes were not compared yet. Run: orch-reach check")
         if not s["addresses"]:
             raise Refused("The list of addresses is empty. Add the first one, like db.intern:5432.")
         if not s["until"] or wire.over(s["until"], self.clock()):
@@ -249,8 +258,6 @@ class Computer:
             self.set_programs(s["programs"])
         if why := engine.why_not(self.folder / "system"):
             raise Refused(f"Network reach does not turn on here. {why}")
-        with contextlib.suppress(OSError):
-            (Path.home() / ALONE).touch()
         try:
             _make_mark()
         except OSError as e:
@@ -258,8 +265,24 @@ class Computer:
                 f"Network reach does not turn on here: {_mark()} cannot be made ({e.strerror}). It keeps this "
                 "computer from sharing its computing power."
             ) from None
+        try:
+            self._one_job()  # again, now that a session sees the mark: one may have started since the first look
+        except Refused:
+            if not (Path.home() / ALONE).exists():  # it was not on before
+                _mark().rmdir()
+            raise
+        with contextlib.suppress(OSError):
+            (Path.home() / ALONE).touch()
         self._change(on=True)
         self.note("Switched on by this computer's person.")
+
+    def _one_job(self) -> None:
+        if where := self.shared():
+            raise Refused(
+                f"This computer shares its computing power ({where}), and a computer does one of the two. Remove it as "
+                "a spare computer and delete that folder, as the account it belongs to or as administrator, or use "
+                "another computer."
+            )
 
     def turn_off(self) -> None:
         self._change(on=False)
@@ -345,7 +368,9 @@ class Computer:
             with self._state() as st:
                 if rid in st["seen"]:
                     raise wire.Bad("replayed", "came a second time")
-                st["seen"][rid] = {"at_ms": self.clock(), "action": m["action"]}
+                st["seen"][rid] = {
+                    "at_ms": self.clock(), "action": m["action"], "key": k["workspace"]["sign_key"],
+                }  # fmt: skip
             about = wire.info("req", rid, m["from"], m["to"], m["action"])
             body, rest = wire.open_sealed(trust.seal_keys(k), about, self._sealed(m["sealed"]))
         except (wire.Bad, ValueError, OSError, Refused) as e:
@@ -400,10 +425,18 @@ class Computer:
             return "no_login"
         return None
 
-    def _stop(self, body: dict, rev: int) -> str | None:
+    def _still_theirs(self, rid: str, k: dict) -> bool:
+        """Is the workspace still the checked one that sent this request? The relay can name another key any time, and
+        `leave` takes the workspace away."""
+        ws, key = k.get("workspace") or {}, self._read("state.json").get("seen", {}).get(rid, {}).get("key")
+        return ws.get("checked") is True and key is not None and ws["sign_key"] == key
+
+    def _stop(self, rid: str, body: dict, rev: int) -> str | None:
         """Asked again and again while a command runs. What the person takes back counts at once: the switch, an
-        address of this command, any login that was stored when it started."""
+        address of this command, any login that was stored when it started. So does another key of the workspace."""
         try:
+            if not self._still_theirs(rid, self._read("keys.json")):
+                return "off"
             s = self.settings()
             listed = set(body["args"]["addresses"]) <= set(s["addresses"])
             if s["on"] is not True or not listed or self._logins()["rev"] != rev:
@@ -435,11 +468,14 @@ class Computer:
                 got = {*st["tickets"].get(tid, {}).get("given", []), *body["args"].get("logins", [])}
                 a, ok = body["allow"], body["ok"]
                 st["tickets"][tid] = {"ends_ms": a["ends_ms"], "until": ok["until"], "given": sorted(got)}
+            if not self.belongs():  # removed here since the checks above
+                self._entry(rid, body, "stopped: off")
+                return None
             return self._run_now(m, body, had)
         finally:
             with self._lock:
                 self._running.pop(tid, None)
-            if self._stop(body, had["rev"]):
+            if self._stop(rid, body, had["rev"]):
                 self._remove(tid)
 
     def _run_now(self, m: dict, body: dict, stored: dict) -> str | None:
@@ -466,7 +502,7 @@ class Computer:
             files=args.get("files", []),
             files_most=mc.FILE_MAX,
             work=work,
-            stop=lambda: self._stop(body, rev),
+            stop=lambda: self._stop(rid, body, rev),
         )
         if o.why in ("ended", "off"):
             self._entry(rid, body, f"stopped: {o.why}", o, had=had)
@@ -513,6 +549,11 @@ class Computer:
         k = self._read("keys.json")
         if "device" not in k:
             return None
+        if shown and not (
+            k["workspace"].get("seal") and self._still_theirs(m["id"], k)
+        ):  # output goes to the key that asked, or nowhere
+            status, reason, shown = "cancelled", "off", None
+            self.note(m["id"], "the workspace has another key now", "sent back: 0 bytes")
         r = {
             "v": 1, "id": mc.new_id("ra_"), "from": k["device"], "to": m["from"], "type": "reach_result",
             "reply_to": m["id"], "status": status, "created_ms": self.clock(),
@@ -524,7 +565,9 @@ class Computer:
             sealed = wire.seal(msgsig.b64url_decode_strict(k["workspace"]["seal"]), about, *shown)
             if len(sealed) <= mc.INLINE_MAX + len(mc.MAGIC) + mc.ENC_LEN + mc.TAG_LEN:
                 r["sealed"] = {"inline": msgsig.b64url(sealed)}
-            elif blob := self._upload(sealed):
+            elif (blob := self._upload(sealed)) is None and not self.belongs():
+                return None
+            elif blob:
                 r["sealed"] = {
                     "blob_id": blob,
                     "size": len(sealed),
@@ -539,11 +582,13 @@ class Computer:
             seen = st["seen"].setdefault(m["id"], {"at_ms": self.clock(), "action": m["action"]})
             seen.pop("running", None)
             seen.pop("body", None)
-        return m["id"]
+        return m["id"] if self.belongs() else None
 
     def _upload(self, sealed: bytes) -> str | None:
         for wait in (0, 2, 5):
             time.sleep(wait)
+            if not self.belongs():
+                return None
             with contextlib.suppress(OSError, Refused):
                 if self.link is not None:
                     return self.link.upload(sealed)
@@ -566,11 +611,14 @@ class Computer:
                 self._answer(s["running"], "failed", "interrupted")
         self.tidy()
 
+    def is_on(self) -> bool:
+        s = self.settings()
+        return s["on"] is True and bool(s["until"]) and not wire.over(s["until"], self.clock())
+
     def tidy(self) -> None:
         """Called again and again: the sandbox of a ticket whose reach is over goes, also when nobody says so."""
-        now, s = self.clock(), self.settings()
+        now, off = self.clock(), not self.is_on()
         self._renew_mark()
-        off = s["on"] is not True or not s["until"] or wire.over(s["until"], now)
         st, rev = self._read("state.json"), self._logins()["rev"]
         for tid, t in st.get("tickets", {}).items():
             if (off or now >= t["ends_ms"] or wire.over(t["until"], now)) and tid not in self._running:
@@ -601,6 +649,10 @@ class Computer:
             if (Path.home() / ALONE).exists():
                 _make_mark()
 
+    def belongs(self) -> bool:
+        """False before a workspace is joined and after `leave`."""
+        return "device" in self._read("keys.json")
+
     def _still_running(self) -> bool:
         """A command of any program on this folder, not only of this one: `leave` is its own program."""
         try:
@@ -618,14 +670,34 @@ class Computer:
             self._write("keys.json", k)
         return trust.public(k)
 
-    def belong(self, device: str, ws: dict) -> None:
+    def renew_seal(self) -> dict:
+        with statefile.locked(self.folder / ".settings.lock", error=Refused):
+            k = self._read("keys.json")
+            new = trust.fresh_seal(k["seal"], self.clock())
+            if new != k["seal"]:
+                k["seal"] = new
+                self._write("keys.json", k)
+            return k
+
+    def workspace_is(self, known: str | None, /, **new) -> bool:
+        """What was learned about the workspace, for exactly the key it was learned with. False, and nothing is
+        noted, when another key came in between (two programs, or the relay): `checked` never moves to it."""
+        with statefile.locked(self.folder / ".settings.lock", error=Refused):
+            k = self._read("keys.json")
+            ws = k.get("workspace")
+            if not ws or ws["sign_key"] != known:
+                return False
+            self._write("keys.json", {**k, "workspace": {**ws, **new}})
+            return True
+
+    def belong(self, device: str, ws: dict, **more) -> None:
         """The one workspace: its id, name, two public keys and `checked`. Another one only after `leave`."""
         k = self._read("keys.json")
         if k.get("workspace", {}).get("id") not in (None, ws["id"]):
             raise Refused(
                 "This computer belongs to another workspace. Remove it there first: orch-reach leave"
             )
-        self._write("keys.json", {**k, "device": device, "workspace": ws})
+        self._write("keys.json", {**k, "device": device, "workspace": ws, **more})
 
     def leave(self) -> None:
         """Everything but the log goes: the log is the person's. A running command is stopped first."""
@@ -634,7 +706,11 @@ class Computer:
         # its own program stops the command and writes its line
         while self._still_running() and time.monotonic() < until:
             time.sleep(0.05)
-        with self._lock, statefile.locked(self.folder / ".state.lock", wait=20, error=Refused):
+        with (  # both: whoever read one of these files a moment ago does not write it again
+            statefile.locked(self.folder / ".settings.lock", wait=20, error=Refused),
+            self._lock,
+            statefile.locked(self.folder / ".state.lock", wait=20, error=Refused),
+        ):
             for name in ("keys.json", "logins.json", "state.json", "settings.json"):
                 (self.folder / name).unlink(missing_ok=True)
         for d in ("tickets", "system"):

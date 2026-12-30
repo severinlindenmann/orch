@@ -169,6 +169,7 @@ index partners_live_key
 index people_name
 index person_devices_person
 index person_rights_ws
+index reach_log_ws
 index signin_failures_k
 index signin_flows_ws
 index signin_handovers_person
@@ -407,6 +408,32 @@ problems.taken_by
 problems.taken_by_name
 question_taken_back.msg_id
 question_taken_back.question_id
+reach_codes.computer
+reach_codes.created_at
+reach_codes.hash
+reach_codes.ws
+reach_computers.created_at
+reach_computers.id
+reach_computers.last_seen
+reach_computers.name
+reach_computers.seal
+reach_computers.seal_ms
+reach_computers.sign_key
+reach_computers.switched
+reach_computers.switched_at
+reach_computers.token_hash
+reach_computers.ws
+reach_log.action
+reach_log.at
+reach_log.back
+reach_log.computer
+reach_log.id
+reach_log.name
+reach_log.reason
+reach_log.seq
+reach_log.size
+reach_log.status
+reach_log.ws
 read_marks.at
 read_marks.chat
 read_marks.read_up_to
@@ -611,6 +638,8 @@ workspaces.phone_asks
 workspaces.phone_old_path_at
 workspaces.pins
 workspaces.pins_at
+workspaces.reach_seal
+workspaces.reach_seal_ms
 workspaces.sign_key
 workspaces.sign_key_at
 workspaces.spaces

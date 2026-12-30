@@ -126,6 +126,7 @@ pub fn router(app: AppState) -> Router {
         )
         .merge(crate::api::icon_routes())
         .merge(crate::subs::admin_router())
+        .merge(crate::reach::admin_router())
         .merge(crate::problems::admin_router())
         .merge(crate::signin::admin_router())
         .merge(crate::mac::admin_router())

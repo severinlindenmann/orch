@@ -25,3 +25,13 @@ def own_home(tmp_path, monkeypatch):
     (tmp_path / "machine").mkdir()
     monkeypatch.setenv("ORCH_MACHINE_DIR", str(tmp_path / "machine"))  # never the real /var/tmp
     return d
+
+
+@pytest.fixture(autouse=True)
+def stored_keys(monkeypatch):
+    """The core refuses a test the real key store; the scanner gets an empty one of its own."""
+    from orch import hider, phone_results
+
+    needles: dict = {}
+    monkeypatch.setattr(phone_results, "value_hider", lambda root: hider.Hider(dict(needles)))
+    return needles

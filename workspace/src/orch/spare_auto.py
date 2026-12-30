@@ -19,7 +19,7 @@ paused or the weekly budget asks for fewer helpers. The background process check
 before it claims anything; without room nothing is written on the ticket and the next try is NO_ROOM_S later.
 A ticket goes to a spare computer once: what is left after that is done here.
 
-The person does the same on the dashboard (Settings > Spare computers, ORCH-6409). Off keeps the choice, so on
+The person does the same on the dashboard (Settings > Computers, ORCH-6409). Off keeps the choice, so on
 is one click again.
 """
 

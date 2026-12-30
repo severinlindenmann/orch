@@ -8,7 +8,7 @@ import pytest
 from orch.errors import Refused
 from reachkit import DAY, PH, TID, Blobs, Box, Workspace, ask, log, ready, tampered
 
-from orch_reach import cli_computer, computer, wire
+from orch_reach import cli_computer, computer, link, wire
 
 
 @pytest.fixture
@@ -275,6 +275,8 @@ def test_a_login_an_earlier_command_left_behind_is_hidden_too(tmp_path):
         lambda c: c.set_addresses(["other.intern:1"]),
         lambda c: c.set_login("PGPASSWORD", None),
         lambda c: c.set_login("PGPASSWORD", "another-one"),
+        # not a person: the relay names another key of the workspace, with a seal key of its own
+        lambda c: another_key(c),
     ],
 )
 def test_what_the_person_takes_back_stops_a_running_command(tmp_path, take_back):
@@ -293,6 +295,23 @@ def test_what_the_person_takes_back_stops_a_running_command(tmp_path, take_back)
     (answer,) = c.answers().values()
     r = ws.read(pub["key"], answer)[0]
     assert (r["status"], r["reason"]) == ("cancelled", "off") and not list((c.folder / "tickets").iterdir())
+
+
+def another_key(c):
+    other = Workspace().about()["seal"]
+    assert c.workspace_is(
+        c._read("keys.json")["workspace"]["sign_key"], sign_key="other", checked=False, seal=other
+    )
+
+
+def test_output_is_never_sealed_for_a_key_that_came_after_the_request(set_up, box):
+    c, ws, pub = set_up
+    box.then = lambda: another_key(c)  # after the last look of the running command
+    c.take(ws.request(pub["seal"], ws.body()))
+    (answer,) = c.answers().values()
+    r = ws.read(pub["key"], answer)[0]
+    assert box.calls and (r["status"], r["reason"]) == ("cancelled", "off") and "sealed" not in r
+    assert "another key" in "\n".join(log(c))
 
 
 def test_a_new_login_keeps_the_work_folders_and_a_changed_one_drops_them_also_later(tmp_path):
@@ -417,11 +436,19 @@ def test_the_other_job_is_seen_across_accounts_with_private_homes(tmp_path, own_
     c.set_addresses(["db.intern:5432"])
     c.set_until(wire.today(c.clock() + DAY).isoformat())
     (c.folder / "system").mkdir()
-    (marks / "orch-spare.4242").mkdir()  # a session of another account ran here
-    with pytest.raises(Refused, match="orch-spare.4242"):
+    theirs = marks / f"orch-spare.{marks.stat().st_uid}"  # a session of another account ran here
+    (marks / "orch-spare.4242").mkdir()  # made in the name of an account it does not belong to: no mark
+    assert computer.shares_power([own_home]) is None
+    theirs.mkdir()
+    with pytest.raises(Refused, match="as the account it belongs to"):
         c.turn_on()
-    assert not list(marks.glob("orch-no-spare.*"))
-    (marks / "orch-spare.4242").rmdir()
+    theirs.rmdir()
+    box.why_not = lambda system: theirs.mkdir()  # one starts while `on` still tries the sandbox
+    with pytest.raises(Refused, match="shares its computing power"):
+        c.turn_on()
+    assert not list(marks.glob("orch-no-spare.*")) and not (own_home / ".orch-no-spare").exists()
+    theirs.rmdir()
+    box.why_not = lambda system: None
     c.turn_on()
     (mine,) = marks.glob("orch-no-spare.*")
     mine.rmdir()  # cleared out by the system: the next tidy puts it back
@@ -431,11 +458,59 @@ def test_the_other_job_is_seen_across_accounts_with_private_homes(tmp_path, own_
     assert not mine.exists()
 
 
-def test_it_stays_off_when_the_mark_cannot_be_made(tmp_path, monkeypatch):
-    monkeypatch.setenv("ORCH_MACHINE_DIR", str(tmp_path / "not there"))
+@pytest.mark.parametrize("why", ["no folder for marks", "another thing has the name"])
+def test_it_stays_off_when_the_mark_cannot_be_made(tmp_path, own_home, monkeypatch, why):
+    if why == "no folder for marks":
+        monkeypatch.setenv("ORCH_MACHINE_DIR", str(tmp_path / "not there"))
+    else:
+        computer._mark().touch()
     with pytest.raises(Refused, match="cannot be made"):
         ready(tmp_path / "r", Box())
     assert computer.Computer(tmp_path / "r").settings()["on"] is False
+    assert not (own_home / ".orch-no-spare").exists()  # else it could never be a spare computer
+
+
+def test_leaving_during_a_slow_upload_sends_nothing_after(tmp_path, monkeypatch):
+    monkeypatch.setattr(computer, "LEAVE_S", 0.1)
+    monkeypatch.setattr(computer.time, "sleep", lambda s: None)
+    blobs = Blobs()
+    c, ws, pub = ready(tmp_path / "r", Box(files=[("big", b"x" * 100_000)]), link=blobs)
+
+    def upload(data):
+        computer.Computer(c.folder).leave()
+        raise OSError("cut off")
+
+    blobs.upload = upload
+    assert c.take(ws.request(pub["seal"], ws.body(files=["big"]))) is None
+    assert sorted(p.name for p in c.folder.iterdir()) == ["log.txt"]
+    assert "removed here" in log(c)[-1]
+
+
+def test_leaving_just_before_the_command_starts(set_up, box, monkeypatch):
+    c, ws, pub = set_up
+    real = c._refusal
+
+    def refusal(body):
+        why = real(body)
+        computer.Computer(c.folder).leave()
+        return why
+
+    monkeypatch.setattr(c, "_refusal", refusal)
+    assert c.take(ws.request(pub["seal"], ws.body())) is None
+    assert box.calls == [] and sorted(p.name for p in c.folder.iterdir()) == ["log.txt"]
+    assert "stopped: off" in log(c)[-1]
+
+
+def test_the_running_program_ends_when_another_one_leaves(set_up):
+    c, _, _ = set_up
+
+    class Relay:
+        def call(self, *a, **k):
+            computer.Computer(c.folder).leave()
+            return {}
+
+    link.Service(c, Relay()).run()  # comes back, and brings nothing back
+    assert sorted(p.name for p in c.folder.iterdir()) == ["log.txt"]
 
 
 def test_a_command_cannot_fake_fields_of_its_line(set_up):
@@ -498,6 +573,11 @@ def test_the_commands_of_the_person(tmp_path, box, capsys, monkeypatch):
         cli_computer.run(list(argv), c)
         return capsys.readouterr().out
 
+    assert "orch-reach join" in cli_computer._next(c)
+    c.make_keys()
+    c.belong(PH, {**Workspace().about(), "checked": False})
+    assert "orch-reach check" in cli_computer._next(c)
+    c.workspace_is(Workspace().about()["sign_key"], checked=True)
     assert "Next: orch-reach until" in said("address", "add", "DB.intern:5432", "10.1.2.3:80")
     assert "10.1.2.3" not in said("address", "remove", "10.1.2.3:80")
     with pytest.raises(Refused, match="more than 12 months"):
