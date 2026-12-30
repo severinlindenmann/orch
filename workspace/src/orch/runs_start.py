@@ -557,8 +557,7 @@ def start(
         from orch import manager
 
         manager.before_start(root, tid, agent)
-    # the Chat and the Manager: an add-on's wait (Usage, Monitor) is only a note on their start (ORCH-6797)
-    over_limit = over_limit or tickets.is_general(root, tid) or tickets.is_manager(root, tid)
+    over_limit = over_limit or tickets.is_general(root, tid)
     # ORCH-1161: the Start work tick, at the moment of starting (ORCH-6253: under every path's own question)
     may = startrule.ask("start", None, sender=lambda: people.start_allowed(root, tid, by))
     if not may:
@@ -782,7 +781,7 @@ def start(
     # a one-step helper holds a place too (ORCH-1677): it waits in line like a live start (ORCH-4929: for the
     # same reasons). Prepare was asked already (start_prepare); input for a helper at work and the Chat pass.
     passes = _prepare or runs.snapshot(root, tid).held or tickets.is_general(root, tid)
-    free = over_limit
+    free = over_limit or tickets.is_manager(root, tid)
     hold = None if passes else runs_live.may_start(root, tid, by, free=free)
 
     def in_line(why: str | None = None) -> None:

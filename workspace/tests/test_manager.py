@@ -91,11 +91,13 @@ def test_a_busy_computer_or_a_full_disk_never_holds_the_manager(proj, monkeypatc
         assert runs_live.may_start(proj, mid, by, line=True) is None
 
 
-def test_an_add_on_wait_never_holds_the_manager(proj, monkeypatch):
+@pytest.mark.parametrize("by,starts", [("human:t", True), ("agent:claude", False)])
+def test_an_add_on_wait_holds_only_a_helpers_start_of_the_manager(proj, monkeypatch, by, starts):
+    """A person's own start passes it; a helper never gets past an add-on's rule by starting the Manager."""
     from orch import startask
 
     def wait(*a, **k):
-        raise startask.Wait("monitor", "Monitor: the computer is busy", None)
+        raise startask.Wait("usage", "Only API keys", None)
 
     monkeypatch.setattr(startask, "ask", wait)
     reached = []
@@ -107,9 +109,9 @@ def test_an_add_on_wait_never_holds_the_manager(proj, monkeypatch):
     monkeypatch.setattr(runs_live, "start_live", started)
     monkeypatch.setattr(runs_live, "available", lambda a: True)
     mid = tickets.ensure_manager(proj, "human:t")
-    with pytest.raises(RuntimeError, match="stop here"):
-        runs.start(proj, mid, "agent:claude", mode="live", agent="claude")
-    assert reached == [mid]
+    with pytest.raises(RuntimeError if starts else runs.Busy):
+        runs.start(proj, mid, by, mode="live", agent="claude")
+    assert reached == ([mid] if starts else [])
 
 
 def test_a_manager_waiting_in_line_is_looked_at_before_the_tickets(proj, run, monkeypatch):
