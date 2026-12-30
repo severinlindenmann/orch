@@ -126,7 +126,7 @@ function inboxFileView(it, f, name) {
   if (it.secret) return say('A password or key may be in this, so it is not shown here.');
   if (!inboxIsText(it, f) || snapshot) return say('There is no preview for this kind of file.');
   if (Number(f.size) > INBOX_TEXT_MAX) return say('This file is too large to show here.');
-  const box = h('pre', {className:'item-words', tabindex:'0', 'aria-label':name}, 'Loading…');
+  const box = h('pre', {className:'item-words', tabindex:'0', role:'region', 'aria-label':name}, 'Loading…');
   fetch(inboxFileUrl(it, f)).then(r => r.ok ? r.text() : Promise.reject(new Error('gone')))
     .then(text => { box.textContent = text || 'This file is empty.'; })
     .catch(() => { box.textContent = 'This file cannot be shown here.'; });
