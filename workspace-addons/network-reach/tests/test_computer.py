@@ -488,6 +488,7 @@ def test_leaving_during_a_slow_upload_sends_nothing_after(tmp_path, monkeypatch)
 
 def test_leaving_just_before_the_command_starts(set_up, box, monkeypatch):
     c, ws, pub = set_up
+    c.set_login("PGPASSWORD", "geheim-4711")
     real = c._refusal
 
     def refusal(body):
@@ -496,9 +497,12 @@ def test_leaving_just_before_the_command_starts(set_up, box, monkeypatch):
         return why
 
     monkeypatch.setattr(c, "_refusal", refusal)
-    assert c.take(ws.request(pub["seal"], ws.body())) is None
+    assert c.take(ws.request(pub["seal"], ws.body("psql -W geheim-4711"))) is None
     assert box.calls == [] and sorted(p.name for p in c.folder.iterdir()) == ["log.txt"]
     assert "stopped: off" in log(c)[-1]
+    assert (
+        "geheim-4711" not in log(c)[-1] and "[hidden]" in log(c)[-1]
+    )  # the login is gone, its value stays hidden
 
 
 def test_the_running_program_ends_when_another_one_leaves(set_up):

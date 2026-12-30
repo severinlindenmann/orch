@@ -244,3 +244,41 @@ def test_real_core_takes_the_persons_proof_factory_hands_on(
     got = json.loads(out.stdout)
     assert got["person"] is person and got["said"]
     assert ("A helper cannot add a workspace" in got["said"]) is not person, got
+
+
+@pytest.mark.slow
+def test_real_core_a_start_a_limited_helper_wrote_starts_no_order(ws, real_orch, proposal):
+    """ORCH-6679: with the sandbox on only an answer orch recorded counts, however the ticket's file reads."""
+
+    def started():  # in a Python that has orch, as Factory runs in an installed one
+        code = (
+            "import os, sys; from pathlib import Path; sys.path.insert(0, sys.argv[3]); from orch import addons; "
+            "addons.real_home = lambda: Path(os.environ['HOME']); from orch_factory import authority; "
+            "print(authority.started(sys.argv[2], sys.argv[1]))"
+        )
+        return core_py(code, str(ws), order, str(REPO / "workspace-addons/factory/src")) == "True"
+
+    order = commands.idea(ws, "Real booking page", b"Draft")["order"]
+    q = commands.propose(ws, order, proposal)["question"]
+    core_py(
+        "import sys; from pathlib import Path; from orch import addons, sandbox; import os; "
+        "addons.real_home = lambda: Path(os.environ['HOME']); "
+        "sandbox.set_value(Path(sys.argv[1]), 'sandbox.mode', 'on', True)",
+        str(ws),
+    )
+    path = next((ws / ".orch/tickets").glob(f"{commands.order_ticket(ws, order)['id']}.json"))
+    was = path.read_text(encoding="utf-8")
+    t = json.loads(was)
+    said = {
+        "answer": "Start",
+        "answered_by": "human:test",
+        "via": "cli",
+        "answered_at": "2026-12-29T10:00:00Z",
+    }
+    next(x for x in t["questions"] if x["id"] == q).update(said)
+    path.write_text(json.dumps(t), encoding="utf-8")
+    assert not started()
+    path.write_text(was, encoding="utf-8")
+    argv = [str(real_orch), "answer", order, q, "Start", "--by", "human:test"]
+    subprocess.run(argv, cwd=ws, capture_output=True, timeout=60, check=True)
+    assert started()

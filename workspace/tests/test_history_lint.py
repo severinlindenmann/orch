@@ -76,6 +76,11 @@ ALLOW = {
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
     (
+        "workspace/src/orch/startnote.py",
+        "_answer_sum",
+    ): "a checksum of the stored answer, shows nobody (ORCH-6679)",
+    ("workspace/src/orch/startnote.py", "answered"): "the answer orch writes right now, not a stored one",
+    (
         "workspace-addons/browse/src/orch_browse/ask.py",
         "_by_owner",
     ): "questions of history.shown_ticket (_load); acts only when answer_proven holds too (ORCH-6376)",
@@ -296,11 +301,11 @@ SHOWN = {
     (
         "workspace/src/orch/relay_peers.py",
         "_waiting_request",
-    ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
+    ): "t = history.acted_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
     (
         "workspace/src/orch/relayask.py",
         "apply_answers",
-    ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
+    ): "t = history.acted_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
     (
         "workspace-addons/usage/src/orch_usage/sentence.py",
         "act_on_answers",
@@ -316,7 +321,7 @@ SHOWN = {
     (
         "workspace/src/orch/releasekeeper.py",
         "deploy_answer",
-    ): "history.shown_ticket(root, ticket) when root is given (tests pass a recorded ticket)",
+    ): "history.acted_ticket(root, ticket) when root is given (tests pass a recorded ticket)",
     (
         "workspace-addons/pull-requests/src/orch_pull_requests/broken.py",
         "answers",
@@ -324,13 +329,13 @@ SHOWN = {
     (
         "workspace-addons/pull-requests/src/orch_pull_requests/runner.py",
         "approved_merges",
-    ): "t = history.shown_ticket(root, raw) first: only a proven person's Merge counts (ORCH-1118)",
+    ): "t = history.acted_ticket(root, raw) first: only a proven person's Merge counts (ORCH-1118)",
     (
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
         "space_links",
     ): "history.shown_ticket(root, t) per member when root is given; evidence via evidence_author",
 }
-SHOWN_CALLS = ("shown_ticket", "shown_json", "shown_item")
+SHOWN_CALLS = ("shown_ticket", "shown_json", "shown_item", "acted_ticket")
 # The sync add-on is the merge authority: it reads and writes stored bytes by design (its readers of person
 # fields are the merge rules in merge.py, vector-tested); every module of it is a writer here.
 WRITER_TREES = ("workspace-addons/sync/src/",)

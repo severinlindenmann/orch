@@ -284,9 +284,9 @@ class Computer:
                 "another computer."
             )
 
-    def turn_off(self) -> None:
+    def turn_off(self, why: str = "Switched off by this computer's person.") -> None:
         self._change(on=False)
-        self.note("Switched off by this computer's person.")
+        self.note(why)
         self.tidy()
 
     # -------------------------------------------------------------- the log
@@ -458,7 +458,7 @@ class Computer:
             if why is None:
                 self._running[tid] = rid
         if why:
-            self._entry(rid, body, f"refused: {why}")
+            self._entry(rid, body, f"refused: {why}", had=had["values"])
             return self._answer(m, "refused", why)
         try:
             with self._state() as st:  # what a crash leaves behind tells the next start what ran
@@ -469,7 +469,7 @@ class Computer:
                 a, ok = body["allow"], body["ok"]
                 st["tickets"][tid] = {"ends_ms": a["ends_ms"], "until": ok["until"], "given": sorted(got)}
             if not self.belongs():  # removed here since the checks above
-                self._entry(rid, body, "stopped: off")
+                self._entry(rid, body, "stopped: off", had=had["values"])  # `leave` took the stored ones
                 return None
             return self._run_now(m, body, had)
         finally:

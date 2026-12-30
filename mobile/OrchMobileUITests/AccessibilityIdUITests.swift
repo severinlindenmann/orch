@@ -65,6 +65,16 @@ final class AccessibilityIdUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 20), .completed, "ticket status line hittable", file: file, line: line)
     }
 
+    /// -startTab settings PUSHES Settings over Workspaces: until that transition is over both screens exist, and a symbol
+    /// both show ("lock": the Workspaces footer and the Security row) counts twice (ORCH-6724). Wait until Workspaces is gone.
+    @MainActor
+    private func waitForSettingsSettled(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element(app, "voice-settings").waitForExistence(timeout: 20), "Settings open", file: file, line: line)
+        let behind = app.descendants(matching: .any).matching(identifier: "chat-search")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 0"), object: behind)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 20), .completed, "Workspaces gone after the push", file: file, line: line)
+    }
+
     @MainActor
     private func launch(_ arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
@@ -110,7 +120,7 @@ final class AccessibilityIdUITests: XCTestCase {
     @MainActor
     func testSettingsHasUniqueAccessibilityIds() {
         let app = launch(["-startTab", "settings"])
-        XCTAssertTrue(element(app, "voice-settings").waitForExistence(timeout: 20))
+        waitForSettingsSettled(app)
         assertUniqueIds(in: app)
     }
 

@@ -173,6 +173,7 @@ SECURITY_LOOK_SECS = 120  # how often a pull request that waits for its security
 LOOK_SECS = (
     60  # how often the entries that wait for something outside the queue are looked at while a group runs
 )
+GONE_AGAIN_SECS = 900  # a Merge card's address GitHub did not find is asked about again after this
 START_AGAIN_SECS = 1800  # a security review that could not be started now is tried again after this
 MEMBER_LOOK_SECS = 120  # how often the members of a group being checked are listed (one GitHub read)
 IN_LINE = "waiting in line"  # store.add's why: not looked at yet
@@ -291,6 +292,10 @@ class Runner:
         self._opens: dict[tuple[str, str], tuple[float, dict[int, dict]]] = {}
         self._commits: dict[tuple[str, int, str], frozenset[str]] = {}
         self._newer: dict[tuple, tuple[str, list]] = {}  # (url, checked, newest): GitHub.newer
+        # (pull request, a Merge card's): two different ones, as GitHub said (card_before_rename)
+        self._apart: set[tuple[str, str]] = set()
+        # a Merge card's pull request GitHub did not find: until when that is kept
+        self._gone: dict[str, float] = {}
         self._start_tried: dict[tuple[str, str], float] = {}
         self.me: str | None = None
         self.red_checks: frozenset[str] = frozenset()  # failed check names of the last red group
@@ -690,9 +695,11 @@ class Runner:
             return [] if mine else None
         cards = merge_cards(self.root)
         if cards is None:  # tickets unreadable: nothing is merged until it is known who merges what
-            self.log("The tickets could not be read; the merge queue waits and tries again.")
+            self.log(f"{_unread(self.root)} The merge queue waits and tries again.")
             self.sleep(PAUSE_SECS)
             return []
+        # read again: merge_cards may just have marked some
+        only = {r["url"] for r in store.waiting(self.root) if r.get("check_only")}
         bases = settings.bases(self.root)
         # fixes first (--first, or a red-run ticket of the release keeper): also while the base branch is green, so a
         # fix for a red release does not wait behind the whole line while develop moves on (ORCH-1023). Sorted
@@ -732,7 +739,7 @@ class Runner:
             if full and not seek:
                 continue
             # `check_only`: added with a Merge card, so it is never merged here, whatever the card does since
-            carded = bool(cards.get(pr_key(r["url"]))) or bool(r.get("check_only"))
+            carded = bool(cards.get(pr_key(r["url"]))) or r["url"] in only
             v, kind, line, status = self.look(dict(r, head=None, proof=carded), cards, bases)
             if seek and kind != OK:
                 continue
@@ -1012,6 +1019,10 @@ class Runner:
             return v, LEAVE, f"{u} is closed; it left the merge queue.", "closed"
         if v.get("isDraft"):
             return v, LEAVE, f"{u} is a draft: mark it ready, then add it again.", "draft"
+        if other := other_address(u, v):
+            return v, LEAVE, f"{other}; it left the merge queue.", ""
+        if not e.get("proof") and (moved := self.card_before_rename(u, cards)):
+            return v, *moved, ""
         b = v.get("baseRefName") or ""
         if b not in bases:
             line = f"{u} goes into {b or '(unknown)'}; the merge queue merges only into {', '.join(bases) or '-'}."
@@ -1035,6 +1046,37 @@ class Runner:
         if held:  # never into a group (nor merged) without an OK for the very head it would merge
             return v, HOLD, held, str(v.get("headRefOid") or "")  # for HOLD, the last item is the head
         return v, OK, "", ""
+
+    def card_before_rename(self, u: str, cards: dict) -> tuple[str, str] | None:
+        """ORCH-6687: with the sandbox on, (kind, line) when a Merge card was made for this pull request before its
+        repository was renamed, or when GitHub does not say so now; None: there is none. A rename keeps the number,
+        so only a card with the same number in another repository is asked about."""
+        from orch import startnote
+
+        look = getattr(self.gh, "now_at", None)
+        if look is None or not startnote.counts(self.root):
+            return None
+        key = pr_key(u)
+        for other in sorted({*cards, *startnote.carded(self.root)} - {key}):
+            repo, _, number = other.partition("#")
+            if number != key.partition("#")[2] or (key, other) in self._apart:
+                continue
+            if self.clock() < self._gone.get(other, 0):
+                continue
+            old = f"https://github.com/{repo}/pull/{number}"
+            now = look(old)
+            if now is None:
+                return UNKNOWN, f"GitHub did not say where {old}, which has a Merge card, is now"
+            if pr_key(now) == key:
+                with contextlib.suppress(Refused, OSError):  # not noted: found again at the next look
+                    startnote.card_moved(self.root, key)
+                store.only_check(self.root, {u})
+                return AGAIN, f"{u} is only checked now, a person merges it (it has a Merge card as {old})"
+            if now:
+                self._apart.add((key, other))
+            else:  # asked again later: a sign-in that cannot see it now may see it then
+                self._gone[other] = self.clock() + GONE_AGAIN_SECS
+        return None
 
     def goes_on(self, e: dict, v: dict) -> bool | None:
         """True when the group being checked keeps the commit it has of this pull request although it got a newer
@@ -2942,14 +2984,19 @@ def _no_answer(x: Exception) -> bool:
 
 
 def _card_at(root: Path, url: str, head: str) -> str | None:
-    """The ticket with a Merge card, answered or not, for exactly this commit of the pull request."""
-    from orch import review, tickets
+    """The ticket with a Merge card, answered or not, for exactly this commit of the pull request. Not one that was
+    taken back, or whose answer orch did not record (ORCH-6686): no person can click that one."""
+    from orch import review, startnote, tickets
 
     for t in tickets.list_all(root):
         for q in t.get("questions") or []:
             u = review.merge_url(q) if isinstance(q, dict) else None
             act = q.get("action") if u else None
             if u and pr_key(u) == pr_key(url) and isinstance(act, dict) and act.get("head") == head:
+                if q.get("answer") is not None and (
+                    tickets.taken_back_text(q) or not startnote.answer_here(root, t.get("id"), q)
+                ):
+                    continue
                 return str(t.get("key") or t.get("id"))
     return None
 
@@ -3152,6 +3199,8 @@ def admit(root: Path, gh, url: str) -> dict:
         raise Refused(f"{url} is closed; not queued.")
     if v.get("isDraft"):
         raise Refused(f"{url} is a draft: mark it ready, then add it again.")
+    if other := other_address(url, v):
+        raise Refused(f"{other}; not queued.")
     bases = settings.bases(root)
     b = v.get("baseRefName") or ""
     if b not in bases:
@@ -3249,48 +3298,78 @@ def pr_key(url: str) -> str | None:
     return f"{m[1].lower()}#{int(m[2])}" if m else None
 
 
+def other_address(url: str, v: dict) -> str:
+    """Why GitHub's pull request `v`, read at `url`, is not taken under that address, or "". GitHub leads the old
+    name of a renamed or moved repository on to the new one, and a Merge card is known by its address: under the
+    other one the queue would merge past it (ORCH-6686)."""
+    now = v.get("url")
+    if not now or pr_key(now) == pr_key(url):
+        return ""
+    return f"{url} is {now} now (its repository was renamed or moved): link and add it with that address"
+
+
+def _says_merge(q: dict) -> bool:
+    """The answer on this Merge card is Merge, and it was not taken back. Read from the file: anything may be there."""
+    from orch import tickets
+
+    d = q.get("decision")
+    return isinstance(d, dict) and d.get("action") == "approve" and not tickets.taken_back_text(q)
+
+
 def approved_merges(root: Path) -> dict[str, dict] | None:
     """{pull request key: {card, head, by, ticket}} for every pull request whose Merge card a person on this machine
     answered Merge that did not merge it (ORCH-1118: their own pull request, which GitHub wants another login to
     approve): the queue may merge exactly that commit. The newest answer on a pull request's Merge cards decides:
-    a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge. None when
-    the tickets cannot be read."""
-    from orch import history, review, tickets
+    a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge, and at the
+    very same time the one that is no Merge counts. An answer
+    orch did not record (startnote.answer_here) is never a Merge. It may be a person's "send back" from another
+    computer, so one that is no Merge still ends an earlier one, unless its time lies ahead of now: that would
+    also end the Merge a person says next. None when the tickets cannot be read."""
+    from orch import history, review, startnote, tickets
 
     newest: dict[str, tuple[str, dict | None]] = {}
+
+    def heard(k: str, at: str, said: dict | None) -> None:
+        if k not in newest or (at, said is None) >= (newest[k][0], newest[k][1] is None):
+            newest[k] = (at, said)
+
     try:
         rows = tickets.list_all(root)
     except Exception:  # noqa: BLE001 - unreadable tickets: nothing counts as said
         return None
+    if startnote.unreadable(root):  # nobody can tell which answers a helper wrote or took out
+        return None
+    for u, at in startnote.lost_merges(
+        root, rows
+    ):  # an answer taken out of its ticket still ends an older one
+        if k := pr_key(u):
+            heard(k, at, None)
     for raw in rows:
         if not any(isinstance(q, dict) and review.merge_url(q) for q in raw.get("questions") or []):
             continue  # no Merge card: nothing to prove (read every round now, ORCH-6107)
-        t = history.shown_ticket(root, raw)  # answered_by: as proven on this machine
-        for q in t.get("questions") or []:
+        t = history.acted_ticket(root, raw)  # answered_by: as proven on this machine
+        for q, stored in zip(t.get("questions") or [], raw.get("questions") or [], strict=True):
             if not isinstance(q, dict) or q.get("answer") is None:
                 continue
             u = review.merge_url(q)
             k = pr_key(u) if u else None
             if not k:
                 continue
+            at = str(q.get("answered_at") or "")
+            merge = _says_merge(q)
+            if not startnote.answer_here(root, raw.get("id"), stored) and (merge or at > tickets.now()):
+                continue
             by = str(q.get("answered_by") or "")
             head = (q.get("action") or {}).get("head") if isinstance(q.get("action"), dict) else None
             said = None
-            if (
-                not tickets.taken_back_text(q)
-                and by.startswith("human:")
-                and (q.get("decision") or {}).get("action") == "approve"
-                and head
-            ):
+            if merge and by.startswith("human:") and head:
                 said = {
                     "card": f"{t.get('key') or t.get('id')} {q.get('id')}",
                     "head": str(head),
                     "by": by,
                     "ticket": str(t.get("id") or ""),
                 }
-            at = str(q.get("answered_at") or "")
-            if k not in newest or at >= newest[k][0]:
-                newest[k] = (at, said)
+            heard(k, at, said)
     return {k: said for k, (_, said) in newest.items() if said}
 
 
@@ -3323,14 +3402,41 @@ def move_clicked_up(root: Path, gh, log=lambda s: None) -> None:
         _tell_ticket(root, r.get("ticket") or yes["ticket"], u, text, "next to merge", merged=False)
 
 
+def _unread(root: Path) -> str:
+    """Why merge_cards gave None, for the log: orch's own note of Merge cards says itself what to do."""
+    from orch import startnote
+
+    try:
+        startnote.carded(root)
+    except Exception as x:  # noqa: BLE001 - said, never raised
+        return str(x)
+    return "The tickets could not be read."
+
+
 def merge_cards(root: Path) -> dict[str, str] | None:
     """{pull request key: ticket key} for every unanswered Merge card in the workspace: a person merges those.
-    None when the tickets cannot be read (the caller then merges nothing)."""
-    from orch import review, ticketindex
+    None when the tickets cannot be read (the caller then merges nothing).
+    A helper in the sandbox (ORCH-6686) can make its card look answered or gone, so every entry orch made a Merge
+    card for while it was on (startnote.carded) is marked `check_only` too: the queue then only checks it, and merges
+    it on nothing but the person's click orch recorded (approved_merges)."""
+    from orch import review, startnote, ticketindex, tickets
 
     out = {}
     try:
-        rows = ticketindex.load_where(root, lambda r: r["questions_open"])  # only their files (ORCH-5741)
+        if startnote.counts(root):
+            rows = tickets.list_all(root, include_general=True)  # never by an index a helper may have changed
+            ever = startnote.carded(root, rows)
+        else:
+            rows = ticketindex.load_where(root, lambda r: r["questions_open"])  # only their files (ORCH-5741)
+            ever = startnote.carded(root)
+        if ever:
+            line = [
+                r["url"]
+                for r in store.read(root)
+                if r.get("state") not in FINISHED and not r.get("check_only")
+            ]
+            if held := {u for u in line if pr_key(u) in ever}:
+                store.only_check(root, held)
     except Exception:  # noqa: BLE001 - unreadable tickets: fail closed
         return None
     for t in rows:

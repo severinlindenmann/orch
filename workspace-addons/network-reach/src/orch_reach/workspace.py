@@ -29,6 +29,7 @@ from .computer import escaped
 
 ROUND_MS = 10 * 60_000
 CHECKS_PER_HOUR = 5
+HOUR_MS = 3_600_000
 AFTER_MS = 10 * 60_000  # a request stays open this long after its own time limit
 END_AGAIN_MS = 10 * 60_000
 FORGET_MS = 3 * wire.DAY_MS  # a settled request; what came back stays until a person deletes it
@@ -357,8 +358,11 @@ def _on_step(root: Path, st: dict, env: object) -> None:
         if abs(now - made) > ROUND_MS:
             return
         if what == "commit":
-            st["check_starts"] = [t for t in st["check_starts"] if now - t < 3_600_000]
-            if rnd in rounds or len(st["check_starts"]) >= CHECKS_PER_HOUR:
+            st["check_starts"] = [t for t in st["check_starts"] if now - t < HOUR_MS]
+            if rnd in rounds:
+                return
+            if len(st["check_starts"]) >= CHECKS_PER_HOUR:
+                st["check_refused_ms"] = now
                 return
             st["check_starts"].append(now)
             nw = os.urandom(32)
@@ -385,6 +389,13 @@ def waiting_code(st: dict) -> tuple[str, str] | None:
         if "a" in r and now_ms() - r["at_ms"] < ROUND_MS:
             return r["customer"], r["a"]
     return None
+
+
+def checks_from(st: dict) -> int | None:
+    """When the next check can start, after a computer started one too many. None: a check can start now."""
+    recent = [t for t in st["check_starts"] if now_ms() - t < HOUR_MS]
+    refused = st.get("check_refused_ms") or 0
+    return min(recent) + HOUR_MS if len(recent) >= CHECKS_PER_HOUR and refused >= max(recent) else None
 
 
 def code_b(root: Path, typed: str) -> str:

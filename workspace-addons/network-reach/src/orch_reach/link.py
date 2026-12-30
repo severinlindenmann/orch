@@ -259,8 +259,7 @@ class Service:
                     pause = 1.0
                 except Removed as e:
                     if self.c.belongs():
-                        self.c.turn_off()
-                        self.c.note(str(e))
+                        self.c.turn_off(f"Switched off: {e}")
                     raise
                 except KeyError:  # its keys went while it used them
                     if self.c.belongs():

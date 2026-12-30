@@ -260,6 +260,9 @@ reviews it); its members end after 3 tries. The queue is meant for base branches
 ## Merge when green (ORCH-166)
 `ext.pull-requests.merge_when_green`: `"on"` | `"off"` (absent = off), a choice field "Merge when green" (Off, On)
 under the ticket's Details; set with `orch ticket set <ticket> pull-requests.merge_when_green on`.
+While the helper sandbox is on it counts only when orch on this computer recorded who set it (`x-orch-recorded`): one a
+helper wrote into the ticket's file, or that was switched on on another computer and no person allowed here (sync's Allow),
+puts nothing in line here, and the ticket says so once. Which pull requests the ticket links is not recorded.
 
 - `orch pull-requests tend [--json]`: one pass, no AI call. For every ticket with the switch on, each open pull
   request reference (not recorded merged or closed) that GitHub shows open and not a draft, and that no unanswered

@@ -29,13 +29,18 @@ def calls(monkeypatch):
     def fake(cmd, **kw):
         i = cmd.index("network-reach")
         ok = [c.removeprefix("--ok=") for c in cmd if c.startswith("--ok=")]
-        seen.append((cmd[i + 1 :], Path(ok[0]).read_bytes() if ok else None, kw))
+        assert cmd[i + 2 : i + 4] == [
+            "--by",
+            "human:Anna Muster",
+        ]  # the add-on and the customer hear who it was
+        seen.append(([cmd[i + 1], *cmd[i + 4 :]], Path(ok[0]).read_bytes() if ok else None, kw))
         return subprocess.CompletedProcess(cmd, *fake.answer)
 
     fake.answer = (0, '{"code": "rj_1", "relay": "https://r", "computer": "ph_1"}', "")
     fake.seen = seen
     monkeypatch.setattr(actions, "_run", fake)
     monkeypatch.setattr(actions, "_person_env", lambda *a, **k: ({}, ()))
+    monkeypatch.setattr(actions, "actor", lambda root: "human:Anna Muster")
     return fake
 
 
@@ -62,6 +67,11 @@ def test_a_new_customer_goes_to_the_add_on_with_the_file_and_the_file_is_gone_af
         ("reach.code", {"customer": "--json"}, ["code", "--json", "--", "--json"]),
         ("reach.check", {"code": "123 456"}, ["check", "--json", "--", "123 456"]),
         ("reach.remove", {"customer": "Muster AG"}, ["remove", "--json", "--", "Muster AG"]),
+        (
+            "reach.allow",
+            {"ticket": "--days=9", "customer": "Muster AG"},
+            ["allow", "--json", "--", "--days=9", "Muster AG"],
+        ),
     ],
 )
 def test_every_value_is_one_word_and_never_an_option(ws, calls, op, args, words):
@@ -79,6 +89,8 @@ def test_every_value_is_one_word_and_never_an_option(ws, calls, op, args, words)
         ("reach.ok", {**OK, "from": "a\nb"}),
         ("reach.check", {}),
         ("reach.end", {"ticket": 5}),
+        ("reach.allow", {"customer": "Muster AG"}),
+        ("reach.allow", {"customer": "Muster AG", "ticket": "t_abc123", "days": 90}),
     ],
 )
 def test_a_wrong_shape_is_refused_before_a_grant_is_made(ws, calls, monkeypatch, op, args):

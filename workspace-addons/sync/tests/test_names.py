@@ -365,6 +365,20 @@ def test_the_encrypted_copy_names_what_it_leaves_out(work):  # noqa: F811
     assert "schlüssel ä.pem" in cli.copy_line(status)
 
 
+def test_the_encrypted_copy_saves_a_tickets_lock_and_tmp_files(work, empty):  # noqa: F811
+    root, _, folder = work
+    files = root / f".orch/tickets/{T}/artifacts"
+    for name in ("yarn.lock", "Entwurf für März.tmp", ".lock-x", ".tmp-x"):
+        (files / name).write_bytes(b"x")
+    (root / ".orch/tickets/other.lock").write_bytes(b"orch's own")
+    code = made(root, folder)
+    assert not {"yarn.lock", "Entwurf für März.tmp"} & {*safecopy.status(root)["left_out_names"]}
+    safecopy.restore(empty, folder, code)
+    back = {p.name for p in (empty / ".orch/tickets").rglob("*") if p.is_file()}
+    assert {"yarn.lock", "Entwurf für März.tmp"} <= back
+    assert not {".lock-x", ".tmp-x", "other.lock"} & back
+
+
 def test_two_names_that_are_one_here_both_come_back(work, empty):  # noqa: F811
     """A copy from Linux holds Plan.txt and plan.txt; on a Mac or Windows the second gets a name of its own."""
     root, _, folder = work

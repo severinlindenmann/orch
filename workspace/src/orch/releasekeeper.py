@@ -4409,11 +4409,12 @@ def deploy_answer(ticket: dict, n: int, qid: str | None = None, root: Path | Non
     """A person's answer to the deploy card: the very question the keeper asked (its id; the words only for a
     card asked before ids were kept), answered by a human:. Anything else is no answer: "Deploy now" leads to
     production, so an agent's answer never counts, and with `root` the ticket is read through
-    history.shown_ticket, where an answer this computer cannot prove (a synced one) is not a human: one."""
+    history.acted_ticket, where an answer this computer cannot prove (a synced one, one a limited helper
+    wrote) is not a human: one."""
     if root is not None:
         from orch import history
 
-        ticket = history.shown_ticket(root, ticket)
+        ticket = history.acted_ticket(root, ticket)
     for q in ticket.get("questions") or []:
         if qid is not None and q.get("id") != qid:
             continue

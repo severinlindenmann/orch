@@ -389,7 +389,8 @@ the commit as the status `windows (winvm)`, and a failed one on develop opens th
 (`releasekeeper.winvm_red`).
 When the host has no room for that size, a 2 CPU, 4 GB clone runs a fixed **short set** instead (start, add-on
 install, processes, paths; `tests.ps1`), without the CLI smoke and the standard-user install. A failure there is red
-and says `SHORT SET only`; a pass is yellow, see below.
+and says `SHORT SET only`; a pass is yellow, see below. A small clone means a busy host, so the short set runs on one
+worker, gives a test 900 seconds instead of 300 and waits an hour for the whole set (ORCH-6728).
 A busy VM is never a red (ORCH-6493): when another run or clone holds the one VM slot for 2 hours
 (`WINVM_SLOT_WAIT`), `run.sh` ends with exit 75 before anything ran; the commit keeps a pending status "Windows VM
 busy, try later", gets no re-run, and the dispatcher runs it again after the same pause as for a full host.
