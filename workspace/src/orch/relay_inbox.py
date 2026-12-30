@@ -713,7 +713,7 @@ def _pull(root: Path, wait: int) -> tuple[list[dict], dict[str, int]]:
             continue
         m = v.message
         if v.kind != "notice":
-            m.pop("refused", None)  # a mark of ours only (chat_groups.refused_notice), never from outside
+            m.pop("refused", None)  # a mark of ours only (group_authors.refused_notice), never from outside
         if not msgtrust.inbox_slot_free(d / f"{m['id']}.json", m):
             continue  # another sender's message already has this id
         # ORCH-3550: a key kept on the person's own phone goes to the workspace keys; its value is never saved
@@ -1606,10 +1606,10 @@ def _group_step(root: Path, m: dict) -> dict | None:
 
 
 def _group_refused(root: Path, m: dict, code: str) -> dict | None:
-    from orch import chat_groups
+    from orch import group_authors
 
     try:
-        return chat_groups.refused_notice(m, code)
+        return group_authors.refused_notice(m, code)
     except (Refused, KeyError, TypeError, ValueError, AttributeError) as e:  # never fails the pull
         relay.log_send_failure(root, "the note that a group message was not taken", e)
         return None

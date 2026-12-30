@@ -31,10 +31,9 @@ import re
 import stat
 import time
 import zlib
-from datetime import datetime
 from pathlib import Path
 
-from orch import history, net, phone_view, startnote, tickets
+from orch import group_authors, history, net, phone_view, startnote, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -2429,21 +2428,6 @@ def replay_pending(root: Path, g: dict) -> None:
             g["pending"].pop(oid, None)  # it can't be sent any more (e.g. the phone was unpaired)
 
 
-def _no_secret(root: Path, body: dict, what: str) -> None:
-    """R5.2: a key or password in what is written into a group stops the send and the writer is told, as for
-    one workspace. It is not sent with the key hidden: the others would read [hidden] and the writer never
-    knew (ORCH-6736). redact stays the second net, and what only it would hide counts too."""
-    from orch import secretscan
-
-    secretscan.refuse_if_secret_in(root, body, what)
-    for text in body.values():
-        if phone_view.redact(text).count(phone_view.HIDDEN) > text.count(phone_view.HIDDEN):
-            raise Refused(
-                f"The {what} has something that looks like a key or password, so nothing was sent. "
-                "Take it out and send it again."
-            )
-
-
 def say(
     root: Path,
     tid: str,
@@ -2463,7 +2447,7 @@ def say(
         via == tickets.PERSON_VIA
     ):  # "by you" is the person at this dashboard: an agent can't write as the person
         tickets.require_human("Write into the group as yourself?", "writing as the person", by)
-    _no_secret(root, {"text": text}, "message")
+    group_authors.no_secret(root, {"text": text}, "message")
     gid = ensure_group(root, tid, by)
     me = _me(root)
     origin = tickets.PERSON_VIA if via == tickets.PERSON_VIA else me
@@ -2666,7 +2650,7 @@ def share_file(
     mime = _checked(data, path.name, by_click, confirm)
     if by_click:
         tickets.require_human("Share this file with the group?", "sharing a file", by)
-    _no_secret(root, {"name": path.name, "title": title or ""}, "file name")
+    group_authors.no_secret(root, {"name": path.name, "title": title or ""}, "file name")
     gid = ensure_group(root, tid, by)
     name = relay.safe_name(phone_view.redact(path.name))[:120] or "file"
     ttl = _line(title or name, 120) or name
@@ -2758,7 +2742,9 @@ def _publish_file(
     for ws in snap["recipients"]:
         if ws == origin_from or (only and ws != only) or _gone(g, ws, {}):
             continue
-        body = _file_body(g, gw, oid, origin_from, blob_id, name, size, sha, mime, ttl, at, author)
+        body = group_authors.file_body(
+            g, gw, oid, origin_from, blob_id, name, size, sha, mime, ttl, at, author
+        )
         _send(root, ws, "file", body, g["ticket"], fanout_id(host, oid, ws), at=at, errors=errors)
     if origin_from in snap["recipients"] and (not only or only == origin_from):
         _own_seq_stub(root, g, oid, origin_from, at, gw, ttl, errors)
@@ -2782,46 +2768,6 @@ def _publish_file(
         g["msgs"] += 1  # counted when the intent completes (also after a crash), never twice
 
 
-def _file_body(
-    g: dict, gw: dict, oid: str, origin_from: str, blob_id: str, name: str, size: int, sha: str, mime: str,
-    ttl: str, at: str, author: dict | None = None,
-) -> dict:  # fmt: skip
-    """The `file` message a member gets."""
-    by, via, phone = _by_via(origin_from, g["host"])
-    body = {
-        "blob_id": blob_id,
-        "name": name,
-        "size": size,
-        "sha256": sha,
-        "text": ttl,
-        "group": gw,
-        "by": by,
-        "via": via,
-        "share": {"kind": "image" if mime.startswith("image/") else "file", "title": ttl, "mime": mime},
-        "origin": {"id": oid, "from": origin_from, "at": at},
-    }
-    if phone:
-        body["phone"] = phone
-    if author:
-        body["author"] = author
-    return body
-
-
-def _file_goes(g: dict, f: dict) -> bool:
-    """May a file shared before still be handed on? A member's own only with its envelope, while it is in the
-    group and before the envelope is too old: the receiver refuses anything else."""
-    from orch import msgsig
-
-    if not f["origin_from"].startswith("ws_") or f["origin_from"] == g["host"]:
-        return True
-    try:
-        at = datetime.fromisoformat(str(f["at"]).replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return False
-    fresh = _now_epoch() - at < msgsig.MAX_AGE_MS / 1000 - 86400
-    return bool(f.get("author")) and f["origin_from"] in _active(g) and fresh
-
-
 def _send_files(root: Path, g: dict, ws: str) -> None:
     """A member who joined later gets the files shared before it came, once, with the number and time they
     had: a number below its own start is shown and changes nothing (G12). The fan-out ids stay the same, so
@@ -2833,28 +2779,15 @@ def _send_files(root: Path, g: dict, ws: str) -> None:
     for f in g.get("files", []):
         if f["origin_from"] == ws:
             continue
-        if not _file_goes(g, f):
+        if not group_authors.file_goes(g, f):
             who = _line((g["members"].get(f["origin_from"]) or {}).get("name") or f["origin_from"], 60)
             stays.append(f"{f['name']} ({who})")
             continue
         what = [f[k] for k in ("oid", "origin_from", "blob_id", "name", "size", "sha", "mime", "ttl", "at")]
-        body = _file_body(g, {**_wire(g), "seq": f["seq"]}, *what, f.get("author"))
+        body = group_authors.file_body(g, {**_wire(g), "seq": f["seq"]}, *what, f.get("author"))
         _send(root, ws, "file", body, g["ticket"], fanout_id(g["host"], f["oid"], ws), at=f["at"])
-    if stays:  # said to the one who came, never silent
-        text = f"Shared before you came and not passed on: {', '.join(stays)}. Ask for it to be shared again."
-        _send(
-            root,
-            ws,
-            "text",
-            {
-                "text": text[:TEXT_MAX],
-                "group": _wire(g),
-                "by": g["host"],
-                "via": "helper",
-                "update": {"kind": "note"},
-            },
-            g["ticket"],
-        )
+    if stays:
+        _send(root, ws, "text", group_authors.not_passed_on(_wire(g), stays), g["ticket"])
     m.pop("files_due", None)
 
 
@@ -2967,7 +2900,7 @@ def receive(root: Path, m: dict) -> dict | None:
         else:
             res = _member_receive(root, st, m)
             if m.get("refused") and not res.get("dropped"):
-                _tell_refused(root, st, m)
+                group_authors.tell_refused(root, st, m)
         if res.get("pass"):
             st["processed"][_pkey(m)] = {"pass": True}
         elif res.get("handled") and not res.get("dropped"):
@@ -3610,66 +3543,6 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
     j["next_seq"] = seq + 1
     _drain(st, j, me)
     return res
-
-
-REFUSED_TOLD_S = 3600  # the group hears at most once an hour that something of one member is not taken here
-
-
-def refused_notice(m: dict, code: str) -> dict | None:
-    """What is kept of a group copy the host sent (its own envelope checked out) but whose author could not be
-    checked (msgtrust): a line of our own words with the copy's id and number, so the later lines do not wait
-    behind it (ORCH-6736). Nothing the message carried is in it, and it names no origin: the member's message
-    still counts as new when it comes again. `refused` is ours alone (_pull takes it off
-    every message that comes in)."""
-    from orch import msgtrust
-
-    if not is_group_message(m) or message_errors(m):
-        return None
-    gw, o = m["body"]["group"], m["body"].get("origin")
-    frm = o.get("from") if isinstance(o, dict) else None
-    names = {x["ws"]: _line(x.get("name") or x["ws"], 60) for x in gw["members"]}
-    if m["from"] != gw["host"] or not _opt(WS_RE, frm):
-        return None
-    who, host = names.get(frm, frm), names.get(gw["host"], gw["host"])
-    what = "a file" if m["type"] == "file" else "a message"
-    why = (
-        f"{host} passed it on without what shows that it is from {who}. {host} needs an orch update, then "
-        f"{who} can send it again."
-        if code == msgtrust.NO_ENVELOPE
-        else f"It could not be shown that it is from {who}. {who} can send it again."
-    )
-    body = {
-        "text": f"{what.capitalize()} from {who} was not taken here. {why}",
-        "group": gw,
-        "by": gw["host"],
-        "via": "helper",
-        "update": {"kind": "note"},
-    }
-    kept = {k: m[k] for k in ("schema", "id", "from", "to", "created_at", "ticket") if k in m}
-    told = {"from": frm, "text": f"did not take {what} from {who}. {why}"}
-    return {**kept, "type": "text", "body": body, "refused": told}
-
-
-def _tell_refused(root: Path, st: dict, m: dict) -> None:
-    """The group hears it too, so the writer and the host know. Bounded per writer: two workspaces never
-    answer each other's notes without end."""
-    gw, r = m["body"]["group"], m["refused"]
-    j = st["joined"].get(_jkey(gw["host"], gw["id"]))
-    if j is None or j["left"] or j["closed"]:
-        return
-    now, told = _now_epoch(), j.setdefault("refused_told", {})
-    if now - float(told.get(r["from"], 0)) < REFUSED_TOLD_S:
-        return
-    told[r["from"]] = now
-    me = _me(root)
-    body = {
-        "text": f"{_own_name(root, st) or me} {r['text']}"[:TEXT_MAX],
-        "group": _wire_joined(j),
-        "by": me,
-        "via": "helper",
-        "update": {"kind": "note"},
-    }
-    _own_sent(j, _send(root, j["host"], "text", body, j.get("ticket")))
 
 
 def _added_back(j: dict, ev: dict | None, me: str, seq) -> bool:
@@ -4369,7 +4242,7 @@ def say_member(
     list; only those helpers are asked."""
     if not text.strip():
         raise Refused("A group message needs text.")
-    _no_secret(root, {"text": text}, "message")
+    group_authors.no_secret(root, {"text": text}, "message")
     me = _me(root)
     with _state(root) as st:
         j = st["joined"].get(_jkey(host, gid))
@@ -4416,7 +4289,7 @@ def share_member(
             "The file changed after you approved it. Nothing was sent. Ask again."
         )  # the proof's bytes
     mime = _checked(data, path.name, True, confirm)
-    _no_secret(root, {"name": path.name, "title": title or ""}, "file name")
+    group_authors.no_secret(root, {"name": path.name, "title": title or ""}, "file name")
     with _state(root) as st:
         j = st["joined"].get(_jkey(host, gid))
         if j is None or j["left"] or j["closed"]:
