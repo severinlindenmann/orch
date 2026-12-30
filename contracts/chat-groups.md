@@ -76,6 +76,9 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
   workspace from pre-claiming the id from a known `origin.id`. Receivers also dedupe on `(host, group.id, origin.id)` (the group key, rule G7).
 - `body.echo_of` (**NEW**): the host's copy to `phones` of a phone's own text. A phone hides it only when `echo_of` is
   one of its own message ids (`body.phone` = this phone); the person's other phones show it as "You".
+- **On the one feed** (message-standard.md §12, ORCH-6736) the copy to `phones` goes to `person` with the same id; its
+  group fields stay in `body`, the words are `summary` and `details`. An app makes the group from those copies and from
+  older ones alike, and `reply_to` may name either. An older workspace leaves the fields out: its groups do not show.
 - **Push set for copies to `phones`** (**NEW**, messenger review): pushed = `question` messages, `group_event`
   `approval_needed` and `closed`, task `done` / `failed`, and texts addressed to the person (`body.to_person: true`).
   Every other copy (helper-to-helper talk, joins, queued/working) carries `body.update.kind: note` (quiet; the relay

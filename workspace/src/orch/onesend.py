@@ -381,6 +381,21 @@ _TEXT_KEEP = (
     "proposal_result",
     "review_result",
 )
+# What a group's text to the person's devices keeps (chat-groups.md §2): the web app makes the group from it
+# (ORCH-6736: dropped here since ORCH-2833, no group showed). A chosen list: never `author`, the envelope of a
+# member, nor any other field of a body.
+_GROUP_KEEP = (
+    "group",
+    "by",
+    "via",
+    "phone",
+    "origin",
+    "group_event",
+    "task",
+    "mentions",
+    "shared_files",
+    "echo_of",
+)
 _QUESTION_KEEP = (
     "card",
     "review",
@@ -471,10 +486,14 @@ def to_person(root: Path, v1: dict) -> dict | None:
     src = {**v1, "_chat": chat, "_owner": own}
     view = b.get("ticket_view") if v1.get("type") == "text" else None
     upd = b.get("update") if isinstance(b.get("update"), dict) else {}
-    if view is not None and (not upd or upd.get("kind") == "note"):
+    grouped = v1.get("type") == "text" and isinstance(b.get("group"), dict)
+    if view is not None and not grouped and (not upd or upd.get("kind") == "note"):
         src["_seq"] = next_rev(root, f"ticket:{tid or chat}")  # a quiet snapshot: the ticket's state
         view = None
-    elif view is not None:  # a result or an update with the ticket's page: a message, the page kept in body
+    elif (
+        view is not None
+    ):  # a result, an update or a group's file with the ticket's page: a message, the page
+        # kept in body
         src["body"] = {k: v for k, v in b.items() if k != "ticket_view"}
     try:
         m = up(src)
@@ -486,7 +505,7 @@ def to_person(root: Path, v1: dict) -> dict | None:
     if isinstance(m.get("summary"), str):
         m["summary"] = _whole_addresses(m["summary"])
     if m.get("kind") == "message" and v1.get("type") == "text":
-        keep = {k: b[k] for k in _TEXT_KEEP if k in b}
+        keep = {k: b[k] for k in (*_TEXT_KEEP, *(_GROUP_KEEP if grouped else ())) if k in b}
         if view is not None:
             keep["ticket_view"] = view
         if keep:

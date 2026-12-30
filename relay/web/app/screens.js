@@ -227,6 +227,12 @@
     out.push(...outLines(t ? t.ws : ws, t ? t.ticket : null));
     for (const m of v2Of(ws, t ? t.ticket : null)) {
       if (m.kind === 'message' && ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // shown as the card's label
+      const g = R.groupBody(m), o = g && g.by === 'you' && g.origin; // the group's copy of a person's text (ORCH-6736): as above
+      if (o) {
+        const mine = o.from === 'dashboard' || isMine(o.from);
+        if (!D.messages.some((it) => it.message.id === o.id || it.message.id === g.echo_of)) out.push({ k: mine ? 'me' : 'other', at: m.created_at, text: R.groupText(m), id: m.id, who: SOMEONE, delivered: true });
+        continue;
+      }
       out.push({ k: 'v2', at: m.created_at, id: m.id, m });
     }
     const seen = new Set();
