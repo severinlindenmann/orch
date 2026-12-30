@@ -13,7 +13,7 @@ function ctx(store = new Map()) {
   const input = {value:'', focus() {}}, to = {value:'next'}, sent = [], ids = [], toasts = [], waiting = [];
   let n = 0;
   const c = {sessionStorage:{getItem:k => store.get(k) ?? null, setItem:(k, v) => store.set(k, v), removeItem:k => store.delete(k)}, newActId:() => 'click-' + store.size + '-' + (++n) + '-' + Math.random(),
-    window:{orch:{toast:t => toasts.push(t)}}, h:(tag, attrs, ...kids) => ({tag, attrs, kids}), spUi:{addFiles:[]}, URL:{revokeObjectURL() {}}, render() {}, spStageWord:s => s, spReadFiles:async files => files.map(f => ({name:f.name})),
+    window:{orchBoot:() => c.boot, orch:{toast:t => toasts.push(t)}}, h:(tag, attrs, ...kids) => ({tag, attrs, kids}), spUi:{addFiles:[]}, URL:{revokeObjectURL() {}}, render() {}, spStageWord:s => s, spReadFiles:async files => files.map(f => ({name:f.name})),
     document:{activeElement:null, body:null, querySelector:q => q.startsWith('[data-sp-add-in') ? input : to},
     spDo:(op, args, said, undo, sid, o) => { sent.push(args); ids.push(o?.id); return new Promise(ok => waiting.push(ok)); }};
   vm.createContext(c);
@@ -86,4 +86,17 @@ test('Finish with a helper at work: plain words and a button to that helper (ORC
   assert.equal(failed({text:'A helper works on STU-162 in this space. Let it finish or stop it first, then finish the space.'}), true);
   assert.doesNotMatch(toasts[0][0], /orch run/);
   return toasts[0][2]().then(() => assert.deepEqual(opened, ['t_1']));
+});
+
+test('the dashboard restarted before the reload: the task on its way is named, the ones not sent yet go on', async () => {
+  const store = new Map(), before = ctx(store);
+  before.c.boot = 'one';
+  for (const w of ['Alpha', 'Beta', 'Gamma']) await before.enter(w);
+  const after = ctx(store);
+  after.c.boot = 'two';
+  after.c.spAddResume();
+  await after.settle();
+  await after.answer({ok:true}); await after.answer({ok:true});
+  assert.equal(after.sent.map(a => a.text).join(), 'Beta,Gamma');
+  assert.match(after.toasts[0], /“Alpha” may be missing/);
 });

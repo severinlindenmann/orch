@@ -804,8 +804,9 @@ function spAddResume(now = Date.now()) {
   if (!Array.isArray(kept)) return;
   for (const x of kept) {
     if (!x || !x.id || !x.sid || !x.text || !(now - x.at < SP_ADD_AGAIN)) continue;
-    // its pictures are gone with the page, and it may be saved with them already: said, never sent a second time without
-    if (x.pics) window.orch.toast('“' + x.text + '” may be missing: it had a file with it. Look in the list, and add it again if it is not there.', 'error');
+    // its pictures are gone with the page, or the dashboard restarted since and forgot the click: it may be saved already,
+    // so it is said, never sent a second time
+    if (x.pics || (x.sent && x.boot !== (window.orchBoot?.() || ''))) window.orch.toast('“' + x.text + '” may be missing' + (x.pics ? ': it had a file with it' : '') + '. Look in the list, and add it again if it is not there.', 'error');
     else spAddPush({id:x.id, sid:x.sid, text:x.text, stage:x.stage, at:x.at, files:[]});
   }
   spAddKeep();
@@ -824,8 +825,10 @@ function spAddTask(sid) {
   render();
   input.focus();
 }
-async function spAddOne({id, sid, text, stage, files}) {
+async function spAddOne(x) {
+  const {id, sid, text, stage, files} = x;
   const list = files.length ? await spReadFiles(files.map(f => f.file)) : [];
+  x.boot = window.orchBoot?.() || ''; x.sent = true; spAddKeep();  // from here on it may be saved, also when no answer comes
   const r = list && await spDo('space.todo', {space:sid, text, stage, ...(list.length ? {files:list} : {})}, 'Added to ' + spStageWord(stage) + (list.length ? ' with ' + (list.length === 1 ? 'a file' : list.length + ' files') : ''), undefined, sid, {id});
   const box = () => document.querySelector('[data-sp-add-in="' + sid + '"]');
   if (!r) {  // refused: the words and pictures come back, in front of what was typed since

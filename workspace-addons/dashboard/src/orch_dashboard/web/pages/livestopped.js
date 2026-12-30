@@ -203,20 +203,33 @@ if (typeof module === 'object' && module.exports) {
   // ("Start fresh with this message instead."): they go onto the ticket first, then the helper starts and reads them.
   // A "!" line is for this computer, so it stays in the box. Returns the steps before the start, null = stop.
   const freshBox = id => (typeof liveMsgBoxes === 'object' ? liveMsgBoxes.get(id + ':stopped')?.composer : null) || null;
+  const freshMaking = new Set(), freshMade = new Map();  // ticket id -> {sig, text}: files on the ticket already, their message not sent yet
   window.liveFreshBefore = async function liveFreshBefore(id, ops) {
     if (!freshOpen.has(id) || !ops.some(([op, a]) => op === 'run.start' && a.fresh)) return [];
-    const words = String((typeof liveMsgDraft === 'object' && liveMsgDraft.get(id)) || '').trim(), files = freshBox(id)?.files?.() || [];
+    if (freshMaking.has(id)) return null;  // a second press while the files go up
+    const words = String((typeof liveMsgDraft === 'object' && liveMsgDraft.get(id)) || '').trim();
+    let files = freshBox(id)?.files?.() || [];
     if (!files.length && (!words || words === '!' || liveBang(words) !== null)) return [];
+    if (files.some(f => f.failed || f.progress < 100)) { window.orch?.toast?.('Wait for the files to finish uploading.', 'error'); return null; }
     let text = liveStoppedText(words);
+    const sig = JSON.stringify([text, files.map(f => [f.name, f.size, String(f.url || '').length])]);
+    if (freshMade.get(id)?.sig === sig) return [['run.send', {ticket:id, text:freshMade.get(id).text}]];
+    // long words go whole as a file, as the box's own Send does
+    if (typeof TALK_TYPED_MAX === 'number' && text.length > TALK_TYPED_MAX) { files = [...files, window.UI.composerLongFile(text)]; text = ''; }
     if (files.length) {
-      const kept = await ticketAttachFiles(id, files);
-      if (!kept.ok) { window.orch?.toast?.(kept.text || 'The files were not added, so no helper started. Try again.', 'error'); return null; }
-      text = ticketTalkText(text, kept.names);
+      freshMaking.add(id);
+      try {
+        const kept = await ticketAttachFiles(id, files);
+        if (!kept.ok) { window.orch?.toast?.(kept.text || 'The files were not added, so no helper started. Try again.', 'error'); return null; }
+        text = ticketTalkText(text, kept.names);
+        freshMade.set(id, {sig, text});
+      } finally { freshMaking.delete(id); }
     }
     return [['run.send', {ticket:id, text}]];
   };
   // the message is on the ticket: the box is empty again
   window.liveFreshSent = function liveFreshSent(id, text) {
+    freshMade.delete(id);
     freshBox(id)?.clear?.();
     if (window.oneDraft) window.oneDraft(id, ''); else if (typeof liveMsgDraft === 'object') liveMsgDraft.delete(id);
     if (typeof liveChatNote === 'function') liveChatNote(id, text);

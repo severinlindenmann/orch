@@ -548,7 +548,7 @@ def search(
     want = [w.casefold() for w in words.split()]
     out = []
     for e in items(root):
-        if since and e["came_at"][:10] < since:
+        if since and local_minute(e["came_at"])[:10] < since:
             continue
         if source and e.get("source") != source:
             continue

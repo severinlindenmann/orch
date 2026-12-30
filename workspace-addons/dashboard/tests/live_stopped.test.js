@@ -183,8 +183,31 @@ test('ORCH-6731: files in the box go along; when they cannot be added nothing st
   c.liveMsgBoxes.set('t_1:stopped', {composer: {files: () => [file]}});
   c.liveMsgDraft.set('t_1', 'Look');
   fresh();
-  assert.deepEqual(plain(await c.window.liveFreshBefore('t_1', FRESH)), [['run.send', {ticket: 't_1', text: 'Look + a.png'}]]);
   ok = false;
   assert.equal(await c.window.liveFreshBefore('t_1', FRESH), null);
   assert.deepEqual(toasts, ['Too big']);
+  ok = true;
+  assert.deepEqual(plain(await c.window.liveFreshBefore('t_1', FRESH)), [['run.send', {ticket: 't_1', text: 'Look + a.png'}]]);
+});
+
+test('ORCH-6731: Fresh start with files: one upload for a double press and a retry, none while they load, long words as a file', async () => {
+  let ups = 0, files = [{name: 'a.png', progress: 50}], open;
+  const gate = new Promise(r => { open = r; }), got = [];
+  const {c, fresh} = stoppedPage({TALK_TYPED_MAX: 1500, ticketTalkText: (t, names) => t + '+' + names,
+    ticketAttachFiles: async (id, f) => { ups++; got.push(f.map(x => x.name).join()); await gate; return {ok: true, names: f.map(x => x.name)}; }});
+  c.window.orch = {toast() {}};
+  c.window.UI = {composerLongFile: () => ({name: 'long.md', progress: 100})};
+  c.liveMsgBoxes.set('t_1:stopped', {composer: {files: () => files, clear() { files = []; }}});
+  fresh();
+  assert.equal(await c.window.liveFreshBefore('t_1', FRESH), null, 'still loading');
+  files = [{name: 'a.png', progress: 100}];
+  const one = c.window.liveFreshBefore('t_1', FRESH);
+  assert.equal(await c.window.liveFreshBefore('t_1', FRESH), null, 'the second press');
+  open();
+  const ops = plain(await one);
+  assert.deepEqual(plain(await c.window.liveFreshBefore('t_1', FRESH)), ops, 'a retry sends the same message');
+  assert.equal(ups, 1);
+  c.window.liveFreshSent('t_1', 'x');
+  c.liveMsgDraft.set('t_1', 'w'.repeat(3000));
+  assert.deepEqual(plain(await c.window.liveFreshBefore('t_1', FRESH)), [['run.send', {ticket: 't_1', text: '+long.md'}]]);
 });
