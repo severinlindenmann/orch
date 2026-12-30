@@ -136,6 +136,71 @@ def test_the_browser_never_starts_the_way_sites_refuse(tmp_path, monkeypatch):
     assert "ANTHROPIC_API_KEY" not in env and env["LC_ALL"] == "C" and env["DISPLAY"] == ":5"
 
 
+def test_a_site_without_https_is_not_stopped_by_a_warning_nobody_can_answer(tmp_path):
+    """The mode as Chromium turns it on by itself; the real thing: test_a_site_with_only_http_opens."""
+    args = realbrowser.Browser(tmp_path).args("chromium", 4567, 9)
+    assert [a for a in args if a.startswith("--disable-features=")] == [
+        "--disable-features=HttpsFirstBalancedModeAutoEnable"
+    ]
+
+
+BLOCKED = "FATAL:zygote_host_impl_linux.cc No usable sandbox! If you are running on Ubuntu 23.10+"
+
+
+def blocked_sandbox(folder, monkeypatch):
+    """The looked-after browser on a Linux that blocks its sandbox: nothing starts, the reason is in the state."""
+    (folder / "browser.log").write_text(BLOCKED)
+    why = realbrowser.Browser._why(folder / "browser.log")
+    st = {"running": True, "pid": 1, "browser": "closed", "why": why}
+    monkeypatch.setattr(shared, "ensure", lambda _root: 4242)
+    monkeypatch.setattr(shared, "status", lambda _root: st)
+    return why
+
+
+def test_a_blocked_sandbox_is_said_with_what_to_do(ws, folder, capsys, monkeypatch):
+    why = blocked_sandbox(folder, monkeypatch)
+    assert "sandbox is blocked" in why and "orch browse locked on" in why
+    monkeypatch.setattr(shared, "locked", lambda _root: False)
+    for what in ("start", "status"):
+        assert cli.main(["real", what]) == 0
+        out = capsys.readouterr().out
+        assert why in out and "ready" not in out and ".." not in out
+
+
+def test_a_page_on_a_blocked_sandbox_says_why_and_no_number(ws, folder, monkeypatch):
+    import playwright.sync_api as pw
+
+    from orch_browse import use
+
+    why = blocked_sandbox(folder, monkeypatch)
+
+    class Refuses:
+        chromium = property(lambda self: self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def connect_over_cdp(self, *_a, **_k):
+            raise pw.Error("BrowserType.connect_over_cdp: Unexpected status 503 when connecting to http://127.0.0.1")
+
+    monkeypatch.setattr(pw, "sync_playwright", Refuses)
+    assert use.command(ws, A, "open", ["https://example.com"]) == (2, why)
+
+
+def test_the_browsers_error_page_does_not_count_as_opened(folder):
+    from orch_browse import use
+
+    page = types.SimpleNamespace(url="chrome-error://chromewebdata/", goto=lambda *_a, **_k: None)
+    tab = types.SimpleNamespace(
+        page=page, context=types.SimpleNamespace(pages=[page]), settle=lambda _b: None, look=lambda: "Page:  ()"
+    )
+    with pytest.raises(use.Stop, match="did not open"):
+        use._step(tab, folder, "open", ["http://plain.example.com"])
+
+
 def test_ubuntus_snap_is_not_taken(tmp_path, monkeypatch):
     monkeypatch.setattr(realbrowser, "mac", lambda: False)
     script = tmp_path / "chromium-browser"
@@ -370,3 +435,29 @@ def test_only_one_process_looks_after_it_and_it_closes_when_nobody_uses_it(up, s
             up.folder
         )  # the door stays: the next use opens it again
         assert p.chromium.connect_over_cdp(e).contexts[0].new_page().goto(site + "/").ok
+
+
+@real
+def test_a_site_with_only_http_opens(tmp_path):
+    """neverssl.com and the like: https is refused, http answers. A proxy plays the site, no internet."""
+
+    class Proxy(_Site):
+        def do_CONNECT(self):
+            self.send_response(502)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            self.close_connection = True
+
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    b = realbrowser.Browser(tmp_path / "b")
+    try:
+        b.start(s.server_address[1], tmp_path / "log")
+        with _pw() as p:
+            page = p.chromium.connect_over_cdp(b.ws_url).contexts[0].new_page()
+            page.goto("http://plain.example.com/", wait_until="domcontentloaded", timeout=20_000)
+            assert page.title() == "t" and page.url == "http://plain.example.com/"
+    finally:
+        b.stop()
+        s.shutdown()
+        s.server_close()
