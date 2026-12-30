@@ -130,6 +130,21 @@ def test_places_no_ticket_may_open(proj, tid, home):
     assert not tickets.load(proj, tid)["questions"]
 
 
+@pytest.mark.parametrize(
+    "spelled",
+    # ORCH-6767: the computer reads all of these as itself, so they are refused in the same words as 127.0.0.1
+    ["127.1", "127.0.1", "2130706433", "0x7f000001", "0x7f.0.0.1", "0177.0.0.1", "127.1:8000", "0", "0xa9fea9fe"],
+)
+def test_every_spelling_of_this_computers_own_address_is_refused(spelled):
+    with pytest.raises(Refused, match="^That address is this computer itself"):
+        sandbox_allow.address(spelled)
+
+
+def test_another_computers_address_is_still_one_to_ask_for():
+    for a in ("8.8.8.8", "134744072", "1password.com", "0x.example.com", "photos.example.com:8443"):
+        assert sandbox_allow.address(a) == a
+
+
 def test_a_folder_that_is_gone_a_link_or_a_workspace_stays_closed(proj, tid, home):
     pics = home / "Pictures"
     (pics / "way").symlink_to(home / "Pictures" / "Shop photos")

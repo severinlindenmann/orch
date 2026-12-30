@@ -16,9 +16,9 @@ An address opens and closes at once (sandbox_proxy asks `addresses`). Both end w
 from __future__ import annotations
 
 import contextlib
-import ipaddress
 import json
 import os
+import socket
 import sys
 import unicodedata
 from pathlib import Path
@@ -90,9 +90,9 @@ def address(text: str) -> str:
         raise Refused("Give the address alone, e.g. --address photos.example.com (with :port when not web).")
     host = v.partition(":")[0]
     own = host == "localhost" or host.endswith((".localhost", ".invalid"))
-    with contextlib.suppress(ValueError):
-        ipaddress.ip_address(host)
-        own = own or sandbox_proxy._own_address(host)
+    # the computer also reads 127.1, 2130706433 and 0x7f000001 as numbers: judge what it would connect to (ORCH-6767)
+    with contextlib.suppress(OSError):
+        own = own or sandbox_proxy._own_address(socket.inet_ntoa(socket.inet_aton(host)))
     if own:
         raise Refused("That address is this computer itself. A ticket cannot be allowed to reach it.")
     return v
