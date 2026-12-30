@@ -41,6 +41,7 @@ ENDED_MS = 7 * wire.DAY_MS
 FUTURE_MS = 5 * 60_000
 LOGIN_LEAST = 4  # a shorter value would be hidden in ordinary words
 ALONE = ".orch-no-spare"  # in the home folder: orch.spare does not use this computer
+LEAVE_S = 15  # `leave` waits this long for a running command to stop
 OFF = {"v": 1, "on": False, "until": None, "addresses": [], "programs": []}
 _LOGIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
@@ -60,27 +61,50 @@ def now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def machine() -> Path:
+    """Where the marks for the whole machine are: every account can see a name there, also of a private home."""
+    return Path(os.environ.get("ORCH_MACHINE_DIR") or "/var/tmp")
+
+
+def _mark() -> Path:
+    """This account gives network reach: orch.spare takes no session on the machine while it is there."""
+    return machine() / f"orch-no-spare.{getattr(os, 'getuid', lambda: 0)()}"
+
+
+def _make_mark() -> None:
+    """A folder, so nothing is written through a name somebody else made. Its time is renewed: systems clear out
+    what nobody touched for weeks."""
+    _mark().mkdir(exist_ok=True)
+    os.utime(_mark())
+
+
 def shares_power(homes: list[Path] | None = None) -> Path | None:
-    """The folder that shows this machine works as a spare computer, under any account orch can look into."""
+    """What shows this machine works as a spare computer: its folder in a home orch can look into, or the mark a
+    session of any account leaves for the whole machine."""
     if homes is None:
         homes = [Path.home()]
         for top in ("/home", "/Users"):
             with contextlib.suppress(OSError):
                 homes += sorted(Path(top).iterdir())
-    for h in homes:
+    places = [h / "orch-spare" for h in homes]
+    with contextlib.suppress(OSError):
+        places += sorted(machine().glob("orch-spare.*"))
+    for p in places:
         with contextlib.suppress(OSError):
-            if (h / "orch-spare").is_dir():
-                return h / "orch-spare"
+            if p.is_dir():
+                return p
     return None
 
 
 def escaped(text: object) -> str:
-    """One field of the log: nothing in it can start a line of its own or hide a part of one."""
+    """One field of the log: nothing in it can start a line of its own, hide a part of one or end the field."""
     out = []
     for c in str(text):
         o = ord(c)
         if c == "\\":
             out.append("\\\\")
+        elif c == "|":  # between two fields of a line
+            out.append("\\|")
         elif (
             o < 32
             or 127 <= o < 160
@@ -146,7 +170,8 @@ class Computer:
         with self._lock, statefile.locked(self.folder / ".state.lock", wait=20, error=Refused):
             st = {"v": 1, "seen": {}, "ended": {}, "answers": {}, "tickets": {}, **self._read("state.json")}
             yield st
-            self._write("state.json", st)
+            if (self.folder / "keys.json").exists():  # after `leave` nothing is written again
+                self._write("state.json", st)
 
     # -------------------------------------------------------------- what the person decides
 
@@ -226,6 +251,13 @@ class Computer:
             raise Refused(f"Network reach does not turn on here. {why}")
         with contextlib.suppress(OSError):
             (Path.home() / ALONE).touch()
+        try:
+            _make_mark()
+        except OSError as e:
+            raise Refused(
+                f"Network reach does not turn on here: {_mark()} cannot be made ({e.strerror}). It keeps this "
+                "computer from sharing its computing power."
+            ) from None
         self._change(on=True)
         self.note("Switched on by this computer's person.")
 
@@ -309,6 +341,7 @@ class Computer:
             k = self._read("keys.json")
             m = self._read_request(env, k)
             rid = m["id"]
+            self._renew_mark()
             with self._state() as st:
                 if rid in st["seen"]:
                     raise wire.Bad("replayed", "came a second time")
@@ -328,7 +361,7 @@ class Computer:
             return self._end(m, body)
         return self._run(m, body)
 
-    def _end(self, m: dict, body: dict) -> str:
+    def _end(self, m: dict, body: dict) -> str | None:
         tid = body["ticket"]["id"]
         with self._state() as st:
             st["ended"][tid] = max(m["created_ms"], st["ended"].get(tid, 0))
@@ -379,7 +412,7 @@ class Computer:
         except Refused:  # settings nobody can read: never taken for on
             return "off"
 
-    def _run(self, m: dict, body: dict) -> str:
+    def _run(self, m: dict, body: dict) -> str | None:
         rid, tid, had = m["id"], body["ticket"]["id"], {"rev": -1, "values": {}}
         try:
             had = self._logins()
@@ -396,7 +429,8 @@ class Computer:
             return self._answer(m, "refused", why)
         try:
             with self._state() as st:  # what a crash leaves behind tells the next start what ran
-                st["seen"][rid].update({"running": m, "body": body})
+                seen = st["seen"].setdefault(rid, {"at_ms": self.clock(), "action": m["action"]})
+                seen.update({"running": m, "body": body})
                 # every login this ticket ever got: its work folder may hold it
                 got = {*st["tickets"].get(tid, {}).get("given", []), *body["args"].get("logins", [])}
                 a, ok = body["allow"], body["ok"]
@@ -408,7 +442,7 @@ class Computer:
             if self._stop(body, had["rev"]):
                 self._remove(tid)
 
-    def _run_now(self, m: dict, body: dict, stored: dict) -> str:
+    def _run_now(self, m: dict, body: dict, stored: dict) -> str | None:
         rid, tid, args = m["id"], body["ticket"]["id"], body["args"]
         try:  # no command without its line in the log
             os.close(
@@ -473,9 +507,12 @@ class Computer:
 
     def _answer(
         self, m: dict, status: str, reason: str | None = None, shown: tuple[dict, bytes] | None = None
-    ) -> str:
-        """Made once and kept: the same bytes are sent until the relay has them."""
+    ) -> str | None:
+        """Made once and kept: the same bytes are sent until the relay has them. None: network reach was removed
+        here meanwhile, so there is no key to sign with and nobody to send it."""
         k = self._read("keys.json")
+        if "device" not in k:
+            return None
         r = {
             "v": 1, "id": mc.new_id("ra_"), "from": k["device"], "to": m["from"], "type": "reach_result",
             "reply_to": m["id"], "status": status, "created_ms": self.clock(),
@@ -532,6 +569,7 @@ class Computer:
     def tidy(self) -> None:
         """Called again and again: the sandbox of a ticket whose reach is over goes, also when nobody says so."""
         now, s = self.clock(), self.settings()
+        self._renew_mark()
         off = s["on"] is not True or not s["until"] or wire.over(s["until"], now)
         st, rev = self._read("state.json"), self._logins()["rev"]
         for tid, t in st.get("tickets", {}).items():
@@ -557,6 +595,19 @@ class Computer:
             with self._state() as st:
                 st["tickets"].pop(tid, None)
 
+    def _renew_mark(self) -> None:
+        """While this account has network reach (`on` left its note), the mark for the machine stays fresh."""
+        with contextlib.suppress(OSError):
+            if (Path.home() / ALONE).exists():
+                _make_mark()
+
+    def _still_running(self) -> bool:
+        """A command of any program on this folder, not only of this one: `leave` is its own program."""
+        try:
+            return any("running" in x for x in self._read("state.json").get("seen", {}).values())
+        except Refused:  # nobody can read it: there is nothing to wait for
+            return False
+
     # -------------------------------------------------------------- belonging to a workspace
 
     def make_keys(self) -> dict:
@@ -577,14 +628,21 @@ class Computer:
         self._write("keys.json", {**k, "device": device, "workspace": ws})
 
     def leave(self) -> None:
-        """Everything but the log goes: the log is the person's."""
+        """Everything but the log goes: the log is the person's. A running command is stopped first."""
         self._change(on=False)
-        for name in ("keys.json", "logins.json", "state.json", "settings.json"):
-            (self.folder / name).unlink(missing_ok=True)
+        until = time.monotonic() + LEAVE_S
+        # its own program stops the command and writes its line
+        while self._still_running() and time.monotonic() < until:
+            time.sleep(0.05)
+        with self._lock, statefile.locked(self.folder / ".state.lock", wait=20, error=Refused):
+            for name in ("keys.json", "logins.json", "state.json", "settings.json"):
+                (self.folder / name).unlink(missing_ok=True)
         for d in ("tickets", "system"):
             shutil.rmtree(self.folder / d, ignore_errors=True)
         with contextlib.suppress(OSError):
             (Path.home() / ALONE).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            _mark().rmdir()
         self.note("Network reach was removed here. Only this log stays.")
 
 

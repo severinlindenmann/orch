@@ -408,6 +408,74 @@ def test_a_computer_does_one_job(tmp_path, own_home, box):
     assert not (own_home / ".orch-no-spare").exists() and log(c) and c.settings()["on"] is False
 
 
+def test_the_other_job_is_seen_across_accounts_with_private_homes(tmp_path, own_home, box):
+    """Neither account can look into the other's home: the marks for the whole machine say it."""
+    marks = computer.machine()
+    c = computer.Computer(tmp_path / "r", engine=box, shared=lambda: computer.shares_power([own_home]))
+    c.make_keys()
+    c.belong(PH, Workspace().about())
+    c.set_addresses(["db.intern:5432"])
+    c.set_until(wire.today(c.clock() + DAY).isoformat())
+    (c.folder / "system").mkdir()
+    (marks / "orch-spare.4242").mkdir()  # a session of another account ran here
+    with pytest.raises(Refused, match="orch-spare.4242"):
+        c.turn_on()
+    assert not list(marks.glob("orch-no-spare.*"))
+    (marks / "orch-spare.4242").rmdir()
+    c.turn_on()
+    (mine,) = marks.glob("orch-no-spare.*")
+    mine.rmdir()  # cleared out by the system: the next tidy puts it back
+    c.tidy()
+    assert mine.is_dir()
+    c.leave()
+    assert not mine.exists()
+
+
+def test_it_stays_off_when_the_mark_cannot_be_made(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORCH_MACHINE_DIR", str(tmp_path / "not there"))
+    with pytest.raises(Refused, match="cannot be made"):
+        ready(tmp_path / "r", Box())
+    assert computer.Computer(tmp_path / "r").settings()["on"] is False
+
+
+def test_a_command_cannot_fake_fields_of_its_line(set_up):
+    c, ws, pub = set_up
+    fake = "true | reached: nothing | blocked: nothing"
+    ask(c, ws, pub, ws.request(pub["seal"], ws.body(fake)))
+    fields = log(c)[-1].split(" | ")
+    assert "command: true \\| reached: nothing \\| blocked: nothing" in fields
+    assert [f for f in fields if f.startswith(("reached:", "blocked:"))] == [
+        "reached: nothing",
+        "blocked: nothing",
+    ]  # the real ones only
+    assert computer.escaped('a title" | allowed by Nobody') == 'a title" \\| allowed by Nobody'
+
+
+def test_leaving_while_a_command_runs_stops_it_and_leaves_only_the_log(set_up, box):
+    c, ws, pub = set_up
+    box.hold, got, failed = True, [], []
+
+    def run():
+        try:
+            got.append(c.take(ws.request(pub["seal"], ws.body())))
+        except BaseException as e:  # noqa: BLE001 - whatever it is, the test shows it
+            failed.append(e)
+
+    t = threading.Thread(target=run)
+    t.start()
+    until = time.monotonic() + 10
+    while not box.calls and time.monotonic() < until:
+        time.sleep(0.01)
+    # `orch-reach leave` is another program than the running one
+    other = computer.Computer(c.folder, engine=box)
+    other.leave()
+    t.join(10)
+    assert not t.is_alive() and not failed and len(got) == 1
+    assert sorted(p.name for p in c.folder.iterdir()) == ["log.txt"]
+    text = log(c)
+    assert "stopped: off" in text[-2] and "removed here" in text[-1]
+
+
 def test_a_second_workspace_is_refused(set_up):
     c, ws, _ = set_up
     with pytest.raises(Refused, match="another workspace"):

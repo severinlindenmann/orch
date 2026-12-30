@@ -97,8 +97,9 @@ _popen = subprocess.Popen  # tests replace nothing here: they put their own `ssh
 
 # A computer kept for another job says so with this file; then it takes no session (contracts/reach.md §1).
 _BASE = (
-    'if [ -e "$HOME/.orch-no-spare" ]; then\n'
-    '  echo "it is kept for another job and shares no computing power" >&2; exit 3; fi\n'
+    'm="${ORCH_MACHINE_DIR:-/var/tmp}"\n'  # the mark of another account counts too: its home may be private
+    'for f in "$HOME/.orch-no-spare" "$m"/orch-no-spare.*; do if [ -e "$f" ]; then\n'
+    '  echo "it is kept for another job and shares no computing power" >&2; exit 3; fi; done\n'
     'b="$HOME/orch-spare"; mkdir -p "$b" || exit 3\n'
 )
 _LIVE = (
@@ -124,6 +125,8 @@ PLACE = (
     'for d in $(find "$b" -mindepth 1 -maxdepth 1 -type d -mtime +"$3" -name "*-????????"); do\n'
     '  live "$d" || rm -rf "$d"; done\n'
     '[ "$(count)" -ge "$2" ] && { echo full; exit 0; }\n'
+    # for the whole machine: network reach does not turn on beside this, whatever account asks
+    'mkdir -p "$m/orch-spare.$(id -u)" 2>/dev/null; touch "$m/orch-spare.$(id -u)" 2>/dev/null\n'
     'mkdir "$b/$1" && echo 0 > "$b/$1/.live" && echo ok\n'
 )
 FILES = 'j="$HOME/orch-spare/$1"; mkdir "$j/tree" && tar -xf - -C "$j/tree"\n'

@@ -33,7 +33,11 @@ orch looks before each command that these limits really hold. Where one does not
 is deleted when its reach ends, when you switch off, and on the last day.
 
 A computer does one job: one that is a spare computer cannot turn network reach on, and one with network reach is
-refused as a spare computer.
+refused as a spare computer. This also holds between two accounts that cannot look into each other's home: each job
+leaves a mark in `/var/tmp` (`orch-no-spare.<account number>` for network reach, `orch-spare.<account number>` for
+shared computing power). If network reach says this computer shares its computing power although it no longer does,
+delete the folder it names. A program that is given a `/var/tmp` of its own does not see these marks, so do not run
+either job that way.
 
 ## Where things are
 

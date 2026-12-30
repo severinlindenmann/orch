@@ -56,6 +56,8 @@ def world(proj, run, new_ticket, tmp_path, monkeypatch):
     (fake / "agent.sh").write_text(AGENT)
     (fake / "one").mkdir()
     monkeypatch.setenv("FAKE_SSH", str(fake))
+    (fake / "machine").mkdir()
+    monkeypatch.setenv("ORCH_MACHINE_DIR", str(fake / "machine"))  # never the real /var/tmp
     monkeypatch.setenv("PATH", f"{fake / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(spare, "path", lambda: tmp_path / "computers.json")
     for limit in ("MIN_DISK_GB", "MIN_MEM_GB", "HOME_MIN_MEM_GB"):

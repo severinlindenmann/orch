@@ -66,6 +66,8 @@ def world(tmp_path, monkeypatch):
     for host in ("one", "two"):
         (fake / host).mkdir()
     monkeypatch.setenv("FAKE_SSH", str(fake))
+    (fake / "machine").mkdir()
+    monkeypatch.setenv("ORCH_MACHINE_DIR", str(fake / "machine"))  # never the real /var/tmp
     monkeypatch.setenv("PATH", f"{fake / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.delenv("ORCH_ROOT", raising=False)
     monkeypatch.setattr(spare, "path", lambda: tmp_path / "home" / "spare-computers.json")
@@ -185,6 +187,16 @@ def test_a_computer_kept_for_another_job_takes_no_session(world):
     got = spare.look({"name": "one", "ssh": "one", "sessions": 2})
     assert got["ok"] is False and "kept for another job" in got["why"]
     assert not (fake / "one" / "orch-spare").exists()  # the look leaves nothing behind either
+
+
+def test_the_machine_is_marked_for_the_other_job_across_accounts(world):
+    """A second account with a private home cannot be looked into: the marks for the whole machine count."""
+    fake, _ = world
+    assert spare._ssh("one", spare.PLACE, "first", "1")[1].strip() == "ok"  # noqa: SLF001
+    assert list((fake / "machine").glob("orch-spare.*"))  # network reach looks for this
+    (fake / "machine" / "orch-no-spare.4242").mkdir()  # another account gives network reach
+    got = spare.look({"name": "one", "ssh": "one", "sessions": 2})
+    assert got["ok"] is False and "kept for another job" in got["why"]
 
 
 def test_the_last_place_is_given_once(world):
