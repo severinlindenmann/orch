@@ -12,8 +12,7 @@ The rule, every part must hold (one plain 404 for every refusal, so it says noth
   a secret or a sign-in (`allowed`): the same rule decides whether a step's change is offered at all;
 - its kind is on the list (plain text and code, or a picture, sound, video or PDF; no SVG);
 - it is a plain file of at most MAX_TEXT (text) or MAX_MEDIA (the rest) bytes; text must read as UTF-8.
-Text and every change are scrubbed by the same hider as the Chat's steps before they leave (secrets hidden on the
-whole text first, then cut at a line end).
+Text and changes are shown as they are (ORCH-6743); a longer text is cut at a line end.
 """
 
 from __future__ import annotations
@@ -177,9 +176,9 @@ MEDIA_CSP = "default-src 'none'; img-src 'self'; media-src 'self'; sandbox"
 PAGE_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
 
 
-def file(root: Path, tid: str, rel: str, hide, raw: bool = False) -> tuple[int, bytes, str, dict]:
+def file(root: Path, tid: str, rel: str, raw: bool = False) -> tuple[int, bytes, str, dict]:
     """(code, body, content type, headers) of one workspace file the ticket's session touched (see the rule above).
-    raw: a web page as itself (text/html, scrubbed), for a frame that runs no script and loads nothing (PAGE_CSP)."""
+    raw: a web page as itself (text/html), for a frame that runs no script and loads nothing (PAGE_CSP)."""
     if not isinstance(rel, str) or not 0 < len(rel) <= 1024 or not allowed(rel) or kind(rel) is None:
         return NOT_FOUND
     try:
@@ -217,7 +216,6 @@ def file(root: Path, tid: str, rel: str, hide, raw: bool = False) -> tuple[int, 
         text = body[:limit].decode("utf-8", errors="ignore" if cut else "strict")
     except UnicodeDecodeError:
         return NOT_FOUND
-    text = hide(text)
     if cut:
         text = text[: text.rfind("\n")] if "\n" in text else ""
     if raw:
@@ -228,8 +226,8 @@ def file(root: Path, tid: str, rel: str, hide, raw: bool = False) -> tuple[int, 
     return 200, json.dumps(data).encode(), "application/json", {}
 
 
-def change(root: Path, tid: str, step: str, hide) -> tuple[int, bytes, str, dict]:
-    """(code, body, content type, headers) of what one edit step of the ticket's session changed, scrubbed."""
+def change(root: Path, tid: str, step: str) -> tuple[int, bytes, str, dict]:
+    """(code, body, content type, headers) of what one edit step of the ticket's session changed."""
     if not isinstance(step, str) or not 0 < len(step) <= 64:
         return NOT_FOUND
     try:
@@ -241,7 +239,7 @@ def change(root: Path, tid: str, step: str, hide) -> tuple[int, bytes, str, dict
     # the same rule as a file: inside the workspace, every part of its path allowed
     if s is None or not s.get("change") or where.get("outside") or not allowed(where.get("path", "")):
         return NOT_FOUND
-    lines = hide(str(s["change"])).split("\n")
+    lines = str(s["change"]).split("\n")
     cut = len(lines) > CHANGE_LINES
     data = {
         "found": True,
