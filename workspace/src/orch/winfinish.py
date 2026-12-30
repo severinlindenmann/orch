@@ -44,7 +44,7 @@ from orch_entry import marker_path, stand_in_source, step_path, updating
 
 # The finisher. Kept free of orch imports: it runs while orch's own files are being replaced.
 FINISHER = r'''
-import json, os, subprocess, sys, time
+import json, os, subprocess, sys, threading, time
 
 job = json.load(open(sys.argv[1], encoding="utf-8"))
 job.setdefault("updating", os.path.join(os.path.dirname(job["pending"]), "finish.updating"))
@@ -293,11 +293,29 @@ def free(path):
 
 
 def busy():
-    """Keep the pending mark fresh while this finisher works (orch refuses a second job meanwhile)."""
+    """Keep the marks fresh while this finisher works (orch refuses a second job meanwhile)."""
+    for mark in (job["pending"], job["updating"]):
+        try:
+            os.utime(mark)
+        except OSError:
+            pass
+
+
+def run_uv(env):
+    """uv may run longer than a mark lives, so the marks are refreshed while it does (ORCH-6783)."""
+    done = threading.Event()
+
+    def beat():
+        end = time.time() + job["uv_timeout"]  # a finisher that hangs past uv's limit lets the marks age
+        while not done.wait(job.get("beat", 15)) and time.time() < end:
+            busy()
+
+    threading.Thread(target=beat, daemon=True).start()
     try:
-        os.utime(job["pending"])
-    except OSError:
-        pass
+        return subprocess.run(job["uv"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=job["uv_timeout"], env=env, creationflags=NO_WINDOW)
+    finally:
+        done.set()
 
 
 def result(text):
@@ -519,8 +537,7 @@ def reinstall_once(last):
         env.update(job.get("env") or {})  # e.g. UV_TOOL_DIR pinned to where the person installed orch
         env.setdefault("UV_COMPILE_BYTECODE", "1")  # as addons.run_uv (ORCH-6518)
         env.setdefault("UV_COMPILE_BYTECODE_TIMEOUT", "600")
-        r = subprocess.run(job["uv"], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=job["uv_timeout"], env=env, creationflags=NO_WINDOW)
+        r = run_uv(env)
     except subprocess.TimeoutExpired:
         restored = put_back(kept)
         if not restored:
@@ -680,7 +697,8 @@ FINISHER = FINISHER.replace(
 
 
 PENDING_MAX_AGE = 600  # seconds without a sign of life: the finisher has died
-UV_TIMEOUT = 480  # below PENDING_MAX_AGE: the mark is refreshed right before uv starts
+# download, install and the ten minutes compiling gets (ORCH-6783); the marks are refreshed meanwhile
+UV_TIMEOUT = 1200
 
 
 class NoStart(Exception):

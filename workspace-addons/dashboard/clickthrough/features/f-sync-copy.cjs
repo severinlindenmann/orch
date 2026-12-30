@@ -7,9 +7,10 @@ const path = require('node:path');
 module.exports = {
   name: 'Encrypted copy: choose a folder, write down the code, see the last good copy, turn it off',
   covers: ['addon.set'],
-  async run({ page, open, reload, act, must, orchAsPerson, addonOff, home }) {
+  async run({ page, open, reload, act, must, orchAsPerson, addonOff, home, workspace, shot }) {
     const folder = path.join(home, 'my-copies');
     fs.mkdirSync(folder, { recursive: true });
+    const held = path.join(workspace, '.orch', 'chat', 'Preise.xlsx');
     const key = k => page.locator(`[data-key="${k}"]`);
     await open('#settings/addons');
     await page.getByRole('switch', { name: 'Backup on or off' }).click();
@@ -41,10 +42,17 @@ module.exports = {
       await page.locator('dialog[open]').getByRole('button', { name: 'Done' }).click();
       await page.locator('dialog[open]').waitFor({ state: 'detached' });
       must(!(await page.content()).includes(code), 'the code stayed in the page');
+      // ORCH-6783: a file that cannot be read waits for the next copy, and the card names it
+      fs.mkdirSync(path.dirname(held), { recursive: true });
+      fs.writeFileSync(held, 'x', { mode: 0 });
+      await act('addon.act', () => key('copy-last').getByRole('button', { name: 'Copy now' }).click());
+      await key('copy-last').filter({ hasText: 'Not copied this time: 1 file' }).filter({ hasText: 'Preise.xlsx' }).waitFor({ timeout: 90000 });
+      await shot('held-file', key('copy-last'));
       await act('addon.act', () => key('copy-turn-off').click());
       await key('copy-choose').waitFor();
       must(fs.readdirSync(folder).some(n => n.startsWith('orch-copy-')), 'turning off took the copy away');
     } finally {
+      fs.rmSync(held, { force: true });
       for (const a of [['sync', 'copy', 'off'], ['sync', 'stop']]) {
         try { orchAsPerson(...a); } catch (_) { /* already off */ }
       }

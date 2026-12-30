@@ -415,7 +415,19 @@ def status(root):
         "on": bool(s),
         "folder": s["folder"] if s else None,
         "since": s.get("since") if s else None,
-        **{k: state.get(k) for k in ("last_ok", "last_try", "files", "bytes", "left_out", "left_out_names")},
+        **{
+            k: state.get(k)
+            for k in (
+                "last_ok",
+                "last_try",
+                "files",
+                "bytes",
+                "left_out",
+                "left_out_names",
+                "held",
+                "held_names",
+            )
+        },
         "last_error": error or state.get("last_error"),
         # the same without a command
         "problem": problem or error or state.get("problem") or state.get("last_error"),
@@ -547,7 +559,13 @@ def _send(box, target, path, have):
         if not stat.S_ISREG(info.st_mode):
             return None
         ids, size = [], 0
-        while data := f.read(PART):
+        while True:
+            try:
+                data = f.read(PART)
+            except PermissionError as e:  # Windows: a locked range; said without a file name
+                raise PermissionError(e.errno, e.strerror, str(path)) from e
+            if not data:
+                break
             name = box.name(data)
             if have.get(name) != len(data) + OVERHEAD:
                 _put(_part(target, name), box.lock(data, name))
@@ -618,7 +636,7 @@ def _copy(root, now, stop):
     box, have = Box(rec["code"]), _have(target)
     index = _read(root, INDEX, max_bytes=256 * 1024 * 1024)
     known = index["files"] if index.get("id") == rec["id"] and isinstance(index.get("files"), dict) else {}
-    files, marks, left_out = [], {}, []
+    files, marks, left_out, held = [], {}, [], []
     for rel, path in _files(root, left_out):
         if stop():
             raise Stopped
@@ -634,12 +652,17 @@ def _copy(root, now, stop):
                 sent = _send(box, target, path, have)
             except PermissionError as e:
                 # Windows: a program may hold its lock or temp file closed to every reader. Name it and go on
-                if e.filename is not None and str(e.filename) != str(path):
+                if e.filename is None or str(e.filename) != str(path):
                     raise
-                if not rel.lower().endswith((".lock", ".tmp")):
-                    raise
-                left_out.append(rel)
-                continue
+                if rel.lower().endswith((".lock", ".tmp")):
+                    left_out.append(rel)
+                    continue
+                # ORCH-6783: one file another program holds shut never stops the copy. It waits for the
+                # next one; meanwhile the version copied before stays in this day's copy
+                held.append(rel)
+                if not (old and _whole(old[0][0], old[1], have)):
+                    continue
+                sent = old[0], old[0][0], old[1]
             if not sent:
                 continue
             mark, size, ids = sent
@@ -663,6 +686,8 @@ def _copy(root, now, stop):
         "bytes": sum(f[1] for f in files),
         "left_out": len(left_out),
         "left_out_names": [paths.shown(Path(rel).name) for rel in left_out[:NAMED]],
+        "held": len(held),
+        "held_names": [paths.shown(Path(rel).name) for rel in held[:NAMED]],
     }
 
 
