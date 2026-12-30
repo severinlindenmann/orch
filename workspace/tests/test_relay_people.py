@@ -55,6 +55,24 @@ def test_text_from_untied_phone_is_refused(proj, run, rel, team):
     assert "Please book" not in json.dumps(people.refused(proj))  # no message content kept
 
 
+def test_a_refused_text_is_answered_with_the_reason(proj, run, rel, team):
+    """ORCH-6737: never dropped in silence: one reply to the sender's text, a New ticket or a ticket text."""
+    _text(rel, run, "m_new0000000000001", NEW)
+    _text(rel, run, "m_new0000000000001", NEW)  # the same message again: still one reply
+    replies = [m for m in rel.sent if m.get("reply_to") == "m_new0000000000001"]
+    assert len(replies) == 1, rel.sent
+    body = replies[0]["body"]
+    assert body["general"] is True and "update" not in body
+    assert body["text"].startswith("The workspace did not accept it: ") and "not tied" in body["text"]
+    assert "Please book" not in json.dumps(replies[0])
+
+
+def test_a_silent_action_of_an_unmatched_phone_gets_no_reply(proj, run, rel, team):
+    rel.inbox.append(msg("m_mov0000000000001", "text", {"general": True, "move": {}}, frm=NEW))
+    run("relay", "inbox")
+    assert not [m for m in rel.sent if m.get("reply_to") == "m_mov0000000000001"]
+
+
 def test_text_from_tied_phone_records_person_and_device(proj, run, rel, team):
     _text(rel, run, "m_lea0000000000001", LEA)
     tid = _made_by(proj, "m_lea0000000000001")

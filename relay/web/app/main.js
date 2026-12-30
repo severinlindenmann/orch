@@ -255,7 +255,7 @@
       try {
         const how = await sendText(to, { ...(text ? { text } : {}), human_review: review }, V.staged.slice());
         V.sending = false; V.staged = [];
-        toast(how === 'queued' ? QUEUED_WORDS : 'Sent to ' + ((wsById(to) || {}).name || 'the workspace') + '. A helper starts with it.');
+        toast(how === 'queued' ? QUEUED_WORDS : 'Sent to ' + ((wsById(to) || {}).name || 'the workspace') + '.');
         await refresh();
         go('chat', to);
       } catch (x) { sendError(x); refreshNew(); }

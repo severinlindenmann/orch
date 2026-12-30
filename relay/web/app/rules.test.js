@@ -61,3 +61,12 @@ test('linkParts: a 64 KiB run of closing brackets does not freeze the page', () 
     assert.deepStrictEqual(parts.filter((p) => p.href).map((p) => p.href), [tail[0] === '(' ? 'https://x.ch/()' : 'https://x.ch/']);
   }
 });
+
+test('a text the workspace did not accept is marked, a normal reply is not (ORCH-6737)', () => {
+  const ids = R.refusedIds([
+    { reply_to: 'm_a', text: 'The workspace did not accept it: this browser is not tied to a person yet.' },
+    { reply_to: 'm_b', text: 'Got it' },
+    { text: 'The workspace did not accept it' },
+  ]);
+  assert.deepEqual([...ids], ['m_a']);
+});

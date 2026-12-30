@@ -4080,6 +4080,31 @@ def _continue(
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
 
 
+def _tell_not_accepted(root: Path, msg: dict, note: str) -> None:
+    """A text the people list refused is never dropped in silence (ORCH-6737): the sender gets one reply to it
+    with the reason, in the ticket it wrote to, else in General. The silent actions of the app (move, load,
+    Inbox) get none, and a phone that is not paired any more gets nothing. Not kept in this workspace's Chat:
+    Settings, People lists it under "Messages not accepted"."""
+    from orch import chat, onesend
+
+    mid, frm = msg["id"], str(msg.get("from", ""))
+    body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
+    if any(k in body for k in ("move", "load", "inbox")) or _paired_phone(root, frm) is None:
+        return
+    st = _v3_state(root)
+    if mid in st["acked"]:
+        return
+    st["acked"].append(mid)
+    _v3_save(root, st)
+    out = {"text": onesend.not_accepted(note, "browser" if people.paired_kind(root, frm) == "browser" else "phone")}
+    tid = msg.get("ticket") if msg.get("ticket") and _ticket_exists(root, msg["ticket"]) else None
+    if tid is None or _is_general(root, tid):
+        tid = None
+        out |= {"general": True, "day": chat.day_key(root), "by": _cfg(root)["workspace"], "via": "helper"}
+    with contextlib.suppress(Refused):
+        _message(root, frm, "text", out, tid, mid)
+
+
 def _phone_text(root: Path, msg: dict, final: bool = False) -> tuple[str, str]:
     """With the people list on, a text is let in only from a tied phone whose person may write; whether it
     may also start a helper is checked when that run would start (runs.human_waiting, people may-start)."""
@@ -4087,6 +4112,7 @@ def _phone_text(root: Path, msg: dict, final: bool = False) -> tuple[str, str]:
         who = _people_check(root, msg, "text")
     except people.PhoneRefused as e:
         _sorted(root, msg, None, "refused", _line(name_of(root, msg["from"]), 100), f"refused: {e}")
+        _tell_not_accepted(root, msg, f"refused: {e}")
         return f"refused: {e}", ""
     with people.acting(who):
         return _phone_text_checked(root, msg, final)

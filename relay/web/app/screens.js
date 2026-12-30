@@ -121,7 +121,7 @@
   function bubble(it) {
     const mine = it.k === 'me';
     const files = (mine ? sentFiles(it.files || []) : (it.files || []).map((f) => fileChip(f)).join('')) + (it.location ? locationChip(it.location) : '');
-    const state = !mine ? '' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} Waits for the connection</span>` : it.delivered ? '<span class="msg-state sent">Sent</span>' : `<span class="msg-state x-wait">${ic('clock', 12)} Waiting to send</span>`;
+    const state = !mine ? '' : it.refused ? `<span class="msg-state x-wait" data-refused>${ic('x', 12)} Not accepted</span>` : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} Waits for the connection</span>` : it.delivered ? '<span class="msg-state sent">Sent</span>' : `<span class="msg-state x-wait">${ic('clock', 12)} Waiting to send</span>`;
     return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${it.result ? 'Result' : 'Helper'}</span>`}
       ${it.text ? `<span class="thread-line-text">${rich(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${!mine && it.id && it.speak && DEV.web ? speakBtn(it.id, it.text, it.who) : ''}${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
   }
@@ -158,6 +158,12 @@
       if (m.kind === 'message' && ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // shown as the card's label
       out.push({ k: 'v2', at: m.created_at, id: m.id, m });
     }
+    const wsId = t ? t.ws : ws;
+    const refused = R.refusedIds([
+      ...D.messages.filter((i) => i.message.from === wsId).map((i) => ({ text: i.message.body && i.message.body.text, reply_to: i.message.reply_to })),
+      ...(t ? D.thread.map((u) => ({ text: u.text, reply_to: u.reply_to })) : []),
+      ...F.rows.filter((m) => wsOfItem(m) === wsId && !isDev(m.from)).map((m) => ({ text: m.summary, reply_to: m.reply_to }))]);
+    for (const x of out) if (x.k === 'me' && refused.has(x.id)) x.refused = true;
     const seen = new Set();
     return out.filter((x) => (seen.has(x.id) ? false : seen.add(x.id))).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   }

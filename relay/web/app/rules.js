@@ -177,6 +177,12 @@
     return { queued: 'Queued', working: 'Working', done: 'Done', failed: 'Failed', denied: 'No' }[status] || 'Waiting for ' + name + ' to start';
   }
   // A reply in a group goes to the host's newest text to the person's devices (GroupStore.replyTarget).
+  // ORCH-6737: a workspace that does not accept a text answers it with the reason. The ids of the texts answered so:
+  // their bubble says "Not accepted", never "Sent" alone. `replies`: {from, text, reply_to} of one workspace.
+  const NOT_ACCEPTED = 'The workspace did not accept it';
+  function refusedIds(replies) {
+    return new Set(replies.filter((r) => r.reply_to && String(r.text || '').startsWith(NOT_ACCEPTED)).map((r) => r.reply_to));
+  }
   function groupReplyTo(group) {
     if (!group || group.closed) return null;
     for (let i = group.lines.length - 1; i >= 0; i--) { const l = group.lines[i]; if (l.from === group.host && l.to === 'phones') return l.id; }
@@ -368,7 +374,7 @@
   const api = { linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
-    feedbackText, locationOf, mapLink, canSpeak };
+    feedbackText, locationOf, mapLink, canSpeak, refusedIds };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.OrchWebRules = api;
 })(typeof window !== 'undefined' ? window : globalThis);

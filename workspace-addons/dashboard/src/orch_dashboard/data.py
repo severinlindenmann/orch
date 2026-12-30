@@ -2267,6 +2267,18 @@ def person_list(root: Path) -> dict:
     return orch_people.view(root)
 
 
+def people_waiting(root: Path) -> list[dict]:
+    """Home (ORCH-6737): the paired phones and browsers that wrote and were not accepted because the owner has
+    not said whose they are: [{id, name, kind}]."""
+    view = person_list(root)
+    wrote = {r.get("device") for r in view.get("refused") or []}
+    return [
+        {"id": p["id"], "name": p["name"], "kind": p["kind"]}
+        for p in view.get("phones") or []
+        if p["paired"] and not p["person"] and not p["cut"] and p["id"] in wrote
+    ]
+
+
 def person_names(root: Path) -> dict:
     """{person id: name} so history lines by `human:pr_...` read as the person's name ("Lea (removed)")."""
     try:
@@ -3136,6 +3148,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "logins": logins,
         # Home: tickets waiting in line for a helper and why none starts now (ORCH-266); live page only
         "start_line": start_line(root) if with_settings else None,
+        # Home: who wrote and waits for the owner to match them to a person (ORCH-6737); live page only
+        "people_waiting": people_waiting(root) if with_settings else None,
     }
     add_warmth(root, tickets, state["runs"])
     if (
