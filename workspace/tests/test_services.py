@@ -744,6 +744,7 @@ def test_only_the_stop_of_a_restart_tells_the_addon_it_comes_back(tmp_path, monk
         return subprocess.CompletedProcess(argv, 0, '{"stopped": true}', "")
 
     monkeypatch.setattr(services.subprocess, "run", run)
+    monkeypatch.setattr(services, "WINDOWS", False)  # the fake above stands in for the call
     monkeypatch.setenv(services.RESTART_ENV, "1")  # never inherited from the caller
     m = {"run": "x_addon"}
     services._call(tmp_path, "focus", m, "stop")
@@ -796,6 +797,7 @@ def test_a_service_started_with_a_short_path_still_finds_an_installed_tmux(tmp_p
         return subprocess.CompletedProcess(argv, 0, "{}", "")
 
     monkeypatch.setattr(services.subprocess, "run", run)
+    monkeypatch.setattr(services, "WINDOWS", False)  # the fake stands in for the call
     monkeypatch.setattr(launchenv, "TMUX_DIRS", (brew,))
     monkeypatch.setenv("PATH", short)
     services._call(tmp_path, "dashboard", {"run": "x_addon"}, "start")

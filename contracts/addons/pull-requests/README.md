@@ -209,7 +209,12 @@ a workflow under `.github/workflows/`, an action under `.github/actions/` or a C
 one with the core waiter in check-only mode (`run_one(url, False, queue=True)`) and never merged by the queue; its
 group is closed afterwards. Green: its head gets the mark ("Checked green in a queue group on top of <base>"), the
 Merge card is made on its ticket when there is none (the person's click merges it), and the entry ends `out`
-with reference state `owner merges` (nobody woken). Red: it leaves like any red group of one. A person's click goes
+with reference state `owner merges` (nobody woken). `queue add` takes a pull request with an open Merge card
+for this full check only (ORCH-6658; `--check-only` asks for that with or without a card; entry field `check_only`, kept by later entries of the same pull request: it is
+never merged by the queue without the person's Merge on that commit), and refuses when a group of its own was
+green on the commit it has now. After a green group an open card that shows an older commit, or says no full check
+ran, is replaced (`mergecards.checked`). A card renewed for new commits says only that version's own checks ran,
+and the pull request is added to the queue by itself. Red: it leaves like any red group of one. A person's click goes
 next (ORCH-6107): a waiting entry whose Merge card a person answered Merge at its newest commit (GitHub takes no
 review from the author, so the queue merges it) stands behind the `first` entries and ahead of all others (entry
 fields `clicked`, `click_seen`: that commit), and its ticket says so (reference state `next to merge`). The rule "at
@@ -311,7 +316,7 @@ under the ticket's Details; set with `orch ticket set <ticket> pull-requests.mer
   out by someone does not count as sent back; meta the typical wait today). Then one compact `table` `Open pull
   requests` with tabs by State (`filter`), the first 15 under All (`fold`): # (opens GitHub), Pull request (opens the
   ticket, else GitHub), What is going on (the place in line, the queue's reason, failed check names; the short
-  repository name first when there are several), Ticket (opens the ticket), State (one word per kind: Checks failed red,
+  repository name first when there are several), Ticket (opens the ticket), State (one word per kind: Sent back red, Checks failed red,
   Has a conflict yellow, Being checked, In line, Checks running, Ready to merge green, Draft ...), In line for. Order:
   what needs someone first, then the queue in its order, then the rest, drafts last; queued pull requests no ticket
   links still show. A footnote on what the merge queue does; the empty state; and a notice with Start reading when

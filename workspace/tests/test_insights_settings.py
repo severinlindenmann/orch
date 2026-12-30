@@ -441,9 +441,15 @@ def test_delete_detail_deletes_this_tickets_orphan_files(ws, rec, run, monkeypat
     assert [c["deleted"] for c in _changes(ws)] == [4]
 
 
-def test_delete_detail_needs_json(ws, rec, run):
-    code, out, err = run("record", "delete-detail", rec[0])
-    assert code == 2 and "Use --json" in err
+def test_delete_detail_says_in_words_what_it_did(ws, rec, run, monkeypatch):
+    """ORCH-6599: without --json it said only 'Use --json.'"""
+    proof = _proof(ws, "record.delete_detail", rec[0])
+    code, out, _ = _cli(run, monkeypatch, proof, "record", "delete-detail", rec[0])
+    assert (
+        code == 0
+        and f"of {rec[0]}. The lines and counts stay." in out
+        and "Next: orch record settings" in out
+    )
     assert cli_record.SUBCOMMANDS == ("tail", "query", "counts", "settings", "delete-detail", "hook")
 
 

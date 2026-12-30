@@ -974,7 +974,8 @@ def run_uv(args: list[str]) -> None:
     if not uv:
         raise Refused("uv is not installed. Run the orch install script first.")
     # compiled while installing, not at the first start (ORCH-6518); the person's setting wins
-    env = {"UV_COMPILE_BYTECODE": "1", **os.environ}
+    # and with time for it: after its own 60 s a slow computer lost the whole install (ORCH-6621)
+    env = {"UV_COMPILE_BYTECODE": "1", "UV_COMPILE_BYTECODE_TIMEOUT": "600", **os.environ}
     r = subprocess.run([uv, *args], env=env, text=True, capture_output=True)
     if r.returncode != 0:
         raise Refused(f"uv failed: {(r.stderr or r.stdout).strip()[-600:]}")
@@ -1406,18 +1407,13 @@ def _restart_later(root: Path, start=(), job: str | None = None, only: set[str] 
         argv.append(f"--job={job}")
     if only is not None:
         argv.append("--only=" + ",".join(sorted(only)))
-    kw: dict = {"start_new_session": True}
-    if sys.platform == "win32":
-        kw = {"creationflags": 0x00000008 | 0x00000200}  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     try:
         subprocess.Popen(  # noqa: S603
             argv,
             cwd=str(root),
-            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            close_fds=True,
-            **kw,
+            **procs.background_popen_kwargs(),
         )
     except OSError:
         lines = _restart_updated(root, only=only) + _start_added(root, start)
@@ -3310,7 +3306,7 @@ def _dispatch_outside(name: str, m: dict, argv: list[str]) -> int:
 def dispatch(root: Path, name: str, argv: list[str]) -> int:
     """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess. An
     add-on's `outside_workspace` words also run where the folder is no workspace (ORCH-4479)."""
-    from orch import service_guard
+    from orch import renew, service_guard
 
     if name not in active(root) and not in_workspace(root):
         m = outside_manifests().get(name)
@@ -3346,7 +3342,7 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     if "refresh" in verbs and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
     try:
-        return subprocess.run(cmd, cwd=root, env=env).returncode
+        return subprocess.run(cmd, cwd=root, env=env, **renew.hand_on(m.get("acts", {}), verbs)).returncode
     finally:
         if argv[:1] not in (["needs"], ["view"]):
             from orch import needs
@@ -4381,14 +4377,6 @@ def _write_atomic(p: Path, text: str) -> None:
         raise
 
 
-def _stored_sha() -> str | None:
-    try:
-        d = json.loads((home() / "installed.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return _sha_or_none(d.get("sha")) if isinstance(d, dict) else None
-
-
 def _save_installed(sha: str | None, release: int | str | None = None, pending: dict | None = None) -> None:
     """The commit this install came from and, when known, its release (what a person reads: 33 or "33.1").
     pending: no commit was known at install time; the ref and time it was installed from, so the commit and
@@ -4858,10 +4846,11 @@ def update(
 ) -> list[str]:
     """Reinstall orch + every installed add-on together, then refresh this project's skills and blocks.
     after_install: the install script just put a bare orch in place; put the registered add-ons back."""
-    if after_install:
-        from orch import updateinfo
+    from orch import updateinfo
 
-        sha_now = _source_sha() or _sha_or_none(updateinfo.origin_sha())  # no network: what uv recorded
+    if after_install:
+        # what the installed code says, else the source's newest, else (no network) what uv recorded
+        sha_now = updateinfo.built()["sha"] or _source_sha() or _sha_or_none(updateinfo.origin_sha())
         import time
 
         _save_installed(
@@ -4890,7 +4879,7 @@ def update(
             "time": time.time(),
             "orch": _orch_version(),
             "addons": {e["name"]: e["version"] for e in registry()},
-            "sha": _stored_sha(),
+            "sha": updateinfo.installed()["sha"],
             "release": _stored_release(),
             "notes": updatenotes.ids(),
         }
@@ -4939,15 +4928,20 @@ def update(
         _say("\n".join(setup_lines))
     if notes is not None:
         notes.extend(setup_lines)
-    sha = _source_sha()
+    # the commit of the code that now runs; the source may answer with another one (ORCH-6673)
+    sha = updateinfo.built()["sha"] or _source_sha()
     if before is not None:
         lines, _changed = _update_lines(before, found, sha)
-        from orch import updateinfo, updatenotes
+        from orch import updatenotes
 
         new_release, more = updateinfo.after_update(before.get("sha"), before.get("release"), sha, root)
         lines += more  # "Updated orch 15 → 16", then what changed
         if arrived := updatenotes.arrived(before.get("notes")):
             lines += [updatenotes.HEADING, *[f"  - {t}" for t in arrived]]
+        # No commit answer: drop the old number so it is not shown for the new code; remember what was
+        # installed so the commit and release are looked up once GitHub answers again. Written before the
+        # restart, which can take the process that started this update with it (ORCH-6673).
+        _save_installed(sha, new_release, None if sha else _pending_install(before["time"]))
         if not json_output:
             _say("\n".join(lines))
         restart_lines = _restart_updated(root)  # whatever changed: what runs is the old install
@@ -4969,7 +4963,4 @@ def update(
             if entry["name"] in found:
                 entry["version"] = found[entry["name"]]["version"]
         _save_registry(reg)
-        # No commit answer: drop the old number so it is not shown for the new code; remember what was
-        # installed so the commit and release are looked up once GitHub answers again.
-        _save_installed(sha, new_release, None if sha else _pending_install(before["time"]))
     return done

@@ -36,7 +36,7 @@ function movedRow(row, key) {
     } finally { locks.delete(key); render(); }
   });
   // the one window that adds an add-on: what it does, one Yes, then its steps (it may have to be installed first)
-  const on = button('Turn on ' + to.label, 'outline sm', () => { if (!changeUnavailable()) addonCatalog(null, to.name, true); });
+  const on = button('Turn on ' + to.label, 'outline sm', () => { if (!changeUnavailable()) addonCatalog(null, to.name); });
   later.dataset.key = key + '-later'; on.dataset.key = key + '-on';
   later.disabled = on.disabled = busy;
   return h('div', {className:'card-row home-need need-acts', 'data-key':key, 'data-need-row':row.id},

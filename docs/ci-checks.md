@@ -135,7 +135,8 @@ room the group goes to GitHub. While it runs orch starts no helper by itself. A 
 runs those once more, one after the other: green then lets the group go on and the check names them ("passed on the
 second try"); red twice stays red, and so does a test that is skipped the second time or a run a suite's guard failed.
 `orch pull-requests queue local-checks` counts them, and a test that needed it 3 times in 7 days gets a ticket
-(ORCH-6597).
+(ORCH-6597). The queue's check and the light check each run in a temp folder of their own (`/tmp/orch-check-…`),
+gone at the end, so two test runs on one computer never share pytest's folder (ORCH-6619).
 
 Why: 18 Nov, nearly every pull request ran the full set: 365 `ci` runs for 62 merges (5.9 per merge), GitHub ran
 about two full runs at once, pull requests waited up to two hours and the queue merged about one an hour.
@@ -394,6 +395,10 @@ The VM is ARM64, so release checks and pull requests keep GitHub's x86-64 Window
 and the dispatcher stays idle. Logs: `~/.orch-test/winvm-runs/` on the Mac.
 
 A draft pull request gets no CI run; marking it ready starts one.
+
+**The short add-on jobs have 20 minutes (ORCH-6591).** Their suites take under 7, but `actions/checkout` sometimes
+sits on its download: on 28 Dec 8 to 9 minutes, and the 10 minute limits of `addons / browse` and `addons / sync`
+cancelled two green-so-far jobs in two queue groups. `brand/tests/test_ci_addon_limits.py` keeps the room.
 
 Time limits (ORCH-1050): every workspace part has a limit (15 minutes, Windows 20) and a "Time used" step that writes
 a warning once a part passes 70 percent of it. Windows parts are split by measured time

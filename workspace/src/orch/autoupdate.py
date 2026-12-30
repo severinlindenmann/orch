@@ -375,7 +375,9 @@ def _settle(root: Path, st: dict, now: float) -> str:
     if _update_under_way() and now - at < pagelaunch.UPDATE_TIMEOUT + 120:
         return "updating"  # Windows: the finisher renames the tool environment after the runner exited
     have = updateinfo.installed()
-    ok = bool(have["sha"]) and have["sha"] != a.get("from_sha")
+    # another commit than before, or the one it went for when it ran to finish an update; and it recorded it
+    ok = bool(have["sha"]) and (have["sha"] != a.get("from_sha") or have["sha"] == a.get("to_sha"))
+    ok = ok and not updateinfo.unfinished()
     # GitHub did not tell the new commit: the install still ran after this attempt began (ORCH-3308)
     ok = ok or (not have["sha"] and bool(at) and updateinfo.installed_since(at))
     to = updateinfo.label(have["release"], have["sha"], a.get("ref") or "main") if ok else None

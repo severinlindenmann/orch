@@ -518,6 +518,7 @@ def reinstall_once(last):
         env = dict(os.environ)
         env.update(job.get("env") or {})  # e.g. UV_TOOL_DIR pinned to where the person installed orch
         env.setdefault("UV_COMPILE_BYTECODE", "1")  # as addons.run_uv (ORCH-6518)
+        env.setdefault("UV_COMPILE_BYTECODE_TIMEOUT", "600")
         r = subprocess.run(job["uv"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=job["uv_timeout"], env=env, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
@@ -751,6 +752,24 @@ def fail_reason_since(home: Path, offset: object) -> str:
         more = f" Reason: {last}." if last else ""
         return "The background update failed; nothing more was changed." + more + " Run it again."
     return default
+
+
+def last_failure(home: Path, hours: float = 24) -> str:
+    """Why the newest change that finished in the background failed; "" when it worked, or is long ago."""
+    from datetime import datetime, timedelta
+
+    try:
+        data = log_path(home).read_bytes()[-1_000_000:]
+        at = data.rfind(b" RESULT ")
+        stamp = data[max(0, at - 19) : max(0, at)].decode("ascii", "replace")
+        if not data[at:].startswith(b" RESULT fail:"):
+            return ""
+        if datetime.now() - datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S") > timedelta(hours=hours):
+            return ""
+        offset = log_path(home).stat().st_size - len(data) + at
+    except (OSError, ValueError):
+        return ""
+    return fail_reason_since(home, offset)
 
 
 def log_path(home: Path) -> Path:

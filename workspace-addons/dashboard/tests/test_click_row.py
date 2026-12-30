@@ -117,7 +117,8 @@ def test_the_tenth_answer_in_a_row_costs_no_more_than_the_first(big, monkeypatch
     assert len(srv.state_cache.get()[0]["review"]["cards"]) >= CARDS and len(cards) >= 23
     # only the answers are counted here; the full builds that follow a click have their own tests below
     monkeypatch.setattr(srv.state_cache, "kick", lambda *a, **k: None)
-    assert _until(lambda: not srv.state_cache.busy, 30), "the build of the first page load is over"
+    monkeypatch.setattr(srv.state_cache.parts, "again", lambda: None)
+    assert _until(lambda: not _still_reads(srv.state_cache), 60), "the build of the first page load is over"
     from orch import needs, review
 
     whole, stack, every = [], review.stack, needs.needs
@@ -131,7 +132,10 @@ def test_the_tenth_answer_in_a_row_costs_no_more_than_the_first(big, monkeypatch
 
     def click(card):
         args = {"ticket": card["ticket"], "key": card["key"], "verdict": "ok", "picked": card["options"][0]}
-        status, _, body = post(port, "/api/act", {"op": "review.answer", "args": args}, {"Cookie": cookie})
+        # not timed (above): on a busy CI runner the answers to ten clicks at once took over post()'s 10 s
+        status, _, body = post(
+            port, "/api/act", {"op": "review.answer", "args": args}, {"Cookie": cookie}, timeout=60
+        )
         if status == 200 and card["id"] not in {c["id"] for c in json.loads(body)["review"]["cards"]}:
             taken.append(card["id"])
 
@@ -161,6 +165,13 @@ def test_the_tenth_answer_in_a_row_costs_no_more_than_the_first(big, monkeypatch
     assert len(together[0]) <= 10 * files and together[1] <= 10 * size, (
         f"ten at once read more than ten alone: {len(together[0])} files, {together[1]} bytes; alone {counts[:3]}"
     )
+
+
+def _still_reads(cache):
+    """The first page load reads on after its answer: its build, the parts that build went on without (over their
+    limit on a slow machine) and the range before Start. What they read is not a click's (ORCH-6690)."""
+    names = ("part-", "beside-", "orch-range")
+    return cache.busy or any(t.name.startswith(names) for t in threading.enumerate())
 
 
 def _cache(monkeypatch, build):

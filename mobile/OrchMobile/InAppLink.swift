@@ -34,9 +34,26 @@ enum InAppLink {
             try? await Task.sleep(for: .milliseconds(50))
             guard let top = top() else { return }
             if top.vc is SFSafariViewController { return }   // a second tap while the page opens
-            if !top.closing { top.vc.present(page(url), animated: !UIAccessibility.isReduceMotionEnabled); return }
+            if !top.closing {
+                let vc = page(url)
+                top.vc.present(vc, animated: !UIAccessibility.isReduceMotionEnabled)
+                if #available(iOS 26.0, *) { Task { await redrawName(vc) } }
+                return
+            }
         }
         await UIApplication.shared.open(url)   // never a dead tap
+    }
+
+    /// ORCH-6590: iOS 26 picks the colour of the site name from the page and does not pick again when a slow page turns
+    /// dark after a white first moment. A changed safe area makes it pick again; one point for a moment is enough.
+    private static func redrawName(_ vc: SFSafariViewController) async {
+        for wait in [1, 1, 1, 2, 3, 4] {   // after 1, 2, 3, 5, 8 and 12 seconds
+            try? await Task.sleep(for: .seconds(wait))
+            if vc.presentingViewController == nil { return }
+            vc.additionalSafeAreaInsets.top = 1
+            try? await Task.sleep(for: .milliseconds(100))
+            vc.additionalSafeAreaInsets.top = 0
+        }
     }
 
     /// The view on top of everything, and whether something is just closing.

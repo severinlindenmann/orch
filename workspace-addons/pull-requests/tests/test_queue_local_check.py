@@ -57,7 +57,7 @@ class StatusHub(FakeGitHub):
 class BuiltGit(FakeGit):
     """FakeGit that remembers which pull requests the last group commit holds (the fake check looks at it)."""
 
-    def build(self, base_sha, heads):
+    def build(self, base_sha, heads, titles=None):
         sha, inc, con = super().build(base_sha, heads)
         self.last = inc
         return sha, inc, con
@@ -613,6 +613,27 @@ def test_check_runs_in_a_clean_copy_with_a_throwaway_home(ws, check_repo):
     res = localcheck.run(git, heads["1"], heads["base"], [*_cmd(code), "{base}"])
     assert res.verdict == localcheck.GREEN, res.line
     assert git.run("worktree", "list", "--porcelain").stdout.count("worktree ") == 1  # the copy is gone
+
+
+def test_each_check_has_its_own_temp_folder_and_it_is_gone_at_the_end(ws, check_repo, tmp_path, monkeypatch):
+    """ORCH-6619: every test run of this computer shared one pytest folder in the system's temp folder."""
+    git, heads = _copy(ws, check_repo)
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    seen = tmp_path / "seen"
+    code = (
+        "import os, pathlib, tempfile;"
+        "t = pathlib.Path(tempfile.gettempdir());"
+        "assert t.name.startswith('orch-check-') and not list(t.iterdir());"
+        "assert not any(p.startswith('.') for p in t.resolve().parts), t;"  # services share nothing from a dot folder
+        "assert {os.environ[k] for k in ('TMPDIR', 'TMP', 'TEMP')} == {str(t)};"
+        "(t / 'left').write_text('x');"
+        f"f = open({str(seen)!r}, 'a'); print(t, file=f); f.close()"
+    )
+    for _ in range(2):
+        res = localcheck.run(git, heads["1"], heads["base"], _cmd(code))
+        assert res.verdict == localcheck.GREEN, res.out
+    first, second = seen.read_text().splitlines()
+    assert first != second and not os.path.exists(first) and not os.path.exists(second)
 
 
 def test_a_green_check_logs_how_long_its_steps_took(ws, check_repo, monkeypatch):

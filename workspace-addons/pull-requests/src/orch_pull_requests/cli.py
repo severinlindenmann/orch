@@ -52,20 +52,37 @@ def _actor() -> str:
     return login_actor(user)
 
 
-def _ticket(root: Path, ref: str | None, url: str) -> str | None:
-    """The ticket id; refused when a person merges this pull request with a Merge card on it."""
+def _ticket(root: Path, ref: str | None) -> str | None:
+    """The ticket id."""
     if not ref:
         return None
-    from orch import review, tickets
+    from orch import tickets
 
-    from .runner import pr_key
+    return tickets.load(root, tickets.resolve(root, ref.strip()))["id"]
 
-    tid = tickets.resolve(root, ref.strip())
-    t = tickets.load(root, tid)
-    for q in t.get("questions") or []:
-        if q.get("answer") is None and pr_key(review.merge_url(q) or "") == pr_key(url):
-            raise Refused(f"A person merges {url} with the Merge card on {t.get('key') or tid}; not queued.")
-    return t["id"]
+
+def _person_merges(root: Path, gh, url: str, old: dict | None) -> bool:
+    """A Merge card is open for this pull request: the queue may run its full check, and only that (ORCH-6658).
+    Refused when a group of its own was green on the commit it has now: the card is all that is left."""
+    from .runner import _card_checked, _proof_key, merge_cards, pr_key
+
+    cards = merge_cards(root)
+    if cards is None:
+        raise Refused("The tickets could not be read; not queued.")
+    card = cards.get(pr_key(url))
+    if not card:
+        return False
+    if old and old.get("proved") and old.get("state") in FINISHED:
+        v = gh.pr(url)
+        if v is None:
+            raise Refused(f"GitHub did not show {url}; try again in a minute.")
+        if old["proved"] == _proof_key(v.get("baseRefName"), v.get("headRefOid")):
+            _card_checked(root, url, v.get("headRefOid"), _say)  # a card that missed it says so now
+            raise Refused(
+                f"{url} was checked green in its own queue group already. A person merges it with the "
+                f"Merge card on {card}; not queued."
+            )
+    return True
 
 
 # -- the runner process ------------------------------------------------------------------------------------
@@ -568,6 +585,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("url")
     a.add_argument("--ticket")
     a.add_argument(
+        "--check-only", action="store_true", help="run the full check, never merge: a person merges it"
+    )
+    a.add_argument(
         "--first", action="store_true",
         help="it fixes the red base branch: ahead of the line, alone, also while the base branch is red",
     )  # fmt: skip
@@ -785,9 +805,12 @@ def main(argv: list[str] | None = None) -> int:
         from .runner import _release_fix, admit, move_clicked_up
 
         url = store.canonical(args.url)
-        ticket = _ticket(root, args.ticket, url)
+        ticket = _ticket(root, args.ticket)
         old = store.find(store.read(root), url)
+        person = _person_merges(root, _github(), url, old) or args.check_only
         seen = {} if old and old.get("state") not in FINISHED else admit(root, _github(), url)
+        if person:
+            seen["check_only"] = True
         # a release keeper's red-run fix goes first by itself (ORCH-1023)
         first = args.first or _release_fix(root, ticket)
         moved = bool(
@@ -805,7 +828,8 @@ def main(argv: list[str] | None = None) -> int:
                 where = "Added to" if new else "Moved to the front of" if moved else "Already in"
                 other = was and row["ticket"] != was  # it goes to the ticket named now (#5784)
                 now = f" Its ticket is {_key(root, ticket)} now." if other else ""
-                print(f"{where} the merge queue: {url} ({ahead} ahead of it).{now}")
+                only = " It is only checked there; a person merges it." if person else ""
+                print(f"{where} the merge queue: {url} ({ahead} ahead of it).{now}{only}")
             return 0
         return _wait(root, url, args.max_wait * 60, args.json)
     except Refused as e:

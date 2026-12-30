@@ -303,6 +303,7 @@ function fieldSections(t) {
 async function saveAddonField(t, addon, field, value) {
   const result = await act('ticket.field', {ticket:t.id, addon, field, value:String(value), if_revision:(ticketOf(t.id) || t).revision});
   if (!result.ok) window.orch.toast(changeError(result), 'error');
+  return result.ok;
 }
 function startAddonField(control) {
   const t = ticketOf(control.dataset.ticket), host = control.parentElement;
@@ -336,8 +337,15 @@ function startAddonField(control) {
   input.setAttribute('aria-label', f.title);
   host.replaceChildren(input, el('span', 'hint', 'Enter saves · Esc cancels'));
   input.focus();
-  let done = false;
-  const finish = save => { if (done) return; done = true; end(save ? input.value.trim() : null); };
+  let done = false, kept = null;
+  const finish = async save => {
+    if (done) return;
+    done = true;
+    kept?.(); kept = null;
+    const value = input.value.trim();
+    if (save && value !== beforeText && !await saveAddonField(t, a.name, f.key, value) && (kept = keepTyped(host, key))) { done = false; return; }
+    end(null);
+  };
   input.addEventListener('keydown', event => {
     if (event.key === 'Enter') { event.preventDefault(); finish(true); }
     else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
@@ -881,7 +889,7 @@ function fileListRow(t, f, s, child = null) {
   const o = s.origin(f), from = child ? 'From ' + shortName(child) : [f.kind === 'evidence' && f.task ? 'Task ' + (f.taskN || '') + ': ' + f.task : '', fileRunWords(o)].filter(Boolean).join(' · ');
   const preview = filesView() === 'preview', picked = preview && s.picked === filePickKey(f);
   const row = h('div', {className:'files-row' + (child ? ' files-child' : ''), role:'button', tabindex:'0', 'data-key':fileItemKey(f), 'aria-selected':preview ? String(picked) : null,
-    'aria-label':[(preview ? 'Show ' : 'Open ') + f.title, kind, ...tags.map(x => x[0]), child ? from : '', child ? '' : fileFromWords(f), 'added by ' + o.who].filter(Boolean).join(', ')},
+    'aria-label':[f.title, kind, ...tags.map(x => x[0]), child ? from : '', child ? '' : fileFromWords(f), 'added by ' + o.who, preview ? 'show' : 'open'].filter(Boolean).join(', ')},
     h('div', {className:'files-name'}, child && f.fileKind === 'image' && !snapshot ? h('img', {className:'files-pic', src:fileUrl(f.tid || t.id, f.kind, f.name, false, f), alt:'', loading:'lazy'}) : iconEl(fileIcon(f.name)),
       h('span', {title:f.title}, f.title, tags.map(([word, title]) => h('span', {className:'tag', title:title || null}, word)),
         !child && s.kids(f).length ? h('span', {className:'tag'}, s.kids(f).length + (s.kids(f).length === 1 ? ' picture' : ' pictures')) : null),
@@ -2074,10 +2082,11 @@ function ticketQuestion(t, q, next = false) {
   const card = q.card && typeof q.card === 'object' ? q.card : null;
   const words = clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text);
   const ideas = array(q.ideas).filter(x => typeof x === 'string' && x.trim());
+  const facts = q.kind === 'factory:start' ? window.DashHelpers.factoryStartFacts?.(clean(q.text)) : null;  // ORCH-6599
   const request = requestInfo(q), theirs = request ? requestWords(q) : '';
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
-    h('h2', {}, request ? clean(request.title) : words), theirs ? h('p', {className:'preserve-lines', 'data-plain':q.kind === 'relay:answer' ? null : '', 'data-key':'request-words-' + q.id}, clean(theirs)) : null, request ? requestWhole(q) : null, typeof questionCommandRows === 'function' && !request ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
+    h('h2', {}, request ? clean(request.title) : facts ? facts.title : words), facts ? window.QuestionCard.factRows(document, facts) : null, theirs ? h('p', {className:'preserve-lines', 'data-plain':q.kind === 'relay:answer' ? null : '', 'data-key':'request-words-' + q.id}, clean(theirs)) : null, request ? requestWhole(q) : null, typeof questionCommandRows === 'function' && !request ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
     card || ideas.length || snapshot || request ? null : ticketAfterAnswer(t));
 }
 // ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
@@ -3656,7 +3665,9 @@ function inlineField(t, field) {
   Object.assign(node.dataset, {action:'inline', field, ticket:t.id});
   if ((MULTILINE.includes(field) || field === 'title') && /https?:\/\//i.test(raw) && window.FileViewer?.linkText) {
     const words = h('span', {className:'preserve-lines'}, window.FileViewer.linkText(raw));
-    node.textContent = 'Edit ' + FIELD_LABEL[field];
+    node.className = 'btn ghost icon xs';  // the small pencil, never a second headline under a title with a link
+    node.replaceChildren(iconEl('pencil'));
+    node.setAttribute('aria-label', 'Edit ' + FIELD_LABEL[field]);
     host.append(words, node);
   } else host.append(node);
   return host;
@@ -3677,6 +3688,16 @@ async function saveField(t, field, value) {
     return;
   }
   window.orch.toast(changeError(result), 'error');
+  return {failed:true};  // ORCH-6592: the box stays open with what was typed
+}
+// ORCH-6592: a save that failed leaves the box open with the typed words (Enter tries again, Esc keeps the old value).
+// Its lock goes when the page with the box is left. -> false when that page is gone already.
+function keepTyped(host, key) {
+  if (host.isConnected === false) return false;
+  const left = () => { if (host.isConnected !== false) return; locks.delete(key); stop(); };
+  const stop = () => window.removeEventListener('hashchange', left);
+  window.addEventListener('hashchange', left);
+  return stop;
 }
 // ORCH-4312: a text refused for one password or token keeps its box open under the same offer as New ticket (draft
 // A, ORCH-3022): one press keeps the value as a key for this ticket and saves [key name] in its place. Remove it myself
@@ -3747,15 +3768,18 @@ function startInline(control, typed = null) {
     const lines = input.value.split('\n'), from = lines.slice(0, typed.line - 1).reduce((a, l) => a + l.length + 1, 0);
     input.setSelectionRange?.(from, from + (lines[typed.line - 1] || '').length);
   }
-  let done = false;
+  let done = false, kept = null;
   const finish = async save => {
     if (done) return;
     done = true;
+    kept?.(); kept = null;
     const value = MULTILINE.includes(field) ? input.value : input.value.trim();
     if (save && field === 'title' && !value && before) window.orch.toast('A ticket needs a title. The old one is kept.', 'error');  // ORCH-185: never restore it silently
     else if (save && value !== before) {
       const refused = await saveField(t, field, value);
-      if (refused) { keepInline(t, field, host, key, value, refused); return; }  // ORCH-4312: the lock stays with the offer
+      // the owner is a short name, mostly picked: its row goes back to the saved one (O-08)
+      if (refused?.failed && field !== 'owner' && (kept = keepTyped(host, key))) { done = false; return; }
+      if (refused?.keepKey) { keepInline(t, field, host, key, value, refused); return; }  // ORCH-4312: the lock stays with the offer
     }
     locks.delete(key);
     // O-08: a row picked from + Add is only held open while its box is; saved, it shows by its value
@@ -3922,7 +3946,10 @@ function mountQuestion(host, q, context = {}) {
     if (fresh) { mutation++; accept(fresh); }
     return fresh;
   };
-  const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text)}, {
+  // ORCH-6599: the Start of a Factory order as a short list of facts, Start filled; Home's one-line row stays as it is
+  const facts = q.kind === 'factory:start' && context.compact !== true ? window.DashHelpers.factoryStartFacts?.(clean(q.title)) : null;
+  const start = facts ? {facts, title:facts.title, options:array(q.options).map(o => ({...o, primary:o.text === 'Start'}))} : {};
+  const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text), ...start}, {
     plain:context.plain === true,
     compact:context.compact === true,
     fill:context.fill === true,
@@ -4211,6 +4238,23 @@ function runEmbedSignin(req) {
   serverSignin({name:req.server, label:req.label}, {done:() => reply({type:'orch.act.done', answer:{changed:true}})});
 }
 addEventListener('message', e => { const req = embedSigninRequest(e); if (req) runEmbedSignin(req); });
+// Allow on the same row (ORCH-6599): the person's OK for a new service, only right after their click. `orch mcp ok`
+// takes this page's session as the proof of a person, and refuses a service that is not what the page showed (seen).
+function embedAllowRequest(e) {
+  const data = e && e.data;
+  if (!data || typeof data !== 'object' || data.type !== 'orch.allow') return null;
+  const shown = shippedFrame(e);
+  if (!shown || typeof data.id !== 'string' || !EMBED_IDEA_ID.test(data.id)) return null;
+  if (typeof data.server !== 'string' || !EMBED_SERVER.test(data.server) || typeof data.seen !== 'string' || !/^[0-9a-f]{16,64}$/.test(data.seen)) return null;
+  return {...shown, id:data.id, server:data.server, seen:data.seen, clicked:personClicked()};
+}
+async function runEmbedAllow(req) {
+  const reply = msg => { try { req.frame.contentWindow?.postMessage({...msg, id:req.id}, '*'); } catch (_) { /* The page was left. */ } };
+  if (!req.clicked) return reply({type:'orch.act.failed', error:NO_CLICK});
+  const result = await act('mcp.ok', {name:req.server, seen:req.seen});
+  reply(result.ok ? {type:'orch.act.done', answer:{changed:true}} : {type:'orch.act.failed', error:String(result.text || '').slice(0, 300)});
+}
+addEventListener('message', e => { const req = embedAllowRequest(e); if (req) runEmbedAllow(req); });
 
 // Save in a shipped add-on page's editor (Skills, ORCH-840): the shown page names an opaque item id of ITS add-on,
 // the revision it loaded and the text. Only right after the person's own click (Save), one at a time. The dashboard

@@ -328,6 +328,7 @@ def _found_row(f: SubscriptionUse) -> dict:
     return {
         "key": f.key,
         "label": f.label,
+        **({"full": f.full} if f.full else {}),
         "slot": f.slot,
         "active": f.active,
         "windows": {
@@ -366,6 +367,7 @@ def _from_row(r) -> SubscriptionUse | None:
     return SubscriptionUse(
         key=r["key"],
         label=str(r.get("label") or "")[:40],
+        full=r["full"][:200] if isinstance(r.get("full"), str) else None,
         slot=r["slot"],
         active=r.get("active") is True,
         windows=windows,

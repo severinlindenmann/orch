@@ -274,6 +274,15 @@ def red_for(rows: list[dict], url: str, sha: str) -> dict | None:
     return mine if mine and sha and mine.get("state") == OUT and mine.get("red_head") == sha else None
 
 
+def back_for(rows: list[dict], url: str, sha: str) -> dict | None:
+    """The newest entry of this pull request when the queue sent it back on the commit `sha`, for red checks or for
+    another reason somebody must repair: until a new commit or a new add (ORCH-6599)."""
+    mine = find(rows, canonical(url))
+    if not mine or not sha or mine.get("state") != OUT:
+        return None
+    return mine if sha in (mine.get("back_head"), mine.get("red_head")) else None
+
+
 def _to_front(rows: list[dict], row: dict) -> None:
     """Insert row before every waiting entry not marked first (running entries keep their place)."""
     at = next((i for i, r in enumerate(rows) if r.get("state") == WAITING and not r.get("first")), len(rows))
@@ -325,6 +334,8 @@ def add(
             old.pop("leave", None)  # asked out while its group ran, then wanted again: it stays
             if ticket and (move or not old.get("ticket")):
                 old["ticket"] = ticket
+            if extra.get("check_only"):
+                old["check_only"] = True
             if first and not old.get("first"):
                 old["first"] = True
                 if old.get("state") == WAITING:
@@ -343,6 +354,8 @@ def add(
         row.update(extra, state=WAITING, why="waiting in line")
         if old and old.get("proved"):  # the commit its own queue group was green on (ORCH-6107)
             row["proved"] = old["proved"]
+        if old and old.get("check_only"):  # a person merges it: the queue only ever checks it (ORCH-6658)
+            row["check_only"] = True
         if first:
             row["first"] = True
             _to_front(rows, row)

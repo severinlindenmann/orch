@@ -255,6 +255,7 @@ class FakeGH:
     def __init__(self):
         self.runs_, self.jobs, self.prs_, self.files, self.merged_ = [], {}, [], {}, []
         self.broken = False
+        self.commits = {}  # pull request -> the commits it holds
         self.attempts = {}  # (run, attempt) -> how it ended; not named: failure
 
     def attempt_conclusion(self, run_id, n):
@@ -279,6 +280,12 @@ class FakeGH:
 
     def pr_files(self, n):
         return self.files.get(n, [])
+
+    def pr_commits(self, n):
+        got = self.commits.get(n, [])
+        if isinstance(got, Exception):
+            raise got
+        return got
 
     def merged(self):
         return self.merged_
@@ -713,12 +720,36 @@ def test_dry_run_names_one_ticket_per_cause(proj, role, starts):
 
 def test_twenty_jobs_waiting_is_a_finding_and_the_count_is_in_the_note(proj, role, starts):
     gh = FakeGH()
-    gh.ci_waiting = lambda: {"now": 3, "peak": {"n": 281, "at": "2026-11-17T08:00:00+00:00"}}
+    peak = {"n": 281, "at": "2026-11-17T08:00:00+00:00"}
+    gh.ci_waiting = lambda: {"now": 3, "peak": peak, "full": {**peak, "runs": 22, "waited": 900}}
     res = _pass(proj, gh)
-    assert any(x.startswith("281 jobs waited for a machine on GitHub") for x in res["findings"])
+    assert any(x.startswith("281 jobs of 22 runs waited for a machine on GitHub") for x in res["findings"])
     assert "jobs waiting for a machine: 3 now, 281 at most in 24 h" in res["note"]
     gh.ci_waiting = lambda: {"now": 0, "peak": {"n": 12, "at": "2026-11-17T08:00:00+00:00"}}
     assert not any("waited for a machine" in x for x in _pass(proj, gh, "2026-11-17T12:00:00Z")["findings"])
+
+
+def test_one_full_run_alone_is_no_finding_until_its_jobs_wait_long(proj, role, starts):
+    """ORCH-6694: a full check run started by hand queued 23 jobs, and the ticket asked for a day what started
+    so many runs at once."""
+    gh = FakeGH()
+    peak = {"n": 23, "at": "2026-11-17T05:01:00+00:00"}
+    gh.ci_waiting = lambda: {"now": 0, "peak": peak, "full": None}
+    res = _pass(proj, gh)
+    assert not any("for a machine" in x for x in res["findings"])
+    assert "jobs waiting for a machine: 0 now, 23 at most in 24 h" in res["note"]
+    gh.ci_waiting = lambda: {"now": 23, "peak": peak, "full": {**peak, "runs": 1, "waited": 5000}}
+    (line,) = [x for x in _pass(proj, gh, "2026-11-17T12:00:00Z")["findings"] if "for a machine" in x]
+    assert line.startswith("23 jobs of 1 run waited for a machine on GitHub") and "over 1 h" in line
+
+
+def test_the_dev_expert_reads_the_full_queue_beside_the_days_peak(monkeypatch):
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    full = {"n": 30, "at": now, "runs": 6, "waited": 60}
+    monkeypatch.setattr(de.cibusy, "waiting", lambda repo: 2)
+    monkeypatch.setattr(de.cibusy, "peaks", lambda repo: {"d": {"n": 60, "at": now, "full": full}})
+    got = de.GitHub.ci_waiting(type("G", (), {"repo": "x/y"})())
+    assert got["now"] == 2 and got["peak"]["n"] == 60 and got["full"] == full
 
 
 def test_overlap_skips_queue_group_branches():
@@ -737,6 +768,9 @@ def test_overlap_skips_queue_group_branches():
 
         def pr_files(self, n):
             return ["src/x.py"] if n != 2 else ["src/y.py"]
+
+        def pr_commits(self, n):
+            return []
 
         def merged(self):
             return []
@@ -817,6 +851,91 @@ def test_pull_requests_in_the_merge_queue_are_no_finding():
     assert de.judgement(s) == ["open over a day: PR 2 (48 h)"]
     assert s["queued"] == [1] and s["open_prs"] == 3
     assert "3 open PR(s), 1 of them in the merge queue" in de.note_text(s, [], [], T)
+
+
+def test_a_release_into_main_overlaps_nothing():
+    gh = FakeGH()
+    gh.prs_ = [_pr(1, baseRefName="develop"), _pr(2, baseRefName="main")]
+    gh.files = {1: ["a.py"], 2: ["a.py"]}
+    assert de.survey(gh, [], 0, T)["overlaps"] == []
+
+
+def _bundle(**kw):
+    """PR 9 holds the latest commit of PRs 1 and 2, not that of PR 3 (it got a new one since)."""
+    gh = FakeGH()
+    gh.prs_ = [
+        _pr(1, headRefOid="a", mergeable="CONFLICTING"),
+        _pr(2, headRefOid="b"),
+        _pr(3, headRefOid="c2", mergeable="CONFLICTING"),
+        _pr(9, headRefOid="z", **kw),
+    ]
+    gh.files = {1: ["a.py"], 2: ["a.py"], 3: ["c.py"], 9: ["a.py", "c.py"]}
+    gh.commits = {1: ["a"], 2: ["b"], 3: ["c1", "c2"], 9: ["a", "b", "c1", "z"]}
+    return gh
+
+
+def test_members_of_an_open_bundle_make_no_overlap_or_conflict_finding():
+    s = de.survey(_bundle(), [], 0, T)
+    assert [o["prs"] for o in s["overlaps"]] == [[3, 9]]
+    assert s["conflicting"] == [3]
+
+
+def test_a_bundle_in_the_merge_queue_still_holds_its_members():
+    s = de.survey(_bundle(), [], 0, T, Line(9))
+    assert s["overlaps"] == [] and s["conflicting"] == [3]
+
+
+def test_members_of_an_open_bundle_are_not_named_as_open_over_a_day():
+    gh = _bundle()
+    for p in gh.prs_:
+        p["createdAt"] = OLD
+    old = [line for line in de.judgement(de.survey(gh, [], 0, T)) if line.startswith("open over a day")]
+    assert len(old) == 1 and "PR 3 " in old[0] and "PR 9 " in old[0]
+    assert "PR 1 " not in old[0] and "PR 2 " not in old[0]
+
+
+def test_a_queue_group_branch_is_no_bundle():
+    s = de.survey(_bundle(headRefName="orch-queue/g1"), [], 0, T)
+    assert [o["prs"] for o in s["overlaps"]] == [[1, 2]]
+    assert s["conflicting"] == [1, 3]
+
+
+def test_two_pull_requests_of_one_commit_leave_one_to_report():
+    gh = FakeGH()
+    gh.prs_ = [_pr(n, headRefOid="a", mergeable="CONFLICTING") for n in (2, 1)]
+    gh.commits = {1: ["a"], 2: ["a"]}
+    assert de.survey(gh, [], 0, T)["conflicting"] == [1]
+
+
+def test_commits_that_cannot_be_read_leave_the_findings():
+    gh = _bundle()
+    gh.commits[9] = Refused("offline")
+    s = de.survey(gh, [], 0, T)
+    assert s["conflicting"] == [1, 3]
+
+
+def test_the_commits_of_a_pull_request_are_read_page_by_page(monkeypatch):
+    asked = []
+
+    def read(self, args, repo_flag=True):
+        asked.append((args, repo_flag))
+        page = int(args[1].rsplit("=", 1)[-1])
+        return [{"sha": f"s{page}-{i}"} for i in range(100 if page == 1 else 3)]
+
+    monkeypatch.setattr(de.GitHub, "_json", read)
+    assert len(de.GitHub("acme/app").pr_commits(7)) == 103
+    assert asked[0] == (["api", "repos/acme/app/pulls/7/commits?per_page=100&page=1"], False)
+    assert len(asked) == 2
+
+
+def test_every_file_of_a_large_pull_request_is_read(monkeypatch):
+    def read(self, args, repo_flag=True):
+        assert args[1].startswith("repos/acme/app/pulls/7/files?")
+        page = int(args[1].rsplit("=", 1)[-1])
+        return [{"filename": f"f{page}-{i}"} for i in range(100 if page < 3 else 1)]
+
+    monkeypatch.setattr(de.GitHub, "_json", read)
+    assert len(de.GitHub("acme/app").pr_files(7)) == 201
 
 
 def test_a_merge_queue_that_cannot_be_read_is_a_note_line():

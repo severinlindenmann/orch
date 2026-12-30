@@ -45,9 +45,7 @@ MAX_PEOPLE = 50
 MAX_LOG = 200
 _ID_RE = re.compile(r"pr_[a-z0-9]{10}")
 _ALPHABET = string.ascii_lowercase + string.digits
-NOT_HERE = (
-    "Only the owner at this computer can change the people list. Ask the owner to do it in Settings, People."
-)
+NOT_HERE = "Only the owner can change the people list. Ask the owner to do it in Settings, People."
 # Set by the dashboard on the orch it runs for a token-login browser (ORCH-1035): that is another person,
 # signed in from anywhere, never the owner at this computer (ORCH-1486).
 BROWSER_ENV = "ORCH_BROWSER_PERSON"

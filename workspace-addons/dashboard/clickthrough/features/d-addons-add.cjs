@@ -1,18 +1,23 @@
-// Settings > Add-ons: Add on a row that is not here yet (ORCH-4319) opens the pick list (ORCH-1739, owner pick A) with
-// it ticked. A person unticks it, ticks Lessons instead (installed here but off), presses "Add 1 add-on", reads what it may do and presses "Yes, add it". The dialog shows the run's steps
+// Settings > Add-ons: Add on a row that is not here yet (ORCH-4319) asks about that one add-on (ORCH-6599);
+// Choose more add-ons opens the pick list (ORCH-1739, owner pick A) with it ticked. A person unticks it, ticks
+// Lessons instead (installed here but off), presses "Add 1 add-on", reads what it may do and presses "Yes, add it". The
+// dialog shows the run's steps
 // and ends with "1 add-on is on"; after a reload Lessons' switch is on. The switch then turns it off again (addon.set,
 // unchanged) so the next click-through starts from the same place.
 module.exports = {
   name: 'Add-ons: add one from the pick list in one run',
   covers: ['addon.add'],
-  async run({ page, open, reload, act, must, until }) {
+  async run({ page, open, reload, act, must, until, shot }) {
     await open('#settings');
     const add = page.locator('[data-key^="settings-add-"]').first();
     const first = (await add.getAttribute('data-key')).slice('settings-add-'.length);
     await add.click();
     const dlg = page.locator('dialog[open]');
+    must(/^Turn on /.test(await dlg.locator('h2').innerText()) && !await dlg.locator('[data-key="catalog-list"]').count(), 'Add on the ' + first + ' row does not ask about this one add-on');
+    await shot('turn-on');
+    await dlg.getByRole('button', { name: 'Choose more add-ons' }).click();
     const ticked = dlg.locator(`[data-key="catalog-pick-${first}"]`);
-    must(await ticked.isChecked(), 'Add on the ' + first + ' row did not open the pick list with it ticked');
+    must(await ticked.isChecked(), first + ' is not ticked in the list behind Choose more add-ons');
     await ticked.uncheck();
     await dlg.locator('[data-key="catalog-pick-lessons"]').check();
     await dlg.getByRole('button', { name: 'Add 1 add-on' }).click();

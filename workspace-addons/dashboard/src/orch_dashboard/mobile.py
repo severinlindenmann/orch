@@ -340,19 +340,27 @@ _WEBHOOKS: dict = {}
 WEBHOOK_ID = re.compile(r"wh_[a-z0-9]{10}")
 
 
+def _webhooks_made(root: Path) -> int:
+    """When this workspace last made a webhook (orch relay webhook new): the kept lists then lack it."""
+    from orch import webhooklog
+
+    return webhooklog.made_at(root)
+
+
 def load_webhooks(root: Path, orch_bin: str | None, fresh: bool = False) -> dict | None:
     from .data import run_orch  # late: data imports this file
 
     key = (orch_bin, str(root))
     hit = _WEBHOOKS.get(key)
-    if hit and not fresh and time.monotonic() - hit[0] < WEBHOOKS_TTL:
+    if hit and not fresh and time.monotonic() - hit[0] < WEBHOOKS_TTL and hit[2] == _webhooks_made(root):
         return hit[1]
+    made = _webhooks_made(root)  # before the read: one made during it is asked for again
     d = run_orch(orch_bin, ["relay", "webhook", "view", "--json"], root, timeout=20.0)
     if not isinstance(d, dict):
         return (
             hit[1] if hit else None
         )  # the relay took too long: the last answer, if any, rather than nothing
-    _WEBHOOKS[key] = (time.monotonic(), d)
+    _WEBHOOKS[key] = (time.monotonic(), d, made)
     return d
 
 
