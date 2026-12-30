@@ -416,3 +416,78 @@ def test_the_way_back_of_a_line_as_orch_wrote_it_works_and_counts(proj, new_tick
     assert autoreview.undo(proj, tid, ME, qid)["answer"] == "Undo"
     t, q = _stored(proj, tid, qid)
     assert startnote.answer_here(proj, tid, q) and history.answer_proven(proj, t, q)
+
+
+# ------------------------------------------------------------------ the moment it goes on, a lost note
+
+
+@pytest.fixture
+def in_the_moment(monkeypatch):
+    """Something happens after the files were read and before the setting is saved."""
+
+    def go(root, happens):
+        stand = startnote.answers_stand
+        with monkeypatch.context() as m:
+            m.setattr(startnote, "answers_stand", lambda r: (stand(r), happens())[0])
+            _on(root)
+
+    return go
+
+
+def test_a_request_that_comes_in_while_the_sandbox_goes_on_is_answered(proj, run, two, in_the_moment):
+    got = []
+    in_the_moment(proj, lambda: got.append(_request_open(run, proj, two)))
+    _answer(proj, got[0], "q1", relay.REQUEST_YES)
+    run("relay", "inbox")
+    _finish(proj, run, got[0])
+    run("relay", "inbox")
+    assert [m["type"] for m in _results(two)] == ["file", "text"]
+
+
+def _request_open(run, root, rel):
+    _text(rel)
+    run("relay", "inbox")
+    return relay.pickups(root)[0]["ticket"]
+
+
+def test_what_was_refused_before_does_not_count_after_it_goes_on_again(proj, new_ticket, in_the_moment):
+    _on(proj)
+    tid, other = new_ticket(), new_ticket()
+    qid, oid = _asked(proj, tid), _asked(proj, other)
+    _change(proj, tid, text="Tidy up?")
+    _forge(proj, other, oid, "Yes")
+    _on(proj, "off")
+    in_the_moment(proj, lambda: None)
+    with pytest.raises(Refused, match=AGAIN):
+        _answer(proj, tid, qid, "Yes")
+    assert not startnote.answer_here(proj, other, _stored(proj, other, oid)[1])
+
+
+def test_a_request_card_can_be_answered_after_the_damaged_note_was_deleted(proj, run, two):
+    """The person did what orch's own words say: "delete it when it is damaged"."""
+    _on(proj)
+    tid = _request_open(run, proj, two)
+    note = startnote._file().with_name(startnote.ANSWERS)
+    note.write_text("{", encoding="utf-8")
+    with pytest.raises(Refused):
+        _answer(proj, tid, "q1", relay.REQUEST_YES)
+    note.unlink()
+    _answer(proj, tid, "q1", relay.REQUEST_YES)
+    run("relay", "inbox")
+    _finish(proj, run, tid)
+    run("relay", "inbox")
+    assert [m["type"] for m in _results(two)] == ["file", "text"]
+
+
+def test_after_the_deletion_a_change_counts_for_nothing_again_and_a_forged_answer_never(proj, new_ticket):
+    _on(proj)
+    tid, other = new_ticket(), new_ticket()
+    qid, oid = _asked(proj, tid, **CARD), _asked(proj, other)
+    _forge(proj, other, oid, "Yes")
+    startnote._file().with_name(startnote.ANSWERS).unlink()
+    startnote.fields_once(proj)  # as at the next look of orch
+    assert not startnote.answer_here(proj, other, _stored(proj, other, oid)[1])
+    _change(proj, tid, text="Tidy up?")
+    for _ in range(2):
+        with pytest.raises(Refused, match=AGAIN):
+            _answer(proj, tid, qid, "Yes")

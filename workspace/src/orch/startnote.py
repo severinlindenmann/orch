@@ -946,6 +946,23 @@ def fields_once(root: Path) -> None:
     sandbox.note_fields(root)
 
 
+def lost(root: Path) -> bool:
+    """The note of what the tickets were made for is gone: a person deleted the file, damaged as it was."""
+    return MADE not in _answers(root).get(ALL, {})
+
+
+def came_meanwhile(root: Path) -> None:
+    """The sandbox is on now: what came into the files after answers_stand read them and before the setting
+    was saved was not noted, and it counts too."""
+    now = _in_files(root)
+
+    def change(mine: dict) -> None:
+        for tid, new in now.items():
+            mine[tid] = {**new, **(mine.get(tid) or {})}
+
+    _answers_change(root, change)
+
+
 def fields_stand(root: Path, names: list[str], made: bool = False) -> None:
     """What the ticket files say in these fields counts, but not where orch noted something already. made:
     also the open questions, the messages the tickets were made for and which are done."""
