@@ -208,3 +208,29 @@ def test_the_ticket_goes_on_too_when_another_start_found_the_room(full, ws):
     assert _status(ws, tid) == "waiting"
     _look(ws, 3)
     assert _status(ws, tid) == "open"
+
+
+def test_room_for_another_model_does_not_lift_a_ticket_that_still_has_none(full, ws, monkeypatch):
+    """ORCH-6729: the warning is one per kind of work, the question is the ticket's own."""
+    ans = _start(ws)
+    tid = _held_ticket(ws, ans)
+    _start(ws, ticket=tid, model="fable")
+    real = routing.decide
+    asked = []
+
+    def only_opus(root, request, at=None, probe=None, **kw):
+        asked.append(request.get("model"))
+        return (
+            {"go": request.get("model") != "fable"} if probe else real(root, request, at, probe=probe, **kw)
+        )
+
+    monkeypatch.setattr(routing, "decide", only_opus)
+    routing._room_again(ws, "helpers", AT)  # another ticket, on Opus, found room: the warning goes
+    assert routing.held(ws) == {}
+    routing._lift_waits(ws, AT)
+    assert _status(ws, tid) == "waiting" and asked[-1] == "fable"
+    monkeypatch.setattr(routing, "decide", lambda *_a, **_kw: {"go": True})
+    routing._lift_waits(ws, AT)
+    assert _status(ws, tid) == "open"
+    routing._lift_waits(ws, AT)
+    assert switching._read(computer.local_dir(ws) / routing.ASKING) == {}  # its question is forgotten

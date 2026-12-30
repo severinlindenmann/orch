@@ -753,3 +753,19 @@ def test_a_time_hold_from_before_is_known_and_a_persons_own_wait_is_not(proj, he
     tickets.apply_op(proj, own, wait, by="human:t")
     assert [t["id"] for t, _, _ in startask.held(proj, {"hello"})] == [tid]
     assert not startask.lift(proj, own, "hello", "x")
+
+
+def test_a_hold_with_a_time_still_wakes_the_ticket_at_that_time(proj):
+    """ORCH-6729: with its `hold` field the wait must stay one that a time wakes (tickets.active_waits)."""
+    from orch import tickets
+
+    tid = tickets.create(proj, "Write the flyer", by="human:t")["id"]
+    startask.hold(proj, tid, startask.Wait("hello", "No room.", "2099-01-02T08:00:00Z"))
+    w = tickets.load(proj, tid)["waiting_on"]
+    assert tickets.active_waits(tickets.load(proj, tid)) == [w]
+    assert tickets.clear_wait_if(proj, tid, w, by="agent:automation") is True
+    assert tickets.load(proj, tid)["status"] == "ready"
+    startask.hold(proj, tid, startask.Wait("hello", "Too busy.", None))
+    assert (
+        tickets.active_waits(tickets.load(proj, tid)) == []
+    )  # without a time nothing but the add-on ends it

@@ -619,3 +619,10 @@ def test_a_wait_is_set_again_from_every_status_undo_starts_at(ws, monkeypatch):
             first["id"],
             "done",
         )
+
+
+def test_a_start_held_until_a_time_can_be_put_back():
+    """ORCH-6729: such a hold names its add-on; Undo of Don't start by itself sets a wait for the same time."""
+    w = {"kind": "time", "until": "2030-01-07T08:00:00Z", "ref": "No room", "hold": "usage", "was": "open"}
+    assert queueview._put_back({"waiting_on": w}) == [{"until": w["until"], "ref": "No room"}]
+    assert queueview._put_back({"waiting_on": {"kind": "external", "ref": "x", "hold": "usage"}}) is None

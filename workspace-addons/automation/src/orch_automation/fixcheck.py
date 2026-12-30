@@ -783,8 +783,8 @@ def settle_allowed(root: Path, only: str | None = None, rows: list[dict] | None 
     state = load_state(root)
     for t in orchcli.tickets(root) if rows is None else rows:
         try:
-            q = open_card(t) if on_for(root, t) else None  # switch off: a card holds nothing
-            if q is None:
+            q = open_card(t)
+            if q is None or not on_for(root, t):  # switch off: a card holds nothing
                 continue
             fix = (state.get(t["id"]) or {}).get(STATE) or {}
             # ORCH-6729: also a script no helper ever checked (changed after its allow, or new here)

@@ -70,7 +70,7 @@
      ORCH-4656) are in `waits` and any one of them starts it; a question or a held start is no such wait (the core's
      tickets.active_waits). */
   function waitsOf(t) {
-    const plain = w => !!w && ['time', 'ticket', 'pr', 'external'].includes(w.kind) && w.start !== true && w.signin !== true && typeof w.hold !== 'string';
+    const plain = w => !!w && ['time', 'ticket', 'pr', 'external'].includes(w.kind) && w.start !== true && w.signin !== true && (w.kind === 'time' || typeof w.hold !== 'string');
     const head = t && t.waiting_on;
     if (!t || t.status !== 'waiting' || !plain(head)) return [];
     const same = w => ['kind', 'ref', 'until', 'on', 'workspace'].every(k => (w[k] || '') === (head[k] || ''));
