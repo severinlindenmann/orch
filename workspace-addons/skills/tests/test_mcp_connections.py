@@ -271,6 +271,16 @@ def test_a_server_names_its_blocked_tools_also_while_it_waits_for_the_ok(ws, mon
     assert "blocked" not in _item(model.build(ws), "drive")
 
 
+def test_a_server_with_sign_in_scopes_is_looked_at_in_the_terminal(ws, monkeypatch):
+    """ORCH-4563: the page does not name the scopes, so it offers no Allow for them (orch mcp list shows them)."""
+    from orch import mcpsignin
+
+    monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
+    _ws_server(ws, "drive", {"url": "https://drive.example/mcp", "scopes": ["drive.readonly"]})
+    row = _item(model.build(ws), "drive")
+    assert "allow" not in row and "orch mcp list" in row["looks"][0]["fix"]
+
+
 def test_reach_words_from_adapter_data():
     from orch import mcplist
 
