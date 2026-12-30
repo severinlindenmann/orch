@@ -885,7 +885,12 @@ def _author_fields_match(s: dict, b: dict, chat_groups) -> bool:
     ):
         return False  # "written by the person" only when the member signed it as its person's own words
     if s["type"] == "answer":  # passed on as a quiet text: the host marks it, nothing else is added
-        return b.get("task") is None and b.get("update") in (None, {"kind": "note"})
+        added = [k for k in ("task", "mentions", "group_event") if b.get(k) is not None]
+        return not added and b.get("update") == {"kind": "note"}
+    named, signed = b.get("mentions"), sb.get("mentions")
+    if named is not None:  # the host may leave out who is gone, never name one more
+        if not isinstance(named, list) or not isinstance(signed, list) or any(x not in signed for x in named):
+            return False
     t, st_ = b.get("task"), sb.get("task")
     if t is not None:
         if not isinstance(t, dict) or not isinstance(st_, dict):
@@ -1032,6 +1037,8 @@ def check_incoming(
     keeps our own, so a wrong time from a relay never empties the replay list."""
     now_ms = _now_ms() if now_ms is None else now_ms
     judged_ms = max(now_ms, relay_ms or 0)
+    # our own mark for a line we did not take (group_authors.refused_notice): never from outside, on no way in
+    m = {k: v for k, v in m.items() if k != "refused"}
     typ, frm = m.get("type"), str(m.get("from", ""))
     env = m.get("envelope")
     fan = _fanout_v2(root, m, env)

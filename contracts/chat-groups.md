@@ -87,7 +87,8 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
 - **`body.author`** (host → member): the envelope of the member that wrote the message, unchanged, on **every** copy of
   a member's text, `file` and answer (ORCH-1202; files and answers ORCH-6736). The receiver checks it itself: a text
   must have the words of that envelope; a `file` its `sha256`, `size`, name and title (only `blob_id` differs: the host
-  uploads the bytes again); an answer goes on as a text with the `answer` of that envelope. A `file` from before without it is
+  uploads the bytes again); an answer goes on as a text with the `answer` of that envelope and
+  `update.kind: note`, nothing more; `mentions` names nobody the envelope does not name. A `file` from before without it is
   not sent to a member who joins later; the host says so. An older host leaves it out for files and answers: those are
   refused as "needs an orch update". An older member already takes a file that carries it.
 - **`body.own_seq: true`** (**NEW**, optional, host → member only): the sender's own message still takes a group `seq`,
