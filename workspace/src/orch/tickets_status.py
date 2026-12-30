@@ -1339,13 +1339,14 @@ def _wait_id(w: dict) -> tuple:
 
 def plain_wait(w) -> bool:
     """A wait a person or helper set with `orch wait` (a time, a ticket, a pull request, something outside);
-    not a question, an epic's sub-tickets or a start that core holds (sign-in, a failed start, an add-on)."""
+    not a question, an epic's sub-tickets or a start that core holds (sign-in, a failed start, an add-on).
+    An add-on's hold until a time is one: its time wakes the ticket as any other (ORCH-6729)."""
     return (
         isinstance(w, dict)
         and w.get("kind") in ("time", "ticket", "pr", "external")
         and w.get("start") is not True
         and w.get("signin") is not True
-        and not isinstance(w.get("hold"), str)
+        and (w.get("kind") == "time" or not isinstance(w.get("hold"), str))
     )
 
 

@@ -1133,6 +1133,8 @@ function waitSteps(t) {
   const first = [], then = [], last = [];
   for (const w of all) {
     if (w?.kind === 'time' && only(w, 'until')) first.push({patch:w});
+    // a start held until a time (ORCH-6729) comes back as a wait for that time
+    else if (w?.kind === 'time' && w.until && only(w, 'until', 'hold', 'at', 'was')) first.push({patch:{kind:'time', until:w.until, ...(w.ref ? {ref:w.ref} : {})}});
     else if (w?.kind === 'question' && only(w)) last.push({patch:w});
     else if (w?.kind === 'external' && only(w)) then.push(all.length === 1 ? {patch:w} : {wait:{kind:'external', on:w.ref}});
     else if (w?.kind === 'pr' && only(w)) then.push({wait:{kind:'pr', on:w.ref}});

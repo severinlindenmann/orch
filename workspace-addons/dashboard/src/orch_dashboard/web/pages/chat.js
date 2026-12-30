@@ -1556,7 +1556,8 @@ async function chatDmSend(text, retryId) {
 async function chatDmGoing(ws, entry, text, ended) {
   let accepted = false;
   try {
-    const result = await window.orchAct('chat.send_ws', {workspace:ws, text, client_id:entry.id, ...(entry.retry ? {retry:entry.retry} : {})});
+    // press:false (ORCH-6737): the line under the text says Sending / Not sent yet, so Send is not kept busy meanwhile
+    const result = await window.orchAct('chat.send_ws', {workspace:ws, text, client_id:entry.id, ...(entry.retry ? {retry:entry.retry} : {})}, {press:false});
     const saved = result?.state?.chat_dm_result;
     if (result?.ok && saved?.id) { Object.assign(entry, saved); accepted = true; }
   } catch { /* Reconcile a possibly stored send before reporting failure. */ }

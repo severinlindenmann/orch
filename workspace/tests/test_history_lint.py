@@ -109,6 +109,10 @@ PERSON_OK = {
         "_phones_of",
     ): "a paired phone's person in the relay devices file (ORCH-4588 @ mention), not a ticket",
     (
+        "workspace-addons/dashboard/src/orch_dashboard/data.py",
+        "people_waiting",
+    ): "a paired phone's or browser's person in the people list (ORCH-6737), not a ticket",
+    (
         "workspace/src/orch/dashlogin.py",
         "_alive_sessions",
     ): "a sign-in person or session record (ORCH-3035, orch.signin), not a ticket",
@@ -265,7 +269,7 @@ SHOWN = {
     ): "q from history.shown_ticket(root, raw); `raw` only for the proof (history.answer_proven)",
     (
         "workspace/src/orch/webhookcheck.py",
-        "settle",
+        "decision",
     ): "t = history.shown_ticket(root, tickets.load(...)) before a held call's answered_by is read",
     (
         "workspace/src/orch/reviewer.py",

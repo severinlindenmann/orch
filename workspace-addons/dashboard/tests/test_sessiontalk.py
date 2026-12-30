@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 
 import pytest
 
@@ -129,59 +128,26 @@ def test_unknown_ticket_says_unavailable(tmp_path):
     assert sessiontalk.talk(tmp_path, "t_zzzzzz") == {"available": False, "turns": [], "more": False}
 
 
-def test_secrets_in_a_turn_show_as_hidden(tmp_path, monkeypatch):
-    """ORCH-2352 (security L3 of #3328): a key the helper printed never reaches the page; the rest stays."""
+def test_tokens_and_links_in_a_turn_show_as_they_are(tmp_path, monkeypatch):
+    """ORCH-6743: the owner reads real tokens and whole links in the Chat; nothing is masked."""
     sessiontalk._CACHE.clear()
     token = "ghp_" + "a1B2c3D4e5" * 4  # put together here: no token-shaped text in the repo
-    stored = "zebra-" + "plum-" * 3 + "42"
-
-    class Hide:
-        def hide_text(self, s):
-            return s.replace(stored, "[hidden]")
-
-    from orch import phone_results
-
-    monkeypatch.setattr(phone_results, "value_hider", lambda root: Hide())
+    said = [
+        f"Game link: https://pub.example.org/a/game/?token={token}",
+        "export API_KEY=" + "s3cr3t" * 4,
+        f"use {token} for the shop",
+    ]
     _conv(
         tmp_path,
         monkeypatch,
         [
-            {"type": "assistant", "message": {"content": f"I read the file.\nThe token is {token}\nDone."}},
-            {"type": "assistant", "message": {"content": "export API_KEY=" + "s3cr3t" * 4}},
-            {"type": "user", "message": {"content": f"use {stored} for the shop"}},
-            {"type": "assistant", "message": {"content": "First line.\n\n- one\n- two"}},
+            {"type": "assistant", "message": {"content": said[0]}},
+            {"type": "assistant", "message": {"content": said[1]}},
+            {"type": "user", "message": {"content": said[2]}},
         ],
     )
     _load(monkeypatch, _ticket([{"agent": "claude", "id": SID, "last_used": "2026-11-26T09:00:00Z"}]))
-    texts = [t["text"] for t in sessiontalk.talk(tmp_path, "t_abcdef")["turns"]]
-    joined = "\n".join(texts)
-    assert token not in joined and "s3cr3t" not in joined and stored not in joined
-    assert (
-        texts[0].startswith("I read the file.\n") and texts[0].endswith("\nDone.") and "[hidden]" in texts[0]
-    )
-    assert "[hidden]" in texts[1] and texts[2] == "use [hidden] for the shop"
-    assert texts[3] == "First line.\n\n- one\n- two"  # plain text keeps its lines
-
-
-def test_a_scrub_that_fails_shows_nothing_of_the_turn(tmp_path, monkeypatch):
-    sessiontalk._CACHE.clear()
-    from orch import phone_view
-
-    monkeypatch.setattr(phone_view, "redact", lambda text: 1 / 0)
-    _conv(tmp_path, monkeypatch, [{"type": "assistant", "message": {"content": "anything"}}])
-    _load(monkeypatch, _ticket([{"agent": "claude", "id": SID, "last_used": "2026-11-26T09:00:00Z"}]))
-    assert [t["text"] for t in sessiontalk.talk(tmp_path, "t_abcdef")["turns"]] == ["[hidden]"]
-
-
-def test_stored_keys_that_cannot_be_read_show_no_conversation(tmp_path, monkeypatch):
-    sessiontalk._CACHE.clear()
-    from orch import phone_results
-
-    monkeypatch.setattr(phone_results, "value_hider", lambda root: None)
-    _conv(tmp_path, monkeypatch, [{"type": "assistant", "message": {"content": "anything"}}])
-    _load(monkeypatch, _ticket([{"agent": "claude", "id": SID, "last_used": "2026-11-26T09:00:00Z"}]))
-    assert sessiontalk.talk(tmp_path, "t_abcdef") == {"available": False, "turns": [], "more": False}
-    assert not sessiontalk._CACHE  # asked again next time
+    assert [t["text"] for t in sessiontalk.talk(tmp_path, "t_abcdef")["turns"]] == said
 
 
 # ---- ORCH-3273: what the helper did and what came out, under each answer ----
@@ -278,7 +244,7 @@ def test_steps_and_results_go_with_the_answer_after_them(tmp_path, monkeypatch):
     assert [s["state"] for s in working["steps"]] == ["ok", "ok", "running"]
 
 
-def test_secrets_in_steps_and_links_are_hidden(tmp_path, monkeypatch):
+def test_tokens_in_steps_and_links_show_as_they_are(tmp_path, monkeypatch):
     token = "ghp_" + "a1B2c3D4e5" * 4
     d = _steps_session(
         tmp_path,
@@ -291,11 +257,11 @@ def test_secrets_in_steps_and_links_are_hidden(tmp_path, monkeypatch):
             _say("Done."),
         ],
     )
-    blob = json.dumps(d)
-    assert token not in blob
     (a,) = d["turns"]
-    assert a["out"] == [
-        {"kind": "link", "url": "https://pub.example.org/f/b#k=abc", "at": "2026-12-06T10:00:01Z"}
+    assert token in a["steps"][0]["cmd"] and f"token={token}" in a["steps"][0]["out"]
+    assert [o["url"] for o in a["out"]] == [
+        f"https://pub.example.org/f/a?token={token}",
+        "https://pub.example.org/f/b#k=abc",
     ]
 
 
@@ -319,13 +285,14 @@ def test_show_all_reads_one_whole_answer(tmp_path, monkeypatch):
     assert sessiontalk.turn_text(tmp_path, "t_abcdef", "nope")["found"] is False
 
 
-def test_a_key_across_the_shown_line_end_is_still_hidden(tmp_path, monkeypatch):
-    """The scrub runs on the whole output before a long line is cut for showing (a cut key is no key to it)."""
-    token = "ghp_" + "a1B2c3D4e5" * 4
-    line = "x" * (sessiontalk.LINE - 10) + " " + token
-    d = _steps_session(tmp_path, monkeypatch, [_use("c1", "echo " + token), _res("c1", line), _say("Done.")])
-    blob = json.dumps(d)
-    assert token[:12] not in blob and "[hidden]" in d["turns"][0]["steps"][0]["cmd"]
+def test_a_long_output_line_is_cut_for_showing(tmp_path, monkeypatch):
+    d = _steps_session(
+        tmp_path,
+        monkeypatch,
+        [_use("c1", "echo x"), _res("c1", "x" * (sessiontalk.LINE + 50)), _say("Done.")],
+    )
+    shown = d["turns"][0]["steps"][0]["out"]
+    assert len(shown) == sessiontalk.LINE and shown.endswith("\u2026")
 
 
 def test_a_linked_ticket_or_artifacts_folder_gives_no_file_card(tmp_path, monkeypatch):
@@ -345,22 +312,15 @@ def test_a_linked_ticket_or_artifacts_folder_gives_no_file_card(tmp_path, monkey
     assert "out" not in a
 
 
-def test_show_all_of_a_very_long_answer_is_cut_and_says_so(tmp_path, monkeypatch):
-    """Longer than the scrub looks at: never split in parts (a key across a cut would slip); cut, keys hidden,
-    and a plain line says the rest is too long."""
-    token = "ghp_" + "a1B2c3D4e5" * 4
-    lines = [f"line {i} " + "w" * 60 for i in range(900)]
-    lines[100] = "the key " + token
-    lines[600] = "-----BEGIN PRIVATE KEY-----"
-    d = _steps_session(tmp_path, monkeypatch, [_say("\n".join(lines), uid="abc-2")])
+def test_show_all_of_a_very_long_answer_is_whole(tmp_path, monkeypatch):
+    long = "\n".join(f"line {i} " + "w" * 60 for i in range(900))
+    d = _steps_session(tmp_path, monkeypatch, [_say(long, uid="abc-2")])
     got = sessiontalk.turn_text(tmp_path, "t_abcdef", d["turns"][0]["id"])
-    assert got["found"] and token not in got["text"] and "line 0 " in got["text"]
-    assert "line 899" not in got["text"] and got["text"].endswith(sessiontalk.TOO_LONG)
-    assert sessiontalk.SHOW_MAX == __import__("orch.phone_view").phone_view.TEXT_CUT
+    assert got == {"found": True, "text": long}
 
 
-def test_a_step_note_reaches_the_chat_with_secrets_hidden(tmp_path, monkeypatch):
-    """ORCH-3275: the Chat's own widgets read the step's note; its texts are scrubbed like the rest."""
+def test_a_step_note_reaches_the_chat_as_written(tmp_path, monkeypatch):
+    """ORCH-3275: the Chat's own widgets read the step's note; its source text is left out."""
     token = "ghp_" + "a1B2c3D4e5" * 4
     d = _steps_session(
         tmp_path,
@@ -373,49 +333,6 @@ def test_a_step_note_reaches_the_chat_with_secrets_hidden(tmp_path, monkeypatch)
             _say("Done."),
         ],
     )
-    assert token not in json.dumps(d)
     (a,) = d["turns"]
-    assert a["steps"][0]["note"] == {
-        "kind": "lesson",
-        "text": "[hidden]",
-    }  # hidden in its source: left out whole
+    assert a["steps"][0]["note"] == {"kind": "lesson", "text": f"use {token} for the shop"}
     assert a["steps"][1]["note"] == {"kind": "refused", "why": "A summary is at most 200 characters."}
-
-
-def test_a_note_text_is_left_out_when_its_whole_source_held_a_secret(tmp_path, monkeypatch):
-    """A scrub that needs the words around a key (a label before it) runs on the whole command or line the
-    note was taken from; when it hid anything there, the note's texts go as [hidden], never cut out raw."""
-
-    class Hide:  # hides the word only next to its label, as a context-dependent scrub does
-        def hide_text(self, s):
-            return re.sub(r'add "plumtree9', 'add "[hidden]', s)
-
-    from orch import phone_results
-
-    monkeypatch.setattr(phone_results, "value_hider", lambda root: Hide())
-    d = _steps_session(
-        tmp_path,
-        monkeypatch,
-        [_use("c1", 'orch lessons add "plumtree9 opens the shop"'), _res("c1", "Saved."), _say("Done.")],
-    )
-    assert "plumtree9" not in json.dumps(d)
-    (a,) = d["turns"]
-    assert a["steps"][0]["note"] == {"kind": "lesson", "text": "[hidden]"}
-
-
-def test_a_pushed_branch_is_hidden_when_the_push_output_held_a_secret(tmp_path, monkeypatch):
-    """The branch of a push note is cut from git's output: a scrub that needs the words around it reads the output."""
-
-    class Hide:
-        def hide_text(self, s):
-            return re.sub(r"token-for plumtree9", "token-for [hidden]", s)
-
-    from orch import phone_results
-
-    monkeypatch.setattr(phone_results, "value_hider", lambda root: Hide())
-    out = "remote: token-for plumtree9\nTo github.com:a/b.git\n * [new branch]      plumtree9 -> plumtree9"
-    d = _steps_session(
-        tmp_path, monkeypatch, [_use("c1", "git push -u origin HEAD"), _res("c1", out), _say("Done.")]
-    )
-    (a,) = d["turns"]
-    assert a["steps"][0]["note"] == {"kind": "push", "branch": "[hidden]", "new": True}
