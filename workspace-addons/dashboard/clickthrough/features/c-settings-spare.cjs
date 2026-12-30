@@ -85,6 +85,8 @@ module.exports = {
     await k('spare-swap-spare-mac').click();
     await k('spare-row-studio').getByText('Has room').waitFor();
     must(/spare-mac · up to 2 at once/.test(await k('spare-row-studio').innerText()), 'the address was not swapped');
+    await k('spare-row-spare-mac').waitFor({state: 'detached'});  // the swap adds the new one first, then removes the old
+    await k('spare-lost').waitFor({state: 'detached'});
     must(!(await k('spare-row-spare-mac').count()) && !(await k('spare-lost').count()), 'the old entry or the warning is still there after the swap');
     await reload();
     await k('spare-row-studio').waitFor();

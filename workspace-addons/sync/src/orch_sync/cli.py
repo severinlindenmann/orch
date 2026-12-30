@@ -189,12 +189,12 @@ def _copy(root, args):
             code = getpass.getpass("Recovery code: ")
         else:
             code = sys.stdin.readline()
-        r = safecopy.restore(root, args.folder, code, args.day)
-        text = (
-            f"Restored {r['tickets']} tickets, {r['files']} files in all, as of {local_when(r['made_at'])}."
-        )
+        with _ends_cleanly():
+            r = safecopy.restore(root, args.folder, code, args.day)
+        text = f"Restored {_n(r['tickets'], 'ticket')}, {_n(r['files'], 'file')} in all, as of {local_when(r['made_at'])}."
         if r["kept"]:
-            text += f" {len(r['kept'])} files were already here and stay as they are."
+            one = len(r["kept"]) == 1
+            text += f" {_n(len(r['kept']), 'file')} {'was' if one else 'were'} already here and {'stays as it is' if one else 'stay as they are'}."
         if r["failed"]:
             text += f" Damaged or not possible here{_first(r['failed'], len(r['failed']))}."
         for old, new in r["renamed"]:
@@ -204,6 +204,32 @@ def _copy(root, args):
         return r, f"{text}\n{set_again(root, r)}\nSee them: orch ticket list"
     result = safecopy.status(root)
     return result, copy_line(result)
+
+
+def _n(count, one):
+    return f"{count} {one}{'' if count == 1 else 's'}"
+
+
+@contextlib.contextmanager
+def _ends_cleanly():
+    """A terminal that is closed, or a polite end (kill), takes the restore's readable folder away as Ctrl+C does."""
+    import signal
+    import threading
+
+    def end(*_):
+        raise SystemExit(1)
+
+    names = ("SIGTERM", "SIGHUP") if threading.current_thread() is threading.main_thread() else ()
+    # one that is ignored (nohup) stays ignored
+    names = [
+        n for n in names if hasattr(signal, n) and signal.getsignal(getattr(signal, n)) != signal.SIG_IGN
+    ]
+    old = {n: signal.signal(getattr(signal, n), end) for n in names}
+    try:
+        yield
+    finally:
+        for n, was in old.items():
+            signal.signal(getattr(signal, n), was)
 
 
 def set_again(root, r):
@@ -263,7 +289,7 @@ def status_line(s):
 def needs_text(rows):
     """What `orch sync needs` says to a person: one line per choice, with the command that answers it."""
     if not rows:
-        return "Nothing waits for you in sync."
+        return "Nothing waits for you in Backup."
     return "\n".join(f"{r['title']}: {r['text']}\n  {r['cli']}" for r in rows)
 
 
@@ -278,7 +304,9 @@ ADDRESS = "run/sync/address.json"  # the address the person chose (set / use-pub
 NOW_WAIT = 120.0
 NOW_POLL = 0.2
 ADDRESS_CHANGE = "run/sync/address-change.json"  # #941: a remote address change the person has not seen yet
-UNCONFIRMED = "Sync found an address you did not choose and did not use it. Choose where to sync in Settings."
+UNCONFIRMED = (
+    "Backup found an address you did not choose and did not use it. Choose where to back up in Settings."
+)
 
 
 class Unconfirmed(repo.RemoteRefused):
@@ -352,7 +380,7 @@ def address_change(root):
 
 def address_change_text(change):
     """The plain line for a change ({old, new} as safe addresses or full ones)."""
-    return f"Sync now sends to {safe_address(change['new'])} (was {safe_address(change['old'])})."
+    return f"Backup now sends to {safe_address(change['new'])} (was {safe_address(change['old'])})."
 
 
 def _drop_address_change(root):
@@ -599,11 +627,42 @@ def status_result(root, settings):
     }
 
 
-def deleted(root, ticket, keep, args):
-    """A missing ticket notice: OK (keep it restored) or leave it deleted on every computer."""
-    from orch import syncgate
+CHANGED_SINCE = "This ticket was changed after the last backup, so it stays. Look at it, make a backup now, then choose again."
 
-    from .step import encoded, entries, step_lock, write
+
+def _take_away(root, ticket, rows):
+    """Leave deleted (ORCH-6751): the backup put the ticket back, so its file goes again here, with the files of it
+    that are as the last backup has them. A file only this computer has (new, or changed since) is never lost: it
+    stays, and step.stage leaves it out of the copy. The caller holds the ticket's lock."""
+    import hashlib
+
+    from . import step
+
+    folder, own = f"tickets/{ticket}/", f"tickets/{ticket}.json"
+    live = repo.safe(root, own)
+    if live.is_file() and (data := live.read_bytes()) != step.blob(root, rows[own]):
+        # words the backup only has as [hidden] (hiding.py): this computer's own copy is kept, as a choice keeps it
+        step.write(root, f"run/sync/mine/{own}-{hashlib.sha256(data).hexdigest()}", data)
+    live.unlink(missing_ok=True)
+    for path, entry in rows.items():
+        if path.startswith(folder):
+            try:
+                p = repo.safe(root, path)
+            except repo.Refused:  # a link by now: it stays, as links do
+                continue
+            if p.is_file() and not repo.is_link(p) and p.read_bytes() == step.blob(root, entry):
+                p.unlink()
+    for name in ("artifacts", ""):  # only empty folders
+        with contextlib.suppress(OSError):
+            repo.safe(root, folder + name).rmdir()
+
+
+def deleted(root, ticket, keep, args):
+    """A missing ticket notice: OK (keep it restored) or leave it deleted (another computer asks there first)."""
+    from orch import syncgate, tickets
+
+    from . import hiding
+    from .step import blob, encoded, entries, step_lock, write
 
     with step_lock(root), syncgate.hold(root):
         state = read(root, "state")
@@ -614,15 +673,22 @@ def deleted(root, ticket, keep, args):
         if not keep:
             from . import records
 
+            path = f"tickets/{ticket}.json"
             # bound to the synced copy the person leaves deleted: a changed ticket needs them again
-            old = entries(root, "HEAD").get(f"tickets/{ticket}.json")
+            rows = entries(root, "HEAD")
+            old = rows.get(path)
             if not old:
                 raise repo.Refused("This ticket has no synced copy to leave deleted")
-            allowed = read(root, "allow-delete")
-            allowed[ticket] = records.make(
-                root, "delete", f"{ticket}:{old[1]}", {"ticket": ticket, "blob": old[1]}
-            )
-            write(root, "run/sync/allow-delete.json", encoded(allowed))
+            with tickets.sync_apply(root, ticket):
+                live, copy = repo.safe(root, path), blob(root, old)
+                if live.is_file() and hiding.view(root, path, live.read_bytes(), copy) != copy:
+                    raise repo.Refused(CHANGED_SINCE)
+                allowed = read(root, "allow-delete")
+                allowed[ticket] = records.make(
+                    root, "delete", f"{ticket}:{old[1]}", {"ticket": ticket, "blob": old[1]}
+                )
+                write(root, "run/sync/allow-delete.json", encoded(allowed))
+                _take_away(root, ticket, rows)
         for t in group:
             state["deleted"].pop(t)
         from .pause import verified_pause

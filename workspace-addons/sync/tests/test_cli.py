@@ -578,10 +578,10 @@ def test_needs_speaks_plain_words_without_json(root, monkeypatch, capsys):
         code = cli.main(["--dir", str(root), *args])
         return code, capsys.readouterr().out.strip()
 
-    assert say("needs") == (0, "Nothing waits for you in sync.\nNext: orch sync status")
+    assert say("needs") == (0, "Nothing waits for you in Backup.\nNext: orch sync status")
     one = needs.row("history", "state", "Choose a copy.", None, "orch sync send-mine", ["Send my copy"])
     monkeypatch.setattr(needs, "rows", lambda root: [one])
-    assert say("needs") == (0, "Sync needs you: Choose a copy.\n  orch sync send-mine")
+    assert say("needs") == (0, "Backup needs you: Choose a copy.\n  orch sync send-mine")
 
 
 @pytest.mark.parametrize(

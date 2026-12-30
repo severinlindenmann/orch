@@ -483,6 +483,57 @@ def test_changing_source_resets_every_calendar_to_nothing(added, tmp_path):
     assert store.settings(added)["parts"]["calendar"]["cals"] == {}
 
 
+def outlook(root, status="full"):
+    """Another source than this Mac's Calendar app, turned on and chosen."""
+    from orch_personal import ways
+
+    w = ways.folder(root) / "outlook-calendar"
+    w.mkdir(parents=True)
+    (w / "answer.json").write_text(json.dumps({**answer(), "status": status}), encoding="utf-8")
+    (w / "read.py").write_text("print(open('answer.json').read())\n", encoding="utf-8")
+    (w / "way.toml").write_text(
+        'name = "Outlook calendar"\npart = "calendar"\n'
+        f"selfcheck = ['{sys.executable}', '-c', 'pass']\n"
+        f"[actions]\nread = ['{sys.executable}', 'read.py']\n",
+        encoding="utf-8",
+    )
+    api.way_turn(root, person(), "outlook-calendar", True)
+    api.calendar_source(root, person(), "way:outlook-calendar")
+    os.environ.pop("ORCH_PERSONAL_CALENDAR_READER")
+
+
+def calendar_on_home(root):
+    home = api.today(root, person())
+    needs = [n for n in home["needs_you"] if n["part"] == "calendar"]
+    return next(p for p in home["parts"] if p["part"] == "calendar"), needs
+
+
+@pytest.mark.parametrize("before", ["never read", "refused before"])
+def test_another_source_is_called_by_its_name_and_asks_for_no_calendar_app(added, reader, before):
+    if before == "refused before":
+        cal._status(added, "permission", cal.permission_words("denied"))
+    outlook(added)
+    tile, needs = calendar_on_home(added)
+    assert tile["way"] == "Outlook calendar" and tile["state"] == "ok"
+    assert "Allow calendars" not in json.dumps([tile, needs])
+    assert api.calendar_week(added, person(), "2026-11-16", 7)["way"] == "Outlook calendar"
+
+
+def test_another_source_that_may_not_read_does_not_send_to_the_macs_settings(added, reader):
+    outlook(added, status="denied")
+    with pytest.raises(store.Refused, match="Outlook calendar may not read"):
+        api.calendar_week(added, person(), "2026-11-16", 7)
+    tile, needs = calendar_on_home(added)
+    assert tile["state"] == "stopped" and [n["action"] for n in needs] == ["Try again"]
+    assert "System Settings" not in json.dumps([tile, needs])
+
+
+def test_this_macs_calendar_app_keeps_its_words(added, reader):
+    tile, _ = calendar_on_home(added)
+    assert tile["way"] is None
+    assert api.calendar_week(added, person(), "2026-11-16", 7)["way"] is None
+
+
 def test_unreadable_rules_fall_back_to_closed(added):
     f = store.base(added) / "settings.json"
     data = json.loads(f.read_text())
