@@ -432,8 +432,8 @@ def _orch_rules(root: str, run: str, tids: list[str], tops: list[str], others: l
         # a stranger's.
         + " "
         + _lit([os.path.join(root, *SYNC_RUN), own_lines, *(f"{own_lines}/{t}.json" for t in tids)])
-        # and the record in the orch home that sync was used here: after a restore it is the only sign, and
-        # a refused look reads as "never used"
+        # and the record in the orch home that sync was used here: after a restore nothing else says so,
+        # and a refused look reads as "never used"
         + " "
         + _lit(_real(p) for p in _enabled_paths(Path(root)))
         + ")",
