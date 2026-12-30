@@ -590,6 +590,9 @@ class Verdict:
 
     def __init__(self, kind: str, code: str = "", message: dict | None = None, peer: str | None = None):
         self.kind, self.code, self.message, self.peer = kind, code, message, peer
+        self.group_copy = (
+            False  # refused, but the group's host did send it: only its author did not check out
+        )
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"Verdict({self.kind!r}, {self.code!r})"
@@ -752,9 +755,13 @@ def _read_fine(st: dict, peer: str, *hints: str) -> None:
         c.pop(f"last_{h}", None)
 
 
-def _refuse(st: dict, m: dict, code: str, peer: str | None = None, newer: bool = False) -> Verdict:
+def _refuse(
+    st: dict, m: dict, code: str, peer: str | None = None, newer: bool = False, host_old: bool = False
+) -> Verdict:
+    """`host_old`: a group's host, which is known, left the author's envelope out. Nobody forged anything and
+    the author did nothing wrong: the host needs the update (ORCH-6736)."""
     frm = str(m.get("from", ""))
-    who = peer or frm
+    who = frm if host_old else peer or frm
     if code == "bad_field" and newer:
         code = NEWER_FORMAT
     rec = {
@@ -766,7 +773,7 @@ def _refuse(st: dict, m: dict, code: str, peer: str | None = None, newer: bool =
     if peer and peer != frm:
         rec["author"] = peer
     st["refused"] = [*st.get("refused", []), rec][-REFUSED_KEEP:]
-    if code == "missing_signature" and _PEER.fullmatch(who) and not _accepted(st, who):
+    if code == "missing_signature" and _PEER.fullmatch(who) and (host_old or not _accepted(st, who)):
         # an old peer that does not sign yet (ORCH-2764): it needs an update, it forged nothing. A peer whose
         # key was accepted and that suddenly sends unsigned stays Not valid (the signature may be stripped).
         c = _contact(st, who)
@@ -818,7 +825,7 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
             return None
     env = b.get("author")
     if env is None:
-        return _refuse(st, m, "missing_signature", author)
+        return _refuse(st, m, "missing_signature", author, host_old=True)
     keys = _accepted(st, author)
     try:
         if not keys:
@@ -876,6 +883,8 @@ def _author_fields_match(s: dict, b: dict, chat_groups) -> bool:
         sb.get("via") != tickets.PERSON_VIA or s["origin"] != "person"
     ):
         return False  # "written by the person" only when the member signed it as its person's own words
+    if s["type"] == "answer":  # passed on as a quiet text: the host marks it, nothing else is added
+        return b.get("task") is None and b.get("update") in (None, {"kind": "note"})
     t, st_ = b.get("task"), sb.get("task")
     if t is not None:
         if not isinstance(t, dict) or not isinstance(st_, dict):
@@ -891,16 +900,37 @@ def _author_fields_match(s: dict, b: dict, chat_groups) -> bool:
     return True
 
 
+def _author_file_match(s: dict, b: dict, phone_view) -> bool:
+    """A member's file the host passes on: the very bytes, name and title the member signed. Only the blob is
+    another one (the host's own upload: a blob is open to its receivers only)."""
+    from orch import relay
+
+    sb, share = s.get("body") or {}, b.get("share")
+    try:
+        name = relay.safe_name(phone_view.redact(str(sb.get("name", "file"))))[:120] or "file"
+    except Refused:
+        return False
+    return (
+        _same_json([b.get("sha256"), b.get("size")], [sb.get("sha256"), sb.get("size")])
+        and isinstance(b.get("sha256"), str)
+        and b.get("name") == name
+        and isinstance(share, dict)
+        and share.get("title") == b.get("text")
+    )
+
+
 def _author_bound(s, m, host, author, g, o, chat_groups, phone_view) -> bool:
     sb = s.get("body") or {}
     sg = sb.get("group") if isinstance(sb.get("group"), dict) else {}
     members = {x.get("ws") for x in g.get("members", []) if isinstance(x, dict)}
-    shown = phone_view.redact(clean_untrusted(str(sb.get("text", "")), chat_groups.TEXT_MAX))[
-        : chat_groups.TEXT_MAX
-    ]
+    # a member's answer to a question of the group goes on as a text with the answer's words
+    answer = s["type"] == "answer" and m.get("type") == "text"
+    said = str(sb.get("answer" if answer else "text", ""))
+    shown = phone_view.redact(clean_untrusted(said, chat_groups.TEXT_MAX))[: chat_groups.TEXT_MAX]
     return (
         s["from"] == author
-        and s["type"] == m.get("type")
+        and (answer or s["type"] == m.get("type"))
+        and (s["type"] != "file" or _author_file_match(s, m.get("body") or {}, phone_view))
         and s["to"] == host
         and s["id"] == o.get("id")
         and sg.get("id") == g.get("id")
@@ -1092,6 +1122,7 @@ def check_incoming(
             return _refuse(st, m, "replayed")
         ga = _group_author(root, st, m, judged_ms, hold_unlisted)
         if ga is not None:
+            ga.group_copy = ga.kind == "refused"
             return ga
         st["seen"][key] = [s["created_ms"], digest, now_ms]  # marked before anything acts
         cut = now_ms - SEEN_KEEP_MS

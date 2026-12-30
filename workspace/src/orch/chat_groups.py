@@ -31,6 +31,7 @@ import re
 import stat
 import time
 import zlib
+from datetime import datetime
 from pathlib import Path
 
 from orch import history, net, phone_view, startnote, tickets
@@ -2419,7 +2420,7 @@ def replay_pending(root: Path, g: dict) -> None:
                     for k in ("origin_from", "blob_id", "name", "size", "sha", "mime", "ttl", "only")
                 }
                 _publish_file(root, g, oid, **a, errors=[], snap=spec["snap"], view=spec.get("view"),
-                              echo_of=spec.get("echo_of"))  # fmt: skip
+                              echo_of=spec.get("echo_of"), author=spec.get("author"))  # fmt: skip
             else:
                 _publish(root, g, origin_id=oid, **{**spec, "exclude": tuple(spec.get("exclude") or ())})
         except Refused:
@@ -2681,8 +2682,11 @@ def _publish_file(
     snap: dict | None = None,
     view: dict | None = None,
     echo_of: str | None = None,
+    author: dict | None = None,
 ) -> None:
-    """One file to every member and the phones. `echo_of`: the phone text this file came with."""
+    """One file to every member and the phones. `echo_of`: the phone text this file came with. `author`: the
+    envelope of the member whose file it is, handed on unchanged like a text's (ORCH-6736): without it every
+    other member refuses the file."""
     host = g["host"]
     prev = g["origins"].get(oid)
     # what can fail comes first; only then the number, the origin and the intent are written together
@@ -2721,11 +2725,11 @@ def _publish_file(
         g.setdefault("pending", {})[oid] = {
             "kind": "file", "origin_from": origin_from, "blob_id": blob_id, "name": name, "size": size,
             "sha": sha, "mime": mime, "ttl": ttl, "only": only, "snap": snap, "view": view,
-            "echo_of": echo_of,
+            "echo_of": echo_of, "author": author,
         }  # fmt: skip
         if not only:
             f = {"oid": oid, "origin_from": origin_from, "blob_id": blob_id, "name": name, "size": size,
-                 "sha": sha, "ttl": ttl, "at": at, "seq": seq, "mime": mime}  # fmt: skip
+                 "sha": sha, "ttl": ttl, "at": at, "seq": seq, "mime": mime, "author": author}  # fmt: skip
             g["files"] = [*g.get("files", []), f][-FILES_KEEP:]
         _trim_origins(g)
         _persist(root)
@@ -2735,7 +2739,7 @@ def _publish_file(
     for ws in snap["recipients"]:
         if ws == origin_from or (only and ws != only) or _gone(g, ws, {}):
             continue
-        body = _file_body(g, gw, oid, origin_from, blob_id, name, size, sha, mime, ttl, at)
+        body = _file_body(g, gw, oid, origin_from, blob_id, name, size, sha, mime, ttl, at, author)
         _send(root, ws, "file", body, g["ticket"], fanout_id(host, oid, ws), at=at, errors=errors)
     if origin_from in snap["recipients"] and (not only or only == origin_from):
         _own_seq_stub(root, g, oid, origin_from, at, gw, ttl, errors)
@@ -2761,7 +2765,7 @@ def _publish_file(
 
 def _file_body(
     g: dict, gw: dict, oid: str, origin_from: str, blob_id: str, name: str, size: int, sha: str, mime: str,
-    ttl: str, at: str,
+    ttl: str, at: str, author: dict | None = None,
 ) -> dict:  # fmt: skip
     """The `file` message a member gets."""
     by, via, phone = _by_via(origin_from, g["host"])
@@ -2779,7 +2783,24 @@ def _file_body(
     }
     if phone:
         body["phone"] = phone
+    if author:
+        body["author"] = author
     return body
+
+
+def _file_goes(g: dict, f: dict) -> bool:
+    """May a file shared before still be handed on? A member's own only with its envelope, while it is in the
+    group and before the envelope is too old: the receiver refuses anything else."""
+    from orch import msgsig
+
+    if not f["origin_from"].startswith("ws_") or f["origin_from"] == g["host"]:
+        return True
+    try:
+        at = datetime.fromisoformat(str(f["at"]).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return False
+    fresh = _now_epoch() - at < msgsig.MAX_AGE_MS / 1000 - 86400
+    return bool(f.get("author")) and f["origin_from"] in _active(g) and fresh
 
 
 def _send_files(root: Path, g: dict, ws: str) -> None:
@@ -2789,12 +2810,32 @@ def _send_files(root: Path, g: dict, ws: str) -> None:
     m = g["members"].get(ws) or {}
     if not m.get("files_due") or m.get("chat_due"):
         return  # nothing owed, or its card is still on the way: that comes first
+    stays = []
     for f in g.get("files", []):
         if f["origin_from"] == ws:
             continue
+        if not _file_goes(g, f):
+            who = _line((g["members"].get(f["origin_from"]) or {}).get("name") or f["origin_from"], 60)
+            stays.append(f"{f['name']} ({who})")
+            continue
         what = [f[k] for k in ("oid", "origin_from", "blob_id", "name", "size", "sha", "mime", "ttl", "at")]
-        body = _file_body(g, {**_wire(g), "seq": f["seq"]}, *what)
+        body = _file_body(g, {**_wire(g), "seq": f["seq"]}, *what, f.get("author"))
         _send(root, ws, "file", body, g["ticket"], fanout_id(g["host"], f["oid"], ws), at=f["at"])
+    if stays:  # said to the one who came, never silent
+        text = f"Shared before you came and not passed on: {', '.join(stays)}. Ask for it to be shared again."
+        _send(
+            root,
+            ws,
+            "text",
+            {
+                "text": text[:TEXT_MAX],
+                "group": _wire(g),
+                "by": g["host"],
+                "via": "helper",
+                "update": {"kind": "note"},
+            },
+            g["ticket"],
+        )
     m.pop("files_due", None)
 
 
@@ -2906,6 +2947,8 @@ def receive(root: Path, m: dict) -> dict | None:
             res = _host_receive(root, st, g, m)
         else:
             res = _member_receive(root, st, m)
+            if m.get("refused") and not res.get("dropped"):
+                _tell_refused(root, st, m)
         if res.get("pass"):
             st["processed"][_pkey(m)] = {"pass": True}
         elif res.get("handled") and not res.get("dropped"):
@@ -3112,8 +3155,9 @@ def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list) -> dict:
     ttl = _line(b["share"].get("title") or name, 120) or name
     missed: list = []
     _publish_file(
-        root, g, m["id"], frm, blob["blob_id"], name, len(raw), blob["sha256"], mime, ttl, None, missed
-    )
+        root, g, m["id"], frm, blob["blob_id"], name, len(raw), blob["sha256"], mime, ttl, None, missed,
+        author=m["envelope"] if isinstance(m.get("envelope"), dict) else None,
+    )  # fmt: skip
     errors.extend(missed)
     _tell_missed(root, g, m["id"], name, missed)
     _history(root, g["ticket"], _by_name(g, frm), f"Group file: {ttl}", chat=True, mid=m["id"])
@@ -3146,6 +3190,8 @@ def after_answer(root: Path, m: dict, ticket: str | None, qtext: str | None = No
             origin_from=m["from"],
             at=m.get("created_at") or tickets.now(),
             update={"kind": "note"},
+            # the member's own answer goes along, as with its texts and files
+            extra={"author": m["envelope"]} if isinstance(m.get("envelope"), dict) else None,
             errors=[],
         )
         _tick(g, m["from"], False)
@@ -3541,6 +3587,64 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
     j["next_seq"] = seq + 1
     _drain(st, j, me)
     return res
+
+
+REFUSED_TOLD_S = 3600  # the group hears at most once an hour that something of one member is not taken here
+
+
+def refused_notice(m: dict, code: str) -> dict | None:
+    """What is kept of a group copy the host sent (its own envelope checked out) but whose author could not be
+    checked (msgtrust): a line of our own words with the copy's id and number, so the later lines do not wait
+    behind it (ORCH-6736). Nothing the message carried is in it, and it names no origin: the member's message
+    still counts as new when it comes again. `refused` is ours alone (_pull takes it off
+    every message that comes in)."""
+    if not is_group_message(m) or message_errors(m):
+        return None
+    gw, o = m["body"]["group"], m["body"].get("origin")
+    frm = o.get("from") if isinstance(o, dict) else None
+    names = {x["ws"]: _line(x.get("name") or x["ws"], 60) for x in gw["members"]}
+    if m["from"] != gw["host"] or not _opt(WS_RE, frm):
+        return None
+    who, host = names.get(frm, frm), names.get(gw["host"], gw["host"])
+    what = "a file" if m["type"] == "file" else "a message"
+    why = (
+        f"{host} passed it on without what shows that it is from {who}. {host} needs an orch update, then "
+        f"{who} can send it again."
+        if code == "missing_signature"
+        else f"It could not be shown that it is from {who}. {who} can send it again."
+    )
+    body = {
+        "text": f"{what.capitalize()} from {who} was not taken here. {why}",
+        "group": gw,
+        "by": gw["host"],
+        "via": "helper",
+        "update": {"kind": "note"},
+    }
+    kept = {k: m[k] for k in ("schema", "id", "from", "to", "created_at", "ticket") if k in m}
+    told = {"from": frm, "text": f"did not take {what} from {who}. {why}"}
+    return {**kept, "type": "text", "body": body, "refused": told}
+
+
+def _tell_refused(root: Path, st: dict, m: dict) -> None:
+    """The group hears it too, so the writer and the host know. Bounded per writer: two workspaces never
+    answer each other's notes without end."""
+    gw, r = m["body"]["group"], m["refused"]
+    j = st["joined"].get(_jkey(gw["host"], gw["id"]))
+    if j is None or j["left"] or j["closed"]:
+        return
+    now, told = _now_epoch(), j.setdefault("refused_told", {})
+    if now - float(told.get(r["from"], 0)) < REFUSED_TOLD_S:
+        return
+    told[r["from"]] = now
+    me = _me(root)
+    body = {
+        "text": f"{_own_name(root, st) or me} {r['text']}"[:TEXT_MAX],
+        "group": _wire_joined(j),
+        "by": me,
+        "via": "helper",
+        "update": {"kind": "note"},
+    }
+    _own_sent(j, _send(root, j["host"], "text", body, j.get("ticket")))
 
 
 def _added_back(j: dict, ev: dict | None, me: str, seq) -> bool:
