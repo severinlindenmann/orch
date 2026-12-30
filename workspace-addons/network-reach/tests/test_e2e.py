@@ -295,6 +295,10 @@ class Computer:
             _stop(self.service)
             self.out.close()
 
+    def leave(self):
+        """Removes network reach again, so nothing about this machine stays marked."""
+        self.person("leave")
+
     def log(self) -> str:
         p = self.folder / "log.txt"
         return p.read_text(encoding="utf-8") if p.exists() else ""
@@ -401,6 +405,7 @@ def ready(tmp_path, relay, page):
         yield s.ready()
     finally:
         s.c.stop()
+        s.c.leave()
 
 
 def test_a_listed_address_answers_from_the_sandbox_on_the_other_computer_only(ready, page):
@@ -582,6 +587,7 @@ def test_the_computer_is_off_until_its_person_switches_it_on(tmp_path, relay, pa
         assert code != 0 and "refused: off" in s.c.log() and not page[1], said
     finally:
         s.c.stop()
+        s.c.leave()
 
 
 # ---- Logged
@@ -634,3 +640,6 @@ def test_a_computer_that_shares_computing_power_gives_no_reach(tmp_path, relay, 
         assert code != 0 and "refused: wrong_kind" in s.c.log() and not page[1], said
     finally:
         s.c.stop()
+        if spare.exists():
+            spare.rmdir()
+        s.c.leave()
