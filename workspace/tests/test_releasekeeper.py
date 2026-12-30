@@ -544,6 +544,24 @@ def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
             ],
             "pending",
         ),
+        (  # ORCH-6645: only the short Windows set ran: yellow for good, the release does not wait for it
+            [
+                {
+                    "context": "windows (winvm)",
+                    "state": "PENDING",
+                    "targetUrl": "https://github.com/x/y/blob/develop/docs/ci-checks.md#windows-not-fully-checked",
+                },
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "green",
+        ),
+        (  # the same check while it still runs
+            [
+                {"context": "windows (winvm)", "state": "PENDING", "targetUrl": ""},
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "pending",
+        ),
     ],
 )
 def test_checks_green(rollup, want):

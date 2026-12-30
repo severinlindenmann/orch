@@ -60,6 +60,9 @@ It prints the full link on its own line (it ends in `#k=` and a long key). Give 
 `orch publish list` shows it again on the computer that shared it. A file you made for a ticket can be shared
 straight from the ticket's artifacts folder.
 
+Scripts in a shared folder can import each other: write `./`, `../` or `/` in front (`import { a } from "./lib/a.js"`).
+Share the whole folder, not only the page. `import.meta.url` in a script file and web workers do not work there.
+
 **The preview chats show is on by default and NOT encrypted**: a small copy of a photo or picture, else only the kind of
 file, never its name. Decide before you share:
 

@@ -186,9 +186,16 @@ struct NewTopicScreen: View {
         }
         // The field sits on the keyboard, like in a chat (owner 29 Nov: no empty space between the two; draft A screen 15).
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Composer(target: selected.map { .newTopic(workspace: $0.id) }, placeholder: "Message…", autoFocus: true,
-                     reply: .constant(nil), onSent: { remember(); opened() }, fieldId: "topic-field", sendId: "topic-start", humanReview: humanReview)
-                .padding(.horizontal, 16).padding(.vertical, 8).background(Theme.bg)
+            VStack(spacing: 0) {
+                Composer(target: selected.map { .newTopic(workspace: $0.id) }, placeholder: "Message…", autoFocus: true,
+                         reply: .constant(nil), onSent: { remember(); opened() }, fieldId: "topic-field", sendId: "topic-start", humanReview: humanReview)
+                if selected != nil {
+                    Button { Task { await startRecording() } } label: {
+                        Text("Talk instead").themeFont(15, .semibold).foregroundStyle(Theme.muted)
+                            .frame(minWidth: 120, minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(PressStyle()).accessibilityIdentifier("nt-talk")
+                }
+            }.padding(.horizontal, 16).padding(.vertical, 8).background(Theme.bg)
         }
     }
     private var reviewSwitch: some View {

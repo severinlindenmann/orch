@@ -63,11 +63,10 @@ jobs:
         run: |
           sh install.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Playwright and Chromium for the page times
-        run: |
-          npm install --silent --prefix "$RUNNER_TEMP/pw" playwright@1.64.1
-          (cd "$RUNNER_TEMP/pw" && npx playwright install --with-deps chromium)
-          echo "PW_DIR=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+      # ORCH-6695: the shared step, not an install of our own: it sets Microsoft's package list aside and tries again
+      - uses: ./.github/actions/playwright-chromium
+      - name: Where Playwright is, for the page times
+        run: echo "PW_DIR=$(npm root -g)" >> "$GITHUB_ENV"
       # ORCH-3112: the numbers of develop's three newest perf runs, not of one. One run is one machine: on 4 Dec
       # develop's newest run came from a fast one, and the same group measured Search at +36% (red) and then +26%
       # (green) against it. check_limits.py compares each row with the slowest of the three.
@@ -145,11 +144,10 @@ jobs:
         run: |
           sh install.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Playwright and Chromium for the page times
-        run: |
-          npm install --silent --prefix "$RUNNER_TEMP/pw" playwright@1.64.1
-          (cd "$RUNNER_TEMP/pw" && npx playwright install --with-deps chromium)
-          echo "PW_DIR=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+      # ORCH-6695: the shared step, not an install of our own: it sets Microsoft's package list aside and tries again
+      - uses: ./.github/actions/playwright-chromium
+      - name: Where Playwright is, for the page times
+        run: echo "PW_DIR=$(npm root -g)" >> "$GITHUB_ENV"
       - name: develop's numbers (its three newest runs that did not fail)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -217,11 +215,10 @@ jobs:
         run: |
           sh install.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Playwright and Chromium for the page times
-        run: |
-          npm install --silent --prefix "$RUNNER_TEMP/pw" playwright@1.64.1
-          (cd "$RUNNER_TEMP/pw" && npx playwright install --with-deps chromium)
-          echo "PW_DIR=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+      # ORCH-6695: the shared step, not an install of our own: it sets Microsoft's package list aside and tries again
+      - uses: ./.github/actions/playwright-chromium
+      - name: Where Playwright is, for the page times
+        run: echo "PW_DIR=$(npm root -g)" >> "$GITHUB_ENV"
       # ORCH-3933: like the limits job (ORCH-3112), the three newest develop runs and not one. One page differs up to
       # 4x between two develop runs (Chat 0.28 s and 1.03 s), and two groups failed against develop's fastest run.
       - name: develop's page times (its three newest finished perf runs)
