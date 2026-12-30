@@ -391,7 +391,7 @@ def _program(argv0: str, env: dict, home: str) -> list[str]:
 def _orch_rules(root: str, run: str, tids: list[str], tops: list[str], others: list[str]) -> list[str]:
     """What of the workspace's .orch is open, the last word on it; `others`: those of workspaces further down
     in the folders `tops`, only to read."""
-    from orch.history import OWN_LINES, SYNC_RUN
+    from orch.history import OWN_LINES, SYNC_RUN, _enabled_paths
     from orch.sandboxrun import STORE_READ
 
     orch, own_lines = os.path.join(root, ".orch"), os.path.join(root, *OWN_LINES)
@@ -432,6 +432,10 @@ def _orch_rules(root: str, run: str, tids: list[str], tops: list[str], others: l
         # a stranger's.
         + " "
         + _lit([os.path.join(root, *SYNC_RUN), own_lines, *(f"{own_lines}/{t}.json" for t in tids)])
+        # and the record in the orch home that sync was used here: after a restore nothing else says so,
+        # and a refused look reads as "never used"
+        + " "
+        + _lit(_real(p) for p in _enabled_paths(Path(root)))
         + ")",
     ]
 

@@ -786,6 +786,7 @@ class Outcome:
     status: str  # what the ticket's reference shows: checks passed | checks failed | merged | ...
     line: str  # the one line written on the ticket
     verdict: Verdict | None = None
+    unanswered: bool = False  # not merged only because GitHub gave no answer: ask again, nothing said "no"
 
 
 def _no_room(url: str, kind: str) -> str:
@@ -825,7 +826,7 @@ def run_one(
     if v is None:
         if not queue and getattr(src, "gh", None) and signed_out(src.gh):
             return Outcome(url, False, "", NOT_SIGNED_IN)
-        return Outcome(url, False, "", f"GitHub did not show {url}; nothing was done.")
+        return Outcome(url, False, "", f"GitHub did not show {url}; nothing was done.", unanswered=True)
     if v.get("state") == "MERGED":
         return Outcome(url, True, "merged", f"{url} is merged already.")
     if v.get("state") != "OPEN":
@@ -844,8 +845,16 @@ def run_one(
         return Outcome(url, True, "checks passed", f"Checks of {url}: {verdict.line()}", verdict)
     rounds = 0
     while True:
-        now = src.view()
-        if now is None or now.get("headRefOid") != head:
+        for attempt in range(READ_TRIES):
+            if attempt:
+                time.sleep(READ_PAUSE_SECS)
+            now = src.view()
+            if now is not None:
+                break
+        if now is None:  # no answer is not a new commit
+            line = f"GitHub did not show {url} after its checks passed; not merged. Run it again."
+            return Outcome(url, False, "checks passed", line, verdict, unanswered=True)
+        if now.get("headRefOid") != head:
             line = f"{url} got a new commit while its checks ran; not merged."
             return Outcome(url, False, "changed", line, verdict)
         if (now.get("baseRefName") or base) != base:  # moved to another base branch: never merged there
@@ -859,7 +868,7 @@ def run_one(
                 break
         if landed is None or changed is None:
             line = f"GitHub did not say what changed on {base} or in {url}; not merged. Run it again."
-            return Outcome(url, False, "checks passed", line, verdict)
+            return Outcome(url, False, "checks passed", line, verdict, unanswered=True)
         hits = overlap(changed, landed) if len(landed) < MANY_FILES else landed[:3]
         if not landed:
             case = f"{base} had nothing new since the branch took it in"
@@ -919,7 +928,8 @@ def run_one(
         if after is not None and after.get("state") == "MERGED":  # someone else merged it meanwhile
             return Outcome(url, True, "merged", f"{url} was merged meanwhile (not by this wait).", verdict)
         line = f"Checks of {url} passed but GitHub did not merge it ({case}): {why[:200]}"
-        return Outcome(url, False, "checks passed", line, verdict)
+        # not shown after a failed merge: nobody knows whether it merged, the next look says so
+        return Outcome(url, False, "checks passed", line, verdict, unanswered=after is None)
     if queue:
         src.count("merge", url)  # shown in orch github writes; it never waited for room
     took = f"; {base} taken in {rounds}x first" if rounds else ""
