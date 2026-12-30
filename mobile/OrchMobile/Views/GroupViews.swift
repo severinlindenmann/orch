@@ -277,7 +277,7 @@ struct GroupHistoryView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("Earlier days").themeFont(15, .semibold).frame(maxWidth: .infinity, alignment: .leading)
                 ForEach(model.workspaceSummaries) { summary in
                     ForEach(ChatDay.split(model.conversationItems(.general(workspace: summary.id)), today: ChatDay.key(for: Date())).past.reversed(), id: \.day) { day in
@@ -285,6 +285,7 @@ struct GroupHistoryView: View {
                             HistoryDayView(workspaceId: summary.id, day: day.day)
                         } label: {
                             Text("\(ChatDay.label(forDay: day.day, today: ChatDay.key(for: Date()))) · \(WorkspaceAlias.name(for: summary.workspace))")
+                                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                         }
                     }
                 }

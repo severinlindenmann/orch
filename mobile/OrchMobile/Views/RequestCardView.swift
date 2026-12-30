@@ -5,6 +5,7 @@ import SwiftUI
 /// answered: "Answered on the phone · sent" until the workspace checks it, "Answered in the browser",
 /// "Answered in the workspace", "No longer needed".
 struct RequestCardView: View {
+    @Environment(\.underDayHeading) private var underDayHeading
     let card: RequestCard
     var onWriteOwn: (RequestCard) -> Void = { _ in }
     var onOpenArtifact: (String) -> Void = { _ in }
@@ -72,7 +73,7 @@ struct RequestCardView: View {
             } else if card.isOpen && chosen == nil {
                 if let line = SuggestionRules.line(card) { SuggestionLine(line: line) }
                 buttons
-                CardFootRow { ownWaysOut } end: { Text(ChatBuilder.timeText(card.message.createdAt)).themeFont(13).foregroundStyle(Theme.muted) }
+                CardFootRow { ownWaysOut } end: { Text(ChatBuilder.bubbleTime(card.message.createdAt, underDayHeading: underDayHeading)).themeFont(13).foregroundStyle(Theme.muted) }
             }
         }
             // ORCH-5778: an address, a shared page or a file named in a question opens from the card, as in a message

@@ -385,7 +385,7 @@ struct ImageSurface: UIViewRepresentable {
         super.init(frame: frame)
         minimumZoomScale = 1; maximumZoomScale = 6
         contentInsetAdjustmentBehavior = .never
-        backgroundColor = .white
+        backgroundColor = UIColor(Theme.bg)
         imageView.contentMode = .scaleAspectFit
         imageView.isUserInteractionEnabled = true
         addSubview(imageView)
