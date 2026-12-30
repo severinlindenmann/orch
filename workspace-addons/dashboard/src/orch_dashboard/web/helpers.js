@@ -339,6 +339,7 @@
     if (relay) return relaySender(relay[1], st, ticket);
     if ((me && b === me) || isOwnLine(b, st)) return 'You';
     if (listedName(b)) return listedName(b);
+    if (st && st.machine_person && /^human:/.test(b) && isLogin(b.slice(6), st)) return st.machine_person;  // as personName
     if (/^human:/.test(b) && PERSON_ID.test(b.slice(6))) return 'Someone';  // an id without its name (a shared copy)
     return titleCase(b.replace(/^(?:agent|human):/, '')) || 'Someone';
   }
@@ -356,9 +357,12 @@
       return null;
     };
     const hidden = new Set();
-    // a replaced ticket is stored as Won't do: its last move there, naming the ticket that replaces it, was to Superseded
+    // a replaced ticket is stored as Won't do: the last move there that names a replacement was to Superseded. The page
+    // writes one line ("Patched status, superseded_by ..."), the terminal "Superseded by ..." and then the status line.
+    const textOf = e => String((e && e.text) || '').trim();
     const replaced = ticket && ticket.status === 'dropped' && ticket.superseded_by
-      ? [...list].reverse().find(e => /^Patched [a-z_, ]*superseded_by[a-z_, ]* \(status \w+ -> dropped\)$/.test(String((e && e.text) || '').trim())) : null;
+      ? [...list].reverse().find((e, i, back) => /^Patched [a-z_, ]*superseded_by[a-z_, ]* \(status \w+ -> dropped\)$/.test(textOf(e))
+        || (/^Status \w+ -> dropped$/.test(textOf(e)) && /^Superseded by /.test(textOf(back[i + 1])))) : null;
     for (const e of list) {
       const text = String((e && e.text) || '').trim(), by = String((e && e.by) || '');
       // a line stamped with a person (people list on) reads as that person's name; "You" stays "You"
@@ -371,15 +375,15 @@
           const note = m[1] || (n && n.note) || '';
           sentence = who + ' asked for changes' + (note ? ': ' + note : '');
         } else
-        if ((m = /^(?:Patched status \(status|Status) (\w+) -> (\w+)\)?$/.exec(text))) {
+        if (e === replaced) sentence = who + ' moved it to Superseded';
+        else if ((m = /^(?:Patched status \(status|Status) (\w+) -> (\w+)\)?$/.exec(text))) {
           if (m[1] === 'review' && m[2] === 'active') {
             const n = noteFor(e);
             if (n) hidden.add(n.entry);
             sentence = who + ' asked for changes' + (n && n.note ? ': ' + n.note : '');
           } else if (m[2] === 'done') sentence = who + ' marked it Done';
           else sentence = who + ' moved it to ' + (STATUS_WORD[m[2]] || m[2]);
-        } else if (e === replaced) sentence = who + ' moved it to Superseded';
-        else if ((m = /^Patched ([a-z_, ]+?)(?: \(status \w+ -> (\w+)\))?$/.exec(text))) {
+        } else if ((m = /^Patched ([a-z_, ]+?)(?: \(status \w+ -> (\w+)\))?$/.exec(text))) {
           const parts = m[1].split(/,\s*/).map(f => FIELD_WORD[f.trim()] || f.trim());
           sentence = who + ' changed ' + (parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] : parts[0]) + (m[2] ? ' and moved it to ' + (STATUS_WORD[m[2]] || m[2]) : '');
         }

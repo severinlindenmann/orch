@@ -7,6 +7,7 @@ const H = require('../src/orch_dashboard/web/helpers.js');
 test('people on: a line of the computer\'s login is the person at the computer, not whoever looks', () => {
   const lea = {login: 'lume', machine_person: 'Anna', people: {me: 'Lea'}};  // Lea signed in on her own browser
   assert.equal(H.personName('human:lume', lea), 'Anna');
+  assert.equal(H.historyWho('human:lume', 'Lea', lea), 'Anna', 'sentence lines too');
   assert.equal(H.personName('human:lume', {login: 'lume', people: {me: 'Severin'}}), 'Severin', 'people off: as before');
 });
 
@@ -20,4 +21,9 @@ test('the move that made a ticket Superseded says Superseded', () => {
 
 test('a ticket that is only set aside keeps saying Won\'t do', () => {
   assert.match(said(moved(PATCH), {status: 'dropped'})[0], /moved it to Won't do$/);
+});
+
+test('replaced from the terminal (two lines) says Superseded too', () => {
+  const entries = [...moved('Superseded by t_other0'), ...moved('Status open -> dropped')];
+  assert.equal(said(entries, {status: 'dropped', superseded_by: 't_other0'}).at(-1), 'You moved it to Superseded');
 });

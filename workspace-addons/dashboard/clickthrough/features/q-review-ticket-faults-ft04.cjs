@@ -55,9 +55,8 @@ module.exports = {
       const other = make('Later question ' + width);
       orch('ask', other, `Arrived later ${i}?`, '--option', 'Yes', '--option', 'No');
       await waiting(other, 'the later card');
-      // the deck reads the list again by itself; its count says it drew the new card
-      await page.waitForFunction(q => document.body.textContent.includes(q) || document.querySelector('.review-bar-list')?.textContent.includes(String(q)),
-        `Arrived later ${i}?`, { timeout: 20000 }).catch(() => {});
+      // the deck reads the list again by itself: wait until it names the new card, else nothing was tested
+      await page.waitForFunction(title => document.body.textContent.includes(title), `Arrived later ${i}?`, { timeout: 20000 });
       await page.waitForTimeout(6000);
       must(await red.getAttribute('aria-pressed') === 'true', `the chosen answer was unchosen when another card arrived (${width} wide)`);
     }
@@ -127,7 +126,7 @@ module.exports = {
       await page.waitForTimeout(1000);
       const said = await page.locator('main').innerText();
       must(!/Lea\s*·?\s*Ticket created/.test(said) && !/Lea created/.test(said), `the history names whoever looks as the maker (${width} wide)`);
-      must(/Ticket created/.test(said), 'the history has no "Ticket created" line');
+      must(/Anna\s*·?\s*Ticket created/.test(said), `the history does not name the person at the computer (${width} wide): ${said.match(/.*Ticket created/)?.[0]}`);
       await page.evaluate(() => { window.orchBrowserPerson = null; });
     }
     await page.setViewportSize({ width: 1280, height: 800 });
