@@ -608,7 +608,7 @@ async function config(v){
    if(who!=='team')f.elements.config.value=JSON.stringify({type:'http',url:t.url});enhance(box)};
   fill();d=dialogBox('Change '+t.name,f);f.append(el('div',{class:'actions'},cancel(d),submit('Save')))}
  // After a sign-in the relay looks at the tools by itself. A list it cannot read does not undo the sign-in.
- async function teamSignedIn(t,d){teamNote=null;let e=null;try{await api(teamPath(t.name,'/tools/look'),'POST')}catch(x){if(!x.status)throw x;e=x}await refresh();await orch.close(d);if(e)toast('Signed in, but the tools could not be read. '+e.message,'error');else toast('Signed in. Now turn on the tools helpers may use.')}
+ async function teamSignedIn(t,d){teamNote=null;let e=null;try{await api(teamPath(t.name,'/tools/look'),'POST')}catch(x){if(!x.status)throw x;e=x}await refresh();await orch.close(d);if(e)toast('Signed in, but the tools could not be read. '+e.message,'error');else toast('Signed in.'+(teamFind(t.name)?.tools.ticked?'':' Now turn on the tools helpers may use.'))}
  // The sign-in: the service's page opens in a new tab, this dialog waits, and nothing is kept before "Use this account".
  function teamSignin(t){let id=null,over=false,client=null;const box=el('div',{class:'stack','aria-live':'polite'}),at=rest=>teamPath(t.name,'/signin'+rest),d=dialogBox('Sign in to '+t.name,box);
   const say=(...n)=>{box.replaceChildren(...n.filter(Boolean));enhance(box)};

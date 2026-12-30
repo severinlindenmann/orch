@@ -1328,3 +1328,16 @@ def test_a_question_is_kept_while_orch_cannot_answer(cli, fake, ws, clock, orch,
     cli("check", "--json")
     assert _state(ws)["watch"]["question"] == before
     assert not watch._ticket_gone(ws, before["ticket"])
+
+
+def test_a_restart_a_limited_helper_wrote_restarts_nothing(cli, fake, clock, orch, monkeypatch):
+    """ORCH-6679: with the sandbox on an answer orch did not record is none. The question stays open."""
+    from orch import startnote
+
+    _make_failing(cli, fake, clock)
+    orch.answer("DM1-12", "q1", "Restart")
+    monkeypatch.setattr(startnote, "counts", lambda root: True)
+    before = [c for c in fake.calls if c[0] == "restart"]
+    clock["t"] = T0 + 300
+    _check(cli)
+    assert [c for c in fake.calls if c[0] == "restart"] == before and len(orch.asks()) == 1

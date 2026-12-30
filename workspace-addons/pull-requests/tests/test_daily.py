@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime
 
 import pytest
-from orch import tickets
+from orch import sandbox, tickets
 
 from orch_pull_requests import cli, daily, health, store
 
@@ -120,6 +120,17 @@ def test_all_fine_closes_the_ticket(ws, on):
     answer(ws, tid, "All fine")
     daily.tend(ws, Hub(), at(22, 8))
     assert tickets.load(ws, tid)["status"] == "done"
+
+
+def test_with_the_sandbox_on_an_answer_a_helper_wrote_settles_nothing(ws, on):
+    """ORCH-6679: a limited helper writes ticket files; only an answer orch recorded counts."""
+    sandbox.set_value(ws, "sandbox.mode", "on", True)
+    tid = daily.tend(ws, Hub(), at(22, 7))
+    t = tickets.load(ws, tid)
+    t["questions"][0].update(answer="All fine", answered_by="human:anna", via="dashboard")
+    tickets.save(ws, t)
+    daily.tend(ws, Hub(), at(22, 8))
+    assert tickets.load(ws, tid)["status"] != "done"
 
 
 def test_a_watcher_a_helper_started_is_not_that_helper(ws, monkeypatch):

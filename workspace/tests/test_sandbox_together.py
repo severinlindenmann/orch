@@ -277,6 +277,53 @@ def test_every_way_out_is_closed_and_the_engine_is_on():
 
 
 @limited
+@pytest.mark.parametrize("synced", [False, True])
+def test_a_helper_reads_the_persons_answer_as_the_persons(ws, inside, synced):  # noqa: F811
+    """ORCH-6683: with Backup installed, also when left off, macOS showed it as "agent:sync"."""
+    from orch import history
+
+    tid, sync = ws.tids[0], ws / ".orch" / "run" / "sync"
+    sync.mkdir(parents=True)
+    (sync / "idle").write_text("", encoding="utf-8")
+    if synced:
+        (ws / ".orch" / ".git").mkdir()
+        (sync / "state.json").write_text("{}", encoding="utf-8")
+        history.enable_sync(ws, adopt=True)
+    _, q = tickets.ask(ws, tid, "Blue or red?", ["Blue", "Red"], "Blue", "agent:claude")
+    tickets.answer(ws, tid, q["id"], "Blue", "human:anna", "cli", person=True)
+    out, rc = inside(ws, tid, "ORCH ticket show " + tid)
+    assert rc == 0 and "Blue (human:anna)" in out and "not verified here" not in out, out
+    own = ws / ".orch" / "run" / "own-lines" / f"{tid}.json"
+    script = f"! echo x >> '{own}' && ! echo x > '{sync}/new' && ! cat '{sync}/state.json'"
+    out, rc = inside(ws, tid, script)  # to look at only, and nothing else of sync's folder
+    assert rc == 0 and not (sync / "new").exists(), out
+
+
+@limited
+def test_a_limited_helper_cannot_make_orch_forget_a_merge_card(ws, inside):  # noqa: F811
+    """ORCH-6686: it may take its card back and write its ticket's file, but not reach the note."""
+    from orch import startnote
+
+    tid, url = ws.tids[0], "https://github.com/acme/app/pull/7"
+    sandbox.set_value(ws, "sandbox.mode", "required", True)
+    card = {"kind": "link", "open": url, "ok_label": "Merge"}
+    act = json.dumps({"merge": url, "head": "a" * 40})
+    q = tickets.ask(ws, tid, "Merge it?", [], None, "agent:claude", action=act, card=card)[1]
+    note = startnote._file().with_name(startnote.MERGES)
+    before, t = note.read_bytes(), tickets.ticket_path(ws, tid)
+    out, _ = inside(
+        ws,
+        tid,
+        f"cat '{note}' && echo READ; echo x >> '{note}'; rm -f '{note}'; "
+        f"mv '{note}' ./n && echo MOVED; ORCH ask {tid} 'no need' --take-back {q['id']} && echo BACK; "
+        f"sed 's/Merge it/Other/' '{t}' > ./t && cat ./t > '{t}' && echo FORGED",
+    )
+    # on Linux it writes into an empty folder that stands in for orch's own: the real note says what counts
+    assert "READ" not in out and "MOVED" not in out and "BACK" in out and "FORGED" in out, out
+    assert note.read_bytes() == before and startnote.carded(ws) == {"acme/app#7"}
+
+
+@limited
 def test_a_helper_makes_its_copy_and_commits_there(ws, inside):  # noqa: F811
     tid = ws.tids[0]
     config.set_copies_mode(ws, "always")  # again: `inside` brought another orch home

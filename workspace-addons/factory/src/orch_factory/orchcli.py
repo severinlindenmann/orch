@@ -119,21 +119,31 @@ def call(root, *args, write=False, by=None, data=None, person=False):
     return _value(result.returncode, value)
 
 
+def _counted(root, t):
+    """With the sandbox on, an answer orch did not record itself (a limited helper writes ticket files) is no
+    person's: it starts, accepts and ships nothing (orch.history.acted_json, ORCH-6679)."""
+    try:
+        from orch import history
+    except ImportError:  # no orch in this Python (the add-on's own test env)
+        return t
+    return history.acted_json(Path(root), t)
+
+
 def ticket(root, order):
-    return call(root, "ticket", "show", order)
+    return _counted(root, call(root, "ticket", "show", order))
 
 
 def tickets(root):
     """Every ticket with its whole history (105 MB at 10,000 tickets): only `reconcile` needs those without
     Factory's data; every other caller asks own_tickets (ORCH-5741)."""
-    return call(root, "ticket", "list", "--all")
+    return [_counted(root, t) for t in call(root, "ticket", "list", "--all")]
 
 
 def own_tickets(root):
     """Only the tickets with Factory's data (orders, their crew and asks), without reading every ticket (ORCH-603).
     An orch without `--ext` refuses it: then the full list."""
     try:
-        return call(root, "ticket", "list", "--all", "--ext", "factory")
+        return [_counted(root, t) for t in call(root, "ticket", "list", "--all", "--ext", "factory")]
     except Refused:
         return tickets(root)
 
