@@ -39,14 +39,17 @@ module.exports = {
 
     const line = page.locator(`#live-dock [data-live-where="${tid}"]`);
     const words = async () => (await line.innerText()).replace(/\s+/g, ' ').trim();
-    const show = async () => {
+    // The pane is there at once; its step comes with the page's copy of the ticket, which a slow computer brings later
+    const show = async step => {
       await page.waitForFunction(() => window.LiveLayer && window.LiveSessions?.ready, null, { timeout: 15000 });
       await page.evaluate(id => window.LiveLayer.open(id), tid);
       await line.waitFor({ state: 'visible', timeout: 20000 });
+      await page.waitForFunction(([id, words]) => (document.querySelector(`#live-dock [data-live-where="${id}"]`)?.innerText || '').includes(words),
+        [tid, step], { timeout: 30000 }).catch(async () => { throw new Error(`the line does not say "${step}" within 30 s: ` + await words()); });
     };
     try {
       await open('#home');
-      await show();
+      await show('Step 2 of 3');
 
       // the step with its task, what it waits on, the newest link: all three in the one line, with no click
       let said = await words();
@@ -87,7 +90,7 @@ module.exports = {
 
       // after a reload it is there again
       await page.reload();
-      await show();
+      await show('Step 3 of 3');
       said = await words();
       must(said.includes('Step 3 of 3') && said.includes('Waiting for the checks') && (await line.locator('a').getAttribute('href')) === LINK, 'the line is not back after a reload: ' + said);
     } finally {
