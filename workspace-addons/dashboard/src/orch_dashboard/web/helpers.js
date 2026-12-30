@@ -285,7 +285,8 @@
   function personName(by, st) {
     if (listedName(by)) return listedName(by);
     const b = String(by || '').replace(/^(?:agent|human):/, ''), s = st || {};
-    const me = s.people && s.people.me;
+    // people on: the login is the computer's own person, not whoever signed in to this browser
+    const me = s.machine_person || (s.people && s.people.me);
     if (/^human:/.test(String(by || '')) && PERSON_ID.test(b)) return 'Someone';  // an id without its name
     return /^human:/.test(String(by || '')) && me && isLogin(b, s) ? me : b;
   }
@@ -338,6 +339,7 @@
     if (relay) return relaySender(relay[1], st, ticket);
     if ((me && b === me) || isOwnLine(b, st)) return 'You';
     if (listedName(b)) return listedName(b);
+    if (st && st.machine_person && /^human:/.test(b) && isLogin(b.slice(6), st)) return st.machine_person;  // as personName
     if (/^human:/.test(b) && PERSON_ID.test(b.slice(6))) return 'Someone';  // an id without its name (a shared copy)
     return titleCase(b.replace(/^(?:agent|human):/, '')) || 'Someone';
   }
@@ -355,6 +357,12 @@
       return null;
     };
     const hidden = new Set();
+    // a replaced ticket is stored as Won't do: the last move there that names a replacement was to Superseded. The page
+    // writes one line ("Patched status, superseded_by ..."), the terminal "Superseded by ..." and then the status line.
+    const textOf = e => String((e && e.text) || '').trim();
+    const replaced = ticket && ticket.status === 'dropped' && ticket.superseded_by
+      ? [...list].reverse().find((e, i, back) => /^Patched [a-z_, ]*superseded_by[a-z_, ]* \(status \w+ -> dropped\)$/.test(textOf(e))
+        || (/^Status \w+ -> dropped$/.test(textOf(e)) && /^Superseded by /.test(textOf(back[i + 1])))) : null;
     for (const e of list) {
       const text = String((e && e.text) || '').trim(), by = String((e && e.by) || '');
       // a line stamped with a person (people list on) reads as that person's name; "You" stays "You"
@@ -367,7 +375,8 @@
           const note = m[1] || (n && n.note) || '';
           sentence = who + ' asked for changes' + (note ? ': ' + note : '');
         } else
-        if ((m = /^(?:Patched status \(status|Status) (\w+) -> (\w+)\)?$/.exec(text))) {
+        if (e === replaced) sentence = who + ' moved it to Superseded';
+        else if ((m = /^(?:Patched status \(status|Status) (\w+) -> (\w+)\)?$/.exec(text))) {
           if (m[1] === 'review' && m[2] === 'active') {
             const n = noteFor(e);
             if (n) hidden.add(n.entry);
