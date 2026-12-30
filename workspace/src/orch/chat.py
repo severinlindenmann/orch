@@ -150,13 +150,13 @@ def clean_refs(root: Path, refs) -> list[dict]:
             if c:
                 out.append({**c, "added_by": by})
         elif kind == "reference":
-            url = phone_view.safe_url(str(r.get("url") or ""))
-            if url:
+            url = str(r.get("url") or "").strip()  # as given, a token in it included (ORCH-6743)
+            if phone_view.safe_url(url):  # http(s) with a host and a real port
                 out.append(
                     {
                         "kind": "reference",
                         "url": url,
-                        "title": phone_view._clip(str(r.get("title") or url), 120),
+                        "title": " ".join(str(r.get("title") or url).split())[:120],
                         "added_by": by,
                     }
                 )

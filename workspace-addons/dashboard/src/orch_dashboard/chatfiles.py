@@ -177,9 +177,9 @@ MEDIA_CSP = "default-src 'none'; img-src 'self'; media-src 'self'; sandbox"
 PAGE_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
 
 
-def file(root: Path, tid: str, rel: str, hide, raw: bool = False) -> tuple[int, bytes, str, dict]:
+def file(root: Path, tid: str, rel: str, raw: bool = False) -> tuple[int, bytes, str, dict]:
     """(code, body, content type, headers) of one workspace file the ticket's session touched (see the rule above).
-    raw: a web page as itself (text/html, scrubbed), for a frame that runs no script and loads nothing (PAGE_CSP)."""
+    raw: a web page as itself (text/html), for a frame that runs no script and loads nothing (PAGE_CSP)."""
     if not isinstance(rel, str) or not 0 < len(rel) <= 1024 or not allowed(rel) or kind(rel) is None:
         return NOT_FOUND
     try:
@@ -217,7 +217,6 @@ def file(root: Path, tid: str, rel: str, hide, raw: bool = False) -> tuple[int, 
         text = body[:limit].decode("utf-8", errors="ignore" if cut else "strict")
     except UnicodeDecodeError:
         return NOT_FOUND
-    text = hide(text)
     if cut:
         text = text[: text.rfind("\n")] if "\n" in text else ""
     if raw:
@@ -228,8 +227,8 @@ def file(root: Path, tid: str, rel: str, hide, raw: bool = False) -> tuple[int, 
     return 200, json.dumps(data).encode(), "application/json", {}
 
 
-def change(root: Path, tid: str, step: str, hide) -> tuple[int, bytes, str, dict]:
-    """(code, body, content type, headers) of what one edit step of the ticket's session changed, scrubbed."""
+def change(root: Path, tid: str, step: str) -> tuple[int, bytes, str, dict]:
+    """(code, body, content type, headers) of what one edit step of the ticket's session changed."""
     if not isinstance(step, str) or not 0 < len(step) <= 64:
         return NOT_FOUND
     try:
@@ -241,7 +240,7 @@ def change(root: Path, tid: str, step: str, hide) -> tuple[int, bytes, str, dict
     # the same rule as a file: inside the workspace, every part of its path allowed
     if s is None or not s.get("change") or where.get("outside") or not allowed(where.get("path", "")):
         return NOT_FOUND
-    lines = hide(str(s["change"])).split("\n")
+    lines = str(s["change"]).split("\n")
     cut = len(lines) > CHANGE_LINES
     data = {
         "found": True,

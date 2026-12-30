@@ -933,6 +933,14 @@ def test_proposal_kept_and_clipped(proj):
     assert cards[0]["added_by"] == "person"
 
 
+def test_a_link_card_keeps_the_real_address_with_its_token(proj):
+    """ORCH-6743: the Chat shows the address as given; only what is no web address is left out."""
+    url = "https://pub.example.org/a/game/?token=demo-4f9c2b81e07d"
+    refs = [{"kind": "reference", "url": url}, {"kind": "reference", "url": "javascript:alert(1)"}]
+    (card,) = chat.clean_refs(proj, refs)
+    assert card["url"] == url and card["title"] == url
+
+
 def test_make_ticket_convo_across_days_idempotent(proj, monkeypatch):
     monkeypatch.setattr(chat, "day_key", lambda root, at=None: str(at)[:10] if at else "2026-11-09")
     monkeypatch.setattr(chat.tickets, "now", lambda: "2026-11-09T12:00:00Z")  # record() uses the real clock

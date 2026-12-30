@@ -13,6 +13,7 @@ const LIVE = { name: 'focus', label: 'Focus', icon: 'target', active: true, remo
   dashboard: { label: 'Focus', icon: 'target', order: 20 } };
 const SID = '3273c0de-0000-4000-8000-00000000c4a7';
 const PR = 'https://github.com/standin/lunch/pull/33';
+const TOKEN_LINK = 'https://publish.example.org/a/game/?token=demo-4f9c2b81e07d';
 
 module.exports = {
   name: 'Chat: steps fold into one line, results as cards under the answer, long answers fold',
@@ -63,7 +64,7 @@ module.exports = {
       res('c7', 'Shared: https://publish.example.org/f/f_8k2pq#k=demo-key\n'),
       use('c8', 'Bash', { command: 'orch services share ' + rel }),
       res('c8', 'Open http://127.0.0.1:8789/picks.html\n'),
-      say('t1', 'The picks page is ready. It looks like the drawing you sent, and the tests pass.'),
+      say('t1', 'The picks page is ready. It looks like the drawing you sent, and the tests pass. Game link: ' + TOKEN_LINK),
       { type: 'user', timestamp: at(), uuid: 'u1', message: { content: 'What changed exactly?' } },
       say('t2', long),
     ];
@@ -96,6 +97,8 @@ module.exports = {
       const chat = page.locator(`#live-dock [data-live-chat="${tid}"]`);
       const answer = chat.locator('.live-chat-msg[data-w="h"]').filter({ hasText: 'The picks page is ready' });
       await answer.waitFor({ timeout: 20000 });
+      // ORCH-6743: a link with a token shows and opens as it is, nothing masked
+      must((await answer.locator(`a[href="${TOKEN_LINK}"]`).innerText()) === TOKEN_LINK, 'the link with a token is not shown whole');
       await page.waitForFunction(() => { const im = document.querySelector('#live-dock .chat-compare img'); return im?.complete && im.naturalWidth > 0; }, null, { timeout: 15000 });
 
       // the folded line names the outcome: 8 things, the test result, 3 pictures; it starts closed
@@ -137,6 +140,7 @@ module.exports = {
       await longMsg.getByText('line 40 of the long answer').waitFor();
       await answer.locator('details.activity > summary').click();  // folded again: the answer and its cards
       await shot?.('chat-results', answer.locator('.chat-compare'));
+      await shot?.('chat-token-link', answer.locator(`a[href="${TOKEN_LINK}"]`));
       await shot?.('chat-results-links', answer.locator('.result-rows'));
 
       // after a reload everything comes back from the transcript
