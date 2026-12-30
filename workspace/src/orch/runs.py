@@ -1254,6 +1254,10 @@ def _end_locked(
 def _say_ended(root: Path, tid: str, rec: dict, state: str = "stopped") -> None:
     """The second half of an end, after the run lock is released: the record gets its last line (`state`:
     done, failed or stopped), and whoever listens hears it once."""
+    with contextlib.suppress(Exception):  # ORCH-6766: a Mac keeps what a stopped or crashed run left behind
+        from orch import sandbox_procs
+
+        sandbox_procs.sweep(rec["run"])
     from orch import record_hook
 
     record_hook.run_end(root, {**rec, "ticket": tid}, state)
