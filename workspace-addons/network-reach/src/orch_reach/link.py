@@ -253,13 +253,17 @@ class Service:
         pause = 1.0
         with statefile.locked(self.c.folder / ".service.lock", wait=1, error=Refused):
             self.c.begin()
-            while not self.stop.is_set():
+            while not self.stop.is_set() and self.c.belongs():  # `leave` in another program ends this one
                 try:
                     self.once()
                     pause = 1.0
                 except Removed as e:
-                    self.c.turn_off(f"Switched off: {e}")
+                    if self.c.belongs():
+                        self.c.turn_off(f"Switched off: {e}")
                     raise
+                except KeyError:  # its keys went while it used them
+                    if self.c.belongs():
+                        raise
                 except (Refused, OSError, ValueError) as e:
                     self.say(f"The relay does not answer now ({_busy(e)}). Next try in {pause:.0f} s.")
                     end = time.monotonic() + pause

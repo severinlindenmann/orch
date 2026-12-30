@@ -97,8 +97,13 @@ _popen = subprocess.Popen  # tests replace nothing here: they put their own `ssh
 
 # A computer kept for another job says so with this file; then it takes no session (contracts/reach.md §1).
 _BASE = (
-    'if [ -e "$HOME/.orch-no-spare" ]; then\n'
-    '  echo "it is kept for another job and shares no computing power" >&2; exit 3; fi\n'
+    'm="${ORCH_MACHINE_DIR:-/var/tmp}"\n'  # the mark of another account counts too: its home may be private
+    # a mark is a folder of the account it names: nobody makes one for somebody else
+    'mark() { [ -d "$1" ] && [ ! -L "$1" ] && [ "$(ls -ldn "$1" | awk \'{print $3}\')" = "${1##*.}" ]; }\n'
+    'kept() { [ -e "$HOME/.orch-no-spare" ] && return 0\n'
+    '  for f in "$m"/orch-no-spare.*; do mark "$f" && return 0; done; return 1; }\n'
+    'no() { echo "it is kept for another job and shares no computing power" >&2; exit 3; }\n'
+    "kept && no\n"
     'b="$HOME/orch-spare"; mkdir -p "$b" || exit 3\n'
 )
 _LIVE = (
@@ -124,6 +129,11 @@ PLACE = (
     'for d in $(find "$b" -mindepth 1 -maxdepth 1 -type d -mtime +"$3" -name "*-????????"); do\n'
     '  live "$d" || rm -rf "$d"; done\n'
     '[ "$(count)" -ge "$2" ] && { echo full; exit 0; }\n'
+    # for the whole machine: network reach does not turn on beside this, whatever account asks
+    'k="$m/orch-spare.$(id -u)"; new=; mkdir "$k" 2>/dev/null && new=1\n'
+    'mark "$k" && touch -c "$k" || { echo "$k cannot be made, so no session starts there" >&2; exit 3; }\n'
+    # again, now that the other job sees the mark: it may have been turned on since the first look
+    'if kept; then [ -n "$new" ] && rmdir "$k"; no; fi\n'
     'mkdir "$b/$1" && echo 0 > "$b/$1/.live" && echo ok\n'
 )
 FILES = 'j="$HOME/orch-spare/$1"; mkdir "$j/tree" && tar -xf - -C "$j/tree"\n'
