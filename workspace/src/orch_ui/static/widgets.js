@@ -864,7 +864,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   const ul=el('ul','swipe-facts');fs.slice(0,4).forEach(f=>{if(typeof f==='string'&&f.trim())ul.append(el('li','',f))});b.append(ul);return b};
  /* ORCH-2186 (Focused review E): ideas, one row each with Keep / Later / No (a segmented control; a second tap on the
     same word takes it back). Saving part of them is fine: what is not sorted stays for later. */
- const sorts={};/* item id -> {n (from 1): 'keep'|'later'|'no'} */
+ const sorts={};/* item id -> {n (from 1): 'keep'|'later'|'no'} */Object.entries(o.sorts||{}).forEach(([id,m])=>{sorts[id]=Object.assign({},m)});
  /* ORCH-4983: item.ideaWords (one list of 2 or 3 answers per line) puts each line's own answers in place of Keep / Later /
     No; the ok answer is then note.picks = {'1': 'Move it up'}: the very words pressed, never a place in a row. */
  const isIdeas=it=>!!(it&&(decisionFirst()||it.ideaWords)&&Array.isArray(it.ideas)&&it.ideas.length>(it.ideaWords?0:1)&&!it.blocked);
@@ -1009,8 +1009,8 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    id=e.pointerId;sx=e.clientX;sy=e.clientY;t0=performance.now();dx=dy=0;start=e.target;c.setPointerCapture(id)});
   c.addEventListener('pointermove',e=>{if(e.pointerId!==id)return;dx=e.clientX-sx;dy=e.clientY-sy});/* the card does not move: answers are buttons and keys (owner 16 Nov) */
   const end=e=>{pts.delete(e.pointerId);if(e.pointerId!==id)return;id=null;c.classList.remove('dragging');const dt=performance.now()-t0,dist=Math.hypot(dx,dy);
-   if(dist<8&&dt<400){reset(c);const opt=start&&start.closest&&start.closest('.swipe-opt');if(opt&&picOpts(items[idx])&&start.closest('.opt-thumb')){openChooser(items[idx],'opt:'+opt.dataset.opt);return}if(opt){if(oneTap(items[idx]))return answerPick(items[idx],opt.dataset.opt,t0);pick(items[idx],picked[items[idx].id]===opt.dataset.opt?null:opt.dataset.opt);return}
-    if(start&&start.closest&&start.closest('.swipe-preview:not(.plain)')&&visual(items[idx])&&!start.closest('.swipe-filerow')){const pn=start.closest('.cmp-pane');openViewer(pn?pn.dataset.on:null)}return}/* words never open large (R4 A) */
+   if(dist<8){reset(c);/* a slow press on an answer counts too */const opt=start&&start.closest&&start.closest('.swipe-opt');if(opt&&picOpts(items[idx])&&start.closest('.opt-thumb')){openChooser(items[idx],'opt:'+opt.dataset.opt);return}if(opt){if(oneTap(items[idx]))return answerPick(items[idx],opt.dataset.opt,t0);pick(items[idx],picked[items[idx].id]===opt.dataset.opt?null:opt.dataset.opt);return}
+    if(dt<400&&start&&start.closest&&start.closest('.swipe-preview:not(.plain)')&&visual(items[idx])&&!start.closest('.swipe-filerow')){const pn=start.closest('.cmp-pane');openViewer(pn?pn.dataset.on:null)}return}/* words never open large (R4 A) */
    reset(c)};
   c.addEventListener('pointerup',end);c.addEventListener('pointercancel',e=>{pts.delete(e.pointerId);if(e.pointerId===id){id=null;c.classList.remove('dragging');reset(c)}})};
  /* a card's name in that line: its whole title when short; a long one goes by its ticket (PIL-8), never cut mid-word */
@@ -1263,7 +1263,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   else if((k==='b'||k==='B')&&cur){const w=cur.querySelector('.swipe-compare');if(w){e.preventDefault();w.cycle()}}});
  if(!o.start&&items[idx]&&ans[items[idx].id]){const w=waiting();idx=w.find(i=>!later.has(items[i].id))??w[0]??items.length}
  render();ready=true;Promise.resolve().then(()=>o.onChange&&o.onChange());
- return {jump,openOverview,step,get place(){const w=waiting(),at=w.indexOf(idx),its=w.map(i=>items[i]);return {at,n:w.length,from:weigh(its.slice(0,Math.max(at,0)))+1,all:weigh(its)}},get undoable(){return undoable()},answers:ans,items,fly,undo,syncUndo:()=>syncTop(),pick:id=>pick(items[idx],id),openComment,openViewer,openChooser:key=>openChooser(items[idx],key),show:(dx,dy)=>cur&&show(cur,dx,dy),pins,drafts,later,get busy(){return !!overlay||busy},get index(){return idx},
+ return {picked,sorts,jump,openOverview,step,get place(){const w=waiting(),at=w.indexOf(idx),its=w.map(i=>items[i]);return {at,n:w.length,from:weigh(its.slice(0,Math.max(at,0)))+1,all:weigh(its)}},get undoable(){return undoable()},answers:ans,items,fly,undo,syncUndo:()=>syncTop(),pick:id=>pick(items[idx],id),openComment,openViewer,openChooser:key=>openChooser(items[idx],key),show:(dx,dy)=>cur&&show(cur,dx,dy),pins,drafts,later,get busy(){return !!overlay||busy},get index(){return idx},
   tick,compare,showPair,setPicking,drawList,tickBox,optionRefs,openFile,get ticked(){return ticked.slice()},get comparing(){return !!pairNow()},get picking(){return picking}}};
 /* Attention tiles (ORCH-2184, Focused review C; owner's words of 26 Nov). UI.attentionTiles(groups, o) -> .stat-row of three
    tile buttons (in a .attn-tiles-wrap with the deadline as one line under them on a phone): Quick look, Short decision, Take your time. groups: [{group, name, count, hold (cards that hold up work),
