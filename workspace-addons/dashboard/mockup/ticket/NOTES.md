@@ -233,6 +233,9 @@ header says "Automation is stopped", Next run and Next runs read "None while Aut
 Start Automation. A failed script run reads "the script failed" with a button "What it printed"; a repeat of
 scripts only has no Helper strength and no Time limit row.
 
+A repeat held by its open question (ORCH-6729) follows the same rule without a page of its own: Next run and Next runs
+read "After your answer", the last run says "It tries again after your answer." The question card holds the one Answer.
+
 `?state=held` (ORCH-5369): the whole workspace is paused (`orch pause`). Same places, "Automation is paused", each
 with **Turn on Automation** (the Turn on of the paused line on Review).
 

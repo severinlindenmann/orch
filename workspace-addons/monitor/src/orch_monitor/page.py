@@ -432,6 +432,9 @@ DO_WORDS = {
 }
 
 
+RULE_GONE = "A rule that was removed"  # its name is in no line any more; never its id (ORCH-6729)
+
+
 def _rule_titles(rules_doc: dict | None) -> dict:
     return {r.get("id"): r.get("title") or r.get("id") for r in (rules_doc or {}).get("rules") or []}
 
@@ -440,7 +443,7 @@ def _action_text(a: dict, titles: dict) -> str:
     """M1's audit rows carry numbers; a row without words gets plain ones here."""
     if a.get("text"):
         return str(a["text"])
-    title = titles.get(a.get("rule")) or a.get("rule") or "A rule"
+    title = titles.get(a.get("rule")) or a.get("title") or RULE_GONE
     if a.get("skipped"):
         return f"{title}: nothing done ({a['skipped']})."
     what = DO_WORDS.get(a.get("do"), str(a.get("do") or "Acted").capitalize())

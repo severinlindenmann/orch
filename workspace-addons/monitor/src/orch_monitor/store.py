@@ -239,7 +239,8 @@ def hide(value):
 
 
 def actions(root: Path, limit: int = 100, rule: str | None = None, ticket: str | None = None) -> list[dict]:
-    """The newest audit entries first."""
+    """The newest audit entries first. An entry of a rule carries the rule's name when any line says it, also after
+    the rule is gone (ORCH-6729: removing it writes its name)."""
     b = base(root)
     rows: list[dict] = []
     for name in ("actions.1.jsonl", "actions.jsonl"):
@@ -254,6 +255,10 @@ def actions(root: Path, limit: int = 100, rule: str | None = None, ticket: str |
                         rows.append(r)
         except OSError:
             continue
+    names = {str(r.get("rule")): r["title"] for r in rows if isinstance(r.get("title"), str) and r["title"]}
+    for r in rows:
+        if str(r.get("rule")) in names:
+            r.setdefault("title", names[str(r.get("rule"))])
     if rule:
         rows = [r for r in rows if r.get("rule") == rule]
     if ticket:

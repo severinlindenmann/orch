@@ -95,6 +95,10 @@ def _elsewhere(root: Path, t: dict) -> str | None:
     return "person" if isinstance(owner, str) and owner.strip() and not owner.startswith("agent:") else None
 
 
+# a start held until a time (startask.hold) comes back as a wait for that time (ORCH-6729)
+TIME_WAIT = {"kind", "until", "ref", "hold", "at", "was"}
+
+
 def _put_back(t: dict) -> list[dict] | None:
     """What sets every wait of this Waiting ticket again, for the Undo of Don't start by itself (ORCH-4846): the
     time first ({until, ref?}: ticket.patch), then each ticket ({on, event, workspace?}: ticket.wait). None when one
@@ -106,7 +110,7 @@ def _put_back(t: dict) -> list[dict] | None:
     for w in waits:
         if not isinstance(w, dict):
             return None
-        if w.get("kind") == "time" and set(w) <= {"kind", "until", "ref"} and isinstance(w.get("until"), str):
+        if w.get("kind") == "time" and set(w) <= TIME_WAIT and isinstance(w.get("until"), str):
             times.append({k: w[k] for k in ("until", "ref") if w.get(k)})
         elif (
             w.get("kind") == "ticket"
