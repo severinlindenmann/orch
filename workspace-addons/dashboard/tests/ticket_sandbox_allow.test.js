@@ -66,3 +66,69 @@ test('what is allowed has Take back; a shared copy and a finished ticket show ne
   assert.equal(c.ticketStopped({...ticket([FOLDER]), status:'done'}), null);
   assert.equal(c.ticketStopped(ticket([])), null);
 });
+
+// ORCH-6767: a person who may not answer reads why on the card, not only in a grey button's hover text
+test('someone who is not the owner reads why, on both cards; the owner reads no such line', () => {
+  const held = [{...FOLDER, by:'human:Anna', at:'2026-12-28T12:31:00Z'}];
+  const c = page(), t = ticket([ADDRESS], held);
+  assert.doesNotMatch(text(c.ticketStopped(t)) + text(c.ticketAllowed(t)), /Only the owner/);
+  c.ownerOnly = {may:{ops:['answer'], acts:[]}};
+  c.ownerMay = (may, op) => may.ops.includes(op);
+  assert.match(text(c.ticketStopped(t)), /Only the owner can answer this\. Ask the owner\./);
+  assert.match(text(c.ticketAllowed(t)), /Only the owner can take this back\. Ask the owner\./);
+});
+
+test('a second press while the answer is being saved sends nothing', async () => {
+  const c = page(), sent = [];
+  let done;
+  c.act = (op, args) => { sent.push(op); return new Promise(ok => { done = ok; }); };
+  const allow = buttons(c.ticketStopped(ticket([ADDRESS])))[0];
+  const first = allow.onclick(), second = allow.onclick();
+  await second;
+  done({ok:true});
+  await first;
+  assert.deepEqual(sent, ['answer']);
+  assert.deepEqual(c.toasts, [['Allowed for this ticket', 'ok']]);
+});
+
+test('a held-down Enter answers nothing more', () => {
+  let stopped = 0;
+  const allow = buttons(page().ticketStopped(ticket([ADDRESS])))[0];
+  allow.onkeydown({key:'Enter', repeat:false, preventDefault:() => stopped++});
+  allow.onkeydown({key:'Tab', repeat:true, preventDefault:() => stopped++});
+  allow.onkeydown({key:'Enter', repeat:true, preventDefault:() => stopped++});
+  assert.equal(stopped, 1);
+});
+
+// where the keyboard goes after an answer: the next place's button, the Allowed heading after the last Allow, else the ticket's
+test('after an answer the keyboard stays with the card', () => {
+  const c = page(), focused = [];
+  const target = name => ({focus:() => focused.push(name)});
+  const body = {};
+  let there = {};
+  c.document = {body, activeElement:body,
+    querySelector:sel => there[sel] || null, getElementById:id => there['#' + id] || null};
+  const spot = {from:{isConnected:false}, box:'sandbox-ask-t_a00001', row:'sandbox-q1', rows:['sandbox-q1', 'sandbox-q2']};
+  const page1 = {'[data-key="ticket-page-t_a00001"]':{}, '.ticket-page h1':target('ticket heading'), '#sandbox-allowed-h-t_a00001':target('allowed heading')};
+  there = {...page1, '[data-key="sandbox-ask-t_a00001"] [data-key="sandbox-q2"] button:not([disabled])':target('next button')};
+  c.sandboxKeep(spot, 't_a00001', {ok:true, allowed:true});
+  there = page1;
+  c.sandboxKeep({...spot, row:'sandbox-q2', rows:['sandbox-q2']}, 't_a00001', {ok:true, allowed:true});
+  c.sandboxKeep({...spot, rows:['sandbox-q1']}, 't_a00001', {ok:true, allowed:false});
+  c.document.activeElement = {isConnected:true};  // the person went on: left alone
+  c.sandboxKeep(spot, 't_a00001', {ok:true, allowed:true});
+  c.document.activeElement = body;
+  there = {};  // another page by now: nothing is taken
+  c.sandboxKeep(spot, 't_a00001', {ok:true, allowed:true});
+  assert.deepEqual(focused, ['next button', 'allowed heading', 'ticket heading']);
+  // not saved and the pressed button still there: the keyboard is not moved (never from Don't allow on to Allow)
+  there = {...page1, '[data-key="sandbox-ask-t_a00001"] [data-key="sandbox-q1"] button:not([disabled])':target('allow')};
+  c.sandboxKeep({...spot, from:{isConnected:true}}, 't_a00001', {ok:false, allowed:false});
+  assert.equal(focused.length, 3);
+  // right after the keyboard moved on, a second press answers nothing
+  there = {...page1, '[data-key="sandbox-ask-t_a00001"] [data-key="sandbox-q2"] button:not([disabled])':target('next button')};
+  c.sandboxKeep(spot, 't_a00001', {ok:true, allowed:false});
+  let stopped = 0;
+  buttons(c.ticketStopped(ticket([ADDRESS])))[0].onkeydown({key:'Enter', repeat:false, preventDefault:() => stopped++});
+  assert.equal(stopped, 1);
+});

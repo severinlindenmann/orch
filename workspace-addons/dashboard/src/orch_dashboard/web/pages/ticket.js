@@ -2103,42 +2103,82 @@ async function sandboxLook(id) {
 }
 const sandboxAsk = (t, q) => q.kind === 'sandbox:allow' && !snapshot && array(sandboxOf(t)?.stopped).some(x => x.question === q.id);
 const sandboxName = x => x.kind === 'folder' ? 'Folder “' + clean(String(x.shown).split(/[\\/]/).pop()) + '”' : 'Address ' + clean(x.shown);
+// ORCH-6767: an answer on its way is not sent again (Enter repeats the click a mouse is held back from), and the keyboard
+// stays with the card after it.
+const sandboxSending = new Set();
+let sandboxMovedAt = 0;  // when the keyboard was last moved to another button
 async function sandboxAct(op, args, done) {
-  const r = await act(op, args);
-  window.orch.toast(r.ok ? done : r.text || 'That did not work. Try again.', r.ok ? 'ok' : 'error');
-  if (r.ok) render(); else await sandboxLook(args.ticket);
+  const key = args.ticket + ' ' + args.question;
+  if (sandboxSending.has(key)) return;
+  sandboxSending.add(key);
+  try {
+    const spot = sandboxSpot();
+    const r = await act(op, args);
+    window.orch.toast(r.ok ? done : r.text || 'That did not work. Try again.', r.ok ? 'ok' : 'error');
+    if (r.ok) render(); else await sandboxLook(args.ticket);
+    sandboxKeep(spot, args.ticket, {ok:r.ok, allowed:args.answer === 'Allow for this ticket'});
+  } finally { sandboxSending.delete(key); }
 }
+// The row the keyboard is in, and the rows of its card, before the answer redraws it.
+function sandboxSpot() {
+  const from = typeof document === 'object' ? document.activeElement : null;
+  const row = from?.closest?.('[role="group"][data-key^="sandbox-"]');
+  const box = row?.closest('section[data-key^="sandbox-"]');
+  return box ? {from, box:box.dataset.key, row:row.dataset.key, rows:[...box.querySelectorAll('[role="group"]')].map(x => x.dataset.key)} : null;
+}
+function sandboxKeep(spot, ticket, {ok, allowed}) {
+  if (!spot) return;
+  const at = document.activeElement;
+  if (at && at !== document.body && at !== spot.from && at.isConnected) return;  // the person went on to something else
+  if (!ok && spot.from.isConnected) return;  // not saved: the same button, never from Don't allow on to Allow
+  if (!document.querySelector(`[data-key="ticket-page-${ticket}"]`)) return;
+  const i = spot.rows.indexOf(spot.row);
+  const next = [...spot.rows.slice(ok ? i + 1 : i), ...spot.rows.slice(0, i).reverse()]
+    .map(row => document.querySelector(`[data-key="${spot.box}"] [data-key="${row}"] button:not([disabled])`)).find(Boolean);
+  const head = (ok && allowed && document.getElementById('sandbox-allowed-h-' + ticket)) || document.querySelector('.ticket-page h1');
+  if (next) sandboxMovedAt = Date.now();
+  (next || head)?.focus({preventScroll:true});
+}
+// A key held down, or pressed again right after the keyboard moved on, would answer the next place unread.
+function sandboxButton(label, cls, click, attrs) {
+  const node = ticketButton(label, cls, click, attrs);
+  node.onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && (e.repeat || Date.now() - sandboxMovedAt < 1000)) e.preventDefault(); };
+  return node;
+}
+// Why the buttons are grey for this person (owneronly.js), in words on the card: a phone shows no hover text.
+const sandboxNotMine = () => typeof ownerOnly === 'object' && !!ownerOnly.may && !ownerMay(ownerOnly.may, 'answer.take_back');
 function ticketStopped(t) {
   const rows = array(sandboxOf(t)?.stopped);
   if (snapshot || !rows.length || t.status === 'done') return null;
   const row = x => {
     const key = 'sandbox-' + x.question;
     const say = (answer, done) => sandboxAct('answer', {ticket:t.id, question:x.question, digest:x.digest, answer}, done);
-    const no = word => ticketButton(word, 'ghost sm', () => say("Don't allow", 'Not allowed. The helper goes on without it.'), {'data-key':key + '-no', 'aria-label':word + ': ' + name});
+    const no = word => sandboxButton(word, 'ghost sm', () => say("Don't allow", 'Not allowed. The helper goes on without it.'), {'data-key':key + '-no', 'aria-label':word + ': ' + name});
     const folder = x.kind === 'folder', name = x.state === 'changed' ? 'A request that was changed' : sandboxName(x);
     const facts = x.state === 'changed' ? 'Its words are not the ones orch wrote, so it can’t be allowed. Your helper can ask again.'
       : x.state === 'never' ? clean(x.note)
       : x.state === 'gone' ? clean(x.shown) + ' · orch can’t find this folder any more. Was it moved, or is its disk unplugged?'
       : folder ? clean(x.shown) + ' · look only, it can’t change or delete anything · opens when the helper starts next'
       : 'Internet · what the helper knows from this ticket can also be sent there';
-    const buttons = x.state === 'ok' ? [ticketButton('Allow for this ticket', 'outline sm', () => say('Allow for this ticket', folder ? 'Allowed. It opens when the helper starts next.' : 'Allowed for this ticket'), {'data-key':key + '-yes', 'aria-label':'Allow for this ticket: ' + name}), no('Don’t allow')]
-      : x.state === 'gone' ? [ticketButton('Check again', 'outline sm', () => sandboxLook(t.id), {'data-key':key + '-again', 'aria-label':'Check again: ' + name}), no('Don’t allow')]
+    const buttons = x.state === 'ok' ? [sandboxButton('Allow for this ticket', 'outline sm', () => say('Allow for this ticket', folder ? 'Allowed. It opens when the helper starts next.' : 'Allowed for this ticket'), {'data-key':key + '-yes', 'aria-label':'Allow for this ticket: ' + name}), no('Don’t allow')]
+      : x.state === 'gone' ? [sandboxButton('Check again', 'outline sm', () => sandboxLook(t.id), {'data-key':key + '-again', 'aria-label':'Check again: ' + name}), no('Don’t allow')]
       : [no('OK, hide this')];
     return h('div', {className:'card-row', role:'group', 'aria-label':name, 'data-key':key}, h('div', {className:'grow'}, h('h3', {}, name), h('p', {className:'meta'}, facts),
       h('p', {className:'meta'}, x.state === 'never' || x.state === 'changed' ? 'Your helper goes on without it.' : 'Your helper says: “' + clean(x.why) + '”')), h('div', {className:'actions'}, buttons));
   };
   return h('section', {className:'card attention', 'aria-labelledby':'sandbox-ask-' + t.id, 'data-key':'sandbox-ask-' + t.id},
     h('div', {className:'card-h'}, h('div', {className:'grow'}, h('p', {className:'eyebrow'}, 'Your answer'), h('h2', {id:'sandbox-ask-' + t.id}, 'May your helper use ' + (rows.length === 1 ? 'this' : 'these') + ' for this ticket?'),
-      h('p', {className:'meta'}, 'orch stopped it at ' + (rows.length === 1 ? '1 place' : rows.length + ' places') + ' outside this workspace. It goes on with the other tasks meanwhile.'))),
+      h('p', {className:'meta'}, 'orch stopped it at ' + (rows.length === 1 ? '1 place' : rows.length + ' places') + ' outside this workspace. It goes on with the other tasks meanwhile.'),
+      sandboxNotMine() ? h('p', {}, 'Only the owner can answer this. Ask the owner.') : null)),
     rows.map(row), h('div', {className:'card-row'}, h('p', {className:'meta'}, 'Only for this ticket, until it is done. If you don’t allow it, your helper goes on without it.')));
 }
 function ticketAllowed(t) {
   const rows = array(sandboxOf(t)?.allowed);
   if (snapshot || !rows.length || t.status === 'done') return null;
-  return h('section', {className:'story-section', 'data-key':'sandbox-allowed-' + t.id}, h('div', {className:'section-head'}, h('h2', {}, 'Allowed for this ticket'), h('span', {className:'meta'}, 'Ends when the ticket is done')),
-    h('div', {className:'card'}, rows.map(x => h('div', {className:'card-row', role:'group', 'aria-label':sandboxName(x), 'data-key':'sandbox-held-' + x.question}, h('div', {className:'grow'}, h('h3', {}, sandboxName(x)),
+  return h('section', {className:'story-section', 'data-key':'sandbox-allowed-' + t.id}, h('div', {className:'section-head'}, h('h2', {id:'sandbox-allowed-h-' + t.id, tabindex:'-1'}, 'Allowed for this ticket'), h('span', {className:'meta'}, 'Ends when the ticket is done')),
+    h('div', {className:'card'}, sandboxNotMine() ? h('div', {className:'card-row'}, h('p', {}, 'Only the owner can take this back. Ask the owner.')) : null, rows.map(x => h('div', {className:'card-row', role:'group', 'aria-label':sandboxName(x), 'data-key':'sandbox-held-' + x.question}, h('div', {className:'grow'}, h('h3', {}, sandboxName(x)),
       h('p', {className:'meta'}, (x.kind === 'folder' ? clean(x.shown) + ' · look only' : 'Internet') + ' · allowed by ' + (name(x.by) || 'you') + ', ' + time(x.at))),
-      ticketButton('Take back', 'ghost sm', () => sandboxAct('answer.take_back', {ticket:t.id, question:x.question}, x.kind === 'folder' ? 'Taken back. A helper that works now keeps it until it stops.' : 'Taken back'), {'data-key':'sandbox-back-' + x.question, 'aria-label':'Take back: ' + sandboxName(x)})))));
+      sandboxButton('Take back', 'ghost sm', () => sandboxAct('answer.take_back', {ticket:t.id, question:x.question}, x.kind === 'folder' ? 'Taken back. A helper that works now keeps it until it stops.' : 'Taken back'), {'data-key':'sandbox-back-' + x.question, 'aria-label':'Take back: ' + sandboxName(x)})))));
 }
 // ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
 // question is about), as the Review card and the phone show it.
@@ -3045,7 +3085,7 @@ function ticketStrip(t, run, fresh, planQ, menu, tabs, selected) {
     h('div', {className:'strip-h'},
       h('div', {className:'grow ticket-strip-text'}, ticketBack(),
         h('div', {className:'t-meta strip-kicker', 'data-key':'ticket-state-line'}, head),
-        h('h1', {className:'t-title title-clamp'}, inlineField(t, 'title')),
+        h('h1', {className:'t-title title-clamp', tabindex:'-1'}, inlineField(t, 'title')),
         signInSaid ? null : h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, ticketTurnSentence(t, m)), ticketSpaceLine(t), cost, railFacts(t),
         ticketBar(t, run, main, menu), ticketResultFirst(t) ? null : ticketDropPlace(t))),
     tabs);
@@ -3313,7 +3353,7 @@ function ticketWorkingStrip(t, run, m, quiet, menu, tabs) {
   const stop = ticketButton([iconEl('stop'), idle ? 'Stop idle helper' : 'Stop'], 'outline sm', () => act('run.stop', {ticket:t.id}), {'data-key':'ticket-stop'});
   return h('section', {className:'strip strip-plain ticket-strip', 'data-key':'ticket-strip-' + t.id},
     h('div', {className:'strip-h'},
-      h('div', {className:'grow ticket-strip-text'}, ticketBack(), kicker, h('h1', {className:'t-title'}, inlineField(t, 'title')),
+      h('div', {className:'grow ticket-strip-text'}, ticketBack(), kicker, h('h1', {className:'t-title', tabindex:'-1'}, inlineField(t, 'title')),
         sentence ? h('p', {className:'t-meta', 'data-key':'ticket-sentence'}, sentence) : null, railFacts(t),
         ticketBar(t, run, [stop], menu), ticketResultFirst(t) ? null : ticketDropPlace(t))),
     tabs);
