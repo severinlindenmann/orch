@@ -28,6 +28,9 @@ macOS starts no program with the setuid mark inside a sandbox, and `ps` is one. 
 so a stand-in that reads the same table (sandbox_ps) comes first in PATH; it shows no other process's
 arguments.
 
+When the helper's process ends, every program that carries its profile is ended, also one that left its
+process group and tree (sandbox_procs).
+
 Not limited: a program that talks to launchd itself may stop or start a background service the person already
 has. It cannot add or change one."""
 
@@ -726,12 +729,15 @@ def wrap(box, argv: list[str], env: dict) -> tuple[list[str], dict]:
         env.setdefault("TMPPREFIX", os.path.join(temp, "zsh"))
         for name in _agents("temp_env"):
             env.setdefault(name, temp)
+        from orch import sandbox_procs
+
+        mine["mark"] = sandbox_procs.mark(Path(box.root), box.tid, box.run)
         text = profile(
             box, private=private, tools=str(tools), port=door.port, local_ports=rules.local_ports(),
             program=program, tty=_tty(), hold=hold,
         )  # fmt: skip
         file = folder / "profile.sb"
-        file.write_text(text, encoding="utf-8")
+        file.write_text(text + sandbox_procs.rules(mine["mark"]), encoding="utf-8")
     except BaseException:
         end(box)
         raise
@@ -742,6 +748,11 @@ def end(box) -> None:
     mine = box.state.pop(NAME, None)
     if not mine:
         return
+    if mine.get("mark") is not None:  # first: what the helper left behind, also in a session of its own
+        from orch import sandbox_procs
+
+        with contextlib.suppress(OSError):
+            sandbox_procs.end(mine["mark"])
     if mine.get("door") is not None:
         with contextlib.suppress(Exception):
             mine["door"].close()

@@ -61,9 +61,13 @@ def discard(args: argparse.Namespace, root: Path, out) -> None:
 
 def close_allowed(args: argparse.Namespace, root: Path, out) -> None:
     """orch answer --take-back"""
-    from orch import sandbox_allow
+    from orch import runs, sandbox_allow
 
     if args.answer is not None or args.discard:
         raise Refused("--take-back goes alone: orch answer <ticket> q3 --take-back")
     row = sandbox_allow.close_again(root, args.id, args.question, tickets.acting_by(args))
-    out(args, row, f"Took back: {row['what']}. The ticket's helper cannot use it any more.")
+    said = "The ticket's helper cannot use it any more."
+    # ORCH-6766: a folder is fixed when a helper starts, so one that works now keeps it (an address closes)
+    if row["kind"] == "folder" and runs.read(root, tickets.load(root, args.id)["id"]):
+        said = f"A helper that works right now keeps it until it stops: orch run stop {args.id}"
+    out(args, row, f"Took back: {row['what']}. {said}")

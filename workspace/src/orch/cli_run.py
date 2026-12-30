@@ -501,6 +501,10 @@ def line_words(root: Path, t: dict) -> str | None:
 
 def status_of(root: Path, tid: str) -> tuple[dict, str]:
     n = tickets.load(root, tid).get("key") or tid  # how a person names it in the commands below
+    with contextlib.suppress(Exception):  # ORCH-6766: before it says that no helper works here
+        from orch import sandbox_procs
+
+        sandbox_procs.sweep(seconds=1.0)
     runs.settle_orphan(root, tid)  # Working with no agent for a while: Ready (status matches reality)
     runs.check_start_timeout(root, tid)  # a start that never got an agent says why
     rec = runs.read(root, tid)
