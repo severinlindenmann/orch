@@ -1095,7 +1095,8 @@ def _answer(args, root: Path) -> None:
 
     with contextlib.suppress(Refused):  # saved; a busy run only delays it reaching the agent
         runs_live.pass_answer(root, tid, entry, who, wait=False)
-    _out(args, entry, f"Answered {entry['id']}: {entry.get('answer')}")
+    after = (entry.get("decision") or {}).get("next")  # a Merge the merge queue carries out (ORCH-6770)
+    _out(args, entry, f"Answered {entry['id']}: {entry.get('answer')}" + (f"\n{after}" if after else ""))
 
 
 def _run(args, root: Path) -> None:

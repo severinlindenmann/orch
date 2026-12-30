@@ -337,6 +337,10 @@ Entries have a URL and state (`waiting`, `running`, `merged`, `out`), optionally
 `entries: null` means the queue file is absent or unreadable: do not open a revert. An empty array means a
 readable, empty queue. The base-branch guard applies even before the first entry. `merge_queue.add` accepts
 `<url> --ticket <ticket>` and optionally `--first` for a priority fix. A workspace uses one queue provider.
+A person's Merge click on a card asks it first (ORCH-6770): `<url> --ticket <ticket> --on-click <commit> --json` prints
+`{"taken":true,"line":"..."}` when merging now would throw away a group being checked: the queue then has it in line and
+merges that commit after the group, once the click is written on the ticket; the core shows `line` and merges nothing.
+`{"taken":false,"line":""}`, any other exit code or no answer (a provider that does not know it): the click merges now.
 
 ## Before a helper starts (`before_start = true`)
 
