@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -291,7 +292,9 @@ def test_hold_with_a_time_uses_the_time_wait_once(proj):
     startask.hold(proj, tid, w)
     t = tickets.load(proj, tid)
     assert t["status"] == "waiting"
-    assert t["waiting_on"] == {"kind": "time", "until": "2999-01-01T08:00:00Z", "ref": "No room for Reviews."}
+    w = t["waiting_on"]
+    assert (w["kind"], w["until"], w["ref"]) == ("time", "2999-01-01T08:00:00Z", "No room for Reviews.")
+    assert w["hold"] == "hello"  # the add-on can lift it (ORCH-6729)
     assert sum("Waiting: No room for Reviews." in h.get("text", str(h)) for h in t["history"]) == 1
 
 
@@ -711,3 +714,42 @@ def test_a_credit_an_add_on_picked_is_asked_for_again_from_the_line(proj, gen, a
     with pytest.raises(runs.Busy):
         runs.start(proj, tid, "agent:automation")
     assert "credit" not in kept[0] and _began(proj) == []
+
+
+def _valid_ticket(t):
+    schema = json.loads((Path(__file__).parents[2] / "contracts/ticket.schema.json").read_text())
+    return [e.message for e in Draft202012Validator(schema).iter_errors(t)]
+
+
+def test_a_start_held_until_a_time_can_be_lifted_before_it(proj, held_start, monkeypatch):
+    """ORCH-6729: "until Friday" stayed until Friday, although the reason was over after a second."""
+    tid = _new(proj)
+    held_start(tid, until="2999-01-01T08:00:00Z")
+    assert _valid_ticket(tickets.load(proj, tid)) == []
+    assert startask.held_by(tickets.load(proj, tid))[0] == "hello"
+    assert startask.expire(proj, time.time() + 90000) == []  # it has its own end
+    assert startask.stale_line(tickets.load(proj, tid), time.time() + 90000) is None
+    assert startask.lift(proj, tid, "hello", "an account has room again")
+    t = tickets.load(proj, tid)
+    assert t["status"] == "open" and t["waiting_on"] is None
+    monkeypatch.setattr(runs, "start", lambda *a, **kw: None)
+    assert runs_live.start_waiting(proj) == [tid]
+
+
+def test_a_time_hold_from_before_is_known_and_a_persons_own_wait_is_not(proj, held_start):
+    tid, own = _new(proj), _new(proj)
+    held_start(tid, until="2999-01-01T08:00:00Z")
+
+    def old(ticket):
+        for k in ("hold", "at", "was"):
+            ticket["waiting_on"].pop(k)
+
+    tickets.apply_op(proj, tid, old, by="agent:hello")
+
+    def wait(ticket):
+        ticket["status"] = "waiting"
+        ticket["waiting_on"] = {"kind": "time", "until": "2999-01-01T08:00:00Z", "ref": "the fair"}
+
+    tickets.apply_op(proj, own, wait, by="human:t")
+    assert [t["id"] for t, _, _ in startask.held(proj, {"hello"})] == [tid]
+    assert not startask.lift(proj, own, "hello", "x")

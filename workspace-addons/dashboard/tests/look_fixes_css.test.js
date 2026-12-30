@@ -139,3 +139,8 @@ test('full test, small shifts: on the phone the Pauses button stands under its w
   assert.match(factory, /@media\(max-width:600px\)\{\.setting-row\.f-pauses\{grid-template-columns:minmax\(0,1fr\)\}\}/);
   assert.match(relay, /@media\(max-width:720px\)\{\.card-row\.needs-row>\.btn\{margin-left:0\}\}/);
 });
+
+test('ORCH-6729: a link of its own in a table (#9) is a 24 px tap target at phone width', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(widgets, /@media\(max-width:720px\)\{\.blk-table \.cell-link,\.blk-table \.cell-ref,\.short-fact \.cell-ref\{[^}]*min-width:var\(--s5\);min-height:var\(--s5\)\}/);
+});

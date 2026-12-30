@@ -170,3 +170,41 @@ def test_needs_says_the_title_once(full, cli, ws):
     code, out, _ = cli("needs")
     assert code == 0 and out.count("No room for Helpers") == 1
     assert "No room for Helpers: first: 5 hours 100% of 100%" in out
+
+
+def _held_ticket(ws, ans):
+    """The core's side of a held start: the ticket waits until the time Usage named."""
+    from orch import startask, tickets
+
+    tid = tickets.create(ws, "Write the flyer", by="human:t")["id"]
+    startask.hold(ws, tid, startask.Wait("usage", ans["why"], ans["until"]))
+    return tid
+
+
+def _status(ws, tid):
+    from orch import tickets
+
+    return tickets.load(ws, tid)["status"]
+
+
+def test_the_ticket_goes_on_at_the_look_that_finds_room(full, ws):
+    """ORCH-6729: only the warning went; the ticket waited until Friday."""
+    ans = _start(ws)
+    tid = _held_ticket(ws, ans)
+    assert ans["until"] and _start(ws, ticket=tid)["go"] is False
+    _look(ws)
+    assert _status(ws, tid) == "waiting"
+    full.answer(ROOM)
+    _look(ws, 2)
+    assert _status(ws, tid) == "open" and routing.held(ws) == {}
+
+
+def test_the_ticket_goes_on_too_when_another_start_found_the_room(full, ws):
+    ans = _start(ws)
+    tid = _held_ticket(ws, ans)
+    _start(ws, ticket=tid)
+    full.answer(ROOM)
+    assert routing.decide(ws, req(providers=SUB), at=AT + timedelta(minutes=2))["go"] is True
+    assert _status(ws, tid) == "waiting"
+    _look(ws, 3)
+    assert _status(ws, tid) == "open"

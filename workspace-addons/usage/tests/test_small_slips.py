@@ -134,3 +134,20 @@ def test_a_stop_reached_says_until_when(cli, fake_switcher, ws):
     acc = next(a for a in after if a["id"] == shown["id"])
     assert acc["state"] == "limit" and acc["stop_until"] == bar["resets_at"]
     assert all(a["stop_until"] is None for a in after if a["state"] != "limit")
+
+
+def test_a_shown_name_may_have_letters_of_any_language(tmp_path):
+    """ORCH-6729: "Kredit Büro Müller" was refused, on the page and behind it."""
+    import re
+    from pathlib import Path
+
+    from orch_usage import acts
+
+    target = "openai:helper-tool:main:any:none:-:"
+    argv = acts.argv_for(tmp_path, "add", target + "Kredit Büro Müller", None)
+    assert "Kredit Büro Müller" in argv
+    for bad in ("", "-x", " x", "a:b", "a\nb", "ü" * 65, "a;b", 'a"b'):
+        with pytest.raises(acts.Refused):
+            acts.argv_for(tmp_path, "add", target + bad, None)
+    js = (Path(acts.__file__).parent / "web/usage.js").read_text(encoding="utf-8")
+    assert js.count("LABEL.test(l)") == 3 and re.search(r"const LABEL = /\^\[\\p\{L\}\\p\{N\}\]", js)

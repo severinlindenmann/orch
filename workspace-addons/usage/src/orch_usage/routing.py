@@ -982,6 +982,8 @@ def _switch_for(
     return f"Switched to {a['label']} for {word}."
 
 
+ADDON = "usage"  # the name in orch-addon.toml: the core's start holds carry it (startask.hold)
+WAITING_KEPT = 50  # tickets kept per wait
 ROUTES = ("start", "ask")  # who waits: a helper start (decide) or a skill's or subagent's ask (asking.ask)
 
 
@@ -1011,7 +1013,7 @@ def _shown(routes: dict, since: str) -> dict:
         "since": since,
         "why": first["why"],
         "until": first.get("until"),
-        "tickets": tickets[-50:],
+        "tickets": tickets[-WAITING_KEPT:],
         "routes": {k: routes[k] for k in ROUTES if k in routes},
     }
 
@@ -1053,7 +1055,7 @@ def _hold(
             tickets = [t for t in tickets if t != tid]  # ORCH-5370: its helper works, so it does not wait
         elif isinstance(tid, str) and tid not in tickets:
             tickets.append(tid)
-        routes[route] = {**entry, "tickets": tickets[-50:]}
+        routes[route] = {**entry, "tickets": tickets[-WAITING_KEPT:]}
         data[kind] = _shown(routes, cur.get("since") if cur else switching._iso(at))
         switching._write(_held_path(root), data)
         if first:  # one warning per kind of work, not one per ticket or per try
@@ -1113,6 +1115,27 @@ def settle(root: Path, at: datetime) -> None:
         for name, wait in (_routes(entry) or {"start": entry}).items():
             if _over(root, kind, name, wait, at):
                 _room_again(root, kind, at, name, seen=wait)
+    _lift_waits(root)
+
+
+def _lift_waits(root: Path) -> None:
+    """ORCH-6729: a ticket held until a full account's reset goes on as soon as no kind of work it waited for is
+    held any more (the wait ended above, or another start found room). Only the warning went before, and the
+    ticket stood still until the day it named. Its place in line starts it; the start asks again. The tickets are
+    read first: a start writes its hold here before its ticket waits."""
+    from orch import startask
+
+    waits = [t for t, name, _ in startask.held(root, {ADDON}) if name == ADDON]
+    waits = [t for t in waits if (t.get("waiting_on") or {}).get("kind") == "time"]
+    if not waits:
+        return
+    still = [(_routes(e) or {"start": e}).get("start") or {} for e in held(root).values()]
+    lists = [w.get("tickets") or [] for w in still]
+    if any(len(x) >= WAITING_KEPT for x in lists):
+        return  # the list is cut: a ticket missing in it may still wait
+    for t in waits:
+        if not any(t["id"] in x for x in lists):
+            startask.lift(root, t["id"], ADDON, "an account has room again")
 
 
 def _over(root: Path, kind: str, name: str, wait: dict, at: datetime) -> bool:
