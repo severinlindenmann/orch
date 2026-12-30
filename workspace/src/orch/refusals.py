@@ -31,7 +31,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import diag, statefile
-from orch.errors import Taken
+from orch.errors import SecretFound, Taken
 
 FILE = "refusals.jsonl"
 BUILT = Path(__file__).with_name("built.txt")
@@ -342,7 +342,8 @@ def count(
     `e` None: an add-on's own program refused, which says its reason itself; `said`: what it handed over."""
     with contextlib.suppress(Exception):
         queued = getattr(e, "extra", {}).get("pending")  # a start kept in line (ORCH-6241)
-        if isinstance(e, Taken) or queued or not diag.enabled(root):  # waiting one's turn is no fault
+        # waiting one's turn and a scan that answers "yes, there is one" are no fault
+        if isinstance(e, (Taken, SecretFound)) or queued or not diag.enabled(root):
             return
         path = _path()
         if not path.parent.is_dir():
