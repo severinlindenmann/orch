@@ -112,7 +112,7 @@ def test_list_shows_key_first_and_old_tickets_none(proj, run):
 
 def test_init_code_option_and_suggestion(proj, run):
     code, out, _ = run("init", "--yes", "--code", "mec")
-    assert code == 0 and config.workspace_code(proj) == "MEC" and "Ticket keys MEC-1" in out
+    assert code == 0 and config.workspace_code(proj) == "MEC" and "keys MEC-1, MEC-2" in out
     assert run("init", "--yes")[0] == 0 and config.workspace_code(proj) == "MEC"  # kept on a rerun
     code, _, err = run("init", "--yes", "--code", "TOOLONG")
     assert code == 2 and "2 to 4 letters or digits" in err and "e.g. TOO." in err
@@ -173,7 +173,7 @@ def test_new_ticket_with_note_owner_due_is_one_history_line(proj, run):
     [(0, "0 B"), (14, "14 B"), (1023, "1023 B"), (1024, "1 KB"), (int(1.5 * 1024 * 1024), "1.5 MB")],
 )
 def test_proof_size_text(n, want):
-    assert tickets._size_text(n) == want
+    assert tickets.size_text(n) == want
 
 
 @pytest.mark.parametrize("counter", [None, "{garbage", '{"last": "x"}'], ids=["missing", "garbage", "odd"])

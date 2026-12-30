@@ -96,3 +96,11 @@ test('Home: a helper asking for a person is one line with one button; none keeps
   assert.equal(empty.props.hidden, true);
   assert.equal(empty.props['data-browse-asks'], '');
 });
+
+test('Home: a helper asking for a person in the shared browser gets the same line', () => {
+  lb.browseList.doc = {on: true, browsers: [], screen: {tickets: ['t_take01'], control: 'helper', asking: {t_take01: 'Please sign in to the supplier portal'}}};
+  const banner = lb.browseAskBanner();
+  assert.match(words(banner), /The helper needs you in its browser\. Please sign in to the supplier portal/);
+  assert.equal(banner.kids[0].kids.find(k => k.tag === 'a').props.href, '#ticket/t_take01?browser=open');
+  lb.browseList.doc = null;
+});

@@ -330,6 +330,7 @@ def test_fresh_workspace_without_a_key_folder_lets_a_person_finish_from_the_cli(
         return r.stdout
 
     assert not home.exists()
+    (proj / ".orch").mkdir()  # a workspace without what orch init writes in the orch home (ORCH-4888)
     tid = json.loads(orch("ticket", "new", "Fresh", "--by", "human:pat", "--json"))["id"]
     orch("check", "add", tid, "One step", "--by", "human:pat")
     orch("check", "done", tid, "c1", "--note", "seen", "--by", "human:pat")

@@ -54,6 +54,18 @@ def test_the_edit_id_names_no_path(ws):
     assert "release" not in it["edit"]["id"] and "/" not in it["edit"]["id"]
 
 
+def test_an_instruction_file_never_shows_a_raw_marker_as_its_description(ws):
+    """ORCH-5052: CLAUDE.local.md (marker, one @ line, marker) showed '<!-- orch:begin local -->'."""
+    points = "Points your helpers to other instruction files."
+    for text, want in (
+        ("<!-- orch:begin local -->\n@AGENTS.local.md\n<!-- orch:end local -->\n", points),
+        ("<!-- orch:begin local -->\n<!-- orch:end local -->\n", ""),
+        ("<!--\nhidden\n-->\n@AGENTS.md\n# Team rules\n", "Team rules"),
+    ):
+        (ws / "CLAUDE.local.md").write_text(text, encoding="utf-8")
+        assert _item(ws, "instructions", "CLAUDE.local.md")["description"] == want
+
+
 # ---- the save path ---------------------------------------------------------------------------------------
 
 

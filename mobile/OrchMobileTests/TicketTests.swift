@@ -276,6 +276,7 @@ final class TicketTests: XCTestCase {
         XCTAssertTrue(t("failure", "No access").stateLine.hasPrefix("Did not work"))
         let q = MockRelayTestsFixtures.question
         XCTAssertEqual(TicketBuilder.build(updates: [], questions: [q], answers: [:])[0].stateLine, "Needs your OK")
+        XCTAssertEqual(Ticket.Status.waiting.title, "Waiting")
     }
 
     func testTextBodyReadsUpdateKind() throws {

@@ -22,9 +22,11 @@ the rules, refusals and history lines are the CLI's own:
                dashboard's Save sends the token on stdin only, never in the argv, a log or an answer
     left       <account>:<value>                                   value: $74, 0 or none (what is left now)
     switching  on | off
+    pace       on | off   (order by pace; off = the order stays as the person set it, Keep my order; ORCH-6599)
+    route      start | switch   (how helpers get an account: one account per helper, or the login is switched)
     show       <tool>:on | <tool>:off | copilot:on | copilot:off   (a subscription shown only, ORCH-4398)
     switcher   follow | take-over   (another workspace switches the accounts: follow it, or switch from here)
-    seen       all-at-limit|switch-failed|runs-out:<since>   (Got it on a warning card; since = its start time)
+    seen       all-at-limit|switch-failed|runs-out|lapses:<since>   (Got it on a warning card; since = its start time)
     share      preset:<save|even|sub> | week:<10-100>:<weekday> | api:<none|kind,kind> | tool:<0-20>
                | ahead:<api|tool|both|none>:<dollars> | clear      (how helper work is spread, ORCH-657)
 """
@@ -46,6 +48,8 @@ VERBS = (
     "off",
     "end",
     "switching",
+    "pace",
+    "route",
     "switcher",
     "share",
     "seen",
@@ -79,6 +83,8 @@ PATTERNS = {
     "off": re.compile(rf"({_ACC})"),
     "end": re.compile(rf"({_ACC}):({_DAY_TIME}|reset|none)"),
     "switching": re.compile(r"(on|off)"),
+    "pace": re.compile(r"(on|off)"),
+    "route": re.compile(r"(start|switch)"),
     "for": re.compile(rf"({_ACC}):({_KINDS})"),
     "model": re.compile(rf"({_ACC}):(small|first|any)"),
     "together": re.compile(rf"({_PROVIDER}):({_MONEY})"),
@@ -91,7 +97,7 @@ PATTERNS = {
     "check": re.compile(rf"({_ACC})"),
     "switcher": re.compile(r"(follow|take-over)"),
     "show": re.compile(r"([a-z][a-z0-9-]{0,31}):(on|off)"),  # a name of others.readers()
-    "seen": re.compile(r"(all-at-limit|switch-failed|runs-out):(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"),
+    "seen": re.compile(r"(all-at-limit|switch-failed|runs-out|lapses):(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"),
     "share": re.compile(
         r"(preset):(save|even|sub)|(week):(\d{2,3}):(monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
         rf"|(api):(none|(?:{_KIND})(?:,(?:{_KIND})){{0,5}})|(tool):(\d{{1,2}})"
@@ -127,7 +133,8 @@ def argv_for(root: Path, verb: str, target: str, by: str | None) -> list[str]:
         accounts = store.load(root)["accounts"]
         a = store.find(accounts, acc)
         place = a["order"] - 1 if way == "up" else a["order"] + 1 if way == "down" else int(way)
-        return ["order", acc, str(max(1, min(place, len(accounts)))), *who]
+        shown = sum(1 for x in accounts if not x.get("removed")) or len(accounts)
+        return ["order", acc, str(max(1, min(place, shown))), *who]
     if verb in ("on", "off"):
         return [verb, g[0], *who]
     if verb == "end":
@@ -155,6 +162,10 @@ def argv_for(root: Path, verb: str, target: str, by: str | None) -> list[str]:
         return ["share", *_share_words([x for x in g if x is not None]), *who]
     if verb == "switcher":
         return [g[0], *who]
+    if verb == "pace":
+        return ["pace", g[0], *who]
+    if verb == "route":
+        return ["route", g[0], *who]
     if verb == "show":
         from . import others
 

@@ -223,6 +223,26 @@ def test_a_quiet_job_is_lost_and_the_late_event_is_refused(live):
     assert STORED.is_valid(events[-1])
 
 
+def test_a_silent_job_reads_as_lost_without_a_next_entry(live, monkeypatch):
+    """#6084: it stayed "running" in the list for ever when it never wrote again."""
+    root, run, _ = live
+    job, done = start(root, quiet_minutes=1), start(root, quiet_minutes=1)
+    send(root, done, type="end", status="ok")
+    before = stream_file(root, run, job).read_bytes()
+
+    def states():
+        rows = {r["job"]: r["state"] for r in jobs.list_jobs(root)["jobs"]}
+        assert jobs.show_job(root, job)["job"]["state"] == rows[job]
+        return rows
+
+    assert states() == {job: "running", done: "ok"}
+    late = datetime.now(UTC) + timedelta(minutes=2)
+    monkeypatch.setattr(jobs, "_now", lambda: late.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    assert states() == {job: "lost", done: "ok"}, "an ended job stays as it ended"
+    assert stream_file(root, run, job).read_bytes() == before, "reading writes nothing"
+    refused("ended", send, root, job, type="log", text="late")
+
+
 def test_progress_in_the_same_second_replaces_the_last(live):
     root, run, _ = live
     job = start(root)
@@ -557,8 +577,31 @@ def test_cli_refusals_are_plain(live, capsys):
     assert code == 2 and "not a number" in err and "abc" not in err
     code, out, err = run_cli(capsys, "run", "--", "x", "--json")
     assert code == 2 and "not built" in err
-    code, out, err = run_cli(capsys, "list")
-    assert code == 2
+
+
+def test_cli_list_and_show_answer_in_words(live, capsys):
+    """ORCH-6599: they said only 'use --json.'"""
+    code, out, _ = run_cli(capsys, "list")
+    assert code == 0 and out.startswith("No jobs here yet.") and "Next: orch run list" in out
+    got = json.loads(run_cli(capsys, "start", "--title", "Import", "--json")[1])
+    run_cli(
+        capsys,
+        "progress",
+        "--done",
+        "3",
+        "--total",
+        "9",
+        "--unit",
+        "files",
+        "--job",
+        got["job"],
+        "--token",
+        got["token"],
+    )
+    code, out, _ = run_cli(capsys, "list")
+    assert code == 0 and "running, 3 of 9 files  Import" in out and "Next: orch job show <job>" in out
+    code, out, _ = run_cli(capsys, "show", got["job"])
+    assert code == 0 and "progress 3 of 9" in out and "{" not in out and "Next: orch ticket show" in out
 
 
 def test_cli_start_ticket_must_match_the_run(live, capsys):

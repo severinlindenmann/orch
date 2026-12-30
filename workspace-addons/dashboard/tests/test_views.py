@@ -83,6 +83,42 @@ def test_button_needs_a_notice():
     assert list(VALIDATOR.iter_errors(v)) and check_view(v) is None
 
 
+def _workspaces_view(tags):
+    rights = {"tasks": "ask", "work": "no"}
+    card = {"id": "ws_kitchen001", "name": "Kitchen", "online": True, "messages": "both", "tags": tags}
+    card |= {"you": rights, "they": rights}
+    own = {"name": "Shop", "tags": tags}
+    return {**example(), "blocks": [{"type": "workspaces", "own": own, "items": [card]}]}
+
+
+@pytest.mark.parametrize("tag", ["b2b", "front-desk", "2026", "a" * 24])
+def test_a_workspace_tag_with_a_digit_or_a_hyphen_keeps_the_relay_page(tag):
+    """ORCH-5368: a second pattern under the same name refused these, and the whole page stayed empty."""
+    v = _workspaces_view(["web", tag])
+    assert not list(VALIDATOR.iter_errors(v))
+    assert check_view(v)["blocks"] == v["blocks"]
+
+
+@pytest.mark.parametrize("tag", ["Bad Tag", "a" * 25, "", 7])
+def test_a_workspace_tag_of_another_form_is_refused(tag):
+    v = _workspaces_view([tag])
+    assert list(VALIDATOR.iter_errors(v)) and check_view(v) is None
+
+
+def test_a_workspace_card_may_say_that_files_go_another_way():
+    v = _workspaces_view(["web"])
+    for files, ok in (("none", True), ("out", True), ("some", False), (None, False)):
+        v["blocks"][0]["items"][0]["files"] = files
+        assert (not list(VALIDATOR.iter_errors(v))) is ok
+        assert (check_view(v) is not None) is ok
+
+
+@pytest.mark.parametrize("tag", ["b2b", "front-desk"])
+def test_the_tag_a_list_row_is_found_by_stays_letters_only(tag):
+    v = {**example(), "blocks": [{"type": "list", "items": [{"title": "Row", "tag": tag}]}]}
+    assert list(VALIDATOR.iter_errors(v)) and check_view(v) is None
+
+
 def test_unknown_block_type_is_skipped_not_fatal():
     v = example()
     v["blocks"].insert(1, {"type": "hologram", "x": 1})
@@ -140,12 +176,14 @@ def test_a_good_view_is_kept_and_renewed_in_the_background(ws, fake_orch, monkey
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1  # young: no new pull
     p.last["scheduler"]["fetched"] -= views.VIEW_FRESH + 1
-    assert p.pull("scheduler")["state"] == "ok"  # older: served at once ...
+    got = p.pull("scheduler")
+    assert got["state"] == "ok" and got["old"] is True  # older: served at once, and says so ...
     for _ in range(100):  # ... and renewed in the background
         if len(runs) == 2 and not p.inflight:
             break
         time.sleep(0.02)
     assert len(runs) == 2 and time.time() - p.last["scheduler"]["fetched"] < 5
+    assert "old" not in p.pull("scheduler")  # renewed: not old any more
     p.forget()
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 3  # after an action: pulled before answering
 
@@ -443,6 +481,8 @@ def test_page_has_no_inline_code_and_loads_the_kit():
 
 def test_page_code_names_no_addon_and_has_no_blinking_needs():
     js = (webjs.all_js() + (WEBDIR / "style.css").read_text()).replace(".focus(", ".(").replace(":focus", ":")
+    # ORCH-5935: the browser's own event for "this window was picked again", not the add-on
+    js = js.replace("window.addEventListener?.('focus',", "window.addEventListener?.('',")
     # the one named exception: shared-link controls are for the built-in publish add-on only (security review)
     js = re.sub(r"const isPublish = .*\n", "", js)
     # W-043 (owner, 28 Nov): the core's brake (`orch pause`, AGENTS R8.6 "stops all automation") is shown in those plain
@@ -530,6 +570,20 @@ def test_a_switch_may_say_what_it_turns_on():
     v = _acc_view()
     v["blocks"][0]["items"][0]["toggle"]["text"] = "Repeats"
     assert check_view(v) is not None
+
+
+def test_a_copy_value_too_long_to_show_is_not_offered_as_copy():
+    """ORCH-5665: a detail value over 200 characters is cut for display; Copy would copy the cut text."""
+    v = _acc_view()
+    v["blocks"][0]["items"][0]["detail"][0].update(value="k" * 300)
+    row = check_view(v)["blocks"][0]["items"][0]["detail"][0]
+    assert row["value"] == "k" * 199 + "…" and "copy" not in row
+    v["blocks"][0]["items"][0]["detail"][0].update(value="k" * 200)
+    assert check_view(v)["blocks"][0]["items"][0]["detail"][0] == {
+        "label": "Repeats",
+        "value": "k" * 200,
+        "copy": True,
+    }
 
 
 @pytest.mark.parametrize(
@@ -668,9 +722,10 @@ def test_board_moves_use_ticket_patch_with_the_revision_and_keyboard_menu():
     move = move[: move.index("function list()")]
     assert (
         # `extra` (Accept's shown review tip, B13g) goes first: it never overrides ticket, status or revision
-        "actRetry('ticket.patch', () => ({...extra, ticket:id, data:{status, ...more}, if_revision:(ticketOf(id) || t).revision || revision})"
+        "patch = data => actRetry('ticket.patch', () => ({...extra, ticket:id, data, if_revision:(ticketOf(id) || t).revision || revision})"
         in move
     )
+    assert "if (!waits) result = await patch({status, ...more});" in move  # a move is that one call
     assert "extra = {...extra, review_tip:'none'}" in move  # a Done from a view that showed no tip says so
     assert "if (!t || same ||" in move  # dropping on the same column does nothing
     card = js[js.index("function boardCard") : js.index("function board()")]
@@ -700,8 +755,6 @@ def test_ticket_details_hide_raw_id_and_home_badge_is_named():
 def test_settings_wording_and_one_toast_at_a_time():
     js = webjs.all_js()
     for text in (
-        "A helper may mark its own ticket Done. When this is off it asks you to review first.",
-        "Example: the helper fixes a typo and closes the ticket; you find it under Done.",
         "'What helpers may do'",
         "Shared. Your team can now see this workspace.",
         "The helper is not signed in yet.",
@@ -763,10 +816,16 @@ def test_no_waiting_for_your_answer_wording_left():
 
 def test_no_bare_waiting_status_label_left():
     """5A/10A: the status word for a waiting ticket is "Needs you" everywhere (ids like 'waiting' stay).
-    ORCH-152: "Waiting" is the word only for a ticket that waits without a question (the board's Waiting lane)."""
+    ORCH-152: "Waiting" is the word only for a ticket that waits without a question (the board's Waiting lane).
+    ORCH-4858 (owner's pick): and for a helper that waits for something that is not the person."""
     import re
 
-    lane_words = ("['blocked', 'Waiting']", "lane === 'blocked' ? 'Waiting'")
+    lane_words = (
+        "['blocked', 'Waiting']",
+        "lane === 'blocked' ? 'Waiting'",
+        "you: 'Needs you', waiting: 'Waiting'",  # helpers.js HELPER_WORDS
+        "Waiting:'waiting'",  # live-layer.js: the helper's word back to its state
+    )
     for f in WEBDIR.glob("*.js"):
         text = f.read_text()
         for word in lane_words:
@@ -789,12 +848,9 @@ def test_v1_home_and_ticket_controls():
     assert "function connectionNotice(connectionEl, hadState, kind = 'offline')" in home
     assert "connectionNotice(connection, !!state, failKind)" in js
     assert "main.replaceChildren(skeletonFor(hashKind(location.hash)))" in js
-    # ORCH-58: a number (58, ORCH-58) matches the key exactly; words search title, key, owner and note
-    assert (
-        "keyMatch(t, needle)" in tickets
-        and "t.key, t.owner, t.note]" in tickets
-        and "startsWith('agent:')" in tickets
-    )
+    # ORCH-58: a number (58, ORCH-58) matches the key exactly; words search the texts and the result (ORCH-5782)
+    assert "keyMatch(t, needle) || wordMatch(t, needle)" in tickets
+    assert "startsWith('agent:')" in tickets
     assert "'data-key':'ticket-search'" in tickets and "aria-pressed" in tickets
     # The shell's unused old delegation and shared CSS are outside this lane's edit scope.
     for old in ("Jump to", "status-jumps", "board-jump", "boardCol"):
@@ -973,3 +1029,83 @@ def test_a_pull_that_ends_after_an_action_is_only_the_fallback(tmp_path):
     assert p.last["publish"]["fetched"] == 0.0
     assert p.pull("publish")["state"] == "ok" and len(runs) == 2
     assert p.last["publish"]["fetched"] > 0
+
+
+def _workspaces_view(tags, own_tags=None):
+    card = {
+        "id": "ws_bbbbbbbbbb",
+        "name": "Bank",
+        "online": True,
+        "tags": tags,
+        "messages": "both",
+        "you": {"tasks": "ask", "work": "no"},
+        "they": {"tasks": "ask", "work": "no"},
+    }
+    block = {"type": "workspaces", "items": [card]}
+    if own_tags is not None:
+        block["own"] = {"name": "Me", "tags": own_tags}
+    return {**example(), "blocks": [block]}
+
+
+@pytest.mark.parametrize("tag", ["sales", "month-end", "team2", "a-tag-of-24-characters-x"])
+def test_a_workspace_tag_the_contract_allows_passes_both_checks(tag):
+    """addon-view.schema.json and relay-api.md: a workspace tag is [a-z0-9-], 1 to 24 characters. A second
+    pattern of the same name (list item tags, letters only, 12 long) used to replace it, so one peer with the
+    tag "month-end" made the whole workspaces view fail."""
+    v = _workspaces_view([tag], own_tags=[tag])
+    assert not list(VALIDATOR.iter_errors(v))
+    assert check_view(v) is not None
+
+
+@pytest.mark.parametrize("tag", ["Sales", "a_b", "", "x" * 25])
+def test_a_workspace_tag_outside_the_contract_fails_both_checks(tag):
+    v = _workspaces_view([tag])
+    assert list(VALIDATOR.iter_errors(v)) and check_view(v) is None
+
+
+@pytest.mark.parametrize(
+    "sample", sorted((CONTRACTS / "addon-view").glob("*kit*.json")), ids=lambda p: p.stem
+)
+def test_kit_samples_read_the_same_in_the_schema_and_the_page(sample):
+    """ORCH-4744: headline, meter, board, own piece, columns."""
+    v = json.loads(sample.read_text())
+    good = sample.name.startswith("valid-")
+    assert (not list(VALIDATOR.iter_errors(v))) is good
+    got = check_view(v)
+    assert (got is not None) is good
+    if good:
+        assert got == v  # nothing of it is dropped or cut
+
+
+def test_an_unknown_look_is_the_default_and_bad_data_leaves_the_blocks():
+    v = {
+        **example(),
+        "layout": "circle",
+        "accent": "pink",
+        "own_page": "page.html",
+        "data": {"n": float("nan")},
+    }
+    got = check_view(v)
+    assert got["blocks"] and not {"layout", "accent", "own_page", "data"} & set(got)
+    assert "own_page" not in check_view({**v, "data": {"x": "y" * 70000}})
+    assert "own_page" not in check_view({**v, "data": {}, "own_page": "../page.html"})
+    assert check_view({**v, "data": {}})["own_page"] == "page.html"
+
+
+def test_at_most_four_own_pieces():
+    own = [{"type": "own", "file": f"p{i}.html"} for i in range(5)]
+    assert check_view({**example(), "blocks": own[:4]}) and check_view({**example(), "blocks": own}) is None
+
+
+def test_a_workspace_card_with_an_always_passes_the_view_check():  # ORCH-4462
+    from orch_dashboard import views
+
+    right = {"tasks": "always", "work": "ask"}
+    card = {"id": "ws_abcdefghij", "name": "Finance", "online": True, "tags": [], "messages": "both"}
+    card |= {"you": right, "they": right, "always": {"tasks": ["g_0123456789abcdef"]}}
+    view = {"schema": "orch.addon-view/1", "generated_at": "2026-12-25T10:00:00Z"}
+    ok = views.check_view(view | {"blocks": [{"type": "workspaces", "items": [card]}]})
+    assert ok and ok["blocks"][0]["items"][0]["always"] == {"tasks": ["g_0123456789abcdef"]}
+    for bad in ({"tasks": ["--all"]}, {"other": []}, ["g_0123456789abcdef"]):
+        out = views.check_view(view | {"blocks": [{"type": "workspaces", "items": [card | {"always": bad}]}]})
+        assert not (out or {}).get("blocks"), bad

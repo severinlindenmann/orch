@@ -1,12 +1,17 @@
 # Sign-in card (ORCH-1851; login tokens and the profile picker retired, ORCH-3034)
 
 - `login.html` shows what a browser sees when it is not signed in and this workspace has no password or relay sign-in:
-  "Sign in", "Open your sign-in link in this browser.", then "No sign-in link yet?": ask the person who sent you this
-  address for a sign-in link, just for you (it works once; then this browser stays signed in), and last, small, the
-  command for the person who runs the workspace (`orch login --status`: how people sign in here, a sign-in link comes
-  from Settings > Sign-in). `?state=link`: a sign-in link that was already used or has ended (notice above, the
-  heading turns to "Need a new link?"). `?state=bookmark`: an old `/go/` bookmark (retired in Login 4) lands here with
+  "Sign in", "Open your sign-in link in this browser.", then both cases, the owner first (ORCH-4897): "Is this your own
+  workspace?" (run `orch login` in the workspace folder) and "Did someone send you this address?" (ask that person for a
+  sign-in link, just for you; it works once, then this browser stays signed in). `?state=link`: a sign-in link that was
+  already used or has ended (notice above). `?state=cut`: a link whose code is cut off, too long or has other characters
+  (ORCH-4883). `?state=bookmark`: an old `/go/` bookmark (retired in Login 4) lands here with
   the note that it no longer works.
+- `?state=no-answer` (ORCH-5519): the workspace did not answer the sign-in page's first check (no connection, a
+  restart for an update): one card with the sentence and "Try again", and the page tries again by itself (after 2 s,
+  then twice as long each time, half a minute at most). `?state=not-open`: this browser is signed in but the sign-in
+  page came twice within a minute: the sentence and "Try again" (loads the page again). Builder: `UI.doorProblem`
+  (gallery: "Sign-in problem").
 - No token field and no "Who is using orch?" picker any more: every sign-in is a person (a link from orch, password
   and code, or the relay).
 - Builder: `UI.doorLogin` in the master `widgets.js` (gallery: "Sign-in card"). The product uses the same builder

@@ -4,6 +4,7 @@ person merges is only checked (proof run), then marked for the person's Merge ca
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 import pytest
 from test_queue import FakeGit, FakeGitHub, make, states, url
@@ -22,10 +23,19 @@ def members(gh, calls):
     return [gh.groups[c] for c in calls]
 
 
-def test_a_ci_change_waits_for_a_group_of_its_own_and_the_others_go_on(ws):
+def test_a_ci_change_runs_in_a_group_of_its_own_and_the_others_go_on(ws):
     add(ws, 1, 2, 3)
-    gh = FakeGitHub({1: {}, 2: {"files": [".github/actions/setup/action.yml"]}, 3: {}})
+    gh = FakeGitHub({1: {}, 2: {"files": [".github/pytest/orch_aside.py"]}, 3: {}})
     r, calls = make(ws, gh, FakeGit())
+    r.run()  # a lone one is due at the start (ORCH-5215: also past #1, ahead of it in line)
+    assert members(gh, calls) == [[2], [1, 3]] and set(states(ws).values()) == {"merged"}
+
+
+def test_a_ci_change_whose_turn_has_not_come_waits_and_the_others_go_on(ws):
+    add(ws, 1, 2, 3)
+    gh = FakeGitHub({1: {}, 2: {"files": [".github/pytest/orch_aside.py"]}, 3: {}})
+    r, calls = make(ws, gh, FakeGit())
+    r._since_lone = 0  # one ran just now
     r.run()
     assert members(gh, calls) == [[1, 3], [2]] and set(states(ws).values()) == {"merged"}
 
@@ -64,10 +74,11 @@ def test_the_alone_paths_can_be_set(ws):
     assert settings.alone_paths(ws) == ["infra/"]
 
 
-def test_a_workflow_change_is_proved_alone_never_merged_and_gets_the_owners_card(ws):
+@pytest.mark.parametrize("ci", [".github/workflows/ci.yml", ".github/actions/setup/action.yml"])
+def test_a_workflow_change_is_proved_alone_never_merged_and_gets_the_owners_card(ws, ci):
     add(ws, 1, 2, ticket="t_abc123")
     asked = []
-    gh = FakeGitHub({1: {"files": [".github/workflows/ci.yml"]}, 2: {}})
+    gh = FakeGitHub({1: {"files": [ci]}, 2: {}})
     r, calls = make(ws, gh, FakeGit(), ask=lambda root, tid, u: asked.append((tid, u)) or "ORCH-9")
     r.run()
     assert members(gh, calls) == [[1], [2]] and states(ws) == {1: "out", 2: "merged"}
@@ -113,8 +124,20 @@ def test_owner_change_reads_workflows_and_code_owners():
     assert runner.owner_change({"files": [{"path": ".github/CODEOWNERS"}]})
     assert runner.owner_change({"files": [{"path": "docs/CODEOWNERS"}]})
     assert runner.owner_change({"files": [{"path": ".github/workflows/README.md"}]})
-    assert not runner.owner_change({"files": [{"path": ".github/actions/a.yml"}]})
+    # ORCH-5187: the actions the workflows run are the code owner's too, every file in their folder
+    assert runner.owner_change({"files": [{"path": ".github/actions/setup-uv/action.yml"}]})
+    assert runner.owner_change({"files": [{"path": ".github/actions/setup-uv/run.sh"}]})
+    assert not runner.owner_change({"files": [{"path": ".github/pytest/orch_aside.py"}]})
     assert runner.owner_change({})  # GitHub listed no files: a person merges it (fails closed)
+
+
+def test_the_queue_leaves_every_code_owned_path_of_this_repo_to_the_owner():
+    """ORCH-5187: a folder only .github/CODEOWNERS knows would fail in the queue on GitHub's refusal."""
+    text = (Path(__file__).parents[3] / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+    owned = [x.split()[0].lstrip("/") for x in text.splitlines() if x.strip() and not x.startswith("#")]
+    assert ".github/actions/" in owned and ".github/workflows/" in owned
+    for path in owned:
+        assert runner.owner_change({"files": [{"path": path + "x" if path.endswith("/") else path}]}), path
 
 
 def test_moving_a_workflow_or_queue_file_away_counts_its_old_path():
@@ -387,6 +410,106 @@ def test_a_lone_fix_goes_first_whatever_the_turn(ws):
     assert [e["number"] for e in r.next_batch()] == [1]
 
 
+QUEUE = {"files": ["workspace-addons/pull-requests/src/x.py"]}  # runs alone, and the queue merges it
+
+
+def _two(ws):
+    (ws / ".orch" / "config.toml").write_text(
+        "[pull_requests]\nmax_group = 2\noverlap = false\n", encoding="utf-8"
+    )
+
+
+def _last_to_front(rows):
+    row = rows.pop()
+    at = next((i for i, x in enumerate(rows) if x.get("state") == "waiting"), len(rows))
+    rows.insert(at, row)
+
+
+def _keep_coming(ws, gh, r, first: int):
+    """Every round two ordinary pull requests come back to the FRONT of the line (as the members of a group
+    that was not merged do) and one new one is added at the end: there is always an ordinary one to take."""
+    inner, n = r.waiter, [first]
+
+    def waiter(u, before_merge=None, merge=True):
+        if n[0] < first + 40:  # an end for the test
+            for _ in range(2):
+                gh.prs[n[0]] = {}
+                add(ws, n[0])
+                store.change(ws, _last_to_front)
+                n[0] += 1
+            gh.prs[n[0]] = {}
+            add(ws, n[0])
+            n[0] += 1
+        return inner(u, before_merge, merge)
+
+    r.waiter = waiter
+
+
+def test_the_oldest_ready_lone_one_is_taken_within_three_rounds_while_ordinary_ones_keep_coming(ws):
+    """ORCH-5215 (23 Dec): 21 lone pull requests waited about a day. Ordinary ones that came back to the front
+    of the line took every round, also the one a lone one was due for. Now every third group is a lone one's,
+    the oldest ready first, whatever stands ahead of it in line."""
+    _two(ws)
+    add(ws, 1, 2, 3, 4, 5, 6, 7, 8)
+    lone = (3, 6, 7, 8)
+    gh = FakeGitHub({n: (dict(QUEUE) if n in lone else {}) for n in range(1, 9)})
+    r, calls = make(ws, gh, FakeGit())
+    _keep_coming(ws, gh, r, 100)
+    r.run()
+    rounds = [gh.groups[c] for c in calls]
+    turns = [i for i, g in enumerate(rounds) if g[0] in lone]
+    assert [rounds[i] for i in turns] == [[3], [6], [7], [8]]  # the oldest first, each alone
+    assert turns == [0, 3, 6, 9], rounds  # every third round, with ordinary ones ahead of it every time
+    assert set(states(ws).values()) == {"merged"}
+
+
+def test_a_lone_one_that_leaves_without_a_check_run_does_not_use_up_the_turn(ws):
+    """ORCH-5215: #5708, #5711, #5712 and #5733 each took the lone turn and left in the same minute (a conflict
+    with develop, no group, no checks); the next lone one then waited two more rounds, behind the next conflict."""
+    _two(ws)
+    add(ws, 1, 2, 3, 4, 5, 6, 7)
+    gh = FakeGitHub({1: dict(QUEUE), 2: dict(QUEUE), 3: dict(QUEUE), 4: {}, 5: {}, 6: {}, 7: {}})
+    r, calls = make(ws, gh, FakeGit(base_conflicts={1, 2}))
+    r.run()
+    assert [gh.groups[c] for c in calls] == [[3], [4, 5], [6, 7]]
+    assert states(ws) == {1: "out", 2: "out", 3: "merged", 4: "merged", 5: "merged", 6: "merged", 7: "merged"}
+
+
+def test_a_due_lone_one_goes_before_ordinary_ones_ahead_of_it_but_never_before_a_fix(ws):
+    _two(ws)
+    add(ws, 1, 2, 3, 4)
+    gh = FakeGitHub({1: {}, 2: {}, 3: CI, 4: CI})
+    r, _ = make(ws, gh, FakeGit())
+    assert [e["number"] for e in r.next_batch()] == [3]  # due: #1 and #2 stay in line, untouched
+    assert states(ws) == {1: "waiting", 2: "waiting", 3: "running", 4: "waiting"}
+    assert store.find(store.read(ws), url(1))["why"] == "waiting in line"
+    store.add(ws, url(5), None, "agent:t", login="bot", first=True)
+    gh.prs[5] = {}
+    assert [e["number"] for e in r.next_batch()] == [5, 1]  # a fix goes first whatever the turn
+
+
+def test_a_lone_one_that_is_not_due_leaves_the_round_to_the_ordinary_ones_ahead_of_it(ws):
+    _two(ws)
+    add(ws, 1, 2, 3)
+    gh = FakeGitHub({1: {}, 2: {}, 3: CI})
+    r, _ = make(ws, gh, FakeGit())
+    r._since_lone = 0
+    assert [e["number"] for e in r.next_batch()] == [1, 2]
+
+
+def test_looking_for_the_due_lone_one_costs_the_others_nothing(ws):
+    """Entries read only to find the lone one whose turn it is keep their place and their tries: GitHub not
+    showing one of them, or one that must leave, is dealt with in the round that would take it."""
+    _two(ws)
+    add(ws, 1, 2, 9, 5, 3)  # GitHub does not show #9
+    gh = FakeGitHub({1: {}, 2: {}, 5: {"isDraft": True}, 3: CI})
+    r, _ = make(ws, gh, FakeGit())
+    assert [e["number"] for e in r.next_batch()] == [3]
+    rows = {x["number"]: x for x in store.read(ws)}
+    assert rows[9]["state"] == "waiting" and not rows[9].get("tries") and not rows[9].get("not_before")
+    assert rows[5]["state"] == "waiting"
+
+
 def test_a_done_ticket_that_does_not_link_the_pull_request_is_not_opened(ws, monkeypatch):
     """Only the ticket the pull request belongs to opens again; a wrong --ticket never reopens someone's work."""
     from orch import tickets
@@ -590,6 +713,42 @@ def test_a_merge_said_after_an_earlier_send_back_still_counts(ws):
     assert said["head"] == f"{1:040d}" and said["card"].endswith("q10")
 
 
+def test_with_the_sandbox_on_a_merge_a_helper_wrote_merges_nothing(ws):
+    """ORCH-6679: a limited helper writes ticket files; only an answer orch recorded lets the queue merge."""
+    from orch import sandbox, startnote, tickets
+
+    sandbox.set_value(ws, "sandbox.mode", "on", True)
+    tid = _two_cards(
+        ws, 1, f"{1:040d}", ("send_back", "2026-11-27T08:00:00Z"), ("approve", "2026-11-27T09:00:00Z")
+    )
+    assert runner.approved_merges(ws) == {}
+    startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])  # what core does when it records them
+    assert list(runner.approved_merges(ws)) == [runner.pr_key(url(1))]
+    # a later "send back" a helper took out of the file does not bring the Merge back
+    tid = _two_cards(
+        ws, 2, f"{2:040d}", ("approve", "2026-11-27T08:00:00Z"), ("send_back", "2026-11-27T09:00:00Z")
+    )
+    t = tickets.load(ws, tid)
+    startnote.answered(ws, tid, t["questions"])
+    t["questions"].pop()
+    tickets.save(ws, t)
+    assert runner.pr_key(url(2)) not in runner.approved_merges(ws)
+    other = _two_cards(
+        ws, 3, f"{3:040d}", ("send_back", "2026-11-27T09:00:00Z"), ("dont", "2026-11-27T09:01:00Z")
+    )
+    startnote.answered(ws, other, tickets.load(ws, other)["questions"])
+    tid = _two_cards(
+        ws, 3, f"{3:040d}", ("send_back", "2026-11-27T07:00:00Z"), ("approve", "2026-11-27T08:00:00Z")
+    )
+    startnote.answered(ws, tid, tickets.load(ws, tid)["questions"])
+    t = tickets.load(ws, other)
+    tickets.save(ws, {**t, "general": True})  # out of every list
+    assert runner.pr_key(url(3)) not in runner.approved_merges(ws)
+    tickets.ticket_path(ws, other).unlink()
+    assert runner.pr_key(url(3)) not in runner.approved_merges(ws)
+    assert runner.pr_key(url(2)) not in runner.approved_merges(ws)
+
+
 def test_the_checks_are_read_only_for_pull_requests_that_can_be_taken_now(ws):
     """ORCH-3828: base branch, count and "runs alone" are cheap and come before the read of the own checks."""
     add(ws, 1, 2, 3, 4)
@@ -601,6 +760,7 @@ def test_the_checks_are_read_only_for_pull_requests_that_can_be_taken_now(ws):
         '[pull_requests]\nbases = ["develop", "release"]\n', encoding="utf-8"
     )
     r, _ = make(ws, gh, FakeGit())
+    r._since_lone = 0  # no lone one's turn: #2 is not looked for past the others
     batch = r.next_batch()
     assert [e["number"] for e in batch] == [1, 3]
     assert reads == [url(1), url(3)]  # #2 runs alone later, #4 goes to another base: no check read for them
@@ -614,3 +774,95 @@ def test_a_pull_request_behind_a_running_group_has_its_checks_not_read(ws):
     r, _ = make(ws, gh, FakeGit())
     lead = runner.Lead("acme/app", "develop", url(9), "c" * 40, threading.Event())
     assert r.next_batch(follow=lead) == [] and reads == []
+
+
+# -- ORCH-6658: a full check for a pull request with an open Merge card -------------------------------------
+def _carded(ws, monkeypatch, gh):
+    from orch_pull_requests import cli
+
+    tid, key = _said_merge(ws, 1, f"{1:040d}", answer=None, action=None, by=None)
+    monkeypatch.chdir(ws)
+    monkeypatch.setattr(cli, "_github", lambda: gh)
+    monkeypatch.setattr(cli, "start_runner", lambda root: None)
+    return cli, tid, key
+
+
+def test_a_full_check_can_be_asked_for_with_an_open_card_and_it_never_merges(ws, monkeypatch, capsys):
+    from orch import tickets
+
+    gh = FakeGitHub({1: {}})  # no CI file: without its card the queue would merge it
+    cli, tid, _ = _carded(ws, monkeypatch, gh)
+    assert cli.main(["queue", "add", url(1), "--ticket", tid]) == 0
+    assert "only checked there" in capsys.readouterr().out
+    assert store.find(store.read(ws), url(1))["check_only"] is True
+
+    t = tickets.load(ws, tid)
+    t["questions"] = []  # the card goes away while the entry waits
+    tickets.save(ws, t)
+    checked = []
+    monkeypatch.setattr(runner, "_card_checked", lambda root, u, head, log: checked.append((u, head)))
+    r, calls = make(ws, gh, FakeGit(), ask=lambda *a: "ORCH-9")
+    r.run()
+    assert members(gh, calls) == [[1]] and states(ws) == {1: "out"}
+    assert gh.prs[1].get("state", "OPEN") == "OPEN" and checked == [(url(1), f"{1:040d}")]
+
+    assert cli.main(["queue", "add", url(1)]) == 0  # added again without a card: still only checked
+    assert store.find(store.read(ws), url(1))["check_only"] is True
+
+
+def test_a_full_check_is_refused_for_the_version_that_has_one_and_taken_for_a_new_one(
+    ws, monkeypatch, capsys
+):
+    from orch import mergecards
+
+    gh = FakeGitHub({1: {}})
+    cli, tid, key = _carded(ws, monkeypatch, gh)
+    assert cli.main(["queue", "add", url(1), "--ticket", tid]) == 0
+    monkeypatch.setattr(runner, "_card_checked", lambda *a: None)
+    r, _ = make(ws, gh, FakeGit())
+    r.run()
+    capsys.readouterr()
+    assert cli.main(["queue", "add", url(1), "--ticket", tid]) == 2
+    err = capsys.readouterr().err
+    assert mergecards.ALREADY in err and f"Merge card on {key}" in err
+    gh.prs[1]["head"] = "f" * 40  # new commits
+    assert cli.main(["queue", "add", url(1), "--ticket", tid]) == 0
+
+
+def test_the_queues_own_card_words_are_the_ones_a_renewal_takes_back(ws, monkeypatch):
+    from orch import cli_review, mergecards
+
+    def no_core(*a):
+        raise TypeError("mixed modules")  # the installed `orch ask` gets the same words
+
+    asked = []
+    monkeypatch.setattr(cli_review, "ask_card", no_core)
+    monkeypatch.setattr(runner, "_ask_installed", lambda root, argv: asked.append(argv[2]))
+    runner._make_card(ws, "t_abc123", "ORCH-9", url(1))
+    assert asked[0].endswith(mergecards.CLAIM)
+
+
+def test_a_check_only_add_never_merges_without_a_card_also_in_a_round_that_runs(ws, monkeypatch):
+    """The card can be answered before the add is in line (a renewal), or the mark set while a group runs."""
+    from orch_pull_requests import cli
+
+    gh = FakeGitHub({1: {}, 2: {}})
+    monkeypatch.chdir(ws)
+    monkeypatch.setattr(cli, "_github", lambda: gh)
+    monkeypatch.setattr(cli, "start_runner", lambda root: None)
+    assert cli.main(["queue", "add", url(1), "--check-only"]) == 0  # no card at all
+    r, _ = make(ws, gh, FakeGit(), ask=lambda *a: "ORCH-9")
+    r.run()
+    assert states(ws) == {1: "out"} and gh.prs[1].get("state", "OPEN") == "OPEN"
+
+    add(ws, 2)
+    wait = r.waiter
+
+    def marked_meanwhile(u, *a, **kw):
+        store.add(ws, url(2), None, "agent:t", check_only=True)
+        return wait(u, *a, **kw)
+
+    r.waiter = marked_meanwhile
+    r.run()  # not merged by the round that took it as an ordinary one: back in line for a check-only round
+    assert gh.prs[2].get("state", "OPEN") == "OPEN" and states(ws)[2] == "out"
+    assert "checked green in its own queue group" in store.find(store.read(ws), url(2))["why"]

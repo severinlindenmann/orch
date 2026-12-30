@@ -159,7 +159,7 @@
   .chat-page.chat-with-side{grid-template-columns:var(--chat-list) minmax(0,1fr)}
   .chat-page.chat-with-side>.pane-side{display:none}
 }
-/* Phone: two clean screens, the list or the conversation ("‹ Chats" goes back) */
+/* Phone: two clean screens, the list or the conversation ("‹ Chat" goes back) */
 @media(max-width:899px){
   .chat-page,.chat-page.chat-with-side{grid-template-columns:minmax(0,1fr);height:calc(100dvh - var(--topbar-height,56px) - var(--touch) - var(--s7) - env(safe-area-inset-bottom))}
   .chat-page.chat-list-open .chat-main{display:none}

@@ -21,6 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from orch import addons, agentsdata, config
+from orch.home import leaves_test_home, personal_home
 
 ORDER = ["workspace", "admin", "harness"]
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -230,7 +231,7 @@ def _plugin_servers(spec: dict, fill, folder: str) -> dict[str, dict]:
 
 def _harness(root: Path, account_home: Path | None) -> dict[str, tuple[dict, str | None]]:
     """{name: (server, manage_in)}: manage_in names the tool that turns it on or off (None: orch can)."""
-    home = addons.real_home() if account_home is None else account_home
+    home = personal_home() if account_home is None else account_home
     folder = str(root.resolve())
 
     def fill(text: str) -> str:
@@ -332,7 +333,10 @@ def connections(root: Path, *, orch_home: Path | None = None, account_home: Path
     for e in entries:
         name = e["name"]
         entry, grant = file_allow.get(name), grants.get(name)
-        known = sorted(set(e.pop("_actions")) or (_expand(entry, set()) | _expand(grant, set())))
+        # names from the allow list and the grant follow the same rule as names a server lists (inventory.md):
+        # one odd name (`["*"]` for "*", `files:read`) must not make the whole item invalid for its readers
+        named = {a for a in _expand(entry, set()) | _expand(grant, set()) if NAME_RE.match(a)}
+        known = sorted(set(e.pop("_actions")) or named)
         ok = set(allowed(entry, grant, known))
         is_win = name not in first
         first.add(name)
@@ -412,12 +416,12 @@ def _skill_folders(base: Path, inside: Path | None = None) -> dict[str, Path]:
 
 def harness_skill_dirs(account_home: Path | None = None) -> list[Path]:
     """The agent tools' own skill folders of the account (agents/connections.json skill_dirs), read only."""
-    home = addons.real_home() if account_home is None else account_home
+    home = personal_home() if account_home is None else account_home
     dirs: list[Path] = []
     for adapter in agentsdata.load()["adapters"].values():
         for loc in adapter.get("skill_dirs", []):
             path = Path(loc.replace("{home}", str(home)))
-            if path not in dirs:
+            if path not in dirs and not (account_home is None and leaves_test_home(path)):
                 dirs.append(path)
     return dirs
 

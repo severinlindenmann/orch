@@ -8,7 +8,20 @@ skill = "skills/orch-personal"
 agents_block = "skills/orch-personal/AGENTS-block.md"
 docs = "docs.json"                         # its pages on the Documentation page (contracts/docs-pages.md)
 gitignore = [".orch/addons/personal/"]
+# only these are open to a helper of another workspace (contracts/addon-manifest.md)
+read_commands = ["status", "parts"]
 background = true
+
+# What a new ticket can be offered (contracts/addon-manifest.md, ORCH-6421)
+[[offer]]
+id = "mail"
+name = "Use your mail"
+say = "Looks in your mail. A reply is only a draft for you."
+when = "Something is to be looked up in the person's own mailbox, or a mail that is there is to be answered."
+not_when = "The mail's text is already here, or only a new text is to be written."
+examples = ["What did the landlord write about the heating?", "Beantworte die Mail von Frau Keller zum Termin"]
+words = ["in my mail", "my inbox", "my mailbox", "in meinen mails", "in meiner mailbox", "mein postfach"]
+tell = "Look in the person's mail by their rules (orch personal mail). A reply is only a draft, you never send it. When Mail is not turned on or shows nothing, say so and ask."
 
 # What a helper may ask the person to run with one click (orch ask <ticket> "..." --run "<command>").
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do

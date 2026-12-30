@@ -49,8 +49,8 @@ def render(spec: Spec) -> str:
         f"StandardOutput=append:{_spec_escape(str(spec.log))}\n"
         f"StandardError=append:{_spec_escape(str(spec.log))}\n"
         "Restart=on-failure\n"
-        "RestartSec=2\n"
-        "\n"
+        "RestartSec=2\n" + ("KillMode=mixed\nTimeoutStopSec=45\n" if spec.closes_itself else "") + "\n"
+        # Without this a stop signals every program of the job at once (a browser then loses its newest logins).
         "[Install]\n"
         "WantedBy=default.target\n"
     )

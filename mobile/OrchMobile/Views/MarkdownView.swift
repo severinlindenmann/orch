@@ -8,7 +8,8 @@ enum MarkdownBlocks {
         case heading(String, level: Int)
         case paragraph(String)
         case bullet([String])
-        case numbered([String])
+        /// `start`: the number the helper wrote; a line in between ends a list, and the next one goes on from there.
+        case numbered([String], start: Int = 1)
         case quote(String)
         case code(String)
         case table(header: [String], rows: [[String]])
@@ -20,7 +21,10 @@ enum MarkdownBlocks {
         return zip(lines, lines.dropFirst()).contains { isRow($0) && isRule($1) }
     }
 
-    static func parse(_ text: String) -> [Block] {
+    /// The blocks of a text, worked out once per text (ORCH-4238).
+    static func parse(_ text: String) -> [Block] { keptBlocks.value(text) { parseNow(text) } }
+    private static let keptBlocks = TextMemo<String, [Block]>()
+    private static func parseNow(_ text: String) -> [Block] {
         PerfCount.add(.markdownParse)
         let sp = PerfSignpost.begin("Markdown.parse"); defer { PerfSignpost.end(sp) }
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
@@ -58,7 +62,7 @@ enum MarkdownBlocks {
                 flush()
                 var items = [item]; i += 1
                 while i < lines.count, let next = numberedItem(lines[i].trimmingCharacters(in: .whitespaces)) { items.append(next); i += 1 }
-                out.append(.numbered(items)); continue
+                out.append(.numbered(items, start: Int(line.prefix { $0.isNumber }) ?? 1)); continue
             }
             if line.hasPrefix(">") {
                 flush()
@@ -109,7 +113,15 @@ enum MarkdownBlocks {
 
     /// Bold, italics, inline code and links of one line; plain text when the markdown does not parse. HTML stays text.
     /// A bare web address becomes a link too (ORCH-3434); a ticket file named in the text opens in the viewer.
+    /// Worked out once per text and the ticket files it could name (ORCH-4238).
     static func inline(_ s: String, attachments: [TicketSnapshot.Attachment] = []) -> AttributedString {
+        // only a word with a dot can name a file (ArtifactMentions.mentions)
+        let files = s.contains(".") ? attachments.filter { $0.kind != "link" } : []
+        return keptInline.value(InlineKey(text: s, files: files.map { [$0.id, $0.name ?? "", $0.label ?? ""] })) { inlineNow(s, attachments: files) }
+    }
+    private struct InlineKey: Hashable { let text: String; let files: [[String]] }
+    private static let keptInline = TextMemo<InlineKey, AttributedString>()
+    private static func inlineNow(_ s: String, attachments: [TicketSnapshot.Attachment]) -> AttributedString {
         PerfCount.add(.markdownParse)
         let sp = PerfSignpost.begin("Markdown.inline"); defer { PerfSignpost.end(sp) }
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
@@ -124,6 +136,19 @@ enum MarkdownBlocks {
         ArtifactMentions.mark(&out, attachments: attachments)
         return out
     }
+
+    /// The person's own words (ORCH-6217): exactly as typed, only a web address in them can be tapped.
+    static func ownWords(_ s: String) -> AttributedString {
+        guard s.contains(".") else { return AttributedString(s) }
+        return keptOwn.value(s) {
+            var out = linkified(AttributedString(s))
+            for run in out.runs where run.link != nil {   // on the bubble's own colour: underlined, in the colour of the text
+                out[run.range].foregroundColor = Theme.text; out[run.range].underlineStyle = .single
+            }
+            return out
+        }
+    }
+    private static let keptOwn = TextMemo<String, AttributedString>()
 
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     /// Bare web addresses ("pages.example.com/p/8fk2", "https://…") become links; code and existing links stay as they are.
@@ -148,7 +173,9 @@ enum MarkdownBlocks {
             var piece = AttributedString(text[run.range])
             if let url = run.link {
                 let scheme = url.scheme?.lowercased()
-                if scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty, !carriesKeyAstray(url) {
+                if scheme == "https" || scheme == "http", let host = url.host, !host.isEmpty, !carriesKeyAstray(url),
+                   !MessageLinks.isCut(url, words: String(piece.characters), next: text.characters[run.range.upperBound...].first,
+                                       showsAddress: wordsAreAddress(String(piece.characters), host: host)) {
                     out += piece
                     if !wordsAreAddress(String(piece.characters), host: host) {
                         var note = AttributedString(" (\(host))")
@@ -171,7 +198,8 @@ enum MarkdownBlocks {
     static func carriesKeyAstray(_ url: URL) -> Bool {
         let raw = url.absoluteString, low = raw.lowercased()
         let frag = url.fragment ?? ""
-        let token = low.contains("apv_"), key = frag.contains("k=") || low.contains("%23k=") || low.contains("#k=")
+        // the key is `k=` right after a `#` (also escaped); `#/list?task=12` or `#week=3` of any other site is no key
+        let token = low.contains("apv_"), key = low.contains("#k=") || low.contains("%23k=")
         guard token || key else { return false }
         guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false), c.user == nil, c.password == nil else { return true }
         let afterScheme = low.components(separatedBy: "://").dropFirst().joined(separator: "://")
@@ -232,11 +260,11 @@ struct MarkdownView: View {
                     }
                 }
             }
-        case .numbered(let items):
+        case .numbered(let items, let start):
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { n, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("\(n + 1).").themeFont(size).foregroundStyle(Theme.muted).monospacedDigit()
+                        Text("\(start + n).").themeFont(size).foregroundStyle(Theme.muted).monospacedDigit()
                         Text(inline(item)).themeFont(size).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -297,7 +325,7 @@ struct MessageReaderView: View {
                     Divider().overlay(Theme.border)
                     MarkdownView(text: text, size: 18).textSelection(.enabled).padding(16)
                         .environment(\.openURL, OpenURLAction { url in
-                            guard let id = ArtifactMentions.attachmentId(from: url) else { return .systemAction }
+                            guard let id = MessageLinks.viewerId(url) else { return InAppLink.follow(url) }
                             onOpenArtifact(id); return .handled
                         })
                 }

@@ -20,8 +20,8 @@ _RX = [
         re.S,
     ),  # PEM and PGP (PRIVATE KEY BLOCK)
     re.compile(
-        r"\b(?:orn|orp|ora|ors|whk|opk|apv|odt)_[A-Za-z0-9_-]{16,}"
-    ),  # ors_: a signing key (signkey.py); odt_: dashboard login token (ORCH-1035)
+        r"\b(?:orn|orcc|orp|ora|ors|whk|opk|apv|odt)_[A-Za-z0-9_-]{16,}"
+    ),  # ors_: a signing key (signkey.py); odt_: dashboard login token (ORCH-1035); orcc_: a connect code
     # Stripe webhook secret, Twilio API key SID (ORCH-3724). A distinctive prefix also counts glued after `_`
     # (MY_ghp_..., ORCH-3724): `(?<![A-Za-z0-9])` instead of \b, which `_` defeats
     re.compile(
@@ -30,7 +30,8 @@ _RX = [
     ),
     re.compile(
         r"(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{20,}"
-    ),
+        r"|(?<![A-Za-z0-9])ghs_\d++_eyJ[A-Za-z0-9_-]{10,}+(?:\.[A-Za-z0-9_-]++)*+"
+    ),  # the last one: an app's token since 2 Oct 2026, ghs_<app number>_<JWT>
     # Slack: bot, user, app-level (xapp-), refresh (xoxe-, xoxe.xoxp-) and client (xoxc-) tokens
     re.compile(
         r"(?<![A-Za-z0-9])glpat-[A-Za-z0-9_-]{16,}"
@@ -826,6 +827,11 @@ _BOLD_END = re.compile(r"(?:\*\*|__)(?=[\s|]|\Z)[ \t]*+")
 _AMOUNT = re.compile(
     r"[~≈<>]?(?:\d{1,3}(?:[., '’]\d{3}){1,3}|\d{1,5}(?:[.,]\d{1,2})?) ?(?:k|m|mio|bn)?(?=[\s*|,;)/]|\Z)", re.I
 )
+# ORCH-6067: a line of a program file in a review note (`secretrun.py:412`, `mcpoauth.py:120-188`): a file
+# name with a code extension, the number right after the colon, only closing punctuation behind it
+_CODE_FILE = re.compile(r"(?i)[\w-]\.(?:py|js|ts|rs|swift|go|sh|css|html|md)\Z")
+_LINE_REF = re.compile(r"\d{1,5}+(?:[-–]\d{1,5}+)?+(?=[`'\")\],.;*]*+(?:\s|\Z))")
+
 # `var KEY = 'orch-theme'` quoted in a text: a named constant of a program, read as the code file would be
 _DECLARED = re.compile(r"(?<![\w.-])(?:var|let|const)[ \t]++\Z")
 
@@ -900,6 +906,11 @@ def _plain_link(v: str) -> bool:
 def _value_shape(value: str) -> bool:
     """Does the text after a secret name's separator have the shape of a value (see _REF)?"""
     v = value.strip()
+    if (m := _TRIPLE.match(v)) is not None:
+        # password = """hunter2""": a text in three quotes (TOML, Python) is the value it holds, closed on
+        # its line or not (ORCH-5604). An empty one, or one that opens a block, holds none on this line.
+        end = _triple_end(v, m.group(1), m.end())
+        return not _names_a_value(v[m.end() : end if end >= 0 else len(v)].strip().rstrip("\\"))
     if (q := _quoted(v)) is not None:
         if not q[0] and _DOUBLED.match(v) is not None:
             return _value_shape(v[2:])  # ""hunter2"": the shell joins it to hunter2 (ORCH-2571)
@@ -922,9 +933,208 @@ def _value_shape(value: str) -> bool:
     return not _names_a_value(first.rstrip(",;`"))  # `token: String` in backticks: the type, not "String`"
 
 
-# an empty pair of quotes with a word right after it (not a third quote: a docstring)
+# ORCH-5205: a test script that sets a dummy cookie (`document.cookie='kept=1; path=/'`, `session=1`) was
+# refused in every file that is no code file by its name (a `.command` script, a note, a file inside a zip).
+# In a text one digit after a secret name is a flag or a count, never a key (`session=1`, `token=0`; see
+# _nothing_follows for what may come after it, so `session=12` and `pin: 1234` stay judged as before).
+# After a cookie name a cookie text (`name=value; name=value`) is no value when each pair is such a digit or
+# a cookie setting (path, max-age, ...) with a value of that setting's own shape; the names inside it are
+# still judged one by one.
+_SMALL_NUMBER = re.compile(r"[\"'`]?+\d[\"'`]?+")
+# the line's end, closing brackets, or `,`/`;` and a space with the next `name=`, call or
+# cookie flag: never a next item of a list (`pin: 4, 8, 1`) or a bare value (`token=1, <key>`)
+_AFTER_DUMMY = re.compile(
+    r"\s*+(?:[)\]}]\s*+)*+"
+    r"(?:\Z|[,;](?:\s*+\Z|\s++(?:[\w.-]++\s*+[=(]|(?i:secure|httponly|partitioned)(?![^\s;\"'`]))))"
+)
+_COOKIE_SETTINGS = {
+    name: re.compile(shape, re.I)
+    for name, shape in (
+        ("path", r"/[\w./-]*+"),
+        ("domain", r"\.?+(?:localhost|[a-z0-9-]++(?:\.[a-z0-9-]++)++)"),
+        ("max-age", r"-?+\d++"),
+        ("expires", r"(?:[a-z]{3,9},\s*+)?+\d{1,2}[ -][a-z]{3}[ -]\d{2,4} \d\d:\d\d:\d\d(?: GMT)?+"),
+        ("samesite", r"lax|strict|none"),
+        ("priority", r"low|medium|high"),
+        ("secure", ""),
+        ("httponly", ""),
+        ("partitioned", ""),
+    )
+}
+
+
+def _nothing_follows(rest: str) -> bool:
+    """Is `rest`, what follows a dummy digit or cookie text, no part of its value?"""
+    return _AFTER_DUMMY.match(rest) is not None and not _random_piece(rest)
+
+
+def _dummy_digit(value: str) -> bool:
+    m = _SMALL_NUMBER.match(value)
+    return m is not None and _nothing_follows(value[m.end() :])
+
+
+def _dummy_cookie(value: str) -> bool:
+    """Is the text after a cookie name a cookie text whose pairs are all one digit or cookie settings?"""
+    q = _quoted(value.strip())
+    if q is not None and not _nothing_follows(q[1]):
+        return False  # 'kept=1' + more: what is joined to it is not read here
+    seen = False
+    for pair in (q[0] if q is not None else value).split(";"):
+        name, eq, v = (x.strip() for x in pair.partition("="))
+        if not name and not eq:
+            continue
+        shape = _COOKIE_SETTINGS.get(name.lower())
+        if shape is not None:
+            if shape.fullmatch(v) is None or _random_piece(v):
+                return False
+        elif not eq or re.fullmatch(r"[\w.-]++", name) is None or _random_piece(name):
+            return False
+        elif re.fullmatch(r"\d", v) is None:
+            return False
+        else:
+            seen = True
+    return seen
+
+
+# an empty pair of quotes with a word right after it (not a third quote: that is _TRIPLE)
 _DOUBLED = re.compile(r"""(["'])\1(?=[^\s,;:)\]}+"'`])""")
+# ORCH-5604: three quotes open a text (TOML's multi-line string, Python's), with Python's prefix letters
+_TRIPLE = re.compile(r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})""")
+# three or more words of letters only, with the marks of a sentence: what a docstring holds, never a key
+_PLAIN_WORDS = re.compile(r"(?:\(?+[^\W\d_]++(?:[-'’][^\W\d_]++)*+[).,;:!?]*+(?:\s++|\Z)){3,}+")
+# a name, its separator and three quotes that open a block at the end of the line: the value is below
+# ORCH-6478: the type between a name and its `=` (`str`, `Optional[str]`, `str | None`)
+_ANNOTATION = (
+    r"(?:[A-Za-z_]\w{0,30}+\.)?+(?i:str|string|bytes|any|final|optional|union|annotated|classvar|secretstr"
+    r"|secretbytes|literalstring)\b(?:\[[^=\n]{0,80}?\])?+(?:[ \t]*+\|[ \t]*+[\w.]{1,40}+){0,4}+"
+    r"[ \t]*+=(?![=>])"
+)
+_ANNOTATED = re.compile(_ANNOTATION + r"[ \t]*+")
+_CODE_REFERENCE = re.compile(r"[A-Za-z_][\w.]*+[(\[]|[A-Za-z_]++(?:\.[A-Za-z_]++)++(?=[\s,;)#]|\Z)")
+_TRIPLE_OPEN = re.compile(
+    r"""(?<![\w.-])([\w.-]++)["'`\]]*+\s*+(?:=>|:=|[?+]?=|:\s*+""" + _ANNOTATION + r"""|:)\s*+"""
+    r"""(?:(?<!\w)[rRbBuUfF]{1,2})?+(\"{3}|'{3})[ \t\r\\]*+\Z"""
+)
+
+
+def _triple_end(s: str, q: str, pos: int = 0) -> int:
+    """Where the three quotes q close a text in s (from pos), or -1. Three quotes with a backslash right
+    before them (an odd number) start with an escaped quote and close nothing: the text goes on."""
+    while (i := s.find(q, pos)) >= 0:
+        back = i
+        while back > pos and s[back - 1] == "\\":
+            back -= 1
+        if (i - back) % 2 == 0:
+            return i
+        pos = i + 1
+    return -1
+
+
+# ORCH-5870: Python's `lambda:` before a value was read as a nested key (_NESTED_KEY) or as prose
+_LAMBDA = re.compile(
+    r"lambda(?:[ \t]++[A-Za-z_]\w*+(?:[ \t]*+,[ \t]*+[A-Za-z_]\w*+)*+)?+[ \t]*+:[ \t]++(?=\S)"
+)
+
+
+def _lambda_value(t: str, start: int) -> bool:
+    """Does a lambda at t[start:] give a value: a quoted one, or a bare word that is no name or call?"""
+    m = _LAMBDA.match(t, start)
+    if m is None:
+        return False
+    body = t[m.end() :].strip()
+    if _quoted(body) is not None:
+        return _value_shape(body)
+    first = body.split(None, 1)[0]
+    return not _names_a_value(first.rstrip(",;`")) and _value_word(first)
+
+
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
+
+# the next label of a list (`"password:" "secret:"`): a few plain words and a colon, never a value
+_LABEL_TEXT = re.compile(r"[A-Za-z]++(?:[ _-][A-Za-z]++){0,2}+:[ \t]*+")
+_APOSTROPHE = re.compile(r"(?<=\w)'(?=\w)")  # don't, it's: no quote
+
+
+def _after_quoted_label(t: str, start: int, before: str) -> str | None:
+    """ORCH-6104: the quoted value that follows a quoted label (`password:` `hunter2`), else None. The quote
+    at t[start] closes the string the name sits in; read together with the value's opening quote it made an
+    empty or blank text, and the value passed."""
+    c = t[start : start + 1]
+    if c not in ('"', "'", "`"):
+        return None
+    words = _APOSTROPHE.sub("", before)
+    if (words.count(c) - words.count("\\" + c)) % 2 == 0:
+        return None
+    rest = t[start + 1 :].lstrip(" \t")
+    if _TRIPLE.match(rest) is None and _DOUBLED.match(rest) is None:
+        q = _quoted(rest)
+        if q is None or not q[0].strip() or _LABEL_TEXT.fullmatch(q[0]) is not None:
+            return None
+    return rest
+
+
+def _judge_bare_label(tail: str, before: str, code: bool | str, test: bool) -> bool:
+    """The name, its separator and the quoted value (tail), judged as `password: "hunter2"`: the label's
+    closing quote left out and no quote left before the name, so this is never read as a quoted label again
+    (one step, also on a line full of quotes). Only this name: the line's other names get their own turn."""
+    from orch import phone_view
+
+    hit = next(phone_view._SECRET_KV._hits(tail), None)
+    if hit is None:
+        return False
+    words = re.sub(r"[\"'`]", "", before)
+    start = len(words) + hit.end() - len(hit.group(3))
+    return _judge(words + tail, hit, start, code, words + tail[: hit.start()], test)
+
+
+# ORCH-6478 (#6351): JavaScript that hands one key on: `key:t.key || ''`, `dataKey: row.key,`,
+# `const key = t => window.Helpers?.ticketKey?.(t) || '';`. The value is a chain of plain names that ends in a
+# key's name, with nothing or an empty text as its fallback: a reference, never the key itself.
+_JS_NAME = r"[A-Za-z_$][A-Za-z_$]{0,39}+"
+_KEY_COPY = re.compile(
+    r"(?<![\w.$-])([A-Za-z_$][\w$]{0,39}+)[ \t]*+(?::|=(?![=>]))[ \t]*+"
+    rf"(?:(?:{_JS_NAME}|\([ \t]*+{_JS_NAME}[ \t]*+\))[ \t]*+=>[ \t]*+)?+"
+    rf"({_JS_NAME}(?:\??\.{_JS_NAME}){{1,6}}+)(?:(?:\?\.)?+\((?:{_JS_NAME})?+\))?+"
+    r"(?:[ \t]*+(?:\|\||\?\?)[ \t]*+(?:''|\"\"|``|null\b|undefined\b))?+(?=[ \t]*+[,;)}])"
+)
+
+
+def _key_copy(m) -> bool:
+    """Is a _KEY_COPY match a reference? A name that only ever holds a secret (apiKey, token, password:
+    _strong_name) and a chain that looks random keep the usual rule."""
+    from orch import phone_view
+
+    name, chain = m.group(1), m.group(2)
+    return (
+        phone_view.secret_name(name)
+        and not _strong_name(name)
+        and phone_view.secret_name(re.split(r"\??\.", chain)[-1])
+        and _LETTER_RUN.search(chain) is None
+    )
+
+
+def _without_key_copies(line: str) -> str:
+    """The line with each reference blanked out (same length, so columns stay), for the strict rule."""
+    return _KEY_COPY.sub(lambda m: " " * len(m.group(0)) if _key_copy(m) else m.group(0), line)
+
+
+def _judge_annotated(t: str, hit, start: int, code: bool | str, before: str, test: bool) -> bool:
+    """ORCH-6478: `api_token: str = "x"` in a text, judged as `api_token = "x"`: the type is no value, the one
+    after the `=` is. False when no type stands there (or the value is none): the usual rule goes on."""
+    from orch import phone_view
+
+    typed = _ANNOTATED.match(t, start)
+    if typed is None:
+        return False
+    value = t[typed.end() :]
+    if _CODE_REFERENCE.match(value) is not None:  # os.environ["X"], field(default="x"), settings.token: code
+        return _literal(value, name=hit.group(1), test=test, lenient=True)
+    tail = f"{hit.group(1)} = {value}"
+    bare = next(phone_view._SECRET_KV._hits(tail), None)
+    if bare is None:
+        return False
+    at = len(before) + bare.end() - len(bare.group(3))
+    return _judge(before + tail, bare, at, code, before, test)
 
 
 def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bool = False) -> bool:
@@ -934,6 +1144,12 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
     words = re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
     if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
+    if code is not True and (rest := _after_quoted_label(t, start, before)) is not None:
+        return _judge_bare_label(t[len(before) : start] + rest, before, code, test)
+    if code is not True and (m := _KEY_COPY.match(t, len(before))) is not None and _key_copy(m):
+        return False  # key: t.key || '': a reference
+    if code is not True and sep == ":" and _judge_annotated(t, hit, start, code, before, test):
+        return True
     if name.casefold() == "pass" and sep == ":":
         # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens. ORCH-2559: `pass:` or
         # `Pass:` that starts its line is the short form of password, a label as `password:` is, and its
@@ -947,6 +1163,13 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         first = t[start:].split(None, 1)[:1]
         if runner and first and _result_call(first[0]) and not _pass_value(first[0], True):
             return False  # `PASS: foo()`, `PASS: foo() works`: a result line of one or two words (ORCH-2571)
+    if (
+        code is not True
+        and t[start - 1 : start] == ":"
+        and _CODE_FILE.search(name)
+        and _LINE_REF.match(t, start)
+    ):
+        return False  # secretrun.py:412 in a note: a line of a program file (ORCH-6067)
     if sep == ":" and _PSEUDO.match(t, start) is not None:
         return False  # `.pin::after{`, `.pin.merged::after`: a selector's pseudo element or a path, no value
     if code is True:
@@ -959,12 +1182,18 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
             # (`foreign_keys=ON`, `&sid=abc`) only a random-looking piece counts, as before
             return _random_piece(inner) or (_strong_name(name) and _secret_text(_unquoted(inner), name, test))
         return _literal(t[start:], name=name, test=test, lenient=True)
+    if _lambda_value(t, start):
+        return True
     if sep == "=" and t.startswith("=", start) and _quoted_word_compare(t, start, before, code == FENCED):
         # `e.key === 'Escape'` quoted in a text or a ```js block: a comparison with a quoted literal, judged
         # as a code file judges it (after a password or token name the literal counts, ORCH-2597; ORCH-3206).
         # Only quoted code (backticks, a fenced block) and a literal of plain letters (a key or state name);
         # prose, a bare word, or a literal with digits or other marks keeps the text rule.
         return _literal(t[start:], name=name, test=test, lenient=True)
+    if not _password_name(name) and _dummy_digit(t[start:]):
+        return False  # session=1, token=0: a flag or a count (ORCH-5205)
+    if words[-1] in ("cookie", "cookies") and _dummy_cookie(t[start:]):
+        return False  # document.cookie='kept=1; path=/': a cookie text with no value in it (ORCH-5205)
     bold = _BOLD_END.match(t, start)
     if bold is not None and not _kv_shape(t[:start] + " " + t[bold.end() :], code, test):
         return False  # no value without the bold marks: none with them
@@ -984,8 +1213,17 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         value = t[start:]
     if _DOUBLED.match(t, start) is not None:  # an empty pair before the value: it goes on after the pair
         value = t[start:]
-    words_after = value.split()
-    if sep == ":" and len(words_after) >= 3 and _quoted(value.strip()) is None:
+    prose = value
+    if (m := _TRIPLE.match(t, start)) is not None:  # three quotes: the value is the text they hold
+        value = prose = t[start:]
+        end = _triple_end(t, m.group(1), m.end())
+        held = t[m.end() : end].strip() if end >= 0 else ""
+        if _PLAIN_WORDS.fullmatch(held) is not None and _LETTER_RUN.search(held) is None:
+            # `token: """The token of the person."""`: three or more plain words (a docstring) get the
+            # prose rule below as if the quotes were not there; a digit or a mark in them and they are a value
+            prose = held
+    words_after = prose.split()
+    if sep == ":" and len(words_after) >= 3 and _quoted(prose.strip()) is None:
         from orch import phone_view
 
         # ORCH-2544: only words that start with a plain word are prose; a value followed by words is a value
@@ -1409,6 +1647,7 @@ def find(
     test: bool = False,
     markup: bool = False,
     style: bool = False,
+    program: bool = False,
 ) -> list[dict]:
     """[{kind, line}] (line from 1, one entry per kind and line), in text order. Pattern kinds first, then any
     other line the phone view's scrub would change (key=value, spaced values, flag values), then lines that
@@ -1426,7 +1665,10 @@ def find(
     With markup=True (a web page, is_markup) the text of an inline JavaScript <script> is read as code=True
     reads it, the rest of the page as before (script_parts, ORCH-3206). With style=True (a style sheet,
     is_style) its selectors are read with code=True, its declarations and comments as before (style_parts,
-    ORCH-3452). Every other detector is unchanged."""
+    ORCH-3452). Every other detector is unchanged.
+    program=True only when a file NAME proves the text is program code: an unquoted name as the list item
+    after a quoted secret option is then a variable (ORCH-5888). Never set from code=True alone, which
+    callers also use for mixed text (challenger.hold_back), and never for a fenced block."""
     from orch import phone_view
 
     found: dict[tuple[int, str], None] = {}
@@ -1452,13 +1694,16 @@ def find(
         hit = scrubbed.get((raw, as_code))
         if hit is None:
             forms = (raw, phone_view._clean_full(raw), unicodedata.normalize("NFKC", raw))
+            if not (code or shape):
+                forms = tuple(_without_key_copies(f) for f in forms)
             if code or shape:  # smtps://user:pass@host in a comment: a placeholder password (ORCH-2573)
                 forms = tuple(
                     _URL_RX.sub(lambda m, f=f: "" if _url_placeholder(f, m) else m.group(0), f) for f in forms
                 )
             if code or shape:  # ORCH-2499/2511: a secret name counts only with a value of a value's shape
                 hit = any(
-                    phone_view._scrub_text(f, kv=False) != f or _kv_shape(f, as_code, test)
+                    phone_view._scrub_text(f, kv=False, code=program and as_code is True) != f
+                    or _kv_shape(f, as_code, test)
                     for f in dict.fromkeys(forms)
                 )
             else:
@@ -1494,6 +1739,44 @@ def find(
         if nxt and not nxt.startswith(("```", "~~~")) and _LABEL_LINE.fullmatch(raw) is not None:
             if line_hit(raw.rstrip() + " " + nxt):
                 found[(n + 1, "secret-value")] = None
+    # ORCH-5604: three quotes that open a block after a secret name (`password = """`), the value below:
+    # each line of the block, up to its closing quotes, is read as one closed text on the name's line and
+    # reported on its own line. Blank lines and a placeholder line before the value do not end the block,
+    # and there is no cap on its length: a block is read once, the scan goes on after it.
+    # A block is judged against its name, separator and quotes only (of a name over 80 characters the end
+    # that is a secret name too, so the work per line stays small), and what follows its closing quotes on
+    # their line can open the next one.
+    n, tail = 0, None
+    while (code or shape) and (tail is not None or n < len(lines) - 1):
+        if tail is None:
+            n += 1
+            raw = lines[n - 1]
+        else:
+            raw, tail = tail, None
+        if '"""' not in raw and "'''" not in raw:
+            continue
+        o = _TRIPLE_OPEN.search(raw)
+        if o is None or n in flagged or not phone_view.secret_name(o.group(1)):
+            continue
+        name = o.group(1)
+        if len(name) > 80:
+            name = next((p for p in (name[-80:], name[:80]) if phone_view.secret_name(p)), "")
+        head = name + raw[o.end(1) : o.end(2)]
+        while n < len(lines):
+            n += 1
+            end = _triple_end(lines[n - 1], o.group(2))
+            held = (lines[n - 1] if end < 0 else lines[n - 1][:end]).strip().rstrip("\\").strip()
+            if held and n not in flagged and (n, "secret-value") not in found:
+                # no end of a long name is a secret name: every line that names no value counts
+                if (
+                    line_hit(head + held + o.group(2), FENCED if n in fenced else code)
+                    if name
+                    else not _names_a_value(held)
+                ):
+                    found[(n, "secret-value")] = None
+            if end >= 0:
+                tail = lines[n - 1][end + 3 :]
+                break
     # the value on the next line (ORCH-2499), read as one line, reported on the value's line; in a web page
     # the script code at the end of one line and at the start of the next (a tag may stand before or after it)
     if code or scripts:
@@ -1536,6 +1819,122 @@ def find(
     return [{"kind": k, "line": ln} for (ln, k) in sorted(found)]
 
 
+_PROSE_SUFFIXES = frozenset(".md .markdown .rst".split())
+_HUNK = re.compile(r"@@ -\d{1,9}(?:,(\d{1,9}))? \+\d{1,9}(?:,(\d{1,9}))? @@")
+# a page's tag on one line, not a script's: `<div data-key="start-line" class="menu">`
+_TAG = re.compile(r"<(?!/?script\b)[A-Za-z](?:[^<>\"']|\"[^\"]*+\"|'[^']*+')*+>", re.I)
+_TAG_ATTR = re.compile(r"""(?<![^\s"'<>/=])[^\s"'<>/=]++\s*+=\s*+(?:"[^"]*+"|'[^']*+'|[^\s"'<>]++)""")
+# a web address in a text whose value is left out: `/inbox/<id>?token=whk_…&name=…`
+_LEFT_OUT = re.compile(r"[?&][\w-]{1,40}+=(?:[A-Za-z]{1,8}_)?(?:…|\.\.\.)(?=[&`'\")\s]|\Z)")
+
+
+_DIFF_START = re.compile(r"^diff --git ", re.M)
+# the lines git writes around the hunks; every other line outside a hunk is somebody's text
+_DIFF_HEADER = re.compile(
+    r"diff --git |index [0-9a-f]|--- |\+\+\+ |@@ |(?:new|deleted) file mode |(?:old|new) mode "
+    r"|similarity index |(?:rename|copy) (?:from|to) |Binary files "
+)
+
+
+def diff_text(data: bytes) -> str | None:
+    """data as text when it is plain UTF-8 holding a git diff, else None: what find_in_diff reads."""
+    if b"\0" in data:  # binary, packed or UTF-16: the scan of file bytes reads those
+        return None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text if _DIFF_START.search(text) else None
+
+
+def find_in_diff(diff: str, root: Path | None = None, *, whole: bool = False) -> list[dict]:
+    """find() for a git diff that goes to a reviewer, lines counted in the diff (ORCH-5039). The token
+    patterns and the stored keys read every line. The guess by name and value (`password: x`) reads each hunk
+    as a file scan reads its file (is_code, is_markup, is_style by the name): in code, pages, style sheets and
+    docs only the added and removed lines, in every other file (.env, YAML, JSON, shell) the unchanged ones
+    too. The code of a test file (is_test) is left out: its passwords are made up. The attributes of a page's
+    tags are read as code, as in a .vue file. The line of the file git shows behind a hunk's second @@ is
+    read as the file's code too. A hunk is as long as its header says, so an added line that
+    looks like a header stays a line of its file. Every other line (headers, commit marks, anything
+    unreadable) is read as text.
+
+    whole=True (`orch secret scan`, ORCH-5842): a test file is read as a file scan reads it (is_test) instead
+    of left out, and text outside the hunks that git did not write keeps the strict rule for plain text."""
+    found = {(f["line"], f["kind"]) for f in find(diff, root, labels=False, shape=True)}
+    lines = diff.split("\n")
+
+    def scan(part: list[int], name: str | None, marks: str = "", cut: int = 1) -> None:
+        """part: line numbers in the diff; marks: the lines whose hits count (none given: all); cut: the
+        +, - or blank in front of a hunk's line."""
+        rows = [(n, _LEFT_OUT.sub("", lines[n - 1][cut:])) for n in part]
+        ways = [(rows, is_code(name))]
+        if is_markup(name):  # each attribute by itself: a page's long line holds many tags
+            attrs = [(n, a) for n, t in rows for tag in _TAG.findall(t) for a in _TAG_ATTR.findall(tag)]
+            # only what is read as an attribute leaves the text
+            text_rows = [(n, _TAG.sub(lambda m: _TAG_ATTR.sub(" ", m.group()), t)) for n, t in rows]
+            ways = [(text_rows, False), (attrs, True)]
+        test = whole and bool(name) and is_test(name)
+        for read, code in ways:
+            text = "\n".join(t for _, t in read)
+            for h in find(
+                text,
+                shape=True,
+                code=code,
+                program=is_code(name),
+                test=test,
+                markup=is_markup(name),
+                style=is_style(name),
+            ):
+                n = read[h["line"] - 1][0]
+                if not marks or lines[n - 1][:1] in marks:
+                    found.add((n, h["kind"]))
+
+    rest: list[int] = []
+    name = None
+    in_diff = not whole  # whole: a hunk-shaped line in the text before the diff opens nothing
+    i = 0
+    while i < len(lines):
+        raw = lines[i]
+        i += 1
+        rest.append(i)
+        if raw.startswith("diff --git "):
+            name, in_diff = None, True
+        elif raw.startswith(("--- ", "+++ ")) and raw[4:] != "/dev/null":
+            # git ends a name with a blank by a tab and quotes one with umlauts
+            name = raw[4:].rstrip("\r\t").strip('"')
+        m = _HUNK.match(raw)
+        if m is None or not in_diff:
+            continue
+        olds, news = (int(g) if g is not None else 1 for g in m.groups())
+        if is_code(name):  # what git writes behind the second @@ is a line of the file too (ORCH-6457)
+            scan([rest.pop()], name, cut=m.end())
+        before: list[int] = []  # the file's old text
+        after: list[int] = []  # and its new one
+        while i < len(lines) and (olds > 0 or news > 0) and lines[i][:1] in ("+", "-", " ", "\\"):
+            mark = lines[i][:1]
+            i += 1
+            olds -= mark in ("-", " ")
+            news -= mark in ("+", " ")
+            if mark in ("-", " "):
+                before.append(i)
+            if mark in ("+", " "):
+                after.append(i)
+        program = is_code(name) or is_markup(name) or is_style(name)
+        if program or Path(name or "").suffix.lower() in _PROSE_SUFFIXES:
+            if whole or not (is_code(name) and is_test(name)):
+                scan(before, name, "-")
+                scan(after, name, "+")
+        else:
+            scan(before, name)
+            scan(after, name)
+    scan(rest, None, cut=0)
+    if whole:
+        text_rows = [n for n in rest if not _DIFF_HEADER.match(lines[n - 1])]
+        for h in find("\n".join(lines[n - 1] for n in text_rows), root):
+            found.add((text_rows[h["line"] - 1], h["kind"]))
+    return [{"kind": k, "line": ln} for ln, k in sorted(found)]
+
+
 # the secret name right before a value: the name, a closing quote or bracket, the separator and an opening
 # quote; or a flag and its blank (`--token x`). The separator is needed, so no piece of a value reads as one.
 _NAME_BEFORE = re.compile(
@@ -1559,6 +1958,7 @@ def place(text: str, hit: dict, *, code: bool = False, shape: bool = True, test:
         elif kind == "secret-value":
             from orch import phone_view
 
+            raw = raw if code or shape else _without_key_copies(raw)
             at = _kv_value_at(raw, code, test) if (code or shape) else None
             if at is not None and at >= 0:
                 col = at
@@ -1654,6 +2054,14 @@ def _unreadable(what: str, verb: str, root: Path | None) -> Refused:
     return Refused(f"orch could not compare the {what} with your saved keys, so nothing was {verb}: {why}")
 
 
+def _unchecked(what: str, verb: str) -> Refused:
+    """The check itself could not run. Marked (`unchecked`), so a caller that keeps what it could not send
+    (the relay outbox) can tell "nothing was looked at, try again" from a secret that was found."""
+    err = Refused(f"orch could not check the {what} for secrets, so nothing was {verb}. Try again.")
+    err.unchecked = True
+    return err
+
+
 def _first_hit(found: list[dict]) -> dict | None:
     """A real hit before "keys unreadable": removing it is the first thing to do."""
     return next((f for f in found if f["kind"] != "keys-unreadable"), found[0] if found else None)
@@ -1667,7 +2075,9 @@ def refuse_if_secret_in(
     Fails closed when the scan itself breaks. verb: what did not happen ("sent"; "saved" for evidence).
     strict (local evidence writes): saved keys that cannot be compared refuse too; only sends skip that
     comparison with a note (contracts/secrets.md)."""
-    leaves = list(_leaves(body))
+    from orch import secretfields
+
+    leaves = [*_leaves(body), *secretfields.named(body)]
     if not leaves:
         return
     starts: list[tuple[int, str]] = []  # (first line in the joined text, field)
@@ -1680,9 +2090,7 @@ def refuse_if_secret_in(
     try:
         found = find("\n".join(parts), root, strict=strict, shape=True)
     except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
-        raise Refused(
-            f"orch could not check the {what} for secrets, so nothing was {verb}. Try again."
-        ) from None
+        raise _unchecked(what, verb) from None
     first = _first_hit(found)
     if first is None:
         return
@@ -1724,22 +2132,76 @@ def _views(window: bytes):
         yield part.decode("utf-16-be", "replace")
 
 
-_UNPACK_DEPTH = 3
+_UNPACK_DEPTH = 8  # a container still packed at this depth is refused, never passed unread (ORCH-5176)
 # all unpacked bytes of one file; a bigger container is refused, not skipped
 _UNPACK_LIMIT = 256 * 1024 * 1024
 
 
+def _packing(data: bytes) -> str | None:
+    """How the bytes are packed, by their first bytes: zip (docx and the like), gzip, bz2, xz, tar."""
+    import io
+    import zipfile
+
+    if data[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(data)):
+        return "zip"
+    if data[:2] == b"\x1f\x8b":
+        return "gzip"
+    if data[:3] == b"BZh" and data[4:10] in (b"1AY&SY", b"\x17rE8P\x90"):  # a block, or an empty first part
+        return "bz2"
+    if data[:6] == b"\xfd7zXZ\x00":
+        return "xz"
+    if len(data) > 512 and data[257:262] == b"ustar":
+        return "tar"
+    return None
+
+
+def _stream(g, limit: int) -> bytes:
+    """What a gzip, bz2 or xz stream holds, at most limit + 1 bytes; of a cut-off or damaged one the part that
+    can still be read (a log copied half way is a leak too)."""
+    out = bytearray()
+    try:
+        while len(out) <= limit and (part := g.read1(min(1 << 20, limit + 1 - len(out)))):
+            out += part
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - the readable part is scanned
+        pass
+    return bytes(out)
+
+
+def _rest_of(z, info, start: int) -> bytes:
+    """What a broken zip entry still says after `start`, byte by byte up to the place it breaks at: a read in
+    pieces loses the whole piece the break is in (at most 65536 bytes, the piece _unpacked reads)."""
+    rest = bytearray()
+    try:
+        with z.open(info) as f:
+            f._expected_crc = None
+            f.read(start)
+            f.MIN_READ_SIZE = 1
+            while len(rest) < 65536 and (one := f.read(1)):
+                rest += one
+    except MemoryError:  # could not look inside: never a pass
+        raise
+    except Exception:  # noqa: BLE001 - locked, or the break itself
+        pass
+    return bytes(rest)
+
+
 def _unpacked(data: bytes, budget: list[int], depth: int = 0):
-    """The bytes themselves, then (zip, docx and the like, gzip, tar) everything inside, nested up to a few
-    levels: a secret inside a compressed stream is as much a leak as one in the clear (#915)."""
+    """The bytes themselves, then (zip, docx and the like, gzip, bz2, xz, tar) everything inside, nested up to
+    _UNPACK_DEPTH levels: a secret inside a compressed stream is as much a leak as one in the clear (#915).
+    Raises OverflowError when it is packed deeper or holds more than the budget."""
     import gzip
     import io
     import tarfile
     import zipfile
 
     yield data
-    if depth >= _UNPACK_DEPTH:
+    kind = _packing(data)
+    if kind is None:
         return
+    if depth >= _UNPACK_DEPTH:
+        raise OverflowError("packed too deep")
 
     def take(chunk: bytes):
         budget[0] -= len(chunk)
@@ -1748,25 +2210,49 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
         yield from _unpacked(chunk, budget, depth + 1)
 
     try:
-        if data[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(data)):
+        if kind == "zip":
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 for info in z.infolist():
                     if info.is_dir():
                         continue
                     if info.file_size > budget[0]:
                         raise OverflowError("container too large")
-                    yield from take(z.read(info))
-        elif data[:2] == b"\x1f\x8b":
+                    inside = bytearray()
+                    try:
+                        with z.open(info) as f:  # in pieces: an entry that lies about its size stays bounded
+                            f._expected_crc = None  # a wrong checksum must not hide what the entry says
+                            while piece := f.read(65536):
+                                inside += piece
+                                if len(inside) > budget[0]:
+                                    raise OverflowError("container too large")
+                    except (OverflowError, MemoryError):
+                        raise
+                    except Exception:  # noqa: BLE001 - one locked or broken file never hides the ones after it
+                        inside += _rest_of(z, info, len(inside))  # up to the place it breaks at
+                    yield from take(bytes(inside))
+        elif kind == "gzip":
             with gzip.GzipFile(fileobj=io.BytesIO(data)) as g:
-                chunk = g.read(budget[0] + 1)
+                chunk = _stream(g, budget[0])
             yield from take(chunk)
-        elif len(data) > 512 and data[257:262] == b"ustar":
+        elif kind == "bz2":
+            import bz2
+
+            with bz2.BZ2File(io.BytesIO(data)) as g:
+                chunk = _stream(g, budget[0])
+            yield from take(chunk)
+        elif kind == "xz":
+            import lzma
+
+            with lzma.LZMAFile(io.BytesIO(data)) as g:
+                chunk = _stream(g, budget[0])
+            yield from take(chunk)
+        else:
             with tarfile.open(fileobj=io.BytesIO(data)) as t:
                 for m in t:
                     f = t.extractfile(m) if m.isfile() else None
                     if f is not None:
                         yield from take(f.read(budget[0] + 1))
-    except OverflowError:
+    except (OverflowError, MemoryError, ImportError):  # could not look inside: never a pass
         raise
     except Exception:  # noqa: BLE001 - not a readable container after all: the bytes above were scanned
         return
@@ -1897,6 +2383,7 @@ def _scan_bytes(
                         strict=strict,
                         labels=labels,
                         code=code,
+                        program=code,
                         shape=True,
                         test=test,
                         markup=markup and not start,
@@ -1920,10 +2407,10 @@ def scan_file(
 ) -> tuple[list[dict], bool]:
     """(hits, inside) for one file: the one scan every door uses for file bytes (relay sends, publish uploads,
     `orch secret scan`; R4.3, ORCH-3718). The file itself, then what is packed inside it (zip, docx and the
-    like, gzip, tar; nested, within one unpack budget), each in overlapping windows read in every encoding
-    (_views). name picks the code, page, style sheet and test-file readings for the file itself, never for
-    what is unpacked from it. inside: the hits are in a file packed inside. Raises when the scan cannot run
-    (a container over the budget too): callers refuse, never pass."""
+    like, gzip, bz2, xz, tar; nested, within one unpack budget), each in overlapping windows read in every
+    encoding (_views). name picks the code, page, style sheet and test-file readings for the file itself,
+    never for what is unpacked from it. inside: the hits are in a file packed inside. Raises when the scan
+    cannot run (a container over the budget or packed too deep too): callers refuse, never pass."""
     for blob in _unpacked(data, [_UNPACK_LIMIT]):
         own = blob is data
         found = _scan_bytes(
@@ -1960,10 +2447,13 @@ def refuse_if_secret(
     value."""
     try:
         found, inside = scan_file(data, root, name=name, strict=strict)
-    except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
+    except OverflowError:
         raise Refused(
-            f"orch could not check the {what} for secrets, so nothing was {verb}. Try again."
+            f"The {what} is packed too deep or too big for orch to check it for secrets, so nothing was "
+            f"{verb}. Unpack it and try again with the files inside."
         ) from None
+    except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
+        raise _unchecked(what, verb) from None
     first = _first_hit(found)
     if first is not None and first["kind"] == "keys-unreadable":
         raise _unreadable(what, verb, root)

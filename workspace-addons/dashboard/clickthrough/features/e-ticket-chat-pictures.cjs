@@ -43,7 +43,7 @@ module.exports = {
     ].join('\n')).trim().split('\n').pop()).tid;
 
     const check = async (when) => {
-      const log = page.locator('.chat-log');
+      const log = page.locator('.one-chat .live-chat');
       await log.locator('.msg-pic').first().waitFor({ timeout: 20000 });
       // the helper's file shows once the ticket's file list is read (a moment after the first paint)
       await log.locator('.msg-file', { hasText: 'stand-plan.pdf' }).waitFor({ timeout: 20000 });
@@ -60,7 +60,11 @@ module.exports = {
       const rows = await log.locator('.msg-file').allInnerTexts();
       must(rows.some(r => /price-list\.pdf/.test(r) && /96 KB/.test(r)), when + ': the PDF from the phone is not a row with name and size: ' + rows.join(' | '));
       must(rows.some(r => /stand-plan\.pdf/.test(r) && /KB/.test(r)), when + ': the file the helper names is not a row under its words');
-      const pic = await log.locator('.msg-pic img').first().evaluate(i => ({ w: i.naturalWidth, shown: i.getBoundingClientRect().width }));
+      // the picture's file loads a moment after its box is drawn: wait for it, a broken one still fails below
+      const pic = await log.locator('.msg-pic img').first().evaluate(async i => {
+        for (let n = 0; n < 100 && !i.naturalWidth; n++) await new Promise(r => setTimeout(r, 100));
+        return { w: i.naturalWidth, shown: i.getBoundingClientRect().width };
+      });
       must(pic.w > 0 && pic.shown > 100, when + ': the first picture did not load');
     };
 
@@ -70,7 +74,7 @@ module.exports = {
     await shot('pictures', page.locator('.chat-page'));
 
     // a click opens it large among every picture of the chat; Next goes on, Esc goes back
-    await page.locator('.chat-log .msg-pic').first().click();
+    await page.locator('.one-chat .live-chat .msg-pic').first().click();
     const viewer = page.locator('dialog.review-viewer[open]');
     await viewer.waitFor();
     must(/photo-1\.png/.test(await viewer.innerText()) && /1 of 6/.test(await viewer.innerText()), 'the large view is not the first of the 6 pictures of the chat');
@@ -83,12 +87,12 @@ module.exports = {
     await reload();
     await check('after a reload');
     // your own line and the helper's: the words, then the picture or the file row (shot at 1280, 1920 and 390)
-    await page.locator('.chat-log').evaluate(l => { l.scrollTop = l.scrollHeight; });
+    await page.locator('.one-chat .live-chat').evaluate(l => { l.scrollTop = l.scrollHeight; });
     await shot('pictures-own-and-helper', page.locator('.chat-page'));
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.locator('.chat-log .msg-pic').first().scrollIntoViewIfNeeded();
-    const out = await page.evaluate(() => [...document.querySelectorAll('.chat-log .msg-pics, .chat-log .msg-pic:not([hidden]), .chat-log .msg-file')].some(m => {
-      const r = m.getBoundingClientRect(), bubble = m.closest('.msg-bubble').getBoundingClientRect();
+    await page.locator('.one-chat .live-chat .msg-pic').first().scrollIntoViewIfNeeded();
+    const out = await page.evaluate(() => [...document.querySelectorAll('.one-chat .live-chat .msg-pics, .one-chat .live-chat .msg-pic:not([hidden]), .one-chat .live-chat .msg-file')].some(m => {
+      const r = m.getBoundingClientRect(), bubble = m.closest('.live-chat-msg').getBoundingClientRect();
       return r.right > bubble.right + 1 || r.left < bubble.left - 1;
     }));
     must(!out, 'at 390 a picture or a file row sticks out of its message');

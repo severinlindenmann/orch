@@ -4,6 +4,9 @@ Mac"; the Mac is tests/mac_testmac.py."""
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -47,7 +50,7 @@ class FakeRelay:
                 "items": [self.mac.device_row(self.ticked)] if self.mac else [],
             }
         if (method, path) == ("POST", "/v1/mac/blobs"):
-            bid = f"b_{len(self.blobs)}"
+            bid = f"b_{len(self.blobs):016d}"  # the form the relay makes
             self.blobs[bid] = bytes(body)
             return 201, {"blob_id": bid, "size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
         if (method, path) == ("POST", "/v1/mac/requests"):
@@ -87,7 +90,7 @@ class FakeRelay:
             status, res, f, reason = self.mac.run(outer, obj, file)
             m, sealed_blob = self.mac.result(outer, status, res, f, reason)
             if sealed_blob:
-                bid = f"b_{len(self.blobs)}"
+                bid = f"b_{len(self.blobs):016d}"  # the form the relay makes
                 self.blobs[bid] = sealed_blob
                 m["sealed"]["blob_id"] = bid
             env = self.mac.sign_result(m)
@@ -177,7 +180,19 @@ def ws_statement(env, pub):
     return verify_ws(env, "seal-key", pub)
 
 
+def claim(ticket="t_abc123", run="r_run0001", **kw):
+    """The claim orch keeps of a run; by default held by this process, the parent of every command here."""
+    from pathlib import Path
+
+    from orch import procs, runs
+
+    me = {"pid": os.getpid(), "pid_started": procs.pid_started(os.getpid())}
+    rec = {"schema": "orch.run/1", "ticket": ticket, "run": run, "host": runs.host(), **me, **kw}
+    runs._write(Path(os.environ["ORCH_ROOT"]), rec)
+
+
 def helper(monkeypatch, ticket="t_abc123"):
+    claim(ticket)
     monkeypatch.setenv("ORCH_RUN", "r_run0001")
     monkeypatch.setenv("ORCH_AGENT", "claude")
     monkeypatch.setenv("ORCH_TICKET", ticket)
@@ -243,6 +258,109 @@ def test_ticket_and_run_come_from_the_helpers_run_never_from_its_arguments(ws, r
     req = list(relay.requests.values())[-1]
     assert req["seen_obj"]["ticket"] == {"id": "t_abc123", "title": "Offerte Helvetia v2"}
     assert req["seen_obj"]["run"] == "r_run0001"
+
+
+def _other_ticket(ws):
+    (ws / ".orch" / "tickets" / "t_other1.json").write_text(
+        json.dumps({"id": "t_other1", "key": "DM1-13", "title": "Löhne 2027", "status": "active"}),
+        encoding="utf-8",
+    )
+
+
+def test_a_helper_cannot_name_another_ticket_or_run_through_the_variables(ws, rig, monkeypatch):
+    """ORCH-5174 C1: a helper sets ORCH_TICKET and ORCH_RUN in its own shell; the Mac's rules rest on both."""
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    helper(monkeypatch)
+    _other_ticket(ws)
+    before = len(relay.requests)
+    monkeypatch.setenv("ORCH_RUN", "r_fresh01")  # a run id of its own making: "a run that read asks again"
+    with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+        mac.send(ws, api.who_from_env(), "mac.status", {})
+    monkeypatch.setenv("ORCH_TICKET", "t_other1")  # a ticket nobody works on
+    with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+        mac.send(ws, api.who_from_env(), "mac.status", {})
+    # another helper's live run, both variables right: this command does not run inside it
+    from orch import procs
+
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        claim("t_other1", "r_other01", pid=other.pid, pid_started=procs.pid_started(other.pid))
+        monkeypatch.setenv("ORCH_RUN", "r_other01")
+        with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+            mac.send(ws, api.who_from_env(), "mac.status", {})
+        with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+            mac.session_of(ws, api.who_from_env())
+    finally:
+        other.kill()
+        other.wait()
+    assert len(relay.requests) == before  # nothing left this workspace
+
+
+def test_a_helper_that_clears_its_variables_is_still_in_its_run(ws, rig, monkeypatch):
+    """Without the variables it looks like the person; its process parents still say which run it is."""
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    claim()
+    _other_ticket(ws)
+    who = api.Who(helper=False, by="human:anna")
+    monkeypatch.setenv("ORCH_TICKET", "t_other1")  # as `--ticket` does for the person
+    with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+        mac.send(ws, who, "mac.status", {})
+    # the person at a terminal, inside no run: any ticket, and no run id from a variable
+    claim(pid=None, pid_started=None)
+    monkeypatch.setenv("ORCH_RUN", "r_fresh01")
+    r = mac.send(ws, who, "mac.status", {})
+    relay.mac_answers(pub)
+    assert relay.requests[r["id"]]["seen_obj"]["ticket"]["id"] == "t_other1"
+    assert relay.requests[r["id"]]["seen_obj"]["run"] == ""
+
+
+def test_a_session_that_claimed_its_ticket_by_hand_asks_with_the_claims_run(ws, rig, monkeypatch):
+    from orch import procs
+
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    me = {"claimant_pid": os.getpid(), "claimant_started": procs.pid_started(os.getpid())}
+    claim(run="r_hand001", pid=None, pid_started=None, hand=True, **me)
+    monkeypatch.setenv("ORCH_AGENT", "claude")  # such a session has no ORCH_RUN
+    monkeypatch.setenv("ORCH_TICKET", "t_abc123")
+    r = mac.send(ws, api.who_from_env(), "mac.status", {})
+    relay.mac_answers(pub)
+    assert relay.requests[r["id"]]["seen_obj"]["run"] == "r_hand001"
+
+
+def test_where_parents_cannot_be_read_the_named_run_must_still_be_the_live_one(ws, rig, monkeypatch):
+    from orch import record_hook
+
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    monkeypatch.setattr(record_hook, "_parents", lambda: None)  # Windows
+    assert mac.send(ws, who, "mac.status", {})["id"]
+    monkeypatch.setenv("ORCH_RUN", "r_fresh01")
+    with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+        mac.send(ws, who, "mac.status", {})
+
+
+@pytest.mark.parametrize(
+    "bad", ["../../admin/api/people", "b_../x", "b_0123456789ABCDEF", "b_0123456789abcde", "", None, 7]
+)
+def test_a_blob_id_of_another_form_never_goes_into_the_relays_address(ws, monkeypatch, bad):
+    """ORCH-5174 C8."""
+    from orch import net
+
+    asked = []
+    monkeypatch.setattr(net, "call", lambda method, url, *a, **k: (asked.append(url), (200, b"x"))[1])
+    monkeypatch.setattr(net, "auth_headers", lambda cfg: {})
+    monkeypatch.setattr(
+        mac, "_relay", lambda: type("R", (), {"_cfg": staticmethod(lambda r: {"url": "https://r"})})
+    )
+    with pytest.raises(mc.Bad):
+        mac._fetch_blob(ws, bad, 1)
+    assert asked == []
+    mac._fetch_blob(ws, "b_0123456789abcdef", 1)
+    assert asked == ["https://r/v1/mac/blobs/b_0123456789abcdef"]
 
 
 def test_the_second_lock_and_https_only(ws, rig, monkeypatch, capsys):
@@ -395,6 +513,110 @@ def test_a_failed_ack_brings_the_answer_again_but_the_file_lands_once(ws, rig, m
     monkeypatch.setattr(mac, "_call", real)
     again = mac.collect(ws)  # the relay brings it again: ignored, acked
     assert again["settled"] == [] and len(attached) == 1 and not relay.results
+
+
+def _two_answers(ws, relay, pub, monkeypatch):
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    relay.mac.folders["f_clients"]["files"]["big.pdf"] = b"%PDF-1.7 " + b"x" * (70 * 1024)
+    first = mac.send(ws, who, "mac.screenshot", {})["id"]
+    second = mac.send(ws, who, "mac.files_get", {"folder": "f_clients", "path": "big.pdf"})["id"]
+    relay.mac_answers(pub)
+    return first, second
+
+
+def _http(monkeypatch, answer):
+    """The real `_fetch_blob` over a relay whose file route answers `answer()` (bytes, or a core refusal)."""
+    from orch import net
+
+    monkeypatch.setattr(mac._relay(), "_cfg", lambda root: {"url": "https://relay.invalid"})
+    monkeypatch.setattr(net, "auth_headers", lambda cfg: {})
+    monkeypatch.setattr(net, "call", lambda *a, **kw: (200, answer()))
+
+
+def _core_refused(status):
+    from orch.errors import Refused as CoreRefused
+
+    e = CoreRefused("The relay can't be reached right now.")
+    e.status = status
+    return e
+
+
+REAL_FETCH = mac._fetch_blob
+
+
+def test_a_failed_file_download_keeps_the_other_answers_and_is_tried_again(ws, rig, monkeypatch):
+    relay, pub, attached = rig
+    first, second = _two_answers(ws, relay, pub, monkeypatch)
+    monkeypatch.setattr(mac, "_fetch_blob", REAL_FETCH)
+    up = {"now": False}
+
+    def answer():
+        if not up["now"]:
+            raise _core_refused(None)
+        return next(b for b in relay.blobs.values())
+
+    _http(monkeypatch, answer)
+    for _ in range(2):
+        got = mac.collect(ws)
+        assert got["later"] == 1 and len(attached) == 1  # the first file is on its ticket once
+    assert mac.request(ws, first)["state"] == "done"
+    assert mac.request(ws, second)["state"] == "open"
+    assert [r["reply_to"] for r in relay.results] == [second]  # only the open one waits at the relay
+    up["now"] = True
+    assert mac.collect(ws)["settled"] == [second]
+    assert len(attached) == 2 and not relay.results
+
+
+def test_a_file_the_relay_no_longer_has_does_not_block_later_answers(ws, rig, monkeypatch):
+    relay, pub, attached = rig
+    first, second = _two_answers(ws, relay, pub, monkeypatch)
+    relay.results.reverse()
+    monkeypatch.setattr(mac, "_fetch_blob", REAL_FETCH)
+
+    def gone():
+        raise _core_refused(404)
+
+    _http(monkeypatch, gone)
+    assert mac.collect(ws) == {"settled": [second, first], "ignored": 0, "later": 0}
+    assert mac.request(ws, second)["state"] == "unreadable" and len(attached) == 1 and not relay.results
+
+
+def test_waiting_for_an_answer_does_not_hammer_a_relay_that_keeps_the_file_back(ws, rig, monkeypatch):
+    monkeypatch.setattr(mac, "request", lambda root, rid: {"state": "open"})
+    calls, clock = [], {"t": 0.0}
+    monkeypatch.setattr(mac, "collect", lambda root, wait=0: calls.append(wait) or {"later": 1})
+    monkeypatch.setattr(mac.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(mac.time, "sleep", lambda s: clock.update(t=clock["t"] + s))
+    mac.wait_for(ws, "mq_x", 20)
+    assert len(calls) == 4
+
+
+def test_a_request_file_the_relay_did_not_take_is_removed(ws, rig, monkeypatch):
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    out = mac._dir(ws) / "out"
+    big = b"%PDF-1.7 " + b"x" * (70 * 1024)
+    kept = mac.send(ws, who, "mac.files_put", {"name": "a.pdf"}, file=big)["id"]
+    real = relay.call
+    for broken in ("/v1/mac/blobs", "/v1/mac/requests"):
+
+        def refuse(root, method, path, body=None, timeout=60, limit=None, broken=broken):
+            if path == broken:
+                e = mac.Refused("no")
+                e.status = 403
+                raise e
+            return real(root, method, path, body, timeout)
+
+        monkeypatch.setattr(mac, "_call", refuse)
+        with pytest.raises(mac.Refused):
+            mac.send(ws, who, "mac.files_put", {"name": "b.pdf"}, file=big)
+        assert [p.stem for p in out.glob("*.oms")] == [kept]
+    monkeypatch.setattr(mac, "_call", real)
+    (out / "mq_LEFTOVER.oms").write_bytes(b"x")  # from an older version
+    mac.collect(ws)
+    assert [p.stem for p in out.glob("*.oms")] == [kept]
 
 
 def test_an_answer_that_does_not_open_says_it_ran(ws, rig, monkeypatch):
@@ -692,6 +914,48 @@ def test_mouse_and_keyboard_are_off_here_until_the_person_turns_them_on(ws, rig,
         mac.send(ws, who, "mac.session", {"minutes": 5, "apps": ["com.apple.iWork.Numbers"]})
     mac.set_feature(ws, "control", True)
     mac.send(ws, who, "mac.session", {"minutes": 5, "apps": ["com.apple.iWork.Numbers"]})
+
+
+def test_a_session_can_be_ended_after_mouse_and_keyboard_was_turned_off(ws, rig, monkeypatch):
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    mac.set_feature(ws, "control", False)  # by hand, not only the default
+    with pytest.raises(mac.Refused, match="turned off"):
+        mac.send(ws, who, "mac.control", {"sid": "ms_" + "A" * 26})
+    r = mac.send(ws, who, "mac.session_end", {"sid": "ms_" + "A" * 26})
+    assert relay.requests[r["id"]]["outer"]["action"] == "mac.session_end"
+
+
+@pytest.mark.parametrize(
+    ("action", "state", "reason", "said"),
+    [
+        ("mac.open_file", "refused", "app_not_in_list", "cannot open apps"),
+        ("mac.files_get", "refused", "unknown_folder", "files folders"),
+        ("mac.files_get", "refused", "blocked_path", "private or outside"),
+        ("mac.open_url", "refused", "not_https", "https"),
+        ("mac.tell", "failed", "no_card", "orch ask"),
+        ("mac.screenshot", "failed", "no_screen_permission", "Privacy & Security"),
+    ],
+)
+def test_why_the_mac_did_not_do_it_is_said(action, state, reason, said):
+    got = mac.explain({"action": action, "state": state, "decided": "rule", "reason": reason})
+    assert said in got and "The person said no" not in got and "it was allowed" not in got
+
+
+def test_why_a_session_did_not_start_or_a_file_did_not_come_is_said(ws):
+    rec = {"action": "mac.session", "state": "refused", "decided": "rule", "reason": "front_never_listed"}
+    assert "in front" in mac.explain(rec) and "already running" not in mac.explain(rec)
+    rec = {"action": "mac.screenshot", "state": "failed", "reason": "upload_failed"}
+    assert (
+        mac.explain(rec) == "Screenshot: it ran on the Mac, but its file did not reach the relay. Ask again."
+    )
+
+
+def test_adding_this_mac_names_its_own_next_step(ws, rig, capsys):
+    assert cli.main(["--dir", str(ws), "add", "mac"]) == 0
+    out = capsys.readouterr().out
+    assert "orch personal mac status" in out and "way.toml" not in out
 
 
 def test_the_page_shows_a_session_as_one_row_not_each_step(ws, rig):

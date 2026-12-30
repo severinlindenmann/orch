@@ -57,7 +57,7 @@ test('O-10: a row says name, tags, kind, size and date; a click, Enter or Space 
   const row = by('cups.csv');
   assert.deepEqual(row.children.slice(1, 4).map(text), ['Table', '1 KB', kit.UI.stamp('2026-11-14T10:20:00Z')], 'kind, size, date in their columns');
   assert.equal(row.attrs.role, 'button'); assert.equal(row.attrs.tabindex, '0');
-  assert.equal(row.attrs['aria-label'], 'Open cups.csv, Table, Result, added by Helper');
+  assert.equal(row.attrs['aria-label'], 'cups.csv, Table, Result, added by Helper, open', 'the name of the row starts with what stands on it');
   assert.equal(text(row.children[4]), 'Helper', 'O-10 improved: who added it, in its own column');
   assert.equal(text(by('brief.png').children[4]), 'lume');
   row.onclick();
@@ -180,7 +180,7 @@ test('files the person attached count in the Files tab and are listed there (ORC
   assert.equal(vm.runInContext('ticketFileCount', c)(t), 2);
   assert.equal(JSON.stringify(c.ticketFileEntries(t).map(f => f.name).sort()), '["a.png","b.txt"]');
   assert.equal(c.ticketFileEntries(t)[0].role, 'Attached by you');
-  assert.equal(vm.runInContext('reviewFile', c)({...t, status:'review'}), null, 'the person\'s own file is never shown as the result');
+  assert.equal(c.ticketFileEntries(t).filter(f => f.role === 'Result').length, 0, 'the person\'s own file is never shown as the result');
   assert.doesNotMatch(text(h('div', {}, c.artifactsPanel(t))), /No files attached yet/);
 });
 test('the file list did not load: an error with one Try again, never skeleton tiles for ever (R7.2)', () => {
@@ -197,4 +197,24 @@ test('the file list did not load: an error with one Try again, never skeleton ti
   notes[0].action.onClick();
   assert.equal(vm.runInContext("artifactData.has('t_one')", c), false, 'Try again asks again');
   assert.equal(drawn, 1);
+});
+test('ORCH-5860: a file another workspace sent is no result: its own group, its sender in Added by, and not in the Result card', () => {
+  const c = ctx(), by = 'agent:relay from ws_97mm7ei8zm';
+  const t = {id:'t_out', status:'review', summary:'Done.', ext:{relay:{from:'ws_97mm7ei8zm', from_name:'Fernscout'}}, history:[
+    {by, text:'Attached list.md', at:'2026-12-25T00:44:10Z'},
+    {by:'agent:orch', text:'Attached old.csv'}, {by, text:'File from Fernscout: old.csv - Result file of: Plants (on this ticket as old.csv) (landed here: their ticket is linked here)', at:'2026-12-25T00:44:10Z'},
+    {by, text:'Message from Fernscout: a lot of words… (shortened, the whole message is in message-0a1b2c3d.txt) (landed here: a new request)', at:'2026-12-25T00:44:11Z'},
+    {by, text:'Message from Fernscout: mine (shortened, the whole message is in report.md) (landed here: a new request)'},
+    {by:'agent:claude', text:'Added file report.md'}]};
+  vm.runInContext("artifactData.set('t_out', {at:Date.now(), data:{files:['list.md', 'old.csv', 'message-0a1b2c3d.txt', 'report.md'].map(name => ({name, size:5, mtime:'2026-12-25T00:45:00Z'}))}})", c);
+  c.t = t;
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(resultFiles(t).map(x => x.file.name))', c)), ['report.md'], 'their words cannot name a file of ours as theirs');
+  const rows = nodes(h('div', {}, c.artifactsPanel(t))).filter(x => x.attrs.className === 'files-row');
+  assert.equal(rows.length, 4, 'every file is still listed');
+  for (const name of ['list.md', 'old.csv', 'message-0a1b2c3d.txt']) {
+    const row = rows.find(r => r.attrs['data-key'].endsWith('-' + name));
+    assert.deepEqual(nodes(row).filter(x => x.attrs.className === 'tag').map(text), ['From another workspace']);
+    assert.equal(text(row.children[4]), 'Fernscout', name);
+  }
+  assert.match(JSON.stringify(c.ticketReviewCard(t)), /1 file"/);
 });

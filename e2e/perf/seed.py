@@ -477,6 +477,19 @@ class Seeder:
                "live": {"state": self.rng.choice(["working", "working", "idle"]), "since": iso(self.now)}, "up": True}  # fmt: skip
         (d / f"{t['id']}.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
 
+    def record(self, sessions: int, files: int) -> None:
+        """What `orch` keeps of each helper session (ORCH-6428: 8,000 sessions with 288,000 detail files on 27 Dec, and
+        a page build that looked at each of them): .orch/record/detail/<run>/<file>.json, about 1 KB each."""
+        top = self.ws / ".orch" / "record" / "detail"
+        body = json.dumps({"schema": "orch.record-detail/1", "text": self.words(150, 151)}).encode()
+        for i in range(sessions):
+            d = top / f"r_s{i:07d}"
+            d.mkdir(parents=True, exist_ok=True, mode=0o700)
+            for _ in range(files // sessions + (i < files % sessions)):
+                (d / f"{self.rng.getrandbits(128):032x}.json").write_bytes(body)
+                self.files += 1
+                self.bytes += len(body)
+
     def run(self) -> dict:
         t0 = time.monotonic()
         span_days = max(30.0, self.n / 25)  # about 25 new tickets a day
@@ -536,6 +549,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--live", type=int, default=50, help="working tickets with a live helper record")
     ap.add_argument("--pictures", choices=("clone", "copy", "link"), default="clone" if sys.platform == "darwin" else "copy",
                     help="clone (macOS: no extra disk), copy, or link (hard links: sync refuses them)")
+    ap.add_argument("--sessions", type=int, default=0, help="helper sessions with a record (with --record-files)")
+    ap.add_argument("--record-files", type=int, default=0, help="record files over all sessions, about 1 KB each")
     ap.add_argument("--now", default=None, help="the time the seed ends at (default: now), for fixed output")
     a = ap.parse_args(argv)
     if a.tickets < 1 or a.tickets > 200_000:
@@ -543,7 +558,10 @@ def main(argv: list[str] | None = None) -> int:
     ws = Path(a.workspace)
     refuse_unsafe(ws)
     now = datetime.strptime(a.now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) if a.now else datetime.now(UTC).replace(microsecond=0)
-    out = Seeder(ws.resolve(), a.tickets, a.seed, a.live, a.pictures, now).run()
+    seeder = Seeder(ws.resolve(), a.tickets, a.seed, a.live, a.pictures, now)
+    if a.sessions > 0:
+        seeder.record(a.sessions, a.record_files)
+    out = seeder.run()
     print(json.dumps(out))
     return 0
 

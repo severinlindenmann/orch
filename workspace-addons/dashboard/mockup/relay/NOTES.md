@@ -72,6 +72,8 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
   Own messages say "Sent" or "Not sent yet"; a handed-over task is a small card "Waiting for Marketing".
 - RP4 A: an incoming task is one card "Task from Marketing": their words in quotes, what allowing does, then
   "Allow this task", "Always allow tasks from Marketing", "Decline". No "Allow once". Mirrors blocks.js and relay_view.py.
+  Replaced 27 Dec 2026 (ORCH-6254): the card of a request, two tiles "Do it" and "Decline"; "always" is in Settings > Relay.
+  A talk that went on by itself more than twice: tiles "Go on" and "Stop here" under their last words.
 
 ## 27 Nov 2026 (ORCH-2348, receipts)
 
@@ -262,3 +264,18 @@ Product-source preview also covers the chosen c305 wording, field errors, dirty 
   messages and files both ways, You may / They may for giving tasks and starting work, last message, Open in Chat) and
   the phones in a row below. Looks: master `widgets.css` `.wsc-*`, gallery "Workspace contact cards". The draft
   folders of ORCH-4219 were never committed and are gone.
+
+## 24 Dec 2026 — the relay gives no answer (ORCH-5125)
+
+`relay.html?state=away`: the status reads "Not reachable", one notice says messages wait and go out by
+themselves, and no workspace or phone card says online or offline. No new component. Mirrors relay_view.py and
+blocks.js (`unreachable`).
+
+## 28 Dec 2026 — a connection with one team account (ORCH-5193)
+
+Look B, picked by the owner: a page of its own, `portal.html?team=ok#config?server=acme-wiki`. It is the product page on
+demo data. `team=`: `ok`, `empty` (before the first sign-in), `problem` (the sign-in ran out, tools changed), `stopped`,
+`key` (a fixed key). `signin=` picks how a sign-in goes: `account`, `unnamed`, `failed`, `needed` (a client of your own),
+`none`; `&waiting` stays at "Open the sign-in page". Not in the draft and new here: the sign-in windows, Look, All calls,
+the stopped state, a tool's full text behind its name, and switches beside the names on a phone. Left out: "Needs a newer
+orch first", because the relay cannot know it yet (open point 2 of `contracts/mcp-shared.md`); one sentence says it.

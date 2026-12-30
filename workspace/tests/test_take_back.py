@@ -1,6 +1,7 @@
 """`orch ask T --take-back q3 "reason"`: a helper takes back its own question that no longer matters."""
 
 import json
+import re
 
 import pytest
 
@@ -56,7 +57,7 @@ def test_take_back_take_back_removes_it_everywhere(tk, run):
     assert json.loads(run("needs", "--json")[1]) == []
     assert json.loads(run("review", "list", "--json")[1])["cards"] == []
     assert review.stack(root) == []
-    assert tickets._open_questions(t) == []
+    assert tickets.open_questions(t) == []
 
 
 def test_waiting_on_another_question_moves_on(tk, run):
@@ -218,10 +219,26 @@ def test_only_the_cli_calls_take_back():
     from pathlib import Path
 
     src = Path(relay.__file__).parent
-    hits = {
-        p.name for p in src.rglob("*.py") if "take_back" in p.read_text(encoding="utf-8", errors="ignore")
-    }
-    assert hits <= {"tickets.py", "cli.py"}, hits
+    texts = {p.name: p.read_text(encoding="utf-8", errors="ignore") for p in src.rglob("*.py")}
+    hits = {n for n, s in texts.items() if re.search(r"take_back(?!_itself)", s)}
+    # ORCH-6236: the merge unblocker settles merge cards that no longer apply: one call, in its own name, and
+    # only for questions it asked itself
+    # ORCH-4379: the run token lists the option of `orch ask` a limited helper may use; it calls nothing
+    assert "take_back(" not in texts["runtoken.py"]
+    assert hits <= {
+        "tickets.py",
+        "tickets_questions.py",
+        "cli.py",
+        "cli_takeback.py",
+        "unblock.py",
+        "runtoken.py",
+    }, hits
+    if "unblock.py" in hits:
+        assert re.findall(r"take_back\(.*", texts["unblock.py"]) == ["take_back(root, tid, qid, why, BY)"]
+        assert 'if q.get("asked_by") != BY or q.get("answer") is not None:' in texts["unblock.py"]
+    # orch's own line under Answered (ORCH-4904) has its own function, called by the security review only
+    itself = {n for n, s in texts.items() if "take_back_itself" in s}
+    assert itself <= {"tickets.py", "tickets_questions.py", "autoreview.py"}, itself
 
 
 def test_the_asker_settles_its_own_question_on_a_closed_ticket_and_nothing_else(tk, run):

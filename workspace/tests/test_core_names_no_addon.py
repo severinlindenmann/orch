@@ -38,8 +38,6 @@ EVERYWHERE = {
     "files": "plain data key 'files' (lists of files in tickets, evidence, diffs), not the add-on",
     "skills": "the skills folders and data key (.agents/skills, harness skills, inventory 'skills'); "
     "the Skills add-on (ORCH-834) only took the plain word as its name",
-    "context": "GitHub's check key 'context' (merge queue, pull request waits); the Context add-on "
-    "(ALTY-67) only took the plain word as its name",
 }
 ALLOW = {
     "orch/addons.py": {"skills": _SKILLS, "dashboard": _MANIFEST, "services": _KEY},
@@ -56,10 +54,11 @@ ALLOW = {
         "dashboard": "r-1119-1255-ws-8: the names list stays where the dashboard kept it "
         "(.orch/run/dashboard/people.json) so no name is lost; a folder name, not the package"
     },
-    "orch/config.py": {"focus": _FOLLOW_UP, "insights": _FOLLOW_UP},
+    "orch/config.py": {"focus": _FOLLOW_UP},
+    "orch/settingsfile.py": {"focus": _FOLLOW_UP, "insights": _FOLLOW_UP},  # config.toml section names
     "orch/history.py": {"sync": _FOLLOW_UP},
     "orch/chat.py": {"automation": _FOLLOW_UP},
-    "orch/people.py": {"dashboard": "LOCAL_VIA: via value of a dashboard line (tickets._env_via)"},
+    "orch/people.py": {"dashboard": "LOCAL_VIA: via value of a dashboard line (tickets.env_via)"},
     "orch/runonce.py": {
         "dashboard": "via value of a Run once answer: the person clicked it in the dashboard "
         "(like people.LOCAL_VIA)"
@@ -71,16 +70,17 @@ ALLOW = {
     "orch/tickets.py": {
         "dashboard": "PERSON_VIA: the one named compat constant (wire value of contracts/chat-groups.md)",
     },
-    "orch/pagesession.py": {"dashboard": _GONE, "insights": _GONE},
-    "orch/pagelaunch.py": {"dashboard": _GONE, "insights": _GONE},
+    "orch/pagesession.py": {"dashboard": _GONE},
+    "orch/pagelaunch.py": {"dashboard": _GONE},
     "orch/syncgate.py": {"sync": _GONE},
     "orch/adapters.py": {"usage": _TOKENS},
     "orch/cli_record.py": {"skills": _SKILLS, "usage": _TOKENS},
     "orch/collect_execjson.py": {"usage": _TOKENS},
+    "orch/collect_streamjson.py": {"usage": _TOKENS},
     "orch/chatmeter.py": {"usage": _TOKENS},
     "orch/keystart.py": {"usage": _TOKENS},
     "orch/livespend.py": {"usage": _TOKENS},
-    "orch/record.py": {"usage": _TOKENS},
+    "orch/record_schema.py": {"usage": _TOKENS},
     "orch/usage.py": {"usage": _TOKENS},
     "orch/cli_look.py": {"services": _KEY},
     "orch/diag_collect.py": {"services": _KEY},
@@ -96,7 +96,12 @@ ALLOW = {
         "(a folder in the tool home, not the add-on package) so its helpers are carried on; "
         "follow-up like #837"
     },
+    "orch/runs_live.py": {
+        "focus": "ORCH-5137: `orch run attach` names `orch focus open` only while the focus add-on is on "
+        "(before, the hint named it in every workspace, where the command is refused); follow-up like #837",
+    },
     "orch/winfinish.py": {"services": _KEY},
+    "orch/workrules.py": {"services": "ORCH-4724: a heading of the workspace rules file; not the add-on"},
     "orch/skills.py": {"skills": _SKILLS},
     "orch/skillrender.py": {"skills": _SKILLS},
     "orch/relay.py": {"skills": _SKILLS},
@@ -192,7 +197,6 @@ def test_fresh_init_has_no_relay_or_publish_trace(proj, run, capsys):
 
 def test_core_skills_name_no_addon():
     # ordinary words that are also an add-on name; the Factory run state is a core ticket term
-    # context: the core's own rule "task-based, evidence-based, context-based" (R2.3), not the Context add-on
     plain = set(EVERYWHERE) | {"services", "usage", "personal", "automation", "factory"}
     words = {n for n in ADDONS if n not in plain}
     bad = []

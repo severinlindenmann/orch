@@ -9,6 +9,8 @@ from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parents[2] / "workspace" / "src"))
+# isolated_orch_home redirects orch's home only when this is loaded: also for the first test
+import orch.addons  # noqa: F401
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -51,3 +53,11 @@ def woke(monkeypatch):
     seen: list = []
     monkeypatch.setattr(runner, "_wake", lambda root, tid, text: (seen.append((tid, text)), "woken")[1])
     return seen
+
+
+@pytest.fixture(autouse=True)
+def no_stored_gh_logins(monkeypatch):
+    """No test reads the stored logins of the computer's real gh."""
+    from orch_pull_requests import signin
+
+    monkeypatch.setattr(signin, "stored_token", lambda login: None)

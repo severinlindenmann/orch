@@ -135,6 +135,43 @@ test('ORCH-2199: no switch; a click into the screen types there, a drag only sel
   assert.equal(ui.typing(), true, 'Enter on the screen types there too (the keyboard way in)');
 });
 
+const escAt = timeStamp => ({type: 'keydown', key: 'Escape', timeStamp, preventDefault() {}});
+const busy = ms => { const end = Date.now() + ms; while (Date.now() < end) { /* the page stalls: no timer, no key */ } };
+function typingNow() { const l = live(); l.ui.setTyping(true); return l; }
+
+test('ORCH-6130: Esc twice stops typing when a busy page handles the second press late', async () => {
+  const {ui, sent, xt} = typingNow();
+  const t = performance.now();
+  xt.keys(escAt(t));
+  busy(ESC_GAP);
+  xt.keys(escAt(t + 80));
+  assert.equal(ui.typing(), false, 'pressed 80 ms apart, however late the page got to it');
+  await wait(ESC_GAP);
+  assert.deepEqual(sent, [], 'the helper gets no Esc');
+});
+
+test('ORCH-6130: the wait for a second Esc ran out in a stall: a second press already there still only stops typing', async () => {
+  const {ui, sent, xt} = typingNow();
+  const t = performance.now();
+  xt.keys(escAt(t));
+  const second = new Promise(r => setTimeout(() => { xt.keys(escAt(t + 80)); r(); }, ESC_GAP - 30));  // due after term.js' own timer
+  busy(ESC_GAP);
+  await second;
+  assert.equal(ui.typing(), false);
+  await wait(60);
+  assert.deepEqual(sent, [], 'the helper gets no Esc');
+});
+
+test('ORCH-6130: two Escs pressed far apart but handled together are both the helper\'s', async () => {
+  const {ui, sent, xt} = typingNow();
+  const t = performance.now();
+  xt.keys(escAt(t));
+  xt.keys(escAt(t + ESC_GAP));
+  await wait(ESC_GAP);
+  assert.equal(ui.typing(), true);
+  assert.equal(sent.join(''), '\x1b\x1b', 'the first press is not lost');
+});
+
 test('Ctrl+C or Cmd+C with a selection copies it and is not sent; without a selection Ctrl+C goes to the helper', () => {
   const {ui, xt} = live();
   ui.setTyping(true);
@@ -796,4 +833,32 @@ test('ORCH-4294: a refused stream with no screen drawn yet says so (it was an em
   const {ui: kept} = live();
   kept.show('error');
   assert.equal(noteOf(kept).hidden, true, 'the last screen stays while it reconnects');
+});
+
+test('a press outside stops typing, and the keyboard icon keeps its place until the button is up', async () => {
+  const on = {};  // the header buttons beside the icon moved under the mouse, so one click on Chat did nothing
+  document.addEventListener = (t, f) => { (on[t] ||= []).push(f); };
+  document.removeEventListener = (t, f) => { on[t] = (on[t] || []).filter(x => x !== f); };
+  const fire = (t, target) => [...(on[t] || [])].forEach(f => f({target}));
+  try {
+    const {ui, sent, xt} = live();
+    const icon = byKey(ui.tools, 'term-type') || byKey(ui.el, 'term-type'), chat = new Node_('button');
+    for (const end of ['pointerup', 'pointercancel']) {
+      ui.setTyping(true);
+      assert.equal(icon.hidden, false);
+      fire('pointerdown', chat);
+      assert.equal(ui.typing(), false, 'typing stops with the press');
+      xt.type('x');
+      assert.equal(icon.hidden, false, 'nothing in the header moves while the button is down');
+      assert.equal(icon.getAttribute('aria-pressed'), 'false');
+      fire(end, chat);
+      await wait(120);
+      assert.equal(icon.hidden, true, 'gone after the click');
+    }
+    assert.deepEqual(sent, [], 'no key went out after the press');
+    ui.setTyping(true);
+    fire('pointerdown', chat);
+    ui.dispose();
+    assert.deepEqual(Object.values(on).flat(), [], 'nothing stays behind on the page');
+  } finally { delete document.addEventListener; delete document.removeEventListener; }
 });

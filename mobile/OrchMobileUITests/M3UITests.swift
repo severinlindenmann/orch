@@ -4,7 +4,7 @@ import XCTest
 @MainActor final class M3UITests: XCTestCase {
     private func launch(_ mode: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-m3Host", mode] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-m3Host", mode] + extra
         app.launch()
         return app
     }
@@ -63,7 +63,7 @@ import XCTest
         app.buttons["artifact-comment"].tap()
         app.buttons["artifact-add-pin"].tap()   // the no-tap way (VoiceOver): a pin in the middle of the page
         let text = app.textViews["pin-text"].firstMatch.exists ? app.textViews["pin-text"] : app.textFields["pin-text"]
-        XCTAssertTrue(text.waitForExistence(timeout: 10))
+        XCTAssertTrue(text.waitToTap(timeout: 10))
         text.tap(); text.typeText("Fix the title")
         app.buttons["pin-save"].tap()
         XCTAssertTrue(app.buttons["pin-chip-1"].waitForExistence(timeout: 5))
@@ -99,9 +99,9 @@ import XCTest
     func testConversationInfoTabsOneLineNoLanguageRow() throws {
         for size in ["", "UICTContentSizeCategoryAccessibilityXXL"] {
             let app = launch("info", extra: size.isEmpty ? [] : ["-UIPreferredContentSizeCategoryName", size])
-            XCTAssertTrue(app.buttons["demo-open-info"].waitForExistence(timeout: 20))
+            XCTAssertTrue(app.buttons["demo-open-info"].waitToTap(timeout: 20))
             app.buttons["demo-open-info"].tap()
-            XCTAssertTrue(app.buttons["info-media"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["info-media"].waitToTap(timeout: 10))
             app.buttons["info-media"].tap()   // draft A: the tabs sit one tap further, on "Media, links and files"
             // P33: only filters with content are shown; the Q3 demo has a photo, a file and links (Previews only if present)
             let photos = app.buttons["info-tab-photos"]

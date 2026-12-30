@@ -12,7 +12,7 @@ from pathlib import Path
 
 CLAUDE_TOOLS = ["Bash(orch:*)", "Bash(git:*)", "Bash(python3:*)", "Bash(date:*)", "Read", "Write", "Edit", "Glob", "Grep"]
 SECRET_RE = re.compile(r"(sk-ant-[A-Za-z0-9_-]{10,}|orn_[A-Za-z0-9_-]{20,}|orp_[A-Za-z0-9_-]{20,}|whk_[A-Za-z0-9_-]{16,}|"
-                       r"eyJ[A-Za-z0-9_-]{30,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|#k=[A-Za-z0-9_-]{20,})")
+                       r"orcc_[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{30,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|#k=[A-Za-z0-9_-]{20,})")
 
 
 def redact(text: str, extra: list[str] = ()) -> str:

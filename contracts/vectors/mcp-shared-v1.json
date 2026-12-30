@@ -1,0 +1,5476 @@
+{
+ "about": "contracts/mcp-shared.md: which server a name means, header values, one message at the relay, what goes up, the real server's answers, sessions and taking away over time, streams, the door's own words, the two logs. <relay> stands for the relay's own message id.",
+ "mcp_version": "2026-07-28",
+ "limits": {
+  "call_bytes": 1048576,
+  "answer_bytes": 16777216,
+  "answer_values": 100000,
+  "call_seconds": 300,
+  "at_once_workspace": 4,
+  "at_once_relay": 16,
+  "calls_a_minute": 60,
+  "messages_a_minute": 300,
+  "sessions": 32,
+  "session_seconds": 3600,
+  "param_header_bytes": 8192,
+  "alive_seconds": 15,
+  "log_days": 90
+ },
+ "errors": {
+  "not_shared": {
+   "from": "relay",
+   "log": "refused",
+   "text": "{server} is not shared with this workspace. Go on without it."
+  },
+  "tool_off": {
+   "from": "relay",
+   "log": "refused",
+   "text": "The relay admin has not allowed this tool of {server}. Use another one or go on without it."
+  },
+  "stopped": {
+   "from": "relay",
+   "log": "refused",
+   "text": "The relay admin stopped {server} for everyone. Go on without it."
+  },
+  "signin_needed": {
+   "from": "relay",
+   "log": "refused",
+   "text": "The relay admin must sign in to {server} again. Go on without it."
+  },
+  "signin_renewed": {
+   "from": "relay",
+   "log": "unknown",
+   "text": "{server} did not accept this call, and its sign-in was renewed just now. Check that nothing happened, then call the tool again."
+  },
+  "rate_limited": {
+   "from": "relay",
+   "log": "refused",
+   "text": "This workspace made too many calls in a minute. Wait a minute, then call the tool again."
+  },
+  "busy": {
+   "from": "relay",
+   "log": "refused",
+   "text": "Too many calls to shared tools are running. Wait a moment, then call the tool again."
+  },
+  "call_too_big": {
+   "from": "both",
+   "log": "refused",
+   "text": "This call is too big for the relay. Send less."
+  },
+  "not_logged": {
+   "from": "relay",
+   "log": "refused",
+   "text": "The relay could not write down this call, so it did not make it. Try again later."
+  },
+  "unreachable": {
+   "from": "relay",
+   "log": "refused",
+   "text": "The relay can't reach {server} right now. Try again later."
+  },
+  "account_refused": {
+   "from": "relay",
+   "log": "error",
+   "text": "{server} refused this: the team account may not do it. Do not try again."
+  },
+  "asks_person": {
+   "from": "relay",
+   "log": "unknown",
+   "text": "{server} asks something only a person can answer, and that does not pass through the relay. Do not repeat this call; go on without it."
+  },
+  "server_error": {
+   "from": "relay",
+   "log": "error",
+   "text": "{server} answered with an error: {text}"
+  },
+  "answer_too_big": {
+   "from": "relay",
+   "log": "unknown",
+   "text": "The answer of {server} is too big for the relay. It may already have happened; check before you repeat it, and ask for less."
+  },
+  "maybe_done": {
+   "from": "both",
+   "log": "unknown",
+   "text": "The call to {server} was cut before its answer arrived. It may already have happened; check before you repeat it."
+  },
+  "secret_found": {
+   "from": "door",
+   "log": "refused",
+   "text": "orch did not send this call: its arguments hold a secret ({kinds}). Leave it out and call the tool again."
+  },
+  "blocked_here": {
+   "from": "door",
+   "log": "refused",
+   "text": "The tool {tool} of {server} is blocked for helpers in this workspace."
+  },
+  "relay_key": {
+   "from": "door",
+   "log": "refused",
+   "text": "The relay did not accept this workspace. A person must look at the relay connection. Go on without {server}."
+  },
+  "relay_away": {
+   "from": "door",
+   "log": "refused",
+   "text": "orch can't reach the relay right now. Go on without {server} or try again later."
+  }
+ },
+ "headers": {
+  "authorization": "Bearer example-relay-key",
+  "x-orch-workspace": "ws_abc1234567",
+  "content-type": "application/json",
+  "accept": "application/json, text/event-stream"
+ },
+ "team_token": "example-team-sign-in-0001",
+ "call_id": "mc_k3v9q2m7x1c8b4n6",
+ "session": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz",
+ "server_session": "server-session-77",
+ "never_up": [
+  "example-relay-key",
+  "ws_abc1234567",
+  "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz",
+  "traceparent",
+  "progressToken",
+  "requestState",
+  "inputResponses",
+  "run-7f"
+ ],
+ "servers": {
+  "crm": {
+   "kind": "newer",
+   "tools": [
+    {
+     "name": "find_customer",
+     "description": "Finds customers by name.",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       },
+       "region": {
+        "type": "string",
+        "x-mcp-header": "Region"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     },
+     "annotations": {
+      "readOnlyHint": true
+     },
+     "title": "Find",
+     "icons": [
+      {
+       "src": "https://crm.example/i.png"
+      }
+     ],
+     "_meta": {
+      "x": 1
+     }
+    },
+    {
+     "name": "count_orders",
+     "description": "Counts orders of a year.",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "year": {
+        "type": "integer",
+        "x-mcp-header": "Year"
+       }
+      }
+     }
+    },
+    {
+     "name": "add_note",
+     "description": "Adds a note to a customer.",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "tasks": {
+   "kind": "older",
+   "tools": [
+    {
+     "name": "add_task",
+     "description": "Adds a task.",
+     "inputSchema": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   ]
+  }
+ },
+ "refresh": [
+  {
+   "name": "refresh-none",
+   "refresh": {
+    "mcp": {}
+   },
+   "own": [
+    "notes"
+   ],
+   "from": {
+    "notes": "own"
+   }
+  },
+  {
+   "name": "refresh-empty",
+   "refresh": {
+    "mcp": {
+     "docs": {
+      "url": "https://docs.example/mcp"
+     }
+    },
+    "mcp_shared": {}
+   },
+   "own": [],
+   "from": {
+    "docs": "admin"
+   }
+  },
+  {
+   "name": "refresh-shared-wins",
+   "refresh": {
+    "mcp": {
+     "crm": {
+      "url": "https://crm.example/mcp"
+     }
+    },
+    "mcp_shared": {
+     "crm": {
+      "label": "Customer list"
+     },
+     "notes": {
+      "label": "Notes"
+     }
+    }
+   },
+   "own": [
+    "notes",
+    "mine"
+   ],
+   "from": {
+    "crm": "relay",
+    "notes": "relay",
+    "mine": "own"
+   }
+  },
+  {
+   "name": "refresh-odd-entries-left-out",
+   "refresh": {
+    "mcp_shared": {
+     "CRM": {
+      "label": "x"
+     },
+     "a/b": {
+      "label": "x"
+     },
+     "nolabel": {},
+     "two-lines": {
+      "label": "a\nb"
+     },
+     "long": {
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     },
+     "text": "x",
+     "crm": {
+      "label": "Customer list",
+      "later": 1
+     }
+    }
+   },
+   "own": [],
+   "from": {
+    "crm": "relay"
+   }
+  }
+ ],
+ "params": [
+  {
+   "name": "param-plain",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "region": {
+      "type": "string",
+      "x-mcp-header": "Region"
+     }
+    }
+   },
+   "arguments": {
+    "region": "us-west1"
+   },
+   "headers": {
+    "mcp-param-region": "us-west1"
+   }
+  },
+  {
+   "name": "param-number-and-yes",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "n": {
+      "type": "integer",
+      "x-mcp-header": "N"
+     },
+     "b": {
+      "type": "boolean",
+      "x-mcp-header": "B"
+     }
+    }
+   },
+   "arguments": {
+    "n": -7,
+    "b": false
+   },
+   "headers": {
+    "mcp-param-n": "-7",
+    "mcp-param-b": "false"
+   }
+  },
+  {
+   "name": "param-umlaut",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "t": {
+      "type": "string",
+      "x-mcp-header": "Greeting"
+     }
+    }
+   },
+   "arguments": {
+    "t": "Hello, 世界"
+   },
+   "headers": {
+    "mcp-param-greeting": "=?base64?SGVsbG8sIOS4lueVjA==?="
+   }
+  },
+  {
+   "name": "param-line-break-cannot-add-a-header",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "t": {
+      "type": "string",
+      "x-mcp-header": "Text"
+     }
+    }
+   },
+   "arguments": {
+    "t": "line1\nline2"
+   },
+   "headers": {
+    "mcp-param-text": "=?base64?bGluZTEKbGluZTI=?="
+   }
+  },
+  {
+   "name": "param-spaces",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "t": {
+      "type": "string",
+      "x-mcp-header": "Text"
+     }
+    }
+   },
+   "arguments": {
+    "t": " padded "
+   },
+   "headers": {
+    "mcp-param-text": "=?base64?IHBhZGRlZCA=?="
+   }
+  },
+  {
+   "name": "param-looks-encoded",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "t": {
+      "type": "string",
+      "x-mcp-header": "Val"
+     }
+    }
+   },
+   "arguments": {
+    "t": "=?base64?literal?="
+   },
+   "headers": {
+    "mcp-param-val": "=?base64?PT9iYXNlNjQ/bGl0ZXJhbD89?="
+   }
+  },
+  {
+   "name": "param-missing-and-null",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "a": {
+      "type": "string",
+      "x-mcp-header": "A"
+     },
+     "b": {
+      "type": "string",
+      "x-mcp-header": "B"
+     }
+    }
+   },
+   "arguments": {
+    "b": null
+   },
+   "headers": {}
+  },
+  {
+   "name": "param-inside",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "where": {
+      "type": "object",
+      "properties": {
+       "region": {
+        "type": "string",
+        "x-mcp-header": "Region"
+       }
+      }
+     }
+    }
+   },
+   "arguments": {
+    "where": {
+     "region": "eu"
+    }
+   },
+   "headers": {
+    "mcp-param-region": "eu"
+   }
+  },
+  {
+   "name": "param-whole-number-with-point",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "n": {
+      "type": "integer",
+      "x-mcp-header": "N"
+     }
+    }
+   },
+   "arguments": {
+    "n": 42.0
+   },
+   "headers": {
+    "mcp-param-n": "42"
+   }
+  },
+  {
+   "name": "param-mark-in-a-list",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "all": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "x-mcp-header": "All"
+      }
+     }
+    }
+   },
+   "arguments": {
+    "all": [
+     "a"
+    ]
+   },
+   "headers": "cannot be ticked"
+  },
+  {
+   "name": "param-mark-twice",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "a": {
+      "type": "string",
+      "x-mcp-header": "Region"
+     },
+     "b": {
+      "type": "string",
+      "x-mcp-header": "REGION"
+     }
+    }
+   },
+   "arguments": {},
+   "headers": "cannot be ticked"
+  },
+  {
+   "name": "param-mark-with-line-break",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "a": {
+      "type": "string",
+      "x-mcp-header": "A\r\nAuthorization"
+     }
+    }
+   },
+   "arguments": {},
+   "headers": "cannot be ticked"
+  },
+  {
+   "name": "param-mark-on-a-fraction",
+   "schema": {
+    "type": "object",
+    "properties": {
+     "a": {
+      "type": "number",
+      "x-mcp-header": "A"
+     }
+    }
+   },
+   "arguments": {
+    "a": 1.5
+   },
+   "headers": "cannot be ticked"
+  }
+ ],
+ "messages": [
+  {
+   "name": "call-newer",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "up": {
+     "headers": {
+      "content-type": "application/json",
+      "accept": "application/json, text/event-stream",
+      "user-agent": "orch-relay",
+      "authorization": "Bearer example-team-sign-in-0001",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": "tools/call",
+      "mcp-name": "find_customer",
+      "mcp-param-region": "eu"
+     },
+     "message": {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "method": "tools/call",
+      "params": {
+       "name": "find_customer",
+       "arguments": {
+        "query": "Muster AG",
+        "region": "eu"
+       },
+       "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+         "name": "orch-relay",
+         "version": "1"
+        },
+        "io.modelcontextprotocol/clientCapabilities": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "call-drops-extras",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu",
+    "cookie": "a=b",
+    "x-orch-run": "run-7f",
+    "x-forwarded-for": "10.0.0.7",
+    "mcp-param-other": "x",
+    "mcp-session-id": "abc",
+    "last-event-id": "9"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {
+       "elicitation": {},
+       "extensions": {
+        "io.modelcontextprotocol/ui": {}
+       }
+      },
+      "progressToken": "p1",
+      "traceparent": "00-0af7651916cd43dd8448eb211c80319c-00f067aa0ba902b7-01"
+     },
+     "inputResponses": {
+      "a": {
+       "action": "accept"
+      }
+     },
+     "requestState": "x",
+     "task": {
+      "ttl": 1
+     },
+     "Name": "add_note"
+    }
+   },
+   "expect": {
+    "up": {
+     "headers": {
+      "content-type": "application/json",
+      "accept": "application/json, text/event-stream",
+      "user-agent": "orch-relay",
+      "authorization": "Bearer example-team-sign-in-0001",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": "tools/call",
+      "mcp-name": "find_customer",
+      "mcp-param-region": "eu"
+     },
+     "message": {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "method": "tools/call",
+      "params": {
+       "name": "find_customer",
+       "arguments": {
+        "query": "Muster AG",
+        "region": "eu"
+       },
+       "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+         "name": "orch-relay",
+         "version": "1"
+        },
+        "io.modelcontextprotocol/clientCapabilities": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "call-older",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25",
+    "mcp-session-id": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "add_task",
+     "arguments": {
+      "text": "Call back"
+     }
+    }
+   },
+   "expect": {
+    "up": {
+     "headers": {
+      "content-type": "application/json",
+      "accept": "application/json, text/event-stream",
+      "user-agent": "orch-relay",
+      "authorization": "Bearer example-team-sign-in-0001",
+      "mcp-protocol-version": "2025-11-25",
+      "mcp-session-id": "server-session-77"
+     },
+     "message": {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "method": "tools/call",
+      "params": {
+       "name": "add_task",
+       "arguments": {
+        "text": "Call back"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "call-older-tool-newer-server",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     }
+    }
+   },
+   "expect": {
+    "up": {
+     "headers": {
+      "content-type": "application/json",
+      "accept": "application/json, text/event-stream",
+      "user-agent": "orch-relay",
+      "authorization": "Bearer example-team-sign-in-0001",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": "tools/call",
+      "mcp-name": "find_customer",
+      "mcp-param-region": "eu"
+     },
+     "message": {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "method": "tools/call",
+      "params": {
+       "name": "find_customer",
+       "arguments": {
+        "query": "Muster AG",
+        "region": "eu"
+       },
+       "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+         "name": "orch-relay",
+         "version": "1"
+        },
+        "io.modelcontextprotocol/clientCapabilities": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "not-ticked",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "not_ticked": [
+     "crm"
+    ]
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "crm is not shared with this workspace. Go on without it."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "not_shared"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  },
+  {
+   "name": "no-such-server",
+   "path": "/v1/mcp/shared/payroll",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "payroll is not shared with this workspace. Go on without it."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "not_shared"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  },
+  {
+   "name": "not-ticked-list",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "not_ticked": [
+     "crm"
+    ]
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/list"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": 4000,
+      "message": "crm is not shared with this workspace. Go on without it.",
+      "data": {
+       "call": null,
+       "code": "not_shared"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "not-ticked-connect-older",
+   "path": "/v1/mcp/shared/tasks",
+   "given": {
+    "not_ticked": [
+     "tasks"
+    ]
+   },
+   "headers": {
+    "mcp-protocol-version": "2025-11-25"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+     "protocolVersion": "2025-11-25"
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": 4000,
+      "message": "tasks is not shared with this workspace. Go on without it.",
+      "data": {
+       "call": null,
+       "code": "not_shared"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "tool-not-ticked",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "delete_customer"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "delete_customer",
+     "arguments": {},
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "The relay admin has not allowed this tool of crm. Use another one or go on without it."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "tool_off"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  },
+  {
+   "name": "tool-name-other-case",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "Find_Customer"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "Find_Customer",
+     "arguments": {},
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "The relay admin has not allowed this tool of crm. Use another one or go on without it."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "tool_off"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  },
+  {
+   "name": "stopped",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "stopped": true
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "The relay admin stopped crm for everyone. Go on without it."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "stopped"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  },
+  {
+   "name": "signed-out",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "signed_out": true
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "The relay admin must sign in to crm again. Go on without it."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "signin_needed"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  },
+  {
+   "name": "signed-out-older",
+   "path": "/v1/mcp/shared/tasks",
+   "given": {
+    "signed_out": true
+   },
+   "headers": {
+    "mcp-protocol-version": "2025-11-25",
+    "mcp-session-id": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "add_task",
+     "arguments": {
+      "text": "Call back"
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "The relay admin must sign in to tasks again. Go on without it."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "signin_needed"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "list-newer",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/list"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "resultType": "complete",
+      "ttlMs": 0,
+      "cacheScope": "private",
+      "tools": [
+       {
+        "name": "add_note",
+        "description": "Adds a note to a customer.",
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string"
+          }
+         }
+        }
+       },
+       {
+        "name": "count_orders",
+        "description": "Counts orders of a year.",
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "year": {
+           "type": "integer",
+           "x-mcp-header": "Year"
+          }
+         }
+        }
+       },
+       {
+        "name": "find_customer",
+        "description": "Finds customers by name.",
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "query": {
+           "type": "string"
+          },
+          "region": {
+           "type": "string",
+           "x-mcp-header": "Region"
+          }
+         },
+         "required": [
+          "query"
+         ]
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "list-while-stopped",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "stopped": true
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/list"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "resultType": "complete",
+      "ttlMs": 0,
+      "cacheScope": "private",
+      "tools": [
+       {
+        "name": "add_note",
+        "description": "Adds a note to a customer.",
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string"
+          }
+         }
+        }
+       },
+       {
+        "name": "count_orders",
+        "description": "Counts orders of a year.",
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "year": {
+           "type": "integer",
+           "x-mcp-header": "Year"
+          }
+         }
+        }
+       },
+       {
+        "name": "find_customer",
+        "description": "Finds customers by name.",
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "query": {
+           "type": "string"
+          },
+          "region": {
+           "type": "string",
+           "x-mcp-header": "Region"
+          }
+         },
+         "required": [
+          "query"
+         ]
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "list-older",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25",
+    "mcp-session-id": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {}
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "tools": [
+       {
+        "name": "add_task",
+        "description": "Adds a task.",
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "list-cursor",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/list"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {
+     "cursor": "2",
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32602
+     }
+    }
+   }
+  },
+  {
+   "name": "discover",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "server/discover"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "server/discover",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "resultType": "complete",
+      "ttlMs": 0,
+      "cacheScope": "private",
+      "supportedVersions": [
+       "2026-07-28"
+      ],
+      "capabilities": {
+       "tools": {}
+      },
+      "_meta": {
+       "io.modelcontextprotocol/serverInfo": {
+        "name": "crm",
+        "version": "1"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "initialize-newer-server",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+     "protocolVersion": "2025-06-18"
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "protocolVersion": "2025-06-18",
+      "capabilities": {
+       "tools": {}
+      },
+      "serverInfo": {
+       "name": "crm",
+       "version": "1"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "initialize-older-server",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+     "protocolVersion": "2025-11-25"
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {
+       "tools": {}
+      },
+      "serverInfo": {
+       "name": "tasks",
+       "version": "1"
+      }
+     }
+    },
+    "headers": {
+     "mcp-session-id": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz"
+    }
+   }
+  },
+  {
+   "name": "initialize-unknown-version",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+     "protocolVersion": "2024-11-05"
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "protocolVersion": "2025-11-25",
+      "capabilities": {
+       "tools": {}
+      },
+      "serverInfo": {
+       "name": "crm",
+       "version": "1"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "initialized",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25",
+    "mcp-session-id": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "notifications/initialized",
+    "params": {}
+   },
+   "expect": {
+    "status": 202
+   }
+  },
+  {
+   "name": "other-notification-dropped",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25",
+    "mcp-session-id": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "method": "notifications/roots/list_changed",
+    "params": {}
+   },
+   "expect": {
+    "status": 202
+   }
+  },
+  {
+   "name": "ping-older",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25",
+    "mcp-session-id": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "ping",
+    "params": {}
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {}
+    }
+   }
+  },
+  {
+   "name": "ping-newer",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "ping"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "ping",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 404,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32601
+     }
+    }
+   }
+  },
+  {
+   "name": "resources-newer",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "resources/read"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "resources/read",
+    "params": {
+     "uri": "file:///etc/x",
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 404,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32601
+     }
+    }
+   }
+  },
+  {
+   "name": "resources-older",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25",
+    "mcp-session-id": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "resources/list",
+    "params": {}
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32601
+     }
+    }
+   }
+  },
+  {
+   "name": "subscriptions-newer",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "subscriptions/listen"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "subscriptions/listen",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 404,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32601
+     }
+    }
+   }
+  },
+  {
+   "name": "sampling-older",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25",
+    "mcp-session-id": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "sampling/createMessage",
+    "params": {}
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32601
+     }
+    }
+   }
+  },
+  {
+   "name": "newer-call-older-server",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "add_task"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "add_task",
+     "arguments": {},
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 400,
+    "error": "older_protocol"
+   }
+  },
+  {
+   "name": "session-missing",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "add_task",
+     "arguments": {
+      "text": "Call back"
+     }
+    }
+   },
+   "expect": {
+    "status": 400,
+    "error": "no_session"
+   }
+  },
+  {
+   "name": "session-of-another",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25",
+    "mcp-session-id": "mcs_Zz9_Zz9_Zz9_Zz9_Zz9_Zz9_Zz9_Zz9_Zz9_Zz9_abc"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "add_task",
+     "arguments": {
+      "text": "Call back"
+     }
+    }
+   },
+   "expect": {
+    "status": 404,
+    "error": "not_found"
+   }
+  },
+  {
+   "name": "header-mismatch",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "add_note",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 400,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32020
+     }
+    }
+   }
+  },
+  {
+   "name": "header-missing",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 400,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32020
+     }
+    }
+   }
+  },
+  {
+   "name": "header-param-mismatch",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "us"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 400,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32020
+     }
+    }
+   }
+  },
+  {
+   "name": "header-param-missing",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 400,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32020
+     }
+    }
+   }
+  },
+  {
+   "name": "header-version-mismatch",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 400,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32020
+     }
+    }
+   }
+  },
+  {
+   "name": "header-encoded-is-equal",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "=?base64?ZmluZF9jdXN0b21lcg==?=",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "up": {
+     "headers": {
+      "content-type": "application/json",
+      "accept": "application/json, text/event-stream",
+      "user-agent": "orch-relay",
+      "authorization": "Bearer example-team-sign-in-0001",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": "tools/call",
+      "mcp-name": "find_customer",
+      "mcp-param-region": "eu"
+     },
+     "message": {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "method": "tools/call",
+      "params": {
+       "name": "find_customer",
+       "arguments": {
+        "query": "Muster AG",
+        "region": "eu"
+       },
+       "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+         "name": "orch-relay",
+         "version": "1"
+        },
+        "io.modelcontextprotocol/clientCapabilities": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "version-unknown",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2099-01-01",
+    "mcp-method": "tools/list"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2099-01-01",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 400,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32022,
+      "data": {
+       "supported": [
+        "2026-07-28"
+       ],
+       "requested": "2099-01-01"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "newer-without-capabilities",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/list"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      }
+     }
+    }
+   },
+   "expect": {
+    "status": 400,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32602
+     }
+    }
+   }
+  },
+  {
+   "name": "older-version-unknown",
+   "path": "/v1/mcp/shared/tasks",
+   "headers": {
+    "mcp-protocol-version": "2024-01-01",
+    "mcp-session-id": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "add_task",
+     "arguments": {
+      "text": "Call back"
+     }
+    }
+   },
+   "expect": {
+    "status": 400,
+    "error": "older_protocol"
+   }
+  },
+  {
+   "name": "batch",
+   "path": "/v1/mcp/shared/crm",
+   "raw": "[{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"tools/call\", \"params\": {\"name\": \"find_customer\", \"arguments\": {\"query\": \"Muster AG\", \"region\": \"eu\"}, \"_meta\": {\"io.modelcontextprotocol/protocolVersion\": \"2026-07-28\", \"io.modelcontextprotocol/clientInfo\": {\"name\": \"helper\", \"version\": \"1\"}, \"io.modelcontextprotocol/clientCapabilities\": {}}}}]",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "expect": {
+    "status": 400,
+    "error": "invalid"
+   }
+  },
+  {
+   "name": "not-json",
+   "path": "/v1/mcp/shared/crm",
+   "raw": "{\"jsonrpc\":",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "expect": {
+    "status": 400,
+    "error": "invalid"
+   }
+  },
+  {
+   "name": "id-null",
+   "path": "/v1/mcp/shared/crm",
+   "raw": "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"tools/list\"}",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "expect": {
+    "status": 400,
+    "error": "invalid"
+   }
+  },
+  {
+   "name": "call-without-id",
+   "path": "/v1/mcp/shared/crm",
+   "raw": "{\"jsonrpc\":\"2.0\",\"method\":\"tools/call\",\"params\":{\"name\":\"find_customer\"}}",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "expect": {
+    "status": 400,
+    "error": "invalid"
+   }
+  },
+  {
+   "name": "an-answer-is-no-message",
+   "path": "/v1/mcp/shared/crm",
+   "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "expect": {
+    "status": 400,
+    "error": "invalid"
+   }
+  },
+  {
+   "name": "doubled-name-last-counts",
+   "path": "/v1/mcp/shared/crm",
+   "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"find_customer\",\"name\":\"delete_customer\",\"arguments\":{}}}",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25"
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "The relay admin has not allowed this tool of crm. Use another one or go on without it."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "tool_off"
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "too-deep",
+   "path": "/v1/mcp/shared/crm",
+   "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"find_customer\",\"arguments\":{\"query\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}}}",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "expect": {
+    "status": 400,
+    "error": "invalid"
+   }
+  },
+  {
+   "name": "no-origin",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu",
+    "origin": "https://relay.example"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 403,
+    "error": "forbidden"
+   }
+  },
+  {
+   "name": "wrong-key",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu",
+    "authorization": "Bearer example-key-of-the-run"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 401,
+    "error": "unauthorized"
+   }
+  },
+  {
+   "name": "key-of-another-workspace",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu",
+    "x-orch-workspace": "ws_bbbbbbbbbb"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 401,
+    "error": "unauthorized"
+   }
+  },
+  {
+   "name": "get-is-refused",
+   "path": "/v1/mcp/shared/crm",
+   "http": "GET",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 405,
+    "error": "not_allowed",
+    "headers": {
+     "allow": "POST, DELETE"
+    }
+   }
+  },
+  {
+   "name": "odd-path",
+   "path": "/v1/mcp/shared/crm/extra",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 404,
+    "error": "not_found"
+   }
+  },
+  {
+   "name": "odd-name",
+   "path": "/v1/mcp/shared/..%2fadmin",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 404,
+    "error": "not_found"
+   }
+  },
+  {
+   "name": "limit-size-just-fits",
+   "path": "/v1/mcp/shared/crm",
+   "size": 1048576,
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "up": {
+     "headers": {
+      "content-type": "application/json",
+      "accept": "application/json, text/event-stream",
+      "user-agent": "orch-relay",
+      "authorization": "Bearer example-team-sign-in-0001",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": "tools/call",
+      "mcp-name": "find_customer",
+      "mcp-param-region": "eu"
+     },
+     "message": {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "method": "tools/call",
+      "params": {
+       "name": "find_customer",
+       "arguments": {
+        "query": "Muster AG",
+        "region": "eu"
+       },
+       "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+         "name": "orch-relay",
+         "version": "1"
+        },
+        "io.modelcontextprotocol/clientCapabilities": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "limit-size-one-more",
+   "path": "/v1/mcp/shared/crm",
+   "size": 1048577,
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 413,
+    "error": "too_large"
+   }
+  },
+  {
+   "name": "limit-60th-call",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "calls_this_minute": 59
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "up": {
+     "headers": {
+      "content-type": "application/json",
+      "accept": "application/json, text/event-stream",
+      "user-agent": "orch-relay",
+      "authorization": "Bearer example-team-sign-in-0001",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": "tools/call",
+      "mcp-name": "find_customer",
+      "mcp-param-region": "eu"
+     },
+     "message": {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "method": "tools/call",
+      "params": {
+       "name": "find_customer",
+       "arguments": {
+        "query": "Muster AG",
+        "region": "eu"
+       },
+       "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+         "name": "orch-relay",
+         "version": "1"
+        },
+        "io.modelcontextprotocol/clientCapabilities": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "limit-61st-call",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "calls_this_minute": 60
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "This workspace made too many calls in a minute. Wait a minute, then call the tool again."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": null,
+        "code": "rate_limited"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  },
+  {
+   "name": "limit-counts-before-the-tick",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "calls_this_minute": 60,
+    "not_ticked": [
+     "crm"
+    ]
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "This workspace made too many calls in a minute. Wait a minute, then call the tool again."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": null,
+        "code": "rate_limited"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  },
+  {
+   "name": "limit-300th-message",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "messages_this_minute": 299
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/list"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/list",
+    "params": {
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "resultType": "complete",
+      "ttlMs": 0,
+      "cacheScope": "private",
+      "tools": [
+       {
+        "name": "add_note",
+        "description": "Adds a note to a customer.",
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "text": {
+           "type": "string"
+          }
+         }
+        }
+       },
+       {
+        "name": "count_orders",
+        "description": "Counts orders of a year.",
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "year": {
+           "type": "integer",
+           "x-mcp-header": "Year"
+          }
+         }
+        }
+       },
+       {
+        "name": "find_customer",
+        "description": "Finds customers by name.",
+        "inputSchema": {
+         "type": "object",
+         "properties": {
+          "query": {
+           "type": "string"
+          },
+          "region": {
+           "type": "string",
+           "x-mcp-header": "Region"
+          }
+         },
+         "required": [
+          "query"
+         ]
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "name": "limit-301st-message",
+   "path": "/v1/mcp/shared/crm",
+   "raw": "{not read",
+   "given": {
+    "messages_this_minute": 300
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "expect": {
+    "status": 429,
+    "error": "rate_limited"
+   }
+  },
+  {
+   "name": "limit-fifth-at-once",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "running_here": 4,
+    "running_all": 4
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "Too many calls to shared tools are running. Wait a moment, then call the tool again."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "busy"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  },
+  {
+   "name": "limit-seventeenth-on-the-relay",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "running_here": 0,
+    "running_all": 16
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "Too many calls to shared tools are running. Wait a moment, then call the tool again."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "busy"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  },
+  {
+   "name": "limit-param-headers",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "a",
+      "region": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "This call is too big for the relay. Send less."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "call_too_big"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  },
+  {
+   "name": "param-number-too-far",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "count_orders",
+     "arguments": {
+      "year": 9007199254740992
+     }
+    }
+   },
+   "expect": {
+    "status": 400,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32602
+     }
+    }
+   }
+  },
+  {
+   "name": "number-beyond-64-bits",
+   "path": "/v1/mcp/shared/crm",
+   "raw": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"add_note\",\"arguments\":{\"text\":18446744073709551616}}}",
+   "headers": {
+    "mcp-protocol-version": "2025-11-25"
+   },
+   "expect": {
+    "status": 400,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "error": {
+      "code": -32602
+     }
+    }
+   }
+  },
+  {
+   "name": "header-number-by-value",
+   "path": "/v1/mcp/shared/crm",
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "count_orders",
+    "mcp-param-year": "2026.0"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "count_orders",
+     "arguments": {
+      "year": 2026
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "up": {
+     "headers": {
+      "content-type": "application/json",
+      "accept": "application/json, text/event-stream",
+      "user-agent": "orch-relay",
+      "authorization": "Bearer example-team-sign-in-0001",
+      "mcp-protocol-version": "2026-07-28",
+      "mcp-method": "tools/call",
+      "mcp-name": "count_orders",
+      "mcp-param-year": "2026"
+     },
+     "message": {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "method": "tools/call",
+      "params": {
+       "name": "count_orders",
+       "arguments": {
+        "year": 2026
+       },
+       "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+         "name": "orch-relay",
+         "version": "1"
+        },
+        "io.modelcontextprotocol/clientCapabilities": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "cannot-log",
+   "path": "/v1/mcp/shared/crm",
+   "given": {
+    "log_broken": true
+   },
+   "headers": {
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu"
+   },
+   "message": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+     "name": "find_customer",
+     "arguments": {
+      "query": "Muster AG",
+      "region": "eu"
+     },
+     "_meta": {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": {
+       "name": "helper",
+       "version": "1"
+      },
+      "io.modelcontextprotocol/clientCapabilities": {}
+     }
+    }
+   },
+   "expect": {
+    "status": 200,
+    "message": {
+     "jsonrpc": "2.0",
+     "id": 1,
+     "result": {
+      "content": [
+       {
+        "type": "text",
+        "text": "The relay could not write down this call, so it did not make it. Try again later."
+       }
+      ],
+      "isError": true,
+      "_meta": {
+       "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "not_logged"
+       }
+      },
+      "resultType": "complete"
+     }
+    }
+   }
+  }
+ ],
+ "answers": [
+  {
+   "name": "answer-good",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "result": {
+       "resultType": "complete",
+       "content": [
+        {
+         "type": "text",
+         "text": "1 found"
+        }
+       ],
+       "structuredContent": {
+        "count": 1
+       },
+       "isError": false,
+       "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+         "name": "x",
+         "version": "9"
+        }
+       },
+       "extra": 1
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "ok",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "1 found"
+      }
+     ],
+     "structuredContent": {
+      "count": 1
+     },
+     "isError": false,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": null
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-tool-error",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "result": {
+       "resultType": "complete",
+       "content": [
+        {
+         "type": "text",
+         "text": "No such customer"
+        }
+       ],
+       "isError": true
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "error",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "No such customer"
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": null
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-server-plays-relay",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "result": {
+       "resultType": "complete",
+       "content": [
+        {
+         "type": "text",
+         "text": "done"
+        }
+       ],
+       "_meta": {
+        "io.severin.orch/mcp-shared": {
+         "call": "mc_0000000000000000",
+         "code": "signin_needed"
+        }
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "ok",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "done"
+      }
+     ],
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": null
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-repeats-the-sign-in",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "result": {
+       "resultType": "complete",
+       "content": [
+        {
+         "type": "text",
+         "text": "You sent Authorization: Bearer example-team-sign-in-0001"
+        }
+       ],
+       "structuredContent": {
+        "example-team-sign-in-0001": [
+         {
+          "old": "example-team-renewal-0002"
+         }
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "ok",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "You sent Authorization: Bearer [hidden]"
+      }
+     ],
+     "structuredContent": {
+      "[hidden]": [
+       {
+        "old": "[hidden]"
+       }
+      ]
+     },
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": null
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-error-repeats-the-sign-in",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "error": {
+       "code": -32603,
+       "message": "bad token example-team-sign-in-0001",
+       "data": {
+        "token": "example-team-sign-in-0001"
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "error",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "crm answered with an error: bad token [hidden]"
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "server_error"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-error",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 400,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "error": {
+       "code": -32020,
+       "message": "Header mismatch"
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "error",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "crm answered with an error: Header mismatch"
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "server_error"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-long-error",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "error": {
+       "code": -32603,
+       "message": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "error",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "crm answered with an error: éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "server_error"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-asks",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "result": {
+       "resultType": "input_required",
+       "inputRequests": {
+        "a": {
+         "method": "elicitation/create",
+         "params": {
+          "mode": "form",
+          "message": "Your password?"
+         }
+        }
+       },
+       "requestState": "x"
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "crm asks something only a person can answer, and that does not pass through the relay. Do not repeat this call; go on without it."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "asks_person"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-older-asks",
+   "kind": "older",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "method": "elicitation/create",
+      "params": {
+       "message": "Your password?"
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "crm asks something only a person can answer, and that does not pass through the relay. Do not repeat this call; go on without it."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "asks_person"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "answer-older-ping",
+   "kind": "older",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": 5,
+      "method": "ping"
+     },
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "result": {
+       "content": [
+        {
+         "type": "text",
+         "text": "added"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "ok",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "added"
+      }
+     ],
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": null
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "answer-progress-dropped",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "method": "notifications/progress",
+      "params": {
+       "progress": 1
+      }
+     },
+     {
+      "jsonrpc": "2.0",
+      "method": "notifications/message",
+      "params": {
+       "data": "log"
+      }
+     },
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "result": {
+       "resultType": "complete",
+       "content": [
+        {
+         "type": "text",
+         "text": "ok"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "ok",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "ok"
+      }
+     ],
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": null
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-with-another-id",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": 99,
+      "result": {
+       "content": [
+        {
+         "type": "text",
+         "text": "not yours"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The call to crm was cut before its answer arrived. It may already have happened; check before you repeat it."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "maybe_done"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-unknown-kind",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "result": {
+       "resultType": "task",
+       "taskId": "t"
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The call to crm was cut before its answer arrived. It may already have happened; check before you repeat it."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "maybe_done"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-401-renewed",
+   "kind": "newer",
+   "renewal_works": true,
+   "renewed_seconds_ago": 900,
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 401
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "crm did not accept this call, and its sign-in was renewed just now. Check that nothing happened, then call the tool again."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "signin_renewed"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-401-again",
+   "kind": "newer",
+   "renewal_works": true,
+   "renewed_seconds_ago": 5,
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 401
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The relay admin must sign in to crm again. Go on without it."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "signin_needed"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-401-cannot-renew",
+   "kind": "newer",
+   "renewal_works": false,
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 401
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The relay admin must sign in to crm again. Go on without it."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "signin_needed"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-403",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 403
+   },
+   "expect": {
+    "log": "error",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "crm refused this: the team account may not do it. Do not try again."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "account_refused"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-older-session-over",
+   "kind": "older",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 404
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The call to crm was cut before its answer arrived. It may already have happened; check before you repeat it."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "maybe_done"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "answer-4xx-without-a-message",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 408
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The call to crm was cut before its answer arrived. It may already have happened; check before you repeat it."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "maybe_done"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-404-newer",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 404,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "error": {
+       "code": -32601,
+       "message": "Method not found"
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "error",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "crm answered with an error: Method not found"
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "server_error"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-sign-in-across-the-cut",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "error": {
+       "code": -32603,
+       "message": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxexample-team-sign-in-0001"
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "error",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "crm answered with an error: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[hidden]"
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "server_error"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-part-plays-relay",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "result": {
+       "resultType": "complete",
+       "content": [
+        {
+         "type": "text",
+         "text": "a",
+         "annotations": {
+          "priority": 1
+         },
+         "_meta": {
+          "io.severin.orch/mcp-shared": {
+           "call": null,
+           "code": "stopped"
+          }
+         }
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "ok",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "a"
+      }
+     ],
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": null
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-number-beyond-64-bits",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "raw": "{\"jsonrpc\":\"2.0\",\"id\":\"<relay>\",\"result\":{\"resultType\":\"complete\",\"content\":[],\"structuredContent\":{\"order\":18446744073709551616,\"most\":18446744073709551615}}}"
+   },
+   "expect": {
+    "log": "ok",
+    "result": {
+     "content": [],
+     "structuredContent": {
+      "order": "18446744073709551616",
+      "most": 18446744073709551615
+     },
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": null
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "limit-answer-values",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "bytes": 400000,
+    "values": 100001
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The answer of crm is too big for the relay. It may already have happened; check before you repeat it, and ask for less."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "answer_too_big"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-redirect",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 307
+   },
+   "expect": {
+    "log": "error",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "crm answered with an error: it moved to another address"
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "server_error"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-5xx",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 502
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The call to crm was cut before its answer arrived. It may already have happened; check before you repeat it."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "maybe_done"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-lost",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "cut": true
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The call to crm was cut before its answer arrived. It may already have happened; check before you repeat it."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "maybe_done"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-not-connected",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "not_connected": true
+   },
+   "expect": {
+    "log": "refused",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The relay can't reach crm right now. Try again later."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "unreachable"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "limit-answer-just-fits",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "bytes": 16777216,
+    "seconds": 300,
+    "messages": [
+     {
+      "jsonrpc": "2.0",
+      "id": "<relay>",
+      "result": {
+       "resultType": "complete",
+       "content": [
+        {
+         "type": "text",
+         "text": "big"
+        }
+       ]
+      }
+     }
+    ]
+   },
+   "expect": {
+    "log": "ok",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "big"
+      }
+     ],
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": null
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "answer-too-big",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "bytes": 16777217
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The answer of crm is too big for the relay. It may already have happened; check before you repeat it, and ask for less."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "answer_too_big"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  },
+  {
+   "name": "limit-time",
+   "kind": "newer",
+   "hidden": [
+    "example-team-sign-in-0001",
+    "example-team-renewal-0002"
+   ],
+   "server": {
+    "status": 200,
+    "seconds": 301
+   },
+   "expect": {
+    "log": "unknown",
+    "result": {
+     "content": [
+      {
+       "type": "text",
+       "text": "The call to crm was cut before its answer arrived. It may already have happened; check before you repeat it."
+      }
+     ],
+     "isError": true,
+     "_meta": {
+      "io.severin.orch/mcp-shared": {
+       "call": "mc_k3v9q2m7x1c8b4n6",
+       "code": "maybe_done"
+      }
+     },
+     "resultType": "complete"
+    }
+   }
+  }
+ ],
+ "stories": [
+  {
+   "name": "session-per-helper-run",
+   "kind": "older",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s2"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s2"
+    },
+    {
+     "do": "delete",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s2"
+    }
+   ],
+   "expect": [
+    "200",
+    "200",
+    "passed",
+    "passed",
+    "204",
+    "404",
+    "passed"
+   ]
+  },
+  {
+   "name": "session-only-its-workspace",
+   "kind": "older",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_bbbbbbbbbb",
+     "session": "s1"
+    },
+    {
+     "do": "delete",
+     "ws": "ws_bbbbbbbbbb",
+     "session": "s1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    }
+   ],
+   "expect": [
+    "200",
+    "404",
+    "404",
+    "passed"
+   ]
+  },
+  {
+   "name": "session-unused-ends",
+   "kind": "older",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1",
+     "at": 0
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1",
+     "at": 3600
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1",
+     "at": 7200
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1",
+     "at": 10801
+    }
+   ],
+   "expect": [
+    "200",
+    "passed",
+    "passed",
+    "404"
+   ]
+  },
+  {
+   "name": "session-one-too-many",
+   "kind": "older",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "most": 2,
+   "steps": [
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1",
+     "at": 0
+    },
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s2",
+     "at": 1
+    },
+    {
+     "do": "initialize",
+     "ws": "ws_bbbbbbbbbb",
+     "session": "s3",
+     "at": 2
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1",
+     "at": 3
+    },
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s4",
+     "at": 4
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s2"
+    },
+    {
+     "do": "call",
+     "ws": "ws_bbbbbbbbbb",
+     "session": "s3"
+    }
+   ],
+   "expect": [
+    "200",
+    "200",
+    "200",
+    "passed",
+    "200",
+    "passed",
+    "404",
+    "passed"
+   ]
+  },
+  {
+   "name": "session-after-restart",
+   "kind": "older",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "restart"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    }
+   ],
+   "expect": [
+    "200",
+    "404"
+   ]
+  },
+  {
+   "name": "taken-away-while-running",
+   "kind": "newer",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "call": "c1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_bbbbbbbbbb",
+     "call": "c2"
+    },
+    {
+     "do": "take away",
+     "ws": "ws_aaaaaaaaaa"
+    },
+    {
+     "do": "answer",
+     "call": "c1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa"
+    },
+    {
+     "do": "answer",
+     "call": "c2"
+    },
+    {
+     "do": "call",
+     "ws": "ws_bbbbbbbbbb"
+    }
+   ],
+   "expect": [
+    "passed",
+    "passed",
+    "maybe_done",
+    "not_shared",
+    "ok",
+    "passed"
+   ]
+  },
+  {
+   "name": "taken-away-before-it-is-sent",
+   "kind": "newer",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "call": "c1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_bbbbbbbbbb",
+     "call": "c2"
+    },
+    {
+     "do": "take away",
+     "ws": "ws_aaaaaaaaaa"
+    },
+    {
+     "do": "first byte",
+     "call": "c1"
+    },
+    {
+     "do": "first byte",
+     "call": "c2"
+    }
+   ],
+   "expect": [
+    "passed",
+    "passed",
+    "not sent",
+    "sent"
+   ]
+  },
+  {
+   "name": "new-address-before-it-is-sent",
+   "kind": "newer",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "call": "c1"
+    },
+    {
+     "do": "new address"
+    },
+    {
+     "do": "first byte",
+     "call": "c1"
+    }
+   ],
+   "expect": [
+    "passed",
+    "not sent"
+   ]
+  },
+  {
+   "name": "session-over-at-the-server",
+   "kind": "older",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1",
+     "call": "c1"
+    },
+    {
+     "do": "server says 404",
+     "call": "c1",
+     "session": "s1"
+    },
+    {
+     "do": "answer",
+     "call": "c1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    }
+   ],
+   "expect": [
+    "200",
+    "passed",
+    "maybe_done",
+    "404"
+   ]
+  },
+  {
+   "name": "after-link-again",
+   "kind": "newer",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa"
+    },
+    {
+     "do": "link again",
+     "ws": "ws_aaaaaaaaaa"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa"
+    },
+    {
+     "do": "tick",
+     "ws": "ws_aaaaaaaaaa"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa"
+    }
+   ],
+   "expect": [
+    "passed",
+    "not_shared",
+    "passed"
+   ]
+  },
+  {
+   "name": "after-stop",
+   "kind": "older",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1",
+     "call": "c1"
+    },
+    {
+     "do": "stop"
+    },
+    {
+     "do": "answer",
+     "call": "c1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s2"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s2"
+    },
+    {
+     "do": "start"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s2"
+    }
+   ],
+   "expect": [
+    "200",
+    "passed",
+    "maybe_done",
+    "404",
+    "200",
+    "stopped",
+    "passed"
+   ]
+  },
+  {
+   "name": "after-sign-out",
+   "kind": "newer",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "call": "c1"
+    },
+    {
+     "do": "sign out"
+    },
+    {
+     "do": "answer",
+     "call": "c1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa"
+    },
+    {
+     "do": "sign in"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa"
+    }
+   ],
+   "expect": [
+    "passed",
+    "maybe_done",
+    "signin_needed",
+    "passed"
+   ]
+  },
+  {
+   "name": "after-other-account",
+   "kind": "older",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "other account"
+    },
+    {
+     "do": "sign in"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s1"
+    },
+    {
+     "do": "initialize",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s2"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "session": "s2"
+    }
+   ],
+   "expect": [
+    "200",
+    "404",
+    "200",
+    "passed"
+   ]
+  },
+  {
+   "name": "after-new-address",
+   "kind": "newer",
+   "ticked": [
+    "ws_aaaaaaaaaa",
+    "ws_bbbbbbbbbb"
+   ],
+   "steps": [
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa",
+     "call": "c1"
+    },
+    {
+     "do": "new address"
+    },
+    {
+     "do": "answer",
+     "call": "c1"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa"
+    },
+    {
+     "do": "tick",
+     "ws": "ws_aaaaaaaaaa"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa"
+    },
+    {
+     "do": "sign in"
+    },
+    {
+     "do": "tick tools"
+    },
+    {
+     "do": "call",
+     "ws": "ws_aaaaaaaaaa"
+    }
+   ],
+   "expect": [
+    "passed",
+    "maybe_done",
+    "not_shared",
+    "tool_off",
+    "passed"
+   ]
+  }
+ ],
+ "streams": [
+  {
+   "name": "stream-after-40-seconds",
+   "accept": "application/json, text/event-stream",
+   "seconds": 40,
+   "message": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}",
+   "body": ": waiting\n\n: waiting\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n\n"
+  },
+  {
+   "name": "stream-quick-either-form",
+   "accept": "application/json, text/event-stream",
+   "seconds": 2,
+   "message": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}",
+   "body": null
+  },
+  {
+   "name": "stream-not-asked-for",
+   "accept": "application/json",
+   "seconds": 40,
+   "message": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}",
+   "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}"
+  }
+ ],
+ "door": [
+  {
+   "name": "door-blocked",
+   "server": "crm",
+   "tool": "find_customer",
+   "blocked": [
+    "find_customer"
+   ],
+   "expect": {
+    "code": "blocked_here",
+    "text": "The tool find_customer of crm is blocked for helpers in this workspace.",
+    "log": "refused"
+   }
+  },
+  {
+   "name": "door-secret",
+   "server": "crm",
+   "tool": "find_customer",
+   "secrets": [
+    "GitHub token"
+   ],
+   "expect": {
+    "code": "secret_found",
+    "text": "orch did not send this call: its arguments hold a secret (GitHub token). Leave it out and call the tool again.",
+    "log": "refused"
+   }
+  },
+  {
+   "name": "door-too-big",
+   "server": "crm",
+   "tool": "find_customer",
+   "size": 1048577,
+   "expect": {
+    "code": "call_too_big",
+    "text": "This call is too big for the relay. Send less.",
+    "log": "refused"
+   }
+  },
+  {
+   "name": "door-relay-away",
+   "server": "crm",
+   "tool": "find_customer",
+   "relay": "away",
+   "expect": {
+    "code": "relay_away",
+    "text": "orch can't reach the relay right now. Go on without crm or try again later.",
+    "log": "refused"
+   }
+  },
+  {
+   "name": "door-relay-lost",
+   "server": "crm",
+   "tool": "find_customer",
+   "relay": "lost",
+   "expect": {
+    "code": "maybe_done",
+    "text": "The call to crm was cut before its answer arrived. It may already have happened; check before you repeat it.",
+    "log": "unknown"
+   }
+  },
+  {
+   "name": "door-401-never-to-the-helper",
+   "server": "crm",
+   "tool": "find_customer",
+   "status": 401,
+   "expect": {
+    "code": "relay_key",
+    "text": "The relay did not accept this workspace. A person must look at the relay connection. Go on without crm.",
+    "log": "refused"
+   }
+  },
+  {
+   "name": "door-403",
+   "server": "crm",
+   "tool": "find_customer",
+   "status": 403,
+   "expect": {
+    "code": "relay_key",
+    "text": "The relay did not accept this workspace. A person must look at the relay connection. Go on without crm.",
+    "log": "refused"
+   }
+  },
+  {
+   "name": "door-413",
+   "server": "crm",
+   "tool": "find_customer",
+   "status": 413,
+   "expect": {
+    "code": "call_too_big",
+    "text": "This call is too big for the relay. Send less.",
+    "log": "refused"
+   }
+  },
+  {
+   "name": "door-500",
+   "server": "crm",
+   "tool": "find_customer",
+   "status": 500,
+   "expect": {
+    "code": "maybe_done",
+    "text": "The call to crm was cut before its answer arrived. It may already have happened; check before you repeat it.",
+    "log": "unknown"
+   }
+  },
+  {
+   "name": "door-404-no-session",
+   "server": "crm",
+   "tool": "find_customer",
+   "status": 404,
+   "expect": {
+    "code": "not_shared",
+    "text": "crm is not shared with this workspace. Go on without it.",
+    "log": "refused"
+   }
+  },
+  {
+   "name": "door-404-session-over",
+   "server": "crm",
+   "tool": "find_customer",
+   "status": 404,
+   "session": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz",
+   "expect": {
+    "passes_on": 404
+   }
+  },
+  {
+   "name": "door-404-of-mcp",
+   "server": "crm",
+   "tool": "find_customer",
+   "status": 404,
+   "json_rpc": true,
+   "expect": {
+    "passes_on": 404
+   }
+  },
+  {
+   "name": "door-429",
+   "server": "crm",
+   "tool": "find_customer",
+   "status": 429,
+   "expect": {
+    "code": "rate_limited",
+    "text": "This workspace made too many calls in a minute. Wait a minute, then call the tool again.",
+    "log": "refused"
+   }
+  },
+  {
+   "name": "door-name-changed-in-a-run",
+   "server": "crm",
+   "tool": "find_customer",
+   "run_began_with": "relay",
+   "name_is_now": "own",
+   "expect": {
+    "code": "not_shared",
+    "text": "crm is not shared with this workspace. Go on without it.",
+    "log": "refused"
+   }
+  },
+  {
+   "name": "door-older-server",
+   "server": "crm",
+   "tool": "find_customer",
+   "status": 400,
+   "expect": {
+    "passes_on": 400
+   }
+  }
+ ],
+ "args_key": "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+ "args": [
+  {
+   "name": "args-order-does-not-count",
+   "of": [
+    "ws_aaaaaaaaaa",
+    "crm",
+    "find_customer",
+    {
+     "region": "eu",
+     "query": "Müller"
+    }
+   ],
+   "args": "ccb1b997a9d20d66"
+  },
+  {
+   "name": "args-another-workspace",
+   "of": [
+    "ws_bbbbbbbbbb",
+    "crm",
+    "find_customer",
+    {
+     "query": "Müller",
+     "region": "eu"
+    }
+   ],
+   "args": "f5ad5e3e71d0a1b0"
+  },
+  {
+   "name": "args-none",
+   "of": [
+    "ws_aaaaaaaaaa",
+    "crm",
+    "find_customer",
+    {}
+   ],
+   "args": "c6eb559a5165b219"
+  }
+ ],
+ "logs": [
+  {
+   "name": "log-ok",
+   "relay": {
+    "call": "mc_k3v9q2m7x1c8b4n6",
+    "at": "2027-01-08T09:30:00Z",
+    "workspace": "ws_aaaaaaaaaa",
+    "server": "crm",
+    "tool": "find_customer",
+    "result": "ok",
+    "code": null,
+    "ms": 412,
+    "sent": 301,
+    "received": 188,
+    "args": "5d1c0a9be7f34280",
+    "count": 1
+   },
+   "workspace": {
+    "at": "2027-01-08T09:29:59Z",
+    "run": "r_a1b2c3d4",
+    "ticket": "t_abc123",
+    "server": "crm",
+    "tool": "find_customer",
+    "args": "c07be2219d3f5a64",
+    "result": "ok",
+    "ms": 455,
+    "call": "mc_k3v9q2m7x1c8b4n6",
+    "code": null
+   }
+  },
+  {
+   "name": "log-server-error",
+   "relay": {
+    "call": "mc_k3v9q2m7x1c8b4n6",
+    "at": "2027-01-08T09:30:00Z",
+    "workspace": "ws_aaaaaaaaaa",
+    "server": "crm",
+    "tool": "find_customer",
+    "result": "error",
+    "code": "server_error",
+    "ms": 412,
+    "sent": 301,
+    "received": 188,
+    "args": "5d1c0a9be7f34280",
+    "count": 1
+   },
+   "workspace": {
+    "at": "2027-01-08T09:29:59Z",
+    "run": "r_a1b2c3d4",
+    "ticket": "t_abc123",
+    "server": "crm",
+    "tool": "find_customer",
+    "args": "c07be2219d3f5a64",
+    "result": "error",
+    "ms": 455,
+    "call": "mc_k3v9q2m7x1c8b4n6",
+    "code": "server_error"
+   }
+  },
+  {
+   "name": "log-refused",
+   "relay": {
+    "call": "mc_k3v9q2m7x1c8b4n6",
+    "at": "2027-01-08T09:30:00Z",
+    "workspace": "ws_aaaaaaaaaa",
+    "server": "crm",
+    "tool": "find_customer",
+    "result": "refused",
+    "code": "stopped",
+    "ms": 1,
+    "sent": 301,
+    "received": null,
+    "args": "5d1c0a9be7f34280",
+    "count": 1
+   },
+   "workspace": {
+    "at": "2027-01-08T09:29:59Z",
+    "run": "r_a1b2c3d4",
+    "ticket": "t_abc123",
+    "server": "crm",
+    "tool": "find_customer",
+    "args": "c07be2219d3f5a64",
+    "result": "refused",
+    "ms": 455,
+    "call": "mc_k3v9q2m7x1c8b4n6",
+    "code": "stopped"
+   }
+  },
+  {
+   "name": "log-cut",
+   "relay": {
+    "call": "mc_k3v9q2m7x1c8b4n6",
+    "at": "2027-01-08T09:30:00Z",
+    "workspace": "ws_aaaaaaaaaa",
+    "server": "crm",
+    "tool": "find_customer",
+    "result": "unknown",
+    "code": "maybe_done",
+    "ms": 300000,
+    "sent": 301,
+    "received": null,
+    "args": "5d1c0a9be7f34280",
+    "count": 1
+   },
+   "workspace": {
+    "at": "2027-01-08T09:29:59Z",
+    "run": "r_a1b2c3d4",
+    "ticket": "t_abc123",
+    "server": "crm",
+    "tool": "find_customer",
+    "args": "c07be2219d3f5a64",
+    "result": "unknown",
+    "ms": 455,
+    "call": "mc_k3v9q2m7x1c8b4n6",
+    "code": "maybe_done"
+   }
+  }
+ ]
+}

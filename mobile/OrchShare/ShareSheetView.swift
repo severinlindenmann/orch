@@ -144,6 +144,8 @@ struct ShareSheetView: View {
         } label: {
             HStack(spacing: 8) {
                 switch v.phase {
+                case .idle where !model.voiceFits:
+                    Text(ShareSheetRules.voiceFull(most: model.maxFiles)).foregroundStyle(Theme.muted)
                 case .idle:
                     Image(systemName: "mic").foregroundStyle(Theme.brand)
                     Text("Record a voice note")
@@ -163,7 +165,7 @@ struct ShareSheetView: View {
             .themeCard(fill: Theme.surface, border: Theme.borderStrong)
         }
         .buttonStyle(.plain)
-        .disabled(v.phase == .unavailable)
+        .disabled(v.phase == .unavailable || (v.phase == .idle && !model.voiceFits))
         .accessibilityIdentifier("share.voice")
     }
 

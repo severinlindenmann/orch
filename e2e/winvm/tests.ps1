@@ -4,6 +4,8 @@
 param(
     [string]$Part = "1/1",
     [int]$Workers = 4,
+    # "short" = the fixed set for a small clone (ORCH-6529): start, add-on install, processes, paths.
+    [string]$Set = "full",
     [string]$Python = "cpython-3.13-windows-x86_64-none"
 )
 $ErrorActionPreference = "Stop"
@@ -27,6 +29,16 @@ $t.Restart()
 # Time budget per test: 300 s here, not the 180 s of GitHub's Windows runners (workspace.yml), which keep judging
 # speed. A clone shares the Mac host with other VMs at background priority: the same suite took 55 min to 2 h 15 min
 # on 17 Dec, and a host stall put two unrelated tests on 217 s at once (develop ae176720, ORCH-4463).
-$rc = Invoke-Native uv run pytest -q -n $Workers --part $Part --budget 300 --timeout-method thread --junitxml C:\ci\junit.xml
+$files = @()
+$Limit = 300
+if ($Set -eq "short") {
+    # A small clone means a busy host (ORCH-6728): two workers on 2 CPU and 4 GB ran 7 times slower than usual, tests
+    # hit 300 s and the hang guard killed their workers. One worker and more time: slow is not broken.
+    $Workers = 1
+    $Limit = 900
+    $files = @("test_init.py", "test_cli_status_start.py", "test_addons.py", "test_cli_addons_conn.py",
+        "test_procs.py", "test_windows_paths.py", "test_install_path.py") | ForEach-Object { "tests/$_" }
+}
+$rc = Invoke-Native uv run pytest -q @files -n $Workers --part $Part --budget $Limit --timeout $Limit --timeout-method thread --junitxml C:\ci\junit.xml
 "STEP pytest $([int]$t.Elapsed.TotalSeconds)s rc=$rc" | Write-Host
 exit $rc

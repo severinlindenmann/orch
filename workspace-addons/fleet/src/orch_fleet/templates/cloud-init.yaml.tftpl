@@ -1,0 +1,71 @@
+#cloud-config
+# orch fleet: a whole orch installation from one file on the first boot (Terraform templatefile).
+#
+#   user_data = templatefile("cloud-init.yaml.tftpl", {
+#     fleet_yaml    = file("fleet.yaml")         # one server per file; no secret in it (items only)
+#     bootstrap_env = var.store_bootstrap         # "" when the store needs no first sign-in
+#     uv_version    = "0.14.0"
+#     uv_sha256     = { x86_64 = "5ef0...16b9", aarch64 = "8c02...8fef" }   # from uv's release page
+#   })
+#
+# The orch commit comes from releases.orch.commit in the fleet file: the clone is checked against it. Watch the
+# boot with: cloud-init status --wait; then /var/lib/orch-fleet/result.json says how the run ended. The
+# private network must be joined by this boot too (its own cloud-init part), or setup waits for it and stops.
+# Then run orch fleet check <file> --server <ssh name> from another computer: it confirms the new firewall.
+# Without it the firewall keeps itself only when the private network answered after the change; otherwise
+# the timer puts the old one back after 10 minutes. Rotate the store's first sign-in after the first boot.
+
+package_update: true
+packages: [git, curl, python3, python3-yaml]
+
+write_files:
+  - path: /etc/orch-fleet/fleet.yaml
+    owner: root:root
+    permissions: "0600"
+    encoding: b64
+    content: ${base64encode(fleet_yaml)}
+%{~ if bootstrap_env != "" }
+  - path: /etc/orch-fleet/bootstrap.env
+    owner: root:root
+    permissions: "0600"
+    encoding: b64
+    content: ${base64encode(bootstrap_env)}
+%{~ endif }
+  - path: /usr/local/lib/orch-fleet/first-boot.sh
+    owner: root:root
+    permissions: "0700"
+    content: |
+      #!/bin/sh
+      # orch fleet first boot: uv by checksum, orch at the file's commit (checked), then setup and apply
+      set -eu
+      umask 077
+      arch=$(uname -m)
+      case "$arch" in
+        x86_64) want="${uv_sha256.x86_64}" ;;
+        aarch64) want="${uv_sha256.aarch64}" ;;
+        *) echo "orch fleet: no uv checksum for $arch" >&2; exit 1 ;;
+      esac
+      # a download that breaks off is tried again (5 times, longer pauses), so one bad moment does not end the boot
+      again() {
+        n=1
+        until "$@"; do
+          [ "$n" -lt 5 ] || { echo "orch fleet: gave up after 5 tries: $1" >&2; return 1; }
+          sleep $((n * 10)); n=$((n + 1))
+        done
+      }
+      work=$(mktemp -d /root/orch-fleet-boot.XXXXXX)
+      tgz="uv-$arch-unknown-linux-gnu.tar.gz"
+      again curl -fsSL --proto '=https' -o "$work/$tgz" "https://github.com/astral-sh/uv/releases/download/${uv_version}/$tgz"
+      echo "$want  $work/$tgz" | sha256sum -c -
+      tar -xzf "$work/$tgz" -C "$work"
+      install -m 0755 "$work/uv-$arch-unknown-linux-gnu/uv" /usr/local/bin/uv
+      commit=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["releases"]["orch"]["commit"])' /etc/orch-fleet/fleet.yaml)
+      git init -q "$work/orch"
+      again git -C "$work/orch" fetch -q --depth 1 https://github.com/severinlindenmann/orch "$commit"
+      git -C "$work/orch" checkout -q FETCH_HEAD
+      [ "$(git -C "$work/orch" rev-parse HEAD)" = "$commit" ] || { echo "orch fleet: wrong commit" >&2; exit 1; }
+      PYTHONPATH="$work/orch/workspace-addons/fleet/src" python3 -P -m orch_fleet.bootstrap /etc/orch-fleet/fleet.yaml
+      rm -rf "$work"
+
+runcmd:
+  - [sh, /usr/local/lib/orch-fleet/first-boot.sh]

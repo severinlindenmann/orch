@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const P = require("./file.js");
 const { decryptBlob, FAIL } = P;
+const FIRST = require("./pieces.js").FIRST;
+const whole = async (ask) => P.loadBlob(ask, await P.firstPart(ask));
 
 const v = JSON.parse(fs.readFileSync(path.join(__dirname, "../../contracts/vectors/publish-blob-v1.json"), "utf8"));
 const hex = (h) => Uint8Array.from(Buffer.from(h, "hex"));
@@ -121,6 +123,33 @@ test("csv: quotes, newlines in cells, row cap", () => {
   assert.deepStrictEqual(P.parseCsv("x\ty", "\t", 10).rows, [["x", "y"]]);
 });
 
+test("a table of a Swiss or German Excel: semicolons, tabs and Windows letters make real columns (ORCH-6583)", (t) => {
+  // Node 20 reads windows-1252 in one go as latin1 (0x80 stays 0x80, not €); browsers do not. As a stream they are right too.
+  const Node = globalThis.TextDecoder;
+  t.after(() => { globalThis.TextDecoder = Node; });
+  globalThis.TextDecoder = class extends Node {
+    decode(bytes, how) { return super.decode(bytes, this.encoding === "windows-1252" ? { ...how, stream: true } : how); }
+  };
+  assert.strictEqual(P.tableSep("Name;Betrag\r\nAnna;120,50\r\nJürg;95,00\r\n", "csv"), ";");
+  assert.strictEqual(P.tableSep("Name;Betrag, CHF\nAnna;120\n", "csv"), ";");
+  assert.strictEqual(P.tableSep('"Müller; Söhne",Betrag\n"a;b",3\n', "csv"), ",");
+  assert.strictEqual(P.tableSep("Name,Note\nAnna,one; two; three\n", "csv"), ",");
+  assert.strictEqual(P.tableSep("Name\tBetrag\nAnna\t120\n", "csv"), "\t");
+  assert.strictEqual(P.tableSep("Name, first, last\tCHF\nKeller, Anna, Dr\t5\n", "tsv"), "\t");
+  assert.strictEqual(P.tableSep("Name;Betrag\nAnna;120\n", "tsv"), ";");
+  assert.strictEqual(P.tableSep("Name", "csv"), ",");
+  assert.strictEqual(P.tableSep("", "csv"), ",");
+  const windows = Uint8Array.from("J\xfcrg;\x80 95", (c) => c.charCodeAt(0));
+  assert.strictEqual(P.textOf(windows), "Jürg;€ 95");
+  const utf8 = new TextEncoder().encode("\ufeffJürg");
+  assert.strictEqual(P.textOf(utf8), "Jürg");
+  assert.strictEqual(P.textOf(new TextEncoder().encode("J\ufffdrg")), "J\ufffdrg"); // spoilt before: not made worse
+  assert.strictEqual(P.textOf(new TextEncoder().encode("abcü").subarray(0, 4), true), "abc"); // cut inside the ü
+  const mixed = new Uint8Array([...new TextEncoder().encode("Zürich "), 0xfc]);
+  assert.strictEqual(P.textOf(mixed), "Zürich \ufffd"); // one broken letter does not spoil the others
+  assert.deepStrictEqual(P.numberCols([["a", "b", "c", "d"], ["x", "1'200.50", "12.03.2026", ""], ["y", "95", "1", "7 %"]]), [false, true, false, true]);
+});
+
 test("crc32 matches the zip reference value", () => {
   assert.strictEqual(P.crc32(new TextEncoder().encode("123456789")), 0xcbf43926);
 });
@@ -173,3 +202,39 @@ test("ORCH-4159: a refused link is dropped whole, parentheses included", () => {
   const h = P.renderMarkdown("[wiki](https://e.example/Foo_(bar)) and ![y](javascript:alert(1)) done");
   assert.ok(h.includes('href="https://e.example/Foo_(bar)"') && !h.includes(")) ") && h.includes("[y] done"), h);
 });
+
+test("ORCH-5204: a big blob comes in pieces, a small one or a server without ranges in one", async () => {
+  const data = new Uint8Array(P.PIECE * 2 + 5).map((_, i) => i % 251);
+  const asked = [];
+  const server = (bytes, ranges = true) => async (from, to) => {
+    asked.push(from);
+    if (!ranges) return new Response(bytes);
+    const part = bytes.slice(from, to + 1);
+    return new Response(part, { status: 206, headers: { "content-range": `bytes ${from}-${from + part.length - 1}/${bytes.length}` } });
+  };
+  assert.ok(Buffer.from(await whole(server(data))).equals(Buffer.from(data)));
+  assert.deepEqual(asked.splice(0), [0, FIRST, FIRST + P.PIECE]);
+  assert.equal((await whole(server(data.slice(0, 40)))).length, 40);
+  assert.equal((await whole(server(data, false))).length, data.length);
+  assert.equal(asked.length, 2);
+  const gone = await P.firstPart(async () => new Response("", { status: 410 }));
+  assert.equal(gone.first, null);
+  assert.equal(gone.res.status, 410);
+  // replaced or expired half way: an error, never a mix of two files
+  const a = server(data), b = server(data.slice(1));
+  await assert.rejects(whole((from, to) => (from ? b : a)(from, to)));
+  await assert.rejects(whole(async (from, to) => (from ? new Response("", { status: 410 }) : a(from, to))));
+});
+
+// ORCH-4248: this was taken out once by an unrelated change (#5179) and no test noticed. The browser scenario P10 checks how it looks.
+test("phones: only the header line stays above the file, File info brings the rest back", () => {
+  const js = fs.readFileSync(path.join(__dirname, "file.js"), "utf8");
+  const css = fs.readFileSync(path.join(__dirname, "style.css"), "utf8");
+  assert.match(js, /info\.id = "file-info"/);
+  assert.match(js, /classList\.toggle\("info-open"\)/);
+  assert.match(js, /actions\.append\(info, dl, copy\)/);
+  assert.match(css, /\.pf:not\(\.info-open\) :is\(\.pf-note,\.pf-foot,[^{]*\{display:none\}/);
+  assert.match(css, /\.pf\.info-open \.pf-detail\{display:flex/);
+});
+
+require("./pieces.test.js"); // the format in pieces and the service worker (ORCH-5321); CI runs this file

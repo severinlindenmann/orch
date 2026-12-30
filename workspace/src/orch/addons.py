@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import copy
 import fnmatch
 import hashlib
 import importlib.util
@@ -21,11 +22,13 @@ import math
 import os
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from datetime import UTC, datetime
@@ -52,13 +55,16 @@ ICONS = frozenset(
 )
 FORMATS = frozenset({"text", "time", "cron-human", "chips", "yes-no", "open-page"})
 GITIGNORE_RE = re.compile(r"(?!/)(?![A-Za-z]:)(?!.*\.\.)(?!.*\\)[A-Za-z0-9_./* -]{1,200}")
+SWITCH_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")  # before_start_required: a key of its config table
 PAGE_PATH_RE = re.compile(r"/[A-Za-z0-9_./-]{0,200}")
 TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
-    "ticket_view recommended gitignore runs_agents requires needs leave page "
-    "ticket_links ticket_fields acts ticket_ext_inert selfcheck checks_own_stop before_start docs "
-    "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel rule_area".split()
+    "ticket_view recommended gitignore runs_agents requires needs leave page ticket_links "
+    "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
+    "before_start_required before_answer ticket_text "
+    "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch "
+    "home_card ticket_panel commands outside_workspace rule_area starts_waiting reads_record "
+    "read_commands watch manager_task replaces mcp_server offer".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -95,6 +101,23 @@ def _shipped_names() -> tuple[str, ...]:
 SHIPPED_ADDONS = _shipped_names()
 
 
+def _named_like_page(source: str) -> str | None:
+    """The shipped add-on a person means by the name its page shows ("live" is focus), else None."""
+    if source in SHIPPED_ADDONS:
+        return None
+    try:
+        data = json.loads(
+            (Path(__file__).resolve().parent / "shipped_addons.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    word = source.strip().lower()
+    return next(
+        (n for n, m in data.items() if str((m.get("dashboard") or {}).get("label", "")).lower() == word),
+        None,
+    )
+
+
 def _marketplace() -> dict[str, dict]:
     """orch's own marketplace index (ORCH-4319): {name: {tier, why, suggested?}} for every add-on orch
     ships. Generated from marketplace/orch-marketplace.toml into marketplace.json (gen_shipped_addons.py)."""
@@ -119,11 +142,13 @@ def tier_of(name: str) -> dict:
     return {"tier": e["tier"], "why": str(e.get("why") or ""), "suggested": e.get("suggested") is True}
 
 
-# Add-ons orch shipped once and took away (Sheets: owner, 14 Dec, ORCH-4130). A workspace that still lists
-# one loses it on update (_retire_removed): its skill and its block in the instruction files go and it leaves
-# the workspace's add-on list. The person's own files (the sheets/ folder) and the add-on's folder under
-# .orch/addons stay as they are.
-REMOVED_ADDONS = ("sheets",)
+# Add-ons orch shipped once and took away (owner: Sheets 14 Dec, ORCH-4130; Context 22 Dec, ORCH-4745).
+# A workspace that still lists one loses it on update (_retire_removed): its skill and its block in the
+# instruction files go and it leaves the workspace's add-on list. The person's own files (the sheets/ folder)
+# and the add-on's folder under .orch/addons (Context's saved items) stay as they are, out of git. One whose
+# parts went into other add-ons (Insights, ORCH-4795) is named in their manifests (`[replaces.<name>]`,
+# addonmoved.py).
+REMOVED_ADDONS = ("context", "insights", "sheets")
 
 
 # ---------------------------------------------------------------- sources
@@ -280,6 +305,35 @@ def _unpin() -> None:
         pass
 
 
+@contextlib.contextmanager
+def hold_as_before_on_failure():
+    """Around an update that may leave, change or begin a hold (switch_to, leave_pin_if_newer): they write
+    the hold before the install runs. When that install fails, orch is still what it was, so the hold is put
+    back as it was: a held release stays held (without its hold it would count as a development build that
+    never sees an update again), and a go-back that did not happen leaves no hold. When the install itself
+    worked and only a step after it failed (the recorded install source changed), the hold stays as this
+    update wrote it: orch IS the new build then. On Windows the install finishes after this command; a
+    failure there is not seen here."""
+    try:
+        before = _pin_path().read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        before = None
+    source = _install_origin().get("ref")
+    try:
+        yield
+    except BaseException:
+        try:
+            if _install_origin().get("ref") != source:
+                pass  # the install happened: what the update wrote fits the orch that is in place now
+            elif before is None:
+                _pin_path().unlink(missing_ok=True)
+            else:
+                _write_atomic(_pin_path(), before)
+        except OSError:
+            pass
+        raise
+
+
 def pinned() -> dict | None:
     """{"release", "sha", "left", "repo"} while this install is held at a release it went back to (the
     install source's ref is that release's commit), else None. A pin whose commit is no longer the source's
@@ -323,6 +377,8 @@ def go_back_to(number: int | str) -> None:
         raise Refused(f"Release {number} was not found. The newest releases are: {have}.")
     current = updateinfo.installed()["release"]
     held = pinned()
+    if current is None and not held and line:
+        current = line[0][0]  # no release recorded for this install: it leaves the newest one that is out
     left = max((x for x in (current, held and held["left"], number) if x), key=updateinfo.vkey)
     _SWITCH_TO, _SWITCH_REPO = sha, r
     _write_atomic(_pin_path(), json.dumps({"release": number, "sha": sha, "left": left, "repo": r}))
@@ -490,10 +546,6 @@ def _untrusted_rule(h: Path, root: Path | None = None) -> str | None:
         if any((p / m).exists() for m in (".orch", ".agents", ".git")):
             return "marker-folder"
     return None
-
-
-def _trusted_home(h: Path, root: Path | None = None) -> bool:
-    return _untrusted_rule(h, root) is None
 
 
 _TRACE_MAX = 256 * 1024
@@ -897,6 +949,9 @@ def _which_uv() -> str | None:
             install_dirs.append(Path(value))
     install_dirs = [p.resolve() for p in install_dirs]
     cwd = Path.cwd().resolve()
+    # The home folder, or a folder above it, is no project: the person's own tools (winget, scoop, mise, nix,
+    # ~/bin) all live below it, so the planted-uv check is for a project folder only (ORCH-5637).
+    in_project = not home.resolve().is_relative_to(cwd)
     for entry in os.get_exec_path():
         folder = Path(entry)
         # Relative PATH entries must never choose a program from the project.
@@ -907,7 +962,7 @@ def _which_uv() -> str | None:
         if not found:
             continue
         resolved = Path(found).resolve()
-        if resolved.is_relative_to(cwd) and resolved.parent not in install_dirs:
+        if in_project and resolved.is_relative_to(cwd) and resolved.parent not in install_dirs:
             continue
         return found
     return None
@@ -918,7 +973,10 @@ def run_uv(args: list[str]) -> None:
     uv = _which_uv()
     if not uv:
         raise Refused("uv is not installed. Run the orch install script first.")
-    r = subprocess.run([uv, *args], text=True, capture_output=True)
+    # compiled while installing, not at the first start (ORCH-6518); the person's setting wins
+    # and with time for it: after its own 60 s a slow computer lost the whole install (ORCH-6621)
+    env = {"UV_COMPILE_BYTECODE": "1", "UV_COMPILE_BYTECODE_TIMEOUT": "600", **os.environ}
+    r = subprocess.run([uv, *args], env=env, text=True, capture_output=True)
     if r.returncode != 0:
         raise Refused(f"uv failed: {(r.stderr or r.stdout).strip()[-600:]}")
 
@@ -975,6 +1033,7 @@ def _tool_args(entries: list[dict]) -> list[str]:
         *_same_python(),
         spec("workspace"),
     ]
+    used = []
     for e in entries:
         if e.get("env") is not None or e.get("own") is not None:
             continue  # from a link: its own environment (ORCH-4320); made here: orch's Python (ORCH-4321)
@@ -985,8 +1044,11 @@ def _tool_args(entries: list[dict]) -> list[str]:
                 f"Note: add-on {n} was left out: {why}. Remove it: orch addon uninstall {n}", file=sys.stderr
             )
             continue
+        used.append(e)
         args += ["--with", _entry_spec(e)]
-    return args
+    from orch import addons_tested
+
+    return [*args, *addons_tested._tested_flags(used)]
 
 
 def _receipt_bins(env: Path) -> list[str]:
@@ -1035,6 +1097,11 @@ def _pinned_tool_dir(env: Path, active: bool):
 def _reinstall_anywhere() -> bool:
     """Tests replace run_uv and run from the source tree: they may 'reinstall' without a tool folder."""
     return run_uv is not _REAL_RUN_UV
+
+
+def _tool_env_writable() -> bool:
+    """Whether this user may change orch's own environment (a reinstall replaces it)."""
+    return os.access(os.path.realpath(sys.prefix), os.W_OK)
 
 
 def _reinstall_plan() -> dict | None:
@@ -1094,6 +1161,10 @@ def code_id(names) -> str | None:
 
     try:
         where = list(dict.fromkeys([sysconfig.get_path("purelib"), sysconfig.get_path("platlib")]))
+        # Python keeps a folder's package list for as long as the folder's change time stays the same; a file
+        # system counts that time in coarse steps, so a package written right after a read was missed
+        # (ORCH-4837)
+        md.MetadataPathFinder.invalidate_caches()
         h = hashlib.sha256()
         for name in sorted(names):
             d = next(iter(md.distributions(name=name, path=where)), None)
@@ -1151,6 +1222,14 @@ def _warm_uv_cache(args: list[str], plan: dict | None) -> None:
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def _registry_bytes() -> bytes | None:
+    """The add-on list file as it is on disk now (None: no file, or unreadable)."""
+    try:
+        return registry_path().read_bytes()
+    except OSError:
+        return None
+
+
 def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
     from orch import home as orch_home
 
@@ -1162,22 +1241,35 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
     if winfinish.updating(home()):  # another reinstall runs: refuse before the long download, not after it
         raise Refused("orch is still updating. Try again in a moment.")
     first = _tool_args(entries)
+    listed = _registry_bytes()
+    # which of orch and its add-ons start now: the new ones must too (ORCH-6576)
+    before = winfinish.starts_now(plan["env"], home()) if plan else None
     _warm_uv_cache(first, plan)  # the slow download, while orch still answers (ORCH-3398)
     with contextlib.ExitStack() as stack:
         try:
             stack.enter_context(winfinish.replacing(home(), why))
         except winfinish.Busy:  # an expected refusal (another reinstall runs), not a crash
             raise Refused("orch is still updating. Try again in a moment.") from None
+        if _registry_bytes() != listed:
+            # the download ran without the marker, so another add-on command finished meanwhile; `first`
+            # no longer holds what the list names and would take its package away again (ORCH-5526)
+            raise Refused(
+                "The add-on list changed while orch was downloading, so nothing was installed. "
+                "Run the command again."
+            )
         stack.enter_context(_pinned_tool_dir(Path(sys.prefix), plan is not None))
         kept = None
         if plan is not None:  # keep the old orch: uv removes it before it installs the new one
             try:
                 kept = winfinish.backup_tool(plan["env"], _receipt_bins(plan["env"]))
             except OSError as e:
+                if winfinish.full_disk(str(e)):
+                    raise Refused(winfinish.plain_reason(str(e), True)) from e
                 raise Refused(
                     "Could not keep a copy of orch before the update, so nothing was changed. "
                     "Try again later."
                 ) from e
+        gone, problem = set(), None
         try:
             try:
                 run_uv(first)
@@ -1187,15 +1279,25 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
                     raise
                 rest = [x for x in entries if x["name"] not in gone]
                 run_uv(_tool_args(rest))  # once more without them; a second failure is a real one
-                _drop_gone(gone)
                 entries = rest
-        except Exception as e:
+            if kept:  # the old orch goes only when the new one starts
+                problem = winfinish.start_problem(before, winfinish.starts_now(plan["env"], home(), kept))
+        except BaseException as e:
             restored = winfinish.restore_tool(kept) if kept else plan is None
+            if not isinstance(e, Exception):  # stopped (Ctrl-C): the old orch is back, the stop goes on
+                raise
             detail = str(e)
             if detail:
                 print(detail, file=sys.stderr)  # uv's own words stay in the terminal / update log
             raise Refused(winfinish.plain_reason(detail, restored)) from e
+        if problem:
+            words, detail = problem
+            restored = winfinish.restore_tool(kept)
+            print(detail, file=sys.stderr)  # its own words stay in the terminal / update log
+            raise Refused(winfinish.no_start_reason(words, restored)) from winfinish.NoStart(detail)
         winfinish.discard_backup(kept)
+        if gone:
+            _drop_gone(gone)
     if plan and ((plan["env"] / "bin").exists() or (plan["env"] / "Scripts").exists()):
         orch_home.write_install_record(plan["env"], plan["kind"])
     return entries
@@ -1305,18 +1407,13 @@ def _restart_later(root: Path, start=(), job: str | None = None, only: set[str] 
         argv.append(f"--job={job}")
     if only is not None:
         argv.append("--only=" + ",".join(sorted(only)))
-    kw: dict = {"start_new_session": True}
-    if sys.platform == "win32":
-        kw = {"creationflags": 0x00000008 | 0x00000200}  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     try:
         subprocess.Popen(  # noqa: S603
             argv,
             cwd=str(root),
-            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            close_fds=True,
-            **kw,
+            **procs.background_popen_kwargs(),
         )
     except OSError:
         lines = _restart_updated(root, only=only) + _start_added(root, start)
@@ -1336,18 +1433,21 @@ def _reinstall(
     consents: list[str] = (),
     restart: bool = True,
     start: list[str] = (),
+    swapped: bool = False,
 ) -> bool:
     """Reinstall orch with these add-ons, then (if `save`) store them as the registry and run the orch
     commands in `then` with the new code. Returns False when that happens later: on Windows orch can not
     replace its own files while it runs, so a finisher does it once this command has exited (winfinish.py).
     `consents`: add-ons whose consent (in `root`) this install recorded; the finisher drops them if it fails.
+    `swapped`: orch itself was already replaced before this command (the install script), so all that runs is
+    old code, whatever changes here.
     """
     from orch import addonjob, winfinish
 
     tool_env_change_ok()
     if not winfinish.needed():
         addonjob.progress("ready", "running")
-        files_before = _tool_files() if restart else None
+        files_before = _tool_files() if restart and not swapped else None  # None: restart everything
         # without add-ons the source turned out not to ship any more
         entries = _install_tool(entries, f"{done}; workspace {root}")
         only = _changed_addons(files_before, _tool_files()) if restart else None
@@ -1613,10 +1713,10 @@ def _check_places(m: dict) -> None:
     for c in cards:
         if (
             not isinstance(c, dict)
-            or set(c) - {"title", "args", "size", "refresh"}
+            or set(c) - {"title", "args", "size", "refresh", "optional"}
             or not {"title", "args"} <= set(c)
         ):
-            raise _bad("a [[home_card]] needs title and args (size and refresh are optional)")
+            raise _bad("a [[home_card]] needs title and args (size, refresh and optional may be left out)")
         if not _text_ok(c["title"], 40) or not c["title"].strip():
             raise _bad("home_card title is at most 40 plain characters")
         if not _args_ok(c["args"]):
@@ -1627,6 +1727,8 @@ def _check_places(m: dict) -> None:
         r = c.setdefault("refresh", 300)
         if isinstance(r, bool) or not isinstance(r, int) or not 30 <= r <= 86400:
             raise _bad("home_card refresh is 30 to 86400 seconds")
+        if not isinstance(c.setdefault("optional", False), bool):
+            raise _bad("home_card optional is true or false")
     panels = m.setdefault("ticket_panel", [])
     if not isinstance(panels, list) or len(panels) > 2:
         raise _bad("ticket_panel has at most 2 panels")
@@ -1667,6 +1769,30 @@ def _check_about(m: dict) -> None:
         raise _bad("about turn_on is helpers or person")
 
 
+def _check_machine_words(m: dict) -> None:
+    """`commands` (ORCH-4479): at most 2 more top-level words the add-on brings (`orch server ...` runs
+    `<run> server ...`), never a core word or its own name; only an add-on shipped with orch gets one
+    (checked at routing). `outside_workspace`: its first words that also run where no workspace is."""
+    words = m.get("commands", [])
+    if not isinstance(words, list) or len(words) > 2 or not all(isinstance(w, str) and NAME_RE.match(w)
+                                                                for w in words):  # fmt: skip
+        raise _bad("commands lists at most 2 command words (lowercase letters, digits, dashes)")
+    for w in words:
+        if w in RESERVED or w == m["name"]:
+            raise _bad(f"commands cannot take '{w}': it is a core command or the add-on's own name")
+    outside = m.get("outside_workspace", [])
+    if not isinstance(outside, list) or len(outside) > 8 or not all(isinstance(w, str) and NAME_RE.match(w)
+                                                                   for w in outside):  # fmt: skip
+        raise _bad("outside_workspace lists at most 8 of the add-on's first command words")
+    bad = outside_word_bad(outside)
+    if bad:
+        raise _bad(f"outside_workspace cannot take '{bad}': it starts or acts in a workspace")
+
+
+def outside_word_bad(words: list[str]) -> str | None:
+    return next((w for w in words if w in ("start", "restart", "stop", "act")), None)
+
+
 def _check_rule_area(m: dict) -> None:
     """[rule_area] (ORCH-4334): the add-on's place on the page of who changed what helpers may do.
     id, label, who (who can change it), page (a dashboard link, '#...'), page_label, and the optional
@@ -1689,6 +1815,30 @@ def _check_rule_area(m: dict) -> None:
     for key in ("now", "past"):
         if key in a and not _args_ok(a[key]):
             raise _bad(f'rule_area {key} is the command after orch <name>, e.g. ["rules", "now"]')
+
+
+def _check_replaces(m: dict) -> None:
+    """[replaces.<old name>] (ORCH-4795): this add-on took over a part of one that left orch. commands = the
+    old commands it answers for one release; title and text = the Home row of a workspace that had only the
+    old one."""
+    r = m.get("replaces")
+    if r is None:
+        return
+    if not isinstance(r, dict) or not r or not all(NAME_RE.match(n) for n in r):
+        raise _bad("[replaces.<name>] names an add-on that left orch")
+    for spec in r.values():
+        if not isinstance(spec, dict) or set(spec) - {"commands", "title", "text"}:
+            raise _bad("[replaces.<name>] has commands, title and text")
+        cmds = spec.setdefault("commands", [])
+        if (
+            not isinstance(cmds, list)
+            or len(cmds) > 8
+            or not all(isinstance(c, str) and re.fullmatch(r"[a-z][a-z-]{0,20}", c) for c in cmds)
+        ):
+            raise _bad("[replaces.<name>] commands is a short list of command words")
+        for key, n in (("title", 60), ("text", 200)):
+            if key in spec and not _text_ok(spec[key], n):
+                raise _bad(f"[replaces.<name>] {key} is at most {n} plain characters")
 
 
 def parse_manifest(file: Path, core: bool = False) -> dict:
@@ -1774,18 +1924,41 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         d["order"] = order
     _check_about(m)
     _check_rule_area(m)
+    _check_replaces(m)
     _check_permissions(m)
     _check_places(m)
+    _check_machine_words(m)
     if "min_orch" in m and not (isinstance(m["min_orch"], str) and MIN_ORCH_RE.fullmatch(m["min_orch"])):
         raise _bad('min_orch is a version such as "0.30"')
     _check_selfcheck(m)
+    _check_selfcheck(m, "watch")
+    _check_setup_check(m)
+    _check_manager_task(m)
     if "merge_queue" in m:
         q = m["merge_queue"]
         if not isinstance(q, dict) or set(q) != {"read", "add"} or not all(map(_args_ok, q.values())):
             raise _bad("[merge_queue] needs read and add command arguments")
     _check_setup(m)
-    _check_run_card(m)
+    _check_mcp_server(m)
+    from orch import runcard  # [[run_card]] is checked beside what runs it
+
+    if bad := runcard.manifest_problem(m, _text_ok):
+        raise _bad(bad)
     _check_chat_notes(m)
+    if "offer" in m:  # ORCH-6421: what it can do for a new ticket
+        from orch import offers
+
+        if bad := offers.problem(m["offer"]):
+            raise _bad(bad)
+    rc = m.get("read_commands")
+    if rc is not None and not (
+        isinstance(rc, list)
+        and len(rc) <= 32
+        and all(isinstance(r, str) and _args_ok(r.split()) and " ".join(r.split()) == r for r in rc)
+    ):
+        raise _bad(
+            'read_commands lists at most 32 commands after orch <name>, such as "list" or "script list"'
+        )
     tv = m.get("ticket_view", [])
     if not isinstance(tv, list) or len(tv) > 8:
         raise _bad("ticket_view has at most 8 rows")
@@ -1808,9 +1981,20 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         "ticket_ext_inert",
         "checks_own_stop",
         "before_start",
+        "starts_waiting",
+        "reads_record",
+        "ticket_text",
     ):
         if not isinstance(m.setdefault(key, False), bool):
             raise _bad(f"{key} is true or false")
+    if "before_start_required" in m:
+        key = m["before_start_required"]
+        if not m["before_start"] or not isinstance(key, str) or not SWITCH_RE.fullmatch(key):
+            raise _bad("before_start_required names one of its own settings and needs before_start = true")
+    if "before_answer" in m:
+        key = m["before_answer"]
+        if not m["before_start"] or not isinstance(key, str) or not SWITCH_RE.fullmatch(key):
+            raise _bad("before_answer names one of its own settings and needs before_start = true")
     gi = m.setdefault("gitignore", [])
     ok_gi = (
         isinstance(gi, list)
@@ -1881,7 +2065,7 @@ def _manifest_file(module: str) -> Path | None:
 
 def core_manifests() -> dict[str, dict]:
     base = Path(__file__).resolve().parent / "builtin"
-    return {n: parse_manifest(base / n / MANIFEST, core=True) for n in CORE_ADDONS}
+    return {n: _installed_manifest(base / n / MANIFEST, core=True) for n in CORE_ADDONS}
 
 
 def bundled_manifests() -> dict[str, dict]:
@@ -1929,9 +2113,59 @@ def shipped_recommended(fetch: bool = True) -> dict[str, dict]:
     return {n: m for n, m in shipped_available(fetch).items() if m.get("recommended")}
 
 
+_MANIFESTS: dict[tuple[str, bool], tuple] = {}  # (manifest file, core) -> (read at, marks, the manifest)
+MANIFEST_FOR = 60.0
+
+
+def _manifest_marks(file: Path, skill: str) -> list:
+    """The time, size and inode of what an install or an update of a package replaces."""
+    out = []
+    for p in (file, file.parent, file.parent / skill, file.parent / skill / "SKILL.md"):
+        st = p.stat()
+        out.append((st.st_mtime_ns, st.st_size, st.st_ino))
+    return out
+
+
+def _installed_manifest(file: Path, core: bool = False) -> dict:
+    """parse_manifest of an installed package, kept for MANIFEST_FOR seconds while its files stay the same.
+    A dashboard state build asked for all of them eight times, with every path of every skill folder resolved:
+    a tenth of what the dashboard used (ORCH-5741)."""
+    key, now = (str(file), core), time.monotonic()
+    had = _MANIFESTS.get(key)
+    if had and now - had[0] < MANIFEST_FOR:
+        with contextlib.suppress(OSError):
+            if _manifest_marks(file, had[2]["skill"]) == had[1]:
+                return copy.deepcopy(had[2])
+    m = parse_manifest(file, core=core)
+    with contextlib.suppress(OSError):
+        _MANIFESTS[key] = (now, _manifest_marks(file, m["skill"]), copy.deepcopy(m))
+    return m
+
+
+def _preinstalled(entry: dict) -> dict | None:
+    """The manifest of a built-in add-on whose package is already in orch's own environment (one entry point,
+    a manifest that agrees, the same version when one was asked for), else None."""
+    eps = _entry_points()
+    eps = list(eps.items()) if isinstance(eps, dict) else list(eps)
+    mods = [m for n, m in eps if n == entry["name"]]
+    if len(mods) != 1 or (f := _manifest_file(mods[0])) is None:
+        return None
+    try:
+        m = parse_manifest(f)
+    except Refused:
+        return None
+    if m["name"] != entry["name"] or m["run"] != mods[0]:
+        return None
+    return m if entry["version"] in (UNKNOWN_VERSION, m["version"]) else None
+
+
+_CACHE_RESET = threading.Lock()
+
+
 def discover() -> dict[str, dict]:
     """Every installed add-on with a valid manifest, by name (the built-in core ones included)."""
-    importlib.invalidate_caches()
+    with _CACHE_RESET:  # two threads in it at once: a KeyError inside Python now and then (ORCH-5775)
+        importlib.invalidate_caches()
     eps = _entry_points()
     eps = list(eps.items()) if isinstance(eps, dict) else list(eps)
     names = [n for n, _ in eps]
@@ -1946,7 +2180,7 @@ def discover() -> dict[str, dict]:
         if f is None:
             continue
         try:
-            m = parse_manifest(f)
+            m = _installed_manifest(f)
         except Refused:
             continue
         if m["name"] != name or m["run"] != module:  # the entry point must say what the manifest says
@@ -1974,6 +2208,16 @@ def command(m: dict, *args: str) -> list[str]:
     if m.get("script"):
         return [sys.executable, "-I", m["script"], *args]
     return [python_of(m), "-P", "-m", m["run"], *args]
+
+
+def load_check(m: dict) -> list[str]:
+    """The command that only loads an add-on's code, the same way `command` starts it (for orch doctor): the
+    package is imported; the one file of an add-on made in a workspace is read and run up to its commands
+    (it has no package to import; ORCH-5455)."""
+    if m.get("script"):
+        code = "import runpy, sys; runpy.run_path(sys.argv[1], run_name='orch_load_check')"
+        return [sys.executable, "-I", "-c", code, m["script"]]
+    return [python_of(m), "-P", "-c", f"import {m['run']}"]
 
 
 def python_of(m: dict | None) -> str:
@@ -2010,16 +2254,152 @@ def consent_path() -> Path:
     return home() / "consent.json"
 
 
-def _consents() -> list[dict]:
+DAMAGED = ".damaged"  # consent.json.damaged, consent.json.damaged-2 ...: copies kept before a repair
+
+
+def _read_consents() -> tuple[list[dict], str | None, bytes | None]:
+    """(entries, what is wrong with the file or None, the bytes of a damaged file or None). A damaged file
+    (cut off by a crash, a full disk or a sync) still gives every entry that is whole: one bad end
+    does not turn every add-on off in every workspace (ORCH-5696). Wrong and no bytes: it did not open."""
     try:
-        data = json.loads(consent_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = consent_path().read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return [], None, None
+    except OSError as e:
+        return [], e.strerror or type(e).__name__, None
+    text = raw.decode("utf-8", "replace")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        data = None
+    if isinstance(data, list):
+        return [e for e in data if isinstance(e, dict)], None, None
+    whole, at, read = [], text.find("{"), json.JSONDecoder()
+    while at >= 0:
+        end = at + 1
+        try:
+            e, end = read.raw_decode(text, at)
+        except (ValueError, RecursionError):
+            e = None
+        if isinstance(e, dict) and all(
+            isinstance(e.get(k), str) for k in ("workspace_id", "workspace", "name")
+        ):
+            whole.append(e)
+        at = text.find("{", end)
+    return whole, "it is damaged", raw
+
+
+def _consents() -> list[dict]:
+    return _read_consents()[0]
+
+
+def _damaged_copies() -> list[Path]:
+    p = consent_path()
+    try:
+        return sorted(p.parent.glob(f"{p.name}{DAMAGED}*"))
+    except OSError:
         return []
-    return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
+
+
+def _went_off(root: Path, copies: list[Path] | None) -> list[str]:
+    """The add-ons this workspace lists that have no entry on this computer. `copies`: only when the workspace
+    is older than the last damage; one set up later (a fresh clone) lost nothing by it."""
+    try:
+        if read_local_id(root) is None:
+            return []
+        if copies is not None:
+            made = (root / ".orch" / ".local-id").stat().st_mtime
+            if not copies or made > max(c.stat().st_mtime for c in copies):
+                return []
+    except OSError:
+        return []
+    return sorted(n for n in listed(root) if not _stale_consent(root, n))
+
+
+def _record_words() -> str:
+    from orch import macfolders
+
+    return f"The record of the add-ons turned on on this computer ({macfolders.shown(consent_path())})"
+
+
+def _closed(why: str) -> dict:
+    return {
+        "kind": "closed",
+        "text": f"{_record_words()} cannot be opened: {why}. So every add-on shows as off.",
+        "fix": "Close the program that holds the file or make it readable for you, then try again.",
+        "off": [],
+    }
+
+
+def consent_problem(root: Path | None = None) -> dict | None:
+    """{"kind", "text", "fix", "off"} when the record of the add-ons turned on on this computer cannot be read
+    or is damaged, or was damaged and add-ons of this workspace are off since then; else None (ORCH-5696)."""
+    from orch import macfolders
+
+    _, why, raw = _read_consents()
+    what = _record_words()
+    if why and raw is None:
+        return _closed(why)
+    copies = _damaged_copies()
+    if not why and not copies:
+        return None
+    off = _went_off(root, None if why else copies) if root is not None else []
+    if not why and not off:
+        return None
+    text = f"{what} {'is' if why else 'was'} damaged."
+    if off:
+        text += f" Off here because of it: {', '.join(off)}."
+    if not why:
+        text += f" The damaged file is kept: {macfolders.shown(copies[-1])}."
+    if off:
+        fix = f"Turn on again: orch addon add {' '.join(off)}"
+    else:
+        on = sorted(active(root)) if root is not None else []
+        fix = (
+            "To repair it, turn one add-on on again in a workspace: "
+            f"orch addon add {on[0] if on else '<name>'} (the damaged file is kept)"
+        )
+    return {"kind": "damaged" if why else "repaired", "text": text, "fix": fix, "off": off}
+
+
+def _consents_to_change() -> list[dict]:
+    """The entries, for a caller that saves them changed. Refused while the record cannot be opened: what is
+    saved then would lose every entry in it."""
+    entries, why, raw = _read_consents()
+    if why and raw is None:
+        bad = _closed(why)
+        raise Refused(f"{bad['text']} Nothing was changed. {bad['fix']}")
+    return entries
+
+
+def _keep_damaged() -> None:
+    """A copy of a damaged record beside it, before the repaired one takes its place (never over a copy)."""
+    raw = _read_consents()[2]
+    if raw is None:
+        return
+    copies = _damaged_copies()
+    if any(c.read_bytes() == raw for c in copies):
+        return
+    p, n = consent_path(), 1
+    while True:
+        f = p.with_name(f"{p.name}{DAMAGED}{'' if n == 1 else f'-{n}'}")
+        try:
+            with open(f, "xb") as out:
+                try:
+                    out.write(raw)
+                    out.flush()
+                except OSError:
+                    out.close()
+                    f.unlink(missing_ok=True)  # half a copy is none; the damaged file itself stays
+                    raise
+            return
+        except FileExistsError:
+            n += 1
 
 
 def _write_consents(items: list[dict]) -> None:
     consent_path().parent.mkdir(parents=True, exist_ok=True)
+    _keep_damaged()
     _write_atomic(consent_path(), json.dumps(items, indent=2))
 
 
@@ -2270,25 +2650,42 @@ def _record_for(root: Path, name: str, wid: str, reg: list[dict] | None = None) 
     return rec
 
 
+def _said_here(e: dict, root: Path, wid: str | None, name: str) -> bool:
+    """A yes to `name` in this workspace. A duplicated folder has the same workspace id as the first one: each
+    has its own yes, so the duplicate never turns an add-on on or off there."""
+    if e.get("workspace_id") != wid or e.get("name") != name:
+        return False
+    other = e.get("workspace")
+    try:  # by identity: on macOS and Windows one folder has several spellings
+        if not isinstance(other, str) or os.path.samefile(other, root):
+            return True
+        return read_local_id(Path(other)) != wid
+    except (OSError, ValueError):
+        return True  # gone or not readable: never a yes that outlives a no
+
+
 def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None:
     """The user turned `name` on in this workspace, on THIS machine (not from a file that arrived by git).
     reg: the add-on list as it will be once a pending install is done (default: as it is now)."""
+    from orch import config
+
+    config.switches_here(root)  # ORCH-5821: its changeover reads the earlier yeses, never this one
     wid = workspace_id(root, create=True)
     rec = _record_for(root, name, wid, reg)
     # replace this workspace's record; prune records of workspaces that no longer exist
     keep = [
         e
-        for e in _consents()
+        for e in _consents_to_change()
         if isinstance(e.get("workspace"), str)
         and Path(e["workspace"]).is_dir()
-        and not (e.get("workspace_id") == wid and e.get("name") == name)
+        and not _said_here(e, root, wid, name)
     ]
     _write_consents([*keep, rec])
 
 
 def drop_consent(root: Path, name: str) -> None:
     wid = workspace_id(root)
-    _write_consents([e for e in _consents() if not (e.get("workspace_id") == wid and e.get("name") == name)])
+    _write_consents([e for e in _consents_to_change() if not _said_here(e, root, wid, name)])
 
 
 def _stale_consent(root: Path, name: str) -> bool:
@@ -2337,12 +2734,77 @@ def listed(root: Path) -> dict[str, dict]:
     return {k: v for k, v in a.items() if isinstance(k, str) and NAME_RE.match(k) and isinstance(v, dict)}
 
 
+LIST_FILE = ".orch/addons.json"
+
+
+def list_problem(root: Path) -> dict | None:
+    """{"file", "text", "fix"} when .orch/addons.json is there but cannot be read (cut in half by a sync, a
+    git conflict, held by another program), else None. listed() answers {} for such a file, which reads as
+    "every add-on is off": whoever would then write the list, stop a process or end its own loop asks here
+    first (ORCH-5552)."""
+    try:
+        data = json.loads(activation_path(root).read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as e:
+        why = e.strerror or type(e).__name__
+    except ValueError:  # not JSON, or not UTF-8
+        why = "it is cut off or not complete"
+    else:
+        if isinstance(data, dict) and isinstance(data.get("active", {}), dict):
+            return None
+        why = "it does not hold a list of add-ons"
+    return {
+        "file": LIST_FILE,
+        "text": f"The add-on list {LIST_FILE} cannot be read: {why}.",
+        "fix": (
+            "Bring back a good copy of it (from git or a backup), or delete it and turn your add-ons on "
+            "again: orch addon add <name>"
+        ),
+    }
+
+
+def list_readable(root: Path, done: str = "Nothing was changed.") -> None:
+    """Refuse, with the file and the way back, when the add-on list cannot be read: before a command that
+    would save the list (and lose the entries it could not read) or act on "nothing is on"."""
+    bad = list_problem(root)
+    if bad:
+        raise Refused(f"{bad['text']} {done} {bad['fix']}")
+
+
+def still_on(root: Path, name: str) -> bool:
+    """For an add-on's background process: is it still turned on here? Also yes while the add-on list
+    cannot be read, so a damaged file ends no running process."""
+    return name in active(root) or list_problem(root) is not None
+
+
+def _check_mcp_server(m: dict) -> None:
+    """[mcp_server] (ORCH-4535): one program server of the add-on's own that every helper run gets."""
+    s = m.get("mcp_server")
+    if s is None:
+        return
+    if not (
+        isinstance(s, dict)
+        and not set(s) - {"name", "args", "platforms", "needs", "blocked_tools"}
+        and isinstance(s.get("name"), str)
+        and re.fullmatch(r"orch-[a-z0-9-]{1,30}", s["name"])
+        and _args_ok(s.get("args"))
+        and all(
+            isinstance(s.get(k, []), list)
+            and all(isinstance(x, str) and re.fullmatch(r"[a-z0-9_-]{1,30}", x) for x in s.get(k, []))
+            for k in ("platforms", "needs", "blocked_tools")
+        )
+    ):
+        raise _bad("[mcp_server] has a name starting with orch-, args, and only known keys next to them")
+
+
 def active(root: Path) -> dict[str, dict]:
     """The switch: listed in .orch/addons.json AND turned on by the user on this machine (consent record)."""
     return {k: v for k, v in listed(root).items() if consented(root, k)}
 
 
 def _save_active(root: Path, a: dict[str, dict]) -> None:
+    list_readable(root)  # never over a list that could not be read: `a` would lack its entries
     p = activation_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
     procs.write_text_atomic(p, json.dumps({"active": a}, indent=2) + "\n")
@@ -2367,10 +2829,21 @@ def not_on_message(root: Path, name: str) -> str:
             "Settings, Add-ons, Made here, Turn on."
         )
     if name in listed(root):
-        return (
-            f"Add-on {name} is listed for this workspace but not turned on here. "
-            f"Turn it on: orch addon add {name}"
-        )
+        from orch import home as orch_home
+
+        state, old = orch_home.binding_check(root)
+        if state == "moved":
+            return orch_home.moved_words(old)
+        if state == "copy":
+            return (
+                f"This folder is a copy of {old}, so {name} is off here. Work in {old}, or turn it on here "
+                f"too: orch addon add {name}"
+            )
+        here = f"Add-on {name} is listed for this workspace but not turned on here."
+        bad = consent_problem(root)
+        if bad and name not in bad["off"]:  # the record comes first: adding would be refused or not enough
+            return f"{here} {bad['text']} {bad['fix']}"
+        return f"{here} {bad['text'] + ' ' if bad else ''}Turn it on: orch addon add {name}"
     return f"The {name} add-on is not turned on in this workspace. Turn it on: orch addon add {name}"
 
 
@@ -2455,68 +2928,97 @@ def run_setup(root: Path, names) -> list[str]:
     return lines
 
 
-def _check_selfcheck(m: dict) -> None:
-    """[[selfcheck]] of a manifest: what orch runs after an update to see the add-on still works."""
-    sc = m.get("selfcheck", [])
+def _check_selfcheck(m: dict, table: str = "selfcheck") -> None:
+    """[[selfcheck]] of a manifest: what orch runs after an update to see the add-on still works. [[watch]]
+    (same fields, and `status = true`: its line shows in `orch status`): what the watchdog runs every few
+    minutes to see a failure (orch.watchdog)."""
+    sc = m.get(table, [])
     if not isinstance(sc, list) or len(sc) > 3:
-        raise _bad("selfcheck has at most 3 entries")
+        raise _bad(f"{table} has at most 3 entries")
     for row in sc:
         args = row.get("args") if isinstance(row, dict) else None
         if (
             not isinstance(row, dict)
-            or set(row) - {"label", "fails", "args"}
+            or set(row) - {"label", "fails", "args", *(["status"] if table == "watch" else [])}
+            or not isinstance(row.get("status", False), bool)
             or not _text_ok(row.get("label"), 40)
             or not _text_ok(row.get("fails"), 80)
             or not _args_ok(args)
         ):
-            raise _bad("a [[selfcheck]] entry needs label, fails and args (the command after orch <name>)")
-    m["selfcheck"] = sc
+            raise _bad(f"a [[{table}]] entry needs label, fails and args (the command after orch <name>)")
+    m[table] = sc
 
 
-RUN_CARD_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30}")
-RUN_CARD_SLOT = re.compile(
-    r"\{([a-z][a-z0-9_]{0,15})(?::([A-Za-z0-9][A-Za-z0-9_.-]{0,31}(?:\|[A-Za-z0-9][A-Za-z0-9_.-]{0,31}){0,11}))?\}"
-)
+MANAGER_TASK_ID = re.compile(r"[a-z][a-z0-9-]{0,23}")
+MANAGER_LEVELS = ("off", "tell", "ask", "alone")
 
 
-def _check_run_card(m: dict) -> None:
-    """[[run_card]] of a manifest: the exact `orch <name> ...` commands a run card may run for the person
-    (runcard.py). `args` words are literal or a slot: {name} (one value) or {name:a|b} (one of these);
-    `changes` (the add-on's words, may name a slot) and optional `undo` (words after orch <name>)."""
-    rc = m.get("run_card", [])
-    if not isinstance(rc, list) or len(rc) > 8:
-        raise _bad("run_card has at most 8 entries")
-    bad = "a [[run_card]] entry needs args (the command after orch <name>), changes and optionally undo"
-    for row in rc:
-        if not isinstance(row, dict) or set(row) - {"args", "changes", "undo"}:
-            raise _bad(bad)
-        args, undo = row.get("args"), row.get("undo", [])
+def _manager_setting_ok(row: dict) -> bool:
+    """The switch the job had before the Manager, with the commands that turn it on and off: all or none."""
+    if not {"setting", "on", "off"} & set(row):
+        return True
+    s = row.get("setting")
+    if not isinstance(s, dict) or set(s) != {"where", "key", "default"} or not isinstance(s["default"], bool):
+        return False
+    key = {"workspace": r"[a-z_]{1,40}\.[a-z_]{1,40}", "computer": r"[a-z_]{1,40}"}.get(str(s["where"]))
+    named = key is not None and isinstance(s["key"], str) and re.fullmatch(key, s["key"]) is not None
+    return named and _args_ok(row.get("on")) and _args_ok(row.get("off"))
+
+
+def _check_manager_task(m: dict) -> None:
+    """[[manager_task]] of a manifest (ORCH-4698): a job of the add-on that is a task of the Manager while it
+    is on (managerparts.py). Alone needs the job's own switch, Asks first the command that does it."""
+    rows = m.get("manager_task", [])
+    if not isinstance(rows, list) or len(rows) > 4:
+        raise _bad("manager_task has at most 4 entries")
+    need = {"id", "title", "does", "every", "levels", "look"}
+    for row in rows:
+        levels = row.get("levels") if isinstance(row, dict) else None
         if (
-            not isinstance(args, list)
-            or not 1 <= len(args) <= 8
-            or not isinstance(undo, list)
-            or len(undo) > 8
+            not isinstance(row, dict)
+            or not need <= set(row)
+            or set(row) - need - {"may", "do", "setting", "on", "off"}
+            or not isinstance(row["id"], str)
+            or not MANAGER_TASK_ID.fullmatch(row["id"])
+            or not _text_ok(row["title"], 60)
+            or not _text_ok(row["does"], 200)
+            or isinstance(row["every"], bool)
+            or not isinstance(row["every"], int)
+            or not 10 <= row["every"] <= 1440
+            or not isinstance(levels, list)
+            or levels != [k for k in MANAGER_LEVELS if k in levels]
+            or not {"off", "tell"} <= set(levels)
+            or ("ask" in levels) != ("do" in row)
+            or ("alone" in levels) != ("setting" in row)
+            or row.get("may", "tell") not in levels
+            or row.get("may") == "alone"
+            or not _args_ok(row["look"])
+            or ("do" in row and not _args_ok(row["do"]))
+            or not _manager_setting_ok(row)
         ):
-            raise _bad(bad)
-        slots = set()
-        for a in args:
-            if not isinstance(a, str):
-                raise _bad(bad)
-            if (s := RUN_CARD_SLOT.fullmatch(a)) and s.group(1) not in slots:
-                slots.add(s.group(1))
-            elif not RUN_CARD_WORD.fullmatch(a):
-                raise _bad(bad)
-        for a in undo:
-            if not isinstance(a, str) or not (
-                RUN_CARD_WORD.fullmatch(a) or ((s := RUN_CARD_SLOT.fullmatch(a)) and s.group(1) in slots
-                                               and not s.group(2))
-            ):  # fmt: skip
-                raise _bad("a [[run_card]] undo uses plain words and the slots its args name")
-        if not _text_ok(row.get("changes"), 120) or any(
-            n not in slots for n in re.findall(r"\{([^}]*)\}", row["changes"])
+            raise _bad(
+                "a [[manager_task]] entry needs id, title, does, every (minutes), levels and look; asking "
+                "needs do, doing it alone needs setting, on and off"
+            )
+    if len({r["id"] for r in rows}) != len(rows):
+        raise _bad("two manager_task entries have the same id")
+    m["manager_task"] = rows
+
+
+def _check_setup_check(m: dict) -> None:
+    """[[setup_check]] of a manifest (ORCH-4729): the add-on's own row in the setup check (setupcheck.py)."""
+    rows = m.get("setup_check", [])
+    if not isinstance(rows, list) or len(rows) > 2:
+        raise _bad("setup_check has at most 2 entries")
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or set(row) != {"label", "args"}
+            or not _text_ok(row["label"], 40)
+            or not _args_ok(row["args"])
         ):
-            raise _bad("a [[run_card]] changes is one plain sentence that names only its own slots")
-    m["run_card"] = rc
+            raise _bad("a [[setup_check]] entry needs label and args (the command after orch <name>)")
+    m["setup_check"] = rows
 
 
 # The Chat's own note kinds (orch.session_steps); an add-on's chat_notes never take one of them.
@@ -2734,27 +3236,119 @@ def _outside(name: str) -> bool:
     )
 
 
-def dispatch(root: Path, name: str, argv: list[str]) -> int:
-    """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess."""
-    from orch import service_guard
+def outside_manifests() -> dict[str, dict]:
+    """For commands outside a workspace: the installed add-ons (discover) plus every shipped add-on that is in
+    orch's own environment without being added through orch. A fleet server's shared orch gets its add-ons
+    from its lock file as root, never through `orch addon add` (found on a Debian 13 test VM, ORCH-4477).
+    Only their outside_workspace words run, and as root only from root-owned files (_machine_ok)."""
+    found = dict(discover())
+    eps = _entry_points()
+    eps = list(eps.items()) if isinstance(eps, dict) else list(eps)
+    names = [n for n, _ in eps]
+    for name, module in eps:
+        if name in found or name not in SHIPPED_ADDONS or names.count(name) > 1:
+            continue
+        f = _manifest_file(module)
+        try:
+            m = parse_manifest(f) if f is not None else None
+        except Refused:
+            m = None
+        if m and m["name"] == name and m["run"] == module and m.get("outside_workspace"):
+            found[name] = m
+    return found
 
-    service_guard.command(root, name, argv[0] if argv else None)
+
+def word_owner(word: str, found: dict[str, dict] | None = None) -> str | None:
+    """The shipped add-on that brings the extra top-level word (`commands`), when exactly one does; two that
+    claim it are refused with both names (no silent pick)."""
+    found = discover() if found is None else found
+    owners = sorted(n for n, m in found.items() if word in m.get("commands", ()) and n in SHIPPED_ADDONS)
+    if len(owners) > 1:
+        raise Refused(f"'orch {word}' is brought by more than one add-on ({', '.join(owners)}). "
+                      f"Use the add-on's own name: orch {owners[0]} {word} ...")  # fmt: skip
+    return owners[0] if owners else None
+
+
+def in_workspace(root: Path | None) -> bool:
+    """A workspace for the add-on switch: the folder has .orch/ (an .agents/ folder alone, as in a home
+    folder of an agent tool, is no workspace)."""
+    return root is not None and (Path(root) / ".orch").is_dir()
+
+
+def _machine_ok(m: dict) -> None:
+    """Run as root outside a workspace: only from root-owned files no one else can change."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    for p in (Path(m["dir"]), Path(python_of(m)).resolve()):
+        for q in (p, *p.parents):
+            try:
+                st = q.stat()
+            except OSError:
+                break
+            if st.st_uid != 0 or st.st_mode & 0o022:
+                raise Refused(f"orch runs {m['name']} as root only from root-owned files no one else can "
+                              f"change: {q} is not. Install orch as root (fleet: /opt/orch).")  # fmt: skip
+            if q == q.parent:
+                break
+
+
+def _dispatch_outside(name: str, m: dict, argv: list[str]) -> int:
+    """An `outside_workspace` command where the folder is no workspace: from /, without ORCH_ROOT; as root
+    isolated from the environment's Python settings (-I)."""
+    _machine_ok(m)
+    env = {k: v for k, v in os.environ.items() if k != "ORCH_ROOT"}  # as root, -I ignores PYTHON* settings
+    env.update({"ORCH_ADDON": name, "ORCH_BIN": orch_bin(), "PYTHONIOENCODING": "utf-8"})
+    root_user = hasattr(os, "geteuid") and os.geteuid() == 0
+    cmd = [python_of(m), *(["-I"] if root_user else []), "-P", "-m", m["run"], *argv]
+    return subprocess.run(cmd, cwd="/", env=addon_env(m, env)).returncode
+
+
+def dispatch(root: Path, name: str, argv: list[str]) -> int:
+    """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess. An
+    add-on's `outside_workspace` words also run where the folder is no workspace (ORCH-4479)."""
+    from orch import renew, service_guard
+
+    if name not in active(root) and not in_workspace(root):
+        m = outside_manifests().get(name)
+        if m and argv[:1] and argv[0] in m.get("outside_workspace", ()):
+            return _dispatch_outside(name, m, argv)
+    # every word that can be the subcommand: an option in front never hides it from a check (ORCH-5414)
+    lines = service_guard.addon(root, name, argv)
     if name not in active(root):
         raise Refused(not_on_message(root, name))
     m = discover().get(name)
     if m is None:
         raise Refused(f"The {name} add-on is turned on here but is not installed. Run: orch addon add {name}")
+    if m.get("offer"):  # ORCH-6421: what waits for the person's yes on a new ticket
+        from orch import choices, tickets
+
+        asking = os.environ.get("ORCH_TICKET") if os.environ.get("ORCH_RUN") else None
+        choices.hold(root, name, lines, tickets.current_actor(), asking)
     env = _child_env(root, name)
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
     cmd = command(m, *argv)
-    if argv[:1] in (["start"], ["restart"]):
-        return _start_detached(root, name, cmd, env)
-    verb = argv[1] if argv[:1] == ["act"] and len(argv) > 1 else None
-    if verb in m.get("acts", {}):
-        _people_only(name, m["acts"][verb], verb, argv)
-    if argv[:2] == ["act", "refresh"] and "refresh" in m.get("acts", {}):
+    if any(line[0] in ("start", "restart") for line in lines):
+        code = _start_detached(root, name, cmd, env)
+        if code == 0 and m.get("background"):
+            from orch import services
+
+            services.note_started(root, name)  # in the list of what runs, as after `orch start` (#6761)
+        return code
+    # the verb too is read behind options (`act --json on`)
+    verbs = [v[0] for line in lines if line[0] == "act" for v in service_guard.addon_lines(line[1:])]
+    for verb in verbs:
+        if verb in m.get("acts", {}):
+            _people_only(name, m["acts"][verb], verb, argv)
+    if "refresh" in verbs and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
-    return subprocess.run(cmd, cwd=root, env=env).returncode
+    try:
+        proof = renew.hand_on(name, env, m.get("acts", {}), verbs)
+        return subprocess.run(cmd, cwd=root, env=env, **proof).returncode
+    finally:
+        if argv[:1] not in (["needs"], ["view"]):
+            from orch import needs
+
+            needs.ask_again(root, name)  # the command may have settled what it said it needs (ORCH-5741)
 
 
 def _start_detached(root: Path, name: str, cmd: list[str], env: dict[str, str]) -> int:
@@ -2898,19 +3492,28 @@ def consent_text(m: dict, local: bool) -> str:
     return "\n".join(lines)
 
 
-def _confirm(m: dict, local: bool, yes: bool) -> None:
+def _add_line(asked: list[str]) -> str:
+    return shlex.join(["orch", "addon", "add", *asked, "--yes"])
+
+
+def _confirm(m: dict, local: bool, yes: bool, asked: list[str]) -> None:
+    """`asked`: the names as they were typed, for the line to run when nobody can be asked here."""
     text = consent_text(m, local)
     if yes:
         print(text)
         return
     if not term.is_terminal(sys.stdin):
-        err = Refused(f"{text}\n\nTo add it, run it again with --yes.")
+        err = Refused(f"{text}\n\nTo add {'it' if len(asked) == 1 else 'them'}, run: {_add_line(asked)}")
         err.confirm = True
         raise err
     sys.stderr.write(text + "\nAdd it? [y/N] ")
     sys.stderr.flush()
     if sys.stdin.readline().strip().lower() not in ("y", "yes"):
         raise Refused("Not confirmed. Nothing was changed.")
+
+
+def _no_such_addon(name: str) -> Refused:
+    return Refused(f"There is no add-on '{name}'. See the add-ons: orch addon list")
 
 
 def preview_builtin(name: str) -> dict:
@@ -3121,12 +3724,23 @@ def batched(root: Path) -> set[str]:
     return {c["name"] for c, _ in b.items} if b else set()
 
 
-def add(root: Path, source: str, yes: bool = False, project_only: bool = False) -> None:
-    """Install (if needed) and turn on in this workspace. `source` = built-in name or ./folder."""
+def add(
+    root: Path,
+    source: str,
+    yes: bool = False,
+    project_only: bool = False,
+    asked: list[str] | None = None,
+) -> None:
+    """Install (if needed) and turn on in this workspace. `source` = built-in name or ./folder.
+    `asked` = every name of the same command (several at once), default only this one."""
+    asked = asked or [source]
     note = ignored_source_note()
     if note and note not in _NOTES_SHOWN:  # once per command: init turns on many add-ons in one process
         _NOTES_SHOWN.add(note)
         print(note, file=sys.stderr)
+    meant = _named_like_page(source)
+    if meant and source not in CORE_ADDONS and not any(e["name"] == source for e in registry()):
+        raise Refused(f"The add-on shown as {source} is named {meant}. Turn it on: orch addon add {meant}")
     if project_only:
         if not consented(root, source):
             raise Refused(not_on_message(root, source))
@@ -3135,7 +3749,7 @@ def add(root: Path, source: str, yes: bool = False, project_only: bool = False) 
     batch = _batch_for(root)
     if source in CORE_ADDONS:  # part of orch: nothing to install
         _check_requires(root, core_manifests()[source])
-        _confirm(core_manifests()[source], False, yes)
+        _confirm(core_manifests()[source], False, yes, asked)
         record_consent(root, source)
         if batch is not None:  # turned on with the others, in the order their needs say
             batch.turn_on.append((source, ["addon", "add", source, "--project-only"]))
@@ -3170,7 +3784,7 @@ def add(root: Path, source: str, yes: bool = False, project_only: bool = False) 
             raise Refused(f"{folder} is not an add-on folder (no pyproject.toml).")
         m = folder_manifest(folder)
         _check_requires(root, m)
-        _confirm(m, True, yes)
+        _confirm(m, True, yes, asked)
         entry = {"name": m["name"], "source": str(folder), "version": m["version"]}
         if origin is not None:  # bound to the snapshot's content hash: later reinstalls re-check it
             entry.update({"approved": True, "hash": _LOCAL_ADD_PROVEN, "folder": str(origin)})
@@ -3184,28 +3798,46 @@ def add(root: Path, source: str, yes: bool = False, project_only: bool = False) 
             m = discover().get(name)
             if m:
                 _check_requires(root, m)
-                _confirm(m, known["source"] != "built-in", yes)
+                _confirm(m, known["source"] != "built-in", yes, asked)
         else:
             base = Path(repo()) / "workspace-addons" / name if _is_local(repo()) else None
             if base is not None:
                 if not base.is_dir():
-                    raise Refused(f"There is no built-in add-on '{name}'.")
+                    raise _no_such_addon(name)
                 m = folder_manifest(base)
                 _check_requires(root, m)
-                _confirm(m, False, yes)
+                _confirm(m, False, yes, asked)
+            elif SHIPPED_ADDONS and name not in SHIPPED_ADDONS and name not in (_source_catalog() or ()):
+                raise _no_such_addon(name)  # a newer orch may ship it: its catalog was asked first
             elif yes:
                 m = None
             elif not term.is_terminal(sys.stdin):
-                err = Refused(f"To install the built-in add-on {name}, run it again with --yes.")
+                err = Refused(f"To install the built-in add-on {name}, run: {_add_line(asked)}")
                 err.confirm = True
                 raise err
             else:
                 m = preview_builtin(name)
-                _confirm(m, False, False)
+                _confirm(m, False, False, asked)
             entry = {"name": name, "source": "built-in", "version": m["version"] if m else UNKNOWN_VERSION}
     then = [["addon", "add", entry["name"], "--project-only"]]
     if batch is not None and m is not None:
         batch.requires[entry["name"]] = requires_of(entry["name"], m)
+    # shared: no tool folder of its own, or one this user may not change (a fleet server's /opt/orch venv
+    # has no installer record, so it reads as a normal install; found on a Debian 13 harness VM, ORCH-4482)
+    shared = (_reinstall_plan() is None or not _tool_env_writable()) and not _reinstall_anywhere()
+    if entry not in reg and entry["source"] == "built-in" and shared:
+        # one orch for every user of a server (fleet): the add-on came with that install, which no user may
+        # change, so it is only recorded here (a reinstall would be refused)
+        found = _preinstalled(entry)
+        if found is not None:
+            entry = {**entry, "version": found["version"]}
+            _save_registry([e for e in registry(ships_check=False) if e["name"] != entry["name"]] + [entry])
+            reg = registry()
+        elif _reinstall_plan() is not None:  # a tool folder this user may not change: say so, try nothing
+            raise Refused(
+                f"{entry['name']} is not in the orch this computer shares, and only its admin can add it "
+                "(on a fleet server: list it in the fleet file and run orch fleet apply)."
+            )
     if entry not in reg or entry["name"] not in discover():  # new, changed, or its package is gone
         new = [e for e in reg if e["name"] != entry["name"]] + [entry]
         if batch is not None:  # collected: batch_install records the consents and installs once
@@ -3254,12 +3886,16 @@ def _activate(root: Path, name: str) -> None:
     if m is None:
         raise Refused(f"The add-on '{name}' is not installed or its {MANIFEST} is not valid.")
     _check_requires(root, m)
+    list_readable(root)  # before the skill and the instruction files change
     _apply_project(root, m)
     _set_gitignore(root, name, m["gitignore"])
     a = listed(root)
     prev = a.get(name, {})
     a[name] = {"version": m["version"], "activated_at": prev.get("activated_at") or _now()}
     _save_active(root, a)
+    from orch import addonmoved
+
+    addonmoved.turned_on(root, name)
     skillrender.refresh_skills(root)
     for line in run_setup(root, [name]):
         _say(line)
@@ -3322,12 +3958,13 @@ def _remove_skill_folders(root: Path, name: str) -> None:
     skills.remove_skill(root, f"orch-{name}")
 
 
-def _run_leave(root: Path, name: str, m: dict) -> tuple[int, str] | None:
-    """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run."""
-    env = addon_env(m, {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()})
+def _run_leave(root: Path, name: str, m: dict, *more: str) -> tuple[int, str] | None:
+    """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run. Its
+    output is UTF-8 whatever the code page (_child_env): the line names what it removed (ORCH-5619)."""
+    env = addon_env(m, _child_env(root, name))
     try:
         r = subprocess.run(
-            command(m, "leave", "--json"),
+            command(m, "leave", *more, "--json"),
             cwd=root,
             env=env,
             capture_output=True,
@@ -3366,15 +4003,81 @@ def leave(root: Path, name: str) -> str | None:
     return str(said) if said else None
 
 
-def remove(root: Path, name: str, purge: bool = False) -> None:
+def _left_path(root: Path) -> Path:
+    return root / ".orch" / "run" / "addons-left.json"
+
+
+def _left_read(root: Path) -> dict[str, list[str]]:
+    try:
+        data = json.loads(_left_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        k: [str(n) for n in v]
+        for k, v in data.items()
+        if isinstance(k, str) and NAME_RE.match(k) and isinstance(v, list) and v
+    }
+
+
+def left_behind(root: Path) -> dict[str, list[str]]:
+    """What add-ons that are turned off here still have on this computer (a service entry): {add-on: [names]},
+    as each said when it was turned off (ORCH-5502). An add-on that is off is never run, so `orch uninstall`
+    cannot ask it; this note is how it still names what stays. One that is on again answers for itself."""
+    on = active(root)
+    return {k: v for k, v in _left_read(root).items() if k not in on}
+
+
+def _look_left(root: Path, name: str, m: dict) -> list[str] | None:
+    """`orch <name> leave --look --json`: the names of what its leave step would take away, nothing changed.
+    None when it gave no answer (it does not know the question, or failed): not the same as nothing left."""
+    r = _run_leave(root, name, m, "--look")
+    if r is None or r[0] != 0:
+        return None
+    try:
+        data = json.loads(r[1].strip().splitlines()[-1]) if r[1].strip() else {}
+    except ValueError:
+        return None
+    left = data.get("left") if isinstance(data, dict) else None
+    return [str(n) for n in left] if isinstance(left, list) else None
+
+
+def _note_left(root: Path, name: str, left: list[str]) -> None:
+    notes = _left_read(root)
+    if left:
+        notes[name] = left
+    elif notes.pop(name, None) is None:
+        return
+    p = _left_path(root)
+    if notes:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        procs.write_text_atomic(p, json.dumps(notes, indent=2) + "\n")
+    else:
+        p.unlink(missing_ok=True)
+
+
+def remove(root: Path, name: str, purge: bool = False) -> list[str]:
+    """Turn the add-on off here. Returns the names of what it leaves on this computer (`leave` add-ons)."""
     if not NAME_RE.match(name):
         raise Refused(f"'{name}' is not an add-on name.")
+    list_readable(root)
     a = listed(root)
     if name not in a:
         raise Refused(f"The {name} add-on is not turned on in this workspace.")
+    _consents_to_change()  # before its process stops and its files go
     if purge:
         _purge_check(root, name)  # refuse before anything is changed
     m = discover().get(name) if consented(root, name) else None  # never run a package nobody turned on here
+    # asked while it is still on: once it is off, nothing may run it, not even `orch uninstall` (ORCH-5502)
+    asked = _look_left(root, name, m) if m is not None and m.get("leave") else None
+    # no answer: what was noted before holds
+    left = _left_read(root).get(name, []) if asked is None else asked
+    if purge and left:
+        raise Refused(
+            f"The {name} add-on still has {', '.join(left)} on this computer, and --purge deletes what orch"
+            f" needs to take that away. Turn it off without --purge: orch addon remove {name}"
+        )
     if m is not None and m["background"]:
         env = addon_env(m, {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()})
         # its own "stopped" / "was not running" line is not for the person: the caller prints the summary
@@ -3387,9 +4090,11 @@ def remove(root: Path, name: str, purge: bool = False) -> None:
     del a[name]
     _save_active(root, a)
     drop_consent(root, name)
+    _note_left(root, name, left)
     if purge:
         _purge(root, name)
     skillrender.refresh_skills(root)
+    return left
 
 
 _APP_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
@@ -3413,17 +4118,20 @@ def _retire_removed(root: Path) -> list[str]:
     """Turn off, in this workspace, every add-on of REMOVED_ADDONS it still lists (ORCH-4130). Nothing of the
     person's is deleted: their files and the add-on's folder under .orch/addons stay (that folder may hold the
     keys of a shared link; orch keeps .orch/addons out of git). Lines for the person."""
+    from orch import addonmoved
+
     a = listed(root)
     gone = [n for n in REMOVED_ADDONS if n in a and n not in discover()]
     lines: list[str] = []
+    here = set(active(root)) if gone else set()  # turned on by this person on this computer
     for n in gone:
         _remove_skill_folders(root, n)
         skills.remove_block(root, n, addon=True)
         del a[n]
         drop_consent(root, n)
-        lines.append(
+        lines += addonmoved.retired(root, n, here) or [
             f"The {n} add-on is no longer part of orch and was turned off here. Your files stay as they are."
-        )
+        ]
         apps = _shared_apps(root, n)
         if apps:
             lines.append(
@@ -3498,10 +4206,28 @@ def drop_config_table(root: Path, name: str) -> None:
     _write_atomic(p, "".join(out))
 
 
+def _builtin_tier_here(name: str) -> bool:
+    """The add-on on this computer's list is one of orch's own Built in ones, which can be turned off but not
+    removed (ORCH-5452). Not one from a folder, a link or a workspace that has the same name, and not one orch
+    no longer ships (ORCH-1369): those can be removed."""
+    if tier_of(name).get("tier") != "built-in":
+        return False
+    e = next((e for e in registry(ships_check=False) if e["name"] == name), None)
+    return e is not None and e["source"] == "built-in" and not _no_longer_ships(e)
+
+
 def uninstall(root: Path, name: str) -> None:
     """Remove the package from this machine. Refused while it is on in this workspace."""
-    if name in CORE_ADDONS:
-        raise Refused(f"{name} is part of orch. Turn it off here with: orch addon remove {name}")
+    if name in CORE_ADDONS or _builtin_tier_here(name):
+        off = f"orch addon remove {name}"
+        raise Refused(
+            f"{name} is part of orch: you can turn it off, but not remove it. "
+            + (
+                f"Turn it off here with: {off}"
+                if name in listed(root)
+                else f"It is off here already; to turn it off in another workspace, run there: {off}"
+            )
+        )
     if name in active(root):
         raise Refused(f"The {name} add-on is turned on here. Turn it off first: orch addon remove {name}")
     if not installed_here(name):
@@ -3652,14 +4378,6 @@ def _write_atomic(p: Path, text: str) -> None:
         raise
 
 
-def _stored_sha() -> str | None:
-    try:
-        d = json.loads((home() / "installed.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return _sha_or_none(d.get("sha")) if isinstance(d, dict) else None
-
-
 def _save_installed(sha: str | None, release: int | str | None = None, pending: dict | None = None) -> None:
     """The commit this install came from and, when known, its release (what a person reads: 33 or "33.1").
     pending: no commit was known at install time; the ref and time it was installed from, so the commit and
@@ -3683,7 +4401,7 @@ def _pending_install(started: float) -> dict | None:
         return None
 
 
-def _stored_release() -> int | None:
+def _stored_release() -> int | str | None:
     from orch import updateinfo
 
     return updateinfo.installed()["release"]
@@ -3723,8 +4441,9 @@ def _load_snapshot(root: Path, nonce: str | None) -> dict | None:
         return None
     path.unlink(missing_ok=True)
     d["sha"] = _sha_or_none(d.get("sha"))
-    rel = d.get("release")
-    d["release"] = rel if isinstance(rel, int) and not isinstance(rel, bool) and rel > 0 else None
+    from orch import updateinfo
+
+    d["release"] = updateinfo.as_version(d.get("release"), stored=True)  # 33, or "33.1" for a fix release
     return d
 
 
@@ -3873,7 +4592,6 @@ def _restart_updated(root: Path | None = None, only: set[str] | None = None, aga
     if not by_ws:
         return retired + skipped
     import signal
-    import threading
 
     # The caller may be one of the services we stop (e.g. the dashboard started this update): the terminal or
     # pipe goes away with it. Survive SIGHUP in this process only for the restart (services.start resets it
@@ -3959,7 +4677,7 @@ def _unverified(services, root: Path, name: str, pid: int) -> str | None:
         res = services._call(root, name, m, "status")
     except Exception:  # noqa: BLE001 - a forged folder must not break the update
         return "can't verify"
-    if res.get("running") is not True or res.get("pid") != pid:
+    if res.get("running") is not True or res.get("busy") is True or res.get("pid") != pid:
         return "can't verify"
     return None
 
@@ -3999,6 +4717,12 @@ def _restart_locked(
             names.add(n)
     if not names:
         return [], lines
+    from orch import settingsfile
+
+    bad = settingsfile.problem(root)
+    if bad:  # the start would refuse: the running ones stay up (ORCH-5110)
+        why = f"{bad['text']} {bad['fix']} Then {RESTART_BY_HAND} {root}"
+        return [], [*lines, *(f"{label(n)} not restarted: {why}" for n in sorted(names))]
     try:
         stops = {r["addon"]: r for r in services.stop(root, only=names, restart=True)}
     except Exception as e:
@@ -4040,6 +4764,7 @@ def _restart_locked(
         by = {r["addon"]: r for r in rows}
         for n in list(todo):
             if by.get(n, {}).get("running") and _is_up(services, root, n, olds[n]):
+                lines += [f"{label(n)}: {x}" for x in services.problem_lines(by[n])]
                 todo.discard(n)
                 errors.pop(n, None)
             elif by.get(n, {}).get("error"):
@@ -4055,6 +4780,61 @@ def _restart_locked(
     return [label(n) for n in sorted(stopped - todo)], lines
 
 
+def _refresh_project(root: Path, quiet: bool = False) -> tuple[list[str], list[str], dict]:
+    """Put the installed orch's skills and AGENTS blocks into this workspace: orch's own and those of every
+    add-on that is on here. Returns (what was refreshed, the add-ons that are on, the add-ons found).
+    `quiet`: no line about an add-on that changed on disk (another workspace than the one being worked in)."""
+    done = []
+    if (root / ".orch" / "harness" / "skills" / "orch").is_dir():
+        from orch.init import init
+
+        init(root)
+        done.append("orch")
+    found = discover()
+    a = listed(root)
+    on = sorted(active(root))
+    for n in sorted(set(a) - set(on)):
+        if _stale_consent(root, n) and not quiet:
+            print(
+                f"Add-on {n} changed on disk since you turned it on, so it was not refreshed. "
+                f"Check it, then turn it on again: orch addon add <folder> --yes",
+                file=sys.stderr,
+            )
+    for n in on:
+        m = found.get(n)
+        if m is None:
+            continue
+        _apply_project(root, m)
+        a[n]["version"] = m["version"]
+        done.append(f"orch-{n}")
+    if a:
+        _save_active(root, a)
+    return done, on, found
+
+
+def _refresh_other_workspaces(root: Path) -> list[str]:
+    """ORCH-5317: one update replaces the code of every workspace on this computer (_restart_updated restarts
+    their services), so the skills of the other registered workspaces are refreshed with it; otherwise their
+    helpers work with the new code by the old instructions. Only a folder that still is an orch workspace
+    with the orch skill in place. Returns one line per workspace that could not be refreshed; one workspace
+    never stops the update or the others."""
+    here = root.resolve()
+    lines = []
+    for ws in sorted(_registered_workspaces(None) - {here}):
+        if not (ws / ".orch" / "harness" / "skills" / "orch").is_dir() or not _orch_dir_is_plain(ws):
+            continue
+        try:
+            _refresh_project(ws, quiet=True)
+        except Exception as e:  # noqa: BLE001 - see the docstring
+            from orch import services
+
+            lines.append(
+                f"The orch skills in {ws.name} are still the old ones ({services._printable(e)}). "
+                f"Run orch update in {ws}"
+            )
+    return lines
+
+
 def update(
     root: Path,
     project_only: bool = False,
@@ -4067,10 +4847,11 @@ def update(
 ) -> list[str]:
     """Reinstall orch + every installed add-on together, then refresh this project's skills and blocks.
     after_install: the install script just put a bare orch in place; put the registered add-ons back."""
-    if after_install:
-        from orch import updateinfo
+    from orch import updateinfo
 
-        sha_now = _source_sha() or _sha_or_none(updateinfo.origin_sha())  # no network: what uv recorded
+    if after_install:
+        # what the installed code says, else the source's newest, else (no network) what uv recorded
+        sha_now = updateinfo.built()["sha"] or _source_sha() or _sha_or_none(updateinfo.origin_sha())
         import time
 
         _save_installed(
@@ -4081,11 +4862,16 @@ def update(
         reg = _current_registry()
         if reg:
             names = ", ".join(e["name"] for e in reg)
-            if _reinstall(reg, save=True, then=[], root=root, done=f"add-ons installed again: {names}"):
+            done = f"add-ons installed again: {names}"
+            if _reinstall(reg, save=True, then=[], root=root, done=done, swapped=True):
                 print("Add-ons installed again: " + names)
+        elif lines := _restart_updated(root):  # no add-on to put back; a part of orch itself may run
+            _say("\n".join(lines))
         return []
     if not project_only:
         import time
+
+        from orch import updatenotes
 
         nonce = secrets.token_hex(16)
         snapshot = {
@@ -4094,8 +4880,9 @@ def update(
             "time": time.time(),
             "orch": _orch_version(),
             "addons": {e["name"]: e["version"] for e in registry()},
-            "sha": _stored_sha(),
+            "sha": updateinfo.installed()["sha"],
             "release": _stored_release(),
+            "notes": updatenotes.ids(),
         }
         before_path = home() / "update-before.json"
         _write_atomic(before_path, json.dumps(snapshot))
@@ -4130,43 +4917,32 @@ def update(
     if notes is not None:
         notes.extend(gone_lines)
     before = _load_snapshot(root, nonce)
-    done = []
-    if (root / ".orch" / "harness" / "skills" / "orch").is_dir():
-        from orch.init import init
-
-        init(root)
-        done.append("orch")
-    found = discover()
-    a = listed(root)
-    on = sorted(active(root))
-    for n in sorted(set(a) - set(on)):
-        if _stale_consent(root, n):
-            print(
-                f"Add-on {n} changed on disk since you turned it on, so it was not refreshed. "
-                f"Check it, then turn it on again: orch addon add <folder> --yes",
-                file=sys.stderr,
-            )
-    for n in on:
-        m = found.get(n)
-        if m is None:
-            continue
-        _apply_project(root, m)
-        a[n]["version"] = m["version"]
-        done.append(f"orch-{n}")
-    if a:
-        _save_active(root, a)
+    done, on, found = _refresh_project(root)
+    # ORCH-5317: the new code runs in every workspace of this orch home, so their skills follow it too
+    other_lines = _refresh_other_workspaces(root)
+    if other_lines and not json_output:
+        _say("\n".join(other_lines))
+    if notes is not None:
+        notes.extend(other_lines)
     setup_lines = run_setup(root, [n for n in on if n in found])
     if setup_lines and not json_output:
         _say("\n".join(setup_lines))
     if notes is not None:
         notes.extend(setup_lines)
-    sha = _source_sha()
+    # the commit of the code that now runs; the source may answer with another one (ORCH-6673)
+    sha = updateinfo.built()["sha"] or _source_sha()
     if before is not None:
         lines, _changed = _update_lines(before, found, sha)
-        from orch import updateinfo
+        from orch import updatenotes
 
         new_release, more = updateinfo.after_update(before.get("sha"), before.get("release"), sha, root)
         lines += more  # "Updated orch 15 → 16", then what changed
+        if arrived := updatenotes.arrived(before.get("notes")):
+            lines += [updatenotes.HEADING, *[f"  - {t}" for t in arrived]]
+        # No commit answer: drop the old number so it is not shown for the new code; remember what was
+        # installed so the commit and release are looked up once GitHub answers again. Written before the
+        # restart, which can take the process that started this update with it (ORCH-6673).
+        _save_installed(sha, new_release, None if sha else _pending_install(before["time"]))
         if not json_output:
             _say("\n".join(lines))
         restart_lines = _restart_updated(root)  # whatever changed: what runs is the old install
@@ -4188,7 +4964,4 @@ def update(
             if entry["name"] in found:
                 entry["version"] = found[entry["name"]]["version"]
         _save_registry(reg)
-        # No commit answer: drop the old number so it is not shown for the new code; remember what was
-        # installed so the commit and release are looked up once GitHub answers again.
-        _save_installed(sha, new_release, None if sha else _pending_install(before["time"]))
     return done

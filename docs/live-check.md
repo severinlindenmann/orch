@@ -72,8 +72,11 @@ failed. The program exits 0 when `ok` is `true` and 1 otherwise, with one except
 when every failed check is no connection at all (timed out, refused, no route, name not found; never an HTTP
 answer or a TLS fault), the result also has `"unreachable": true` and a `network` line (the machine's own public address and the time, for the server team to look for its packets; each server address and
 two other sites, each `reached`, `timed out` or `no route`), and the program exits 3. `live-check.yml` then
-runs the check on three fresh GitHub machines at the same moment. The run is red when none of them gets a connection
-(a real outage) or when one that does finds a fault. From 13 to 22 Dec, 35 of 49 checks from GitHub's Amazon machines
+runs the check on three fresh GitHub machines at the same moment. The run is red when one that gets a connection
+finds a fault, or when none gets one and at least one of the four was not an Amazon machine (a real outage). When all
+four were Amazon machines the run only warns that nothing was checked: that traffic is lost before it reaches the
+server, and the owner wants no alarm for it (22 Dec). GitHub does not let a job choose the machine, so each one reads
+its maker from `/sys/class/dmi/id/sys_vendor`. From 13 to 22 Dec, 35 of 49 checks from GitHub's Amazon machines
 and 9 of 204 from its Microsoft machines got no IPv4 connection, mostly while the next machine did.
 
 ## Admin pages stay private

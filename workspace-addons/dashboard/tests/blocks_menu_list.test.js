@@ -207,3 +207,39 @@ test('a chip in the quiet line shortens with an ellipsis instead of being cut of
   const css = require('node:fs').readFileSync(require.resolve('../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
   assert.match(css, /\.mrow-sub \.chip\{[^}]*text-overflow:ellipsis/);
 });
+
+test('on the phone a switch and its word go under the text as one pair, with room to the edge (ORCH-6542)', () => {
+  const css = require('node:fs').readFileSync(require.resolve('../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  const phone = css.split('\n').find(l => l.startsWith('@media(max-width:600px)') && l.includes('.acc-li>.switch-text')) || '';
+  assert.match(phone, /\.li-row:has\(~\.switch-text\)\{flex:1 1 100%/);
+  assert.match(phone, /\.switch-text\{margin:0 0 var\(--s3\) auto\}/);
+  assert.match(phone, /~\.switch\{margin:0 var\(--s4\) var\(--s3\) 0\}/);
+});
+
+test('after a refresh that puts a new row on top, "…" opens the menu of the row it stands in, with its state now (ORCH-5476)', () => {
+  // the page merges a redraw into the rows it shows (app.js sync): the old nodes stay, with their handlers, and get
+  // the new texts and attributes
+  const merge = (live, fresh) => {
+    live.className = fresh.className; live.text = fresh.text; live.attrs = {...fresh.attrs}; live.dataset = {...fresh.dataset};
+    fresh.kids.forEach((k, i) => { if (live.kids[i]) merge(live.kids[i], k); else live.append(k); });
+  };
+  const draw = items => B.render([{type: 'list', title: 'This week', menu: true, count: items.length, items}], {links: true});
+  const body = document.body, seen = [];
+  document.body = {append: d => { d.querySelector = () => null; seen.push(d); }};
+  try {
+    const page = draw([app('poll'), app('board')]);
+    merge(page, draw([app('new-page'), {...app('poll'), detail: [{label: 'State', value: 'Stopped'}]}, app('board')]));
+    const more = page.cls('mrow-more');
+    assert.deepEqual(more.map(b => b.attrs['aria-label']), ['More for new-page', 'More for poll', 'More for board']);
+    more.forEach(b => b.onclick());
+    assert.deepEqual(seen.map(d => d.attrs['aria-label']), ['new-page', 'poll', 'board']);
+    assert.match(seen[1].textContent, /StateStopped/);
+  } finally { document.body = body; }
+});
+
+test('each list says which one it is, so a refresh without the list above it keeps the fold and sort buttons on their own list (ORCH-5074)', () => {
+  // the page merges a redraw by data-key (app.js nodeKey): without one, lists are matched by their place
+  const keys = lists => draw(lists).cls('blk-menu').map(s => s.dataset.key);
+  assert.deepEqual(keys([list('Pinned', [file(1)]), list('Shared', [file(2)])]), ['mlist:Pinned', 'mlist:Shared']);
+  assert.deepEqual(keys([list('Shared', [file(2)])]), ['mlist:Shared']);
+});

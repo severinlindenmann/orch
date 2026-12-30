@@ -362,3 +362,328 @@ async fn refusal_names_the_phone_and_why() {
         0
     );
 }
+
+/// ORCH-5034: a phone removed for silence wakes a workspace waiting on its inbox at once.
+#[tokio::test]
+async fn removing_a_silent_phone_wakes_the_waiting_inbox() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = t.pair_phone(&[&a]).await;
+    let t0 = now();
+    set_phone_seen(&t, &p.0, t0 - 100 * DAY);
+    idle::sweep(&t.app, t0).await;
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM messages WHERE type='refresh-hint'", [])
+        .unwrap();
+    let req = t
+        .http
+        .get(format!("{}/v1/inbox?wait=6", t.base))
+        .header("X-Orch-Workspace", &a.id)
+        .header("Authorization", format!("Bearer {}", a.token));
+    let began = std::time::Instant::now();
+    let poll = tokio::spawn(async move {
+        let v: Value = req.send().await.unwrap().json().await.unwrap();
+        (began.elapsed().as_secs_f64(), v)
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let s = idle::sweep(&t.app, t0 + 3 * DAY).await;
+    assert_eq!(s.removed_phones, vec![p.0.clone()]);
+    let (secs, v) = poll.await.unwrap();
+    assert!(v["items"].to_string().contains("refresh-hint"), "{v}");
+    assert!(secs < 3.0, "the inbox was not woken: {secs:.1} s");
+}
+
+// ---------- ORCH-5605: what the idle rule got wrong ----------
+
+fn hints(t: &T, ws: &str) -> i64 {
+    count(
+        t,
+        "SELECT COUNT(*) FROM messages WHERE to_addr=?1 AND type='refresh-hint'",
+        ws,
+    )
+}
+
+fn no_messages(t: &T) {
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("DELETE FROM messages", [])
+        .unwrap();
+}
+
+/// A browser's notification address as the web app stores it (sealed for this device).
+fn sealed_address(t: &T, pid: &str) -> String {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
+    use base64::Engine;
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    let ua = p256::SecretKey::random(&mut rand::rngs::OsRng);
+    let pubkey = ua.public_key().to_encoded_point(false);
+    let sub = orch_relay::webpush::parse_sub(&json!({
+        "endpoint": "https://fcm.googleapis.com/fcm/send/abc:def",
+        "keys": {"p256dh": B64URL.encode(pubkey.as_bytes()), "auth": B64URL.encode([7u8; 16])}}))
+    .unwrap();
+    orch_relay::webpush::seal_sub(&t.app.key, pid, &sub)
+}
+
+/// A browser of the web app (`web`, with a live session) or a signed-in Mac (`computer`), last seen at `seen`.
+fn add_device(t: &T, id: &str, kind: &str, ws: &Ws, seen: i64, web_push: Option<String>) {
+    let c = t.app.db.lock().unwrap();
+    c.execute(
+        "INSERT INTO phones(id,name,workspaces,token_hash,created_at,last_seen,paired_at,kind,web_push)
+         VALUES(?1,?2,?3,'set-up',?4,?4,?4,?5,?6)",
+        rusqlite::params![
+            id,
+            format!("Device {id}"),
+            json!([ws.id]).to_string(),
+            seen,
+            kind,
+            web_push
+        ],
+    )
+    .unwrap();
+    if kind == "web" {
+        c.execute(
+            "INSERT INTO web_sessions(hash,device,person,gen,shared,created_at,last_used) VALUES(?1,?1,'pe_x',1,0,?2,?2)",
+            rusqlite::params![id, now()],
+        )
+        .unwrap();
+    }
+}
+
+fn device(t: &T, id: &str) -> Option<(bool, bool)> {
+    use rusqlite::OptionalExtension;
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT token_hash IS NOT NULL, idle_warned_at IS NOT NULL FROM phones WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_unlinked_workspace_gets_its_own_answer() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let b = t.add_ws("Beta").await;
+    let t0 = now();
+    set_ws_seen(&t, &b.id, t0 - 100 * DAY);
+    idle::sweep(&t.app, t0).await;
+    let s = idle::sweep(&t.app, t0 + 3 * DAY).await;
+    assert_eq!(s.unlinked_workspaces, vec![b.id.clone()]);
+    // its own access key: still refused, but told why and what to do
+    let (st, v) = t.call(&b, "GET", "/v1/whoami", None).await;
+    assert_eq!(st, 401);
+    assert_eq!(v["error"], "unlinked", "{v}");
+    let m = v["message"].as_str().unwrap();
+    assert!(
+        m.contains("unlinked this workspace") && m.contains("new access key"),
+        "{m}"
+    );
+    // anyone who only knows its id learns nothing
+    let guess = Ws {
+        id: b.id.clone(),
+        token: "orn_guess".into(),
+    };
+    let (st, v) = t.call(&guess, "GET", "/v1/whoami", None).await;
+    assert_eq!((st, v["error"].as_str()), (401, Some("unauthorized")));
+    // a workspace that was never unlinked keeps the plain answer for a wrong key
+    let wrong = Ws {
+        id: a.id.clone(),
+        token: b.token.clone(),
+    };
+    let (st, v) = t.call(&wrong, "GET", "/v1/whoami", None).await;
+    assert_eq!((st, v["error"].as_str()), (401, Some("unauthorized")));
+    // linked again: the old key is simply wrong
+    let (st, _) = t
+        .admin_json(
+            "POST",
+            &format!("/admin/api/workspaces/{}/token", b.id),
+            None,
+        )
+        .await;
+    assert_eq!(st, 200);
+    let (st, v) = t.call(&b, "GET", "/v1/whoami", None).await;
+    assert_eq!((st, v["error"].as_str()), (401, Some("unauthorized")));
+}
+
+#[tokio::test]
+async fn a_browser_with_notifications_is_warned_and_one_that_cannot_be_warned_stays() {
+    let t = start().await;
+    let fake = std::sync::Arc::new(orch_relay::webpush::FakeSend::default());
+    *t.app.web_send.lock().unwrap() = fake.clone();
+    let a = t.add_ws("Alpha").await;
+    let t0 = now();
+    let sub = sealed_address(&t, "ph_webpush001");
+    add_device(&t, "ph_webpush001", "web", &a, t0 - 5 * DAY, Some(sub));
+    add_device(&t, "ph_websilent1", "web", &a, t0 - 5 * DAY, None);
+    // marked warned by the old rule, though nothing was ever sent to it
+    add_device(&t, "ph_webmarked1", "web", &a, t0 - 20 * DAY, None);
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE phones SET idle_warned_at=?1 WHERE id='ph_webmarked1'",
+            [t0 - 10 * DAY],
+        )
+        .unwrap();
+
+    let s = idle::sweep(&t.app, t0).await;
+    assert_eq!(s.warned_phones, vec!["ph_webpush001".to_string()]);
+    assert!(s.removed_phones.is_empty(), "{s:?}");
+    // the warning went to the browser's notification address, with the day it is removed
+    let sent = fake.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "https://fcm.googleapis.com/fcm/send/abc:def");
+    assert_eq!(s.web_pushes[0].2["type"], "idle_warning");
+    assert!(s.web_pushes[0].2["idle_until"].is_string());
+    // the ones that cannot be warned: not marked, not removed, however long they stay silent
+    assert_eq!(device(&t, "ph_websilent1"), Some((true, false)));
+    assert_eq!(device(&t, "ph_webmarked1"), Some((true, false)));
+
+    let s = idle::sweep(&t.app, t0 + 3 * DAY + 1).await;
+    assert_eq!(s.removed_phones, vec!["ph_webpush001".to_string()]);
+    let s = idle::sweep(&t.app, t0 + 60 * DAY).await;
+    assert!(
+        s.removed_phones.is_empty() && s.warned_phones.is_empty(),
+        "{s:?}"
+    );
+    assert!(device(&t, "ph_websilent1").is_some() && device(&t, "ph_webmarked1").is_some());
+    assert_eq!(fake.sent.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_silent_mac_is_signed_out_not_removed() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let t0 = now();
+    add_device(&t, "ph_macsilent1", "computer", &a, t0 - 5 * DAY, None);
+    let s = idle::sweep(&t.app, t0).await;
+    assert_eq!(s.warned_phones, vec!["ph_macsilent1".to_string()]);
+    let s = idle::sweep(&t.app, t0 + 3 * DAY + 1).await;
+    assert!(s.removed_phones.is_empty(), "{s:?}");
+    assert_eq!(s.ended_macs, vec!["ph_macsilent1".to_string()]);
+    // its entry stays (a new sign-in brings the same device back); its access key is gone
+    assert_eq!(device(&t, "ph_macsilent1"), Some((false, false)));
+    let s = idle::sweep(&t.app, t0 + 60 * DAY).await;
+    assert!(
+        s.removed_phones.is_empty() && s.warned_phones.is_empty() && s.ended_macs.is_empty(),
+        "{s:?}"
+    );
+    assert!(device(&t, "ph_macsilent1").is_some());
+}
+
+#[tokio::test]
+async fn clearing_a_warning_sends_the_refresh_hint() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let b = t.add_ws("Beta").await;
+    t.rules(json!([rule(&a, &b, [true; 4]), rule(&b, &a, [true; 4])]))
+        .await;
+    let p = t.pair_phone(&[&a]).await;
+    let t0 = now();
+    set_phone_seen(&t, &p.0, t0 - 6 * DAY);
+    set_ws_seen(&t, &b.id, t0 - 29 * DAY);
+    let s = idle::sweep(&t.app, t0).await;
+    assert_eq!(
+        (s.warned_phones.len(), s.warned_workspaces.len()),
+        (1, 1),
+        "{s:?}"
+    );
+    no_messages(&t);
+
+    // the phone is back: its workspace is told, so its dashboard stops saying "removed soon"
+    assert_eq!(
+        t.phone(&p, "GET", "/v1/phone/workspaces", None).await.0,
+        200
+    );
+    let n = {
+        let c = t.app.db.lock().unwrap();
+        idle::hint_cleared(&c, &t.app.key).unwrap()
+    };
+    assert_eq!(n, 1);
+    assert_eq!(hints(&t, &a.id), 1);
+    // contact with no warning to clear tells nobody
+    no_messages(&t);
+    assert_eq!(
+        t.phone(&p, "GET", "/v1/phone/workspaces", None).await.0,
+        200
+    );
+    let n = {
+        let c = t.app.db.lock().unwrap();
+        idle::hint_cleared(&c, &t.app.key).unwrap()
+    };
+    assert_eq!((n, hints(&t, &a.id)), (0, 0));
+
+    // the workspace is back: the workspaces connected to it are told (the next look sends it too)
+    assert_eq!(t.call(&b, "GET", "/v1/whoami", None).await.0, 200);
+    idle::sweep(&t.app, t0 + 60).await;
+    assert_eq!(hints(&t, &a.id), 1);
+    let (_, snap) = t.call(&a, "GET", "/v1/refresh", None).await;
+    assert_eq!(
+        snap["workspaces"]["workspaces"][0]["idle_warning"], false,
+        "{snap}"
+    );
+}
+
+#[tokio::test]
+async fn a_relay_that_was_down_gives_the_full_warning_time_again() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let b = t.add_ws("Beta").await;
+    let p = t.pair_phone(&[&a]).await;
+    let t0 = now();
+    set_phone_seen(&t, &p.0, t0 - 6 * DAY);
+    set_ws_seen(&t, &b.id, t0 - 29 * DAY);
+    let s = idle::sweep(&t.app, t0).await;
+    assert_eq!(
+        (s.warned_phones.len(), s.warned_workspaces.len()),
+        (1, 1),
+        "{s:?}"
+    );
+    idle::mark_look(&t.app.db.lock().unwrap(), t0);
+    // a restart (seconds) changes nothing
+    let key = t.app.key;
+    let n = idle::after_downtime(&t.app.db.lock().unwrap(), &key, t0 + 60).unwrap();
+    assert_eq!(n, 0);
+
+    // down for 5 days, longer than the warning: nobody could make contact, so nothing goes at the start
+    let up = t0 + 5 * DAY;
+    no_messages(&t);
+    let n = idle::after_downtime(&t.app.db.lock().unwrap(), &key, up).unwrap();
+    assert_eq!(n, 2);
+    assert_eq!(hints(&t, &a.id), 1, "the dashboard shows the new day");
+    let s = idle::sweep(&t.app, up).await;
+    assert!(
+        s.removed_phones.is_empty() && s.unlinked_workspaces.is_empty(),
+        "{s:?}"
+    );
+    let s = idle::sweep(&t.app, up + 3 * DAY - 60).await;
+    assert!(
+        s.removed_phones.is_empty() && s.unlinked_workspaces.is_empty(),
+        "{s:?}"
+    );
+    // still silent a full warning time after the relay came back: removed
+    let s = idle::sweep(&t.app, up + 3 * DAY).await;
+    assert_eq!(s.removed_phones, vec![p.0.clone()]);
+    assert_eq!(s.unlinked_workspaces, vec![b.id.clone()]);
+
+    // a relay that never kept its last look (the first start with this rule) counts as down
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = t.pair_phone(&[&a]).await;
+    set_phone_seen(&t, &p.0, t0 - 6 * DAY);
+    idle::sweep(&t.app, t0).await;
+    let key = t.app.key;
+    let n = idle::after_downtime(&t.app.db.lock().unwrap(), &key, t0 + 4 * DAY).unwrap();
+    assert_eq!(n, 1);
+}

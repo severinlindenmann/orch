@@ -14,7 +14,7 @@ module.exports = {
   name: 'Factory: the stage review shows pictures and merge state, Looks good answers it',
   covers: ['addon.start', 'ticket.patch'],
   async run({ page, open, reload, must, text, act, orch, orchAsPerson, addonOn, addonOff, until, workspace, shot, slowOk }) {
-    addonOn('factory');
+    await addonOn('factory');
     const repo = path.resolve(__dirname, '..', '..', '..', '..');
     const proposal = JSON.parse(fs.readFileSync(path.join(repo, 'contracts/examples/factory-proposal/valid-run.json'), 'utf8'));
     proposal.line = [

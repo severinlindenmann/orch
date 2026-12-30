@@ -19,7 +19,9 @@ function ctx(extra = {}) {
     name:v => String(v || '').replace(/^(human|agent):/, ''), capitalise:v => v, snapshot:false, locks:new Set(), localStorage:{getItem:() => null, setItem(){}}, state:{settings:{}, runs:{}, services:[]}, setTimeout, clearTimeout,
     el:(tag, cls, t) => h(tag, {className:cls}, t), fragment:(...k) => h('fragment', {}, k), card:(key, title, suffix, kids) => h('section', {'data-key':key, className:'card'}, title, suffix, kids), emptyRow:t => h('p', {}, t),
     button:(label, cls, fn) => { const b = h('button', {className:'btn ' + cls}, label); b.onclick = fn; return b; }, heading:(t, s) => h('header', {}, t, s), href:id => '#ticket/' + id, render(){}, time:v => kit.UI.stamp(v), parse:v => new Date(v), now:() => new Date('2026-11-14T12:00:00Z'), today:() => '2026-11-14',
-    act:async (op, args) => { acts.push([op, args]); return {ok:true}; }, ...extra};
+    act:async (op, args) => { acts.push([op, args]); return {ok:true}; },
+    startDirect:async args => { acts.push(['run.start', args]); return {ok:true}; },  // pages/start.js is not loaded here: a start outside the Start button
+    ...extra};
   c.toasts = toasts; c.acts = acts;
   vm.createContext(c); vm.runInContext(read('pages/ticket.js'), c); vm.runInContext(read('pages/home.js'), c);
   vm.runInContext(read('pages/tickets.js').match(/function isStuck\(t\) \{[\s\S]*?\n\}/)[0], c); return c;
@@ -50,12 +52,6 @@ test('"What changed" shows at most about 3 plain lines per ticket, never commit 
   assert.equal(c.plainChanged('Ordered 500 cups.'), 'Ordered 500 cups.');
   assert.match(c.plainChanged('Fixed data._run_orch in server.py ' + 'and more words '.repeat(30)), /…$/);  // nothing plain: the first sentence, cut short
   assert.equal(c.plainChanged(''), '');
-});
-test('"What changed" says a head the note repeats once and ends a head with a full stop (ORCH-407)', () => {
-  const c = ctx({tickets:() => [], ticketOf:() => null});
-  assert.equal(c.changedText({head:'Merged on green CI', detail:'Merged on green CI: 28 of 28.'}), 'Merged on green CI: 28 of 28.');
-  assert.equal(c.changedText({head:'Menu written', detail:'Three dishes.'}), 'Menu written. Three dishes.');
-  assert.equal(c.changedText({head:'Menu written.', detail:''}), 'Menu written.');
 });
 test('wait words read right: "1 day" not "1 days", the top bar has no "ago", a time wait is "Waiting until" (ORCH-1465)', () => {
   const now = Date.parse('2026-11-22T06:00:00Z');
@@ -133,7 +129,7 @@ test('Home A: blocked work first, one line and one action each; Needs you lists 
   assert.equal(text(key(needs, 'need-open-core:q:t2:q1')), 'Open to decide');
   // a result closes in its row through the Review path, Comment opens its card
   assert.equal(key(needs, 'need-close-core:review:r1').attrs['data-result'], 'core:review:r1');
-  assert.equal(key(needs, 'need-comment-core:review:r1').attrs.href, '#review?card=' + encodeURIComponent('core:review:r1'));
+  assert.equal(key(needs, 'need-comment-core:review:r1').attrs.href, '#review?card=' + encodeURIComponent('core:review:r1') + '&comment=1', 'Comment opens the card with the comment box open');
   assert.equal(text(key(page, 'review-all')), 'All 6 in Review →');
   assert.equal(key(page, 'review-all').attrs.href, '#review');
   // a filled Renew in Blocked now is the one filled button: no Needs you row fills its suggested answer
@@ -146,10 +142,38 @@ test('Home A: blocked work first, one line and one action each; Needs you lists 
   // an intentional pause and a full start line are calm notices above, never rows of Blocked now; the merge queue is a quiet line
   assert.ok(key(page, 'review-paused') && key(page, 'start-line'));
   assert.ok(!nodes(blocked).some(n => ['review-paused', 'start-line', 'needs-queue'].includes(n.attrs?.['data-key'])));
-  assert.match(text(key(page, 'needs-queue')), /2 in the merge queue, nothing to do/);
+  assert.match(text(key(page, 'needs-queue')), /^2 wait to be merged$/);
   const order = ['blocked', 'needs-card', 'needs-notes-card'].map(k => nodes(page).findIndex(n => n.attrs?.['data-key'] === k));
   assert.deepEqual(order, order.slice().sort((a, b) => a - b)); assert.ok(order.every(i => i > -1));
   assert.ok(!key(page, 'tiles') && !key(page, 'review-line') && !key(page, 'finished-today'), 'the number row, the Review line and Finished are gone');
+});
+test('ORCH-4802: an open question stands before finished results, so the three rows never hide what holds up work', () => {
+  const list = [{id:'t1', key:'PIL-1', title:'Newsletter', status:'waiting', questions:[{id:'q1', text:'Which colour for 1?', options:['Blue', 'Green']}]},
+    ...['r1', 'r2', 'r3'].map(id => ({id, key:'PIL-' + id, title:'Result ' + id, status:'review'}))];
+  const c = homeCtx(list, [ask(1, 't1')], {review:cards(qcard('t1', true), rcard('r1'), rcard('r2'), rcard('r3')),
+    counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r1'}, {ticket:'r2'}, {ticket:'r3'}, {ticket:'t1', question:'q1'}]}, in_progress:[], not_started:[]}});
+  const needs = key(c.home(), 'needs-card');
+  assert.deepEqual(keys(needs, /^need-core:/).map(n => n.attrs['data-key']), ['need-core:q:t1:q1', 'need-core:review:r1', 'need-core:review:r2']);
+});
+test('ORCH-4802: "New helpers wait" says why, what happens next and has Open Monitor', () => {
+  const c = homeCtx([{id:'o1', title:'Plan the trip', status:'ready'}], [], {}, {age:() => '5 min ago'});
+  const row = c.noteRow({id:'monitor:hold-1', source:'monitor', kind:'monitor:hold', ticket:null, tone:'bad', since:at,
+    title:'New helpers wait: this computer is busy', text:'They start by themselves when it calms down.'});
+  assert.equal(text(row), 'New helpers wait: this computer is busyThey start by themselves when it calms down.Open Monitor');
+  assert.equal(key(row, 'need-monitor:hold-1-open').attrs.href, '#addon/monitor');
+});
+test('ORCH-4890: up to three short answers answer on Home; four, long ones or a question that is not one tap open first', () => {
+  const row = (options, oneTap = true) => {
+    const page = homeCtx([{id:'t1', key:'PIL-1', title:'Hotel', status:'waiting', questions:[{id:'q1', text:'Which hotel?', options}]}], [], {review:cards({...qcard('t1', oneTap), options}),
+      counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'t1', question:'q1'}]}, in_progress:[], not_started:[]}}).home();
+    return key(page, 'need-answer-core:q:t1:q1') ? 'here' : text(key(page, 'need-open-core:q:t1:q1'));
+  };
+  assert.equal(row(['Hotel Seeblick', 'Hotel Bahnhof', 'Decide in January']), 'here');
+  assert.equal(row(['Blue', 'Green']), 'here');
+  assert.equal(row(['x'.repeat(30), 'y'.repeat(30)]), 'here', '60 letters together still fit');
+  assert.equal(row(['x'.repeat(31), 'y'.repeat(30)]), 'Open to decide', 'long answers open first');
+  assert.equal(row(['A', 'B', 'C', 'D']), 'Open to decide', 'four answers open first');
+  assert.equal(row(['Hotel Seeblick', 'Hotel Bahnhof', 'Decide in January'], false), 'Open to decide', 'a card, money, sending or deleting opens first');
 });
 test('Home A: with nothing blocked there is no Blocked card; the first row fills its suggested answer; nothing waiting says so', () => {
   const {tickets, rows} = BUSY();
@@ -171,12 +195,36 @@ test('Home A: with nothing blocked there is no Blocked card; the first row fills
   // a result whose card cannot be closed yet (a question still open on it) opens on Review
   const one = homeCtx([{id:'r1', key:'PIL-1', title:'Result', status:'review'}], [], {review:cards(rcard('r1', {blocked:'A question on this ticket still waits for your answer.', need:'A question on this ticket still waits for your answer'})),
     counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r1'}]}}}).home();
-  assert.match(text(key(one, 'need-core:review:r1')), /^checkA question on this ticket still waits for your answer\.PIL-1 ?ResultOpen to decide$/);
+  assert.match(text(key(one, 'need-core:review:r1')), /^checkResultPIL-1 ?A question on this ticket still waits for your answerOpen to decide$/);
+  // ORCH-4802: two results never read the same: the ticket is the title, the second line says what waits and what came out
+  const said = homeCtx([done('r3', 'Order new chairs', at, 'Twelve chairs ordered, they arrive on Friday.')].map(t => ({...t, key:'PIL-3', status:'review'})), [], {review:cards(rcard('r3')),
+    counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r3'}]}}}).home();
+  assert.match(text(key(said, 'need-core:review:r3')), /^checkOrder new chairsPIL-3 ?Result ready: Twelve chairs ordered, they arrive on Friday\./);
   // a result the Reviewer left for the person (the core's stopped: reviewer:unsure item) is a result row with Close it
   const unsure = homeCtx([{id:'r2', key:'PIL-2', title:'Paint the room', status:'review'}], [], {review:cards(rcard('r2', {ask:'Look at the result: Close it if it is right, or press Keep working.'})),
     counts:{needs_you:{stopped:1, queue:[], items:[{ticket:'r2', question:null, stopped:'reviewer:unsure', row:'core:unsure:r2'}]}}}).home();
-  assert.match(text(key(unsure, 'need-core:review:r2')), /^checkThe result is ready to check\.PIL-2 ?Paint the roomComment$/, 'never the card\'s words about Review\'s buttons');
+  assert.match(text(key(unsure, 'need-core:review:r2')), /^checkPaint the roomPIL-2 ?Result readyComment$/, 'never the card\'s words about Review\'s buttons');
   assert.equal(key(unsure, 'need-close-core:review:r2').attrs['data-result'], 'core:review:r2');
+  // ORCH-5634: a result the card itself would keep working on (suggest 'no': a step left, no picture of the result, a part
+  // without proof) never offers a one-tap Close it: the row says what is left and opens Review to decide
+  const leftRow = more => { const p = homeCtx([{id:'r3', key:'PIL-3', title:'Paint the room', status:'review'}], [], {review:cards(rcard('r3', more)), counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r3'}]}}}).home();
+    return {row:key(p, 'need-core:review:r3'), close:key(p, 'need-close-core:review:r3'), open:key(p, 'need-open-core:review:r3')}; };
+  for (const [more, says] of [
+    [{suggest:'no', left:{tone:'warn', title:'1 step is left', text:'Keep working finishes it.'}}, '1 step is left'],
+    [{suggest:'no', left:{tone:'bad', title:'No picture of the result', text:'Look at the work itself before you close it.'}}, 'No picture of the result'],
+    [{suggest:'wait', left:{tone:'warn', title:'Pull request #12 is not merged yet', text:'Press Later and wait for the merge.'}}, 'Pull request #12 is not merged yet'],
+    [{suggest:'no', need:'A part you asked for may be missing', left:{tone:'warn', title:'1 part has no proof'}}, 'A part you asked for may be missing']]) {
+    const r = leftRow(more);
+    assert.ok(!r.close, says + ' no one-tap Close it');
+    // ORCH-4802: the ticket is the title, what is left is the line under it
+    assert.match(text(r.row), new RegExp('^checkPaint the roomPIL-3 ?' + says + 'Open to decide$'));
+    assert.equal(r.open.attrs.href, '#review?card=' + encodeURIComponent('core:review:r3'));
+    assert.equal(nodes(r.row).find(n => n.attrs?.['data-tone']).attrs['data-tone'], 'attn');
+  }
+  // nothing left (suggest 'ok'): still one tap
+  const clear = leftRow({suggest:'ok', left:{tone:'ok', title:'All steps are done'}});
+  assert.equal(clear.close.attrs['data-result'], 'core:review:r3'); assert.ok(!clear.open);
+  assert.match(text(clear.row), /^checkPaint the roomPIL-3 ?Result readyComment$/);
   // a read-only copy answers nothing: Open goes to the ticket
   const copy = homeCtx(list, calm, {review:cards(qcard('t1', true)), counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'t1', question:'q1'}]}}}, {snapshot:true}).home();
   assert.equal(key(copy, 'need-open-core:q:t1:q1').attrs.href, '#ticket/t1');
@@ -320,4 +368,59 @@ test('W-054 A: Home names a service only through the add-on’s own row (work de
   assert.equal(text(key(svc, 'background')), 'Sync has stopped.Its work waits. Your tickets and everything else still work.Start Sync');
   assert.equal(key(svc, 'background').attrs['data-blocked'], 'service');
 });
+test('ORCH-5407: a background add-on that does not run is one row of Blocked now, never a second bare row at the foot', () => {
+  const down = {id:'core:down:sync', source:'core', kind:'addon:not-running', ticket:null, since:at, title:'Sync', text:'Sync is not running (last seen never)', tone:'bad'};
+  const page = homeCtx([{id:'w', title:'Plan', status:'active'}], [down], {services:[{addon:'sync', running:false, last_seen:null}]}, {addons:() => [{name:'sync', dashboard:{label:'Sync'}}]}).home();
+  assert.match(text(key(page, 'background')), /^Sync is not started yet\./);
+  assert.ok(!key(page, 'need-core:down:sync'), 'no second row that only says "Sync"');
+  assert.ok(!key(page, 'needs-notes-card'), 'no empty-looking card for it');
+});
 
+test('Home: a computer that does not answer has its own line with since when and Open Monitor, never "nothing to do" (ORCH-4922)', () => {
+  const silent = {id:'monitor:no-answer-battlepad', source:'monitor', kind:'monitor:no-answer', ticket:null, title:'battlepad does not answer', text:'battlepad does not answer', tone:'warn', since:new Date().toISOString(), own_line:true};
+  const short = {id:'monitor:abc', source:'monitor', kind:'monitor:alert', ticket:null, title:'Memory short on another computer', text:'relay: 95%', tone:'warn', since:'2026-11-14T10:00:00Z'};
+  const list = [{id:'o1', title:'Plan the trip', status:'ready'}], monitor = {name:'monitor', dashboard:{label:'Monitor'}, page:{path:'/', label:'Open Monitor'}};
+  const quiet = {counts:{needs_you:{stopped:0, queue:[], items:[]}, in_progress:[], not_started:['o1']}};
+  const extra = {addons:() => [monitor], addonLabel:a => a.dashboard.label};
+  const c = homeCtx(list, [silent, short], quiet, extra), page = c.home(), row = key(page, 'need-monitor:no-answer-battlepad');
+  assert.match(text(row), /^battlepad does not answerMonitor · since \d\d:\d\dOpen Monitor$/);
+  assert.equal(key(page, 'need-monitor:no-answer-battlepad-open').attrs.href, '#addon/monitor');
+  assert.match(text(key(page, 'needs-notes')), /^1 monitor note, nothing to do/, 'only the other note is folded');
+  assert.equal(c.needsToday().count, 0, 'not counted');
+  assert.ok(!key(page, 'blocked'), 'not in Blocked now: work goes on');
+  const alone = homeCtx(list, [silent], quiet, extra).home();
+  assert.ok(!key(alone, 'needs-notes')); assert.doesNotMatch(text(alone), /nothing to do/);
+  assert.ok(!key(homeCtx(list, [], quiet, extra).home(), 'needs-notes-card'), 'it answers again: the line is gone');
+});
+test('ORCH-4920: a standing line and a standing merge queue are rows of Blocked now, counted in the heading', async () => {
+  const tickets = [{id:'t1', key:'PIL-1', title:'Name badges', status:'ready'}];
+  const row = {id:'pull-requests:standstill:a.b:main', source:'pull-requests', kind:'pull-requests:standstill', ticket:null, since:at, tone:'bad',
+    title:'The merge queue has merged nothing for 3 h 10 min.', text:'57 pull requests wait · the longest for 19 h', actions:[{label:'Open Pull requests', page:true}]};
+  const stands = {next:'t1', title:'No helper has started for 1 h 40 min.', text:'9 tickets wait in line · 2 of 6 places are free'};
+  // the core counted before the line stood: the row that shows now still counts
+  const counts = {needs_you:{items:[], queue:['x1', 'x2'], queue_since:'2026-11-13T17:00:00Z'}, blocked:{count:1, items:[{kind:'addon', row:row.id}]}};
+  const c = homeCtx(tickets, [row], {counts, start_line:{waiting:['t1'], why:'other helpers are just starting', stands}}, {changeUnavailable:() => false});
+  const page = c.home(), blocked = key(page, 'blocked');
+  assert.equal(text(key(blocked, 'blocked-count')), '2');
+  assert.match(text(page), / · 2 blocked/);
+  assert.match(text(key(blocked, 'line-stands')), /^No helper has started for 1 h 40 min\.9 tickets wait in line · 2 of 6 places are freeStart the next one$/);
+  await key(blocked, 'line-stands').children.flatMap(nodes).find(n => n.tag === 'button').onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(c.acts)), [['run.start', {ticket:'t1'}]]);
+  // while it starts the button says so and takes no second click
+  c.locks.add('line-stands');
+  const waits = nodes(key(c.home(), 'line-stands')).find(n => n.tag === 'button');
+  assert.equal(text(waits), 'Starting…');
+  assert.equal(waits.disabled, true);
+  c.locks.delete('line-stands');
+  const queue = key(blocked, 'need-' + row.id);
+  assert.match(text(queue), /^The merge queue has merged nothing for 3 h 10 min\.57 pull requests wait/);
+  assert.equal(nodes(queue).find(n => n.tag === 'a').attrs.href, '#addon/pull-requests');
+  assert.equal(text(key(page, 'needs-queue')), '2 wait to be merged · longest 19 h');
+  // the next ticket is not in the page's list: the row still says it, without a button
+  const unknown = homeCtx([], [], {counts, start_line:{waiting:['t9'], why:'other helpers are just starting', stands:{...stands, next:'t9'}}});
+  assert.match(text(key(unknown.home(), 'line-stands')), /^No helper has started for 1 h 40 min\.9 tickets wait in line · 2 of 6 places are free$/);
+  // a normal day: no row, no number, although the core still counts the line it saw a moment ago
+  const calm = homeCtx(tickets, [], {counts:{needs_you:{items:[]}, blocked:{count:1, items:[{kind:'line'}]}}, start_line:{waiting:['t1'], why:null, stands:null}});
+  assert.equal(key(calm.home(), 'line-stands'), undefined);
+  assert.doesNotMatch(text(calm.home()), /blocked/i);
+});

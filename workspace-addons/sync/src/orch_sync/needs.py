@@ -7,7 +7,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import approval, cli, paths, pause, problems
+from . import approval, cli, paths, pause, problems, safecopy
 
 
 def action(label, verb=None, target=None, *, review=None, op=None, later=False, view=None):
@@ -92,6 +92,88 @@ def _sides(root, path):
     )
     title = a.get("title") or b.get("title")
     return (str(title)[:80] if isinstance(title, str) and title.strip() else None), here, there
+
+
+def file_key(path):
+    return hashlib.sha256(path.encode()).hexdigest()[:24]
+
+
+def _clickable(path):
+    """Can a button name this file as it is? A page sends one short line without hidden characters (a family emoji
+    has some between its people); any other file is named by its key (file_of)."""
+    from .act import hidden_char
+
+    return len(path) <= 400 and not any(hidden_char(c) for c in path)
+
+
+def _waiting_row(root, state, since):
+    """ORCH-6567: one question for every file that waits because it cannot be checked; nothing else is paused."""
+    held = pause.waiting(root, state)
+    if not held:
+        return []
+    named, more = held[: pause.ASKED], len(held) - pause.ASKED
+    names = [Path(p).name if len(Path(p).name) <= 60 else Path(p).name[:59] + "\u2026" for p in named]
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    one = len(named) == 1
+    try:
+        target = pause.group_key(root, named)  # the buttons mean exactly the bytes named now
+    except (OSError, ValueError):
+        return []  # a file moved just now: the next look shows it as it is
+    text = f"Not synced: {listed} could not be checked for passwords or keys. Everything else is saved."
+    if more > 0:
+        text += (
+            f" {more} more {'file waits' if more == 1 else 'files wait'} after {'this' if one else 'these'}."
+        )
+    them = "it" if one else "them"
+    include = action(
+        f"Include {them}",
+        "include",
+        target,
+        review={
+            "title": f"Include {listed if one else f'these {len(named)} files'} in sync?",
+            "body": ("It" if one else f"{listed}. They")
+            + f" could not be checked for passwords or keys. Include {them} only if you know what is in {them}.",
+            "done": "Included.",
+        },
+    )
+    leave = action(
+        f"Leave {them} out",
+        "leave-out",
+        target,
+        review={
+            "title": f"Leave {listed if one else f'these {len(named)} files'} out of sync?",
+            "body": "It stays on this computer only." if one else f"{listed} stay on this computer only.",
+            "done": "Left out. It stays on this computer."
+            if one
+            else "Left out. They stay on this computer.",
+        },
+    )
+    acts = [include, leave]
+    if one:
+        path = named[0]
+        view = {"ticket": path.split("/")[1], "name": path.split("/artifacts/", 1)[-1]}
+        acts.append(action("View file", view=view))
+    quoted = shlex.quote(named[0] if one else target)
+    return [
+        row(
+            "unchecked",
+            file_key(named[0]) if one else "files",
+            text,
+            since,
+            f"orch sync act include -- {quoted} (or orch sync act leave-out -- {quoted})",
+            [f"Include {them}", f"Leave {them} out"],
+            title=names[0] if one else f"{len(named)} files wait for you",
+            actions=[*acts, look_again()],
+        )
+    ]
+
+
+def file_of(root, target):
+    """The path a button of a row means."""
+    if not target.startswith("file:"):
+        return target
+    paused = pause.verified_pause(root, cli.read(root, "state")) or {"files": []}
+    return next((p for p in paused["files"] if f"file:{file_key(p)}" == target), target)
 
 
 def _needs_move(root):
@@ -245,6 +327,8 @@ def rows(root):
     now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     out = []
     paused = pause.verified_pause(root, state)  # an edited or planted pause shows nothing
+    if not paused and cli.read(root, "settings").get("mode", cli.DEFAULTS["mode"]) != "off":
+        out += _waiting_row(root, state, _since(state.get("last_ok"), now))
     if paused:
         paused = {**paused, "since": _since(paused.get("since"), now)}
         if paused.get("kind") == "history" and paused["reason"] == pause.EMPTY_REMOTE:
@@ -312,7 +396,8 @@ def rows(root):
         for path in paused["files"]:
             if path in clash_paths:
                 continue
-            key = hashlib.sha256(path.encode()).hexdigest()[:24]
+            key = file_key(path)
+            target = path if _clickable(path) else f"file:{key}"
             if isinstance(case.get(path), str):
                 out.append(
                     row(
@@ -331,8 +416,10 @@ def rows(root):
                 )
                 continue
             reason = paused["reason"]
-            secret = "secret" in reason
-            name, here, there = _sides(root, path) if not secret else (None, "", "")
+            # ORCH-5713: asked first, so a file called "secret.pdf" is not read as a password
+            unread = None if reason.startswith(pause.MANY) else pause.unchecked(root, path)
+            secret = not unread and "secret" in reason
+            name, here, there = _sides(root, path) if not (secret or unread) else (None, "", "")
             name = name or Path(path).name
             text = (
                 f"Not synced: {Path(path).name} may contain a password or access key."
@@ -348,34 +435,44 @@ def rows(root):
                     f"{reason}. Keep mine keeps your counter, Keep theirs takes theirs; either way the tickets "
                     "with the far numbers arrive."
                 )
-            if secret:
-                art = paths.ARTIFACT.fullmatch(path)
-                acts = [
-                    action(
-                        "Leave it out",
-                        "leave-out",
-                        path,
-                        review={
-                            "title": f"Leave {Path(path).name} out of sync?",
-                            "body": "It stays on this computer only.",
-                            "done": "Left out. It stays on this computer.",
-                        },
-                    )
-                    if art
-                    else None,
-                    action(
-                        "View file",
-                        view={"ticket": path.split("/")[1], "name": path.split("/artifacts/", 1)[-1]},
-                    )
-                    if art
-                    else None,
-                ]
+            leave = view = None
+            if paths.ARTIFACT.fullmatch(path):
+                leave = action(
+                    "Leave it out",
+                    "leave-out",
+                    target,
+                    review={
+                        "title": f"Leave {Path(path).name} out of sync?",
+                        "body": "It stays on this computer only.",
+                        "done": "Left out. It stays on this computer.",
+                    },
+                )
+                view = action(
+                    "View file",
+                    view={"ticket": path.split("/")[1], "name": path.split("/artifacts/", 1)[-1]},
+                )
+            if unread:
+                text = f"Not synced: {Path(path).name} could not be checked for passwords or keys."
+                include = action(
+                    "Include it",
+                    "include",
+                    target,
+                    review={
+                        "title": f"Include {Path(path).name} in sync?",
+                        "body": "It could not be checked for passwords or keys. Include it only if you know "
+                        "what is in it.",
+                        "done": "Included.",
+                    },
+                )
+                acts = [include, *((leave, view) if unread == "here" else ())]
+            elif secret:
+                acts = [leave, view]
             else:
                 acts = [
                     action(
                         "Keep mine",
                         "keep-mine",
-                        path,
+                        target,
                         review={
                             "title": f"Keep your version of “{name}”?",
                             "body": "The change from the other computer is set aside.",
@@ -387,7 +484,7 @@ def rows(root):
                     action(
                         "Keep theirs",
                         "keep-theirs",
-                        path,
+                        target,
                         review={
                             "title": f"Keep the other computer’s version of “{name}”?",
                             "body": "The change made here is set aside.",
@@ -404,7 +501,7 @@ def rows(root):
                         action(
                             "Delete them",
                             "delete-them",
-                            path,
+                            target,
                             review={
                                 "title": f"Delete {'these ' + str(n) + ' files' if n > 1 else 'this file'}?",
                                 "body": "They are removed on every computer that syncs."
@@ -414,18 +511,24 @@ def rows(root):
                             },
                         ),
                     )
+            choice = "--delete|--keep mine|theirs" if many else "--keep mine|theirs"
+            command = f"orch sync resolve {shlex.quote(path)} {choice}"
+            options = (["Delete them"] if many else []) + ["Keep mine", "Keep theirs"]
+            if unread:
+                command = f"orch sync resolve {shlex.quote(path)} --keep mine"
+                options = ["Include it"]
+                if unread == "here":
+                    command += f" (or orch sync act leave-out -- {shlex.quote(path)})"
+                    options.append("Leave it out")
             out.append(
                 row(
                     "secret" if secret else "paused",
                     key,
                     text,
                     paused["since"],
-                    f"orch sync resolve {shlex.quote(path)} "
-                    + ("--delete|--keep mine|theirs" if many else "--keep mine|theirs"),
+                    command,
                     # a secret with no file to leave out has no choice to offer: a notice, not a question
-                    None
-                    if secret and not any(acts)
-                    else (["Delete them"] if many else []) + ["Keep mine", "Keep theirs"],
+                    None if secret and not any(acts) else options,
                     title=Path(path).name,
                     actions=[*(a for a in acts if a), look_again()],
                 )
@@ -595,6 +698,35 @@ def rows(root):
                     ),
                     action("Keep", "keep-address", "remote"),
                 ],
+            )
+        )
+    copy = safecopy.status(root)
+    if safecopy.late(root):
+        out.append(
+            row(
+                "copy",
+                "late",
+                "Your encrypted copy was not made for 3 days or more. "
+                + (copy["last_error"] or "Backup may not be running: orch sync start"),
+                copy["last_ok"] or copy["since"],
+                "orch sync copy now",
+                None,
+                title="Your encrypted copy is 3 days late or more",
+                tone="needs-you",
+            )
+        )
+    if copy["on"] and not copy["code_seen"] and not copy["no_key"] and not copy["key_damaged"]:
+        out.append(
+            row(
+                "copy",
+                "code",
+                "Write down the recovery code of your encrypted copy. Without it nobody can read the copy, not "
+                "even you. It is in Settings, Backup: press Show code.",
+                copy["since"],
+                "orch sync copy code",
+                None,
+                title="Write down the recovery code of your encrypted copy",
+                tone="needs-you",
             )
         )
     if _needs_move(root):

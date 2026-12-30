@@ -204,11 +204,11 @@ enum V2 {
         return f.string(from: date)
     }
 
-    /// §5.3: SHA-256 of the canonical JSON of `{subtype, target, chat, title, task, ticket, members, limits}` (missing
+    /// §5.3: SHA-256 of the canonical JSON of `{subtype, target, chat, title, task, ticket, members, limits, run}` (missing
     /// ones left out, as the relay does).
     static func paramsSha(subtype: String, chat: String, command: [String: JSONValue]) -> String {
         var p: [String: JSONValue] = ["subtype": .string(subtype), "target": command["target"] ?? .null, "chat": .string(chat)]
-        for k in ["title", "task", "ticket", "members", "limits"] { if let v = command[k] { p[k] = v } }
+        for k in ["title", "task", "ticket", "members", "limits", "run"] { if let v = command[k] { p[k] = v } }
         return sha256(JSONValue.object(p).canonical)
     }
 }
@@ -219,6 +219,14 @@ struct V2Message: Codable, Equatable, Sendable, Identifiable {
     var workspaceName: String?
     /// The sender's name as the relay knows it (`from_name`), nil from an older relay or for a device's own write.
     var fromName: String?
+    /// This copy was rebuilt from its workspace's signed bytes (FeedCheck, ORCH-5779); nil = it came without a signature.
+    var signed: Bool? = nil
+
+    init(raw: JSONValue, workspaceName: String?, fromName: String?, signed: Bool?) {
+        self.raw = raw; self.workspaceName = workspaceName; self.fromName = fromName; self.signed = signed
+    }
+    /// A workspace's message whose signature was checked before (it came with a notification, ORCH-5927).
+    init(checked raw: JSONValue, workspaceName: String?) { self.init(raw: raw, workspaceName: workspaceName, fromName: nil, signed: true) }
 
     init?(_ item: PhoneItem) {
         guard item.message["schema"]?.string == V2.schema, let id = item.message["id"]?.string, !id.isEmpty else { return nil }
@@ -268,7 +276,7 @@ struct V2ItemState: Codable, Equatable, Sendable {
     var by: String? = nil
     var reason: String? = nil
     var at: String? = nil
-    /// The relay settled it and the owner has not said its word yet: views add "· from the relay".
+    /// The relay settled it and the owner has not said its word yet: views add "· sent".
     var fromRelay: Bool = false
 
     init(value: String, rev: Int = 0, where_: String? = nil, by: String? = nil, reason: String? = nil, at: String? = nil, fromRelay: Bool = false) {
@@ -322,6 +330,9 @@ struct CommandCard: Codable, Equatable, Sendable, Identifiable {
     var expiresAt: String? { message.command?["expires_at"]?.string }
     var sender: String { message.from }
     var fromPhone: Bool { sender.hasPrefix("ph_") }
+    /// A Stop of a helper (ORCH-5928): it shows on the ticket's own pill, never as a card.
+    var isStop: Bool { action == "stop_ticket" }
+    var stopRun: String { message.command?["run"]?.string ?? "" }
     /// The ticket a start_ticket names (an existing ticket of the target), else nil (a new ticket).
     var commandTicket: String? { message.command?["ticket"]?["id"]?.string }
     var commandTicketOwner: String? { message.command?["ticket"]?["owner"]?.string }
@@ -344,10 +355,18 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
     var state: V2ItemState? = nil
 
     struct Option: Equatable, Sendable {
+        /// `own` = the person's own words, `discard` = the question no longer matters (message-standard.md §6.2).
+        enum Kind: Sendable { case listed, own, discard }
         let id: String; let label: String; let recommended: Bool
         /// What the button says; `label` stays the wire word the answer carries.
         var shown: String = ""
+        var kind: Kind = .listed
         var text: String { shown.isEmpty ? label : shown }
+
+        /// Ids of this phone only (never an option id on the wire, those are [a-z0-9_-]): an option may be called "Other".
+        static let ownId = "=own", discardId = "=discard"
+        static func own(_ words: String) -> Option { Option(id: ownId, label: words, recommended: false, kind: .own) }
+        static let discard = Option(id: discardId, label: QuestionCardRules.discarded, recommended: false, kind: .discard)
     }
     /// ORCH-4159 (e2e r12 #10): a review round's wire words as the Review bar says them, Accept the main one.
     static let reviewWords: [String: String] = ["accept": "Accept", "changes": "Ask for changes"]
@@ -367,12 +386,34 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
             return Option(id: id, label: label, recommended: o["recommended"] == .bool(true))
         }
     }
+    /// Ask for changes on a review round. It goes with the person's words: without them the workspace has nothing to do
+    /// and the round ends as "No longer needed" (ORCH-5666).
+    var changesOption: Option? { isReview ? options.first { $0.label == "changes" } : nil }
+    /// The workspace takes own words here (ORCH-5780); an older one never says so, then only its options answer.
+    var showsWriteOwn: Bool { message.request?["free_text"] == .bool(true) && !isReview }
+    /// Discard: only on a plain question of a ticket (`q<n>`), whose workspace takes it (the same mark as own words).
+    var showsDiscard: Bool {
+        showsWriteOwn && message.ticketId != nil
+            && QuestionCardRules.isTicketQuestion(message.raw["body"]?["question_id"]?.string ?? "")
+    }
+    /// The ticket file that shows an option (`body.previews`, as on the older card).
+    func previewId(for option: Option) -> String? { message.raw["body"]?["previews"]?[option.label]?.string }
+    /// The Space the question's ticket is in (`body.space`, as on the older card; ORCH-4228).
+    var space: SpaceRef? {
+        guard let s = message.raw["body"]?["space"], let id = s["id"]?.string, let name = s["name"]?.string else { return nil }
+        return SpaceQuestionRules.usable(SpaceRef(id: id, name: name))
+    }
+    /// Another workspace's request, or the answer to one, drawn as tiles (ORCH-6261).
+    var workspaceRequest: WorkspaceRequestCard? { WorkspaceRequestCard(message.raw["body"]?["request_card"]) }
+    /// Counts as a question that needs the person's OK (ORCH-5781): open, and no review round (the Review bar has those)
+    /// or offer to make a ticket.
+    var needsOK: Bool { !isReview && message.raw["body"]?["proposal"] == nil && isOpen }
     var expiresAt: String? { message.request?["expires_at"]?.string }
     /// A person answers it (a workspace respondent answers from its own side, never from this phone).
     var forPerson: Bool { (message.request?["respondents"]?.array ?? []).contains { $0.string?.hasPrefix("human:") == true } }
     var isOpen: Bool {
-        guard forPerson, !isExpired() else { return false }
-        return state == nil || ["open", "read"].contains(state!.value)
+        guard state == nil || ["open", "read"].contains(state!.value) else { return false }   // first: no date to read
+        return forPerson && !isExpired()
     }
     func isExpired(now: Date = Date()) -> Bool {
         guard let e = expiresAt, let d = ISO8601DateFormatter().date(from: e) else { return false }
@@ -432,6 +473,22 @@ struct V2Fold: Codable, Equatable, Sendable {
     var tickets: [String: TicketUpdate] = [:]
     /// ORCH-3550: the workspaces whose ticket pages said `keeps_keys` (optional: older saved folds have none).
     var keepsKeys: Set<String>? = nil
+    /// ORCH-5779, per workspace: ids of messages and requests that wait until the person accepts it, and of those refused
+    /// because their signature does not check out. `checked` = this fold only holds what passed FeedCheck (optional: a
+    /// fold saved before has none and is checked once when it is read).
+    var waiting: [String: Set<String>]? = nil
+    var refused: [String: Set<String>]? = nil
+    var checked: Bool? = nil
+    /// Some ticket pages here were never checked: the next whole reading of the feed replaces them.
+    var oldPages: Bool? = nil
+    /// ORCH-5789: finished tickets this phone no longer keeps (`forgetOld`): one short line each, so search finds them and
+    /// opening one asks its workspace for the page. Optional: folds kept by an older app have none.
+    var old: [String: OldTicket]? = nil
+    /// "<workspace>|<ticket>" -> when the person opened this finished ticket here: it stays as long as a fresh one.
+    var opened: [String: String]? = nil
+    /// ORCH-5923: what the computers answered to this phone's last searches, by the search's client_id. Optional: folds kept
+    /// by an older app have none.
+    var found: [String: FoundAnswer]? = nil
 
     struct ReadMark: Codable, Equatable, Sendable { var upTo: Int; var at: String; var ticket: String?; var workspace: String }
     struct ItemState: Codable, Equatable, Sendable { var value: String; var where_: String?; var rev: Int; var reason: String? }
@@ -439,8 +496,25 @@ struct V2Fold: Codable, Equatable, Sendable {
     /// snapshot. An older full page never replaces a newer one; an older light one never overlays a newer snapshot.
     private var fullRevs: [String: Int] = [:]
     private var anyRevs: [String: Int] = [:]
+    /// The newest revision that came with the ticket's whole file list (an answer to Load on open, not an ordinary page).
+    /// Optional: folds kept by an older app have none.
+    private var listRevs: [String: Int]? = nil
+    func listRev(_ key: String) -> Int? { listRevs?[key] }
+    /// When its computer made that list (ORCH-6361: a result is accepted only with a list as new as the result).
+    private var listAts: [String: String]? = nil
+    func listAt(_ key: String) -> String? { listAts?[key] }
     /// The newest full page's revision of "<workspace>|<ticket>" (ORCH-3541: Load on open ends when a newer one came).
     func fullRev(_ key: String) -> Int? { fullRevs[key] }
+    /// Forget the ticket pages of some workspaces, with their revisions, so a later read of the feed brings them back.
+    mutating func dropTickets(of gone: @escaping (String) -> Bool) {
+        let keep = { (key: String) in !gone(String(key.prefix { $0 != "|" })) }
+        tickets = tickets.filter { keep($0.key) }
+        fullRevs = fullRevs.filter { keep($0.key) }
+        anyRevs = anyRevs.filter { keep($0.key) }
+        listRevs = listRevs?.filter { keep($0.key) }
+        listAts = listAts?.filter { keep($0.key) }
+        old = old?.filter { keep($0.key) }   // their one-line rest too (ORCH-5789): its title was never checked either
+    }
 
     /// Values only move forward (§6.2); a lower or equal `rev` is old news.
     static let order: [String: Int] = ["open": 0, "read": 1, "allowed": 2, "answered": 3, "refused": 3, "started": 4,
@@ -451,6 +525,7 @@ struct V2Fold: Codable, Equatable, Sendable {
     static func toPerson(_ m: V2Message) -> Bool { m.from.hasPrefix("ws_") && (m.to == "person" || m.to.hasPrefix("c_")) }
 
     mutating func apply(_ m: V2Message) {
+        if old?.isEmpty == false { bringBackFor(m) }
         switch m.kind {
         case "command":
             if commands[m.id] == nil {
@@ -521,6 +596,12 @@ struct V2Fold: Codable, Equatable, Sendable {
             let at = min(st["at"]?.string ?? m.createdAt, m.createdAt.isEmpty ? (st["at"]?.string ?? "") : m.createdAt)
             if let old = reads[chat], old.upTo >= up { return }
             reads[chat] = ReadMark(upTo: up, at: at, ticket: t, workspace: owner)
+        case "found":
+            guard Self.toPerson(m), let answer = FoundAnswer(m) else { return }
+            var kept = found ?? [:]
+            kept[answer.find] = answer
+            for old in kept.values.sorted(by: { ($0.at, $0.find) > ($1.at, $1.find) }).dropFirst(FoundAnswer.keep) { kept[old.find] = nil }
+            found = kept
         default: break
         }
     }
@@ -540,11 +621,15 @@ struct V2Fold: Codable, Equatable, Sendable {
 
     /// The ticket's snapshot (§6.1 `state` `ticket`, the workspace's quiet page of it): its status, tasks and chat.
     private mutating func applyTicketState(_ m: V2Message) {
-        guard let t = Self.ownTicket(m), let snap = Self.snapshot(m.state?["ticket_view"]) else { return }
+        guard let t = Self.ownTicket(m), old?["\(m.from)|\(t)"] == nil, let snap = Self.snapshot(m.state?["ticket_view"]) else { return }
         if let rev = m.state?["rev"]?.int {
             let key = "\(m.from)|\(t)", light = m.state?["ticket_view"]?["light"] == .bool(true)
             if rev < (light ? anyRevs[key] : fullRevs[key]) ?? Int.min { return }
             if !light { fullRevs[key] = max(rev, fullRevs[key] ?? rev) }
+            if snap.filesTotal != nil {
+                listRevs = (listRevs ?? [:]).merging([key: rev], uniquingKeysWith: max)
+                listAts = (listAts ?? [:]).merging([key: m.state?["at"]?.string ?? m.createdAt], uniquingKeysWith: max)
+            }
             anyRevs[key] = max(rev, anyRevs[key] ?? rev)
         }
         // ORCH-3550: the newest full page says whether this workspace keeps a key sent from here; one without it
@@ -572,11 +657,12 @@ struct V2Fold: Codable, Equatable, Sendable {
                                      view: TicketSnapshot?, at: String?) {
         let key = "\(m.from)|\(t)"
         let old = tickets[key]
-        let merged = view.map {
+        var merged = view.map {
             $0.overlaid(on: old?.ticketView).keepingChat(of: old?.ticketView).keepingLinkKeys(of: old?.ticketView)
                 .keepingLoadedFiles(of: old?.ticketView)
         }
             ?? old?.ticketView
+        if view != nil { merged?.ran = view?.run?.id ?? old?.ticketView?.ran }   // never the sender's word
         let when = at ?? m.createdAt
         tickets[key] = TicketUpdate(id: m.id, workspace: m.from, workspaceName: m.workspaceName ?? old?.workspaceName ?? "",
                                     ticket: t, kind: kind ?? old?.kind ?? "note", title: title ?? old?.title,
@@ -598,6 +684,149 @@ struct V2Fold: Codable, Equatable, Sendable {
     func grants(for workspace: String, ticket: String?) -> [GrantItem] {
         grants.values.filter { $0.isLive && $0.covers(workspace: workspace, ticket: ticket) }
             .sorted { ($0.raw["created_at"]?.string ?? "", $0.id) < ($1.raw["created_at"]?.string ?? "", $1.id) }
+    }
+}
+
+/// ORCH-5789: what this phone keeps of the feed. The workspace sends open tickets and the finished ones of the last day,
+/// and the relay forgets after 90 days; the phone kept everything for good and read all of it at every start.
+enum FeedKeep {
+    /// A finished ticket stays this long after its last activity (or after the person opened it here) ...
+    static let days = 7
+    /// ... the newest ones of each workspace stay whatever their age, and never more than `doneMax` stay unopened.
+    static let doneMin = 20, doneMax = 100
+    /// Settled cards and notes outside a forgotten ticket: as long as the relay has them, the newest ones always.
+    static let relayDays = 90, looseMin = 200
+    /// Lines for search and open: about a year of a busy workspace.
+    static let oldMax = 10_000
+
+    static func iso(daysAgo: Int, _ now: Date) -> String { V2.now(now.addingTimeInterval(-Double(daysAgo) * 86_400)) }
+
+    /// Tickets something still waits on, whatever their status: an open question, a text not sent yet, and messages of
+    /// the last days. ("<workspace>|<ticket>")
+    static func needed(questions: [Question], answers: [String: String], messages: [PhoneMessage], waiting: Set<String>,
+                       now: Date = Date()) -> Set<String> {
+        var out = waiting
+        for q in questions where answers[q.id] == nil { if let t = q.message.ticket { out.insert(q.message.from + "|" + t) } }
+        let since = iso(daysAgo: days, now)
+        for m in messages where m.message.createdAt >= since { if let t = m.message.ticket { out.insert(m.workspaceId + "|" + t) } }
+        return out
+    }
+}
+
+/// One line of a finished ticket the phone no longer keeps, or of one a search found on a computer (ORCH-5923).
+struct OldTicket: Codable, Equatable, Sendable {
+    var title: String
+    var key: String?
+    var status: String?
+    var kind: String
+    var at: String
+    var workspaceName: String
+    var rev: Int?
+
+    /// As search and the ticket screen show it until its page comes.
+    func ticket(id: String) -> Ticket? {
+        guard let bar = id.firstIndex(of: "|") else { return nil }
+        return Ticket(id: id, workspace: String(id[..<bar]), workspaceName: workspaceName, ticket: String(id[id.index(after: bar)...]),
+                      title: title, text: "", status: Ticket.Status(ticketStatus: status) ?? .done, kind: kind, at: at, question: nil, key: key, view: view)
+    }
+    var view: TicketSnapshot { TicketSnapshot(title: title, status: status ?? "done", running: false, light: true) }
+}
+
+extension V2Fold {
+    /// A fold read again from the start keeps its lines of old tickets: the relay no longer has most of them.
+    init(keepingOldOf f: V2Fold) { self.init(); old = f.old; opened = f.opened }
+
+    private static func isFinished(_ t: TicketUpdate) -> Bool {
+        (Ticket.Status(ticketStatus: t.ticketView?.status) ?? TicketBuilder.status(forKind: t.kind)) == .done
+    }
+    private static func isSettled(_ r: RequestCard, now: Date) -> Bool {
+        r.isExpired(now: now) || r.state.map { !["open", "read"].contains($0.value) } == true
+    }
+    private static func isSettled(_ c: CommandCard, now: Date) -> Bool {
+        c.isExpired(now: now) || ["refused", "expired", "taken_back", "finished", "failed"].contains(c.value ?? "")
+    }
+    private static func tickets(of c: CommandCard) -> [String] {
+        [c.commandTicket.map { (c.commandTicketOwner ?? c.target) + "|" + $0 },
+         c.message.ticketId.map { (c.message.ticketOwner ?? c.sender) + "|" + $0 }].compactMap { $0 }
+    }
+
+    /// Lets go of finished tickets nobody needs now, with their notes, settled cards and marks; a short line of each stays
+    /// in `old`. Open tickets always stay, and so does every ticket in `needed` or with a card that still waits.
+    mutating func forgetOld(now: Date = Date(), needed: Set<String> = []) {
+        let fresh = FeedKeep.iso(daysAgo: FeedKeep.days, now), gone = FeedKeep.iso(daysAgo: FeedKeep.relayDays, now)
+        opened = opened?.filter { $0.value >= fresh }
+        var needed = needed
+        for r in requests.values where !Self.isSettled(r, now: now) { if let t = r.message.ticketId { needed.insert(r.owner + "|" + t) } }
+        for c in commands.values where !Self.isSettled(c, now: now) { needed.formUnion(Self.tickets(of: c)) }
+        // a plain note does not move its ticket's own time
+        var noted: [String: String] = [:]
+        for n in notes.values { if let t = Self.ownTicket(n) { noted[n.from + "|" + t] = max(noted[n.from + "|" + t] ?? "", n.createdAt) } }
+
+        var finished: [String: [(key: String, at: String)]] = [:]
+        for (key, t) in tickets where Self.isFinished(t) && !needed.contains(key) && opened?[key] == nil {
+            finished[t.workspace, default: []].append((key, max(t.at, noted[key] ?? "")))
+        }
+        var drop = Set<String>()
+        for list in finished.values where list.count > FeedKeep.doneMin {
+            for (i, x) in list.sorted(by: { ($0.at, $0.key) > ($1.at, $1.key) }).enumerated()
+            where i >= FeedKeep.doneMin && (i >= FeedKeep.doneMax || x.at < fresh) { drop.insert(x.key) }
+        }
+        var lines = old ?? [:]
+        for key in drop {
+            guard let t = tickets.removeValue(forKey: key) else { continue }
+            let title = [t.ticketView?.title, t.title, t.text].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+            lines[key] = OldTicket(title: String(title.prefix(200)), key: t.key, status: t.ticketView?.status, kind: t.kind, at: t.at,
+                                   workspaceName: t.workspaceName, rev: anyRevs[key])
+            fullRevs[key] = nil; anyRevs[key] = nil; listRevs?[key] = nil; listAts?[key] = nil
+        }
+        if lines.count > FeedKeep.oldMax {
+            lines = Dictionary(uniqueKeysWithValues: lines.sorted { ($0.value.at, $0.key) > ($1.value.at, $1.key) }.prefix(FeedKeep.oldMax).map { ($0.key, $0.value) })
+        }
+        old = lines.isEmpty ? nil : lines
+
+        /// The newest `looseMin` of what hangs on no forgotten ticket, and all the relay still has.
+        func loose(_ all: [(id: String, at: String)]) -> Set<String> {
+            Set(all.sorted { ($0.at, $0.id) > ($1.at, $1.id) }.dropFirst(FeedKeep.looseMin).filter { $0.at < gone }.map(\.id))
+        }
+        notes = notes.filter { n in Self.ownTicket(n.value).map { !drop.contains(n.value.from + "|" + $0) } ?? true }
+        let oldNotes = loose(notes.values.filter { Self.ownTicket($0) == nil }.map { ($0.id, $0.createdAt) })
+        if !oldNotes.isEmpty { notes = notes.filter { !oldNotes.contains($0.key) } }
+        let settledRequests = requests.values.filter { Self.isSettled($0, now: now) }
+        let oldRequests = loose(settledRequests.map { ($0.id, $0.message.createdAt) })
+            .union(settledRequests.filter { r in r.message.ticketId.map { drop.contains(r.owner + "|" + $0) } ?? false }.map(\.id))
+        if !oldRequests.isEmpty { requests = requests.filter { !oldRequests.contains($0.key) } }
+        let settledCommands = commands.values.filter { Self.isSettled($0, now: now) }
+        let oldCommands = loose(settledCommands.map { ($0.id, $0.message.createdAt) })
+            .union(settledCommands.filter { Self.tickets(of: $0).contains(where: drop.contains) }.map(\.id))
+        if !oldCommands.isEmpty { commands = commands.filter { !oldCommands.contains($0.key) } }
+        // a mark already applied lives on in the phone's own read state
+        reads = reads.filter { r in r.value.ticket.map { !drop.contains(r.value.workspace + "|" + $0) } ?? true }
+        // states whose item never came: the relay no longer has the item either
+        if pendingState.count > FeedKeep.looseMin {
+            pendingState = pendingState.filter { $0.value.values.contains { ($0.at ?? "9") >= gone } }
+        }
+        if items.count > FeedKeep.looseMin { items = items.filter { pendingState[$0.key] != nil } }
+    }
+
+    /// A forgotten ticket is wanted again: its line becomes a light ticket until the workspace sends the page.
+    mutating func bringBack(_ key: String) {
+        guard let o = old?[key], let t = o.ticket(id: key), let id = t.ticket else { return }
+        old?[key] = nil
+        guard tickets[key] == nil else { return }
+        tickets[key] = TicketUpdate(id: "old-" + key, workspace: t.workspace, workspaceName: o.workspaceName, ticket: id, kind: o.kind,
+                                    title: o.title, text: "", replyTo: nil, at: o.at, key: o.key, ticketView: o.view)
+        anyRevs[key] = o.rev
+    }
+
+    /// News of a forgotten ticket brings it back first, so its title and status are there; an older copy of it does not.
+    private mutating func bringBackFor(_ m: V2Message) {
+        if m.kind == "command" { for key in Self.tickets(of: CommandCard(message: m)) { bringBack(key) }; return }
+        guard let t = Self.ownTicket(m), let o = old?[m.from + "|" + t] else { return }
+        if m.kind == "state" {
+            guard m.subtype == "ticket" else { return }
+            if let rev = m.state?["rev"]?.int, let had = o.rev, rev < had { return }
+        }
+        bringBack(m.from + "|" + t)
     }
 }
 
@@ -638,9 +867,9 @@ enum V2Words {
     }
 
     /// Added to a label while the relay's settle (§12.3) waits for the owner's word (§12.4).
-    static let fromRelay = " · from the relay"
+    static let fromRelay = " · sent"
 
-    /// The label of one item state (§6.2 table, §12.4), "Allowed in the browser · from the relay"; nil while open.
+    /// The label of one item state (§6.2 table, §12.4), "Allowed in the browser · sent"; nil while open.
     static func label(_ s: V2ItemState) -> String? {
         let place = placeWord(s.where_)
         func with(_ w: String) -> String { place.isEmpty ? w : "\(w) \(place)" }
@@ -741,18 +970,41 @@ enum V2Build {
         return .object(m)
     }
 
-    /// An answer to a request (§12.3): the option the person tapped, with its label so every view has the words. The
-    /// relay sets `by` from the sign-in and settles it at once; the request's workspace checks it again.
+    /// An answer to a request (§12.3): the option the person tapped, with its label so every view has the words, or
+    /// their own words, or Discard (§6.2, both `option: other` with `text`). The relay sets `by` from the sign-in and
+    /// settles it at once; the request's workspace checks it again.
     static func answer(_ r: RequestCard, option: RequestCard.Option, phone: String, clientId: String, now: Date = Date()) -> JSONValue {
+        var a: [String: JSONValue] = ["client_id": .string(clientId)]
+        if option.kind == .listed {
+            a["option"] = .string(option.id); a["label"] = .string(option.label)
+            if option.id == "other" { a["text"] = .string(option.label) }   // an option called "Other": read as own words
+        } else if option.kind == .own, let changes = r.changesOption {   // what should change, beside the choice (ORCH-5666)
+            a["option"] = .string(changes.id); a["label"] = .string(changes.label); a["text"] = .string(option.label)
+        } else {
+            a["option"] = .string("other"); a["text"] = .string(option.label)
+        }
         var m: [String: JSONValue] = [
             "schema": .string(V2.schema), "id": .string(V2.newId()), "from": .string(phone), "to": .string(r.owner),
             "chat": .string(r.message.chat ?? V2.generalChat(r.owner)), "created_at": .string(V2.now(now)),
             "kind": .string("message"), "subtype": .string("answer"), "reply_to": .string(r.id),
-            "summary": .string(String(option.label.prefix(200))),
-            "answer": .object(["option": .string(option.id), "label": .string(option.label), "client_id": .string(clientId)]),
+            "summary": .string(option.kind == .own ? ownSummary(option.label) : String(option.label.prefix(200))),
+            "answer": .object(a),
         ]
+        if option.kind == .discard { m["body"] = .object(["discard": .bool(true)]) }
         if let t = r.message.raw["ticket"] { m["ticket"] = t }
         return .object(m)
+    }
+
+    /// Own words as the one-line summary every message needs (§4.1): no line breaks, at most 200 characters, never a
+    /// code block or a table row. The whole text is in `answer.text`.
+    static func ownSummary(_ words: String) -> String {
+        let breaks = CharacterSet.controlCharacters.union(.newlines), space: Unicode.Scalar = " "
+        var clean = String.UnicodeScalarView()
+        for u in words.unicodeScalars { clean.append(breaks.contains(u) ? space : u) }
+        let line = String(clean).split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        if line.isEmpty || line.contains("```") || line.contains("~~~") || line.hasPrefix("|") { return "Answered in own words" }
+        let u = line.unicodeScalars
+        return u.count > 200 ? String(String.UnicodeScalarView(u.prefix(199))) + "…" : line
     }
 
     /// A read mark (§6.3, §12.11) using the host's chat position.
@@ -799,6 +1051,21 @@ enum V2Build {
             "schema": .string(V2.schema), "id": .string(V2.stableId(seed + "|" + target)), "from": .string(phone),
             "to": .string(target), "chat": .string(chat), "ticket": .object(t), "created_at": .string(V2.now(now)),
             "kind": .string("command"), "subtype": .string("start_ticket"), "summary": .string(title), "command": .object(cmd),
+        ])
+    }
+
+    /// Stop the helper on a ticket of `workspace` (§5.7, ORCH-5928): exactly the run the ticket's page names.
+    static func stopCommand(workspace: String, ticket: String, ticketKey: String?, run: String, phone: String, now: Date = Date()) -> JSONValue {
+        let chat = V2.chatId(workspace: workspace, ticket: ticket), own: [String: JSONValue] = ["id": .string(ticket), "owner": .string(workspace)]
+        var cmd: [String: JSONValue] = ["target": .string(workspace), "title": .string("Stop the helper"), "task": .string(""),
+                                        "ticket": .object(own), "run": .string(run)]
+        cmd["params_sha256"] = .string(V2.paramsSha(subtype: "stop_ticket", chat: chat, command: cmd))
+        var t = own
+        if let k = ticketKey, k.range(of: "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,6}$", options: .regularExpression) != nil { t["key"] = .string(k) }
+        return .object([
+            "schema": .string(V2.schema), "id": .string(V2.newId()), "from": .string(phone), "to": .string(workspace),
+            "chat": .string(chat), "ticket": .object(t), "created_at": .string(V2.now(now)), "kind": .string("command"),
+            "subtype": .string("stop_ticket"), "summary": .string("Stop the helper"), "command": .object(cmd),
         ])
     }
 

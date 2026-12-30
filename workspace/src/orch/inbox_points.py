@@ -211,6 +211,9 @@ def take(root: Path, raw: dict, *, rows: list[dict] | None = None) -> dict:
     card, cut, why?}. state: off (guessing is off), already (its points are in the list), busy (a guess pass
     runs), capped (today's cap is used: tried on a later pass), failed (no usable answer: tried tomorrow),
     done."""
+    from orch import service_guard
+
+    service_guard.work(root)  # ORCH-6294: this workspace's AI, never for a helper run of another one
     call = call_of(raw)
     cid = call["id"]
     res: dict = {"call": cid, "state": "done", "points": [], "put": [], "card": False, "cut": False}
@@ -389,7 +392,7 @@ def _card(root: Path, call: dict, res: dict, cut: bool) -> bool:
     text = card_text(call, res, cut, summaries)
     mid = "m_" + hashlib.sha256(f"call-card:{call['id']}".encode()).hexdigest()[:16]
     with contextlib.suppress(Refused, OSError, ValueError):
-        chat.record(root, mid, addons.workspace_id(root) or "workspace", "orch", text)
+        chat.record(root, mid, addons.workspace_id(root) or "workspace", "orch", text, outside=True)
         return True
     return False
 

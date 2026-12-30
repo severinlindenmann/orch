@@ -2,7 +2,7 @@ import Foundation
 
 /// Where an answer of this phone is (ORCH-3434): the card shows it at once and checks with the relay in the back.
 /// Undo window -> Sending -> Sent (the relay has it) -> Accepted (the workspace has acted since); offline it waits on
-/// the phone, refused it shows Not sent with Retry and Discard.
+/// the phone, refused it shows Not sent with Try again and Discard.
 enum AnswerStatus: Equatable, Sendable {
     case undo
     case sending
@@ -80,6 +80,12 @@ extension AppModel {
         await flushAnswers()
     }
 
-    /// Not sent: drop it; the card shows the options again.
-    func discardAnswer(_ clientId: String) { outbox.discard(clientId) }
+    /// Not sent: drop it; the card shows the options again. Words typed with files go back to the message box (ORCH-6312).
+    func discardAnswer(_ clientId: String) {
+        if let item = outbox.item(clientId: clientId) { putBack(item) }
+        outbox.discard(clientId)
+    }
+
+    /// The answer with files to a feed question that is kept on this phone: on its way, or not sent.
+    func keptAnswer(to cardId: String) -> OutboxItem? { outbox.items.first { $0.feedAnswer != nil && $0.questionMessageId == cardId } }
 }

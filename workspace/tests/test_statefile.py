@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import sys
 import threading
 
 import pytest
@@ -148,7 +150,7 @@ def test_lock_raises_the_callers_error(tmp_path):
 def test_lock_of_a_dead_holder_is_taken_at_once(tmp_path, monkeypatch):
     lock = tmp_path / ".lock"
     lock.write_bytes(b"999999 2020-01-01T00:00:00Z dead")
-    monkeypatch.setattr(procs, "owner_dead", lambda text: text.startswith("999999"))
+    monkeypatch.setattr(procs, "owner_dead", lambda text, age=None: text.startswith("999999"))
     with statefile.locked(lock, wait=1.0):
         assert lock.read_bytes().startswith(f"{os.getpid()} ".encode())
     assert not lock.exists()
@@ -218,3 +220,32 @@ def test_read_json_waits_out_a_file_being_renamed_into_place(tmp_path, monkeypat
     monkeypatch.setattr(os, "open", always_busy)
     assert statefile.read_json(p, None, notes=notes) is None
     assert notes and "Access is denied" in notes[0]
+
+
+def test_a_lock_a_full_disk_refuses_leaves_no_file_behind(tmp_path, monkeypatch):
+    """ORCH-5551: the empty lock file stayed, and the next caller waited for a holder that never was."""
+    import errno
+
+    def full(fd, data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    lock = tmp_path / "x.lock"
+    with monkeypatch.context() as m:
+        m.setattr(statefile.os, "write", full)
+        with pytest.raises(OSError, match="No space left"), statefile.locked(lock):
+            raise AssertionError("never held")
+    assert not lock.exists()
+    with statefile.locked(lock, wait=0):
+        assert lock.exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no pipes in folders on Windows")
+def test_a_pipe_in_place_of_the_file_is_no_file_and_nobody_waits(tmp_path):
+    """Opening a pipe waits until somebody writes: `orch lock` stood still for ever (ORCH-6536)."""
+    os.mkfifo(tmp_path / "state.json")
+    code = (
+        "import sys; from orch import statefile; n = []; print(statefile.read_json(sys.argv[1], notes=n), n)"
+    )
+    argv = [sys.executable, "-c", code, str(tmp_path / "state.json")]
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+    assert r.stdout.startswith("{} ") and "it is not a file" in r.stdout, r

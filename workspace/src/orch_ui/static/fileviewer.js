@@ -34,7 +34,7 @@
     const r = await fetch(url);
     if (r.status === 413) throw Object.assign(new Error('large'), {large:true});
     if (!r.ok) throw new Error('no');
-    return r.text();
+    return window.UI?.textOf ? window.UI.textOf(await r.arrayBuffer()) : r.text();
   }
   async function fetchJson(url) {
     const r = await fetch(url);
@@ -134,8 +134,7 @@
   }
   R.table = async (f, stage) => {
     const text = await fetchText(urlOf(f));
-    const tsv = /\.tsv$/i.test(f.name);
-    const {columns, rows} = parseDelimited(text, tsv ? '\t' : ',');
+    const {columns, rows} = parseDelimited(text, window.UI?.tableSep?.(text, f.name) || ',');
     const shown = rows.slice(0, 200);
     const note = el('p', 'fv-note meta');
     note.append(rows.length > 200 ? 'Showing the first 200 of ' + num(rows.length) + ' rows. Search and sort apply to these 200 rows. ' : 'Showing all ' + num(rows.length) + (rows.length === 1 ? ' row. ' : ' rows. '));
@@ -190,7 +189,8 @@
   }
   function linkify(root) {
     // Never nest links in controls, or change editable/source text. Safe to repeat after a render.
-    if (/^(A|BUTTON|INPUT|TEXTAREA|SELECT|PRE|CODE|SCRIPT|STYLE)$/.test(root.nodeName) || root.isContentEditable) return root;
+    // data-plain: another workspace's words stay plain text, no link in them is live (ORCH-6262).
+    if (/^(A|BUTTON|INPUT|TEXTAREA|SELECT|PRE|CODE|SCRIPT|STYLE)$/.test(root.nodeName) || root.isContentEditable || root.hasAttribute?.('data-plain')) return root;
     for (const child of [...root.childNodes]) {
       if (child.nodeType === 3 && /https?:\/\//i.test(child.textContent)) child.replaceWith(linkText(child.textContent));
       else if (child.nodeType === 1) linkify(child);
@@ -198,12 +198,15 @@
     return root;
   }
   // Small, safe Markdown: headings, lists, tables, quotes, rules, code, emphasis and web links; HTML stays text.
-  function inlineMd(text, f) {
+  // ORCH-5663: marks nest (a link inside bold, bold inside a link), and an address keeps one pair of its own
+  // brackets (`.../Foo_(bar)`). `inLink` = the words of a link: emphasis is drawn, no second link is made inside.
+  function inlineMd(text, f, inLink = false) {
     const out = document.createDocumentFragment();
-    const re = /!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`/g;
+    const plain = s => inLink ? s : linkText(s);
+    const re = /!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`/g;
     let last = 0, m;
     while ((m = re.exec(text))) {
-      if (m.index > last) out.append(linkText(text.slice(last, m.index)));
+      if (m.index > last) out.append(plain(text.slice(last, m.index)));
       if (m[2] !== undefined) {
         if (f?.name && /^[A-Za-z0-9._ \/-]+$/.test(m[2]) && !/^\/|\.\./.test(m[2])) {
           const dir = f.name.includes('/') ? f.name.slice(0, f.name.lastIndexOf('/') + 1) : '';
@@ -211,20 +214,20 @@
         } else out.append(m[1]);
       } else if (m[4] !== undefined) {
         const url = webUrl(m[4]);
-        if (url) { const a = el('a', 'text-link', m[3]); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; out.append(a); }
+        if (url && !inLink) { const a = el('a', 'text-link'); a.append(inlineMd(m[3], f, true)); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; out.append(a); }
         else out.append(m[3]);
       }
-      else if (m[5] !== undefined) { const strong = el('strong'); strong.append(linkText(m[5])); out.append(strong); }
-      else if (m[6] !== undefined) { const em = el('em'); em.append(linkText(m[6])); out.append(em); }
-      else { const code = el('code'); code.append(linkText(m[7])); out.append(code); }
+      else if (m[5] !== undefined) { const strong = el('strong'); strong.append(inlineMd(m[5], f, inLink)); out.append(strong); }
+      else if (m[6] !== undefined) { const em = el('em'); em.append(inlineMd(m[6], f, inLink)); out.append(em); }
+      else { const code = el('code'); code.append(plain(m[7])); out.append(code); }
       last = m.index + m[0].length;
     }
-    if (last < text.length) out.append(linkText(text.slice(last)));
+    if (last < text.length) out.append(plain(text.slice(last)));
     return out;
   }
   function renderMd(src, f = {}) {
     const root = el('article', 'fv-md');
-    const lines = src.replace(/\r\n?/g, '\n').split('\n');
+    const lines = src.replace(/\r\n?|[\u2028\u2029]/g, '\n').split('\n');
     let i = 0;
     const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
     while (i < lines.length) {
@@ -244,7 +247,7 @@
         while (i < lines.length && lines[i].includes('|') && lines[i].trim()) { const tr = el('tr'); cells(lines[i]).forEach(c => { const td = el('td'); td.append(inlineMd(c, f)); tr.append(td); }); tbody.append(tr); i++; }
         table.append(thead, tbody); root.append(table); continue;
       }
-      const para = [];
+      const para = [lines[i++]];  // always one line: a line no rule above took never holds the page up (ORCH-6599)
       while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\s*[-*]\s|\s*\d+\.\s|>)/.test(lines[i])) para.push(lines[i++]);
       // ORCH-3599: short lines ("Position 1: ...", "Position 2: ...") stay lines, as people wrote them; text
       // wrapped at a width (a line of 60 characters or more before the last) is joined into one paragraph
@@ -536,7 +539,7 @@
       d.dataset.kind = kind;
       // ORCH-827: a file shown here counts as opened (thumbnails and previews do not); the page tells which run files
       // nobody opened. Fire and forget: no answer is needed and a failure changes nothing on screen.
-      if (f.tid && f.kind && f.name && window.fetch) fetch('/api/file-opened?t=' + encodeURIComponent(f.tid) + '&k=' + encodeURIComponent(f.kind) + '&n=' + encodeURIComponent(f.name), {credentials:'same-origin', cache:'no-store'}).catch(() => {});
+      if (f.tid && f.kind && f.name && window.fetch) fetch('/api/file-opened?t=' + encodeURIComponent(f.tid) + '&k=' + encodeURIComponent(f.kind) + '&n=' + encodeURIComponent(f.name), {method:'POST', credentials:'same-origin', cache:'no-store'}).catch(() => {});
       eyebrow.textContent = [opts.context, files.length > 1 ? (index + 1) + ' of ' + files.length + (files.length === 1 ? ' file' : ' files') : ''].filter(Boolean).join('  /  ');
       title.textContent = f.title;
       const base = f.meta || WORD[kind];
@@ -584,5 +587,16 @@
     if (!render) { fail(body, f, f.size > 25 * 1048576, true); ready(); return; }
     Promise.resolve().then(() => render(f, body, ctx)).then(ready).catch(e => { if (host._fvToken !== mine) return; const b = el('div', 'fv-body'); fail(b, f, e && e.large); host.replaceChildren(b); });
   }
+  // ORCH-4923: an outside link clicked in a ticket's web page. The frame may open no tab itself (it would have to leave
+  // its sandbox, and could then open the dashboard), so it sends the address here. Opened only for one of our own page
+  // frames, right after a click, only a web address on another origin, with no handle back.
+  window.addEventListener?.('message', e => {
+    const to = e.data && e.data.orchOpenLink;
+    if (typeof to !== 'string' || !navigator.userActivation?.isActive) return;
+    if (![...document.querySelectorAll('iframe')].some(f => f.contentWindow === e.source && String(f.getAttribute('src')).startsWith('/view/'))) return;
+    let u;
+    try { u = new URL(to, location.href); } catch (_) { return; }
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.origin !== location.origin) window.open(u.href, '_blank', 'noopener,noreferrer');
+  });
   window.FileViewer = {open: show, inline, thumb, kindOf, word: k => WORD[k], urlOf, stampOf, extOf, parseDelimited, renderMd, renderNotebook, linkText, linkify, webUrl};
 })();

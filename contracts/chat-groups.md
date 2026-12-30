@@ -16,7 +16,7 @@ below is an existing type (`text`, `question`, `answer`, `delegate`, `allow`, `f
 Legend: **NEW** = new field or rule from this contract. **existing** = already in message.schema.json / relay-api.md.
 
 Words (same on dashboard and phone, PHONE-NOTES.md): **Chat**, **Group**, **"<Workspace> helper"**, **Task for Home**,
-**Allow once / Always / No**, **"Finance helper is thinking…"**, **History**. The relay's admin **workspace groups**
+**Allow once / Always / No**, **"Finance helper is working…"**, **History**. The relay's admin **workspace groups**
 (`grp_<name id>`, `talk`, relay-api.md "Groups") are a different thing; chat groups use ids `grp_t_…` and live only in
 `body.group`.
 
@@ -26,7 +26,7 @@ Words (same on dashboard and phone, PHONE-NOTES.md): **Chat**, **Group**, **"<Wo
 |---|---|---|
 | `body.general: true`, no `ticket` | existing | The workspace's Chat. Stored on the workspace's hidden General ticket (tickets.py `general: true`). |
 | `reply_to` | existing | The phone text a helper answers. `ack` / `working` updates in Chat need it (schema). |
-| `body.update.kind` `ack` / `working` | existing | **Thinking indicator**: `working` with `reply_to` = the person's text shows "Finance helper is thinking…" until the next helper text that is not `ack`/`working`, or **10 min** without one (same timeout on phone and dashboard, Chat and groups). Quiet: never pushed. |
+| `body.update.kind` `ack` / `working` | existing | **Thinking indicator**: `working` with `reply_to` = the person's text shows "Finance helper is working…" until the next helper text that is not `ack`/`working`, or **10 min** without one (same timeout on phone and dashboard, Chat and groups). Quiet: never pushed. |
 | `body.by` | **NEW** | `"you"` (the person) or a `ws_` id (that workspace's helper). Places bubbles: `you` right, others left. |
 | `body.via` | **NEW** | `phone` \| `dashboard` (with `by: you`), `helper` \| `dashboard` (with `by: ws_…`). |
 | `body.phone` | **NEW** | `ph_…` when `via: phone` (which phone wrote it). |
@@ -56,7 +56,10 @@ no `ticket`) and its own History index by `day`; the workspace stays the source 
   and their phones are always in every group and are not listed. Members copy the latest list they got from the host;
   the host ignores lists from members. Receivers show the list as "per <host name>".
 - `seq` = **host only, group-wide messages only** (copies every member and the phones get): +1 each. **Targeted**
-  messages for one member (`delegate`, `question`, `shared_ticket`) carry **no** `seq`. Order = `seq` only;
+  messages for one member (`delegate`, `question`, `shared_ticket`) carry **no** `seq`. The host's own quiet
+  note for one member alone (a `text` with `update.kind: note`, `by` = the host, no `origin`, no `to_person`, no
+  `group_event`, no `task`: "Finance is busy, try again in a minute", why a shared file was refused) may come without `seq` too; it
+  changes no state. Order = `seq` only;
   unsequenced (targeted) messages are ordered by receive time; `created_at` is display only. A member's view starts at its `member_added.from_seq`; a gap after that
   is shown ("a message is missing") but never waited on.
 
@@ -229,6 +232,16 @@ person clicks "Share with group" on an artifact. Nothing is shared automatically
   phone shows them as file cards in the group.
 - **Member → group**: the member sends its file to the host only (`file` + `body.group` + `body.share`); the host
   re-uploads it as its own blob for the other members and phones (blobs are readable only by uploader and receivers).
+- **Phone or web app → group** (28 Dec 2026): the `body.attachments` of a text that joins the group (G8) go to every
+  member too, each as its own `file` message with its own `seq`, right after the words (a text may be only a file).
+  `by: you`, `via: phone`, `phone`; the host re-uploads the bytes. `origin.id` =
+  `"m_" + sha256("<text id>\n<blob id of the upload>")[:16 hex]`, so a retry is the same file. The copy to `phones` has
+  `shared_files` and `echo_of` = the id of that text: an app shows the file with those words. Voice recordings go as words.
+- **A file that can't go** (kind, size, limit, secret) or a member that can't get it is said in the group by the host,
+  with the file's name and the reason. Never silently.
+- **A member who joins later** gets the files shared with the whole group before (the newest 50), right after its ticket
+  card, with the `seq`, `origin` and time they had. That `seq` is below its own start: shown as late, no state (G12). A
+  file shared with one member only is not sent to it.
   A member shares a file only after **its person's click**, or when the file is the result of the task the host gave it.
 - `ticket_view` and `shared_files` never go to `ws_` receivers; the host ignores them from members. A removed member
   keeps the files it already fetched (the Members sheet says so).
@@ -462,6 +475,7 @@ last-minute counts). `expect.group_text` = whether a phone text joins the group 
 | `invalid-group-event-from-member`, `invalid-group-id-not-host-ticket`, `invalid-member-fans-out` | G3, G1, G2 |
 | `invalid-question-without-kind` | G10 (F9) |
 | `invalid-targeted-with-seq` | seq rules (F10) |
+| `valid-host-note-to-one-member`, `invalid-host-note-loud-without-seq`, `invalid-groupwide-without-seq` | the host's own quiet note for one member needs no `seq`; a passed-on or loud text does |
 | `valid-own-seq-stub-to-sender`, `invalid-own-seq-to-other-member`, `invalid-member-sends-own-seq` | `own_seq` stub: only host → the origin's own workspace (§2) |
 | `invalid-left-member-text`, `invalid-too-many-members` | F12, limits |
 | `invalid-phones-copy-loud` | push set |

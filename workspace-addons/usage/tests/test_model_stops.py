@@ -42,11 +42,13 @@ def test_set_and_remove_a_model_stop_with_history(cli, fake_switcher, ws):
     jrun(cli, "list")
     code, d = jrun(cli, "limit", "first", "48%", "--model", "Fable", "--by", "human:owner")
     assert code == 0 and d["account"]["rule"]["model_stops"] == {"fable": 48}
-    assert store.history(ws)[0]["what"] == "Fable stops at 48%"
-    assert store.limits_words(d["account"]["rule"]) == "Fable 48% per week"
+    assert store.history(ws)[0]["what"] == "stops at 48% (Fable week)"
+    assert (
+        store.limits_words(d["account"]["rule"], True) == "stops at 90% (5 hours, default), 48% (Fable week)"
+    )
     code, d = jrun(cli, "limit", "first", "none", "--model", "fable")
     assert code == 0 and "model_stops" not in d["account"]["rule"]
-    assert store.history(ws)[0]["what"] == "Fable stop removed"
+    assert store.history(ws)[0]["what"] == "stop removed (Fable week)"
 
 
 def test_model_stop_refusals(cli, fake_switcher, ws):
@@ -92,7 +94,7 @@ def test_every_fable_stop_reached_waits_for_the_fable_reset(cli, fake_switcher, 
     _two_accounts(cli, fake_switcher, first_fable=60.0, second_fable=55.0)
     ans = routing.decide(ws, req(model="claude-fable-5-2"))
     assert ans["go"] is False and _answer_ok(ans)
-    assert ans["why"].startswith("No room for Helpers: first: Fable 60% of 48%")
+    assert ans["why"].startswith("No room for Helpers: first: Fable 60%, stops at 48%")
     assert ans["until"] == "2026-11-19T17:00:00Z"
 
 

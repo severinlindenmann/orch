@@ -5,6 +5,7 @@ mod common;
 use common::*;
 use serde_json::json;
 
+const OTHER: &str = "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0e";
 const CID: &str = "3d2c1b0a-9e8f-4a7b-8c6d-5e4f3a2b1c0d";
 
 #[tokio::test]
@@ -67,4 +68,42 @@ async fn a_workspace_never_sends_load() {
         "ticket": "t_q3sum1", "created_at": "2026-12-09T10:00:00Z", "body": {"load": true}});
     let (s, v) = t.call(&w, "POST", "/v1/messages", Some(msg)).await;
     assert_eq!(s, 422, "{v}");
+}
+
+#[tokio::test]
+async fn a_tapped_file_rides_beside_load_and_never_alone() {
+    let t = start().await;
+    let w = t.add_ws("Pilatus").await;
+    let p = t.pair_phone(&[&w]).await;
+    let file = json!({"name": "start-page-390.png", "at": "2026-12-25T09:00:00Z"});
+    let ask = json!({"to": w.id, "client_id": CID, "ticket": "t_q3sum1", "load": true, "load_file": file});
+    let (s, v) = t.phone(&p, "POST", "/v1/phone/send", Some(ask)).await;
+    assert_eq!(s, 201, "{v}");
+    let got = t.inbox(&w).await;
+    let m = got.iter().find(|m| m["id"] == v["id"]).unwrap();
+    assert_eq!(
+        m["body"],
+        json!({"client_id": CID, "load": true, "load_file": file})
+    );
+    for (why, body) in [
+        (
+            "without load",
+            json!({"to": w.id, "client_id": OTHER, "ticket": "t_q3sum1", "load_file": file}),
+        ),
+        (
+            "beside a text",
+            json!({"to": w.id, "client_id": OTHER, "ticket": "t_q3sum1", "text": "hi", "load_file": file}),
+        ),
+        (
+            "a path",
+            json!({"to": w.id, "client_id": OTHER, "ticket": "t_q3sum1", "load": true, "load_file": {"name": "a", "path": "/a"}}),
+        ),
+    ] {
+        let (s, v) = t.phone(&p, "POST", "/v1/phone/send", Some(body)).await;
+        assert_eq!(s, 422, "{why}: {v}");
+    }
+    let msg = json!({"schema": "orch.msg/1", "id": mid(), "from": w.id, "to": p.0, "type": "text",
+        "ticket": "t_q3sum1", "created_at": "2026-12-25T09:00:00Z", "body": {"text": "x", "load_file": file}});
+    let (s, v) = t.call(&w, "POST", "/v1/messages", Some(msg)).await;
+    assert_eq!(s, 422, "a workspace never sends it: {v}");
 }

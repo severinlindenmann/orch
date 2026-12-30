@@ -66,7 +66,8 @@ _FILE = re.compile(
     r"[^\n]{1,200}\.\w{2,5} \((file attached|Datei angehängt|fichier joint|file allegato|archivo adjunto)\)"
 )
 _NAME_LEAD = re.compile(
-    r"^(WhatsApp[ -]Chat[ -]*(with|mit)?|Discussion WhatsApp avec|Chat (de )?WhatsApp con|"
+    # "with" / "mit" only as a whole word: "WhatsApp Chat - Mitra Kaya" is the chat "Mitra Kaya"
+    r"^(WhatsApp[ -]Chat[ -]*((with|mit)(?=[ -]|$))?|Discussion WhatsApp avec|Chat (de )?WhatsApp con|"
     r"Conversa do WhatsApp com)[ -]*",
     re.IGNORECASE,
 )

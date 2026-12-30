@@ -134,6 +134,44 @@ def sweep(roots=(), parent: int | None = None) -> list[str]:
     return [f"{pid} {cmd[:200]}" for pid, _, cmd in found]
 
 
+_clock, _sleep = time.monotonic, time.sleep  # the real ones: a test may still have its own in place
+
+
+# read once: a test may fake sys.platform, and its clean-up still runs on the real system (ORCH-6169)
+_WINDOWS = sys.platform == "win32"
+
+
+def end_own(pids, wait_s: float = 5.0, term_s: float = 6.0) -> list[int]:
+    """The helpers one test started itself (ORCH-6169): wait until each has ended, then stop the ones still
+    there, each with its own group. A pid that is no child of this process is never touched (only a child can
+    be waited for, and its number is not given away before that). Returns the pids it had to stop."""
+    if _WINDOWS:
+        return []
+
+    def running(pid: int) -> bool:
+        try:
+            return os.waitpid(pid, os.WNOHANG)[0] != pid
+        except (ChildProcessError, OverflowError, ValueError):
+            return False  # not ours, or its test waited for it already
+
+    def left_after(left: list[int], seconds: float) -> list[int]:
+        end = _clock() + seconds
+        while (left := [p for p in left if running(p)]) and _clock() < end:
+            _sleep(0.02)
+        return left
+
+    left = late = left_after([p for p in dict.fromkeys(pids) if isinstance(p, int) and p > 1], wait_s)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in left:
+            with contextlib.suppress(OSError):
+                if os.getpgid(pid) == pid:
+                    os.killpg(pid, sig)
+                else:
+                    os.kill(pid, sig)
+        left = left_after(left, term_s)
+    return late
+
+
 NOTE = "proc-guard-left-"
 
 

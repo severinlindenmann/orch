@@ -28,7 +28,7 @@ class Entry:
 
     def __init__(self, op: str, caller: tuple = (), what: str = ""):
         self.op = op
-        self.caller = caller  # who sent it: (has the person's session, the add-on page's pass or None)
+        self.caller = caller  # who sent it (server._act_caller): session, add-on page's pass, person
         self.what = what  # ActIds.what(op, args): a repeat must send the same
         self.done = threading.Event()
         self.result: tuple[int, str, object] | None = None  # (status, text, extra) of the op

@@ -189,7 +189,7 @@ def test_crash_between_make_and_record_resends_made_with_same_id(proj, run, conn
     config.set_code(proj, "DM1")
     answer(conn, q, "make")
     monkeypatch.setattr(relay, "_set_asked", _crash_on_results(relay._set_asked))
-    with pytest.raises(RuntimeError):
+    with pytest.raises(_Died):
         run_inbox_raw(proj)
     monkeypatch.setattr(relay, "_set_asked", relay._set_asked.__wrapped__)
     (proj / ".orch/inbox-seen.json").write_text("{}")
@@ -199,10 +199,14 @@ def test_crash_between_make_and_record_resends_made_with_same_id(proj, run, conn
     assert results[0]["body"]["proposal_result"]["result"] == "made"
 
 
+class _Died(BaseException):
+    """The process is gone: nothing catches it (an ordinary error only holds the message back)."""
+
+
 def _crash_on_results(orig):
     def wrapper(root, mid, **fields):
         if "results" in fields:
-            raise RuntimeError("crash before the result is recorded")
+            raise _Died("crash before the result is recorded")
         return orig(root, mid, **fields)
 
     wrapper.__wrapped__ = orig

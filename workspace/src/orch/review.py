@@ -11,13 +11,15 @@ Pure data and rules; no server, no UI import.
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import json
 import os
 import re
+import stat
 from pathlib import Path
 
-from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, tickets
+from orch import arrived, cardkinds, history, ownerpick, pictures, proofcheck, safefile, ticketindex, tickets
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -789,9 +791,7 @@ def _note(note) -> dict:
             words.setdefault("text", text)
             note["words"] = words
         elif not note.get("words"):
-            note["words"] = {"text": text}
-        if not note.get("changes"):
-            note["changes"] = [text]
+            note["words"] = {"text": text}  # the words are the change (_what_changes), up to their own limit
     if len(_canon(note).encode("utf-8")) > MAX_NOTE_BYTES:
         raise BadVerdict("A note is at most 8 KB.")
     changes = note.get("changes") or []
@@ -864,13 +864,33 @@ def summary(decision: dict, card: dict | None = None) -> str:
         word = card.get("no_label") or "Send back for changes"  # a Check card: "Keep working" (ORCH-2593)
         line = f"{word}: {tail}" if tail else word
     elif act == "dont":
-        line = "Don't do"
+        # a run card's other answer in its own words ("Leave it off for now"), never "None of these"
+        line = (card.get("no_label") if card.get("kind") == "run" else None) or "Don't do"
     elif act == "none_of_these":
         line = "None of these"
     else:
         raise Refused(f"Unknown decision action {act!r}.")
     line = (line if tail else _clip(line, 400)).rstrip(".")
     return line + ("." if act in ("use_with_changes", "send_back") and tail else "")
+
+
+def _request_words(q: dict) -> str | None:
+    """ORCH-6261: a request card's title, then their words (or the answer to them); None: the question."""
+    if not str(q.get("kind", "")).startswith("relay:"):
+        return None
+    from orch import relayask
+
+    words = relayask.card_words(q)
+    return "\n\n".join(w for w in words if w) if words else None
+
+
+def _request_whole(q: dict) -> str:
+    """ORCH-6262: another workspace's whole message, opened under the first line; plain text, never drawn."""
+    if q.get("kind") not in ("relay:request", "relay:allow"):
+        return ""
+    from orch import relayask
+
+    return relayask.whole_message(q)
 
 
 def _card_of(q: dict) -> dict:
@@ -880,6 +900,21 @@ def _card_of(q: dict) -> dict:
     if isinstance(q.get("ideas"), list):  # ORCH-2186: a page that cannot sort them shows the ideas as a list
         steps = list(q["ideas"])
         return {"kind": "draft", "title": q.get("text", ""), "preview": {"type": "doc", "steps": steps}}
+    if str(q.get("kind", "")).startswith("relay:"):
+        from orch import relayask
+
+        if words := relayask.card_words(q):  # ORCH-6261: tiles that each say what they do
+            notes = q["request"].get("notes") or {}
+            options = [
+                {"id": o, "title": o, **({"text": notes[o]} if o in notes else {})}
+                for o in relayask.options(q)
+            ]
+            return {
+                "kind": "choice",
+                "title": words[0],
+                "no_label": relayask.DECLINE,
+                "preview": {"type": "options", "options": options},
+            }
     return {
         "kind": "choice" if q.get("options") else "draft",
         "title": q.get("text", ""),
@@ -999,6 +1034,32 @@ def _ideas_sorted(q: dict, note) -> tuple[dict, object]:
     return {w: [x for x, got in zip(ideas, word, strict=True) if got == w] for w in IDEAS_SORT}, rest
 
 
+def _line_picks(q: dict, note) -> tuple[dict, object]:
+    """ORCH-4983: a card whose lines have their own answers (`idea_words`): the note's
+    {"picks": {"1": "Drop"}}, line numbers from 1 with the very words the person pressed. Anything else is
+    refused, also Keep, Later and No from a page that is older than these answers: a click never does
+    something it did not say. A line not named stays unanswered; no line at all is no answer.
+    Returns ({"1": "Move it up"}, the note without "picks")."""
+    if isinstance(note, str) and note.strip():
+        try:
+            note = json.loads(note)
+        except ValueError as e:
+            raise BadVerdict("A note must be JSON.") from e
+    got = note.get("picks") if isinstance(note, dict) else None
+    if isinstance(note, dict) and "ideas" in note:
+        raise BadVerdict("This page is older than the card. Reload it, then answer again.")
+    if not isinstance(got, dict) or not got:
+        raise BadVerdict("Answer at least one line, then save.")
+    words = q["idea_words"]
+    for n, w in got.items():
+        if not (isinstance(n, str) and n.isascii() and n.isdigit() and 1 <= int(n) <= len(words)):
+            raise BadVerdict(f"Line numbers go from 1 to {len(words)}.")
+        if w not in words[int(n) - 1]:
+            raise BadVerdict(f"Line {n} has no such answer. Its answers: {', '.join(words[int(n) - 1])}.")
+    picks = {str(int(n)): w for n, w in sorted(got.items(), key=lambda x: int(x[0]))}
+    return picks, {k: v for k, v in note.items() if k != "picks"}
+
+
 def ideas_summary(sorted_: dict) -> str:
     """One plain line for the helper: "Keep: A; B. No: C. Later: D." (empty parts left out)."""
     names = {"keep": "Keep", "no": "No", "later": "Later"}
@@ -1011,21 +1072,33 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
     if verdict == "ok" and isinstance(q.get("ideas"), list) and "card" not in q:
         if picked is not None:
             raise BadVerdict("An ideas question has no options to pick: sort the ideas.")
+        if isinstance(q.get("idea_words"), list):
+            picks, note = _line_picks(q, note)
+            d = _bare("approve", None, [], _note_bv(note))
+            d["picks"] = picks
+            d["summary"] = _clip("; ".join(f"{n} {w}" for n, w in picks.items()), 400) + "."
+            return d
         sorted_, note = _ideas_sorted(q, note)
         d = _bare("approve", None, [], _note_bv(note))
         d["ideas"], d["summary"] = sorted_, ideas_summary(sorted_)
         return d
     n = _note_bv(note)
     ids = _option_ids(q, card)
-    choose = bool(ids)
+    # a run card's one option is its other answer (no_label), not a choice: No is that answer
+    choose = bool(ids) and card.get("kind") != "run"
     if picked is not None and picked not in ids:
-        raise BadVerdict(f"'{picked}' is not one of the options.")
+        raise BadVerdict(f"'{_clip(picked, 60)}' is not one of the options. Pick one the question shows.")
     changes = _what_changes(n)
     if verdict == "ok":
         if choose and picked is None:
             raise BadVerdict("Pick one of the options.")
         action = "use" if choose else "approve"
         changes = []
+    elif verdict == "no" and str(q.get("kind", "")).startswith("relay:") and card.get("no_label") in ids:
+        # ORCH-6261: on a request card "no" is its Decline. A run card has a no_label too
+        action, picked, changes = "use", card["no_label"], []
+    elif verdict == "no" and q.get("kind") == "sandbox:allow":  # ORCH-4383: No is its Don't allow
+        action, picked, changes = "use", ids[-1], []
     elif verdict == "no":
         action, picked, changes = ("none_of_these" if choose else "dont"), None, []
     else:  # talk: words never approve by themselves; a picked option with changes is "use with changes"
@@ -1043,10 +1116,20 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
         "replaced_by": None,
     }
     d["summary"] = summary(d, card)
-    if action == "send_back" and card.get("kind") == "choice":
-        # own words on a question (as on Home's "Write your own"): the words are the answer
-        d["summary"] = _clip("; ".join(changes), 400)
+    if own_words(q, d):  # as on Home's "Write your own": the words are the answer, whole (ORCH-5102)
+        d["summary"] = "; ".join(changes)
     return d
+
+
+def own_words(q: dict, d: dict) -> bool:
+    """The person answered a question in their own words (ORCH-246, ORCH-5102): that is the answer, nothing
+    was sent back. True for a question with options and a plain one without a card. Words on a draft, link,
+    plan or result card, or on a list of ideas, ask for changes. review.js (ownWords) has the same rule."""
+    if d.get("action") != "send_back":
+        return False
+    card = q.get("card")
+    kind = card.get("kind") if isinstance(card, dict) else None
+    return kind == "choice" if kind else not isinstance(q.get("ideas"), list)
 
 
 def _plain_answer(q: dict, d: dict) -> str:
@@ -1059,7 +1142,7 @@ def _plain_answer(q: dict, d: dict) -> str:
 def _find(ticket: dict, qid: str) -> dict:
     q = next((x for x in ticket["questions"] if x["id"] == qid), None)
     if q is None:
-        raise Refused(f"Ticket {ticket['id']} has no question {qid}.")
+        raise Refused(f"Ticket {tickets.called(ticket)} has no question {qid}.")
     return q
 
 
@@ -1187,17 +1270,19 @@ def _check_files(ticket: dict, root: Path | None) -> list[dict]:
 
     head = f".orch/tickets/{ticket['id']}/evidence/"
     art = f".orch/tickets/{ticket['id']}/artifacts/"
-    proved: set[str] = set()  # ORCH-3599: artifacts a step's evidence already shows (with its title)
+    proved: dict[str, list[str]] = {}  # ORCH-3599: artifact -> its copies a step's evidence already shows
     for c in ticket.get("checklist") or []:
         for ev in (c.get("evidence") if isinstance(c, dict) else None) or []:
-            ref = ev.get("ref") if isinstance(ev, dict) else None
+            if not isinstance(ev, dict):  # a line written by hand (ORCH-5067): no file, the list stays
+                continue
+            ref = ev.get("ref")
             if ev.get("type") == "file" and isinstance(ref, str) and ref.startswith(head):
                 name = ref[len(head) :]
                 title = ev.get("title") if isinstance(ev.get("title"), str) and ev["title"].strip() else name
                 add("evidence", name, title.strip(), str(ev.get("text") or ""))
                 src = ev.get("source")
                 if isinstance(src, str) and src.startswith(art):
-                    proved.add(src[len(art) :])
+                    proved.setdefault(src[len(art) :], []).append(name)
     if root is not None:
         try:
             rows = tickets.artifacts_list(root, ticket["id"])
@@ -1208,12 +1293,36 @@ def _check_files(ticket: dict, root: Path | None) -> list[dict]:
         for a in rows:
             if a["name"].startswith(tickets.FEEDBACK_DIR + "/"):
                 continue  # the person's feedback files are not the result: the card stays the same
-            if a["name"] in proved:
+            if a["name"] in proved and not _changed_since_proof(root, ticket["id"], a, proved[a["name"]]):
                 continue  # shown above from the evidence, with the helper's title
             if shows_picture and (a["name"].rsplit("/", 1)[-1], a["size"]) in options:
                 continue  # a draft the person picked from, not the result the evidence shows
             add("artifacts", a["name"], a["name"].rsplit("/", 1)[-1], f"{a['size']} {a['mtime']}")
     return out
+
+
+def _changed_since_proof(root: Path, tid: str, artifact: dict, copies: list[str]) -> bool:
+    """True when the helper saved the artifact again after its evidence copies were made: the card then shows
+    the new version too. The bytes are read only when the size is the same and the artifact was touched later
+    (ctime too: a file moved or copied over it can keep an older mtime).
+    A copy that is not on this computer (evidence/ is not in git) says nothing: not changed."""
+    base = Path(root) / ".orch" / "tickets" / tid
+    file = base / "artifacts" / artifact["name"]
+    known = False
+    for name in copies:
+        copy = base / "evidence" / name
+        try:
+            was, now = copy.lstat(), file.lstat()
+            if not stat.S_ISREG(was.st_mode) or not stat.S_ISREG(now.st_mode):
+                continue
+            known = True
+            if was.st_size == now.st_size and (
+                max(now.st_mtime, now.st_ctime) <= was.st_mtime or filecmp.cmp(copy, file, shallow=False)
+            ):
+                return False
+        except OSError:
+            continue
+    return known
 
 
 def _pick_option_files(ticket: dict, root: Path) -> set[tuple[str, int]]:
@@ -1254,8 +1363,7 @@ def _parent_line(ticket: dict, root: Path | None) -> str:
 def _short(text: str, limit: int) -> str:
     """The first sentence of a text, at most `limit` characters."""
     text = " ".join(text.split())
-    first = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
-    return _clip(first, limit)
+    return _clip(next(iter(tickets.sentences(text)), text), limit)
 
 
 def _checks_chips(ticket: dict) -> list[dict]:
@@ -1297,6 +1405,7 @@ def accept_blocked(ticket: dict) -> str:
 CHECK_DONE = "The ticket is done. Nothing else starts."
 CHECK_DONE_UNCOVERED = "The ticket is done as it is. The missing part is dropped."
 CHECK_KEEP = "A helper starts on it in this ticket."
+CHECK_PULL_OPEN = "Nobody looks after the merge then."
 CHECK_OK_LABEL = "Close it"
 CHECK_NO_LABEL = "Keep working"
 
@@ -1320,6 +1429,22 @@ def _kids_strip(card: dict, ticket: dict, kids: dict, root: Path) -> None:
     card["then"] = card["then"].replace("Nothing else starts.", "").strip() + f" {stay} open."
     if not card.get("blocked"):
         card["need"] = said
+
+
+def _pulls_strip(card: dict, pulls: list[str]) -> None:
+    """ORCH-5893: finished work whose pull request is still open has not arrived: the strip says so. With
+    nothing else left the card suggests to wait (Later); something else that is left stays first."""
+    left, said = card["left"], tickets.unmerged_text(pulls)
+    if left["tone"] == "ok":
+        card["left"] = {
+            "tone": "warn",
+            "title": said[:1].upper() + said[1:],
+            "text": "Press Later and wait for the merge: the ticket then closes or comes back by itself.",
+        }
+    else:
+        card["left"] = {**left, "title": f"{left['title']}, {said}"}
+    if card["suggest"] == "ok":
+        card["suggest"] = "wait"
 
 
 def _open_steps(ticket: dict) -> list[str]:
@@ -1400,6 +1525,7 @@ def _accept_then(ticket: dict, root: Path | None, uncovered: bool) -> str:
             )
             + ". "
             + rest
+            + (f" {CHECK_PULL_OPEN}" if tickets.unmerged_pulls(ticket) else "")
         )
     if root is not None:
         from orch import lookreview  # here: it reads the run folder, not needed for every card
@@ -1460,11 +1586,18 @@ def _review_ready(ticket: dict, root: Path | None) -> str:
 
 
 def _check_why(
-    problem: str, rows: list, open_parts: list, uncovered: bool, failed: bool, ask: str = ""
+    problem: str,
+    rows: list,
+    open_parts: list,
+    uncovered: bool,
+    failed: bool,
+    ask: str = "",
+    tested: bool = False,
 ) -> str:
     """The line under a finished-work card's title (R6 A, owner 25 Nov): a problem first; else what the
     person asked for is done and tested (every part has its evidence and no check failed), or everything else
-    is when a part is still open; the old plain line only when orch cannot say either."""
+    is when a part is still open; the old plain line only when orch cannot say either. "Tested" only when a
+    check really ran (owner, ORCH-4896); else how many steps are done, each with its evidence."""
     if problem:
         return f"Check this: {problem}"
     if ask:  # the title says what to do; this line says why it is the person's
@@ -1472,9 +1605,19 @@ def _check_why(
     proven = all(said for st, _, said in rows if st == "Done")
     if rows and proven and not uncovered and not failed:
         if not open_parts:
-            return "Everything you asked for is done and tested."
+            n = sum(1 for st, _, _ in rows if st == "Done")
+            if not n:  # every step is Won't do: nothing was done, so nothing is said
+                return ""
+            if tested:
+                return "Everything you asked for is done and tested."
+            return (
+                "The one step is done, with evidence."
+                if n == 1
+                else f"All {n} steps are done, each with evidence."
+            )
         if len(open_parts) < sum(1 for st, _, _ in rows if st != "Won't do"):
-            return "Everything else you asked for is done and tested."
+            how = " and tested." if tested else ", with evidence."
+            return "Everything else you asked for is done" + how
     return ""  # ORCH-4241: no generic line ("ready for your check" on every card said nothing); the parts do
 
 
@@ -1516,22 +1659,20 @@ def check_parts(ticket: dict, limit: int | None = 12) -> list[dict]:
     items = [c for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do")]
     out: list[dict] = []
     for part in tickets.done_when_parts(done_when)[:limit]:
-        if tickets._is_guard(part):
+        if tickets.is_guard(part):
             continue
         by = [
             c
             for c in items
-            if (isinstance(c.get("covers"), str) and tickets._covered(part, tickets._norm_words(c["covers"])))
+            if (isinstance(c.get("covers"), str) and tickets.covered(part, tickets.norm_words(c["covers"])))
             or any(
-                isinstance(q, str) and tickets._covered(part, tickets._norm_words(q))
+                isinstance(q, str) and tickets.covered(part, tickets.norm_words(q))
                 for q in c.get("proves") or []
             )
-        ] or [
-            c for c in items if isinstance(c.get("text"), str) and tickets._loosely_named(part, [c["text"]])
-        ]
+        ] or [c for c in items if isinstance(c.get("text"), str) and tickets.loosely_named(part, [c["text"]])]
         done = [c for c in by if c.get("done") and c.get("evidence")]
         failed = any(
-            tickets._ev_failed([e for e in c.get("evidence") or [] if isinstance(e, dict)]) for c in by
+            tickets.ev_failed([e for e in c.get("evidence") or [] if isinstance(e, dict)]) for c in by
         )
         state = "fail" if failed else "ok" if done and len(done) == len(by) else "missing"
         got = " · ".join(x for x in (_step_evidence(c) for c in done) if x)
@@ -1567,10 +1708,13 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
     ]
     summary_text = str(ticket.get("summary") or "").strip()
     problem = _review_problem(ticket, root)
-    kids = tickets._kids_count(root, ticket["id"]) if root is not None else {"open": 0}
+    kids = tickets.kids_count(root, ticket["id"]) if root is not None else {"open": 0}
     # over open sub-tickets the Reviewer's "Close it if it looks right" is not what to do (ORCH-4615)
     ask, left_why = ("", "") if problem or kids["open"] else _review_ask(ticket, root)
-    ready = "" if problem or ask or kids["open"] else _review_ready(ticket, root)
+    pulls = tickets.unmerged_pulls(ticket)
+    if pulls:  # ORCH-5893: nor over an open pull request; why the Reviewer left it stays
+        ask = ""
+    ready = "" if problem or ask or kids["open"] or pulls else _review_ready(ticket, root)
     if ready and all(st != "Open" for st, _, _ in rows) and not tickets.proof_state(ticket)["uncovered"]:
         # ORCH-3520: a draft the Reviewer checked: the title says it is ready, the line what was checked
         ask, left_why = READY_ASK, f"The Reviewer checked: {ready[:1].upper()}{ready[1:]}"
@@ -1591,6 +1735,7 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
             " or Close it if that part does not matter."
         )
     chips = _checks_chips(ticket)
+    tested = any(c["tone"] == "ok" for c in chips)
     proof = proofcheck.chip(ticket.get("proof_check"))  # ORCH-4329: the evidence check's points
     # a missing piece of evidence the program is sure of: the card never says "done and tested"
     failed = any(c.get("tone") == "bad" for c in chips) or bool(proof and proof["tone"] == "bad")
@@ -1608,7 +1753,13 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
         "no_then": CHECK_KEEP,
     }
     why = _check_why(
-        problem, rows, open_parts, bool(uncovered), failed or bool(kids["open"]), left_why or ask
+        problem,
+        rows,
+        open_parts,
+        bool(uncovered),
+        failed or bool(kids["open"] or pulls),
+        left_why or ask,
+        tested,
     )
     if why:
         card["why"] = why
@@ -1653,6 +1804,8 @@ def check_card(ticket: dict, root: Path | None = None) -> dict:
                     "fill": "\n".join(miss[:5]),
                 }
     _evidence_strip(card, ticket.get("proof_check"))
+    if pulls:
+        _pulls_strip(card, pulls)
     if kids["open"]:
         _kids_strip(card, ticket, kids, root)
     url = _check_open(ticket)
@@ -1710,6 +1863,44 @@ def _evidence_strip(card: dict, stored: dict | None) -> None:
     }
     if ch["tone"] == "bad":
         card["suggest"] = "no"
+
+
+def closes_in_list(ticket: dict, card: dict, root: Path | None = None) -> dict | None:
+    """ORCH-4902 (owner picked A, 22 Dec): {got, tested} for a finished ticket whose card may stand in the
+    one list "N results are ready to close"; None = it stays its own card. In the list only: orch itself
+    suggests closing it, every step is done and has evidence, closing has no side note (a pull request not
+    merged, an open sub-ticket), nothing on it is there to look at (a picture, a page, a PDF), it holds no
+    draft, the Reviewer asked nothing about it and it was never sent back. got: what the person got, one
+    line; tested: a check really ran."""
+    steps = [c for c in ticket.get("checklist") or [] if isinstance(c, dict) and not c.get("wont_do")]
+    left = card.get("left") or {}
+    if (
+        card.get("suggest") != "ok"
+        or left.get("tone") != "ok"
+        or card.get("then") != CHECK_DONE
+        or any(card.get(k) for k in ("blocked", "need", "ask", "open_parts", "files"))
+        or not steps
+        or not all(c.get("done") and c.get("evidence") for c in steps)
+        or any(c.get("origin") == "change_request" for c in steps)
+        or ticket.get("kind") == "draft"
+        or ownerpick.carries_draft(ticket)
+    ):
+        return None
+    pv = card.get("preview") if isinstance(card.get("preview"), dict) else {}
+    tones = [c.get("tone") for c in pv.get("chips") or [] if isinstance(c, dict)]
+    if "bad" in tones or "warn" in tones:
+        return None
+    if root is not None:
+        from orch import reviewer  # here: it reads run files, not needed for every card
+
+        try:
+            if pictures.check(root, ticket)["visual"] or reviewer.rounds(root, ticket["id"]):
+                return None
+        except (OSError, ValueError, AttributeError):
+            return None  # not known to be small: its own card
+    got = [str(p.get("got") or "") for p in card.get("parts") or []] or [_step_evidence(c) for c in steps]
+    said = next((x for x in got if x.strip()), "") or str(ticket.get("summary") or "")
+    return {"got": _clip(" ".join(said.split()), 160), "tested": bool(_checks_chips(ticket))}
 
 
 def decide(
@@ -1775,9 +1966,14 @@ def _mark_wont_do(root: Path, tid: str, q: dict, d: dict, by: str) -> None:
     """A yes on "Mark step cN as won't do?" (asked with --check cN) marks that step won't do, as the orch
     skill says. The answer is saved first; a step that cannot be marked (already done, a busy file) is said in
     the history, never silently dropped."""
-    cid, picked = q.get("check"), d.get("picked")
-    if not (cid and d.get("action") == "use" and isinstance(picked, str) and tickets._wont_do_yes(q, picked)):
+    picked = d.get("picked")
+    if not (d.get("action") == "use" and isinstance(picked, str) and tickets.wont_do_yes(q, picked)):
         return
+    for cid in tickets.checks_of(q):
+        _mark_one_wont_do(root, tid, cid, by)
+
+
+def _mark_one_wont_do(root: Path, tid: str, cid: str, by: str) -> None:
     step = next((c for c in tickets.load(root, tid).get("checklist") or [] if c.get("id") == cid), None)
     if step is not None and step.get("wont_do"):  # tickets.answer marked it: no second mark, no false alarm
         return
@@ -1828,12 +2024,18 @@ def _merge_first(root: Path, tid: str, q: dict, d: dict, by: str, via: str) -> N
     if url is None or d.get("action") != "approve":
         return
     if not (by.startswith("human:") and (via == "phone" or not tickets.agent_tool())):
-        raise Refused("Only a person merges this. Ask the human to click Merge on the card.")
+        raise Refused("Only a person merges this. Ask the person to click Merge on the card.")
     from orch import ghmerge
 
     retry = ghmerge.RETRY_PHONE if via == "phone" else None  # the relay inbox waits for this answer
     try:
-        got = ghmerge.merge(url, q["action"].get("head"), retry_for=retry)
+        # ORCH-6405: the person's review is added only when this card told them
+        got = ghmerge.merge(
+            url,
+            q["action"].get("head"),
+            add_review=ghmerge.card_says_review(q.get("card")),
+            retry_for=retry,
+        )
     except ghmerge.OwnPullRequest as e:
         _own_pull_request(root, tid, url, e, by, via)
         return
@@ -1844,6 +2046,12 @@ def _merge_first(root: Path, tid: str, q: dict, d: dict, by: str, via: str) -> N
     )
     import contextlib
 
+    # ORCH-5734: the ticket's own reference says merged now, as `orch ref merge` records it. Else the ticket
+    # counted as "pull request left open, checks only just passed" and its Check card stayed away until the
+    # next look at GitHub. The reference can be on the ticket of the helper that asked (from_ticket).
+    for ref_tid in dict.fromkeys((tid, q.get("from_ticket") or tid)):
+        with contextlib.suppress(Refused, OSError):  # no such reference on it: nothing to record
+            tickets.ref_set(root, ref_tid, url, "merged", by)
     with contextlib.suppress(Refused, OSError):  # merged; the answer itself is written next
         tickets.note_history(root, tid, by, line, via)
 
@@ -1954,7 +2162,10 @@ def tend_releases(
                 actions.append(row)
                 continue
             try:
-                done = merge_with(url, head, excused=excused[1]) if excused else merge_with(url, head)
+                extra = {"excused": excused[1]} if excused else {}
+                if ghmerge.card_says_review(q.get("card")):
+                    extra["add_review"] = True  # ORCH-6405: only what the card says
+                done = merge_with(url, head, **extra)
                 d = _bare("approve", "Merge", [], _note(None))
                 d["summary"] = f"Merged by itself: {row['why'].replace('is green', 'was green')}."
                 line = (f"merged already on GitHub ({done['login']}): {url}" if done.get("already")
@@ -2030,6 +2241,25 @@ def not_in_review(root: Path, ticket: dict) -> str:
     return _clip(f"It is not in Check any more: it is {word} now. Open the ticket to see why.", 300)
 
 
+def applies_now(ticket: dict, q: dict) -> dict:
+    """The answer that applies now: a changed answer points at its replacement (decision.replaced_by), so
+    follow that to the newest entry. The question itself when nobody changed its answer. Only a real
+    replacement is followed: an answered entry that points back (decision.replaces), as
+    tickets.record_answered writes the pair; a pointer at anything else is left alone."""
+    by_id = {x.get("id"): x for x in ticket.get("questions") or [] if isinstance(x, dict)}
+    now = by_id.get(q.get("id"), q)
+    seen = {now.get("id")}
+    while True:
+        nxt = by_id.get((now.get("decision") or {}).get("replaced_by"))
+        if not isinstance(nxt, dict) or nxt.get("id") in seen or nxt.get("answer") is None:
+            break
+        if (nxt.get("decision") or {}).get("replaces") != now.get("id"):
+            break
+        seen.add(nxt.get("id"))
+        now = nxt
+    return now
+
+
 def answered_elsewhere(root: Path, ticket: dict, q: dict, me: str = "") -> str:
     """Why a shown question card cannot be answered any more (ORCH-921): it was answered in the terminal, on
     the phone or in another tab after the page showed it. One line: what applies now, who answered and when,
@@ -2037,16 +2267,7 @@ def answered_elsewhere(root: Path, ticket: dict, q: dict, me: str = "") -> str:
     ticket is read as shown here (history.shown_ticket: a synced answer nobody verified shows as synced)."""
     from orch.net import when
 
-    ticket = history.shown_ticket(root, ticket)
-    by_id = {x.get("id"): x for x in ticket.get("questions") or [] if isinstance(x, dict)}
-    q = by_id.get(q.get("id"), q)
-    now, seen = q, {q.get("id")}
-    while True:  # the answer that applies now: follow replaced_by to the newest one
-        nxt = by_id.get((now.get("decision") or {}).get("replaced_by"))
-        if not isinstance(nxt, dict) or nxt.get("id") in seen:
-            break
-        seen.add(nxt.get("id"))
-        now = nxt
+    now = applies_now(history.shown_ticket(root, ticket), q)
     by = str(now.get("answered_by") or "")
     if me and by == me:
         who = "you"
@@ -2080,7 +2301,7 @@ def _decide_check(
 ) -> dict:
     tid = ticket["id"]
     if not by.startswith("human:"):  # a verdict on a Test results card is a person's (label check)
-        raise Refused("Only a person can decide this. Ask the human to do it themselves.")
+        raise Refused("Only a person can decide this. Ask the person to do it themselves.")
     ownerpick.refuse_ticket(ticket, person)  # ORCH-582: a ticket with a draft is accepted only by a person
     if verdict not in VERDICTS:
         raise Refused(f"verdict is one of {', '.join(VERDICTS)}.")
@@ -2088,7 +2309,7 @@ def _decide_check(
         raise Refused(not_in_review(root, ticket))
     # counted before the card is compared, and again under the lock (accept_review): a sub-ticket made at any
     # moment in between refuses the close instead of slipping past what the person was shown (ORCH-4615)
-    kids = tickets._kids_count(root, tid)
+    kids = tickets.kids_count(root, tid)
     if digest is not None and digest != check_digest(ticket, root):
         raise Refused("This result changed after it was shown. Look at it again, then answer.")
     card = check_card(ticket, root)
@@ -2138,11 +2359,19 @@ def change(
     tickets.refuse_if_taken_back(old)
     if old.get("answer") is None:
         raise Refused(f"{qid} is not answered yet. Answer it first.")
+    if isinstance(old.get("itself"), dict):  # ORCH-4904: its one way back is the button on its line
+        raise Refused(f"Change it on Review under Answered, or run: orch review undo {tid} {qid}")
+    if old.get("kind") in ("relay:request", "relay:answer"):  # ORCH-6261: a second Send would send twice
+        raise Refused("The other workspace was told already. Write to them to change it.")
     if (old.get("card") or {}).get("kind") == "check":
         raise Refused("A Test results card is final. Reopen the ticket to look at it again.")
     if digest is not None and tickets.question_digest(old) != digest:
         raise Refused(f"{qid} changed after it was shown. Look at the question again, then answer.")
     ownerpick.refuse_card(old, person)
+    if (old.get("decision") or {}).get("replaced_by"):
+        # ORCH-5067: refused HERE, before a merge card's pull request is merged for an answer that is
+        # then not saved (tickets.record_answered says the same under the lock)
+        raise Refused(f"{qid} was already replaced by a newer answer.")
     card = _card_of(old)
     if card.get("kind") == "run" and verdict == "ok":  # ORCH-848: changing an answer never says it ran
         from orch import runcard
@@ -2155,14 +2384,56 @@ def change(
     d["replaces"] = qid
     entry = {
         k: old[k]
-        for k in ("text", "options", "recommended", "kind", "action", "check", "card", "shown")
+        # from_ticket (ORCH-5659): the changed answer goes to the helper that asked, as the first one did
+        for k in (
+            "text",
+            "options",
+            "recommended",
+            "kind",
+            "action",
+            "check",
+            "card",
+            "shown",
+            "ideas",
+            "from_ticket",
+        )
         if old.get(k) is not None or k in ("options", "recommended")
     }
     entry["answer"] = _plain_answer(old, d)
     entry["decision"] = d
+    if old.get("kind") == "sandbox:allow":  # ORCH-4383: checked and kept like the first answer
+        from orch import sandbox_allow
+
+        entry["facts"] = old.get("facts")
+        sandbox_allow.check_answer(root, tid, old, entry["answer"], by, person)
     out = tickets.record_answered(root, tid, entry, by, via, replaces=qid, person=person)
+    if old.get("kind") == "sandbox:allow":
+        sandbox_allow.changed(root, ticket["id"], qid, out, by)
     _mark_wont_do(root, tid, old, d, by)
+    _open_after_changed_yes(root, tid, out, by)
     return out
+
+
+def _open_after_changed_yes(root: Path, tid: str, new: dict, by: str) -> None:
+    """ORCH-5491: a yes on "Mark step cN as won't do?" changed to another answer opens the step again, when
+    it is won't do because of that yes (not a step the person marked with their own reason).
+    tickets.record_answered opens it on a person's click; what is left here could not be opened, and that is
+    said in the history, never silently dropped."""
+    if tickets.answered_wont_do_yes(new):
+        return
+    ticket = tickets.load(root, tid)
+    old = next(
+        (x for x in ticket["questions"] if x["id"] == (new.get("decision") or {}).get("replaces")), None
+    )
+    if old is None or not tickets.answered_wont_do_yes(old) or tickets.wont_do_from_yes(ticket, old) is None:
+        return
+    try:
+        tickets.check_reopen(root, tid, old["check"], by)
+    except Refused as e:
+        import contextlib
+
+        with contextlib.suppress(Refused, OSError):
+            tickets.note_history(root, tid, by, f"Could not open {old['check']} again: {e}")
 
 
 # ---------------------------------------------------------------- the stack
@@ -2171,22 +2442,23 @@ def change(
 ABOUT_MAX = 120
 
 
-def _stack_tickets(root: Path) -> list[dict]:
+def _stack_tickets(root: Path, only: str | None = None) -> list[dict]:
     """The tickets that can hold a card: an open question on an unfinished ticket that is not parked
     (parked.py), or in Review. With the
     ticket index (ORCH-521) only their files are read (ORCH-522: every ticket was read, 2 s at 10,000);
-    without it every ticket."""
+    without it every ticket. `only`: that ticket alone (its waits are still looked up among all)."""
     from orch import needs, parked
 
     try:
-        from orch import ticketindex
-
         rows = ticketindex.rows(root)  # hidden tickets left out, as list_all
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
-        return parked.without(tickets.list_all(root))
+        every = parked.without(tickets.list_all(root))
+        return [t for t in every if only is None or t.get("id") == only]
     rows = parked.without(rows)  # ORCH-2431: a parked ticket holds no card until it comes back
     out = []
     for r in rows:
+        if only is not None and r["id"] != only:
+            continue
         if r.get("status") == "review" or (r.get("questions_open") and r.get("status") not in needs.OPEN):
             try:
                 out.append(tickets.load(root, r["id"]))
@@ -2195,12 +2467,19 @@ def _stack_tickets(root: Path) -> list[dict]:
     return out
 
 
+def _waiting_rows(root: Path, stored: list[dict]) -> list[dict]:
+    """Every ticket's id, key, status and wait, to tell which tickets wait on a card's ticket (ORCH-5059):
+    the index rows; without the index the tickets that hold a card."""
+    try:
+        return ticketindex.rows(root)
+    except Exception:  # noqa: BLE001 - no index (or a broken one): the tickets already read
+        return [t for t in stored if isinstance(t, dict)]
+
+
 def _plan_rows(root: Path) -> list[dict]:
     """Every ticket's parent, title, key and creation time for the steps on a "Plan ready" card: the index
     rows (ORCH-1621, ORCH-1622: every ticket file was read); without the index every ticket."""
     try:
-        from orch import ticketindex
-
         return ticketindex.rows(root)
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
         return history.shown_json(root, tickets.list_all(root))
@@ -2247,7 +2526,8 @@ def _path_title_card(root: Path, tid: str, q: dict, card: dict) -> dict:
     return {**card, "title": cli_review.plain_title(q.get("text"), card["title"]), "preview": pv}
 
 
-def stack(root: Path) -> list[dict]:
+@ticketindex.reuse()  # each result card asks for its sub-tickets: one look at the ticket files for all
+def stack(root: Path, only: str | None = None) -> list[dict]:
     """Everything waiting for a person's swipe: card questions, plain open questions (as options cards) and
     tickets in Review (as Check cards), grouped by ticket (the round whose oldest card waited longest first),
     then by the task a question belongs to (`orch ask --check`), then oldest first. Each item:
@@ -2255,9 +2535,11 @@ def stack(root: Path) -> list[dict]:
     when its ticket is in a Space (ORCH-4412; not part of the card or its digest) (a question
     also has `one_tap`: answered with one tap on its named answer, ORCH-1847) and, when the
     question belongs to a task, `about` (its text, one line) and `task` (its id). Neither is part of the card
-    or its digest."""
+    or its digest. `joint` marks a ticket's same-worded questions, which the page shows as one card
+    (jointcards.py). `only`: the cards of that ticket alone, without reading the others (see restack)."""
     from orch import (
         needs,  # needs imports tickets; no cycle back
+        relayask,
         reviewer,  # reviewer reads review's facts; imported here, no cycle at load
     )
 
@@ -2266,7 +2548,7 @@ def stack(root: Path) -> list[dict]:
     from orch import runs
 
     every = None  # the parts per ticket, read only when a "Plan ready" card shows them (ORCH-522)
-    stored = _stack_tickets(root)
+    stored = _stack_tickets(root, only)
     raw = {t.get("id"): t for t in stored if isinstance(t, dict)}  # cardcontext reads the stored ticket
     shown = history.shown_json(root, stored)
     from orch import (
@@ -2302,6 +2584,11 @@ def stack(root: Path) -> list[dict]:
                     card = _with_plan(card, q, t, (every or {}).get(t["id"], []))
                 task = tasks.get(q.get("check"))
                 about = _clip(task[1], ABOUT_MAX) if task and isinstance(task[1], str) else ""
+                if (
+                    about and len(cids := tickets.checks_of(q)) > 1
+                ):  # one card for several steps: name them all
+                    names = [tasks[c][1] for c in cids if c in tasks and isinstance(tasks[c][1], str)]
+                    about = _clip("; ".join(names), ABOUT_MAX)
                 # ORCH-2183: the quoted words; out of date asks again (no suggested answer, no one tap)
                 said = cardcontext.shown(root, raw.get(t["id"], t), q) if "said" in q else None
                 again = bool(said and said.get("stale"))
@@ -2315,22 +2602,24 @@ def stack(root: Path) -> list[dict]:
                         "card": card,
                         "digest": tickets.question_digest(q),
                         "since": needs._asked_at(root, t, q["id"]),
-                        "options": list(q.get("options") or []),
+                        "options": relayask.options(q),
                         "recommended": None if again else q.get("recommended"),
                         # ORCH-3400: the helper's reason for its suggested answer, shown under that option
                         **({"because": q["because"]} if not again and _because(q) else {}),
-                        "text": q.get("text") or "",
+                        "text": (_request_words(q) or q.get("text")) or "",
                         "one_tap": False if again else one_tap(t, q),
                         "card_kind": cardkinds.look(
                             card,
                             question_kind=q.get("kind") if isinstance(q.get("kind"), str) else None,
                             merge=isinstance(q.get("action"), dict) and "merge" in q["action"],
+                            ideas=isinstance(q.get("ideas"), list),
                         ),
                         **({"links": q["links"]} if isinstance(q.get("links"), list) else {}),
                         **({"group": q["group"]} if isinstance(q.get("group"), str) else {}),
                         # E2E r12 #21: a new request from another workspace starts no work until the person
                         # says Work on it, so Review does not count it as holding up work now
                         **({"new_request": True} if q.get("kind") == "relay:request" else {}),
+                        **({"whole": whole} if (whole := _request_whole(q)) else {}),
                         # ORCH-2182: the decision-first card's "If you wait" and "What matters" lines
                         **({"if_wait": q["if_wait"]} if isinstance(q.get("if_wait"), str) else {}),
                         **(
@@ -2347,6 +2636,8 @@ def stack(root: Path) -> list[dict]:
                             if isinstance(q.get("ideas"), list)
                             else {}
                         ),
+                        # ORCH-4983: each line's own answers (triage's card)
+                        **({"idea_words": q["idea_words"]} if isinstance(q.get("idea_words"), list) else {}),
                         **({"left_from": q["left_from"]} if isinstance(q.get("left_from"), str) else {}),
                         # ORCH-3205: pictures of the card the phone did not get (the phone secret check)
                         **(
@@ -2355,6 +2646,8 @@ def stack(root: Path) -> list[dict]:
                             else {}
                         ),
                         **run_last(t, q, card, root),
+                        # ORCH-5833: a card with a click that acts, brought here from another computer
+                        **({"arrived": came} if (came := arrived.words(root, t["id"], q)) else {}),
                     }
                 )
         if t.get("status") == "review" and t["id"] not in skip:
@@ -2363,6 +2656,8 @@ def stack(root: Path) -> list[dict]:
             proposal = reviewer.proposal(
                 hist
             )  # Reviewer mode "propose" (owner, 25 Nov): its verdict, one click
+            # ORCH-4902: may close from the one list (beside the card, not in its digest)
+            listed = None if proposal and proposal["verdict"] != "accept" else closes_in_list(t, card, root)
             out.append(
                 {
                     **base,
@@ -2376,8 +2671,28 @@ def stack(root: Path) -> list[dict]:
                     "recommended": {"accept": "ok", "back": "no"}[proposal["verdict"]] if proposal else None,
                     "card_kind": cardkinds.look(card, proposed=proposal is not None),
                     **({"proposal": proposal} if proposal else {}),
+                    **({"closes_in_list": listed} if listed else {}),
                 }
             )
+    # ORCH-5059: what really waits (Work waits / Look at the result / Can wait), from facts on the ticket
+    from orch import attention
+
+    by_id = {t.get("id"): t for t in shown if isinstance(t, dict)}
+    waited = attention.waited_on(_waiting_rows(root, stored)) if out else {}
+    for r in out:
+        q = next(
+            (
+                q
+                for q in (by_id.get(r["ticket"]) or {}).get("questions") or []
+                if isinstance(q, dict) and q.get("id") == r["key"]
+            ),
+            {},
+        )
+        # ORCH-6418: a task another workspace hands over asks as its request does
+        new = {"new_request": True} if q.get("kind") == "relay:allow" else {}
+        r["waits"] = attention.waits_of(
+            {**r, "asked_by": q.get("asked_by"), **new}, by_id.get(r["ticket"]), waited.get(r["ticket"])
+        )
     # grouped: the ticket (round) with the longest-waiting card first, then its tasks in checklist order,
     # cards without a task last; inside a group oldest first
     oldest: dict[str, str] = {}
@@ -2385,7 +2700,8 @@ def stack(root: Path) -> list[dict]:
         oldest[r["ticket"]] = min(oldest.get(r["ticket"], r["since"] or ""), r["since"] or "")
     out.sort(
         key=lambda r: (
-            cardkinds.lane_rank(r),  # R2 A (owner, 25 Nov): what holds up work first, then by what you do
+            attention.waits_rank(r),  # ORCH-5059: what really waits first
+            cardkinds.lane_rank(r),  # R2 A (owner, 25 Nov): then by what you do
             oldest[r["ticket"]],
             r["ticket"],
             order[r["ticket"]].get(r["task"], 1 << 20) if r.get("task") else 1 << 30,
@@ -2394,9 +2710,32 @@ def stack(root: Path) -> list[dict]:
         )
     )
     # ORCH-2184: Quick look / Short decision / Take your time (only orders the work)
+    attention.tag(out)
+    from orch import jointcards
+
+    return jointcards.tag(out, by_id)  # ORCH-5059: one ticket's same-worded questions, one card on the page
+
+
+def restack(held: list[dict], tid: str, own: list[dict]) -> list[dict]:
+    """`held` (an earlier stack) with `own` (stack(root, only=tid), read just now) in place of the cards of
+    ticket `tid`, in stack's order (ORCH-5740: after each click on the Review page every card was made again,
+    seconds on a busy workspace). The other cards stay as they were; `held` itself is not changed."""
     from orch import attention
 
-    return attention.tag(out)
+    cards = [c for c in held if c.get("ticket") != tid] + own
+    oldest: dict[str, str] = {}
+    for c in cards:
+        oldest[c["ticket"]] = min(oldest.get(c["ticket"], c.get("since") or ""), c.get("since") or "")
+    # stack's order down to the ticket; inside a ticket both parts are in order already and the sort keeps it
+    return sorted(
+        cards,
+        key=lambda c: (
+            attention.waits_rank(c),
+            cardkinds.lane_rank(c),
+            oldest[c["ticket"]],
+            c["ticket"],
+        ),
+    )
 
 
 # ---------------------------------------------------------------- what a helper reads
@@ -2411,6 +2750,16 @@ def _option_title(card: dict, picked: str | None) -> str:
         if o.get("id") == picked:
             return o.get("title", "")
     return ""
+
+
+def _lets_answer_them(q: dict) -> bool:
+    """A person said yes on the card of another workspace's request (Do it) or task
+    (Allow this task, Always allow): that card says the helper may answer them or send the result back."""
+    from orch import relay
+
+    if q.get("kind") == "relay:request":
+        return q.get("answer") in relay.REQUEST_GO  # Answer only is not: its answer leaves after Send
+    return q.get("kind") == "relay:allow" and relay.allow_choice(q.get("answer")) in ("once", "always")
 
 
 def applies_now_block(ticket: dict, root: Path | None = None) -> str:
@@ -2441,15 +2790,20 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
             else f"option {picked}"
         )
         n = len(d.get("changes") or [])
+        own = own_words(cur, d)
         head = {
             "approve": f"{card.get('ok_label') or 'Approved'}.",
             "use": f"Use {opt}.",
             "use_with_changes": f"Use {opt} WITH {n} CHANGE{'' if n == 1 else 'S'}.",
             "send_back": f"{card.get('no_label') or 'Sent back for changes'}.",
-            "dont": "Do not do this.",
+            "dont": f"{card.get('no_label')}."
+            if card.get("kind") == "run" and card.get("no_label")
+            else "Do not do this.",
             "none_of_these": "None of the options.",
         }.get(d.get("action"), d.get("summary", ""))
         then = card.get("then")
+        if own:
+            head, then = f"Answered in their own words ({cur['id']}: {cur.get('text', '')}).", None
         if d.get("action") == "send_back" and card.get("kind") == "check":
             then = "The helper makes a new version."  # not the card's "The ticket is done."
         lines.append(
@@ -2462,8 +2816,16 @@ def applies_now_block(ticket: dict, root: Path | None = None) -> str:
         words = (d.get("words") or {}).get("text")
         if words and not d.get("changes"):
             lines.append(f"  In their words: {words}")
-        if card.get("kind") == "link" and d.get("action") == "approve":
+        if own:
+            pass  # an answer to a question: the words say what they allow, as with `orch answer`
+        elif card.get("kind") == "link" and d.get("action") == "approve":
             lines.append(f"Not allowed by this answer: anything outside {label}.")
+        elif _lets_answer_them(cur):
+            # ORCH-5124: the card said the helper may answer that workspace: this line must not take it back
+            lines.append(
+                f"Not allowed by this answer: publishing, anything outside {label}. Answering the workspace "
+                "that asked, and sending it the result, is allowed."
+            )
         else:
             lines.append(f"Not allowed by this answer: publishing, sending, anything outside {label}.")
     return "\n".join(lines) + "\n"

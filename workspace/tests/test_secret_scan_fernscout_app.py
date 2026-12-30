@@ -35,7 +35,10 @@ def _hits(proj, rel: str, text: str) -> list[dict]:
 
 @pytest.mark.parametrize("folder", [".", "server", "web", "demo-content", "ios"])
 def test_every_folder_of_the_app_passes(proj, folder):
-    assert publish.pack(APP / folder, root=proj, name="travel")
+    # packed from a copy: the local check's checkout sits in a hidden folder, which orch never shares
+    app = proj / "fsmini"
+    shutil.copytree(APP, app)
+    assert publish.pack(app / folder, root=proj, name="travel")
     for p in sorted(q for q in (APP / folder).rglob("*") if q.is_file()):
         rel = p.relative_to(APP).as_posix()
         assert not _hits(proj, rel, p.read_text("utf-8", "replace")), rel

@@ -53,6 +53,11 @@ test('Tasks: a stepped bar and "N of M tasks done" on one line; O-12 improved: t
   assert.ok(list >= 0 && add > list, 'the add field is under the list');
 });
 
+test('Tasks: one task is said in the singular, like on the Overview', () => {
+  const t = {id:'t_one', title:'One', status:'active', checklist:checklist().slice(0, 1)};
+  assert.match(text(byKey(nodes(page(t).detail(t)), 'tasks-head')), /1 of 1 task done/);
+});
+
 test('Tasks: a done task shows what came out; the task the helper is on says so; a task to do shows nothing', () => {
   const t = {id:'t_out', title:'Out', status:'active', checklist:checklist()};
   const tree = nodes(page(t).detail(t));

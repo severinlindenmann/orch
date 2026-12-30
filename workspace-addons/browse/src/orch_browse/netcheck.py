@@ -158,6 +158,8 @@ def rfc6052_v4(ip: ipaddress.IPv6Address, plen: int) -> ipaddress.IPv4Address:
 def blocked_ip(ip: IP, local_nets: Iterable[NET] = (), nat64: Iterable[NET] = ()) -> str | None:
     """Why the browser may not connect to this address, in plain words; None when it may."""
     local_nets = tuple(local_nets)
+    if ip in METADATA:  # some are public addresses (168.63.129.16), so the ranges below do not hold them
+        return f"{ip} is a cloud metadata address"
     if isinstance(ip, ipaddress.IPv6Address):
         for inner in embedded_v4(ip, nat64):
             why = blocked_ip(inner, local_nets, ())
@@ -172,6 +174,19 @@ def blocked_ip(ip: IP, local_nets: Iterable[NET] = (), nat64: Iterable[NET] = ()
         if ip.version == n.version and ip in n:
             return f"{ip} is on a network this computer is directly on"
     return None
+
+
+def web_name(host: str) -> str:
+    """A host name as browsers send it: zürich.ch is xn--zrich-kva.ch (ORCH-6542). Every check runs on this form, so
+    odd letters that stand for a local name or an address are seen as that. A name with a letter this older rule
+    turns into another one (ß, ς), or that has no such form, stays as it is and is refused as not valid."""
+    h = (host or "").strip().lower()
+    if h.isascii() or "ß" in h or "ς" in h:
+        return h
+    try:
+        return h.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return h
 
 
 def blocked_name(host: str) -> str | None:
@@ -201,7 +216,7 @@ def norm_site(site: str) -> str:
     s = s.removeprefix("*.")
     if s.count(":") == 1:
         s = s.split(":", 1)[0]
-    s = s.rstrip(".")
+    s = web_name(s).rstrip(".")
     if literal_ip(s) is not None:
         raise ValueError(f"{site} is an address; give the site's name")
     why = blocked_name(s)
@@ -210,7 +225,9 @@ def norm_site(site: str) -> str:
     return s
 
 
+ALL = "*"  # alone in a list it is the switch "All sites" (ORCH-6376), never a site: norm_site refuses it
 _SPLIT = re.compile(r"[\s,;]+")
+_BULLET = re.compile(r"^\s*\*\s+(?=[^\s,;])")  # "* sbb.ch" on a line: a list copied with its bullets
 PASTE_MAX = 20000  # entries looked at in one pasted list
 
 
@@ -218,14 +235,19 @@ def norm_many(entries) -> dict:
     """A pasted list as it would be stored (O-21): entries split at spaces, commas, semicolons and line ends,
     each through norm_site, so "*.20min.ch", "https://www.20min.ch/zuerich" and "20min.ch." read as written
     here: {"sites": the names, each once, in the order given; "changed": [{"entry", "site"}] where the stored
-    name differs from what was typed; "refused": [{"entry", "why"}]; "repeats": how many said a name again}."""
+    name differs from what was typed; "refused": [{"entry", "why"}]; "repeats": how many said a name again; "all":
+    an entry is "*" alone, the switch "All sites" ("*.example.com" is that one site, and a "*" in front of a name on
+    its line is a bullet)}."""
     if isinstance(entries, str):
-        entries = _SPLIT.split(entries)
-    out: dict = {"sites": [], "changed": [], "refused": [], "repeats": 0}
+        entries = _SPLIT.split("\n".join(_BULLET.sub("", line) for line in entries.splitlines()))
+    out: dict = {"sites": [], "changed": [], "refused": [], "repeats": 0, "all": False}
     seen: set[str] = set()
     for raw in list(entries)[:PASTE_MAX]:
         entry = raw.strip() if isinstance(raw, str) else ""
         if not entry:
+            continue
+        if entry == ALL:
+            out["all"] = True
             continue
         try:
             site = norm_site(entry)
@@ -252,8 +274,10 @@ def site_allowed(host: str, sites: Iterable[str]) -> bool:
     return any(h == s or h.endswith("." + s) for s in sites)
 
 
-def check_target(host: str, port: int, sites: Iterable[str]) -> str | None:
-    """The checks that need no lookup, in order. None = go on and look the name up."""
+def check_target(host: str, port: int, sites: Iterable[str], every: bool = False) -> str | None:
+    """The checks that need no lookup, in order. None = go on and look the name up. every: "All sites" is on, so
+    the list is not asked; every other check stays."""
+    host = web_name(host)
     if port not in ALLOWED_PORTS:
         return f"port {port} is not a web port"
     why = blocked_name(host)
@@ -261,7 +285,7 @@ def check_target(host: str, port: int, sites: Iterable[str]) -> str | None:
         return why
     if literal_ip(host) is not None:
         return "the browser opens sites by name only, not by address"
-    if not site_allowed(host, sites):
+    if every is not True and not site_allowed(host, sites):
         return f"{host.lower().rstrip('.')} is not on the site list (this ticket's or the workspace's)"
     return None
 
@@ -296,14 +320,28 @@ def resolve_checked(
     return (v4 or addrs)[0], "allowed"
 
 
+# what a lookup says when the name has no IPv6 address: the network has no prefix of its own
+_NO_ADDRESS = frozenset(
+    getattr(socket, n) for n in ("EAI_NONAME", "EAI_NODATA", "EAI_ADDRFAMILY") if hasattr(socket, n)
+)
+
+
 def nat64_prefixes(getaddrinfo=socket.getaddrinfo) -> list[NET]:
-    """The network's own NAT64 prefixes (RFC 7050: the AAAA answers for ipv4only.arpa). The prefix length is
-    found from where the well-known 192.0.0.170/171 sits in the answer (RFC 6052: 32 to 96 bits)."""
+    """The network's own NAT64 prefixes, [] also when they could not be read (read_nat64 tells the two apart)."""
+    return read_nat64(getaddrinfo) or []
+
+
+def read_nat64(getaddrinfo=socket.getaddrinfo) -> list[NET] | None:
+    """The network's own NAT64 prefixes (RFC 7050: the AAAA answers for ipv4only.arpa); [] when it has none, None
+    when the lookup failed. The prefix length is found from where the well-known 192.0.0.170/171 sits in the
+    answer (RFC 6052: 32 to 96 bits)."""
     out: list[NET] = []
     try:
         infos = getaddrinfo("ipv4only.arpa", 80, family=socket.AF_INET6, type=socket.SOCK_STREAM)
+    except socket.gaierror as e:
+        return out if e.errno in _NO_ADDRESS else None
     except (OSError, UnicodeError):
-        return out
+        return None
     known = {ipaddress.IPv4Address("192.0.0.170"), ipaddress.IPv4Address("192.0.0.171")}
     for *_, sa in infos:
         try:
@@ -320,3 +358,50 @@ def nat64_prefixes(getaddrinfo=socket.getaddrinfo) -> list[NET]:
                 if net not in out:
                     out.append(net)
     return out
+
+
+# The cloud's own addresses that hand out a machine's keys: the only addresses the real browser refuses (ORCH-4534).
+METADATA = frozenset(
+    ipaddress.ip_address(a)
+    for a in (
+        "169.254.169.254",  # AWS, Google, Azure, Hetzner, DigitalOcean and others
+        "169.254.170.2",  # AWS containers
+        "169.254.170.23",
+        "100.100.100.200",  # Alibaba
+        "192.0.0.192",  # Oracle
+        "168.63.129.16",  # Azure's machine agent
+        "fd00:ec2::254",
+        "fd00:ec2::23",
+        "fd00:42::42",  # Scaleway
+        "fd20:ce::254",  # Google over IPv6
+    )
+)
+
+
+def resolve_open(
+    host: str, port: int, own_port: bool, nat64: Iterable[NET] = (), getaddrinfo=socket.getaddrinfo
+) -> tuple[list[str], str]:
+    """The addresses the real browser may connect to for this name: every answer except cloud metadata, and on
+    orch's own ports (own_port) nothing on this computer. One lookup; the caller connects to exactly these."""
+    lit = literal_ip(host)
+    try:
+        infos = getaddrinfo(
+            str(lit) if lit else host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP
+        )
+    except (OSError, UnicodeError):
+        return [], f"{host} does not resolve"
+    out: list[str] = []
+    for *_, sa in infos:
+        text = str(sa[0])
+        try:
+            ip = ipaddress.ip_address(text.split("%", 1)[0])
+        except ValueError:
+            continue
+        for a in (ip, *(embedded_v4(ip, nat64) if ip.version == 6 else ())):
+            if a in METADATA:
+                return [], f"{host} is a cloud metadata address"
+            if own_port and (a.is_loopback or a.is_unspecified):
+                return [], f"port {port} is orch's own"
+        if text not in out:
+            out.append(text)
+    return out, "allowed" if out else f"{host} does not resolve"

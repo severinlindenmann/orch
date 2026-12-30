@@ -11,7 +11,7 @@ final class ConversationShotsUITests: XCTestCase {
     }
     private func launch(_ extra: [String], size: String?) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES", "-undoSeconds", "60"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES", "-undoSeconds", "60"] + extra
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
         return app
@@ -26,17 +26,17 @@ final class ConversationShotsUITests: XCTestCase {
         for (suffix, size) in [("", nil), ("-xxl", "UICTContentSizeCategoryXXL")] as [(String, String?)] {
             // General with a started chip and a voice note
             var app = launch(["-openChat", "ws_pilatus001"], size: size)
-            let general = app.buttons["general-ws_pilatus001"]; if general.waitForExistence(timeout: 15) { general.tap() }
-            let field = el(app, "composer-field"); XCTAssertTrue(field.waitForExistence(timeout: 15))
+            let general = app.buttons["general-ws_pilatus001"]; if general.waitToTap(timeout: 15) { general.tap() }
+            let field = el(app, "composer-field"); XCTAssertTrue(field.waitToTap(timeout: 15))
             field.tap(); field.typeText("Start the board summary"); el(app, "composer-send").tap()
             _ = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'started-chip-'")).firstMatch.waitForExistence(timeout: 10)
             try shot(app, "general\(suffix)"); app.terminate()
 
             // Topic chat with questions
             app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"], size: size)
-            XCTAssertTrue(el(app, "answer-TIMESTAMP").waitForExistence(timeout: 15))
+            XCTAssertTrue(el(app, "request-option-timestamp").waitForExistence(timeout: 15))
             try shot(app, "topic-questions\(suffix)")
-            el(app, "answer-TIMESTAMP").tap()
+            el(app, "request-option-timestamp").tap()
             _ = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'undo-'")).firstMatch.waitForExistence(timeout: 5)
             try shot(app, "question-undo\(suffix)")
 

@@ -39,6 +39,9 @@ class Spec:
     # entry and never writes, moves or renames it.
     external: str | None = None
     external_path: Path | None = None
+    closes_itself: bool = (
+        False  # a stop tells only its main program, which ends the ones it started (ORCH-4534)
+    )
 
 
 @dataclass
@@ -50,6 +53,8 @@ class Status:
     # False: the computer's service tool does not have the job loaded at all (launchd), so nothing will start it
     # again by itself; None: the platform cannot say. A job that is not loaded is stopped, not failing (ORCH-3659).
     loaded: bool | None = None
+    # Windows: not running, and it cannot run now because the person is not signed in at the computer (ORCH-6669)
+    signed_out: bool = False
 
 
 class Driver:

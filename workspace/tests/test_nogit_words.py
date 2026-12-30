@@ -23,15 +23,16 @@ def git(cwd, *args):
 
 
 def test_init_in_a_folder_without_git_says_nothing_about_git(proj, run):
-    code, out, _ = run("init")
-    assert code == 0
-    assert GIT_LINE not in out and ".git/info/exclude" not in out
-    assert "Tickets" in out  # the other lines are still there
+    for how in ([], ["--json"]):
+        code, out, _ = run("init", *how)
+        assert code == 0
+        assert GIT_LINE not in out and ".git/info/exclude" not in out
+        assert "Tickets" in out  # the other lines are still there
 
 
 def test_init_in_a_git_folder_keeps_the_git_line(proj, run):
     git(proj, "init", "-q")
-    code, out, _ = run("init")
+    code, out, _ = run("init", "--json")  # the short first words leave it out (ORCH-4900)
     assert code == 0
     assert GIT_LINE in out
 

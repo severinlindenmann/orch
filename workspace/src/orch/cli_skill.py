@@ -35,10 +35,30 @@ def _entries_for_paths(paths: list[str]) -> list[dict]:
         p = Path(raw).expanduser()
         if p.name == "SKILL.md":
             p = p.parent
-        if not p.is_dir():
-            raise Refused(f"{raw} is not a skill folder. Give the folder that holds SKILL.md.")
+        try:
+            folder = p.is_dir()
+        except OSError:  # ORCH-5048: a name too long for a folder
+            folder = False
+        if not folder:
+            shown = raw if len(raw) <= 200 else raw[:200] + "..."
+            raise Refused(f"{shown} is not a skill folder. Give the folder that holds SKILL.md.")
         out.append(skillmeta._entry(p.name, p, "path"))
     return out
+
+
+def _by_name(raw: str) -> str:
+    """`--path .` or `--path SKILL.md`, run inside the skill folder: the folder by its full path, so the check
+    sees its name. Without it the name was empty and a good skill failed with "is not the folder name ''"
+    (ORCH-5152)."""
+    p = Path(raw).expanduser()
+    if p.name == "SKILL.md":
+        p = p.parent
+    if p.name not in ("", ".."):
+        return raw
+    try:
+        return str(p.resolve())
+    except (OSError, RuntimeError):
+        return raw
 
 
 def _text_findings(findings: list[dict], count: int) -> str:
@@ -57,7 +77,7 @@ def dispatch(args, root: Path) -> bool:
         return False
     if args.sub == "check":
         if args.path:
-            entries = _entries_for_paths(args.path)
+            entries = _entries_for_paths([_by_name(p) for p in args.path])
         else:
             entries = skillmeta.list_skills(root)
             if args.names:

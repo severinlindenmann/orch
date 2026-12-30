@@ -8,7 +8,10 @@ use axum::http::{header, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 
-fn workspace_ok(s: &str) -> bool {
+/// Stands in a workspace's place for the relay's own sign-in to a shared server (mcpshared.rs); never an id.
+pub(crate) const TEAM: &str = "team";
+
+pub(crate) fn workspace_ok(s: &str) -> bool {
     s.strip_prefix("ws_").is_some_and(|r| {
         r.len() == 10
             && r.bytes()
@@ -16,23 +19,31 @@ fn workspace_ok(s: &str) -> bool {
     })
 }
 
-fn server_ok(s: &str) -> bool {
+pub(crate) fn server_ok(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// The description for one workspace and one sign-in server; `None` for an odd address or a relay without https.
-pub fn document(public_url: &str, workspace: &str, server: &str) -> Option<Value> {
-    if !workspace_ok(workspace) || !server_ok(server) {
+/// The addresses of the description and of the return page; `None` for an odd address or a relay without https.
+pub(crate) fn addresses(public_url: &str, who: &str, server: &str) -> Option<(String, String)> {
+    if !(workspace_ok(who) || who == TEAM) || !server_ok(server) {
         return None;
     }
     let base = crate::relaycard::normalize_origin(public_url)?;
-    if !base.starts_with("https://") {
-        return None;
-    }
+    base.starts_with("https://").then(|| {
+        (
+            format!("{base}/mcp/client/{who}/{server}"),
+            format!("{base}/mcp/return/{who}/{server}"),
+        )
+    })
+}
+
+/// The description for one workspace (or `team`) and one sign-in server.
+pub fn document(public_url: &str, who: &str, server: &str) -> Option<Value> {
+    let (client, back) = addresses(public_url, who, server)?;
     Some(json!({
-        "client_id": format!("{base}/mcp/client/{workspace}/{server}"),
+        "client_id": client,
         "client_name": "orch",
-        "redirect_uris": [format!("{base}/mcp/return/{workspace}/{server}")],
+        "redirect_uris": [back],
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "token_endpoint_auth_method": "none",
@@ -47,6 +58,7 @@ pub async fn serve(
 ) -> Response {
     let found = at
         .ok()
+        .filter(|Path((ws, _))| ws != TEAM || crate::mcpshared::any(&app.db.lock().unwrap()))
         .and_then(|Path((ws, server))| document(&app.cfg.public_url, &ws, &server));
     match found {
         Some(d) => (

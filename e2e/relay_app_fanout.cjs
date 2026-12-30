@@ -4,7 +4,7 @@
 //   recovery codes. The browser signs in at /app with that relay account (ORCH-4140: no invitation links any more).
 //   see   <ticket title> <question words> <option>   sign in, open the ticket by a click, the question card shows
 //   allow <command title> <command id>               sign in, wait for ctl/click, Allow once on the command card,
-//                                                    then wait for ctl/confirm and for the label without "· from the relay"
+//                                                    then wait for ctl/confirm and for the label without "· sent"
 // Prints one JSON line per step ({step, ...}); a failed step prints {fail} and exits 1.
 const crypto = require('crypto');
 const fs = require('fs');
@@ -115,7 +115,7 @@ async function waitFile(name, ms) {
       let label = '';
       for (let i = 0; i < 90; i++) {
         label = (await settled.innerText().catch(() => '')).trim();
-        if (label && !label.includes('from the relay')) break;
+        if (label && !label.includes('· sent')) break;
         await p.waitForTimeout(1000);
       }
       await pictures('msg-j-browser-owner');

@@ -85,6 +85,19 @@ def done_and_sweep(root, tid):
     worktrees.sweep(root)
 
 
+def _clock_of_the_files(monkeypatch, tmp_path):
+    """The merge window is the wall clock's, the merged files carry the kernel's stamp. At a fake clock
+    (scripts/at-clock.sh) the two are hours apart and what the merge wrote looks like somebody's edit
+    (ORCH-5100): these tests take the window from file stamps too."""
+    probe = tmp_path.parent / f"{tmp_path.name}-clock"
+
+    def time_ns():
+        probe.write_bytes(b"")
+        return probe.stat().st_mtime_ns
+
+    monkeypatch.setattr(worktrees.time, "time_ns", time_ns)
+
+
 def test_clean_merge(done_copy):
     root, tid, copy = done_copy
     done_and_sweep(root, tid)
@@ -427,7 +440,7 @@ def test_no_session_plain_refusal(done_copy, monkeypatch):
     root, tid, copy = done_copy
     monkeypatch.setattr(runs_live, "session_exists", lambda *a: False)
     before = project_hashes(root)
-    with pytest.raises(Refused, match="start the agent again"):
+    with pytest.raises(Refused, match="start the helper again"):
         worktrees.ask_update(root, tid)
     assert project_hashes(root) == before
 
@@ -754,7 +767,7 @@ def test_reviewed_tip_cannot_move(done_copy, monkeypatch, mode):
     head = git(root, "rev-parse", "HEAD")
     result = worktrees.bring_back(root, tid)
     assert result["state"] == "waiting"
-    assert "need your approval" in result["reason"]
+    assert "need your OK" in result["reason"]
     assert project_hashes(root) == before
     assert git(root, "rev-parse", "HEAD") == head
     assert copy.exists()
@@ -799,7 +812,7 @@ def test_unresolved_copy_never_saved(done_copy, monkeypatch):
     before = project_hashes(root)
     result = finish(root, tid)
     assert result["state"] == "waiting"
-    assert result["reason"] == "The agent has not finished resolving a conflict"
+    assert result["reason"] == "The helper has not finished resolving a conflict"
     assert project_hashes(root) == before
     assert copy.exists()
 
@@ -2016,7 +2029,7 @@ def test_b13f_agent_in_the_folder_spelled_through_a_link(done_copy, monkeypatch,
     monkeypatch.setattr(runs, "workdir_for", lambda *a: alias)
     before = project_hashes(root)
     result = finish(root, tid)
-    assert result["reason"] == "an agent is still working in your folder"
+    assert result["reason"] == "a helper is still working in your folder"
     assert project_hashes(root) == before
 
 
@@ -2063,7 +2076,8 @@ def test_b13f_odd_names_are_never_approvable(done_copy, name):
 
 
 @pytest.mark.parametrize(
-    "name", [".cursorrules", ".npmrc", ".env.local", "GEMINI.md", ".pre-commit-config.yaml"]
+    "name",
+    [".cursorrules", ".npmrc", ".env.local", "GEMINI.md", "AGENTS.override.md", ".pre-commit-config.yaml"],
 )
 def test_b13f_more_control_files(done_copy, name):
     """Fable #11: more files that tools read and act on need a person's look."""
@@ -2681,12 +2695,15 @@ def test_b13n_a_done_without_a_shown_tip_clears_an_old_binding(done_copy):
     assert "done_shown" not in worktrees._copy_authority(root, tid)
 
 
-def test_b13o_blob_swapped_between_the_check_and_the_merge_is_never_counted_merged(done_copy, monkeypatch):
+def test_b13o_blob_swapped_between_the_check_and_the_merge_is_never_counted_merged(
+    done_copy, monkeypatch, tmp_path
+):
     """The object check before the merge passed; the blob is rewritten after it. The merge writes the bad
     bytes: the check after the merge finds them, rolls back to where the project was, nothing is merged."""
     import zlib
     from pathlib import Path
 
+    _clock_of_the_files(monkeypatch, tmp_path)
     root, tid, copy = done_copy
     to_review(root, tid)
     blob = git(copy, "rev-parse", "HEAD:code.py")
@@ -3009,9 +3026,10 @@ def _swap_blob_before_merge(monkeypatch, root, copy):
     monkeypatch.setattr(worktrees, "_bb_merge", swap_then_merge)
 
 
-def test_b13w_a_swapped_blob_with_no_person_edit_is_rolled_back_completely(done_copy, monkeypatch):
+def test_b13w_a_swapped_blob_with_no_person_edit_is_rolled_back_completely(done_copy, monkeypatch, tmp_path):
     """Lane C step 9: the folder holds exactly what the merge wrote (bad bytes included): that is not a
     person's edit. The merge is rolled back, FILES_CHANGED says nothing was merged, EVIL is gone."""
+    _clock_of_the_files(monkeypatch, tmp_path)
     root, tid, copy = done_copy
     to_review(root, tid)
     _swap_blob_before_merge(monkeypatch, root, copy)
@@ -3221,7 +3239,7 @@ def test_copy_approve_with_an_idle_helper_in_the_folder_names_it_and_the_next_st
     done_copy, run, monkeypatch
 ):
     """ORCH-2298: an idle helper of ANOTHER ticket sits in the project folder. `orch copy approve` printed
-    only 'an agent is still working in your folder' with exit 0; then, after orch had brought the work back
+    only 'a helper is still working in your folder' with exit 0; then, after orch had brought the work back
     by itself, a second try ended in a git error although the work was there."""
     from orch import needs, runs
 
@@ -3261,3 +3279,123 @@ def test_copy_approve_says_brought_back_when_it_did(done_copy, run):
     key = tickets.load(root, tid)["key"]
     assert out.splitlines()[0] == f"Brought back: the work from {key} is in your project folder."
     assert (root / ".gitignore").read_text() == "something\n"
+
+
+# ---- ORCH-4928: how many git programs one bring-back starts (each costs about 100 ms on Windows)
+# The number now is the limit: lower it when a change needs fewer, never raise it to get a test green.
+GIT_STARTS_CLEAN = 151  # 324 before ORCH-4928
+GIT_STARTS_REFUSED = 88  # 190 before
+
+
+@pytest.fixture
+def git_starts(monkeypatch):
+    """Every git program orch starts (its words after `git`), without `--version` (once per process)."""
+    from orch import safegit
+
+    seen = []
+    real = safegit._spawn
+
+    def spawn(argv, **kw):
+        if "--version" not in argv:
+            seen.append([str(a) for a in argv[1:]])
+        return real(argv, **kw)
+
+    monkeypatch.setattr(safegit, "_spawn", spawn)
+    return seen
+
+
+def test_git_starts_of_a_clean_bring_back(done_copy, git_starts):
+    root, tid, copy = done_copy
+    assert finish(root, tid)["state"] == "merged"
+    assert not copy.exists()
+    assert 50 < len(git_starts) <= GIT_STARTS_CLEAN, len(git_starts)
+
+
+def test_git_starts_of_a_refused_bring_back(done_copy, git_starts):
+    root, tid, copy = done_copy
+    (root / "code.py").write_bytes(b"person's uncommitted bytes\n")
+    assert finish(root, tid)["state"] == "waiting"
+    assert 30 < len(git_starts) <= GIT_STARTS_REFUSED, len(git_starts)
+
+
+def test_the_filter_settings_are_read_right_before_every_call_that_may_run_one(done_copy, git_starts):
+    """Owner, 22 Dec (ORCH-4928 q1): this read is never remembered, also not inside one bring-back."""
+    from orch import safegit
+
+    root, tid, copy = done_copy
+    if safegit.version(root) < (2, 40):
+        pytest.skip("the calls are told apart by --attr-source (git 2.40)")
+    assert finish(root, tid)["state"] == "merged"
+    guarded = [i for i, a in enumerate(git_starts) if any(w.startswith("--attr-source=") for w in a)]
+    assert len(guarded) > 30
+    for i in guarded:
+        before = git_starts[i - 1]
+        if "--show-object-format" in before:  # asked once per folder, between the two
+            before = git_starts[i - 2]
+        assert any(w.startswith(r"^(filter\.") for w in before), git_starts[i]
+
+
+def test_a_filter_added_in_the_middle_of_a_bring_back_never_runs(done_copy, monkeypatch):
+    root, tid, copy = done_copy
+    sentinel = root.parent / "executed"
+    real = worktrees._operation_running
+
+    def add_filter(top, markers):
+        if top == root.resolve() and markers == worktrees.OPERATIONS:
+            git(root, "config", "filter.evil.clean", f"touch '{sentinel}'")
+            git(root, "config", "filter.evil.smudge", f"touch '{sentinel}'")
+            (root / ".git/info/attributes").write_text("other.txt filter=evil\n")
+            (root / "other.txt").write_text("x\n")
+        return real(top, markers)
+
+    monkeypatch.setattr(worktrees, "_operation_running", add_filter)
+    assert finish(root, tid)["state"] == "merged"
+    assert (root / "other.txt").exists() and not sentinel.exists()
+
+
+def test_a_commit_made_while_the_work_is_checked_stops_the_merge(done_copy, monkeypatch):
+    """Every check is about one commit of the project: when it moved on meanwhile, nothing is merged."""
+    root, tid, copy = done_copy
+    real = worktrees._operation_running
+    heads = []
+
+    def commit_too(top, markers):
+        if top == root.resolve() and markers == worktrees.OPERATIONS and not heads:
+            git(root, "commit", "--allow-empty", "-qm", "the person works on")
+            heads.append(git(root, "rev-parse", "HEAD"))
+        return real(top, markers)
+
+    monkeypatch.setattr(worktrees, "_operation_running", commit_too)
+    back = finish(root, tid)
+    assert (back["state"], back["reason"]) == ("waiting", worktrees.CHANGED)
+    assert git(root, "rev-parse", "HEAD") == heads[0] and copy.exists()
+    worktrees.sweep(root)  # the next try checks against the new commit
+    assert tickets.load(root, tid)["work"]["bring_back"]["state"] == "merged"
+
+
+def test_blob_ids_of_many_files_come_from_one_call(done_copy, git_starts):
+    root, tid, copy = done_copy
+    names = ["a.txt", "b..c.txt", "d e.txt", "umläut.txt"]
+    for n in names:
+        (root / n).write_text(n)
+    git(root, "add", "-A", "--", *names)
+    git(root, "commit", "-qm", "files")
+    head = git(root, "rev-parse", "HEAD")
+    want = {n: git(root, "hash-object", "--no-filters", n) for n in names}
+    plain = [n for n in names if ".." not in n]
+    git_starts.clear()
+    assert worktrees._blob_ids(root, head, plain) == {n: want[n] for n in plain}
+    assert sum("rev-parse" in a and "--show-object-format" not in a for a in git_starts) == 1
+    # a name git may read as something else, or that is not there: never a wrong id, asked alone instead
+    for odd in ("b..c.txt", "missing.txt"):
+        got = worktrees._blob_ids(root, head, [*plain, odd])
+        assert all(want.get(n) == i for n, i in got.items())
+    assert worktrees._files_match(root, names, head)
+    (root / "d e.txt").write_text("changed")
+    assert not worktrees._files_match(root, names, head)
+
+
+def test_merge_options_of_another_branch_do_not_matter(done_copy):
+    root, tid, copy = done_copy
+    git(root, "config", "branch.other.mergeOptions", "--squash")
+    assert finish(root, tid)["state"] == "merged"

@@ -59,6 +59,8 @@ def line(r: dict) -> str:
     """One plain sentence per row of health.overview."""
     label = r["label"]
     kind = r.get("kind") or "login"  # older saved results have no kind: they were all logins
+    # "Printer login" already says what it is: never "The Printer login login works." (ORCH-6531)
+    named = label if label.lower().endswith(" " + kind) else f"{label} {kind}"
     when = net.when(r["ends_at"]) if r["ends_at"] else ""
     n = len(r["stops"])
     on = "; ".join(f"{t['key']} {t['title']}".strip() for t in r["stops"])
@@ -70,17 +72,17 @@ def line(r: dict) -> str:
         text += " No new work starts until you sign in." if r["chosen"] else "" if how else " Sign in."
         return text + how
     if r["state"] == "renew":
-        text = f"The {label} {kind} ran out {when}." if when else f"The {label} {kind} no longer works."
+        text = f"The {named} ran out {when}." if when else f"The {named} no longer works."
         text += f" The helper cannot go on with {work}." if n else ""
         text += " No new work starts until it is renewed." if r["chosen"] else "" if how else " Renew it."
         return text + how
     if r["state"] == "soon":
-        text = f"The {label} {kind} runs out {when}." + (f" The helper then stops on {work}." if n else "")
+        text = f"The {named} runs out {when}." + (f" The helper then stops on {work}." if n else "")
         return text + how
     if r["state"] == "works":
-        return f"The {label} {kind} works until {when}." if when else f"The {label} {kind} works."
+        return f"The {named} works until {when}." if when else f"The {named} works."
     if r["state"] == "unchecked":  # ORCH-3154: nobody knows, so it is never "cannot be reached"
-        return f"The {label} {kind} was not checked. {r.get('how') or health.UNCHECKED_HOW}"
+        return f"The {named} was not checked. {r.get('how') or health.UNCHECKED_HOW}"
     if r.get("approve") == "broken":
         return f"{label}: {r.get('how') or 'the check file cannot be read.'}"
     if r.get("approve"):

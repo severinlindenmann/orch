@@ -57,9 +57,17 @@ def w0(e):
         return p.returncode, p.stdout, p.stderr
 
     check(shutil.which("uv", path=env["PATH"]) is None, "uv must not be on the bare PATH")
-    rc, out, err = run(["sh", "-c", f"curl -fsSL {url} | sh"])
+    # Download first, with retries, then run it: in `curl ... | sh` a failed download is an empty script that
+    # "succeeds", and W0 then said "installer did not fetch uv" (19 reruns on 24-26 Dec, ORCH-6239).
+    script = home / "install.sh"
+    rc, out, err = run(["curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--retry-max-time", "120", "-o", str(script), url])
+    check(rc == 0, f"install.sh could not be downloaded rc={rc}: {(err or out)[-300:]}")
+    rc, out, err = run(["sh", str(script)])
     check(rc == 0, f"installer failed rc={rc}: {(err or out)[-300:]}")
-    check((home / ".local/bin/uv").exists() or (home / ".cargo/bin/uv").exists(), "installer did not fetch uv")
+    check(
+        (home / ".local/bin/uv").exists() or (home / ".cargo/bin/uv").exists(),
+        f"installer did not fetch uv: {(err or out)[-300:]}",
+    )
     env["PATH"] = f"{home}/.local/bin:{env['PATH']}"
     rc, out, err = run(["orch", "--version"])
     check(rc == 0 and "orch" in out.lower(), f"orch --version: {out!r} {err[-200:]}")
@@ -343,14 +351,21 @@ def a0(e):
 
 
 def _fake_agent(e, ws: Path, interval: int = 2) -> Path:
-    """Fake agent: records start/end with the ticket id from the prompt, takes 3 s."""
+    """Fake agent: records start/end with the ticket id from the prompt, takes 3 s. Which ticket each run was started
+    on (ORCH_TICKET, one id per line) goes into a file of its own next to the log: `_runs_on`."""
     log = e.tmp / f"fake-agent-{ws.name}.log"
     script = e.tmp / f"fake-agent-{ws.name}.sh"
-    script.write_text(f'#!/bin/sh\necho "start $(date +%s) $*" >> "{log}"\nsleep 3\necho "end $(date +%s)" >> "{log}"\n')
+    script.write_text(f'#!/bin/sh\necho "$ORCH_TICKET" >> "{log}.tickets"\necho "start $(date +%s) $*" >> "{log}"\nsleep 3\necho "end $(date +%s)" >> "{log}"\n')
     script.chmod(0o755)
     e.sched_config(ws, f'agent = "sh {script} {{prompt}}"', interval)
     log.write_text("")
+    Path(f"{log}.tickets").write_text("")
     return log
+
+
+def _runs_on(log: Path) -> list[str]:
+    """The ticket of every run of the fake agent, in the order they started."""
+    return Path(f"{log}.tickets").read_text().splitlines()
 
 
 def _sched(e, ws: Path, *args):
@@ -390,7 +405,7 @@ def a4(e):
         _wait(lambda: not tload(ws, t).get("waiting_on"), 40)  # the automation reaps the finished run a moment later
         d = tload(ws, t)
         check(not d.get("waiting_on"), f"waiting_on not cleared: {d.get('waiting_on')}")
-        check(any("Automation started an agent run" in h["text"] for h in d["history"]), "no automation history entry")
+        check(any("Automation started a helper" in h["text"] for h in d["history"]), "no automation history entry")
         check(any(h["by"] == "agent:automation" for h in d["history"]), "history not by agent:automation")
         check(t in log.read_text(), "prompt did not name the ticket")
         check(len(list((ws / ".orch/run/logs").glob(f"{t}-*.log"))) == 1, "run log missing")

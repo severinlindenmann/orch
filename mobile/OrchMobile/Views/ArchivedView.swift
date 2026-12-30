@@ -22,6 +22,21 @@ struct ArchiveToast: Equatable {
     }()
 }
 
+/// The toast rises from the bottom and sinks back; the animation is its own, the screen under it does not move.
+private struct ArchiveToastSlot: View {
+    @Binding var toast: ArchiveToast?
+    let bottom: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        ZStack {
+            if let t = toast {
+                ArchiveToastBar(toast: t) { toast = nil }.padding(.bottom, bottom)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }.animation(Motion.smooth(reduceMotion), value: toast?.id)
+    }
+}
+
 struct ArchiveToastBar: View {
     let toast: ArchiveToast
     let dismiss: () -> Void
@@ -34,7 +49,7 @@ struct ArchiveToastBar: View {
                     Text("Undo").themeFont(15, .semibold).foregroundStyle(Theme.brand)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(PressStyle()).accessibilityIdentifier("\(toast.kind)-undo")
-                    .accessibilityHint("Reverses the last archive or move back action.")
+                    .accessibilityHint("Takes back what you just did.")
             }
         }.foregroundStyle(Theme.text).padding(.horizontal, 16).padding(.vertical, 4)
             .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
@@ -49,9 +64,7 @@ struct ArchiveToastBar: View {
 extension View {
     /// Shows the toast near the bottom and hides it after the undo window.
     func archiveToast(_ toast: Binding<ArchiveToast?>, bottom: CGFloat = 12) -> some View {
-        overlay(alignment: .bottom) {
-            if let t = toast.wrappedValue { ArchiveToastBar(toast: t) { toast.wrappedValue = nil }.padding(.bottom, bottom).transition(.opacity) }
-        }.task(id: toast.wrappedValue?.id) {
+        overlay(alignment: .bottom) { ArchiveToastSlot(toast: toast, bottom: bottom) }.task(id: toast.wrappedValue?.id) {
             guard toast.wrappedValue != nil else { return }
             try? await Task.sleep(for: ArchiveToast.duration)
             if !Task.isCancelled { toast.wrappedValue = nil }
@@ -60,14 +73,12 @@ extension View {
 
     /// Plain confirmation before a chat is erased on this phone (draft 2-phone-archive B).
     func confirmDelete(_ id: Binding<ConversationID?>, onDelete: @escaping (ConversationID) -> Void) -> some View {
-        let isGeneral: Bool = { if case .general? = id.wrappedValue { true } else { false } }()
-        return confirmationDialog("Delete this chat from your phone?", isPresented: Binding(get: { id.wrappedValue != nil }, set: { if !$0 { id.wrappedValue = nil } }),
+        confirmationDialog("Delete this chat from your phone?", isPresented: Binding(get: { id.wrappedValue != nil }, set: { if !$0 { id.wrappedValue = nil } }),
                                   titleVisibility: .visible) {
             Button("Delete chat", role: .destructive) { if let c = id.wrappedValue { onDelete(c) }; id.wrappedValue = nil }.accessibilityIdentifier("delete-confirm")
             Button("Cancel", role: .cancel) { id.wrappedValue = nil }
         } message: {
-            Text(isGeneral ? "This erases Chat on this phone. It cannot be undone."
-                           : "The messages leave this phone. The topic and its history stay in your workspace and on the dashboard.")
+            Text("The messages leave this phone. The ticket and its history stay in your workspace and on the dashboard.")
         }
     }
 }
@@ -107,7 +118,7 @@ struct ArchivedView: View {
     }
 
     private func subtitle(_ chat: ArchivedChat) -> String {
-        let day = ShellTime.day(chat.lastAt)
+        let day = ShellTime.heading(chat.lastAt)
         if !chat.byHand { return [day, "Done · archived automatically"].filter { !$0.isEmpty }.joined(separator: " · ") }
         return day.isEmpty ? "Archived" : "\(day) · Archived"
     }

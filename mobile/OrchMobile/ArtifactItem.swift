@@ -22,6 +22,8 @@ struct ArtifactItem: Identifiable, Equatable, Sendable {
     var mime: String?
     /// The topic that feedback is sent to. Feedback needs a topic (never General).
     var conversation: ConversationID?
+    /// The file is still on the computer: the viewer fetches it first (ORCH-5924).
+    var away: TicketSnapshot.AwayFile?
 
     /// Looks good / Comment need the artifact id and revision and a topic to send them to.
     var canGiveFeedback: Bool {
@@ -42,6 +44,12 @@ struct ArtifactItem: Identifiable, Equatable, Sendable {
         }
     }
 
+    /// A file of the ticket that is only on the computer.
+    init(_ f: TicketSnapshot.AwayFile, in conversation: ConversationID?) {
+        id = f.id; title = f.name; name = f.name; at = f.at; away = f; self.conversation = conversation
+        switch FileFace.kind(name: f.name) { case .picture: kind = .image; case .pdf: kind = .pdf; default: kind = .file }
+    }
+
     /// An image or file in a message (a photo sent from the phone, a proof file of an update).
     init(_ a: MessageAttachment, in conversation: ConversationID? = nil) {
         id = a.blobId; title = a.name; blobId = a.blobId; name = a.name; mime = a.mime; self.conversation = conversation
@@ -55,7 +63,7 @@ struct ArtifactItem: Identifiable, Equatable, Sendable {
     }
 
     /// Types shown in the app (QuickLook): they cannot run script or render web content. Everything else is only shared / opened in Files.
-    static let previewAllowed: Set<String> = ["pdf", "png", "jpg", "jpeg", "heic", "gif", "txt", "csv", "md", "json", "m4a", "mp3", "mp4", "mov"]
+    static let previewAllowed: Set<String> = ["pdf", "png", "jpg", "jpeg", "heic", "gif", "txt", "csv", "md", "json", "m4a", "mp3", "aac", "wav", "caf", "aiff", "mp4", "m4v", "mov"]
     /// The name the file is written under, and whether it may be previewed: decided on the sanitized name (cleaning can cut the extension).
     static func previewName(_ name: String) -> (safe: String, previewable: Bool) {
         let safe = Outbox.safeFileName(name)
@@ -69,6 +77,12 @@ struct ArtifactItem: Identifiable, Equatable, Sendable {
 
     /// The address to open for a link item: only http/https with a host (an agent-sent tel:, sms:, javascript: or app scheme is never opened).
     var safeLinkURL: URL? { SafeLink.url(url?.absoluteString) }
+
+    /// A page that is not one of ours (an app, any website): it opens like every other address, not in the viewer.
+    var webPage: URL? {
+        guard kind == .link || kind == .html, let url = safeLinkURL else { return nil }
+        return kind == .html && (PublishLink(url) != nil || PublishLink.isPublishedFile(url)) ? nil : url
+    }
 
     /// When the result was made (ticket attachments only).
     var at: String?

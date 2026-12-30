@@ -1307,6 +1307,35 @@ def test_a_child_left_behind_by_a_finished_git_is_killed_and_the_call_fails_clos
     assert _gone(gpid)
 
 
+@posix_only
+@pytest.mark.parametrize("max_bytes", [None, 1000])
+def test_a_quiet_child_left_behind_by_a_finished_git_is_killed_after_a_normal_call(
+    proj, tmp_path, monkeypatch, max_bytes
+):
+    """ORCH-5597: git ends normally but left a background child that holds NONE of git's pipes: the call
+    returns git's result and the child is gone (the group is killed while git is still unreaped)."""
+    if not (hasattr(os, "waitid") or hasattr(__import__("select"), "kqueue")):
+        pytest.skip("no way to wait for git without reaping it here")
+    gpid = tmp_path.parent / (tmp_path.name + "_gpid")
+    d = _fake_exe(tmp_path, f"sleep 30 >/dev/null 2>&1 & echo $! > {gpid}; printf hi")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(d), "/usr/bin", "/bin"]))
+    monkeypatch.setattr(safegit, "_exes", {})
+    assert safegit._raw_bytes(["git", "ls-files"], proj, 5, max_bytes=max_bytes) == (0, b"hi", "")
+    assert _gone(gpid, wait=1.0)
+
+
+@posix_only
+def test_git_gets_its_time_to_end_after_its_output_closed(proj, tmp_path, monkeypatch):
+    """ORCH-5597 keeps #4010: EOF on the pipes is not the end of git; a git that closes its output and
+    then still works is not killed, and its own exit code comes back."""
+    done = tmp_path.parent / (tmp_path.name + "_done")
+    d = _fake_exe(tmp_path, f"printf hi; exec >&- 2>&-; sleep 0.5; : > {done}; exit 3")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(d), "/usr/bin", "/bin"]))
+    monkeypatch.setattr(safegit, "_exes", {})
+    assert safegit._raw_bytes(["git", "ls-files"], proj, 5) == (3, b"hi", "")
+    assert done.exists()
+
+
 def test_run_bytes_needs_no_waitid(proj, monkeypatch):
     """os.waitid is missing on macOS Python < 3.13: nothing may depend on it."""
     monkeypatch.delattr(os, "waitid", raising=False)
@@ -1893,3 +1922,36 @@ def test_for_each_ref_runs_without_filters_only_with_the_names_format():
     assert safegit.filters_off_refusal(["for-each-ref", "--format=%(refname)", "refs/heads/orch/"]) is None
     assert safegit.filters_off_refusal(["for-each-ref", "--format=%(contents)", "refs/heads/"]) is not None
     assert safegit.filters_off_refusal(["for-each-ref", "--shell", "refs/heads/"]) is not None
+
+
+def test_origin_takes_only_a_plain_branch_name_and_runs_no_hook(tmp_path):
+    def g(cwd, *a):
+        subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
+
+    g(tmp_path, "init", "-q", "--bare", "o.git")
+    g(tmp_path, "init", "-q", "-b", "work", "p")
+    p = tmp_path / "p"
+    g(
+        p,
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "x",
+    )
+    g(p, "remote", "add", "origin", str(tmp_path / "o.git"))
+    (p / ".git" / "hooks").mkdir(exist_ok=True)
+    hook = p / ".git" / "hooks" / "pre-push"
+    hook.write_text(f"#!/bin/sh\ntouch '{tmp_path}/ran'\nexit 1\n")
+    hook.chmod(0o755)
+
+    assert safegit.origin("push", "work", p) == (0, "")
+    assert safegit.origin("fetch", "work", p) == (0, "")
+    assert not (tmp_path / "ran").exists()
+    for bad in ("--all", "+work", "a:b", "a..b", "", "x@{1}"):
+        assert safegit.origin("push", bad, p)[0] == safegit.REFUSED
+    assert safegit.origin("clone", "work", p)[0] == safegit.REFUSED

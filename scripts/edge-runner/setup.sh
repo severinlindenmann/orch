@@ -23,6 +23,8 @@
 # - job hooks: before each job they refuse anything but develop pushes, the nightly run, manual runs and release pull
 #   requests; after each job they stop leftovers. Each job gets a throwaway home with its own download caches (Rust,
 #   uv, Python, browsers, npm): no job leaves a program for the next one.
+# - the root disk without ext4 online discard (ORCH-4957): nodiscard in /etc/fstab (a copy stays for the undo), a
+#   remount and the weekly fstrim.timer; a warning when the root journal is under 256 MB
 # - several runners side by side (ORCH_RUNNER_COUNT, default 3; manager 22 Nov: one runner made a develop run take
 #   40+ minutes), each with all of the above on its own: runner 1 is user orch-ci with /usr/local/orch-edge-runner/job,
 #   creds and orch-edge-runner(-loop).service; runner K>=2 is user orch-ci-K with job-K, creds-K and
@@ -61,6 +63,44 @@ stop_all() {  # every runner and loop, also of runners above the count (a lower 
   for k in 1 2 3 4 5 6 7 8 9; do s=$(sfx_of "$k"); systemctl stop "orch-edge-runner-loop$s.service" "orch-edge-runner$s.service" 2>/dev/null || true; done
 }
 
+# The root disk without ext4 online discard (ORCH-4957, the stall of 22 Dec; docs/ci-checks.md): every round deletes
+# a lot, and with `discard` every write that must be safe on disk waits behind the discards. fstrim.timer (weekly)
+# still gives the free space back.
+FSTAB=/etc/fstab
+FSTAB_COPY=/etc/fstab.orch-edge-runner   # the file as it was; uninstall.sh puts it back
+no_online_discard() {   # acts when the mount or the fstab line says discard; a failure here never stops the install
+  local mounted="" listed=""
+  case ",$(findmnt -no OPTIONS /)," in (*,discard,*) mounted=1;; esac
+  awk '$1 !~ /^#/ && $2 == "/" && ("," $4 ",") ~ /,discard,/ { f = 1 } END { exit !f }' "$FSTAB" && listed=1
+  [ -n "$mounted$listed" ] || return 0
+  if awk '$1 !~ /^#/ && $2 == "/" { f = 1 } END { exit !f }' "$FSTAB"; then
+    [ -f "$FSTAB_COPY" ] || cp -a "$FSTAB" "$FSTAB_COPY"
+    cp -a "$FSTAB" "$FSTAB.new"   # keeps owner and mode
+    awk '$1 !~ /^#/ && $2 == "/" { n = split($4, o, ","); s = ""
+           for (i = 1; i <= n; i++) if (o[i] != "discard" && o[i] != "nodiscard") s = s o[i] ","
+           $4 = s "nodiscard" }
+         { print }' "$FSTAB" > "$FSTAB.new"
+    mv -f "$FSTAB.new" "$FSTAB"
+    echo "  root disk: nodiscard is in $FSTAB now (the old file is $FSTAB_COPY)"
+  else
+    echo "  warning: $FSTAB has no line for /; online discard may come back after a restart" >&2
+  fi
+  if mount -o remount,nodiscard /; then echo "  root disk: online discard is off"
+  else echo "  warning: could not remount /; online discard stays on until a restart" >&2; fi
+  if systemctl enable --now fstrim.timer; then echo "  fstrim.timer is on: free space still goes back weekly"
+  else echo "  warning: could not turn on fstrim.timer" >&2; fi
+}
+journal_warning() {   # a small ext4 journal fills under the rounds' many small writes; setup only says so
+  local mb
+  mb=$(LC_ALL=C dumpe2fs -h "$(findmnt -no SOURCE /)" 2>/dev/null |
+       awk '/^(Total journal|Journal) size:/ { v = $NF; n = v + 0
+              if (v ~ /G$/) n *= 1024; else if (v ~ /k$|K$/) n /= 1024
+              print int(n); exit }') || true
+  if [ -n "$mb" ] && [ "$mb" -lt 256 ]; then
+    echo "  warning: the root file system's journal is only $mb MB (under 256 MB); writes may stall under load" >&2
+  fi
+}
+
 if [ "${1:-}" = register ]; then
   [ -f "$B/template/config.sh" ] || { echo "Run 'sudo bash $0' (the install) first." >&2; exit 1; }
   N=$(cat "$B/count" 2>/dev/null || echo 1)
@@ -70,6 +110,29 @@ if [ "${1:-}" = register ]; then
     if [ -t 0 ]; then printf 'Runner registration token (from GitHub, not stored): '; IFS= read -rs TOKEN; echo
     else IFS= read -r TOKEN || true; fi
     [ -n "${TOKEN:-}" ] || { echo "No token; stopped. Run it again with the token on stdin." >&2; exit 1; }
+    # GitHub's config.sh takes the token only as an argument, and every program on this machine can read the arguments
+    # of a running one: a job could sign up a runner of its own with it (ORCH-5170). So no job runs meanwhile:
+    # with one running this ends here (ORCH_SETUP_FORCE=1 stops the job instead), then every runner stops and so does
+    # whatever a job left running. The runners that have a sign-up start again below, also when this fails.
+    if [ "${ORCH_SETUP_FORCE:-}" != 1 ] && pgrep -x Runner.Worker >/dev/null 2>&1; then
+      echo "A CI job is running on orch edge right now; register again when every runner is idle (or ORCH_SETUP_FORCE=1)." >&2
+      exit 1
+    fi
+    restart_known() {
+      local k
+      for k in $(seq 1 "$N"); do
+        [ ! -f "$B/creds$(sfx_of "$k")/.runner" ] || systemctl start "orch-edge-runner-loop$(sfx_of "$k").service" || true
+      done
+    }
+    trap restart_known EXIT
+    stop_all
+    for k in 1 2 3 4 5 6 7 8 9; do
+      U=$(user_of "$k"); uid=$(id -u "$U" 2>/dev/null) || continue
+      systemctl stop "user@$uid.service" 2>/dev/null || true   # the loop starts a fresh one before each job
+      pkill -KILL -u "$U" 2>/dev/null || true
+      for _ in 1 2 3 4 5; do pgrep -u "$U" >/dev/null 2>&1 || break; sleep 1; done
+      if pgrep -u "$U" >/dev/null 2>&1; then echo "Programs of $U are still running; stopped before the token was used." >&2; exit 1; fi
+    done
     for k in $todo; do
       U=$(user_of "$k"); S=$(sfx_of "$k")
       systemctl stop "orch-edge-runner-loop$S.service" "orch-edge-runner$S.service" 2>/dev/null || true
@@ -92,23 +155,15 @@ if [ "${1:-}" = register ]; then
     "$B/runner-loop.sh" --check "$k"
     systemctl enable --now "orch-edge-runner-loop$S.service"
   done
+  trap - EXIT
   echo "Done. $N runner(s) ($NAME, $NAME-2 ...) run; GitHub shows them under Settings > Actions > Runners as Idle within a minute."
   echo "It takes the Linux jobs once the repository variable EDGE_RUNNER is orch-edge (docs/ci-checks.md)."
   exit 0
 fi
 [ -z "${1:-}" ] || { echo "usage: sudo bash $0 [register]" >&2; exit 2; }
 
-# a running job is never killed by a re-install: stopping the runners would fail it in the middle (22 Nov: a re-install
-# failed three jobs of the release keeper's test run). ORCH_SETUP_FORCE=1 stops them anyway. A job GitHub hands a
-# runner in the seconds between this check and the stop below is still lost: re-install when no run is due.
-if [ "${ORCH_SETUP_FORCE:-}" != 1 ] && pgrep -x Runner.Worker >/dev/null 2>&1; then
-  echo "A CI job is running on orch edge right now; run setup again when every runner is idle (or ORCH_SETUP_FORCE=1)." >&2
-  exit 1
-fi
-# nothing of the runners runs while setup changes them (each loop also holds a lock, runner-loop.sh)
-stop_all
-
-# Memory: the machine minus 1.5 GB (relay, publish and hub test services, the system) for the runners. A job's user
+# Memory, worked out before anything is stopped (a refused count must leave the runners as they are): the machine
+# minus 1.5 GB (relay, publish and hub test services, the system) for the runners. A job's user
 # services (only the Services run starts some, one job per run) get a cap of their own, outside the runners': 1.5 GB
 # for one runner, 1 GB for several, counted once. The rest is one shared pool (the slice orch-edge-runners.slice):
 # the runners together never take more, but one heavy job (the relay build: one rustc takes 1.6 GB) may use most of
@@ -119,6 +174,18 @@ POOL_MB=$(( MEM_MB - 1536 - USER_MB ))
 [ $(( POOL_MB / N )) -ge 1024 ] || { echo "$N runners leave each less than 1 GB of memory; use a lower ORCH_RUNNER_COUNT." >&2; exit 1; }
 RUN_MAX=$POOL_MB; [ "$RUN_MAX" -gt 5120 ] && RUN_MAX=5120
 RUN_MAX=${RUN_MAX}M; POOL_MAX=${POOL_MB}M; USER_MAX=${USER_MB}M
+
+# a running job is never killed by a re-install: stopping the runners would fail it in the middle (22 Nov: a re-install
+# failed three jobs of the release keeper's test run). ORCH_SETUP_FORCE=1 stops them anyway. A job GitHub hands a
+# runner in the seconds between this check and the stop below is still lost: re-install when no run is due.
+if [ "${ORCH_SETUP_FORCE:-}" != 1 ] && pgrep -x Runner.Worker >/dev/null 2>&1; then
+  echo "A CI job is running on orch edge right now; run setup again when every runner is idle (or ORCH_SETUP_FORCE=1)." >&2
+  exit 1
+fi
+# nothing of the runners runs while setup changes them (each loop also holds a lock, runner-loop.sh)
+stop_all
+no_online_discard
+journal_warning
 
 echo "== 1/6 packages"
 export DEBIAN_FRONTEND=noninteractive

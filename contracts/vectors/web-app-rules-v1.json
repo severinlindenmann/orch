@@ -1452,6 +1452,1499 @@
     }
    ],
    "want": "m2"
+  },
+  {
+   "why": "a working helper has a Stop",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    null,
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "working"
+  },
+  {
+   "why": "nothing runs, nothing was stopped: nothing stands there",
+   "fn": "stopView",
+   "args": [
+    null,
+    null,
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": null
+  },
+  {
+   "why": "the Stop is on its way",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "open",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "stopping"
+  },
+  {
+   "why": "the workspace is stopping it",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "started",
+     "age": 600
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "stopping"
+  },
+  {
+   "why": "the computer is off: the Stop waits, also for hours",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "open",
+     "age": 9000
+    },
+    {
+     "online": false,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "waiting"
+  },
+  {
+   "why": "no answer from a workspace that is there: Stop comes back",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "open",
+     "age": 200
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "again"
+  },
+  {
+   "why": "stopped, also while the ticket page is one step behind",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "stopped"
+  },
+  {
+   "why": "stopped, with Continue",
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "stopped"
+  },
+  {
+   "why": "the person wrote after the stop: the row is gone",
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": true,
+     "closed": false
+    }
+   ],
+   "want": null
+  },
+  {
+   "why": "a done ticket has nothing to continue",
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": true
+    }
+   ],
+   "want": null
+  },
+  {
+   "why": "it was not allowed: the reason and Stop again",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "refused",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "again"
+  },
+  {
+   "why": "the helper had already finished",
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "expired",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": null
+  },
+  {
+   "why": "another run began after the stop: it has its own Stop",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_older1",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "working"
+  },
+  {
+   "why": "an old Stop that waits never stands for a new run",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_older1",
+     "state": "open",
+     "age": 5
+    },
+    {
+     "online": false,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "working"
+  },
+  {
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false,
+     "ran": "r_abc123"
+    }
+   ],
+   "want": "stopped",
+   "why": "the stopped run is the last one that ran"
+  },
+  {
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false,
+     "ran": "r_next01"
+    }
+   ],
+   "want": null,
+   "why": "another run came after it and ended by itself: that Stop is over"
+  },
+  {
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "open",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false,
+     "ran": "r_next01"
+    }
+   ],
+   "want": null,
+   "why": "the same for a Stop without an answer"
+  },
+  {
+   "why": "a light page without a run takes the Stop away",
+   "fn": "ticketView",
+   "args": [
+    {
+     "title": "Offer",
+     "run": {
+      "id": "r_abc123",
+      "since": "2026-12-24T14:02:00Z"
+     }
+    },
+    {
+     "light": true,
+     "title": "Offer"
+    }
+   ],
+   "want": {
+    "title": "Offer"
+   }
+  },
+  {
+   "why": "a light page names the run",
+   "fn": "ticketView",
+   "args": [
+    {
+     "title": "Offer"
+    },
+    {
+     "light": true,
+     "run": {
+      "id": "r_abc123",
+      "since": "2026-12-24T14:02:00Z"
+     }
+    }
+   ],
+   "want": {
+    "title": "Offer",
+    "run": {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    }
+   }
+  },
+  {
+   "why": "All: every ticket, but none of a workspace that is hidden here (ORCH-6353)",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "working",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     },
+     {
+      "ws": "b",
+      "ticket": "B-1",
+      "status": "done",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "h",
+      "ticket": "H-1",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     }
+    ],
+    {
+     "show": "all",
+     "ws": []
+    },
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "a",
+     "ticket": "A-1",
+     "status": "working",
+     "open": 0,
+     "view": {}
+    },
+    {
+     "ws": "a",
+     "ticket": "A-2",
+     "status": "needs",
+     "open": 1,
+     "view": {}
+    },
+    {
+     "ws": "b",
+     "ticket": "B-1",
+     "status": "done",
+     "open": 0,
+     "view": {}
+    }
+   ]
+  },
+  {
+   "why": "Active leaves out what is done",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "working",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     },
+     {
+      "ws": "b",
+      "ticket": "B-1",
+      "status": "done",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "h",
+      "ticket": "H-1",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     }
+    ],
+    {
+     "show": "active",
+     "ws": []
+    },
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "a",
+     "ticket": "A-1",
+     "status": "working",
+     "open": 0,
+     "view": {}
+    },
+    {
+     "ws": "a",
+     "ticket": "A-2",
+     "status": "needs",
+     "open": 1,
+     "view": {}
+    }
+   ]
+  },
+  {
+   "why": "Needs you: only tickets with an entry on Needs you",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "working",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     },
+     {
+      "ws": "b",
+      "ticket": "B-1",
+      "status": "done",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "h",
+      "ticket": "H-1",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     }
+    ],
+    {
+     "show": "needs",
+     "ws": []
+    },
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "a",
+     "ticket": "A-2",
+     "status": "needs",
+     "open": 1,
+     "view": {}
+    }
+   ]
+  },
+  {
+   "why": "one workspace",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "working",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     },
+     {
+      "ws": "b",
+      "ticket": "B-1",
+      "status": "done",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "h",
+      "ticket": "H-1",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     }
+    ],
+    {
+     "show": "all",
+     "ws": [
+      "b"
+     ]
+    },
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "b",
+     "ticket": "B-1",
+     "status": "done",
+     "open": 0,
+     "view": {}
+    }
+   ]
+  },
+  {
+   "why": "a picked workspace that is hidden filters nothing",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "working",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     },
+     {
+      "ws": "b",
+      "ticket": "B-1",
+      "status": "done",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "h",
+      "ticket": "H-1",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     }
+    ],
+    {
+     "show": "all",
+     "ws": [
+      "h"
+     ]
+    },
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "a",
+     "ticket": "A-1",
+     "status": "working",
+     "open": 0,
+     "view": {}
+    },
+    {
+     "ws": "a",
+     "ticket": "A-2",
+     "status": "needs",
+     "open": 1,
+     "view": {}
+    },
+    {
+     "ws": "b",
+     "ticket": "B-1",
+     "status": "done",
+     "open": 0,
+     "view": {}
+    }
+   ]
+  },
+  {
+   "why": "the empty list names its filter",
+   "fn": "filterHides",
+   "args": [
+    {
+     "show": "active",
+     "ws": [
+      "b"
+     ]
+    },
+    [
+     "Pilatus"
+    ],
+    1
+   ],
+   "want": "The filter Active · Pilatus hides 1 ticket."
+  },
+  {
+   "why": "three workspaces by name",
+   "fn": "filterHides",
+   "args": [
+    {
+     "show": "all",
+     "ws": [
+      "a",
+      "b",
+      "c"
+     ]
+    },
+    [
+     "Garden",
+     "Home",
+     "Pilatus"
+    ],
+    4
+   ],
+   "want": "The filter Garden, Home and Pilatus hides 4 tickets."
+  },
+  {
+   "why": "four: two by name and the rest as a number",
+   "fn": "namesLine",
+   "args": [
+    [
+     "A",
+     "B",
+     "C",
+     "D"
+    ]
+   ],
+   "want": "A, B and 2 more"
+  },
+  {
+   "why": "the stamp of an entry's words",
+   "fn": "stampOf",
+   "args": [
+    [
+     "Which beds first?",
+     [
+      "Roses",
+      "Herbs"
+     ]
+    ]
+   ],
+   "want": "9a9acffd"
+  },
+  {
+   "why": "Needs you: a ticket in review too, as in the list's group, until it was marked as read",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "review",
+      "open": 0
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "review",
+      "open": 0,
+      "read": true
+     }
+    ],
+    {
+     "show": "needs",
+     "ws": []
+    },
+    [
+     "a"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "a",
+     "ticket": "A-1",
+     "status": "review",
+     "open": 0
+    }
+   ]
+  },
+  {
+   "why": "why an answer is suggested",
+   "fn": "suggestion",
+   "args": [
+    "TIMESTAMP",
+    "The old files carry a time of day; DATE would lose it."
+   ],
+   "want": {
+    "lead": "Suggested: TIMESTAMP.",
+    "reason": "The old files carry a time of day; DATE would lose it."
+   }
+  },
+  {
+   "why": "no reason, no line",
+   "fn": "suggestion",
+   "args": [
+    "TIMESTAMP",
+    null
+   ],
+   "want": null
+  },
+  {
+   "why": "a reason of spaces is none",
+   "fn": "suggestion",
+   "args": [
+    "TIMESTAMP",
+    "  \n "
+   ],
+   "want": null
+  },
+  {
+   "why": "nothing is suggested: no line",
+   "fn": "suggestion",
+   "args": [
+    null,
+    "The old files carry a time of day; DATE would lose it."
+   ],
+   "want": null
+  },
+  {
+   "why": "an option that ends its own sentence, a reason on two lines",
+   "fn": "suggestion",
+   "args": [
+    "Now?",
+    "One\ntwo"
+   ],
+   "want": {
+    "lead": "Suggested: Now?",
+    "reason": "One two"
+   }
+  },
+  {
+   "why": "the next one and how many are left",
+   "fn": "nextNeed",
+   "args": [
+    [
+     {
+      "id": "m1",
+      "place": "a/t1"
+     },
+     {
+      "id": "m2",
+      "place": "b/t2"
+     }
+    ],
+    "a/t9"
+   ],
+   "want": {
+    "next": {
+     "id": "m1",
+     "place": "a/t1"
+    },
+    "left": 2,
+    "words": "2 more need you"
+   }
+  },
+  {
+   "why": "one left",
+   "fn": "nextNeed",
+   "args": [
+    [
+     {
+      "id": "m2",
+      "place": "b/t2"
+     }
+    ],
+    "a/t1"
+   ],
+   "want": {
+    "next": {
+     "id": "m2",
+     "place": "b/t2"
+    },
+    "left": 1,
+    "words": "1 more needs you"
+   }
+  },
+  {
+   "why": "this chat still asks something",
+   "fn": "nextNeed",
+   "args": [
+    [
+     {
+      "id": "m2",
+      "place": "b/t2"
+     },
+     {
+      "id": "m1",
+      "place": "a/t1"
+     }
+    ],
+    "a/t1"
+   ],
+   "want": null
+  },
+  {
+   "why": "nothing is left",
+   "fn": "nextNeed",
+   "args": [
+    [],
+    "a/t1"
+   ],
+   "want": null
+  },
+  {
+   "why": "the first open step, without the declined one",
+   "fn": "stepWords",
+   "args": [
+    {
+     "total": 4,
+     "checklist": [
+      {
+       "text": "Find the files",
+       "done": true
+      },
+      {
+       "text": "Skip",
+       "wont_do": true
+      },
+      {
+       "text": "Read the  export file"
+      },
+      {
+       "text": "Compare"
+      }
+     ]
+    }
+   ],
+   "want": "step 2 of 3: Read the export file"
+  },
+  {
+   "why": "the list was cut: no guess",
+   "fn": "stepWords",
+   "args": [
+    {
+     "total": 9,
+     "checklist": [
+      {
+       "text": "Find the files",
+       "done": true
+      },
+      {
+       "text": "Skip",
+       "wont_do": true
+      },
+      {
+       "text": "Read the  export file"
+      },
+      {
+       "text": "Compare"
+      }
+     ]
+    }
+   ],
+   "want": ""
+  },
+  {
+   "why": "all done",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "a",
+       "done": true
+      }
+     ]
+    }
+   ],
+   "want": ""
+  },
+  {
+   "why": "what is going on: at work (its computer away), finished today, three at most; not one that is saved or asks",
+   "fn": "idleLists",
+   "args": [
+    [
+     {
+      "id": "w1",
+      "ws": "a",
+      "status": "working",
+      "at": "2026-12-27T08:00:00Z",
+      "view": {
+       "status": "active",
+       "total": 4,
+       "checklist": [
+        {
+         "text": "Find the files",
+         "done": true
+        },
+        {
+         "text": "Skip",
+         "wont_do": true
+        },
+        {
+         "text": "Read the  export file"
+        },
+        {
+         "text": "Compare"
+        }
+       ]
+      }
+     },
+     {
+      "id": "w2",
+      "ws": "b",
+      "status": "working",
+      "at": "2026-12-27T09:00:00Z",
+      "view": {
+       "status": "active"
+      }
+     },
+     {
+      "id": "b1",
+      "ws": "a",
+      "status": "working",
+      "at": "2026-12-27T10:00:00Z",
+      "view": {
+       "status": "open"
+      }
+     },
+     {
+      "id": "q1",
+      "ws": "a",
+      "status": "needs",
+      "at": "2026-12-27T10:00:00Z",
+      "view": {
+       "status": "active"
+      }
+     },
+     {
+      "id": "d0",
+      "ws": "a",
+      "status": "done",
+      "at": "2026-12-26T23:00:00Z",
+      "view": {
+       "status": "done"
+      }
+     },
+     {
+      "id": "d1",
+      "ws": "a",
+      "status": "done",
+      "at": "2026-12-27T11:00:00Z",
+      "view": {
+       "status": "done"
+      }
+     },
+     {
+      "id": "d2",
+      "ws": "a",
+      "status": "done",
+      "at": "2026-12-27T12:00:00Z",
+      "view": {
+       "status": "done"
+      }
+     },
+     {
+      "id": "d3",
+      "ws": "a",
+      "status": "done",
+      "at": "2026-12-27T13:00:00Z",
+      "view": {
+       "status": "done"
+      }
+     },
+     {
+      "id": "d4",
+      "ws": "a",
+      "status": "done",
+      "at": "2026-12-27T14:00:00Z",
+      "view": {
+       "status": "done"
+      }
+     }
+    ],
+    [
+     "b"
+    ],
+    1798329600000
+   ],
+   "want": {
+    "working": [
+     {
+      "id": "w2",
+      "line": "Computer not reachable"
+     },
+     {
+      "id": "w1",
+      "line": "Working · step 2 of 3: Read the export file"
+     }
+    ],
+    "finished": [
+     {
+      "id": "d4",
+      "line": "Done"
+     },
+     {
+      "id": "d3",
+      "line": "Done"
+     },
+     {
+      "id": "d2",
+      "line": "Done"
+     }
+    ]
+   }
+  },
+  {
+   "why": "nothing at all",
+   "fn": "idleLists",
+   "args": [
+    [],
+    [],
+    1798329600000
+   ],
+   "want": {
+    "working": [],
+    "finished": []
+   }
+  },
+  {
+   "why": "the one file, listed after the question",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ],
+     "files_total": 1
+    },
+    "2026-12-27T09:00:05Z",
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": {
+    "id": "a_1"
+   }
+  },
+  {
+   "why": "a list from before the question may be of the round before",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ],
+     "files_total": 1
+    },
+    "2026-12-27T08:59:59Z",
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": null
+  },
+  {
+   "why": "no whole list: there may be more",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ]
+    },
+    "2026-12-27T09:00:00Z",
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": null
+  },
+  {
+   "why": "one of several",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ],
+     "files_total": 2
+    },
+    "2026-12-27T09:00:00Z",
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": null
+  },
+  {
+   "why": "one is only on the computer",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ],
+     "files_total": 1,
+     "away": [
+      {
+       "name": "b.zip"
+      }
+     ]
+    },
+    "2026-12-27T09:00:00Z",
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": null
+  },
+  {
+   "why": "nobody knows when",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ],
+     "files_total": 1
+    },
+    null,
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": null
+  },
+  {
+   "why": "the first open step with its name",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "Open it",
+       "done": true
+      },
+      {
+       "text": "Read the export file",
+       "done": false
+      },
+      {
+       "text": "Write",
+       "done": false
+      },
+      {
+       "text": "Send",
+       "done": false
+      }
+     ],
+     "total": 4
+    }
+   ],
+   "want": "step 2 of 4: Read the export file"
+  },
+  {
+   "why": "a later step done first: the first open one counts",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "A",
+       "done": true
+      },
+      {
+       "text": "B",
+       "done": false
+      },
+      {
+       "text": "C",
+       "done": true
+      }
+     ]
+    }
+   ],
+   "want": "step 2 of 3: B"
+  },
+  {
+   "why": "a declined step does not count",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "A",
+       "done": false,
+       "wont_do": true
+      },
+      {
+       "text": "B",
+       "done": true
+      },
+      {
+       "text": "C",
+       "done": false
+      }
+     ]
+    }
+   ],
+   "want": "step 2 of 2: C"
+  },
+  {
+   "why": "line breaks and double spaces become one space",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "Read the\n export  file",
+       "done": false
+      }
+     ]
+    }
+   ],
+   "want": "step 1 of 1: Read the export file"
+  },
+  {
+   "why": "all done",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "A",
+       "done": true
+      }
+     ]
+    }
+   ],
+   "want": ""
+  },
+  {
+   "why": "no steps",
+   "fn": "stepWords",
+   "args": [
+    {}
+   ],
+   "want": ""
+  },
+  {
+   "why": "the page does not carry every step: no guess",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "A",
+       "done": true
+      },
+      {
+       "text": "B",
+       "done": false
+      }
+     ],
+     "total": 60
+    }
+   ],
+   "want": ""
+  },
+  {
+   "why": "the list names the step",
+   "fn": "ticketFact",
+   "args": [
+    {
+     "status": "working",
+     "view": {
+      "checklist": [
+       {
+        "text": "Open it",
+        "done": true
+       },
+       {
+        "text": "Read the export file",
+        "done": false
+       },
+       {
+        "text": "Write",
+        "done": false
+       },
+       {
+        "text": "Send",
+        "done": false
+       }
+      ],
+      "total": 4
+     }
+    }
+   ],
+   "want": "step 2 of 4: Read the export file"
+  },
+  {
+   "why": "the computer is not reachable: that instead of the step",
+   "fn": "ticketFact",
+   "args": [
+    {
+     "status": "working",
+     "view": {
+      "checklist": [
+       {
+        "text": "Open it",
+        "done": true
+       },
+       {
+        "text": "Read the export file",
+        "done": false
+       },
+       {
+        "text": "Write",
+        "done": false
+       },
+       {
+        "text": "Send",
+        "done": false
+       }
+      ],
+      "total": 4
+     }
+    },
+    true
+   ],
+   "want": "Computer not reachable"
+  },
+  {
+   "why": "other tickets stay as they are while it is not reachable",
+   "fn": "ticketFact",
+   "args": [
+    {
+     "status": "review"
+    },
+    true
+   ],
+   "want": "ready for your look"
+  },
+  {
+   "why": "since when, and when the text is read",
+   "fn": "awayWords",
+   "args": [
+    "05:57"
+   ],
+   "want": "Not reachable since 05:57. It reads your text when it is back."
+  },
+  {
+   "why": "never seen",
+   "fn": "awayWords",
+   "args": [
+    ""
+   ],
+   "want": "Not reachable. It reads your text when it is back."
+  },
+  {
+   "why": "accepted after the page that says Review: Accepted (ORCH-6383)",
+   "fn": "topWord",
+   "args": [
+    "review",
+    "2026-12-27T08:00:00Z",
+    [
+     "2026-12-27T08:05:00Z"
+    ]
+   ],
+   "want": "accepted"
+  },
+  {
+   "why": "the next result came after the Accept: Review",
+   "fn": "topWord",
+   "args": [
+    "review",
+    "2026-12-27T08:06:00Z",
+    [
+     "2026-12-27T08:05:00Z"
+    ]
+   ],
+   "want": "review"
+  },
+  {
+   "why": "nothing accepted here: Review",
+   "fn": "topWord",
+   "args": [
+    "review",
+    "2026-12-27T08:00:00Z",
+    []
+   ],
+   "want": "review"
+  },
+  {
+   "why": "the workspace says Done: its own word",
+   "fn": "topWord",
+   "args": [
+    "done",
+    "2026-12-27T08:00:00Z",
+    [
+     "2026-12-27T08:05:00Z"
+    ]
+   ],
+   "want": "done"
   }
  ]
 }

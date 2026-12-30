@@ -13,8 +13,10 @@ else on GitHub's machines as before. The rules are the Mac's (scripts/mac_route.
    whose verdict is about 2.5x faster (26 min on orch edge against about 10: manager for the owner, 22 Nov).
    `orch-edge-manual` sends only manual runs there.
 2. The run is trusted: a push to develop, the nightly run, a manual run or a release pull request (into main, from a
-   branch of this repository). Ordinary pull requests, queue groups and pull requests from forks never; the
-   runner's job-started hook (scripts/edge-runner/job-started.sh) refuses the same once more on the machine.
+   branch of this repository). Ordinary pull requests, queue groups and pull requests from forks never by
+   this route (`orch-edge-queue` is another road: .github/workflows/check-runner.yml sends queue groups there). The
+   runner's job-started hook (scripts/edge-runner/job-started.sh) lets queue groups of this repository in and
+   refuses every other one of these once more on the machine.
 3. The runner is online (read with the repository secret MAC_RUNNER_STATUS_TOKEN, the read-only runner list of
    the whole repository; no secret, an error or no online runner: GitHub's machines).
 4. For a push to develop: EVERY orch edge runner is idle (orch edge runs several, one job each), unless

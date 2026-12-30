@@ -1,5 +1,5 @@
-"""One-tap answers are for plain questions only: every place that mounts the shared question card from a ticket
-question passes its `kind`, and the needs-row dialog (permission and add-on questions) never asks for one-tap."""
+"""Answers wait 5 s with Undo, and one-tap answers are for plain questions only: every place that mounts the shared
+question card from a ticket question passes its `kind`, and the needs-row dialog (permission and add-on questions) never asks for one-tap."""
 
 import re
 from pathlib import Path
@@ -8,11 +8,11 @@ WEB = Path(__file__).resolve().parents[1] / "src" / "orch_dashboard" / "web"
 KIT = Path(__file__).resolve().parents[3] / "workspace" / "src" / "orch_ui" / "static"
 
 
-def test_ticket_page_passes_the_kind_with_one_tap():
+def test_an_answer_on_the_ticket_page_can_be_undone():
     app = (WEB / "app.js").read_text()
     call = re.search(r"mountQuestion\(host, \{[^\n]*\},\n[^\n]*\}\);", app)
-    # ORCH-3902: Home's compact row never answers at once (5 s Undo); the ticket page keeps one tap for plain questions
-    assert call and "oneTap:!compact, kind:q.kind" in call.group(0)
+    # ORCH-6585: the page says "you can undo it", so its card waits 5 s with Undo like Home's row; nothing goes at once
+    assert call and "oneTap" not in call.group(0) and "kind:q.kind" in call.group(0)
 
 
 def test_needs_row_dialog_never_asks_for_one_tap():

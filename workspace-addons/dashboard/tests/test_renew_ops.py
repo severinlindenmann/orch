@@ -66,6 +66,8 @@ def test_code_and_key_go_on_stdin_only(ws, monkeypatch, op, words):
     i = seen["argv"].index("logins")
     assert seen["argv"][i : i + len(words)] == words
     assert secret not in json.dumps(seen["argv"]) and seen["kw"]["input"] == secret
+    # orch reads its input as UTF-8; Windows would send the code page and garble an umlaut (ORCH-6570)
+    assert seen["kw"]["encoding"] == "utf-8" and "errors" not in seen["kw"]
     from orch import renew
 
     assert seen["kw"]["env"].get(renew.GRANT_ENV + "_FD")  # a one-time person grant goes with the call ...
@@ -187,3 +189,77 @@ def test_a_card_answer_carries_a_person_grant_only_with_a_session(ws, monkeypatc
         session=True,
     )
     assert seen["env"].get(renew.GRANT_ENV + "_FD") or seen["env"].get(renew.GRANT_ENV)
+
+
+# ---- ORCH-4619: sign in to an MCP server ---------------------------------------------------------------------
+
+SID = "0123456789abcdef"
+
+
+def test_the_sign_in_steps_build_one_fixed_argv():
+    def argv(op, **args):
+        return actions.build_argv(op, args)[:7]
+
+    base = ["mcp", "signin", "my_docs", "--page"]
+    assert argv("mcp.signin.start", name="my_docs")[:5] == [*base, "start"]
+    assert argv("mcp.signin.start", name="my_docs", another=True)[:6] == [*base, "start", "--another"]
+    at = "https://ws-orch.example.org:8443"
+    assert argv("mcp.signin.start", name="my_docs", at=at) == [*base, "start", "--at", at]
+    assert argv("mcp.signin.status", name="my_docs")[:5] == [*base, "status"]
+    assert argv("mcp.signin.keep", name="my_docs", id=SID) == [*base, "keep", "--id", SID]
+    assert argv("mcp.signin.cancel", name="my_docs", id=SID) == [*base, "cancel", "--id", SID]
+    for op, bad in (
+        ("mcp.signin.start", {"name": "--page"}),
+        ("mcp.signin.start", {"name": "../x"}),
+        ("mcp.signin.start", {"name": "docs", "another": "yes"}),
+        ("mcp.signin.start", {"name": "docs", "at": "https://a.example/x"}),
+        ("mcp.signin.start", {"name": "docs", "at": "--id"}),
+        ("mcp.signin.keep", {"name": "docs"}),
+        ("mcp.signin.keep", {"name": "docs", "id": "--x"}),
+        ("mcp.signin.status", {"name": "docs", "id": SID}),
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv(op, bad)
+
+
+def test_allow_runs_the_terminals_own_ok_for_the_version_the_page_showed():
+    """ORCH-6599"""
+    argv = actions.build_argv("mcp.ok", {"name": "my_docs", "seen": SID})
+    assert argv[:3] == ["mcp", "ok", "my_docs"] and argv[argv.index("--seen") + 1] == SID
+    assert "mcp.ok" not in actions.EVERYONE_OPS  # another person who may write here does not allow a program
+    for bad in (
+        {"name": "docs"},
+        {"name": "docs", "seen": "--x"},
+        {"name": "../x", "seen": SID},
+        {"name": "docs", "seen": 5},
+    ):
+        with pytest.raises(actions.BadRequest):
+            actions.build_argv("mcp.ok", bad)
+
+
+def test_the_pasted_address_goes_on_stdin_only(ws, monkeypatch):
+    from orch.pagesession import SELF
+
+    seen = {}
+    monkeypatch.setattr(actions, "_run", lambda argv, **kw: seen.update(argv=argv, kw=kw) or _R())
+    args = {"name": "docs", "id": SID, "value": "http://127.0.0.1:1/callback?code=one-time-code&state=s"}
+    with pytest.raises(actions.NeedsPerson):
+        actions.run_op(ws, SELF, "mcp.signin.paste", args)
+    assert seen == {}
+    actions.run_op(ws, SELF, "mcp.signin.paste", args, session=True)
+    assert "one-time-code" not in json.dumps(seen["argv"]) and seen["kw"]["input"] == args["value"]
+    i = seen["argv"].index("mcp")
+    assert seen["argv"][i : i + 7] == ["mcp", "signin", "docs", "--page", "paste", "--id", SID]
+
+
+def test_the_sign_in_answer_holds_no_secret():
+    got = server._signin_answer(
+        {"name": "docs", "id": SID, "state": "confirm", "account": "anna@example.ch", "tokens": {"a": "b"}}
+    )
+    assert got == {"state": "confirm", "name": "docs", "id": SID, "account": "anna@example.ch"}
+    assert server._signin_answer({"state": "odd", "link": "javascript:x"}) == {"state": "failed"}
+    page = {"state": "link", "link": "https://login.example.com/a", "host": "login.example.com"}
+    assert server._signin_answer(page)["host"] == "login.example.com"  # ORCH-5830: the window names it
+    assert "host" not in server._signin_answer({**page, "host": "a" * 300})  # never a cut name
+    assert "host" not in server._signin_answer({**page, "link": "http://x"})
+    assert server._signin_answer(None) == {"state": "failed"}

@@ -273,9 +273,23 @@ def test_refuses_skills_dir_pointing_outside(proj, run, tmp_path_factory):
 
 
 def test_init_says_what_it_linked_and_what_is_next(proj, run):
-    code, out, _ = run("init")
-    assert code == 0 and "Linked for: Claude" in out and "Your agent can now use tickets." in out
-    assert "Your agent will be allowed to work in this folder." in out
+    code, out, _ = run("init", "--json")
+    said = json.loads(out)["details"]
+    assert code == 0 and any(x.startswith("Linked for: Claude") for x in said)
+    assert "Your helper is allowed to work in this folder." in said
+
+
+def test_init_prints_the_short_text_and_doctor_the_facts(proj, run):
+    """ORCH-4900: a few short lines; the long facts moved to orch doctor."""
+    assert run("init", "--code", "MP")[0] == 0
+    out = run("init")[1].splitlines()
+    assert out[0] == "orch is ready in this folder."
+    assert "Tickets     .orch/tickets/ (stay on this computer), keys MP-1, MP-2, ..." in out
+    assert "Details: orch doctor" == out[-2] and out[-1] == 'Next: orch ticket new "<title>"'
+    assert not [x for x in out if x.startswith(("Skill", "Ticket keys", "Permissions", "Linked for"))], out
+    facts = run("doctor")[1]
+    assert "ok       Ticket keys MP-1, MP-2" in facts and "ok       Permissions auto: helpers" in facts
+    assert "Your helper is allowed to work in this folder." in facts
 
 
 def test_no_agent_found_links_nothing(proj, run, monkeypatch):
@@ -466,6 +480,24 @@ def test_recommended_also_turns_on_shipped_addons_that_are_not_installed(proj, m
     seen = []
     monkeypatch.setattr(addons, "add", lambda root, n, yes=False: seen.append(n))
     assert init.recommended(proj, yes=True) == ["dash"] and seen == ["dash"]
+
+
+@pytest.mark.real_bundle
+def test_recommended_reads_the_list_in_the_package_not_the_repo(proj, monkeypatch, capsys):
+    """ORCH-4633: a first `orch init --recommended` fetched the repo once per shipped add-on, about a minute
+    with nothing on the screen. The list comes with orch, and one line says that it installs."""
+    from orch import addons, init
+
+    monkeypatch.setattr(addons, "listing", lambda root: [])
+    monkeypatch.setattr(addons, "discover", lambda: {})
+    monkeypatch.setattr(addons, "_is_local", lambda r: False)
+    monkeypatch.setattr(addons, "preview_builtin", lambda n: pytest.fail(f"fetched {n} to look at it"))
+    seen = []
+    monkeypatch.setattr(addons, "add", lambda root, n, yes=False: seen.append(n))
+    names = ["automation", "dashboard", "focus", "lessons", "monitor"]
+    assert init.recommended(proj, yes=True) == names and seen == names
+    out, err = capsys.readouterr()
+    assert "Installing automation, dashboard, focus, lessons, monitor" in err and out == ""
 
 
 def test_shipped_recommended_reads_the_local_source_manifests(monkeypatch):
@@ -1085,7 +1117,7 @@ def _ours(doc, event):
 
 
 def test_reminder_settings_created_with_both_hooks(proj, run):
-    code, out, _ = run("init")
+    code, out, _ = run("init", "--json")
     assert code == 0 and "Reminder" in out
     doc = _local_settings(proj)
     for event in ("SessionStart", "UserPromptSubmit"):
@@ -1619,7 +1651,7 @@ def test_new_workspace_checks_only_what_it_adds(proj, run, monkeypatch, tmp_path
     monkeypatch.delenv("DATABRICKS_CONFIG_FILE", raising=False)
     monkeypatch.setattr(health.shutil, "which", lambda b: f"/bin/{b}" if b == "databricks" else None)
     assert "databricks" in [r["name"] for r in health.known_recipes()]  # set up on this computer
-    code, out, _ = run("init")
+    code, out, _ = run("init", "--json")
     assert code == 0
     assert checkfiles.present(proj)
     assert "databricks" not in [r["name"] for r in health.recipes(proj)]
@@ -1633,3 +1665,30 @@ def test_init_again_keeps_an_old_workspace_as_it_was(proj, run):
     from orch import checkfiles
 
     assert not checkfiles.present(proj)  # only `orch checks init` changes what it checks
+
+
+def test_a_slow_import_check_is_asked_once_more(proj, monkeypatch):
+    """ORCH-6531: on a busy computer the check ran out of time and init blamed the install."""
+    import subprocess
+
+    from orch import reminder_settings
+
+    asked = []
+
+    def slow_once(argv, **kw):
+        asked.append(kw["timeout"])
+        if len(asked) == 1:
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(reminder_settings.subprocess, "run", slow_once)
+    assert reminder_settings.can_import(proj) is True
+    assert len(asked) == 2 and asked[1] > asked[0]
+
+    def never(argv, **kw):
+        asked.append(1)
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+    asked.clear()
+    monkeypatch.setattr(reminder_settings.subprocess, "run", never)
+    assert reminder_settings.can_import(proj) is False and len(asked) == 2  # it does not go on for ever

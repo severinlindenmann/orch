@@ -9,11 +9,11 @@ themselves: they ask `orch activity --json` or the dashboard's `/api/activity`.
 | Kind | What | From |
 |---|---|---|
 | `step` | a helper's step: read, edited, ran a command, searched, used a skill or a connection | the activity record (`activity.md`), `step` events, through `cli_record.events_since` |
-| `file` | a file a helper wrote (one event per file the step names) or a file added to a ticket | `step` events of a write tool with `files`; history `Added file <name>` |
+| `file` | a file a helper wrote (one event per file the step names) or a file added to a ticket | `step` events of a write tool with `files`; history `Added file <name>`, `Attached <name>` |
 | `helper` | a helper started or finished | record `helper.start` / `helper.end`; history `<Tool> started` |
 | `ticket` | a ticket was made (also as a sub-ticket) | history `Created`, `Created under …` |
-| `state` | a ticket moved (`data.from`, `data.to`: the stored status names) | history `Status a -> b`, `Patched … (status a -> b)` |
-| `question` | a question asked (`data.asked` true) or answered | history `Asked qN, waiting` / `Answered qN: …`, with the ticket's `questions[]` |
+| `state` | a ticket moved (`data.from`, `data.to`: the stored status names) | history `Status a -> b`, `Patched … (status a -> b)`, `<who> finished the work and sent it to Review` (a helper's Done; from and to are the line's `moved`, and `data.from` is null for an older line without it) |
+| `question` | a question asked (`data.asked` true) or answered | history `Asked qN, waiting`, `Asked qN` (asked while a helper prepares the ticket, which stays in Backlog) / `Answered qN: …`, with the ticket's `questions[]` |
 | `task` | a task added or finished | history `Added check cN`, `Check cN done` |
 | `test` | a check ran: `data.passed` true, false or null (no exit code) | history `Recorded a check run for cN (exit N)` |
 | `pull_request` | linked, checks passed / failed / running, merged, closed, conflict, merge queue | the pull-requests add-on's and the merge queue's history lines |

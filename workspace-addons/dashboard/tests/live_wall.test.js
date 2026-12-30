@@ -51,7 +51,7 @@ test('the summary line reads right: "1 needs you", "3 need you", "Nobody needs y
   assert.equal(wall.liveWallSummary(many, 1)[0].text, '3 need you');
   // the needs list behind it is read once per page state (summary and bands share it): at 10,000 tickets a second read per paint cost a third of the page time
   assert.match(require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/orch_dashboard/web/pages/livewall.js'), 'utf8'),
-    /m\.state === st && m\.tickets === st\.tickets && m\.needs === st\.needs && m\.counts === st\.counts && m\.runs === st\.runs\) return m\.list;/);
+    /m\.state === st && m\.tickets === st\.tickets && m\.needs === st\.needs && m\.counts === st\.counts && m\.runs === st\.runs && m\.spaces === st\.spaces\) return m\.list;/);
   // ORCH-2149: the one number over fewer tiles (two things on one ticket) names both; equal numbers stay as they are
   assert.equal(wall.liveWallSummary(many, 5, 4)[0].text, '5 need you on 4 tickets');
   assert.equal(wall.liveWallSummary(many, 2, 1)[0].text, '3 need you on 1 ticket');
@@ -161,7 +161,14 @@ test('ORCH-1687: an empty band never contradicts the header or the Pinned band',
   const term = {id:'s1', status:'idle', kind:'terminal'};
   const b = wall.liveWallBands([term], ['s1'], '', null);
   assert.equal(b.idle.length, 0);
-  assert.equal(wall.liveWallEmpty('idle', 'x', b), 'The idle helper is pinned above.');
+  // ORCH-4885: a pinned plain terminal is no helper
+  assert.equal(wall.liveWallEmpty('idle', 'x', b), 'The idle terminal is pinned above.');
+  const pins = (...list) => wall.liveWallEmpty('idle', 'x', wall.liveWallBands(list, list.map(s => s.id), '', null));
+  const helper = {id:'h1', status:'idle', kind:'empty'}, helper2 = {id:'h2', status:'idle'};
+  assert.equal(pins(helper), 'The idle helper is pinned above.');
+  assert.equal(pins(helper, helper2), 'The idle helpers are pinned above.');
+  assert.equal(pins(term, {...term, id:'s2'}), 'The idle terminals are pinned above.');
+  assert.equal(pins(helper, term), 'The idle sessions are pinned above.');
   assert.equal(wall.liveWallEmpty('idle', 'x', wall.liveWallBands([], [], '', null)), 'Nothing is idle right now.');
   assert.equal(wall.liveWallEmpty('need', 'Nothing needs you and no helper is working right now.', b), 'Nothing needs you and no helper is working right now.');
   const busy = wall.liveWallBands([{id:'t1', status:'working'}], ['t1'], '', null);
@@ -338,8 +345,9 @@ test('the Needs you and working heading carries no number of its own; the other 
 
 // ORCH-3406 (persona walk 7 Dec, 09-live.png): no helper ever ran, yet the header said "4 sessions" and two tickets
 // read "closed, you can continue it later". A ticket no session was ever on is no session: not counted, and where
-// it is listed it reads Not started and offers Start.
-test('a ticket nobody started is not counted as a session and reads Not started with Start', () => {
+// it is listed it reads Not started. The list leaves it out (sessions.py build, ORCH-701), so the wall has no Start
+// button for it (ORCH-5518: that button could never show).
+test('a ticket nobody started is not counted as a session and reads Not started', () => {
   const ls = require('../src/orch_dashboard/web/pages/livesessions.js');
   const never = sess('t_n', 'MKU-2', 'closed', {started:false, word:'Not started'});
   const list = [sess('t_w', 'MKU-1', 'working', {started:true}), never, sess('t_c', 'MKU-5', 'closed', {started:true})];
@@ -350,15 +358,11 @@ test('a ticket nobody started is not counted as a session and reads Not started 
   assert.equal(ls.liveNow(never), 'Not started yet.');
   assert.deepEqual(ls.liveMeta(never), [], 'never "closed, you can continue it later"');
   assert.deepEqual(ls.liveMeta(list[2]), ['closed, you can continue it later'], 'one that ran keeps its words');
-  assert.equal(wall.liveWallNotStarted(never), true, 'its line offers Start');
-  assert.equal(wall.liveWallNotStarted(list[2]), false);
-  assert.equal(wall.liveWallNotStarted({...never, needs:true}), false, 'one that asks keeps its Needs you place');
   // a session without started (an older server) is counted as before
   assert.equal(wall.liveWallCounts([sess('t_o', 'MKU-9', 'closed')]).total, 1);
 });
 
-test('the wall line of a ticket nobody started draws a Start button, wired to run.start', () => {
+test('the wall has no Start button of its own: a ticket nobody started is not on it', () => {
   const src = fs.readFileSync(path.join(WEB, 'pages/livewall.js'), 'utf8');
-  assert.match(src, /'data-wall-start':s\.id[^\n]*'Start'\)/);
-  assert.match(src, /act\('run\.start', \{ticket:start\.dataset\.wallStart\}\)/);
+  assert.doesNotMatch(src, /data-wall-start|run\.start/);
 });

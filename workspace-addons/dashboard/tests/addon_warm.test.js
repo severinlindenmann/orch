@@ -61,3 +61,35 @@ test('ORCH-3614: the view of a list kept in pages is asked for page by page, and
   await c.loadAddon('automation');  // a refresh keeps the page that came back
   assert.equal(fetched[2], '/api/addon/automation?page=3');
 });
+
+// ORCH-5505: a shared copy makes no requests: the later pages of a long list are in the copy and Next picks them.
+test('ORCH-5505: in a shared copy Next shows page 2 from the copy, Previous page 1 again, and nothing is fetched', async () => {
+  const {c, fetched} = context(LIST);
+  const paged = at => ({state: 'ok', view: {blocks: [{type: 'list', title: 'Saved lessons', count: 120, items: [{title: 'Lesson ' + (120 - (at - 1) * 50)}], page: {at, of: 3, from: (at - 1) * 50}}]}});
+  vm.runInContext('snapshot = true', c);
+  c.state.views = {automation: paged(1)};
+  c.state.view_pages = {automation: {2: paged(2), 3: paged(3)}};
+  const shown = () => vm.runInContext('addonViews.automation.view.blocks[0].items[0].title', c);
+  await c.loadAddon('automation');
+  assert.equal(shown(), 'Lesson 120');
+  assert.equal(c.copyPagesHeld('automation'), 3);
+  vm.runInContext('addonPageAt.automation = 2', c);   // the click on Next page
+  await c.loadAddon('automation');
+  assert.equal(shown(), 'Lesson 70', 'page 2, not page 1 again');
+  vm.runInContext('addonPageAt.automation = 3', c);
+  await c.loadAddon('automation');
+  assert.equal(shown(), 'Lesson 20');
+  vm.runInContext('addonPageAt.automation = 1', c);
+  await c.loadAddon('automation');
+  assert.equal(shown(), 'Lesson 120');
+  vm.runInContext('addonPageAt.automation = 7', c);   // a page the copy does not hold: page 1, never an empty page
+  await c.loadAddon('automation');
+  assert.equal(shown(), 'Lesson 120');
+  assert.equal(vm.runInContext('addonPageAt.automation', c), 1);
+  assert.deepEqual(fetched, []);
+  // a copy made before this fix holds page 1 only; the live dashboard holds no count at all
+  delete c.state.view_pages;
+  assert.equal(c.copyPagesHeld('automation'), 1);
+  vm.runInContext('snapshot = false', c);
+  assert.equal(c.copyPagesHeld('automation'), null);
+});

@@ -16,13 +16,21 @@ private func vectors() throws -> [String: Any] {
     let url = Bundle(for: BundleToken.self).url(forResource: "phone-v3-v1", withExtension: "json")!
     return try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
 }
+/// The send cases this phone can build. One accepted case has no client_id: the relay still takes that from
+/// apps before v3, and this phone always sends one, so the case is the relay's alone.
+private func phoneSendCases(_ v: [String: Any]) -> [[String: Any]] {
+    let all = v["send"] as! [[String: Any]]
+    let own = all.filter { !(($0["ok"] as! Bool) && ($0["request"] as! [String: Any])["client_id"] == nil) }
+    XCTAssertEqual(all.count - own.count, 1, "one accepted case without client_id (for apps before v3)")
+    return own
+}
 
 // MARK: Contract vectors and fixtures
 
 final class V3ContractTests: XCTestCase {
     func testSendVectorsDecodeAndValidate() throws {
         let v = try vectors()
-        for c in v["send"] as! [[String: Any]] {
+        for c in phoneSendCases(v) {
             let name = c["name"] as! String, ok = c["ok"] as! Bool
             let data = try JSONSerialization.data(withJSONObject: c["request"]!)
             guard let r = try? JSONCoding.decoder.decode(SendRequest.self, from: data) else { XCTAssertFalse(ok, "\(name) must decode"); continue }
@@ -32,7 +40,7 @@ final class V3ContractTests: XCTestCase {
     func testSendRequestEncodesLikeTheVectorBuiltBody() throws {
         let v = try vectors()
         var older = 0
-        for c in (v["send"] as! [[String: Any]]) where (c["ok"] as! Bool) {
+        for c in phoneSendCases(v) where (c["ok"] as! Bool) {
             let r = try JSONCoding.decoder.decode(SendRequest.self, from: JSONSerialization.data(withJSONObject: c["request"]!))
             let enc = try JSONSerialization.jsonObject(with: JSONCoding.encoder.encode(r)) as! NSDictionary
             // The older form (degrees, fractions 0..1) is still read; this phone writes whole numbers
@@ -51,7 +59,7 @@ final class V3ContractTests: XCTestCase {
     }
     func testBuiltMessagesDecodeAsTexts() throws {
         let v = try vectors()
-        for c in (v["send"] as! [[String: Any]]) where (c["ok"] as! Bool) {
+        for c in phoneSendCases(v) where (c["ok"] as! Bool) {
             var m = c["built"] as! [String: Any]
             m["id"] = "m_abcdefghij012345"; m["created_at"] = "2026-11-06T10:00:00Z"
             let tm = try JSONCoding.decoder.decode(TextMessage.self, from: JSONSerialization.data(withJSONObject: m))
@@ -510,8 +518,8 @@ final class ConversationTests: XCTestCase {
             ConversationRules.endingGeneralReceipts(its, now: t0.addingTimeInterval(after), timeout: timeout).first { $0.id == "m_a" }?.receipt
         }
         XCTAssertEqual(shown(items, 60), .started)
-        XCTAssertEqual(shown(items, ConversationRules.generalWorkingTimeout), .delivered); XCTAssertEqual(shown(items, ConversationRules.generalWorkingTimeout)?.ticks, 2)
-        XCTAssertEqual(shown(items, 11, timeout: 10), .delivered)
+        XCTAssertEqual(shown(items, ConversationRules.generalWorkingTimeout), .read); XCTAssertEqual(shown(items, ConversationRules.generalWorkingTimeout)?.ticks, 2)
+        XCTAssertEqual(shown(items, 11, timeout: 10), .read)
         for after in [60.0, ConversationRules.generalWorkingTimeout + 1] {   // label and line agree
             let ended = ConversationRules.endingGeneralReceipts(items, now: t0.addingTimeInterval(after))
             XCTAssertEqual(ended.last?.receipt == .started, ConversationRules.generalWorking(ended, now: t0.addingTimeInterval(after)))
@@ -525,7 +533,7 @@ final class ConversationTests: XCTestCase {
         d.messages.append(text("m_r", from: ws, to: me, at: "2026-11-08T10:06:00Z", body: TextBody(text: "Hi!", general: true)))
         XCTAssertFalse(ConversationRules.generalWorking(ConversationBuilder.items(g, d), now: t0.addingTimeInterval(60)))
         XCTAssertEqual(ConversationRules.endingGeneralReceipts(ConversationBuilder.items(g, d), now: t0.addingTimeInterval(60)).first { $0.id == "m_a" }?.receipt,
-                       .delivered, "the reply ends the receipt too")
+                       .read, "the reply ends the receipt too")
         // only acked/picked-up texts count; fractional seconds parse too
         XCTAssertFalse(ConversationRules.generalWorking([ConvItem(id: "x", at: "2026-11-08T10:00:00Z", side: .me)], now: t0))
         XCTAssertNotNil(ConversationRules.date("2026-11-08T10:00:10.123Z"))
@@ -548,7 +556,7 @@ final class ConversationTests: XCTestCase {
         d.speak = .never; XCTAssertFalse(ConversationBuilder.items(t[0].id, d)[0].canPlay)
         var r = ReadState(); r.markRead(ReadState.key(t[0].id), upTo: "2026-11-06T10:05:00Z")
         XCTAssertEqual(ConversationBuilder.topics(workspace: ws, d, read: r)[0].unread, 0)
-        XCTAssertEqual(TopicStatus.allCases.map(\.label), ["Working", "Needs your OK", "Ready for review", "Paused", "Not started", "Done", "Dropped", "Stopped", "Didn't work"])
+        XCTAssertEqual(TopicStatus.allCases.map(\.label), ["Working", "Needs your OK", "Ready for review", "Waiting", "Paused", "Not started", "Done", "Dropped", "Stopped", "Didn't work"])
     }
     func testLanguageLabelOnlyWhenDifferent() {
         XCTAssertNil(LanguageLabel.label(memo: "de-CH", conversation: "de-CH")); XCTAssertEqual(LanguageLabel.label(memo: "en", conversation: "de-CH"), "EN")
@@ -821,7 +829,7 @@ final class AppModelV3Tests: XCTestCase {
         let m = await paired()
         _ = try await m.send(MessageDraft(text: "hi"), to: .general(workspace: MockRelay.pilatus)); await m.refresh()
         let items = m.conversationItems(.general(workspace: MockRelay.pilatus))
-        XCTAssertEqual(items.last?.text, "hi"); XCTAssertEqual(items.last?.receipt, .started)
+        XCTAssertEqual(items.last?.text, "hi"); XCTAssertEqual(items.last?.receipt, .delivered, "Got it comes from the computer: no helper has read it yet")
         // Pilatus has an old workspace text in General: unread until opened
         XCTAssertEqual(m.unread(.general(workspace: MockRelay.pilatus)), 1)
         m.markRead(.general(workspace: MockRelay.pilatus)); XCTAssertEqual(m.unread(.general(workspace: MockRelay.pilatus)), 0)

@@ -113,14 +113,14 @@ def workspace_names(root: Path) -> set[str]:
 def off_settings(adapter: dict, root: Path | None) -> dict:
     """The start settings that keep the own skills out of one helper run, {} when nothing is off or the tool
     has no such settings."""
-    from orch import addons
+    from orch.home import personal_home
 
     spec = adapter.get("personal_skills")
     st = _state(root)
     if not isinstance(spec, dict) or st is None:
         return {}
     out = {} if st["account"] else dict(spec.get("account_off") or {})
-    home = str(addons.real_home())
+    home = str(personal_home())
     mine = set().union(*(_names(Path(d.replace("{home}", home))) for d in spec["folders"]))
     names = sorted(mine - set(st["on"]) - workspace_names(root))
     if names:

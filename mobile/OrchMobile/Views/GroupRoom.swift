@@ -10,8 +10,13 @@ struct GroupRoomView: View {
     @State private var viewer: ArtifactItem?
     /// The "group-bottom" marker is on screen (new rows then follow to the bottom).
     @State private var atBottom = true
-    /// Message rows on screen now: read goes only up to the last of these while scrolled up.
-    @State private var visible: Set<String> = []
+    /// Message rows on screen now: read goes only up to the last of these while scrolled up. A plain box, not state: a
+    /// row scrolling in or out draws nothing again (ORCH-4238).
+    @State private var visible = VisibleRows()
+    /// Which messages slide in (a plain box, as `visible`).
+    @State private var arrivals = Arrivals()
+    /// iOS 18 scroll position: a jump to the bottom edge holds while lazy rows get their real heights, so one is enough.
+    @State private var position = ScrollPosition(idType: String.self)
     /// False until the room has scrolled to where it opens (an open approval card): the list starts at the bottom, and
     /// rows seen only in that first moment must not be marked read (P28 / P55).
     @State private var positioned = false
@@ -24,6 +29,7 @@ struct GroupRoomView: View {
         Group {
             if let group {
                 let rows = transcript(group)
+                let _ = arrivals.note(chat: group.ticket ?? "", rows: rows.map(\.id))
                 ScrollViewReader { proxy in
                     VStack(spacing: 0) {
                         header(group)
@@ -42,9 +48,9 @@ struct GroupRoomView: View {
                                         case .outgoing(let item):
                                             outgoingView(item, group: group)
                                         }
-                                    }.id(row.id)
-                                    .onAppear { if let id = row.groupMessage?.id { visible.insert(id); markRead(group) } }
-                                    .onDisappear { if let id = row.groupMessage?.id { visible.remove(id) } }
+                                    }.slideIn(row.id, arrivals).id(row.id)
+                                    .onAppear { if let id = row.groupMessage?.id { visible.ids.insert(id); markRead(group) } }
+                                    .onDisappear { if let id = row.groupMessage?.id { visible.ids.remove(id) } }
                                 }
                                 // Only the place to scroll to (ORCH-2599, as ORCH-2672 in ConversationView): its onAppear /
                                 // onDisappear set atBottom, the jump row below took its height from the list, and a card
@@ -52,12 +58,13 @@ struct GroupRoomView: View {
                                 Color.clear.frame(height: 1).id("group-bottom")
                             }.padding(16)
                         }
+                        .scrollPosition($position)
                         .defaultScrollAnchor(.bottom).defaultScrollAnchor(.top, for: .alignment)
                         .scrollDismissesKeyboard(.interactively)
                         .accessibilityIdentifier("group-messages")
                         .safeAreaInset(edge: .bottom, spacing: 0) {
                             if !atBottom {
-                                Button { scrollToBottom(proxy) } label: {
+                                Button { scrollToBottom() } label: {
                                     JumpToLatestButton(count: model.readState.unread(GroupRoomRules.readKey(group), in: GroupRoomRules.readItems(group)))
                                 }.buttonStyle(PressStyle()).frame(maxWidth: .infinity, alignment: .trailing).padding(12)
                             }
@@ -74,20 +81,23 @@ struct GroupRoomView: View {
                             // Follow new rows only when already at the bottom or the newest row is this phone's own:
                             // someone reading older messages is not pulled away.
                             let own = rows.last.map { $0.isOutgoing || $0.groupMessage?.sender == .you } ?? false
-                            if new > old, own || atBottom { scrollToBottom(proxy) }
+                            if new > old, own || atBottom { scrollToBottom() }
                         }
-                        // The bottom anchor alone lands short in a lazy list of rows with different heights: jump to the
-                        // end marker once the rows are laid out (twice, as lazy rows settle their real heights).
                         // The newest open approval card wins over the newest message: the card lands just above the composer.
                         .task(id: key) {
                             let answered = Set(model.answers.keys).union(model.pendingAnswers.keys).union(model.queuedAnswers.keys)
                             let card = GroupRoomRules.openRowID(group, questions: model.questions, answered: answered)
-                            if card == nil { positioned = true; markRead(group) }
-                            let target = card ?? "group-bottom"
-                            proxy.scrollTo(target, anchor: .bottom)
-                            try? await Task.sleep(for: .milliseconds(300))
-                            proxy.scrollTo(target, anchor: .bottom)
+                            if let card {
+                                // A row in the middle, unlike the bottom edge, is not held: the first jump goes by guessed
+                                // row heights and can miss the card by a screen, the second (below) by the real ones.
+                                proxy.scrollTo(card, anchor: .bottom)
+                            } else {
+                                positioned = true; markRead(group)
+                                position.scrollTo(edge: .bottom)
+                            }
                             if !positioned {
+                                try? await Task.sleep(for: .milliseconds(300))
+                                if let card { proxy.scrollTo(card, anchor: .bottom) }
                                 await Task.yield()
                                 // Opened at a card above the newest messages: the bottom marker has not reported leaving yet,
                                 // so do not let a stale "at the bottom" mark the unseen messages read (P55). It reports itself
@@ -97,12 +107,12 @@ struct GroupRoomView: View {
                                     atBottom = false
                                     // Rows seen while the list passed over its bottom are not on screen any more: only
                                     // messages up to the card count as seen.
-                                    visible = visible.filter { id in (group.messages.firstIndex { $0.id == id } ?? 0) <= at }
+                                    visible.ids = visible.ids.filter { id in (group.messages.firstIndex { $0.id == id } ?? 0) <= at }
                                 }
                                 positioned = true; markRead(group)
                             }
                         }
-                        footer(group, onSent: { scrollToBottom(proxy) })
+                        footer(group, onSent: { scrollToBottom() })
                     }
                 }
                 .onAppear { markRead(group) }
@@ -120,7 +130,11 @@ struct GroupRoomView: View {
                             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { details = false } } }
                     }.presentationDetents([.medium])
                 }
-            } else { Text("This group is not on this phone.").foregroundStyle(Theme.muted) }
+            } else {
+                Text("This group is not on this phone.").foregroundStyle(Theme.muted)
+                    .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .topLeading) { backButton.padding(16) }   // the bar is hidden: the way back is here
+            }
         }.background(Theme.bg).foregroundStyle(Theme.text).navigationBarTitleDisplayMode(.inline)
             .navigationBarBackButtonHidden(true)
             .toolbar(.hidden, for: .navigationBar)
@@ -141,28 +155,20 @@ struct GroupRoomView: View {
                       waitNote: QueuedNote.text(for: item.clientId.flatMap { model.outbox.item(clientId: $0) }), hugsContent: true)
     }
 
-    /// Deferred: a scroll in the same update that adds the row runs before the lazy list has laid it out, and stops short
-    /// of the new bubble (e2e P4.8). Scroll on the next turn and once more after the row has its real height.
-    private func scrollToBottom(_ proxy: ScrollViewProxy) {
-        Task { @MainActor in
-            await Task.yield()
-            jump(proxy)
-            try? await Task.sleep(for: .milliseconds(300))
-            jump(proxy)
-        }
-    }
+    /// A jump, not an animated scroll (ORCH-3434, ConversationView.scroll). The bottom edge is held while the new row
+    /// gets its real height, so no second jump is needed (e2e P4.8).
+    private func scrollToBottom() { position.scrollTo(edge: .bottom) }
 
-    /// A jump, not an animated scroll: an animated scroll into lazy rows can re-aim without end (ORCH-3434, ConversationView.scroll).
-    private func jump(_ proxy: ScrollViewProxy) {
-        proxy.scrollTo("group-bottom", anchor: .bottom)
+    private var backButton: some View {
+        Button { dismiss() } label: {
+            Image(systemName: "chevron.left").dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
+                .background(Theme.surface2, in: Circle())
+        }.accessibilityLabel("Back").accessibilityIdentifier("group-back")
     }
 
     private func header(_ group: PhoneGroup) -> some View {
         HStack(spacing: 16) {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.left").frame(width: 44, height: 44)
-                    .background(Theme.surface2, in: Circle())
-            }.accessibilityLabel("Back").accessibilityIdentifier("group-back")
+            backButton
             GroupBadges(group: group).padding(.trailing, 10)
             VStack(alignment: .leading, spacing: 6) {
                 Button { members = true } label: {
@@ -180,7 +186,7 @@ struct GroupRoomView: View {
                 }
             }
             Button { members = true } label: {
-                Image(systemName: "info.circle").frame(width: 44, height: 44)
+                Image(systemName: "info.circle").dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
                     .background(Theme.surface2, in: Circle())
             }.accessibilityLabel("Group info")
         }.buttonStyle(PressStyle()).padding(.horizontal, 12).padding(.vertical, 12)
@@ -212,7 +218,7 @@ struct GroupRoomView: View {
                                          text: message.text, label: phoneLabel(message.sender)),
                           conversationId: .topic(workspace: key.host, ticket: group.ticket ?? ""),
                           conversationLanguage: "en", workspaceName: senderName(message.sender, group: group),
-                          quotedText: nil, onRetry: nil, onDiscard: nil, onOpenArtifact: { _ in }, hugsContent: true)
+                          quotedText: nil, onRetry: nil, onDiscard: nil, onOpenArtifact: { viewer = MessageLinks.sharedPage($0) }, hugsContent: true)
         }
         if let task = message.task, GroupRoomRules.showsTaskCard(message, group: group) { GroupTaskView(task: group.tasks[task.delegate] ?? task, group: group) }
         ForEach(message.ticketView?.attachments.filter { message.sharedFiles.contains($0.blobId ?? "") } ?? []) { attachment in
@@ -263,7 +269,7 @@ struct GroupRoomView: View {
                     if !thinking.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(thinking, id: \.self) { ws in
-                                group.memberText(ws, suffix: " is thinking…").themeFont(13).foregroundStyle(Theme.muted)
+                                group.memberText(ws, suffix: " is working…").themeFont(13).foregroundStyle(Theme.muted)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 12)
                     }
@@ -283,7 +289,7 @@ struct GroupRoomView: View {
     }
     private func markRead(_ group: PhoneGroup) {
         guard positioned else { return }
-        let lastVisible = group.messages.last { visible.contains($0.id) }?.id
+        let lastVisible = group.messages.last { visible.ids.contains($0.id) }?.id
         model.markRead(GroupRoomRules.readKey(group), items: GroupRoomRules.readItems(group), atBottom: atBottom, lastVisibleId: lastVisible)
         if atBottom { model.sendGroupReadMark(group) }
     }
@@ -296,7 +302,8 @@ struct GroupTaskView: View {
     let group: PhoneGroup
     var body: some View {
         let name = group.name(of: task.ws)
-        let target = GroupRoomRules.openTarget(task: task, workspaces: model.workspaces, tickets: model.tickets, updates: model.updates)
+        let target = GroupRoomRules.openTarget(task: task, workspaces: model.workspaces,
+                                               tickets: task.ticket.flatMap { model.ticket(task.ws, $0) }.map { [$0] } ?? [], updates: model.updates)
         VStack(alignment: .leading, spacing: 10) {
             HStack { GroupMemberBadge(group: group, ws: task.ws, size: 32); group.memberText(task.ws, prefix: "Task for ").themeFont(13).foregroundStyle(Theme.muted) }
             if let heading = GroupRoomRules.taskHeading(target: target) {
@@ -385,8 +392,9 @@ struct GroupApprovalView: View {
                 case .buttons(let question):
                     Text(question.message.body.text).themeFont(17, .semibold)
                     if let answer = model.answers[question.id] { Text(answer).themeFont(13).foregroundStyle(Theme.muted) }
-                    else if model.queuedAnswers[question.id] != nil { Text("Waiting for approval").themeFont(13).foregroundStyle(Theme.muted) }
+                    else if let queued = model.queuedAnswers[question.id] { Text(Self.queuedText(queued)).themeFont(13).foregroundStyle(Theme.muted) }
                     else if !group.closed {
+                        if case .failed(let clientId)? = model.answerStatus(question) { NotSentRetryLine(clientId: clientId) }
                         // Only options with a known meaning get a button (an unknown one must not read "No" and send itself).
                         let options = question.message.body.options.enumerated().compactMap { index, option in
                             Self.approvalLabel(option).map { ApprovalOption(id: "\(index)-\(option)", option: option, label: $0) }
@@ -461,7 +469,7 @@ struct GroupMembersView: View {
                                 dismiss()
                             } label: {
                                 HStack {
-                                    Text("Open the \(group.hostName) topic").themeFont(17)
+                                    Text("Open the \(group.hostName) ticket").themeFont(17)
                                     Spacer()
                                     ShellChevron()
                                 }.frame(minHeight: 44).padding(.horizontal, 16).contentShape(Rectangle())
@@ -493,3 +501,5 @@ struct GroupMembersView: View {
         }
     }
 }
+
+private final class VisibleRows { var ids: Set<String> = [] }

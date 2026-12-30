@@ -5,10 +5,14 @@ token variables are dropped, and only a person's click merges. A refused merge s
 import json
 import os
 import subprocess
+import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from conftest import ensure_keys
 
-from orch import ghmerge, review, tickets
+from orch import counts, ghmerge, history, review, stuck, tickets
 
 PR = "https://github.com/acme/app/pull/12"
 HEAD = "a" * 40
@@ -36,6 +40,11 @@ class FakeGh:
         self.review_err = ""  # #1764: GitHub refuses the APPROVE review with this text
         self.lost = 0  # this many next merges land on GitHub but their answer gets lost on the way back
         self.author = "helper-bot"  # who wrote the pull request (ORCH-1118)
+        self.listed = None  # the pull request's own whole file list (ORCH-6186; None: refused)
+        self.base_now = "develop"  # its base branch once that list was read
+        self.count = None  # how many files GitHub says it changes (None: as many as listed)
+        self.decision = ""  # reviewDecision when the card is made
+        self.codeowners = None  # .github/CODEOWNERS of the base branch (None: there is none)
         self.quarantine_runs = None  # run ids of the quarantine workflow on the head (None: no such workflow)
 
     def __call__(self, argv, env=None, **kw):
@@ -62,6 +71,21 @@ class FakeGh:
             return subprocess.CompletedProcess(argv, 0, json.dumps({"baseRefName": "develop"}), "")
         if args[:2] == ["api", f"repos/acme/app/compare/develop...{self.head}"]:
             return subprocess.CompletedProcess(argv, 0, json.dumps(self.files), "")
+        if args[:3] == ["api", "--paginate", "repos/acme/app/pulls/12/files?per_page=100"]:
+            out = "".join(json.dumps(f, ensure_ascii=False) + "\n" for f in self.listed or [])
+            return subprocess.CompletedProcess(argv, 1 if self.listed is None else 0, out, "")
+        if args[:2] == ["pr", "view"] and args[3:] == ["--json", "headRefOid,baseRefName,changedFiles"]:
+            n = len(self.listed or []) if self.count is None else self.count
+            facts = json.dumps({"headRefOid": self.head, "baseRefName": self.base_now, "changedFiles": n})
+            return subprocess.CompletedProcess(argv, 0, facts, "")
+        if args[:2] == ["pr", "view"] and args[3:] == ["--json", "reviewDecision,baseRefName"]:
+            facts = {"reviewDecision": self.decision, "baseRefName": "develop"}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(facts), "")
+        if args[0] == "api" and args[1].endswith("CODEOWNERS?ref=develop"):
+            path = args[1].removeprefix("repos/acme/app/contents/").partition("?")[0]
+            if path == ".github/CODEOWNERS" and self.codeowners is not None:
+                return subprocess.CompletedProcess(argv, 0, self.codeowners, "")
+            return subprocess.CompletedProcess(argv, 1, "", "gh: Not Found (HTTP 404)")
         if args[0] == "api" and args[1].startswith("repos/acme/app/contents/"):
             name, _, ref = args[1].removeprefix("repos/acme/app/contents/").partition("?ref=")
             if ref == self.head and name in self.whole:
@@ -177,6 +201,65 @@ def test_person_click_merges_with_own_login_and_saves_the_answer(tk, run, gh):
     assert f"Merged the pull request on GitHub as pat-gh: {PR}" in hist
 
 
+def _ref_states(root, tid):
+    return [r.get("status") for r in tickets.load(root, tid)["refs"] if r.get("url") == PR]
+
+
+def test_the_click_records_the_pull_request_as_merged_on_the_ticket(tk, run, gh):
+    # ORCH-5734: as `orch ref merge` does; without it the ticket still counted as "pull request left open"
+    root, tid = tk
+    tickets.ref_add(root, tid, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    assert stuck.open_pulls(tickets.load(root, tid)) == [PR]
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    assert _ref_states(root, tid) == ["merged"]
+    assert stuck.open_pulls(tickets.load(root, tid)) == []
+
+
+def test_after_the_click_the_finished_ticket_has_its_check_card_at_once(tk, run, gh, monkeypatch):
+    # ORCH-5734: the last look at GitHub (seconds old) still says open and green: the ticket was put on the
+    # quiet "waits to be merged" line and its Check card stayed away until the next look, minutes later
+    root, tid = tk
+    monkeypatch.setenv("ORCH_NO_PULL_LOOK", "1")
+    tickets.ref_add(root, tid, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    now = time.time()
+    seen = {"state": "OPEN", "green": True, "head": HEAD, "at": now, "green_since": now - 60}
+    stuck._write(root, {"pulls": {PR: seen}})
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    tickets.set_summary(root, tid, "Finished.", "agent:x")
+    assert run("check", "add", tid, "Fix it", "--by", "agent:x")[0] == 0
+    assert run("check", "done", tid, "c1", "--command", "uv run pytest -q", "--by", "agent:x")[0] == 0
+    assert run("ticket", "status", tid, "done", "--by", "agent:x")[0] == 0
+    assert tickets.load(root, tid)["status"] == "review"
+    n = counts.now(root)["needs_you"]
+    assert n["queue"] == [] and tid in n["tickets"]
+    assert [c["ticket"] for c in review.stack(root)] == [tid]
+
+
+def test_the_click_records_it_on_the_asking_helpers_ticket_too(tk, run, gh):
+    # the card stands on another ticket than the one whose helper asked (from_ticket): its reference counts
+    root, tid = tk
+    other = json.loads(run("ticket", "new", "The work", "--json", "--by", "agent:x")[1])["id"]
+    tickets.ref_add(root, other, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    tickets.apply_op(root, tid, lambda t: t["questions"][0].update(from_ticket=other), by="agent:x")
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    assert _ref_states(root, other) == ["merged"]
+    assert _q(root, tid)["answer"] == "Merge"  # the card's ticket has no such reference: nothing breaks
+
+
+def test_a_pull_request_merged_already_is_recorded_too_and_not_now_records_nothing(tk, run, gh):
+    root, tid = tk
+    tickets.ref_add(root, tid, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    assert run("review", "answer", tid, "q1", "--verdict", "no", "--by", ME)[0] == 0
+    assert _ref_states(root, tid) == [None]
+    gh.state = "MERGED"
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    assert gh.merges == [] and _ref_states(root, tid) == ["merged"]
+
+
 def test_not_now_merges_nothing(tk, run, gh):
     root, tid = tk
     assert _ask(run, tid)[0] == 0
@@ -187,6 +270,7 @@ def test_not_now_merges_nothing(tk, run, gh):
 
 def test_refused_merge_is_sent_back_to_the_helper_with_the_reason(tk, run, gh):
     root, tid = tk
+    gh.decision = "REVIEW_REQUIRED"  # GitHub says so when the card is made: the card says it (ORCH-6405)
     assert _ask(run, tid)[0] == 0
     gh.merge_rc, gh.merge_err = (
         1,
@@ -199,7 +283,7 @@ def test_refused_merge_is_sent_back_to_the_helper_with_the_reason(tk, run, gh):
     change = q["decision"]["changes"][0]
     assert "Merge failed on GitHub, please fix it:" in change and "base branch policy prohibits" in change
     assert "Open the pull request and merge it there." not in change
-    assert len(gh.merges) == 1
+    assert len(gh.merges) == 2  # once more with the review, in case that was missing (ORCH-5187)
 
 
 def test_only_a_person_merge_refusal_still_refuses(tk, run, gh):
@@ -302,6 +386,7 @@ def test_change_after_not_now_merges_and_a_merge_cannot_be_taken_back(tk, run, g
 
 def test_a_required_review_is_the_persons_own_before_the_merge(tk, run, gh):
     root, tid = tk
+    gh.decision = "REVIEW_REQUIRED"  # GitHub says so when the card is made: the card says it (ORCH-6405)
     assert _ask(run, tid)[0] == 0
     gh.review = "REVIEW_REQUIRED"
     assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
@@ -315,6 +400,7 @@ def test_a_required_review_is_the_persons_own_before_the_merge(tk, run, gh):
 def test_a_refused_review_is_said_not_only_the_branch_policy(tk, run, gh):
     """#1764: the review call failed silently; the person only saw 'base branch policy prohibits the merge'"""
     root, tid = tk
+    gh.decision = "REVIEW_REQUIRED"  # GitHub says so when the card is made: the card says it (ORCH-6405)
     assert _ask(run, tid)[0] == 0
     gh.review = "REVIEW_REQUIRED"
     gh.review_err = "Can not approve your own pull request (HTTP 422)"
@@ -334,6 +420,7 @@ def test_own_pull_request_needing_a_review_goes_to_the_merge_queue(tk, run, gh, 
     # the queue's own reader is a child process (ORCH-2122); here only its answer matters
     monkeypatch.setattr(mergequeue.Queue, "snapshot", {"bases": ["develop"], "entries": []})
     root, tid = tk
+    gh.decision = "REVIEW_REQUIRED"  # GitHub says so when the card is made: the card says it (ORCH-6405)
     assert _ask(run, tid)[0] == 0
     gh.review, gh.author = "REVIEW_REQUIRED", "PAT-GH"  # GitHub logins ignore case
     code, out, err = run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)
@@ -512,6 +599,37 @@ def test_checks_in_plain_words():
     )
 
 
+def _windows(url: str) -> dict:
+    return {"context": "windows (winvm)", "state": "PENDING", "targetUrl": url}
+
+
+def test_a_windows_check_that_is_yellow_for_good_never_holds_a_merge_and_is_said():
+    """ORCH-6645: only the short Windows set ran. Nothing waits for it, and the card says so."""
+    link = (
+        "https://github.com/severinlindenmann/orch/blob/develop/docs/ci-checks.md#windows-not-fully-checked"
+    )
+    ok = {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS", "workflowName": "ci"}
+    yellow = _windows(link)
+    assert ghmerge.passed([ok, yellow]) and ghmerge.failed_names([ok, yellow]) == []
+    assert ghmerge.checks_state([ok, yellow]) == ("done", "The check passed, Windows not fully checked")
+    assert not ghmerge.passed([yellow])  # alone it is no green
+    assert ghmerge.checks_state([yellow])[0] == "working"
+    red = {**ok, "name": "b", "conclusion": "FAILURE"}
+    assert ghmerge.failed_names([ok, red, yellow]) == [("b", "FAILURE")]
+    # a Windows check that still runs (no link), or another check with that link, is waited for as before
+    for other in (_windows(""), {**yellow, "context": "x"}):
+        assert not ghmerge.passed([ok, other]) and ghmerge.failed_names([ok, other]) is None
+        assert ghmerge.checks_state([ok, other])[0] == "working"
+
+
+def test_the_yellow_windows_link_is_the_one_the_test_computer_writes():
+    root = Path(__file__).resolve().parents[2]
+    written = (root / "e2e" / "winvm" / "dispatch.py").read_text(encoding="utf-8")
+    assert f"blob/develop{ghmerge.NOT_FULL_ANCHOR}" in written
+    assert f'CONTEXT = "{ghmerge.WINDOWS_STATUS}"' in written
+    assert "### Windows not fully checked\n" in (root / "docs" / "ci-checks.md").read_text(encoding="utf-8")
+
+
 def test_a_doc_box_takes_status_rows_and_foot_only_in_shape():
     pv = {
         "type": "doc",
@@ -637,6 +755,56 @@ def test_a_rule_set_asks_for_the_review_without_saying_so_and_the_click_still_ap
     assert code == 0, err
     posts = [c for c in gh.calls if c[:3] == ["api", "-X", "POST"]]
     assert posts and f"commit_id={HEAD}" in posts[0] and gh.merges
+
+
+def _wants_owner(gh, monkeypatch, forever=False):
+    """GitHub refuses the merge until the code owner's review is there, and never says it wants one."""
+    plain = gh.__call__
+
+    def answer(argv, **kw):
+        if argv[1:3] == ["pr", "merge"] and (forever or gh.review != "APPROVED"):
+            gh.calls.append(argv[1:])
+            said = "Pull request acme/app#12 is not mergeable: the base branch policy prohibits the merge.\n"
+            return subprocess.CompletedProcess(argv, 1, "", said)
+        return plain(argv, **kw)
+
+    monkeypatch.setattr(ghmerge.subprocess, "run", answer)
+    return lambda: [c for c in gh.calls if c[:3] == ["api", "-X", "POST"]]
+
+
+def test_a_change_of_only_the_code_owners_file_is_approved_by_the_click(tk, run, gh, monkeypatch):
+    """ORCH-5187: no workflow in it, so no review was added and GitHub refused the owner's click on #6947."""
+    root, tid = tk
+    gh.files = [{"filename": ".github/CODEOWNERS", "additions": 1, "deletions": 0, "patch": "+x"}]
+    gh.codeowners, gh.listed = "/.github/CODEOWNERS @pat\n", gh.files
+    posts = _wants_owner(gh, monkeypatch)
+    _ask(run, tid)
+    code, _, err = run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)
+    assert code == 0, err
+    assert len(posts()) == 1 and f"commit_id={HEAD}" in posts()[0]
+    assert gh.state == "MERGED" and all(HEAD in c for c in gh.merges)
+
+
+def test_a_policy_refusal_the_review_does_not_lift_is_tried_once_more_only(gh, monkeypatch):
+    posts = _wants_owner(gh, monkeypatch, forever=True)
+    with pytest.raises(ghmerge.MergeFailed, match="base branch policy prohibits"):
+        ghmerge.merge(PR, HEAD, add_review=True)
+    assert len(posts()) == 1 and len(gh.merges) == 2
+
+
+def test_a_merge_that_never_adds_a_review_adds_none_after_a_refusal(gh, monkeypatch):
+    posts = _wants_owner(gh, monkeypatch)
+    with pytest.raises(ghmerge.MergeFailed, match="base branch policy prohibits"):
+        ghmerge.merge(PR, HEAD, add_review=False)
+    assert not posts() and len(gh.merges) == 1
+
+
+def test_the_persons_own_pull_request_refused_for_a_review_goes_the_queue_way(gh, monkeypatch):
+    gh.author = "pat-gh"
+    posts = _wants_owner(gh, monkeypatch)
+    with pytest.raises(ghmerge.OwnPullRequest):
+        ghmerge.merge(PR, HEAD, add_review=True)
+    assert not posts()
 
 
 def test_no_review_is_added_when_nothing_asks_for_one(tk, run, gh):
@@ -833,6 +1001,52 @@ def test_a_workflow_name_that_is_no_plain_path_is_not_read_whole(monkeypatch):
     assert ghmerge._whole_texts(read, "gh", "acme/app", HEAD, many) == {}
 
 
+def _many(n: int, *last) -> list:
+    return [{"filename": f"src/f{i}.py", "status": "modified"} for i in range(n - len(last))] + list(last)
+
+
+def test_a_workflow_past_githubs_compare_limit_is_found_in_the_whole_list(gh):
+    """ORCH-6186: compare lists 300 files; the queue counts the workflow after them, so the card must too."""
+    gh.files, gh.listed = _many(300), _many(400, _wf_file("    timeout-minutes: 30 # a\u2028b"))
+    for how in ({}, {"own": True}, {"must_read": True}):
+        wf = ghmerge.workflow_check(PR, HEAD, **how)
+        assert [f["name"] for f in wf["files"]] == [WF] and wf["safe"] is False
+
+
+def test_a_large_change_without_a_workflow_is_no_workflow_change(gh):
+    gh.files, gh.listed = _many(300), _many(400)
+    assert ghmerge.workflow_check(PR, HEAD, must_read=True) is None
+    gh.files = _many(299)
+    gh.calls.clear()
+    assert ghmerge.workflow_check(PR, HEAD) is None
+    assert not any("--paginate" in c for c in gh.calls)  # a whole compare needs no second read
+
+
+@pytest.mark.parametrize("cut", ["refused", "short", "twice", "most", "odd", "rename", "base", "other"])
+def test_a_large_change_not_read_whole_counts_as_a_workflow_change(gh, cut):
+    gh.files, gh.listed = _many(300), _many(400)
+    if cut == "refused":
+        gh.listed = None
+    elif cut == "short":
+        gh.count = 401
+    elif cut == "twice":
+        gh.listed = [*_many(399), {"filename": "src/f0.py", "status": "modified"}]
+    elif cut == "most":
+        gh.listed = _many(ghmerge.FILES_MOST)
+    elif cut == "base":  # pointed at another base branch while the list was read
+        gh.base_now = "main"
+    elif cut == "other":  # compare saw a workflow that the list does not have
+        gh.files = _many(300, _wf_file("x"))
+    elif cut == "odd":
+        gh.listed = [*_many(399), "no file"]
+    else:
+        gh.listed = _many(400, {"filename": "src/b.py", "status": "renamed", "previous_filename": None})
+    wf = ghmerge.workflow_check(PR, HEAD)
+    assert wf["safe"] is False and ghmerge.UNSEEN_FILES in ghmerge.workflow_words(wf)
+    with pytest.raises(ghmerge.GitHubUnreachable):  # a card nobody looks at is not made on half a list
+        ghmerge.workflow_check(PR, HEAD, must_read=True)
+
+
 class FakeClock:
     """ghmerge's time: sleeping only moves the clock, so the retries of a few minutes take no real time."""
 
@@ -1001,7 +1215,7 @@ def test_a_phone_answer_tries_only_a_short_while(monkeypatch):
     monkeypatch.setattr(review.tickets, "note_history", lambda *a, **k: None)
     q = {"action": {"merge": PR, "head": HEAD}, "card": {"kind": "link", "open": PR, "ok_label": "Merge"}}
     review._merge_first(None, "t1", q, {"action": "approve"}, "human:pat", "phone")
-    assert seen == [{"retry_for": ghmerge.RETRY_PHONE}]
+    assert seen == [{"add_review": False, "retry_for": ghmerge.RETRY_PHONE}]  # the card said nothing
 
 
 # -- ORCH-3982: a checks list GitHub did not give (or gave in a shape nobody can judge) ---------------------
@@ -1051,3 +1265,384 @@ def test_an_unread_checks_list_merges_only_when_github_has_no_required_checks(mo
     with pytest.raises(ghmerge.MergeFailed, match="Required status check"):
         ghmerge.merge(PR, HEAD)
     assert gh.state == "OPEN"
+
+
+# ------------------------------------------------- ORCH-4722: a new commit makes the open card outdated
+
+NEW = "b" * 40
+GREEN = [{"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+
+
+def _moved(gh, rollup, state="OPEN", files=()):
+    gh.head, gh.rollup, gh.state, gh.files = NEW, rollup, state, list(files)
+    gh.summary = {"title": "Release 27", "baseRefName": "main", "headRefOid": NEW, "commits": [],
+                  "statusCheckRollup": rollup}  # fmt: skip
+
+
+def _look(root, now=10_000.0):
+    from orch import stuck
+
+    stuck.look(root, tickets.list_all(root), now=now)
+    return tickets.load(root, FakeGh.tid)
+
+
+def _open(t):
+    return [q for q in t["questions"] if q["answer"] is None]
+
+
+def test_a_new_green_commit_replaces_the_open_merge_card(tk, run, gh):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+    _moved(gh, [{"name": "ci", "status": "IN_PROGRESS"}])
+    assert [q["id"] for q in _open(_look(root))] == ["q1"]  # its checks still run: one new card, later
+    _moved(gh, GREEN)
+    t = _look(root, 20_000.0)
+    (q,) = _open(t)
+    assert q["id"] == "q2" and q["action"] == {"merge": PR, "head": NEW} and review.merge_url(q) == PR
+    assert q["text"] == t["questions"][0]["text"] and NEW[:7] in q["card"]["preview"]["foot"]
+    assert "new commit" in t["questions"][0]["taken_back"]["reason"]
+    assert t["status"] == "waiting" and t["waiting_on"]["ref"] == "q2"
+    assert len(_look(root, 30_000.0)["questions"]) == 2 and gh.merges == []  # once, and nothing merged
+
+
+@pytest.mark.parametrize(
+    "how", ["release", "same", "answer lost", "files unread", "too many files", "merged"]
+)
+def test_a_merge_card_that_must_stay_is_left_alone(tk, run, gh, how):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid, *(["--release"] if how == "release" else []))[0] == 0
+    _moved(gh, GREEN, "MERGED" if how == "merged" else "OPEN")
+    if how == "same":
+        gh.head = HEAD
+    if how == "answer lost":
+        gh.summary = None
+    if how == "files unread":  # else the new card would lack the warning about a CI workflow
+        gh.files = None
+    if how == "too many files":  # GitHub cuts the list at 300: a workflow may be behind it
+        gh.files = [
+            {"filename": ".github/workflows/ci.yml"},
+            *({"filename": f"docs/{n}.md"} for n in range(299)),
+        ]
+    assert [q["id"] for q in _open(_look(root))] == ["q1"]
+
+
+def test_the_new_card_says_nothing_the_helper_said_about_the_old_commit(tk, run, gh, monkeypatch):
+    root, tid = tk
+    FakeGh.tid = tid
+    said = (
+        "--fact",
+        "Two fixes",
+        "--suggest",
+        "ok",
+        "--if-wait",
+        "It waits",
+        "--due",
+        "2099-01-01T08:00:00Z",
+        "--why",
+        "It only fixes the export",
+    )
+    assert _ask(run, tid, *said)[0] == 0
+    _moved(gh, GREEN)
+    with monkeypatch.context() as m:
+        m.setattr(tickets, "now", lambda: "2099-02-01T08:00:00Z")
+        (q,) = _open(_look(root))
+    assert q["id"] == "q2" and "due" not in q  # a passed deadline is not asked for again
+    assert (q["if_wait"], q["card"]["then"]) == ("It waits", "Release 27 goes to main.")
+    assert q["recommended"] is None and len(q["facts"]) == 2 and "New commits" in q["facts"][0]
+    assert q["card"]["why"].startswith("Your click merges it")  # orch's own reason (ORCH-4792)
+
+
+def test_the_new_card_warns_about_a_workflow_the_new_commit_changes(tk, run, gh):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+    patch = "@@ -1 +1 @@\n-old\n+new"
+    file = {"filename": ".github/workflows/ci.yml", "status": "modified", "additions": 1, "deletions": 1}
+    _moved(gh, GREEN, files=[{**file, "patch": patch}])
+    (q,) = _open(_look(root))
+    assert "CI workflow" in q["card"]["why"] and [x["label"] for x in q["links"]] == ["Workflow changes"]
+    assert "ci.yml" in json.dumps(q["card"]["preview"]["rows"])
+
+
+def test_a_renewal_that_fails_or_comes_too_late_changes_nothing(tk, run, gh, monkeypatch):
+    from orch import mergecards
+
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+    q = mergecards.open_cards([tickets.load(root, tid)])[0][1]
+    _moved(gh, GREEN)
+
+    def stops(*a, **kw):
+        raise OSError("the disk is full")
+
+    with monkeypatch.context() as m:
+        m.setattr(tickets, "add_history", stops)
+        assert [x["id"] for x in _open(_look(root))] == ["q1"]
+    tickets.take_back(root, tid, "q1", "Not needed", "agent:x")  # settled after the look read it
+    seen = {"state": "OPEN", "green": True, "head": NEW}
+    assert mergecards.renew(root, tid, q, PR, seen) is False and _open(tickets.load(root, tid)) == []
+
+
+def _sync_rewrites(root, tid, fn):
+    """What a sync apply does: the ticket file changes, core made nothing."""
+    p = tickets.ticket_path(root, tid)
+    t = json.loads(p.read_text(encoding="utf-8"))
+    fn(t)
+    p.write_text(json.dumps(t, indent=2), encoding="utf-8")
+
+
+def _synced_card(root, run, tid):
+    ensure_keys(root)
+    history.enable_sync(root, adopt=True)
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+
+
+def test_with_sync_on_a_merge_card_asked_here_is_still_renewed(tk, run, gh):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    _moved(gh, GREEN)
+    t = _look(root)
+    (q,) = _open(t)
+    assert q["id"] == "q2" and q["action"]["head"] == NEW and history.asked_here(root, t, q)
+
+
+def test_a_merge_card_not_asked_here_is_never_renewed(tk, run, gh, monkeypatch):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    _sync_rewrites(root, tid, lambda t: t["questions"][0].update(text="Merge it?", asked_by="agent:peer"))
+    before = tickets.load(root, tid)["questions"]
+    _moved(gh, GREEN)
+    prepared = []  # nothing is read from GitHub for a new card
+    monkeypatch.setattr(ghmerge, "summary", lambda *a: prepared.append(a))
+    t = _look(root)
+    assert prepared == []
+    assert t["questions"] == before and not history.asked_here(root, t, t["questions"][0])
+
+
+def test_a_merge_card_that_loses_its_proof_during_the_renewal_is_left_alone(tk, run, gh, monkeypatch):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    card = _q(root, tid)
+    summary = ghmerge.summary
+
+    def meanwhile(url, head):  # taken back here, then opened again through sync, word for word
+        tickets.take_back(root, tid, "q1", "Not needed", "agent:x")
+        _sync_rewrites(root, tid, lambda t: t.update(questions=[card]))
+        return summary(url, head)
+
+    monkeypatch.setattr(ghmerge, "summary", meanwhile)
+    _moved(gh, GREEN)
+    t = _look(root)
+    assert t["questions"] == [card] and not history.asked_here(root, t, card)
+
+
+def test_needs_looks_at_the_pull_request_of_an_open_merge_card(tk, run, gh, monkeypatch):
+    from orch import stuck
+
+    root, tid = tk
+    assert _ask(run, tid)[0] == 0
+    looks = []
+    monkeypatch.setattr(stuck, "_spawn_look", looks.append)
+    assert stuck._unmerged_rows(root, tickets.list_all(root), 10_000.0) == [] and looks == [root]
+
+
+def test_the_new_card_keeps_the_step_it_belongs_to(tk, run, gh):
+    """ORCH-5881: a card tied to a step with --check stays tied after a new commit replaces it."""
+    root, tid = tk
+    FakeGh.tid = tid
+    assert run("check", "add", tid, "Release it", "--by", "agent:x")[0] == 0
+    assert _ask(run, tid, "--check", "c1")[0] == 0
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert q["id"] == "q2" and tickets.checks_of(q) == ["c1"]
+
+
+def test_a_removed_step_never_blocks_the_new_card(tk, run, gh):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert run("check", "add", tid, "Release it", "--by", "agent:x")[0] == 0
+    assert _ask(run, tid, "--check", "c1")[0] == 0
+    assert run("check", "remove", tid, "c1", "--by", "agent:x")[0] == 0
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert q["id"] == "q2" and tickets.checks_of(q) == []
+
+
+# ORCH-6405: the person's review is added only when the card said that the click gives it
+
+
+def _says(root, tid, qid="q1"):
+    return ghmerge.APPROVE_WORDS in (_q(root, tid, qid)["card"]["preview"].get("paras") or [])
+
+
+def _posts(gh):
+    return [c for c in gh.calls if c[:3] == ["api", "-X", "POST"]]
+
+
+@pytest.mark.parametrize(
+    ("decision", "owners", "files", "said"),
+    [
+        ("", "/.github/CODEOWNERS @pat\n", [".github/CODEOWNERS"], True),
+        ("", "/docs/ @pat\n", ["src/a.py"], False),
+        ("REVIEW_REQUIRED", None, ["src/a.py"], True),
+        ("", None, ["src/a.py"], False),
+    ],
+)
+def test_the_card_says_when_the_click_also_approves(tk, run, gh, decision, owners, files, said):
+    root, tid = tk
+    gh.decision, gh.codeowners, gh.listed = decision, owners, [{"filename": f} for f in files]
+    assert _ask(run, tid)[0] == 0
+    assert _says(root, tid) is said
+
+
+def test_a_helpers_own_reason_does_not_hide_the_review(tk, run, gh):
+    root, tid = tk
+    gh.files = [_wf_file("    timeout-minutes: 10")]
+    assert _ask(run, tid, "--why", "Please merge.")[0] == 0
+    assert _says(root, tid)
+
+
+def test_a_card_that_said_nothing_adds_no_review(tk, run, gh):
+    root, tid = tk
+    gh.codeowners = None
+    assert _ask(run, tid)[0] == 0
+    gh.merge_rc, gh.merge_err = 1, "the base branch policy prohibits the merge"
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    assert not _posts(gh) and len(gh.merges) == 1
+    assert _q(root, tid)["decision"]["action"] == "send_back"
+
+
+def test_merge_adds_no_review_unless_told_to(gh):
+    gh.review = "REVIEW_REQUIRED"
+    ghmerge.merge(PR, HEAD)
+    assert not _posts(gh)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "owned"),
+    [
+        ("*", "a/b.py", True),
+        ("*.js", "web/x/app.js", True),
+        ("/build/", "build/a/b", True),
+        ("/build/", "src/build/a", False),
+        ("apps/", "x/apps/a", True),
+        ("docs/*", "docs/a.md", True),
+        ("**/logs", "a/b/logs/x", True),
+        ("/a.py", "b/a.py", False),
+    ],
+)
+def test_codeowners_patterns(pattern, path, owned):
+    assert ghmerge.owned_by_someone(f"# note\n{pattern} @pat\n", [path]) is owned
+
+
+def test_only_orchs_own_words_in_orchs_own_place_count():
+    words, why = ghmerge.APPROVE_WORDS, ghmerge.CI_WHY
+    says = ghmerge.card_says_review
+    assert says({"preview": {"paras": [words, "x"]}}) and says({"why": why})
+    assert says({"why": why + ghmerge.RELEASE_WHY})
+    assert not says({"preview": {"paras": ["a commit", words]}})
+    assert not says({"why": why + " (only a docs fix)"}) and not says({})
+
+
+# -- ORCH-6658: a renewed card never claims a full check that did not run -----------------------------------
+def _queue_card(run, tid):
+    """The card as the merge queue asks it, after a group of its own was green."""
+    from orch import mergecards
+
+    code, _, err = run(
+        "ask", tid, f"Merge the CI change of ORCH-1? {mergecards.CLAIM}", "--link", "CI change", "--open", PR,
+        "--merge", "--then", "It is merged on GitHub with your own login.", "--by", "agent:merge-queue",
+    )  # fmt: skip
+    assert code == 0, err
+    FakeGh.current.calls.clear()
+
+
+def _queue(monkeypatch, returncode=0, stderr=""):
+    """A merge queue that is on; every `queue add` is recorded."""
+    from orch import mergecards, mergequeue
+
+    added = []
+
+    def run_add(argv, **kw):
+        added.append(argv[-6:])
+        return subprocess.CompletedProcess(argv, returncode, "", stderr)
+
+    monkeypatch.setattr(
+        mergequeue.Queue, "add_args", lambda self, u, t: ["pull-requests", "queue", "add", u, "--ticket", t]
+    )
+    monkeypatch.setattr(
+        mergecards, "subprocess", SimpleNamespace(run=run_add, SubprocessError=subprocess.SubprocessError)
+    )
+    return added
+
+
+def test_a_renewed_card_without_a_merge_queue_says_only_its_own_checks_ran(tk, run, gh):
+    from orch import mergecards
+
+    root, tid = tk
+    FakeGh.tid = tid
+    _queue_card(run, tid)
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert q["action"]["head"] == NEW
+    assert q["text"] == f"Merge the CI change of ORCH-1? {mergecards.LIGHT}"
+    assert "queue group" not in json.dumps(q)
+    assert q["facts"] == [mergecards.NO_FULL_CHECK, mergecards.NO_QUEUE]
+
+
+def test_a_new_version_is_put_in_the_queue_and_the_card_says_checked_only_after_its_group(
+    tk, run, gh, monkeypatch
+):
+    from orch import mergecards
+
+    root, tid = tk
+    FakeGh.tid = tid
+    _queue_card(run, tid)
+    added = _queue(monkeypatch)
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert added == [["queue", "add", PR, "--ticket", tid, "--check-only"]]
+    assert mergecards.CLAIM not in q["text"] and q["facts"] == [mergecards.NO_FULL_CHECK, mergecards.ASKED]
+    _look(root, 20_000.0)
+    assert len(added) == 1  # one full check for one new version
+
+    mergecards.checked(root, PR, NEW)  # the queue: the group of this version was green
+    (q,) = _open(tickets.load(root, tid))
+    assert q["id"] == "q3" and q["text"].endswith(mergecards.CLAIM) and q["action"]["head"] == NEW
+    assert q["facts"] == [mergecards.QUEUE_CHECKED] and gh.merges == []
+    mergecards.checked(root, PR, NEW)
+    assert [x["id"] for x in _open(tickets.load(root, tid))] == ["q3"]  # nothing left to say
+
+
+@pytest.mark.parametrize(
+    "stderr, said",
+    [("it is a draft", "NOT_RUNNING"), ("it was checked green in its own queue group already", "ALREADY")],
+)
+def test_a_full_check_the_queue_does_not_take_is_said(tk, run, gh, monkeypatch, stderr, said):
+    from orch import mergecards
+
+    root, tid = tk
+    FakeGh.tid = tid
+    _queue_card(run, tid)
+    _queue(monkeypatch, returncode=2, stderr=stderr)
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    if said == "ALREADY":
+        assert q["text"].endswith(mergecards.CLAIM) and mergecards.QUEUE_CHECKED in q["facts"]
+    else:
+        assert q["text"].endswith(mergecards.LIGHT)
+        assert q["facts"] == [mergecards.NO_FULL_CHECK, mergecards.NOT_RUNNING]
+
+
+def test_the_queue_leaves_a_helpers_card_for_the_version_it_checked(tk, run, gh):
+    from orch import mergecards
+
+    root, tid = tk
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+    mergecards.checked(root, PR, HEAD)
+    assert [q["id"] for q in _open(tickets.load(root, tid))] == ["q1"]

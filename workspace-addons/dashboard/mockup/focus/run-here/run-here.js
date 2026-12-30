@@ -4,7 +4,7 @@
    the terminal line; when it ends the block folds to one line with Show output, a failure says why in one sentence.
    The look is the product's (pages/livechat.js liveCmdBlock, kit widgets.css live-here). Nothing runs: data.js holds
    what each command prints and it is played back.
-   Page address: ?state=typed|running|password|done|failed|stopped (the state line, and for the pictures). */
+   Page address: ?state=typed|running|password|done|failed|stopped|row-typed|row-done|row-failed (row: several commands in a row, ORCH-5216) (the state line, and for the pictures). */
 (() => {
   'use strict';
   const D = window.RUNHERE, q = new URLSearchParams(location.search), T = D.ticket, C = D.commands;
@@ -19,7 +19,7 @@
 
   /* ---------- the state line (mockup chrome, not part of the product) ---------- */
   const page = location.pathname.split('/').pop();
-  const tries = [['', 'Start'], ['typed', 'Waiting for Enter'], ['running', 'Running'], ['password', 'Asks a password'], ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped']];
+  const tries = [['', 'Start'], ['typed', 'Waiting for Enter'], ['running', 'Running'], ['password', 'Asks a password'], ['done', 'Done'], ['failed', 'Failed'], ['stopped', 'Stopped'], ['row-typed', 'Several: waiting'], ['row-done', 'Several: done'], ['row-failed', 'Several: failed']];
   document.getElementById('dz-bar').innerHTML = '<strong>Live · Run here</strong><a href="../focus-v4d.html">Live mockup</a><span class="dz-sep" aria-hidden="true"></span><span>State:</span>'
     + tries.map(([k, w]) => `<a href="${page}${k ? '?state=' + k : ''}"${k === state ? ' aria-current="true"' : ''}>${w}</a>`).join('')
     + '<span class="grow"></span><span>Mockup: nothing runs.</span>';
@@ -77,8 +77,10 @@
       box.dataset.state = r.st === 'password' ? 'running' : r.st === 'typed' ? 'waiting' : r.st;
       const kids = [];
       if (c.fallback) kids.push(el('span', 'meta live-here-if', 'Only if needed: read the line above first'));
+      const rows = r.def.rows, many = rows ? rows.length : 1;
+      if (many > 1) kids.push(el('span', 'meta live-here-if', many + ' commands, one after the other. It stops at the first that fails.'));
       const row = el('div', 'live-cmd');
-      row.append(el('code', '', r.def.cmd));
+      row.append(el('code', '', many > 1 ? rows.join(' &&\n') : r.def.cmd));
       if (!live(r)) {
         const kind = over(r) || c.fallback ? 'outline' : 'primary', split = el('span', 'live-runbtns'), m = el('details', 'menu live-run'), s = el('summary', 'btn ' + kind + ' sm icon', '▾'), pop = el('div', 'menu-pop');
         s.setAttribute('aria-label', 'More ways to run it'); pop.setAttribute('role', 'menu');
@@ -93,6 +95,8 @@
         const s = el('p', 'live-here-say');
         s.append(mark(sudo(r.def.cmd) ? 'lock' : 'shield'), el('span', '', sudo(r.def.cmd)
           ? 'It may change this computer and ask for your password. Type it only in the terminal line below: orch does not keep it and the helper does not see it.'
+          : many > 1 ? (r.st === 'running' ? 'orch did not check these commands. They run in the terminal below: Stop ends them.'
+            : 'orch did not check these commands: read them, then press Enter once in the terminal below.')
           : r.st === 'running' ? 'orch did not check this command. It runs in the terminal below: Stop ends it.'
           : 'orch did not check this command: read it, then press Enter in the terminal below.'));
         kids.push(s, term(r));
@@ -101,7 +105,7 @@
       if (over(r)) {
         kids.push(endLine(r));
         if (r.st === 'stopped') kids.push(el('p', 'meta live-here-help', 'Stopped before it finished. The helper is told how it ended.'));
-        if (r.st === 'failed') { const e = el('p', 'run-help run-error', 'It did not work: ' + r.def.lines[r.def.lines.length - 1] + ' The helper is told how it ended and answers here.'); e.setAttribute('role', 'alert'); kids.push(e); }
+        if (r.st === 'failed') { const e = el('p', 'run-help run-error', (many > 1 ? 'One of them did not work, so the ones after it did not run: ' : 'It did not work: ') + r.def.lines[r.def.lines.length - 1] + ' The helper is told how it ended and answers here.'); e.setAttribute('role', 'alert'); kids.push(e); }
         if (r.open && r.out.length) { const pre = el('pre', 'live-job-out', r.out.join('\n')); pre.tabIndex = 0; pre.setAttribute('aria-label', 'What it printed'); kids.push(pre); }
       }
       box.replaceChildren(...kids);
@@ -130,11 +134,13 @@
   document.getElementById('dz-comp').onsubmit = e => { e.preventDefault(); const i = document.getElementById('dz-msg'), t = i.value.trim(); if (!t) return; chat.append(message({w: 'y', t: T.clock, parts: [t]})); i.value = ''; chat.scrollTop = chat.scrollHeight; };
 
   /* ---------- the state line: open the page in one of its states ---------- */
-  const key = {typed: 'unblock', running: 'upgrade', password: 'sudo', done: 'upgrade', failed: 'status', stopped: 'upgrade'}[state];
-  if (state === 'typed') { runOf(key).st = 'typed'; changed(runOf(key)); }
+  const key = {typed: 'unblock', running: 'row', password: 'sudo', done: 'unblock', failed: 'status', stopped: 'row', 'row-typed': 'row', 'row-done': 'row', 'row-failed': 'row'}[state];
+  if (state === 'typed' || state === 'row-typed') { runOf(key).st = 'typed'; changed(runOf(key)); }
   else if (state === 'running') { const r = runOf(key); Object.assign(r, {st: 'running', out: r.def.lines.slice(0, 3)}); changed(r); }
   else if (state === 'password') jump(runOf(key), 'password');
-  else if (state === 'done') { jump(runOf('upgrade'), 'done'); jump(runOf('version'), 'done'); }
+  else if (state === 'done') jump(runOf(key), 'done');
+  else if (state === 'row-done') jump(runOf(key), 'done');
+  else if (state === 'row-failed') { runOf(key).def = C.rowfail; jump(runOf(key), 'done'); }
   else if (state === 'failed') jump(runOf(key), 'done');
   else if (state === 'stopped') jump(runOf(key), 'stop');
   requestAnimationFrame(() => {

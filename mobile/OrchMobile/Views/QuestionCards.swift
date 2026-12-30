@@ -1,6 +1,7 @@
 import SwiftUI
 
-struct QuestionCard: View {
+struct QuestionCard: View, Equatable {
+    @Environment(\.underDayHeading) private var underDayHeading
     let item: ConvItem
     let conversationId: ConversationID
     var onReply: (Question) -> Void
@@ -10,7 +11,16 @@ struct QuestionCard: View {
     var position: (n: Int, of: Int)? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Inside a Needs you card, which already names the kind, the workspace and the ticket.
+    @Environment(\.insideCard) private var insideCard
+    @Environment(\.ticketNamedAbove) private var ticketNamedAbove
     @State private var showOther = false
+    /// The closures do the same for the same question, so they are left out (ORCH-4238). What the card reads from the
+    /// model (pending answer, ticks, undo) redraws it by itself.
+    nonisolated static func == (a: QuestionCard, b: QuestionCard) -> Bool {
+        a.item == b.item && a.conversationId == b.conversationId && a.isStale == b.isStale
+            && a.position?.n == b.position?.n && a.position?.of == b.position?.of
+    }
 
     var body: some View {
         if let q = item.question {
@@ -24,9 +34,9 @@ struct QuestionCard: View {
                 if chosen != nil {
                     HStack(spacing: 4) {
                         Text("Answered")
-                        if let at = model.answerTime(for: q.id) ?? model.pendingAnswerAt[q.id] { Text(at.formatted(date: .omitted, time: .shortened)) }
+                        if let at = model.answerTime(for: q.id) ?? model.pendingAnswerAt[q.id] { Text(ShellTime.clock(at)) }
                     }.themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("question-answered-\(q.id)")
-                } else {
+                } else if !insideCard {
                     HStack(spacing: 6) {
                         if q.isAllow {
                             Image(systemName: "lock").accessibilityLabel("Permission")
@@ -34,7 +44,7 @@ struct QuestionCard: View {
                         Text(position.map { ConversationRules.needsYouText(position: $0.n, of: $0.of) } ?? "Needs your OK")
                     }.themeFont(13, .semibold).foregroundStyle(isStale ? Theme.muted : Theme.warn)
                 }
-                if let context = QuestionCardRules.context(q) {
+                if let context = QuestionCardRules.context(q), !(insideCard || ticketNamedAbove) || context != cardTicket(q)?.displayTitle {
                     Text(context).themeFont(13).foregroundStyle(Theme.muted).lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("question-context")
@@ -47,36 +57,39 @@ struct QuestionCard: View {
                     if let status, status == .sent || status == .accepted { AnswerStatusLine(status: status) }
                 } else if let answer = model.pendingAnswers[q.id], !model.sendingAnswers.contains(q.id) {
                     selectedChip(q, answer: answer)
-                    UndoCountdown(answer: label(q, answer), seconds: undoSeconds, start: model.pendingAnswerAt[q.id] ?? Date(),
+                    UndoCountdown(answer: label(q, answer), seconds: model.undoSeconds, start: model.pendingAnswerAt[q.id] ?? Date(),
                                   undoId: "undo-\(q.id)") { model.undoAnswer(q) }.id(answer)
                 } else if let answer = chosen {
                     selectedChip(q, answer: answer)
                     sendingLine(status ?? .sending)
                 } else {
+                    if let line = SuggestionRules.line(q) { SuggestionLine(line: line) }
                     options(q)
                     if let refused { notSentLine(refused) }
                 }
-                if chosen == nil {
-                    Text(ChatBuilder.timeText(item.at)).themeFont(13).foregroundStyle(Theme.muted)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                if isStale && chosen == nil && !insideCard {   // an open card has the time in its last row
+                    timeText.frame(maxWidth: .infinity, alignment: .trailing)
                 }
-            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(isStale ? Theme.muted : Theme.text)
-                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(chosen != nil || isStale ? Theme.border : Theme.warn.opacity(0.35)))
+            }.foregroundStyle(isStale ? Theme.muted : Theme.text)
+                .cardFrame(waits: chosen == nil && !isStale)
                 .buttonStyle(PressStyle()).accessibilityElement(children: .contain)
                 .accessibilityIdentifier("question-\(q.id)")
         }
     }
 
     private func questionText(_ q: Question) -> some View {
-        let text = q.message.body.text
+        // ORCH-6261: a request card says their words; what the choices do stands on the tiles
+        let request = q.message.body.requestCard
+        let text = request.map { card in
+            card.isAnswer ? q.message.body.text : [card.title, card.theirWords].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        } ?? q.message.body.text
         let attachments = cardTicket(q)?.view?.attachments ?? []
-        let attributed = ArtifactMentions.attributed(text, attachments: attachments)
+        // ORCH-6262: another workspace's words stay text, their links too
+        let attributed = request?.isAnswer == false ? AttributedString(text) : ArtifactMentions.attributed(text, attachments: attachments)
         return Text(attributed).themeFont(17).fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("question-artifact-link")
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = ArtifactMentions.attachmentId(from: url) else { return .systemAction }
+                guard let id = ArtifactMentions.attachmentId(from: url) else { return InAppLink.follow(url) }
                 onOpenArtifact(id)
                 return .handled
             })
@@ -88,10 +101,6 @@ struct QuestionCard: View {
         (q.message.ticket ?? conversationId.ticket).flatMap { model.ticket(q.message.from, $0) }
     }
 
-    private var undoSeconds: Double {
-        Double(model.undoDelay.components.seconds) + Double(model.undoDelay.components.attoseconds) / 1e18
-    }
-
     @ViewBuilder private func options(_ q: Question) -> some View {
         let previews = q.message.body.options.filter { q.previewId(for: $0) != nil }
         if q.message.body.options.isEmpty {
@@ -100,6 +109,9 @@ struct QuestionCard: View {
                     .padding(.horizontal, 16).frame(minHeight: 44)
                     .foregroundStyle(Theme.brand).background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
             }.accessibilityIdentifier("question-reply").disabled(model.pendingAnswers[q.id] != nil)
+        } else if let card = q.message.body.requestCard {
+            WorkspaceRequestTiles(options: q.message.body.options.map { ($0, $0) }, card: card,
+                                  disabled: model.pendingAnswers[q.id] != nil) { model.chooseAnswer(q, $0) }
         } else if q.isAllow {
             allowButtons(q)
         } else if previews.count == 1, let option = previews.first, let id = q.previewId(for: option) {
@@ -128,9 +140,15 @@ struct QuestionCard: View {
                 ForEach(q.message.body.options, id: \.self) { option in choiceButton(q, option: option, primary: option == primary) }
             }
         }
+        CardFootRow { ownWaysOut(q) } end: { timeText }
+    }
+
+    private var timeText: some View { Text(ChatBuilder.bubbleTime(item.at, underDayHeading: underDayHeading)).themeFont(13).foregroundStyle(Theme.muted) }
+
+    @ViewBuilder private func ownWaysOut(_ q: Question) -> some View {
         if !isStale, item.answer == nil, ConversationRules.showsWriteOwn(q) {
             Button { onWriteOwn(q) } label: {
-                Text("Write your own").themeFont(15).foregroundStyle(Theme.brand)
+                Text(q.message.body.requestCard == nil ? "Write your own" : "Change").themeFont(15).foregroundStyle(Theme.brand)
                     .frame(minHeight: 44)
             }.buttonStyle(.plain).accessibilityIdentifier("question-write-own")
                 .disabled(model.pendingAnswers[q.id] != nil)
@@ -177,9 +195,7 @@ struct QuestionCard: View {
             .accessibilityValue(pending == option ? "Selected" : "").accessibilityIdentifier("answer-\(option)")
     }
 
-    private func previewHeading(_ option: String) -> String {
-        option.hasPrefix("Version ") ? String(option.dropFirst("Version ".count)) : option
-    }
+    private func previewHeading(_ option: String) -> String { QuestionCardRules.previewHeading(option) }
 
     /// A full-row button; "Suggested" is a small tag above it, never inside it.
     private func optionButton(_ q: Question, option: String, title: String? = nil, primary: Bool = false) -> some View {
@@ -219,7 +235,7 @@ struct QuestionCard: View {
             if !answer.isEmpty { selectedChip(q, answer: answer) }
             if !q.message.body.options.isEmpty {
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showOther.toggle() }
+                    withAnimation(Motion.quick(reduceMotion)) { showOther.toggle() }
                 } label: {
                     Text(showOther ? "Hide other options" : "Show other options").themeFont(15, .medium)
                         .foregroundStyle(Theme.brand).frame(minHeight: 44).contentShape(Rectangle())
@@ -236,7 +252,7 @@ struct QuestionCard: View {
             if model.answeredElsewhere.contains(q.id) {
                 HStack(spacing: 4) {
                     Text("Answered on your computer")
-                    if let at = model.answeredElsewhereAt[q.id] { Text(at.formatted(date: .omitted, time: .shortened)) }
+                    if let at = model.answeredElsewhereAt[q.id] { Text(ShellTime.clock(at)) }
                 }.themeFont(13).foregroundStyle(Theme.muted).frame(minHeight: 44, alignment: .leading)
             }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("answered-\(q.id)")
@@ -258,19 +274,38 @@ struct QuestionCard: View {
     }
 
     private func preview(_ q: Question, id: String, suggested: Bool) -> some View {
-        let artifact = attachment(q, id: id)
-        return VStack(alignment: .leading, spacing: 0) {
-            Group {
+        OptionPreview(artifact: attachment(q, id: id), id: id, suggested: suggested, onOpen: onOpenArtifact)
+    }
+}
+
+/// The picture of one option (a file of the ticket) with its name and Open: on the older card and on a feed request.
+struct OptionPreview: View {
+    let artifact: TicketSnapshot.Attachment?
+    let id: String
+    let suggested: Bool
+    var onOpen: (String) -> Void
+    static func kindWords(_ a: TicketSnapshot.Attachment?) -> String {
+        switch a?.kind {
+        case "image": "Picture"
+        case "file": a?.name?.lowercased().hasSuffix(".pdf") == true ? "PDF" : "File"
+        case "link", "pr", "commit": "Link"
+        default: "Web page preview"
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // on top of a clear box: a wide picture fills its column and never makes it wider (it covered the next option)
+            Color.clear.frame(maxWidth: .infinity).frame(height: 160).overlay {
                 if let blob = artifact?.blobId, !blob.isEmpty { BlobImage(id: blob) }
                 else {
                     Text("Preview").themeFont(15).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.surface3)
                 }
-            }.frame(height: 160).clipped().accessibilityHidden(true)
+            }.clipped().accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(artifact?.label ?? "Preview").themeFont(15, .semibold)
-                Text("Web page preview").themeFont(13).foregroundStyle(Theme.muted)
-                Button { onOpenArtifact(id) } label: {
+                Text(Self.kindWords(artifact)).themeFont(13).foregroundStyle(Theme.muted)
+                Button { onOpen(id) } label: {
                     Text("Open ↗").themeFont(13, .semibold).foregroundStyle(Theme.brand)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }.accessibilityLabel("Open \(artifact?.label ?? "preview")").accessibilityIdentifier("question-preview-\(id)")
@@ -305,6 +340,10 @@ enum QuestionCardRules {
     static let acronyms: Set<String> = ["JSON", "HTML", "UUID", "CSV", "API", "URL", "PDF", "XML", "SQL", "HTTP", "HTTPS",
                                         "YAML", "UTC", "ISO", "ID", "UI", "CSS", "SVG", "PNG", "JPEG", "JPG", "GIF", "ZIP", "TXT", "AI", "OK"]
 
+    static func previewHeading(_ option: String) -> String {
+        option.hasPrefix("Version ") ? String(option.dropFirst("Version ".count)) : option
+    }
+
     static let notSent = "Not sent"
     static let tryAgain = "Try again"
 
@@ -327,11 +366,13 @@ enum QuestionCardRules {
     static func showsDiscard(_ q: Question) -> Bool {
         isTicketQuestion(q.message.body.questionId) && q.message.ticket != nil && !q.isAllow && !q.isMakeTicket && !q.isReview
             && q.message.body.digest == nil
+            && q.message.body.requestCard == nil   // ORCH-6261: Decline is the way to say no
     }
 
     /// What a button reads for an option: the allow wording for permissions, otherwise `optionText` among the card's options.
     static func label(_ q: Question, _ option: String) -> String {
         if q.isAllow { return option == "No" ? "Don't allow" : q.label(option) }
+        if let card = q.message.body.card, q.message.body.options.isEmpty { return ReviewCard.liveWord(option, link: card.kind == .link) }
         return optionText(option, among: q.message.body.options)
     }
 
@@ -393,7 +434,7 @@ private struct AnswerStatusLine: View {
             Text(status.text ?? "")
         }.themeFont(13).foregroundStyle(Theme.muted)
             .id(status.text).transition(reduceMotion ? .identity : .opacity)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: status)
+            .animation(Motion.smooth(reduceMotion), value: status)
             .accessibilityElement(children: .ignore).accessibilityLabel(status.text ?? "")
             .accessibilityIdentifier(status == .accepted ? "answer-accepted" : "answer-sent")
     }

@@ -9,7 +9,7 @@ final class TeamChatUITests: XCTestCase {
 
     private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES",
                                 "-mockTicketChat", "YES", "-mockTeamChat", "YES"] + extra
         app.launch()
         return app
@@ -73,11 +73,11 @@ final class TeamChatUITests: XCTestCase {
     }
 
     func testHelpersAskCardAddsTheWorkspace() throws {
-        let app = launch()
+        let app = launch(["-watchLoop", "YES"])   // the lists are read every 10 s, as in the real app: the new member comes with them
         openTicketChat(app)
-        let add = el(app, "answer-Add")
+        let add = el(app, "request-option-add")
         XCTAssertTrue(add.waitForExistence(timeout: 15), "the helper's ask card shows Add")
-        XCTAssertTrue(el(app, "answer-Not now").exists, "and Not now")
+        XCTAssertTrue(el(app, "request-option-not_now").exists, "and Not now")
         try shot(app, "team-chat-ask-card")
         add.tap()
         // After the undo window the answer goes; the workspace adds Reports and the strip names it.
@@ -96,7 +96,7 @@ final class TeamChatUITests: XCTestCase {
         openTicketChat(app)
         el(app, "team-chat-add").tap()
         let add = el(app, "team-add-ws_reports001")
-        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        XCTAssertTrue(add.waitToTap(timeout: 10))
         add.tap()
         let error = el(app, "team-add-error")
         XCTAssertTrue(error.waitForExistence(timeout: 10))
@@ -110,7 +110,7 @@ final class TeamChatUITests: XCTestCase {
         openTicketChat(app)
         el(app, "team-chat-add").tap()
         let add = el(app, "team-add-ws_reports001")
-        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        XCTAssertTrue(add.waitToTap(timeout: 10))
         add.tap()
         let why = el(app, "team-add-refused")
         XCTAssertTrue(why.waitForExistence(timeout: 15))

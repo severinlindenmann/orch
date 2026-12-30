@@ -99,7 +99,7 @@
   waits for the person stays fixed (no editable list, R4.4). The mockup shows it turned on.
 
 - 19 Dec (ORCH-4564, owner): the Auto Reviewer card is gone from the rail; the page top shows one small button "Auto Review: On" (green dot) or "Auto Review: Off", always (not in a read-only copy), and a click opens the same three switches and the note in place (master `.state-menu`). Settings keeps its own card.
-- ORCH-1741: no Check card while the merge queue holds the ticket's pull request; one line "N in the merge queue, nothing to do" under All cards. One card per ticket (see home/NOTES.md).
+- ORCH-1741: no Check card while the merge queue holds the ticket's pull request; one line "N wait to be merged · longest 19 h" under All cards (ORCH-5734, ORCH-4920: the same words as on Home). One card per ticket (see home/NOTES.md).
 - 24 Nov (ORCH-1835, owner picked "one card, honest name"): the rail card "Accepted for you" is now "What the Reviewer did".
   It lists accepts, send-backs and answers of the Reviewer, the Auto Reviewer and Away mode; each row still says
   Accepted, Sent back to the helper or Answered.
@@ -187,6 +187,12 @@ both to the right at 1280 to 1920). Two or more cards show the list in the left 
   me type), `&tab=helper&none=1` (no helper works on this now). Run it on a sign-in card shows the plain terminal in
   the helper tab beside the card; a phone keeps the live view. Words: owner, 26 Nov ("take the recommended").
 
+- 22 Dec (ORCH-4896, owner picked A): a finished ticket is labelled **Result** and an ideas question **Ideas** (both were
+  Document). A finished ticket asks "You decide: Is <ticket> done?" with what changed as the quiet line under it; it says
+  tested only when a check ran. **Put it live** is the one name on the button, in the strip after the click and in
+  Answered. "Kept exactly as you saw it." stands only on answers whose card showed a file or a picture. Undo leaves the
+  strip when its time is over (after Later too), never greyed out.
+
 ## Gaps against the approved Review drafts (26 Nov 2026, ORCH-2316)
 
 The Fable walk of PR #3204 compared the build with the owner's picks of 25 Nov (R2 A, R3 B, R4 A, R6 A, drafts in
@@ -198,6 +204,7 @@ card (results and Try it yourself too) and opens the comment box at once (ORCH-3
 "Comment is on. Click a paragraph…" with Whole card and Done is gone; a spot on a picture is marked in the large
 view). A question card has **Discard** in its foot beside Open ticket: it closes a question that no longer matters,
 waits for Undo like an answer, and starts no helper. A finished result says "Everything you asked for is done and tested."
+(since ORCH-4896 only when a check ran; else "All N steps are done, each with evidence.")
 and folds the steps under "What the helper did: N steps, each with its evidence"; a part still open reads "You asked
 for: … You got: …" on top.
 
@@ -217,14 +224,15 @@ master rule as the product. This preserves the 24 px clearance from the pinned a
   "Closed without you" (W-043), then your own answers.
 - **List (O-05 D, O-06 D):** "Needs you · N waiting", five compact rows, **Next five** / **All N** / **First five**. Cards
   that wait for one cause are one row ("3 · Pull request not merged") with **Open**, which lists them; no button answers
-  several at once. No Compare button and no ticks; a card with a before and an after still shows both.
+  several at once. Two or more waiting cards a helper asked with the same `--group` name are one such row under that name
+  ("3 · Home look", ORCH-5058); a card alone in its set is a plain row. No Compare button and no ticks; a card with a before and an after still shows both.
 - **Evidence and cost (W-040, CX-02):** a pull request card has one evidence line ("Pull request #31 · checks passed,
   not merged · passed … · looked at …") and **Open pull request**; a button that starts paid helper work says the
   ticket's estimate or "cost not known" (never a made-up number). A result's Send back says "sends your changes for a
   helper to work on" with the same cost words.
 - **One number (W-003):** the heading reads the menu badge's number.
 - **Waits to be merged (FX-04):** a pull request in the queue or whose checks only just passed has no card: the line
-  "N wait to be merged, nothing to do" under the list.
+  "N wait to be merged · longest 40 min" under the list (ORCH-4920: the same line as on Home).
 - **Paused (W-043):** `?paused=1` shows the one line on top with **Turn on**.
 - **Open ticket (W-039):** nothing is pushed in above the card; "Also waiting for you" (`?screen=1`) is listed after it.
 
@@ -273,6 +281,13 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
   Merge: the checks chip with its time, the exact version, the change as one Open row, Comment. Plan: the question, up to
   4 points, one "Good to know" line, the whole plan as one Open row. One word Open for every file. Suggested says why.
   Demo cards: c41 (choice with the plan), s1 and d7 (checks), m1 (merge), g3 (plan).
+- 27 Dec (ORCH-6405, owner picked words A): a Merge card where GitHub may want the person's review says first in its
+  box "Your click also approves this exact version on GitHub."; every other Merge card says nothing of it. A CI
+  workflow card (m1) keeps its own sentence.
+- 22 Dec (ORCH-4905, owner picked A): on a phone the card comes first. One row stands above it ("Review · 2 of 13 need
+  you", ← →, and Undo while it works); the title, the tabs (Waiting, the groups, Answered) and Auto Review moved into the
+  sheet the row opens, above the list. The row stands in every state: Answered, a group, one card, no card. From 721 px
+  nothing changed. Kit `UI.reviewBar`; open this page at 390 px, also with `?one=1` and `?empty=1`.
 - 17 Dec (ORCH-4328, plan A of ORCH-3588): a finished-work card of visual work shows its before picture first and the
   after picture of the same width right beside it in its files row, captioned "Before: ..." and "After: ...". Work moved on with
   no picture of the result has a red strip "No picture of the result" with the fixed reason (built in CI only / not
@@ -281,5 +296,37 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 17 Dec (ORCH-2408, owner said yes): the decision-first card is the default here and in the product
   (`workflow.decision_first` on by default; `orch config set workflow.decision_first off` brings the old card back).
   `review.html` shows it without a parameter; `?decide=0` shows the old card.
+- 22 Dec (ORCH-4902, owner picked A): two or more finished results that orch suggests closing, with every step shown and
+  no picture, are one card (`?results=1`): a row per ticket with what you got, Look (that one as its own card), One by
+  one, Close all N with the usual Undo. No Comment on it. The numbers on the page count its tickets, so they stay the
+  menu badge's. Every finished result's row on the left names its ticket, never the helper's last words.
+- 22 Dec (ORCH-4904, owner picked B): two questions orch wrote itself are gone. **Answered** starts with "Done by itself":
+  one line per thing orch did with its suggested answer (a release waits for a security fix, a Usage rule as you said it),
+  its details, the ticket and one way back (Release anyway, Undo). The line under the list counts them ("orch did 2 things
+  by itself. Look"). A release that still waits stays listed on later days; a way back that no longer works says why.
 - 22 Dec (ORCH-4892, owner picked B): an option may be any length and its row shows it whole; the answer button and the
   Picked line name it only up to 24 characters, else they say "Use this answer" / "Picked this answer". Demo card: o4.
+- 23 Dec (ORCH-5059, owner picked A): Review in one look. The line under each number names what waits (`UI.review.waitsLine`). The list and the
+  deck go by what really waits: Work waits, Look at the result, Can wait (`orch/attention.py` `waits_of`, facts only:
+  the asking ticket has an open step, another ticket waits on it, or orch holds a release). The sentence under Review
+  reads "N answers get work moving again. K results to look at. The other M can wait." (only the parts that have a
+  card; the numbers of the three tiles, ORCH-5716), and a wide page shows three numbers over the cards
+  (kit `.stat-row`, `UI.stat`); a phone keeps the sentence alone. A row under Work waits says what it holds. In the
+  product's list the cards of one ticket are one row with Open (each card keeps its own answer).
+- 23 Dec (ORCH-5197, owner picked A on ORCH-5059): the questions of one ticket with the same words and the same answers
+  are **one card**: a row each under What matters, one answer for all, or "Answer alone" on a row ("Answer all 4
+  together" goes back). It is a row of its own in the list; the ticket's other cards stay one row with Open. Every number
+  counts questions, so the menu badge, the sentence, the three numbers and the headings agree. Which questions join is
+  a program's rule (`orch/jointcards.py`). Demo cards: j1 to j4 join, j5 and j6 are the ticket's other cards.
+- 25 Dec (ORCH-5893): finished work whose pull request is not merged yet says so in the strip ("Pull request #12 is not
+  merged yet") and **Later** wears Suggested; Close it stays, and its line says nobody looks after the merge then. Mark
+  Done by hand, on one ticket or many, asks once in the window it already had for open sub-tickets. Demo card: d11.
+- 25 Dec (ORCH-5833): a card with a click that acts (a merge, a command, a workspace to add) that came with files from
+  another computer has a quiet line under its question: "This card came from another computer. It was not asked on this one."
+  The same line is on the ticket page. Demo card: the change to the checks (ORCH-429).
+- 27 Dec (ORCH-6431): the marked row is always the card on screen, so the folded row that holds it stands open. A page
+  that misses changes for more than 30 seconds says since when, in one quiet line (`?old=1`).
+
+## One chat (ORCH-4701)
+
+- `review-along.html`: the panel shows the chat of the card's ticket. `review-chat.html`: Ask about this opens the same chat beside the card, and the panel steps aside.

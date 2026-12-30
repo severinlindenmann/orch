@@ -76,10 +76,6 @@ def _source_tree() -> bool:
 INSTALL_KINDS = ("normal", "dev", "test")
 
 
-def install_record_path() -> Path:
-    return Path(os.path.realpath(sys.prefix)) / "orch-install.json"
-
-
 def read_install_record() -> str | None:
     """The kind the installer wrote into orch's own tool environment, or None. The record counts only when
     it sits in the running interpreter's environment AND its "root" is that environment's real path (an
@@ -186,6 +182,37 @@ def _prefix_is_real_dir(account: Path) -> bool:
     if _is_windows():
         return not getattr(st, "st_file_attributes", 0) & REPARSE
     return st.st_uid == os.getuid()
+
+
+def personal_home() -> Path:
+    """The home whose agent-tool files (own skills, own rules file, own connected services) orch shows and
+    changes. The account's home, never $HOME, but for a test instance (ORCH-5290): there the test's own HOME,
+    so no test lists or changes the person's real skills.
+
+    A test instance is all three: a dev or test install, ORCH_HOME_STRICT, and ORCH_HOME under the real
+    <account home>/.orch-test. A normal install never is one, whatever a project's environment says. With a
+    HOME outside .orch-test the test gets its ORCH_HOME (no personal files), never the account's home."""
+    account = account_home()
+    env = os.environ.get("ORCH_HOME")
+    if (
+        not env
+        or os.environ.get("ORCH_HOME_STRICT", "") in ("", "0")
+        or install_kind() not in ("dev", "test")
+        or not _prefix_is_real_dir(account)
+    ):
+        return account
+    prefix = _join(os.path.realpath(account), ".orch-test")
+    if not _under(os.path.realpath(env), prefix):
+        return account
+    own = os.environ.get("USERPROFILE" if _is_windows() else "HOME")
+    return Path(os.path.realpath(own if own and _under(os.path.realpath(own), prefix) else env))
+
+
+def leaves_test_home(path: Path) -> bool:
+    """In a test instance: the path leads out of its personal home (a link back to the person's files). A
+    normal install is never one, so a person's own linked folders stay as they are."""
+    home = personal_home()
+    return home != account_home() and not _under(os.path.realpath(path), os.path.realpath(home))
 
 
 def guarded_home(root: Path) -> Path:
@@ -417,12 +444,6 @@ def check_dir(root: Path) -> Path:
     return home / CHECK_DIR
 
 
-def _healed_id(root: Path, create: bool) -> str:
-    """The workspace id as healed and bound by key_dir (the name of its key folder). A MAC uses this id, never
-    the raw .local-id read before healing. Refused when there is none."""
-    return key_dir(root, create=create).name
-
-
 BINDING_MISMATCH = (
     "Refused: this folder's key id belongs to another folder (it was copied or moved). "
     "Its keys stay where they are."
@@ -436,6 +457,11 @@ MOVE_HERE = "orch workspace move-here"
 MOVED_FROM = (
     "Refused: this folder's saved keys still belong to {old} (the folder was copied or moved). "
     "If you moved it here, run this yourself in a terminal in this folder: " + MOVE_HERE
+)
+ADDONS_OFF = (
+    "This folder was moved here from {old}, so its add-ons are off. Turn them on again: run "
+    + MOVE_HERE
+    + " yourself in a terminal in this folder."
 )
 COPY_OF = (
     "Refused: this folder is a copy of {old} (copied or moved, and that folder is still there), so its saved "
@@ -616,6 +642,20 @@ def _check_binding(root: Path, d: Path) -> None:
         raise BoundElsewhere(stored, d.name)
 
 
+def moved_words(old: str | None) -> str:
+    return ADDONS_OFF.format(old=old)
+
+
+def moved_message(root: Path) -> str | None:
+    """Why the add-ons this workspace lists are off, and the way out, when its folder was moved; else None."""
+    from orch import addons
+
+    if not addons.listed(root):
+        return None
+    state, old = binding_check(root)
+    return moved_words(old) if state == "moved" else None
+
+
 def binding_check(root: Path) -> tuple[str, str | None]:
     """Read-only (writes nothing, heals nothing): (state, old path). state: "here" (the key folder is bound to
     this folder), "moved", "copy" (old path set for both), "none" (no id or no key folder yet) or "unknown"
@@ -778,7 +818,10 @@ def _held_file(lock: Path, end: float):
     """The O_EXCL lock file itself, waited for until `end` (monotonic)."""
     while True:
         try:
-            os.close(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with contextlib.suppress(OSError):  # who holds it (ORCH-6422); empty: the 30 s rule alone
+                os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
             break
         except PermissionError:
             # Windows: a lock file another holder is deleting right now refuses O_EXCL with EACCES, not EEXIST
@@ -788,10 +831,8 @@ def _held_file(lock: Path, end: float):
                 raise Refused("The key store is busy. Try again.") from None
             time.sleep(0.02)
         except FileExistsError:
-            with contextlib.suppress(OSError):
-                if time.time() - lock.stat().st_mtime > 30:  # a crashed holder
-                    lock.unlink()
-                    continue
+            if _left_behind(lock) and _break_lock(lock):
+                continue
             if time.monotonic() > end:
                 raise Refused("The key store is busy. Try again.") from None
             time.sleep(0.02)
@@ -800,6 +841,42 @@ def _held_file(lock: Path, end: float):
     finally:
         with contextlib.suppress(OSError):
             lock.unlink()
+
+
+def _left_behind(lock: Path) -> bool:
+    """Nobody holds this lock any more: the process it names was ended, or it is older than 30 s."""
+    from orch.services import pid_alive
+
+    try:
+        if time.time() - lock.stat().st_mtime > 30:
+            return True
+        pid = int(lock.read_bytes())
+    except (OSError, ValueError):
+        return False
+    return pid > 1 and not pid_alive(pid)
+
+
+def _break_lock(lock: Path) -> bool:
+    """Remove a lock left behind. One waiter at a time, and it looks again first: a second one would
+    else remove the lock the first has just taken."""
+    guard = lock.with_name(lock.name + ".break")
+    try:
+        os.close(os.open(guard, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except OSError:
+        with contextlib.suppress(OSError):
+            if time.time() - guard.stat().st_mtime > 30:
+                guard.unlink()
+        return False
+    try:
+        if not _left_behind(lock):
+            return False
+        lock.unlink()
+        return True
+    except OSError:
+        return False
+    finally:
+        with contextlib.suppress(OSError):
+            guard.unlink()
 
 
 def _read_json(root: Path, path: Path, default):

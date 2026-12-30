@@ -2,6 +2,9 @@
 
 sites/<ticket>.json   the ticket's own site list (changed only by a person)
 sites/_workspace.json the workspace's permanent site list: it holds for every ticket (O-21, owner 28 Nov)
+                      both: "all": true while a person has "All sites" on (ORCH-6376); the list is kept and rests.
+                      An older version does not know the key, so there the list counts
+sites/asked/<ticket>.json  which of the ticket's cards about sites were acted on (ask.py)
 run/<ticket>/         the broker's 0700 folder: channel, state, network log, path of the temp profile
 shots/<ticket>/       pictures taken with orch browse shot
 """
@@ -68,32 +71,53 @@ def workspace_sites_file(root: Path) -> Path:
     return base(root) / "sites" / f"{WORKSPACE_LIST}.json"
 
 
-_READ: dict[
-    str, tuple[tuple[int, int], list[str]]
-] = {}  # file -> ((mtime_ns, size), its sites): see _read_sites
+# file -> ((mtime_ns, size, file number), (its sites, is "All sites" on, when that last changed)): see _read
+_READ: dict[str, tuple[tuple[int, int, int], tuple[list[str], bool, str]]] = {}
 
 
-def _read_sites(f: Path) -> list[str]:
-    """One stored list. Missing = empty; damaged = an error (the filter then allows nothing). The network filter
+def _read(f: Path) -> tuple[list[str], bool, str]:
+    """One stored list, its "All sites" switch and when that last changed. Missing = empty; damaged = an error (the filter then allows nothing). The network filter
     asks on every connection, so a file that did not change is not read and checked again (1,000 sites took
     4 ms each time); a damaged file is never kept."""
     try:
         st = f.stat()
     except OSError:
-        return []
+        return [], False, ""
     # a saved list is a new file (os.replace), so its file number changes even where times are coarse
     mark, hit = (st.st_mtime_ns, st.st_size, st.st_ino), _READ.get(str(f))
     if hit and hit[0] == mark:
-        return list(hit[1])
+        sites, every, at = hit[1]
+        return list(sites), every, at
     doc = json.loads(f.read_text(encoding="utf-8"))
     sites = doc.get("sites", []) if isinstance(doc, dict) else None
     if not isinstance(sites, list) or not all(isinstance(s, str) for s in sites):
         raise ValueError('the file must hold {"sites": ["example.com", ...]}')
+    every, at = doc.get("all", False), doc.get("all_at", "")
+    if not isinstance(every, bool) or not isinstance(at, str):  # never "on" by an odd value
+        raise ValueError('"all" must be true or false')  # noqa: TRY004 - a damaged list, as above
     out = [netcheck.norm_site(s) for s in sites]
     if len(_READ) > 256:
         _READ.clear()
-    _READ[str(f)] = (mark, out)
-    return list(out)
+    _READ[str(f)] = (mark, (out, every, at))
+    return list(out), every, at
+
+
+_FILE_BUSY = os.name == "nt"
+FILE_BUSY_SECONDS = 5.0
+
+
+def _replace(src, dst) -> None:
+    """os.replace; Windows refuses it while a reader holds the target open (the filter reads the site list on
+    every connection, every status call reads state.json): try again briefly. Like orch.procs.replace, kept
+    here because the broker also runs in a Python without the core."""
+    end = time.monotonic() + FILE_BUSY_SECONDS
+    while True:
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if not _FILE_BUSY or time.monotonic() > end:
+                raise
+            time.sleep(0.005)
 
 
 def _replace_text(f: Path, text: str) -> None:
@@ -103,7 +127,7 @@ def _replace_text(f: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             out.write(text)
-        os.replace(tmp, f)
+        _replace(tmp, f)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -153,27 +177,59 @@ else:
         fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
-def _write_sites(f: Path, sites: list[str]) -> None:
+def _write_sites(f: Path, sites: list[str], every: bool | None = None) -> None:
+    """every: None keeps the switch as it is; a damaged file had none on."""
     if len(set(sites)) > MAX_SITES:
         raise ValueError(f"a site list holds at most {MAX_SITES} sites")
+    try:
+        _old, was, at = _read(f)
+    except (ValueError, OSError):
+        was, at = False, ""
+    if every is not None and every != was:
+        was, at = every, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    doc: dict = {"sites": sorted(set(sites))}
+    if was:
+        doc["all"] = True
+    if at:
+        doc["all_at"] = at
     _private(f.parent)
-    _replace_text(f, json.dumps({"sites": sorted(set(sites))}, indent=1) + "\n")
+    _replace_text(f, json.dumps(doc, indent=1) + "\n")
 
 
 def load_ticket_sites(root: Path, tid: str) -> list[str]:
     """The ticket's own extra sites (without the workspace's list)."""
-    return _read_sites(sites_file(root, tid))
+    return _read(sites_file(root, tid))[0]
 
 
 def load_workspace_sites(root: Path) -> list[str]:
     """The workspace's permanent list: these sites may open for every ticket."""
-    return _read_sites(workspace_sites_file(root))
+    return _read(workspace_sites_file(root))[0]
+
+
+def own_switch(root: Path, tid: str | None) -> tuple[bool, str]:
+    """("All sites" is on in this one list, when that last changed); tid None: the workspace's."""
+    _sites, every, at = _read(sites_file(root, tid) if tid else workspace_sites_file(root))
+    return every, at
+
+
+def all_sites(root: Path, tid: str | None = None) -> str | None:
+    """Where "All sites" is on for this ticket: "workspace" (for every ticket), "ticket", or None. A damaged list
+    is an error, as in load_sites."""
+    if own_switch(root, None)[0]:
+        return "workspace"
+    return "ticket" if tid and own_switch(root, tid)[0] else None
+
+
+def rule(root: Path, tid: str) -> tuple[list[str], bool]:
+    """What the network filter asks on every connection: the sites this ticket may open, and whether every site
+    may. Both lists are read whatever the switch says: a damaged one allows nothing."""
+    sites = load_sites(root, tid)
+    return sites, all_sites(root, tid) is not None
 
 
 def load_sites(root: Path, tid: str) -> list[str]:
     """The sites this ticket's browser may open: the workspace's permanent list and the ticket's own, each
-    once. This is what the network filter asks on every connection. A damaged list is an error (the filter
-    then allows nothing)."""
+    once, whether or not "All sites" is on. A damaged list is an error (the filter then allows nothing)."""
     return sorted(set(load_workspace_sites(root)) | set(load_ticket_sites(root, tid)))
 
 
@@ -185,13 +241,13 @@ def sites_by_source(root: Path, tid: str | None = None) -> list[dict]:
     return [{"site": s, "source": "workspace" if s in ws else "ticket"} for s in sorted(ws | own)]
 
 
-def save_sites(root: Path, tid: str, sites: list[str]) -> None:
-    """Write the ticket's own list."""
-    _write_sites(sites_file(root, tid), sites)
+def save_sites(root: Path, tid: str, sites: list[str], every: bool | None = None) -> None:
+    """Write the ticket's own list. every: turn its "All sites" on or off; None leaves it."""
+    _write_sites(sites_file(root, tid), sites, every)
 
 
-def save_workspace_sites(root: Path, sites: list[str]) -> None:
-    _write_sites(workspace_sites_file(root), sites)
+def save_workspace_sites(root: Path, sites: list[str], every: bool | None = None) -> None:
+    _write_sites(workspace_sites_file(root), sites, every)
 
 
 def write_state(run: Path, doc: dict) -> None:
@@ -268,7 +324,14 @@ def clean_leftovers(run: Path) -> None:
 
 
 def forget_run(run: Path) -> None:
-    for name in ("profile.path", "channel.json"):
+    """Drop what points at an ended broker. profile.path stays while its temp folder is still there (Windows: the
+    browser was still running and held it), so the next start deletes it (clean_leftovers)."""
+    f = run / "profile.path"
+    try:
+        left = Path(f.read_text(encoding="utf-8").strip()).is_dir()
+    except OSError:
+        left = False
+    for name in ("channel.json",) if left else ("profile.path", "channel.json"):
         (run / name).unlink(missing_ok=True)
     s = socket_path(run)
     try:

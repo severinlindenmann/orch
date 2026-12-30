@@ -36,11 +36,23 @@
   const TICKETS = {label: 'Open tickets', href: '/#tickets', target: '_top'};  // where helpers make files: the one next step of an empty page
   // Folds accents one character at a time, so the folded text keeps its length (marks land on the right letters)
   const fold = s => { let o = ''; for (const ch of String(s)) { const b = ch.normalize('NFD')[0].toLowerCase(); o += ch.length === 1 && b.length === 1 ? b : ch; } return o; };
+  // The same text with ä, ö, ü as ae, oe, ue ("zuerich" finds Zürich, index.spelled), and for each letter of it the place
+  // it has in the text, so the mark covers the word as it is written.
+  const spell = text => {
+    let out = ''; const at = [];
+    [...String(text)].reduce((i, ch) => {
+      const two = {ä: 'ae', ö: 'oe', ü: 'ue'}[ch.toLowerCase()] || fold(ch);
+      out += two; for (const _ of two) at.push(i);
+      return i + ch.length;
+    }, 0);
+    return {out, at};
+  };
+  const holds = (text, w) => fold(text).includes(w) || spell(text).out.includes(w);
   // Hidden technical folders and files (a name that starts with a dot) come after the person's own ones (ORCH-2526).
   const dotLast = (a, b) => (a.startsWith('.') ? 1 : 0) - (b.startsWith('.') ? 1 : 0);
   const leaf = path => path === '' ? (S.status.workspace || 'Your folders') : path.split('/').pop();
   const fileUrl = u => Frame.url(P + '/' + u);
-  const VERSION = /^(.+?)[-_ .]?v(?:ersion)?[-_ ]?(\d{1,3})$/i;
+  const VERSION = /^(.+?)[-_ .]v(?:ersion)?[-_ ]?(\d{1,3})$/i;  // as index.py VERSION: nov2.md is a name, not a version
   const versionOf = name => { const m = /^(.*?)(?:\.([^.]+))?$/.exec(name), v = VERSION.exec(m[1]); return v ? {key: v[1].toLowerCase() + '.' + (m[2] || '').toLowerCase(), n: +v[2]} : null; };
 
   async function api(path, opts) {
@@ -181,19 +193,21 @@
   const fileRows = () => S.rows.filter(r => r.type === 'file').map(r => r.f);
 
   // ---- marking the words found (nodes only, never innerHTML)
-  const words = () => fold(S.q).split(/\s+/).filter(Boolean);
+  const words = () => fold(S.q).split(/[\s"“”„«»]+/).filter(Boolean);  // quote marks are not looked for (index.QUOTES)
   function marked(text, ws, cls) {
     const span = el('span', cls), f = fold(text); let at = 0;
     if (f.length !== text.length) { span.textContent = text; return span; }  // folding changed the length: no marks
     const hits = [];
     ws.forEach(w => { let i = f.indexOf(w); while (w && i >= 0) { hits.push([i, i + w.length]); i = f.indexOf(w, i + w.length); } });
+    const typed = spell(text);
+    if (typed.out.length !== text.length) ws.forEach(w => { let i = typed.out.indexOf(w); while (w && i >= 0) { hits.push([typed.at[i], typed.at[i + w.length - 1] + 1]); i = typed.out.indexOf(w, i + w.length); } });
     hits.sort((a, b) => a[0] - b[0]).forEach(([a, b]) => { if (a < at) return; span.append(text.slice(at, a)); span.append(el('mark', '', text.slice(a, b))); at = b; });
     span.append(text.slice(at)); return span;
   }
   function markInside(root, ws) {
     if (!root || !ws.length) return;
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
-    while (w.nextNode()) if (ws.some(x => fold(w.currentNode.nodeValue).includes(x))) nodes.push(w.currentNode);
+    while (w.nextNode()) if (ws.some(x => holds(w.currentNode.nodeValue, x))) nodes.push(w.currentNode);
     nodes.slice(0, 200).forEach(n => n.replaceWith(...marked(n.nodeValue, ws).childNodes));
     const first = root.querySelector('mark'); if (first) requestAnimationFrame(() => { const b = first.closest('.result-body') || root; b.scrollTop = Math.max(0, first.offsetTop - b.offsetTop - 24); });
   }
@@ -470,7 +484,7 @@
         const twin = !u.v && count[f.title] > 1 ? ' · ' + dayTime(f) : '';
         const name = u.v ? f.title + ' · version ' + f._v + (older ? ', ' + older + ' older' : '') : f.title + twin;
         u.files.forEach((x, i) => order.push({f: x, name: u.v ? x.title + ' · version ' + x._v + ' of ' + u.files.length + (i ? ' (older)' : '') : x.title + twin}));
-        const card = lazyCard(f, name, f.name, () => openOverlay(order, order.findIndex(o => o.f === f)));
+        const card = lazyCard(f, name, f.name, () => openPdf(f) || openOverlay(order, order.findIndex(o => o.f === f)));
         const wrap = el('div', 'files-card' + (older ? ' files-stack' : '')); wrap.append(card); grid.append(wrap);
       });
       box.append(head, grid); host.append(box);
@@ -481,6 +495,13 @@
       more.onclick = async () => { S.shown += SHOW_STEP; more.disabled = true; await draw(); };
       host.append(more);
     }
+  }
+  // Open on a PDF: its own tab. This page runs in a closed frame, where no browser shows a PDF. Asked for before
+  // anything is waited for, so the browser still counts it as the person's click.
+  function openPdf(f) {
+    if (!f || f.kind !== 'pdf' || f.private || f.size > SERVE_MAX || !f.size) return false;
+    const a = el('a'); a.href = fileUrl('api/file?p=' + encodeURIComponent(f.path)); a.target = '_blank'; a.rel = 'noopener'; a.click();
+    return true;
   }
   async function openOverlay(order, index) {
     const items = await Promise.all(order.map(o => getPreview(o.f).then(got => itemFrom(o.f, got, o.name, o.f.name + ' · ' + o.f.word + ' · ' + sizeText(o.f.size) + ' · ' + when(o.f.changed) + ' · ' + whereWords(o.f)))));
@@ -613,11 +634,11 @@
     drawPos();
     if (S.more && S.at.get(key) > S.rows.length - 40) loadMore();
   }
-  function openBig() {
+  function openBig(e) {
     const r = selRow(); if (!r) return;
     if (r.type === 'folder') return openFolder(r.path);
     const list = fileRows().filter(f => !f.private), at = list.indexOf(r.f);
-    if (at < 0) return;
+    if (at < 0 || (e !== 'address' && openPdf(r.f))) return;  // from the address there is no click: a tab would be blocked
     const from = Math.max(0, at - 10), part = list.slice(from, at + 11);  // the neighbours for ← →, not the whole folder
     openOverlay(part.map(f => ({f, name: f.title})), at - from);
   }
@@ -743,10 +764,11 @@
     }
     if (params.get('view') === 'grid' || params.get('view') === 'list') S.view = S.userView = params.get('view');
     if (params.get('q')) { S.q = params.get('q'); q.value = S.q; }
+    else if (q.value) S.q = q.value;  // typed while the page was still loading
     await draw();
     if (params.get('pane')) pane(params.get('pane'));
     if (params.get('pick')) { const r = S.rows.find(x => x.type === 'file' && x.f.name === params.get('pick')); if (r) { select(r.key); if (phone()) pane('preview'); } }
-    if (params.get('big')) openBig();
+    if (params.get('big')) openBig('address');
     if (params.get('about')) $('#files-about').open = true;
   }
   // This page is a whole app: the dashboard lets its frame fill the page (no extra margins)

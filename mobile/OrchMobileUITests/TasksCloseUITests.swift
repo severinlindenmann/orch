@@ -7,11 +7,11 @@ final class TasksCloseUITests: XCTestCase {
     @MainActor
     func testTasksSheetCloseIsAnAccessibleButton() {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES",
+        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES",
                                "-openChat", "ws_reports001", "-openTicket", "t_9k2m4q"]
         app.launch()
         let toggle = app.descendants(matching: .any)["tasks-toggle"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 20))
+        XCTAssertTrue(toggle.waitToTap(timeout: 20))
         toggle.tap()
         let close = app.buttons["tasks-close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10), "close button exposed as a button")

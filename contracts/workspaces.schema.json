@@ -78,7 +78,9 @@
         "can_send": { "$ref": "#/$defs/can", "description": "What THIS workspace may send to it (pair rule self → it)" },
         "accepts_from": { "$ref": "#/$defs/can", "description": "What it may send to THIS workspace (pair rule it → self)" },
         "signing_key": { "oneOf": [{ "$ref": "#/$defs/signing_key" }, { "type": "null" }], "description": "The public key it registered with the relay (relay-api.md, Signing key). A HINT only: a receiver trusts a key after a person accepted its fingerprint, never because the relay lists it. null or missing = none registered yet" },
-        "signing_key_state": { "oneOf": [{ "$ref": "#/$defs/signing_key_state" }, { "type": "null" }], "description": "What the relay knows about that key (relay-api.md, Signing keys: change and withdraw). A HINT only, like signing_key: a broken relay can hide a withdrawal. null = no key" }
+        "signing_key_state": { "oneOf": [{ "$ref": "#/$defs/signing_key_state" }, { "type": "null" }], "description": "What the relay knows about that key (relay-api.md, Signing keys: change and withdraw). A HINT only, like signing_key: a broken relay can hide a withdrawal. null = no key" },
+        "partner": { "type": "object", "required": ["name", "relay_id"], "description": "ORCH-3386: this is a workspace of another company, reached over a relay partner (relay-partners.md section 10); name = the partner. Its texts are outside data and only plain texts can go to it. Missing = a workspace of this relay",
+          "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 80 }, "relay_id": { "type": "string", "pattern": "^rl_[a-z0-9]{10}$" } } }
       }
     }
   }

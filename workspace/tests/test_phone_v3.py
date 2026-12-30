@@ -4,6 +4,7 @@ attachments / voice / location / feedback in, the speak hint, artifact ids, ques
 (contracts/relay-api.md "Phone app v3", message.schema.json, vectors/phone-v3-v1.json)."""
 
 import json
+import os
 from pathlib import Path
 
 import jsonschema
@@ -161,7 +162,10 @@ def test_working_for_a_new_topic_once_its_run_exists(proj, run, conn):
     run("relay", "inbox")
     (t,) = tickets_listed(run)
     assert not [m for m in conn.sent if m["body"].get("update", {}).get("kind") == "working"]
-    runs.claim(proj, t["id"], "agent:claude", "claude")
+    rid = runs.claim(proj, t["id"], "agent:claude", "claude")["run"]
+    run("relay", "inbox")  # ORCH-6641: claimed, but no process yet, so the start may still fail
+    assert not [m for m in conn.sent if m["body"].get("update", {}).get("kind") == "working"]
+    runs.set_process_fields(proj, t["id"], rid, agent_pid=os.getpid())
     run("relay", "inbox")
     w = [m for m in conn.sent if m["body"].get("update", {}).get("kind") == "working"]
     assert len(w) == 1 and w[0]["reply_to"] == M1 and w[0]["ticket"] == t["id"]
@@ -958,6 +962,31 @@ def test_phone_free_text_answer_to_a_question_with_options_is_applied(proj, run,
     qq = t["questions"][0]
     assert qq["answer"] == "Neither, use a UNIX epoch" and qq["via"] == "phone"
     assert t["status"] == "ready" and t["waiting_on"] is None
+
+
+@pytest.mark.parametrize("option", ["Pay by transfer " + "x" * 205, "-10 % for everyone", "y" * 2000])
+def test_a_long_option_is_answered_from_the_phone(proj, run, new_ticket, conn, option):
+    """ORCH-4882: the phone answers a plain question with the option's whole text; it arrives uncut."""
+    tid = new_ticket()
+    run("ask", tid, "How do we pay?", f"--option={option}", "--option", "Ask finance first", "--phone")
+    q = conn.sent[0]
+    assert q["body"]["options"][0] == option and "digest" not in q["body"]
+    conn.inbox.append(
+        {
+            "schema": "orch.msg/1",
+            "id": "m_answer0000004882",
+            "from": PHONE,
+            "to": WS,
+            "type": "answer",
+            "created_at": "2026-11-06T10:00:00Z",
+            "ticket": tid,
+            "reply_to": q["id"],
+            "body": {"question_id": "q1", "answer": option, "answered_by": "human:severin"},
+        }
+    )
+    code, out, err = run("relay", "inbox")
+    assert code == 0 and "answered q1" in out, (out, err)
+    assert json.loads(run("ticket", "show", tid, "--json")[1])["questions"][0]["answer"] == option
 
 
 def test_a_share_into_the_inbox_waits_and_reaches_no_helper(proj, run, conn):

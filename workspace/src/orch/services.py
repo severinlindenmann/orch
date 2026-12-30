@@ -19,10 +19,11 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, detach, launchenv, procs, skills
+from orch import addons, detach, launchenv, procs, skills, startguard
 from orch.errors import Refused
 
 _local = threading.local()  # lock depth per thread: reentrant inside one thread only
+WINDOWS = os.name == "nt"
 
 
 @contextlib.contextmanager
@@ -188,7 +189,12 @@ def running(strict: bool = False) -> list[dict]:
         return []
     alive = [e for e in entries if pid_alive(e["pid"])]
     if len(alive) != len(entries):
-        _save(alive)
+        up = {(e["workspace"], e["addon"]) for e in alive}
+        for e in entries:
+            if (e["workspace"], e["addon"]) not in up:
+                _drop_heartbeat(Path(e["workspace"]), e["addon"])
+        with contextlib.suppress(OSError):  # only tidying (a full disk): they drop on a later look
+            _save(alive)
     return alive
 
 
@@ -238,6 +244,11 @@ def _services(root: Path) -> dict[str, dict]:
     return {n: m for n, m in sorted(addons.active_manifests(root).items()) if m["background"]}
 
 
+def background(root: Path) -> list[str]:
+    """The names of the add-ons that are on here and have a background process."""
+    return list(_services(root))
+
+
 def _command_line(pid: int) -> str | None:
     """The command line of a process of THIS user, or None (another user, gone, or it can't be read)."""
     try:
@@ -269,8 +280,14 @@ def _retire(root: Path, stopped: list[str] | None = None) -> list[str]:
     it is that add-on's background process for this folder (`-m orch_<name> --dir <folder> serve|run|watch`),
     then dropped from the list. Lines for what was done; `stopped` gets the add-on names."""
     root = root.resolve()
+    if addons.list_problem(root):  # "nothing is on" is not known: no process is stopped for it (ORCH-5552)
+        return []
     keep, lines = _services(root), []
     on = set(addons.active(root))
+    bad = addons.consent_problem(root)  # "off" may be only a lost entry: no process is stopped for it
+    if bad and not bad["off"]:  # which ones went off is not known (ORCH-5696)
+        return lines
+    keep = {*keep, *(bad["off"] if bad else ())}
     entries = running()
     gone: set[int] = set()
     for e in entries:
@@ -331,6 +348,9 @@ def _default_signals() -> None:
             signal.signal(getattr(signal, sig), signal.SIG_DFL)
 
 
+# s an add-on's `start` may take: longer than its own waits (dashboard: 30 s for its port, 60 s for the first
+# answer), so a slow start works, or the add-on says itself why not (ORCH-6486: ended after 60 s before)
+START_LIMIT = 120
 RESTART_ENV = "ORCH_SERVICE_RESTART"  # set to "1" on the stop of a restart: the add-on comes straight back
 
 
@@ -359,13 +379,17 @@ def _call(
     if sub == "start":
         # under launchd / systemd, so what it starts never belongs to the terminal (ORCH-3317)
         try:
-            r = detach.run(argv, root, env, 60)
+            r = detach.run(argv, root, env, START_LIMIT)
         except detach.TimedOut:
-            return {"error": f"'{name} {sub}' did not answer within 60 seconds."}
+            return {"error": f"'{name} {sub}' did not answer within {START_LIMIT} seconds."}
         if r is not None:
             return _answer(r.returncode, r.stdout, r.stderr, sub)
+    limit = START_LIMIT if sub == "start" else 60
+    # Windows: subprocess.run's timeout ends only the venv launcher and then waits, without a limit, for the
+    # real Python that still holds the output (ORCH-6675, as ORCH-3072)
+    run = procs.run_within if WINDOWS else subprocess.run
     try:
-        r = subprocess.run(
+        r = run(
             argv,
             cwd=root,
             env=env,
@@ -373,12 +397,12 @@ def _call(
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=60,
+            timeout=limit,
             stdin=subprocess.DEVNULL,
             **({"preexec_fn": _default_signals} if os.name != "nt" else {}),
         )
     except subprocess.TimeoutExpired:
-        return {"error": f"'{name} {sub}' did not answer within 60 seconds."}
+        return {"error": f"'{name} {sub}' did not answer within {limit} seconds."}
     return _answer(r.returncode, r.stdout, r.stderr, sub)
 
 
@@ -404,19 +428,19 @@ def _answer(returncode: int, stdout: str, stderr: str, sub: str) -> dict:
 _BIDI = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
-def _printable(v: object) -> str:
+def _printable(v: object, most: int = 200) -> str:
     """Add-on text for the terminal: no control characters (no escape sequences, also C1 ones) and no
-    direction overrides, at most 200 characters."""
+    direction overrides, at most `most` characters."""
     return "".join(c for c in str(v) if c.isprintable() and not 0x80 <= ord(c) <= 0x9F and c not in _BIDI)[
-        :200
+        :most
     ]
 
 
 def _workspace_root(root: Path) -> Path:
     if not (root / ".orch").is_dir():
-        raise Refused(
-            "No orch workspace here (no .orch/ folder). Go to your workspace folder, or run: orch init"
-        )
+        from orch import nextstep
+
+        raise Refused(nextstep.NOT_SET_UP)
     return root
 
 
@@ -430,6 +454,7 @@ def start(
     retire=False: an additive start (orch Companion) never stops anything, not even a retired add-on's
     process."""
     with locked():
+        startguard.step("getting ready")  # waiting for another start or stop had its own limit
         return _start(root, only, envs or {}, retire)
 
 
@@ -510,8 +535,57 @@ def _stop_low(root: Path, only: set[str] | None) -> None:
             continue
         mods = _services(root) if mods is None else mods
         if e["addon"] in mods:
+            startguard.step(f"restarting {e['addon']}")
             with contextlib.suppress(Exception):  # it keeps running as it is; the start below reports it
                 _call(root, e["addon"], mods[e["addon"]], "stop", restart=True)
+
+
+def _entry(
+    root: Path, row: dict, old: dict | None, files: str | None, launch: dict[str, str] | None = None
+) -> dict:
+    """The record of a running service. `old`: its record when it is still the same process. `launch`: the
+    recorded launch environment it was started with (a restart)."""
+    if old and old.get("env") and launch is None:
+        env = launchenv.clean(old["env"])  # already running: its record stays (size-limited)
+    else:
+        used = launchenv.apply(dict(os.environ), launch or {})
+        env = launchenv.capture(launchenv.service_env(used, launchenv.own_dirs(addons.orch_bin())))
+    # still the same process: its record stays (unknown for a service an older orch started)
+    inst = old.get("install") if old else install_id()
+    return {
+        "workspace": str(root),
+        "name": root.name,
+        "addon": row["addon"],
+        "pid": row["pid"],
+        **({"url": row["url"]} if row.get("url") else {}),
+        "started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "env": env,
+        **({"install": inst} if isinstance(inst, str) else {}),
+        **({"files": files} if isinstance(files, str) else {}),
+    }
+
+
+def note_started(root: Path, name: str) -> None:
+    """`orch <add-on> start` or `restart` went well: its process joins the list of running services, as after
+    `orch start` (#6761: status and the health check called it "not running" while it ran, and an update never
+    restarted it). The add-on's own `status` says what runs; nothing is started here. Best effort: the add-on
+    runs either way, so a busy or unreadable list never fails its start."""
+    root = root.resolve()
+    m = _services(root).get(name)
+    if m is None:
+        return
+    with contextlib.suppress(Refused, OSError), locked(timeout=10):
+        res = _call(root, name, m, "status")
+        if res.get("running") is not True or not pid_alive(res.get("pid")):
+            return
+        row = {"addon": name, "pid": res["pid"], "url": local_url(res.get("url"))}
+        listed = running(strict=True)
+        others = [e for e in listed if e["workspace"] != str(root) or e["addon"] != name]
+        if any(e not in others and e["pid"] == row["pid"] for e in listed):
+            return  # it ran already and is listed
+        _save([*others, _entry(root, row, None, _files_digest(m))])
+        if port := _url_port(row["url"]):
+            _remember_ports({name: port}, root)
 
 
 def _start(
@@ -519,6 +593,7 @@ def _start(
 ) -> list[dict]:
     """Start the background process of every active add-on here. One row per add-on."""
     root = _workspace_root(root).resolve()
+    addons.list_readable(root, "Nothing was started.")  # else "Nothing to start" and no more (ORCH-5552)
     skills.ensure_gitignore(root)  # .orch/run/ (runtime files of the add-ons) stays out of git
     running(strict=True)  # refuses before anything stops or starts when the list can't be read (ORCH-3981)
     if retire:
@@ -529,9 +604,11 @@ def _start(
     entries = [
         e for e in before if e["workspace"] != str(root) or (only is not None and e["addon"] not in only)
     ]
+    handled: set[str] = set()
     for name, m in _services(root).items():
         if only is not None and name not in only:
             continue
+        startguard.step(f"starting {name}")
         res = _call(root, name, m, "start", envs.get(name))
         row = {"addon": name, "running": bool(res.get("running")) and "error" not in res}
         if res.get("off") is True and not row["running"]:
@@ -544,6 +621,8 @@ def _start(
             row["error"] = _printable(res["error"])
         if res.get("warning"):
             row["warning"] = _printable(res["warning"])
+        if row["running"] and (not_working := problems(root, name, row.get("pid"))):
+            row["problems"] = not_working
         rows.append(row)
         if row["running"] and isinstance(row.get("pid"), int):
             old = next((e for e in before if e["workspace"] == str(root) and e["addon"] == name), None)
@@ -552,29 +631,16 @@ def _start(
             if same and _older_files(m, row["pid"], files):
                 late = f"{name} runs older files than are installed; {addons.RESTART_BY_HAND} {root}"
                 row["warning"] = f"{row['warning']} {late}" if row.get("warning") else late
-            if old and old.get("pid") == row["pid"] and old.get("env") and name not in envs:
-                launch = launchenv.clean(old["env"])  # already running: its record stays (size-limited)
-            else:
-                used = launchenv.apply(dict(os.environ), envs.get(name, {}))
-                launch = launchenv.capture(launchenv.service_env(used, launchenv.own_dirs(addons.orch_bin())))
-            entries.append(
-                {
-                    "workspace": str(root),
-                    "name": root.name,
-                    "addon": name,
-                    "pid": row["pid"],
-                    **({"url": row["url"]} if row.get("url") else {}),
-                    "started_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                    "env": launch,
-                    # still the same process: its record stays (unknown for a service an older orch started)
-                    **(
-                        {"install": inst}
-                        if isinstance(inst := (old.get("install") if same and old else install_id()), str)
-                        else {}
-                    ),
-                    **({"files": files} if isinstance(files, str) else {}),
-                }
-            )
+            entries.append(_entry(root, row, old if same else None, files, envs.get(name)))
+            handled.add(name)
+            # at once, with the not yet handled ones as they were: a start that gives up later
+            # (startguard) leaves what already runs on the list
+            rest = [
+                e
+                for e in before
+                if e["workspace"] == str(root) and e["addon"] not in handled and e not in entries
+            ]
+            _save(entries + rest)
     _save(entries)
     _remember_ports(
         {r["addon"]: p for r in rows if r.get("running") and (p := _url_port(r.get("url")))}, root
@@ -585,6 +651,7 @@ def _start(
 
 def stop(root: Path, only: set[str] | None = None, restart: bool = False) -> list[dict]:
     with locked():
+        startguard.step("stopping")
         return _stop(root, only, restart)
 
 
@@ -592,6 +659,9 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
     """Stop every background process of this workspace. An add-on that is no longer on here is not run:
     its process sees that and ends by itself. `restart`: they are started again right after (see _call)."""
     root = root.resolve()
+    # which processes belong to an add-on that is on is not known: none would be stopped, and all of them
+    # would leave the list of running ones (ORCH-5552)
+    addons.list_readable(root, "Nothing was stopped.")
     workspace_rows(root)  # notes that they were running now
     orphans: list[str] = []
     _retire(root, orphans)
@@ -600,6 +670,7 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
     for name, m in _services(root).items():
         if only is not None and name not in only:
             continue
+        startguard.step(f"stopping {name}")
         res = _call(root, name, m, "stop", restart=restart)
         row = {"addon": name, "stopped": bool(res.get("stopped"))}
         if "error" in res:
@@ -620,15 +691,16 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
         listed = running(strict=True)
     except Refused:  # unreadable right now: never saved over; the stopped ones' dead pids drop later
         return rows
-    _save(
-        [
-            e
-            for e in listed
-            if e["workspace"] != str(root)
-            or (only is not None and e["addon"] not in only)
-            or e["addon"] in failed
-        ]
-    )
+    with contextlib.suppress(OSError):  # a full disk: they are stopped, their dead pids drop later
+        _save(
+            [
+                e
+                for e in listed
+                if e["workspace"] != str(root)
+                or (only is not None and e["addon"] not in only)
+                or e["addon"] in failed
+            ]
+        )
     return rows
 
 
@@ -690,7 +762,57 @@ def _idle(root: Path, name: str) -> bool:
         return False
 
 
+def problems(root: Path, name: str, pid: object) -> list[dict]:
+    """What a running add-on says does not work since its start, [{"fact", "next"}] in plain words (ORCH-4446:
+    a port it could not open): `.orch/run/<name>/problems.json` = {"pid", "problems"}. It counts only for the
+    process that runs now. Text for the person, nothing is started or stopped because of it."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name) or not isinstance(pid, int):
+        return []
+    try:
+        d = json.loads((root / ".orch" / "run" / name / "problems.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(d, dict) or d.get("pid") != pid or not isinstance(d.get("problems"), list):
+        return []
+    return [
+        {"fact": _printable(p["fact"], 400), "next": _printable(p.get("next") or "", 300)}
+        | ({"address": p["address"]} if isinstance(p.get("address"), str) else {})
+        for p in d["problems"][:5]
+        if isinstance(p, dict) and isinstance(p.get("fact"), str)
+    ]
+
+
+def network_problems(root: Path, name: str, pid: object) -> list[str]:
+    """The lines of `problems` that are about the address for other computers, for whoever is about to send a
+    person there (ORCH-5419). [] when that is off. An older all-addresses setting also opens 127.0.0.1: the
+    network address is open without it, so its failure does not count."""
+    from orch import config
+
+    try:
+        table = config.read(root).get(name)
+    except Refused:
+        return []
+    if not isinstance(table, dict) or not table.get("listen"):
+        return []
+    local = str(table["listen"]).startswith("127.")  # behind a gateway: 127.0.0.1 is the address
+    found = [p for p in problems(root, name, pid) if local or p.get("address") != "127.0.0.1"]
+    return problem_lines({"problems": found})
+
+
+def problem_lines(row: dict) -> list[str]:
+    return [f"{p['fact']} {p['next']}".strip() for p in row.get("problems") or []]
+
+
 HEARTBEAT_MAX_S = 120  # an add-on loop that touched its heartbeat file this recently is alive
+_HEARTBEAT_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
+
+
+def _drop_heartbeat(root: Path, name: str) -> None:
+    """ORCH-5109: a listed process is gone, so the heartbeat it left behind counts no more (it read as running
+    for two more minutes). A loop started by hand beside it touches the file again with its next round."""
+    if _HEARTBEAT_NAME.fullmatch(name):
+        with contextlib.suppress(OSError):
+            root.joinpath(".orch", "run", name, "alive").unlink()
 
 
 def _heartbeat(root: Path, name: str) -> bool:
@@ -698,7 +820,7 @@ def _heartbeat(root: Path, name: str) -> bool:
     running services. An add-on loop may touch `.orch/run/<add-on>/alive` while it works: younger than
     HEARTBEAT_MAX_S means alive. A few seconds "in the
     future" count as now (Windows: a file's time can be a little ahead of time.time())."""
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
+    if not _HEARTBEAT_NAME.fullmatch(name):
         return False
     try:
         age = time.time() - root.joinpath(".orch", "run", name, "alive").stat().st_mtime

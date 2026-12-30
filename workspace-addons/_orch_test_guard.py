@@ -1,5 +1,5 @@
 """Shared by every add-on test tree (imported from each tests/conftest.py): no test may touch the real user's
-~/.orch-tool.
+~/.orch-tool, or the real workspace the run was started from (workspace/tests/workspace_guard.py).
 
 * `isolated_orch_home` (autouse): HOME/USERPROFILE and ORCH_HOME point into a private temp folder and
   ORCH_HOME_STRICT=1 for EVERY test (an unset ORCH_HOME is then an error, never a fallback to the real folder).
@@ -50,6 +50,15 @@ svc_guard = sys.modules.get("orch_svc_guard") or importlib.util.module_from_spec
 if "orch_svc_guard" not in sys.modules:
     sys.modules["orch_svc_guard"] = svc_guard
     _svc_spec.loader.exec_module(svc_guard)
+
+_ws_spec = importlib.util.spec_from_file_location(
+    "orch_workspace_guard", Path(__file__).resolve().parents[1] / "workspace" / "tests" / "workspace_guard.py"
+)
+workspace_guard = sys.modules.get("orch_workspace_guard") or importlib.util.module_from_spec(_ws_spec)
+if "orch_workspace_guard" not in sys.modules:
+    sys.modules["orch_workspace_guard"] = workspace_guard
+    _ws_spec.loader.exec_module(workspace_guard)
+workspace_guard.start()  # ORCH-4788: a helper's ORCH_ROOT never reaches a test, writes there are refused
 
 
 def _real_home() -> Path:
@@ -114,12 +123,16 @@ def isolated_orch_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(fake))
     monkeypatch.setenv("ORCH_HOME", str(fake / "toolhome"))  # under the faked home = a trusted folder
     monkeypatch.setenv("ORCH_HOME_STRICT", "1")
+    monkeypatch.setenv("ORCH_NO_DETACHED_CLEAN", "1")  # no clean-up that outlives its test
     if "orch.addons" in sys.modules:
         monkeypatch.setattr(sys.modules["orch.addons"], "real_home", lambda: fake)
     if "orch.adapters" in sys.modules:
         agent_guard.wrap_find_binary(sys.modules["orch.adapters"])
     agent_guard.apply(monkeypatch, fake)  # never a real agent tool here (one unpacks ~350 MB per start)
+    workspace_guard.hits()
     yield
+    if real := workspace_guard.hits():
+        pytest.fail("; ".join(real))
     bad = agent_guard.check(fake)
     if bad:
         pytest.fail(f"this test reached a real agent tool: {bad}. Stub it (a fake program on PATH).")
@@ -150,3 +163,76 @@ def check_real_home(session) -> None:
             "\nREAL ~/.orch-tool CHANGED during the test session:\n  " + "\n  ".join(changed), file=sys.stderr
         )
         session.exitstatus = 1
+
+
+def page_tests(tests: Path) -> list[Path]:
+    """The page tests of an add-on (its own *.test.js files), for a parametrized test that calls `run_page_test`:
+    so they run wherever the add-on's Python tests run, a new file too (ORCH-6577)."""
+    return sorted(p for p in tests.iterdir() if p.name.endswith((".test.js", ".test.mjs", ".test.cjs")))
+
+
+def run_page_test(file: Path) -> None:
+    """One page test file with node. A computer without node skips it; a check on GitHub never does."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        assert not os.environ.get("CI"), "node is missing on this runner, so no page test would run"
+        pytest.skip("node is not installed")
+    out = subprocess.run(
+        [node, "--test", str(file)], check=False, capture_output=True, encoding="utf-8", timeout=120
+    )
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+# Starts a server's real command and hands the stop signal to one of its side threads, as Linux does now and
+# then while that thread starts a program (ORCH-6498). Sent once the main thread stayed at one place for 1.5 s.
+_SIDE_STOP = """
+import runpy, signal, sys, threading, time
+def side(main=threading.main_thread().ident):
+    at, since = None, time.monotonic()
+    while time.monotonic() - since < 1.5:
+        time.sleep(0.05)
+        f = sys._current_frames().get(main)
+        now = (id(f), f and f.f_lasti)
+        if now != at:
+            at, since = now, time.monotonic()
+    print("side thread got the stop signal", flush=True)
+    signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+    time.sleep(3600)
+threading.Thread(target=side, daemon=True).start()
+sys.argv = sys.argv[1:]
+runpy.run_module(sys.argv[0], run_name="__main__")
+"""
+
+
+def assert_ends_on_a_side_stop(module: str, root: Path, *args: str) -> None:
+    """`python -m <module> <args>` ends at once, and well, when the stop signal lands on a side thread."""
+    import subprocess
+
+    # a list that cannot be read counts as "still on" for a running server: no add-on has to be installed
+    (root / ".orch" / "addons.json").write_text("{", encoding="utf-8")
+    env = {**os.environ, "ORCH_ROOT": str(root), "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    with subprocess.Popen(
+        [sys.executable, "-c", _SIDE_STOP, module, *args],
+        cwd=root,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    ) as p:
+        out = []
+        try:
+            for line in p.stdout:  # ends with the server, too: then the last assert shows what it said
+                out.append(line)
+                if line.startswith("side thread got"):
+                    break
+            try:
+                code = p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                code = "still running after 5 s"
+        finally:
+            p.kill()
+    assert (code, any(x.startswith("side thread got") for x in out)) == (0, True), "".join(out)[-2000:]
