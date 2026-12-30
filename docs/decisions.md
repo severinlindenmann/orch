@@ -3,6 +3,8 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-28 (ORCH-5235, owner picked look A on q1): **computers in a customer's network show on the same page as the
+  spare computers, now Settings > Computers.** Nothing of it shows before network reach is on and a customer was added.
 - 2026-12-27 (ORCH-6405, owner picked words A on q1): **a Merge click approves a change only when its card said so.**
   Where GitHub may want the person's review, the card says "Your click also approves this exact version on GitHub."
   (a CI workflow card keeps its own sentence). A card without these words adds no review; GitHub then refuses and

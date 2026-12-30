@@ -360,6 +360,7 @@ a.chip,button.chip{min-height:24px}  /* a chip you can click is a 24 px target (
 .card.pad{padding:var(--card-padding)}
 .card-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:40px;padding:12px 16px;border-bottom:1px solid var(--border);font-size:14px}
 .card-h h2{font-size:14px;line-height:20px;letter-spacing:0}
+.card-h :is(h4,h5){margin:0;font-size:14px;line-height:20px;font-weight:600;letter-spacing:0}
 .card-h .muted{font-weight:400}
 .card-row,.list-row{display:flex;align-items:center;gap:12px;min-height:var(--row-height);padding:8px 16px;line-height:18px}
 .card-row+.card-row,.list-row+.list-row{border-top:1px solid var(--border)}

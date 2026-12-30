@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -81,6 +82,12 @@ def test_keys_and_logins_of_the_environment_stay_outside(box, person):
     assert not set(secret) & set(env)
     assert not any(v in str(env) for v in secret.values() if len(v) > 2)
     assert env["ORCH_RUN"] == "r_x" and env["LC_ALL"] == "C" and env["PATH"] == os.environ["PATH"]
+
+
+def test_on_windows_the_list_takes_names_in_any_case(monkeypatch):
+    monkeypatch.setattr(sandbox_env, "os", SimpleNamespace(name="nt"))
+    env = {"SYSTEMROOT": r"C:\Windows", "PROGRAMDATA": r"C:\ProgramData", "GH_TOKEN": "s"}
+    assert set(sandbox_env.allowed(env, {})) == {"SYSTEMROOT", "PROGRAMDATA"}
 
 
 def test_the_key_orch_hands_over_still_reaches_the_helper(box, person):

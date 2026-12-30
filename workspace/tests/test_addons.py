@@ -1997,8 +1997,7 @@ def test_the_persons_proof_reaches_the_add_on_that_runs_their_click(proj, monkey
     assert click("on") == 0
     assert click("off") == 3  # only a person's button gets it
     for odd in ("", "x", "999999", "9" * 40, "-1"):
-        monkeypatch.setenv("ORCH_PERSON_GRANT_FD", odd)
-        assert renew.hand_on(m["acts"], ["on"]) == {}
+        assert renew.hand_on("x", {"ORCH_PERSON_GRANT_FD": odd}, m["acts"], ["on"]) == {}
 
 
 def test_read_commands_of_a_manifest_are_checked(tmp_path):
@@ -2144,3 +2143,23 @@ def test_unshipped_addon_without_registry_is_not_found_outside(no_ws, outside):
     outside(shipped=False)
     addons._save_registry([])
     assert "hello" not in addons.outside_manifests()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows hands the grant over in the environment")
+@pytest.mark.parametrize("shipped", [True, False])
+def test_the_persons_click_reaches_orchs_own_add_on_only(proj, run, hello, monkeypatch, shipped):
+    """ORCH-5235: the page's one-time grant ended at `orch`, so an add-on took the click for a helper's."""
+    from orch import renew
+
+    install(run, hello)
+    monkeypatch.setattr(addons, "SHIPPED_ADDONS", ("hello",) if shipped else ())
+    read = f"import os; print(os.read(int(os.environ['{renew.GRANT_ENV}_FD']), 99).decode())"
+    monkeypatch.setattr(addons, "command", lambda m, *a: [sys.executable, "-c", read])
+    env: dict = {}
+    fd = renew.hand_over(env, renew.GRANT_ENV, "one-time")
+    monkeypatch.setenv(renew.GRANT_ENV + "_FD", str(fd))
+    code, out, _ = run("hello", "greet")
+    assert (code == 0 and "one-time" in out) is shipped
+    if not shipped:
+        os.close(fd)
+        assert run("hello", "greet")[0] != 0  # a pipe that is gone stops nothing here

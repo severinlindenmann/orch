@@ -62,7 +62,7 @@ The helper sandbox (off by default, ORCH-4110) limits which files and addresses 
 `orch config set sandbox.mode on` (`required` refuses a start this computer cannot limit), `sandbox.network
 off|list|open`, and `sandbox.hosts a.example,b.example` for `list`. It is kept in the orch home, not in the workspace.
 A ticket can only narrow it: `orch config set sandbox.network off --ticket <id>` (`workspace` follows the workspace
-again). A helper may make it stricter; only a person loosens it, in a terminal of their own. While it is on, every start
+again). Only a person loosens it, in a terminal of their own. While it is on, every start
 says what it limits. macOS and Linux limit it (Linux needs `bwrap`, bubblewrap); Windows says "Not limited yet".
 `python -m orch.sandboxescape` shows which ways out are open on this computer.
 While it is on, `orch copy make` and `orch copy update` work inside, but orch does not run the setup command of a new
@@ -82,7 +82,7 @@ A workspace with more than 200,000 folders in it starts no limited helper: orch 
 itself cannot open is closed for the helper too.
 While it is on, a helper's orch commands work for its own ticket only: it reads other tickets, but changes no other
 ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
-answer its own question. It may make the sandbox of its own ticket stricter.
+answer its own question. orch's settings are closed to it, so it cannot make its sandbox stricter either.
 A helper that needs a closed folder or address asks for it with `orch ask <ticket> "<why>" --folder <path>` (or
 `--address <name>`) and goes on with its other steps. The ticket shows what it was stopped at. **Allow for this ticket**
 is a person's click only (someone who may start work); it holds for that ticket until it is done, and **Take back** ends it

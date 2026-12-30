@@ -18,6 +18,7 @@ publish and relay are built into orch (no separate package) but are also off unt
 | services | Keep background jobs (a web preview, a watcher) running |
 | browse | Helpers read public web pages in a private browser |
 | personal | Your notes, meetings, calendar and mail, shared with helpers only by your rules (Preview) |
+| network-reach | Single commands on a computer in a customer's network, with their written ok, for one ticket at a time (Preview, [network-reach.md](network-reach.md)) |
 | monitor | Watches this computer and the programs helpers start, with your rules for what is too much ([monitor.md](monitor.md)) |
 | sync | Keeps a copy of tickets and files on this or another computer. Never secrets |
 | fleet | Sets up a Linux server and its workspaces from one fleet file (Preview: shows the plan only) |

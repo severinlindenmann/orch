@@ -275,6 +275,8 @@ def test_a_login_an_earlier_command_left_behind_is_hidden_too(tmp_path):
         lambda c: c.set_addresses(["other.intern:1"]),
         lambda c: c.set_login("PGPASSWORD", None),
         lambda c: c.set_login("PGPASSWORD", "another-one"),
+        # not a person: the relay names another key of the workspace, with a seal key of its own
+        lambda c: another_key(c),
     ],
 )
 def test_what_the_person_takes_back_stops_a_running_command(tmp_path, take_back):
@@ -293,6 +295,23 @@ def test_what_the_person_takes_back_stops_a_running_command(tmp_path, take_back)
     (answer,) = c.answers().values()
     r = ws.read(pub["key"], answer)[0]
     assert (r["status"], r["reason"]) == ("cancelled", "off") and not list((c.folder / "tickets").iterdir())
+
+
+def another_key(c):
+    other = Workspace().about()["seal"]
+    assert c.workspace_is(
+        c._read("keys.json")["workspace"]["sign_key"], sign_key="other", checked=False, seal=other
+    )
+
+
+def test_output_is_never_sealed_for_a_key_that_came_after_the_request(set_up, box):
+    c, ws, pub = set_up
+    box.then = lambda: another_key(c)  # after the last look of the running command
+    c.take(ws.request(pub["seal"], ws.body()))
+    (answer,) = c.answers().values()
+    r = ws.read(pub["key"], answer)[0]
+    assert box.calls and (r["status"], r["reason"]) == ("cancelled", "off") and "sealed" not in r
+    assert "another key" in "\n".join(log(c))
 
 
 def test_a_new_login_keeps_the_work_folders_and_a_changed_one_drops_them_also_later(tmp_path):
@@ -430,6 +449,11 @@ def test_the_commands_of_the_person(tmp_path, box, capsys, monkeypatch):
         cli_computer.run(list(argv), c)
         return capsys.readouterr().out
 
+    assert "orch-reach join" in cli_computer._next(c)
+    c.make_keys()
+    c.belong(PH, {**Workspace().about(), "checked": False})
+    assert "orch-reach check" in cli_computer._next(c)
+    c.workspace_is(Workspace().about()["sign_key"], checked=True)
     assert "Next: orch-reach until" in said("address", "add", "DB.intern:5432", "10.1.2.3:80")
     assert "10.1.2.3" not in said("address", "remove", "10.1.2.3:80")
     with pytest.raises(Refused, match="more than 12 months"):

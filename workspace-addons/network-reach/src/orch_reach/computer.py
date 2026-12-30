@@ -213,9 +213,9 @@ class Computer:
             )
         engine = self.engine()
         if not k.get("workspace"):
-            raise Refused("This computer belongs to no workspace yet. Connect it first.")
+            raise Refused("This computer belongs to no workspace yet. Run: orch-reach join <address> <code>")
         if not k["workspace"].get("checked"):
-            raise Refused("The two codes were not compared yet. Do that first.")
+            raise Refused("The two codes were not compared yet. Run: orch-reach check")
         if not s["addresses"]:
             raise Refused("The list of addresses is empty. Add the first one, like db.intern:5432.")
         if not s["until"] or wire.over(s["until"], self.clock()):
@@ -312,7 +312,9 @@ class Computer:
             with self._state() as st:
                 if rid in st["seen"]:
                     raise wire.Bad("replayed", "came a second time")
-                st["seen"][rid] = {"at_ms": self.clock(), "action": m["action"]}
+                st["seen"][rid] = {
+                    "at_ms": self.clock(), "action": m["action"], "key": k["workspace"]["sign_key"],
+                }  # fmt: skip
             about = wire.info("req", rid, m["from"], m["to"], m["action"])
             body, rest = wire.open_sealed(trust.seal_keys(k), about, self._sealed(m["sealed"]))
         except (wire.Bad, ValueError, OSError, Refused) as e:
@@ -367,10 +369,17 @@ class Computer:
             return "no_login"
         return None
 
-    def _stop(self, body: dict, rev: int) -> str | None:
+    def _still_theirs(self, rid: str, k: dict) -> bool:
+        """Is the workspace still the checked one that sent this request? The relay can name another key any time."""
+        ws, key = k["workspace"], self._read("state.json").get("seen", {}).get(rid, {}).get("key")
+        return ws.get("checked") is True and key is not None and ws["sign_key"] == key
+
+    def _stop(self, rid: str, body: dict, rev: int) -> str | None:
         """Asked again and again while a command runs. What the person takes back counts at once: the switch, an
-        address of this command, any login that was stored when it started."""
+        address of this command, any login that was stored when it started. So does another key of the workspace."""
         try:
+            if not self._still_theirs(rid, self._read("keys.json")):
+                return "off"
             s = self.settings()
             listed = set(body["args"]["addresses"]) <= set(s["addresses"])
             if s["on"] is not True or not listed or self._logins()["rev"] != rev:
@@ -405,7 +414,7 @@ class Computer:
         finally:
             with self._lock:
                 self._running.pop(tid, None)
-            if self._stop(body, had["rev"]):
+            if self._stop(rid, body, had["rev"]):
                 self._remove(tid)
 
     def _run_now(self, m: dict, body: dict, stored: dict) -> str:
@@ -432,7 +441,7 @@ class Computer:
             files=args.get("files", []),
             files_most=mc.FILE_MAX,
             work=work,
-            stop=lambda: self._stop(body, rev),
+            stop=lambda: self._stop(rid, body, rev),
         )
         if o.why in ("ended", "off"):
             self._entry(rid, body, f"stopped: {o.why}", o, had=had)
@@ -476,6 +485,11 @@ class Computer:
     ) -> str:
         """Made once and kept: the same bytes are sent until the relay has them."""
         k = self._read("keys.json")
+        if shown and not (
+            k["workspace"].get("seal") and self._still_theirs(m["id"], k)
+        ):  # output goes to the key that asked, or nowhere
+            status, reason, shown = "cancelled", "off", None
+            self.note(m["id"], "the workspace has another key now", "sent back: 0 bytes")
         r = {
             "v": 1, "id": mc.new_id("ra_"), "from": k["device"], "to": m["from"], "type": "reach_result",
             "reply_to": m["id"], "status": status, "created_ms": self.clock(),
@@ -529,10 +543,13 @@ class Computer:
                 self._answer(s["running"], "failed", "interrupted")
         self.tidy()
 
+    def is_on(self) -> bool:
+        s = self.settings()
+        return s["on"] is True and bool(s["until"]) and not wire.over(s["until"], self.clock())
+
     def tidy(self) -> None:
         """Called again and again: the sandbox of a ticket whose reach is over goes, also when nobody says so."""
-        now, s = self.clock(), self.settings()
-        off = s["on"] is not True or not s["until"] or wire.over(s["until"], now)
+        now, off = self.clock(), not self.is_on()
         st, rev = self._read("state.json"), self._logins()["rev"]
         for tid, t in st.get("tickets", {}).items():
             if (off or now >= t["ends_ms"] or wire.over(t["until"], now)) and tid not in self._running:
@@ -567,14 +584,34 @@ class Computer:
             self._write("keys.json", k)
         return trust.public(k)
 
-    def belong(self, device: str, ws: dict) -> None:
+    def renew_seal(self) -> dict:
+        with statefile.locked(self.folder / ".settings.lock", error=Refused):
+            k = self._read("keys.json")
+            new = trust.fresh_seal(k["seal"], self.clock())
+            if new != k["seal"]:
+                k["seal"] = new
+                self._write("keys.json", k)
+            return k
+
+    def workspace_is(self, known: str | None, /, **new) -> bool:
+        """What was learned about the workspace, for exactly the key it was learned with. False, and nothing is
+        noted, when another key came in between (two programs, or the relay): `checked` never moves to it."""
+        with statefile.locked(self.folder / ".settings.lock", error=Refused):
+            k = self._read("keys.json")
+            ws = k.get("workspace")
+            if not ws or ws["sign_key"] != known:
+                return False
+            self._write("keys.json", {**k, "workspace": {**ws, **new}})
+            return True
+
+    def belong(self, device: str, ws: dict, **more) -> None:
         """The one workspace: its id, name, two public keys and `checked`. Another one only after `leave`."""
         k = self._read("keys.json")
         if k.get("workspace", {}).get("id") not in (None, ws["id"]):
             raise Refused(
                 "This computer belongs to another workspace. Remove it there first: orch-reach leave"
             )
-        self._write("keys.json", {**k, "device": device, "workspace": ws})
+        self._write("keys.json", {**k, "device": device, "workspace": ws, **more})
 
     def leave(self) -> None:
         """Everything but the log goes: the log is the person's."""

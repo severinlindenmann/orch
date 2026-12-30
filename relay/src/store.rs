@@ -123,6 +123,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     crate::signin::init(c)?;
     crate::webapp::init(c)?;
     crate::mac::init(c)?;
+    crate::reach::init(c)?;
     crate::places::init(c)?;
     crate::connect::init(c)?;
     crate::gateways::init(c)?;
@@ -140,7 +141,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
 
 /// The version of the database layout this program knows (`PRAGMA user_version`, ORCH-5032). Raise it by one in
 /// every release that adds a table, column or index, and add the new lines to `schema.txt`.
-pub const SCHEMA: i64 = 5;
+pub const SCHEMA: i64 = 6;
 
 /// Stops before anything is changed when a newer program wrote the file (AGENTS R8.2): this one does not know
 /// what the newer layout means. A file from before the number existed reads 0.
