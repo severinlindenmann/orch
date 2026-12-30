@@ -23,7 +23,7 @@
     const used = rows.filter(r => r && r.running === true).length; /* one-step helpers hold a place too (ORCH-1677) */
     const max = Number.isInteger(settings && settings.live_max) && settings.live_max > 0 ? settings.live_max : null;
     const waiting = Array.isArray(line && line.waiting) ? line.waiting.filter(x => typeof x === 'string') : [];
-    return {used, working: rows.filter(atWork).length, max, waiting, full: max !== null && used >= max};
+    return {used, working: rows.filter(atWork).length, max, waiting, full: max !== null && used >= max, why: line && typeof line.why === 'string' ? line.why : ''};
   }
   /* ORCH-2314: a helper that sits idle at its prompt, is stuck or waits for the person holds a place but is not
      "working": three idle helpers read "3 helpers working". An older core without the helper state counts as before. */
@@ -50,6 +50,12 @@
     const wait = p.waiting.length ? ' · ' + plural(p.waiting.length, 'ticket waits', 'tickets wait') : '';
     if (p.max === null) return working(p) ? plural(working(p), 'helper', 'helpers') + ' working' + wait : wait.slice(3);
     return p.used + ' of ' + p.max + ' places in use' + wait;
+  }
+  /* ORCH-6731: why the line does not move, as the core says it, without where to change it: "3 helpers are working at
+     once, the most orch starts by itself." The free places alone read as if one was free. */
+  function lineWords(p) {
+    const w = String(p.why || '').replace(/\s*\([^()]*\)/g, '').trim().replace(/[.;]$/, '');
+    return w ? 'Why it waits: ' + w + '. It starts by itself when that is over.' : 'It starts by itself when a place is free.';
   }
   /* Where this ticket stands in the line ({at:2, of:3}), or null when it does not wait. */
   function inLine(p, id) {
@@ -115,7 +121,7 @@
     if (ctx.starting) return 'The helper is starting.';
     if (ctx.running) return what === 'reopen' ? 'Stop the helper to reopen an earlier session.' : 'A helper is already working on this ticket.';
     if (what !== 'model' && ctx.unavailable) return ctx.unavailable;
-    if (ctx.inLine) return 'This ticket already waits in line. It starts by itself when a place is free.';
+    if (ctx.inLine) return 'This ticket already waits in line. ' + (ctx.lineWords || 'It starts by itself when a place is free.');
     if (what === 'fresh' || what === 'main') {
       if (ctx.tools && !ctx.tools.tools.length) return 'No helper tool is set up yet.';
     }
@@ -202,6 +208,6 @@
   /* The same steps with the start taking the ticket over (orch run start --take-over). */
   const takeOverOps = ops => (ops || []).map(([op, a]) => op === 'run.start' ? [op, Object.assign({}, a, {take_over: true})] : [op, a]);
 
-  return {heldText, takeOverOps, TAKE_OVER_CONFIRM, MODELS, KEEP, STARTING_MS, places, placesText, placesShort, inLine, tools, model, freshOps, sessionRow, sessions, last, main, why,
+  return {heldText, takeOverOps, TAKE_OVER_CONFIRM, MODELS, KEEP, STARTING_MS, places, placesText, placesShort, lineWords, inLine, tools, model, freshOps, sessionRow, sessions, last, main, why,
     queued, busy, starter};
 });

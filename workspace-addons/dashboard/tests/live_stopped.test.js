@@ -135,3 +135,79 @@ test('ORCH-3410: the refused Send never shows "Press Send again"; a reading-only
   const first = await box.window.liveStoppedSend(sess, {text: '!ls'});
   assert.match(first.text, /Press Send again to run it/, 'the owner still gets the note first');
 });
+
+test('ORCH-6731: after a reload a helper that ran and kept no conversation still shows as stopped', () => {
+  const ran = {sessions: [], runs: [{id: 'r_1', started: '2026-12-30T14:00:00Z'}]};
+  assert.equal(S.liveStoppedShows({id: 't_1', running: false}, ran), true);
+  assert.equal(S.liveStoppedShows({id: 't_1', running: false}, {...ran, prepare: {run: 'r_1', at: '2026-12-30T14:01:00Z'}}), false, 'a run that only prepared it');
+  assert.equal(S.liveStoppedShows({id: 't_1', running: false}, {sessions: [], runs: []}), false);
+});
+
+function stoppedPage(extra = {}) {
+  const acts = [], src = fs.readFileSync(path.join(web, 'pages/livestopped.js'), 'utf8'), on = {};
+  const c = {window: {}, state: {tickets: [{id: 't_1'}], runs: {}}, LIVE_CHAT_PLACES: '#x', liveMsgDraft: new Map(), liveMsgBoxes: new Map(),
+    document: {addEventListener: (k, f) => { on[k] = f; }, querySelectorAll: () => []},
+    act: async (op, args) => { acts.push([op, args]); return {ok: true}; }, ...extra};
+  vm.createContext(c);
+  vm.runInContext(src, c);
+  const fresh = () => on.click({target: {closest: q => q.endsWith('[data-live-fresh]') ? {dataset: {liveFresh: 't_1'}} : null}});
+  return {c, acts, fresh};
+}
+const FRESH = [['run.start', {ticket: 't_1', fresh: true}]];
+
+test('ORCH-6731: a lone "!" asks for the command and goes nowhere', async () => {
+  const {c, acts} = stoppedPage();
+  for (const text of ['!', ' ! ']) assert.deepEqual(plain(await c.window.liveStoppedSend({id: 't_1'}, {text})), {ok: false, text: 'Type a command after !'});
+  assert.equal(acts.length, 0);
+});
+
+test('ORCH-6731: Fresh start takes the words in the box with it, and the box is empty once they are on the ticket', async () => {
+  const {c, fresh} = stoppedPage();
+  c.liveMsgDraft.set('t_1', 'Start with the footer');
+  assert.deepEqual(plain(await c.window.liveFreshBefore('t_1', FRESH)), [], 'only from Fresh start of the stopped pane');
+  fresh();
+  assert.deepEqual(plain(await c.window.liveFreshBefore('t_1', FRESH)), [['run.send', {ticket: 't_1', text: 'Start with the footer'}]]);
+  assert.equal(c.liveMsgDraft.get('t_1'), 'Start with the footer', 'kept until the message is saved');
+  c.window.liveFreshSent('t_1', 'Start with the footer');
+  assert.equal(c.liveMsgDraft.has('t_1'), false);
+  assert.deepEqual(plain(await c.window.liveFreshBefore('t_1', FRESH)), []);
+  c.liveMsgDraft.set('t_1', '!ls');
+  assert.deepEqual(plain(await c.window.liveFreshBefore('t_1', FRESH)), [], 'a command is no message to the helper');
+});
+
+test('ORCH-6731: files in the box go along; when they cannot be added nothing starts', async () => {
+  const toasts = [], file = {name: 'a.png'};
+  let ok = true;
+  const {c, fresh} = stoppedPage({ticketAttachFiles: async () => ok ? {ok: true, names: ['a.png']} : {ok: false, text: 'Too big'}, ticketTalkText: (t, names) => t + ' + ' + names});
+  c.window.orch = {toast: t => toasts.push(t)};
+  c.liveMsgBoxes.set('t_1:stopped', {composer: {files: () => [file]}});
+  c.liveMsgDraft.set('t_1', 'Look');
+  fresh();
+  ok = false;
+  assert.equal(await c.window.liveFreshBefore('t_1', FRESH), null);
+  assert.deepEqual(toasts, ['Too big']);
+  ok = true;
+  assert.deepEqual(plain(await c.window.liveFreshBefore('t_1', FRESH)), [['run.send', {ticket: 't_1', text: 'Look + a.png'}]]);
+});
+
+test('ORCH-6731: Fresh start with files: one upload for a double press and a retry, none while they load, long words as a file', async () => {
+  let ups = 0, files = [{name: 'a.png', progress: 50}], open;
+  const uploading = new Promise(r => { open = r; }), got = [];
+  const {c, fresh} = stoppedPage({TALK_TYPED_MAX: 1500, ticketTalkText: (t, names) => t + '+' + names,
+    ticketAttachFiles: async (id, f) => { ups++; got.push(f.map(x => x.name).join()); await uploading; return {ok: true, names: f.map(x => x.name)}; }});
+  c.window.orch = {toast() {}};
+  c.window.UI = {composerLongFile: () => ({name: 'long.md', progress: 100})};
+  c.liveMsgBoxes.set('t_1:stopped', {composer: {files: () => files, clear() { files = []; }}});
+  fresh();
+  assert.equal(await c.window.liveFreshBefore('t_1', FRESH), null, 'still loading');
+  files = [{name: 'a.png', progress: 100}];
+  const one = c.window.liveFreshBefore('t_1', FRESH);
+  assert.equal(await c.window.liveFreshBefore('t_1', FRESH), null, 'the second press');
+  open();
+  const ops = plain(await one);
+  assert.deepEqual(plain(await c.window.liveFreshBefore('t_1', FRESH)), ops, 'a retry sends the same message');
+  assert.equal(ups, 1);
+  c.window.liveFreshSent('t_1', 'x');
+  c.liveMsgDraft.set('t_1', 'w'.repeat(3000));
+  assert.deepEqual(plain(await c.window.liveFreshBefore('t_1', FRESH)), [['run.send', {ticket: 't_1', text: '+long.md'}]]);
+});
