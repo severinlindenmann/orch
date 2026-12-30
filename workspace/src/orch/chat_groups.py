@@ -3261,6 +3261,9 @@ def on_allow(root: Path, m: dict) -> None:
                 return
 
 
+KEY_HIDDEN = "A key or password in the message above was hidden from the group."
+
+
 def phone_text(root: Path, tid: str, msg: dict, final: bool = True) -> bool:
     """G8: a phone text on a host ticket joins the group only when reply_to names a group copy sent to phones.
     Returns True when it was fanned out, its files too. Anything else stays a host-only note. Transient when
@@ -3296,6 +3299,8 @@ def phone_text(root: Path, tid: str, msg: dict, final: bool = True) -> bool:
                 at=msg.get("created_at") or tickets.now(),
                 errors=[],
             )
+        if phone_view.redact(text).count(phone_view.HIDDEN) > text.count(phone_view.HIDDEN):
+            _tell(root, g, msg["id"], KEY_HIDDEN)  # ORCH-6781: before, the writer saw the whole line as sent
     for a in atts[:10]:
         _phone_file(root, "grp_" + tid, msg, a, final)
     return True
