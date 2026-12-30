@@ -72,7 +72,8 @@ try {
   const ben = await makePerson('Ben', { [desk.id]: 'owner' });
   const noaPhone = await pairPhone(noa, 'Noa phone'), benPhone = await pairPhone(ben, 'Ben phone');
 
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  // an address of its own, as history.mjs: the relay takes 20 sign-in starts per address in ten minutes, and run.sh's earlier parts use them
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.66' } });
   const page = await ctx.newPage(), errors = [];
   page.setDefaultTimeout(8000);
   PG = page;
