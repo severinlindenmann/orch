@@ -33,7 +33,7 @@ import time
 import zlib
 from pathlib import Path
 
-from orch import history, net, phone_view, tickets
+from orch import history, net, phone_view, startnote, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -726,7 +726,8 @@ def _artifact_contained(path: Path, real: Path, root: Path) -> None:
 
 
 def _read_unlinked(path: Path, root: Path, parts: tuple[str, ...]) -> bytes:
-    """A file of this workspace (`parts` below its folder), read by safefile: no link is followed."""
+    """A file of this workspace or of a ticket's copy (`parts` below the folder `root`), read by safefile: no
+    link is followed."""
     from orch import safefile
 
     low = [x.casefold() for x in parts]
@@ -748,9 +749,8 @@ def read_shared(path: Path, root: Path, confined: bool) -> bytes:
     walked with no-follow from the root and the final file is checked (regular, one link). A person's click
     (not confined) may name any file: the real path is opened with O_NOFOLLOW and the open file must be a
     regular file with one link that still is what the path names (same device and inode). With the helper
-    sandbox on, a file named in this workspace is read without following any link: a helper may have put one
-    there to a file that is closed to it."""
-    from orch import safefile, sandbox
+    sandbox on, no link is followed where a helper may have put one (safefile.helpers_place)."""
+    from orch import safefile
 
     path = Path(path)
     if confined:
@@ -763,8 +763,8 @@ def read_shared(path: Path, root: Path, confined: bool) -> bytes:
     real = path.resolve()
     _artifact_contained(path, real, root)
     _refuse_path(path_rule(path, root, artifacts_ok=True))  # a person's click: ticket artifacts are open
-    if sandbox.any_on(root) and (parts := safefile.parts_inside(path, root)):
-        return _read_unlinked(path, root, parts)
+    if place := safefile.helpers_place(path, root):
+        return _read_unlinked(path, *place)
     try:
         fd = os.open(real, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except OSError:
@@ -2098,7 +2098,7 @@ def retry_adds(root: Path) -> None:
             continue
         q = next((y for y in t.get("questions", []) if y.get("id") == qid), None)
         if q is None or q.get("answer") is not None:
-            if q is not None:
+            if q is not None and startnote.answer_here(root, tid, q):  # not one a helper wrote
                 add_from_answer(root, tid, q, str(x.get("by") or "agent:relay"))
             add_done(root, tid, qid)
         elif _now_epoch() - float(x.get("at") or 0) > ADD_PENDING_KEEP:
@@ -4149,8 +4149,14 @@ def sync(root: Path) -> None:
                 for t in tickets.list_all(root):
                     r = t.get("ext", {}).get("relay", {})
                     gt = r.get("group_task") if isinstance(r, dict) else None
-                    if isinstance(gt, dict) and gt.get("delegate") == did:
+                    if (
+                        isinstance(gt, dict)
+                        and gt.get("delegate") == did
+                        and startnote.from_here(root, t, j["host"], did)
+                    ):
                         tid = t["id"]
+                        if t.get("status") == "done" and not startnote.accepted_here(root, t):
+                            break  # ORCH-6697: a helper wrote that into the file
                         status = _status_of(root, t)
                         if t.get("status") == "review":
                             # not accepted by the member's person yet: stay working, one generic note

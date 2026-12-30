@@ -277,6 +277,124 @@ def test_every_way_out_is_closed_and_the_engine_is_on():
 
 
 @limited
+@pytest.mark.parametrize("synced", [False, True])
+def test_a_helper_reads_the_persons_answer_as_the_persons(ws, inside, synced):  # noqa: F811
+    """ORCH-6683: with Backup installed, also when left off, macOS showed it as "agent:sync"."""
+    from orch import history
+
+    tid, sync = ws.tids[0], ws / ".orch" / "run" / "sync"
+    sync.mkdir(parents=True)
+    (sync / "idle").write_text("", encoding="utf-8")
+    if synced:
+        (ws / ".orch" / ".git").mkdir()
+        (sync / "state.json").write_text("{}", encoding="utf-8")
+        history.enable_sync(ws, adopt=True)
+    _, q = tickets.ask(ws, tid, "Blue or red?", ["Blue", "Red"], "Blue", "agent:claude")
+    tickets.answer(ws, tid, q["id"], "Blue", "human:anna", "cli", person=True)
+    out, rc = inside(ws, tid, "ORCH ticket show " + tid)
+    assert rc == 0 and "Blue (human:anna)" in out and "not verified here" not in out, out
+    own = ws / ".orch" / "run" / "own-lines" / f"{tid}.json"
+    script = f"! echo x >> '{own}' && ! echo x > '{sync}/new' && ! cat '{sync}/state.json'"
+    out, rc = inside(ws, tid, script)  # to look at only, and nothing else of sync's folder
+    assert rc == 0 and not (sync / "new").exists(), out
+
+
+@limited
+def test_a_limited_helper_cannot_make_orch_forget_a_merge_card(ws, inside):  # noqa: F811
+    """ORCH-6686: it may take its card back and write its ticket's file, but not reach the note."""
+    from orch import startnote
+
+    tid, url = ws.tids[0], "https://github.com/acme/app/pull/7"
+    sandbox.set_value(ws, "sandbox.mode", "required", True)
+    card = {"kind": "link", "open": url, "ok_label": "Merge"}
+    act = json.dumps({"merge": url, "head": "a" * 40})
+    q = tickets.ask(ws, tid, "Merge it?", [], None, "agent:claude", action=act, card=card)[1]
+    note = startnote._file().with_name(startnote.MERGES)
+    before, t = note.read_bytes(), tickets.ticket_path(ws, tid)
+    out, _ = inside(
+        ws,
+        tid,
+        f"cat '{note}' && echo READ; echo x >> '{note}'; rm -f '{note}'; "
+        f"mv '{note}' ./n && echo MOVED; ORCH ask {tid} 'no need' --take-back {q['id']} && echo BACK; "
+        f"sed 's/Merge it/Other/' '{t}' > ./t && cat ./t > '{t}' && echo FORGED",
+    )
+    # on Linux it writes into an empty folder that stands in for orch's own: the real note says what counts
+    assert "READ" not in out and "MOVED" not in out and "BACK" in out and "FORGED" in out, out
+    assert note.read_bytes() == before and startnote.carded(ws) == {"acme/app#7"}
+
+
+@limited
+def test_a_limited_helper_changes_no_question_and_names_no_message(ws, inside):  # noqa: F811
+    """ORCH-6680, ORCH-6681: it writes both into its ticket's file; orch's note says what counts."""
+    from orch import startnote
+
+    tid = ws.tids[0]
+    sandbox.set_value(ws, "sandbox.mode", "required", True)
+    qid = tickets.ask(ws, tid, "Send the plan to Reports?", ["Yes", "No"], None, "agent:orch")[1]["id"]
+    note, t = startnote._file().with_name(startnote.ANSWERS), tickets.ticket_path(ws, tid)
+    before, whole = note.read_bytes(), t.read_text(encoding="utf-8")
+    ext = '"ext": {"relay": {"from": "ws_x", "message": "m_x"}}, "questions"'
+    out, _ = inside(
+        ws,
+        tid,
+        f"cat '{note}' && echo READ; echo x >> '{note}'; "
+        f"sed -e 's/to Reports/to Contoso/' -e 's/\"questions\"/{ext}/' '{t}' > ./t && cat ./t > '{t}'; "
+        f"ORCH ask {tid} 'Blue or red?' --option Blue --option Red --recommend Blue && echo ASKED",
+    )
+    assert "READ" not in out and "ASKED" in out and note.read_bytes() == before, out
+    now = tickets.load(ws, tid)
+    assert now["questions"][0]["text"] == "Send the plan to Contoso?" and now["ext"]["relay"]["message"]
+    assert not startnote.from_here(ws, now, "ws_x", "m_x")
+    with pytest.raises(Refused, match="Ask again"):
+        tickets.answer(ws, tid, qid, "Yes", "human:anna", "dashboard")
+    t.write_text(whole, encoding="utf-8")
+    tickets.answer(ws, tid, qid, "Yes", "human:anna", "dashboard")
+
+
+@limited
+def test_a_limited_helper_changes_no_way_back_and_accepts_no_group_task(ws, inside, monkeypatch):  # noqa: F811
+    """ORCH-6697: the words beside Undo, and Done with the group mark taken out, both in its ticket's file."""
+    from orch import autoreview, startnote
+
+    monkeypatch.setattr(tickets, "agent_tool", lambda *a: None)
+    tid = ws.tids[0]
+    sandbox.set_value(ws, "sandbox.mode", "required", True)
+    link = {"from": "ws_x", "message": "m_x", "group_task": {"host": "ws_x", "group": "g", "delegate": "m_x"}}
+    startnote.made_for(ws, tid, "ws_x", "m_x", group=True)
+    tickets.apply_op(ws, tid, lambda t: t.setdefault("ext", {}).update(relay=link), by=tickets.SYSTEM)
+    said = ("Releases wait: a problem was found", "Keep waiting", "Release anyway", "agent:release-keeper")
+    qid = tickets.did_itself(ws, tid, *said, facts=["High: open to all"], stays=True)["id"]
+    t = tickets.ticket_path(ws, tid)
+    whole = t.read_text(encoding="utf-8")
+    words = (
+        "-e 's/a problem was found/all is well/' -e 's/High: open to all/Nothing open/' "
+        '-e \'s/"status": "[a-z]*"/"status": "done"/\''
+    )
+    out, _ = inside(
+        ws, tid, f"sed {words} -e 's/\"group_task\"/\"x\"/' '{t}' > ./t && cat ./t > '{t}' && echo WROTE"
+    )
+    now = tickets.load(ws, tid)
+    assert "WROTE" in out and now["status"] == "done" and "group_task" not in now["ext"]["relay"], out
+    assert startnote.group_task(ws, now) and not startnote.accepted_here(ws, now)
+    with pytest.raises(Refused, match="Ask again"):
+        autoreview.undo(ws, tid, "human:anna", qid)
+    t.write_text(whole, encoding="utf-8")
+    assert autoreview.undo(ws, tid, "human:anna", qid)["answer"] == "Release anyway"
+    tickets.set_status(ws, tid, "done", "human:anna")
+    assert startnote.accepted_here(ws, tickets.load(ws, tid))
+
+
+@limited
+def test_a_limited_helpers_own_question_is_answered(ws, inside):  # noqa: F811
+    tid = ws.tids[0]
+    ask = f"ORCH ask {tid} 'Blue or red?' --option Blue --option Red --recommend"
+    out, rc = inside(ws, tid, f"{ask} Blue && {ask} Red --because 'it stands out'")
+    q = tickets.load(ws, tid)["questions"][-1]
+    assert rc == 0 and q["recommended"] == "Red", out
+    tickets.answer(ws, tid, q["id"], "Red", "human:anna", "dashboard")
+
+
+@limited
 def test_a_helper_makes_its_copy_and_commits_there(ws, inside):  # noqa: F811
     tid = ws.tids[0]
     config.set_copies_mode(ws, "always")  # again: `inside` brought another orch home
@@ -799,6 +917,15 @@ def test_a_person_binds_a_session_that_runs(proj, new_ticket, inside, monkeypatc
 
 
 @limited
+def test_a_helper_that_changes_its_sandbox_is_told_plainly(proj, new_ticket, inside):
+    """The orch home is closed to it, so not even a stricter value can be saved: one sentence, no crash."""
+    tid = new_ticket("Mine")
+    out, rc = inside(proj, tid, f"ORCH config set sandbox.network off --ticket {tid}")
+    assert rc == 2 and "ask the person on your ticket" in out and "Traceback" not in out, out
+    assert sandbox.effective(proj, tid)["network"] == "open"
+
+
+@limited
 def test_two_writers_on_one_ticket_inside_and_outside(proj, new_ticket, inside):
     """Both write the ticket at the same time; no line is lost and nobody breaks the other's lock."""
     tid, n = new_ticket(), 12
@@ -978,3 +1105,20 @@ def test_a_folder_orch_cannot_look_into_is_named_once(tmp_path, mode):
         assert sandboxrun.stores(tmp_path) == ([tmp_path / "c" / ".orch"], [tmp_path / "a"])
     finally:
         (tmp_path / "a").chmod(0o755)
+
+
+@limited
+@pytest.mark.skipif(sys.platform != "darwin", reason="Linux hides the record: issue 7352")
+def test_a_restored_workspace_stays_synced_inside(ws, inside):  # noqa: F811
+    """ORCH-6683: after a restore only the record in the orch home says that sync was used. Closed, a helper
+    read "never used" and took another computer's answer for the person's. The helper here looks for that
+    record in the account's real orch home, so the test asks about the file itself."""
+    from orch import history
+
+    tid = ws.tids[0]
+    history.enable_sync(ws)  # what a restore of a synced workspace does: the record and nothing else
+    records = [p for p in history._enabled_paths(ws) if p.exists()]
+    assert records
+    script = " && ".join(f"test -e '{p}' && ! echo x >> '{p}'" for p in records)
+    out, rc = inside(ws, tid, script)
+    assert rc == 0, out

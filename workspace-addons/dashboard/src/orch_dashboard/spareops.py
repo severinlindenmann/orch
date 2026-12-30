@@ -1,4 +1,4 @@
-"""Settings > Spare computers (ORCH-6409): what `python -m orch.spare` did, as clicks.
+"""Settings > Computers, the spare ones (ORCH-6409): what `python -m orch.spare` did, as clicks.
 
 The page reads GET /api/spare (the owner's session only) and writes through the ops below. A write runs
 `orch.spare` itself in its own process with the signed-in person's one-time grant, so the rule of the core

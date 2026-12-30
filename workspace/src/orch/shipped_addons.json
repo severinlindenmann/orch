@@ -1634,6 +1634,127 @@
   "version": "0.1.0",
   "watch": []
  },
+ "network-reach": {
+  "about": {
+   "can": "Use tools that answer only inside a customer's network",
+   "group": "computer",
+   "until": "Helpers cannot reach into a customer's network"
+  },
+  "acts": {},
+  "agents_block": "skills/orch-network-reach/AGENTS-block.md",
+  "background": false,
+  "before_start": false,
+  "chat_notes": [],
+  "checks_own_stop": false,
+  "description": "Run single commands on a computer in a customer's network, with their written ok, for one ticket at a time.",
+  "docs": "docs.json",
+  "docs_pages": [
+   {
+    "good": [
+     "The customer can switch it off at any time; a running command stops at once.",
+     "Every command is written down here, at the relay and in a text file on the customer's computer."
+    ],
+    "icon": "target",
+    "id": "network-reach",
+    "one": "A helper runs single commands on a computer in a customer's network, with their written ok.",
+    "related": [
+     "helper-run"
+    ],
+    "steps": [
+     {
+      "text": "Add the customer with their written ok",
+      "who": "you"
+     },
+     {
+      "text": "The customer's person joins their Linux computer with your code",
+      "who": "other"
+     },
+     {
+      "text": "Compare the two codes by phone",
+      "who": "you"
+     },
+     {
+      "detail": "It ends with the ticket or after 7 days.",
+      "text": "Allow it for one ticket",
+      "who": "you"
+     },
+     {
+      "branch": [
+       {
+        "if": "The address is in the ok and on the customer's list",
+        "then": "It runs in a closed sandbox"
+       },
+       {
+        "if": "Not allowed, over or switched off",
+        "stop": true,
+        "then": "Refused, nothing runs"
+       }
+      ],
+      "text": "Runs a command there",
+      "who": "helper"
+     },
+     {
+      "end": true,
+      "text": "Checks the output for secrets and keeps it on this computer",
+      "who": "orch"
+     }
+    ],
+    "tech": {
+     "cmds": [
+      [
+       "orch network-reach status",
+       "customers, what is allowed, the last commands"
+      ],
+      [
+       "orch network-reach allow <ticket>",
+       "allow it for one ticket"
+      ],
+      [
+       "orch network-reach end <ticket>",
+       "end it now"
+      ]
+     ],
+     "files": [
+      [
+       ".orch/local/network-reach/",
+       "the written oks, and what came back"
+      ]
+     ],
+     "live": [
+      "self"
+     ]
+    },
+    "title": "Network reach"
+   }
+  ],
+  "gitignore": [],
+  "home_card": [],
+  "leave": false,
+  "manager_task": [],
+  "name": "network-reach",
+  "needs": true,
+  "orch_api": 1,
+  "read_commands": [],
+  "reads_record": false,
+  "recommended": false,
+  "requires": [],
+  "run": "orch_reach",
+  "run_card": [],
+  "runs_agents": false,
+  "schema": "orch.addon/1",
+  "selfcheck": [],
+  "setup_check": [],
+  "skill": "skills/orch-network-reach",
+  "starts_waiting": false,
+  "ticket_ext_inert": false,
+  "ticket_fields_section": null,
+  "ticket_links": [],
+  "ticket_panel": [],
+  "ticket_text": false,
+  "ticket_view": [],
+  "version": "0.1.0",
+  "watch": []
+ },
  "personal": {
   "about": {
    "can": "Let helpers use the notes you allow",

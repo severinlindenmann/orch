@@ -478,6 +478,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   await open('empty',{how:'none'});click(btn('Sign in'));await tick();click(byText(dlg(),'button','Use a fixed key instead'));await wait();
   {const f=dlg().querySelector('form');f.elements.teamKey.value='short';f.requestSubmit();await tick();check('ORCH-5193 a key that is too short is said at the field',()=>assert.match(f.elements.teamKey.closest('.field').textContent,/16 characters or more/));
    f.elements.teamKey.value='demo-key-demo-key-1';f.elements.teamHeader.value='X-Api-Key';f.requestSubmit();await tick();check('ORCH-5193 a fixed key is saved and never shown',()=>{assert.equal(t().signed_in,'key');assert.match(text(),/Sent as x-api-key/);assert.doesNotMatch(d.body.innerHTML,/demo-key-demo/)})}
+  await open('problem');click(btn('Sign in again'));await tick();click(byText(dlg(),'button','Use this account'));await tick();check('signing in again does not ask to turn on tools that are on',()=>{assert.ok(on().length);assert.equal(said.at(-1),'Signed in.')});
   await open('problem');check('ORCH-5193 a sign-in that ran out: one filled button, and giving it to nobody new',()=>{assert.deepEqual([...app().querySelectorAll('.primary')].map(b=>b.textContent),['Sign in again']);assert.match(text(),/Helpers in 3 workspaces go on without it/);assert.equal(sw('Give acme-wiki to Home').disabled,true);assert.equal(sw('Give acme-wiki to Marketing').disabled,false)});
   check('ORCH-5193 a changed tool shows what helpers get now',()=>{assert.match(text(),/1 tool changed and 1 new tool\. Helpers still get the old description until you look\./);assert.doesNotMatch(text(),/older versions/)});
   flip(sw('Allow list_spaces'));await tick();check('ORCH-5193 turning off needs no second look',()=>assert.ok(!on().includes('list_spaces')));flip(sw('Allow list_spaces'));await tick();check('ORCH-5193 a tool with nothing to fill in is turned on from its row',()=>assert.ok(on().includes('list_spaces')));
@@ -538,6 +539,25 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  // A held opening motion keeps the panel's own coordinates: the message inside would lie off the screen.
  check('ORCH-6528 no panel holds its opening motion after the end',()=>{const rules=read('relay/web/style.css').match(/dialog\.(?:sheet|dialog)\[data-state=opening\]\{[^}]*\}/g);assert.equal(rules.length,2);for(const r of rules)assert.match(r,/ backwards\}$/)});
  check('ORCH-6586 no select keeps the browser\'s own look (Safari draws it half as high)',()=>{for(const f of ['relay/web/style.css','publish/web/admin.css','workspace/src/orch_ui/static/components.css'])assert.match(read(f),/\nselect:not\(\[multiple\]\):not\(\[size\]\)\{-webkit-appearance:none;appearance:none;/,f)});
+ // ORCH-6749: an answer from 500 on that has words of its own shows them; an internal error or one without words does not.
+ {const demo=w.fetch,answer=(status,text)=>{w.fetch=async(url,o)=>String(url).endsWith('/partners/accept')?{ok:false,status,text:async()=>text}:demo(url,o)};
+  const sorry='Something went wrong on our side. Try again in a moment.',dead='This invite is not valid any more (used, taken back or run out). Ask their admin for a new one.';
+  await go('partners');click(byText(app(),'button','Accept invite'));const f=dlg().querySelector('form');f.elements.invite.value='invite text';
+  for(const [status,body,want] of [[502,JSON.stringify({error:'refused_by_them',message:dead}),dead],[502,'<html>Bad gateway</html>',sorry],[500,JSON.stringify({error:'internal',message:'Something went wrong on the relay.'}),sorry],[503,'',sorry]]){
+   answer(status,body);f.requestSubmit();await wait();await settle();
+   check('ORCH-6749 Accept invite, answer '+status+' says: '+want.slice(0,30),()=>assert.equal(dlg().querySelector('.form-error span')?.textContent??dlg().querySelector('.form-error,.field-error')?.textContent,want));
+  }
+  w.fetch=demo;click(byText(dlg(),'button','Close'));await wait();}
+ // ORCH-6749: what a helper fills in stands whole above the button that turns the tool on: no box that scrolls inside.
+ {w.portalDemo.seedTeam('problem');await go('config?server=acme-wiki');await wait();
+  const boxes=()=>[...dlg().querySelectorAll('pre.copy-box')];
+  click(d.querySelector('[aria-label="Read all of write_page"]'));await wait();
+  check('ORCH-6749 a tool panel shows all of what a helper fills in above Turn on',()=>{assert.ok(byText(dlg(),'button','Turn on'));assert.equal(boxes().length,1);assert.ok(boxes().every(b=>b.classList.contains('full')),boxes()[0].className)});
+  click(byText(dlg(),'button','Close'));await wait();
+  click(d.querySelector('[data-fk="t:look"]'));await wait();
+  check('ORCH-6749 What changed shows all of it above Use the new one',()=>{assert.ok(byText(dlg(),'button','Use the new one'));assert.ok(boxes().length>1);assert.ok(boxes().every(b=>b.classList.contains('full')),boxes().map(b=>b.className).join())});
+  check('ORCH-6749 a full box in a panel has no height limit',()=>assert.match(read('relay/web/style.css'),/\n\.sheet \.copy-box\.full\{max-height:none\}/));
+  click(byText(dlg(),'button','Close'));await wait();}
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  click(d.querySelector('#skip-link'));check('ORCH-6528 Skip to content goes to the sign-in title',()=>assert.equal(d.activeElement.textContent,'Sign in'));

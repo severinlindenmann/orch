@@ -535,6 +535,18 @@ def test_missing_version_is_said_plainly(ws, repo, run):
     assert code == 2 and "no version 'no-such-tag'" in err + out
 
 
+@needs_tools
+def test_a_link_to_no_repository_is_no_sign_in(ws, run, tmp_path):
+    """ORCH-6733: git also says "Could not read from remote repository", which was taken for a sign-in."""
+    code, out, err = run("addon", "add", (tmp_path / "gibt-es-nicht.git").as_uri(), "--preview")
+    assert code == 2 and "There is no repository at that link." in err + out and "sign in" not in err + out
+
+
+def test_a_refused_sign_in_still_says_so():
+    said = "git@h: Permission denied (publickey).\nfatal: Could not read from remote repository."
+    assert "could not sign in" in addongit._fetch_words(128, said, None)
+
+
 def test_snapshot_is_what_is_allowed(ws, repo):
     """The copy lives in the guarded home and only its allowed hash counts (addonsnap's rule)."""
     snap = addonsnap.snapshot(ws, repo.src / "addons" / "printer")

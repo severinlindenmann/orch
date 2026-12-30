@@ -464,10 +464,17 @@ def _never(name):
     return bool(paths.SECRET.fullmatch(name)) or name.lower() == ".git"
 
 
-def _local_only(name):
-    """Locks and temp files."""
+def _key_copy(name):
+    """The lock or temp file of a file named like a key (server.pem.tmp): never copied either."""
     low = name.lower()
-    return low.endswith((".lock", ".tmp")) or low.startswith((".lock-", ".tmp-"))
+    return low.endswith((".lock", ".tmp")) and _never(name.rpartition(".")[0])
+
+
+def _local_only(rel):
+    """Locks and temp files. Among a ticket's files only orch's own: a person's yarn.lock or draft.tmp is saved."""
+    low = rel.rpartition("/")[2].lower()
+    ending = low.endswith((".lock", ".tmp")) and not paths.ARTIFACT_FOLDER.fullmatch(rel)
+    return ending or low.startswith((".lock-", ".tmp-"))
 
 
 def _files(root, left_out):
@@ -491,9 +498,9 @@ def _files(root, left_out):
             dirs[:] = sorted(set(dirs) - set(skipped))
             for name in sorted(names):
                 p = here / name
-                if _local_only(name):
+                if _local_only(p.relative_to(base).as_posix()):
                     continue
-                if _never(name) or repo.is_link(p):
+                if _never(name) or _key_copy(name) or repo.is_link(p):
                     left_out.append(p.relative_to(base).as_posix())
                     continue
                 yield p.relative_to(base).as_posix(), p
@@ -622,10 +629,20 @@ def _copy(root, now, stop):
         old = known.get(rel)
         if old and old[0] == mark and _whole(mark[0], old[1], have):
             size, ids = mark[0], old[1]
-        elif sent := _send(box, target, path, have):
-            mark, size, ids = sent
         else:
-            continue
+            try:
+                sent = _send(box, target, path, have)
+            except PermissionError as e:
+                # Windows: a program may hold its lock or temp file closed to every reader. Name it and go on
+                if e.filename is not None and str(e.filename) != str(path):
+                    raise
+                if not rel.lower().endswith((".lock", ".tmp")):
+                    raise
+                left_out.append(rel)
+                continue
+            if not sent:
+                continue
+            mark, size, ids = sent
         files.append([rel, size, ids])
         marks[rel] = [mark, ids]
     doc = {

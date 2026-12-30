@@ -277,6 +277,8 @@ enum ConversationBuilder {
         var receiptDay: [String: (at: String, day: String)] = [:]
         /// "<workspace>|<phone text id>" -> the workspace's newest "Sorted for you" line about it (ORCH-3430).
         var sorted: [String: (at: String, line: SortedLine)] = [:]
+        /// phone text ids the workspace answered with "not accepted" (ORCH-6737): no topic starts from them
+        var refused = Set<String>()
     }
 
     /// Everything one conversation draws from, sorted into conversations in one pass over the inputs (ORCH-3276): the
@@ -343,6 +345,9 @@ enum ConversationBuilder {
         return p
     }
 
+    /// The start of the reply to a text the workspace did not accept (orch onesend.NOT_ACCEPTED).
+    private static let notAccepted = "The workspace did not accept it"
+
     private static func isReceipt(_ m: TextMessage) -> Bool {
         guard let k = m.body.update?.kind else { return false }
         return k == "ack" || k == "working"
@@ -364,6 +369,7 @@ enum ConversationBuilder {
                 let k = "\(pm.workspaceId)|\(t)"
                 if m.createdAt > (ix.endedAt[k] ?? "") { ix.endedAt[k] = m.createdAt }
             }
+            if m.ticket == nil, m.body.update == nil, let r = m.replyTo, m.body.text.hasPrefix(notAccepted) { ix.refused.insert(r) }
             if m.body.update == nil, !m.body.isSilentResult, let r = m.replyTo { ix.answered.insert(r) }
             guard isReceipt(m), let r = m.replyTo else { continue }
             if m.body.update?.kind == "working", m.createdAt > (ix.workingAt[r] ?? "") { ix.workingAt[r] = m.createdAt }
@@ -413,6 +419,7 @@ enum ConversationBuilder {
         let m = pm.message, ws = pm.workspaceId
         if pm.fromPhone {
             if let t = m.ticket { return .topic(workspace: ws, ticket: t) }
+            if ix.refused.contains(pm.id) { return .general(workspace: ws) }   // next to the reason, never "Starting topic…"
             if m.body.general == true { return .general(workspace: ws) }   // stays in General; the topic it started also shows it first (items)
             if let t = ix.ticketOfPhoneText[pm.id] { return .topic(workspace: ws, ticket: t) }
             // ORCH-3546: an extra take sent before the ack belongs to the new topic it names, never a second one
@@ -443,7 +450,7 @@ enum ConversationBuilder {
         // "working" (a helper took the text) or an answer to it means read.
         if pm.message.body.general == true, pm.message.ticket == nil {
             if ix.workingAt[pm.id] != nil { return ix.answered.contains(pm.id) ? .read : .started }
-            if ix.answered.contains(pm.id) { return .read }
+            if ix.answered.contains(pm.id), !ix.refused.contains(pm.id) { return .read }
             return pm.deliveredAt != nil || ix.startedAt[pm.id] != nil ? .delivered : .sent
         }
         if isWorking(pm, ix) { return .started }

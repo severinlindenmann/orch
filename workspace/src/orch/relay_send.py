@@ -17,7 +17,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from orch import diag, history, net, relay_space, secretscan, tickets
+from orch import diag, history, net, relay_space, secretscan, startnote, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -689,7 +689,8 @@ def ticket_line(root: Path, tid: str | None) -> dict | None:
     if t.get("key"):
         line["key"] = relay._line(t["key"], 20)
     full = str(t.get("summary") or "")  # the summary only (written to be read): never the description
-    if about := relay._line(full, TICKET_LINE_MAX):
+    about = relay._line(full, TICKET_LINE_MAX)
+    if about and not startnote.words_wait(root, t):  # ORCH-6697: a group task's words wait for the accept
         line["summary"] = about
     try:  # the whole texts: a secret cut at the end still counts
         relay.scan_outgoing(root, {**line, "title": str(t.get("title") or ""), "summary": full})
@@ -1197,6 +1198,27 @@ def _send_proposal(
         return {**local, "sent": True}
 
 
+def _file_bytes(root: Path, path: Path) -> bytes:
+    """The file to send. Where a limited helper may have put a link to a file that is closed to it, none is
+    followed (safefile.helpers_place)."""
+    from orch import safefile
+
+    if not (place := safefile.helpers_place(path, root)):
+        return path.read_bytes()
+    try:
+        data = safefile.read_unlinked(*place, relay.MAX_BLOB)
+    except safefile.TooLarge:
+        raise Refused(TOO_BIG) from None
+    if data is None:
+        raise Refused(
+            f"{path} can't be sent: it is a link, or lies behind one. Name the file by its real place."
+        )
+    return data
+
+
+TOO_BIG = "The file is bigger than 100 MB."
+
+
 def send_file(
     root: Path,
     target: str,
@@ -1214,13 +1236,13 @@ def send_file(
     if not path.is_file():
         raise Refused(f"{path} is not a file.")
     if path.stat().st_size > relay.MAX_BLOB:
-        raise Refused("The file is bigger than 100 MB.")
+        raise Refused(TOO_BIG)
     to = relay.resolve(root, target)
     if not ticket and reply_to:
         ticket = _topic_of_message(root, reply_to)  # answers a text that started a topic: stays in that topic
     _guard_send(root, to, ticket, reply_to)
     reply_to = reply_to or _hand_over_of(root, ticket, to)
-    data = path.read_bytes()
+    data = _file_bytes(root, path)
     if _DRY_RUN.get():  # nothing is uploaded: the body shows the file's name, size and fingerprint
         # the preview blocks what the real upload would (R5.2)
         relay.scan_blob(data, root=root, name=path.name)

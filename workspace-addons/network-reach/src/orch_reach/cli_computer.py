@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import getpass
+import platform
 import sys
 
 from orch.errors import Refused
@@ -18,6 +20,12 @@ def _parser() -> argparse.ArgumentParser:
         "Off until you switch it on.",
     )
     sub = p.add_subparsers(dest="what", required=True)
+    a = sub.add_parser("join", help="give this computer to one workspace, with the code from there")
+    a.add_argument("relay", help="the address that came with the code")
+    a.add_argument("code")
+    a.add_argument("--name", help="how the workspace sees this computer (default: its own name)")
+    sub.add_parser("check", help="compare the two codes with the person in the workspace, by phone")
+    sub.add_parser("run", help="take commands from the workspace, until you stop it with Ctrl+C")
     sub.add_parser("status", help="what is set, and whether it is on")
     a = sub.add_parser("address", help="the addresses commands may reach, like db.intern:5432")
     a.add_argument("do", choices=["add", "remove"])
@@ -55,20 +63,45 @@ def _secret(name: str) -> str:
 def _next(c: computer.Computer) -> str:
     """The one step that is missing."""
     s, ws = c.settings(), c._read("keys.json").get("workspace") or {}
+    if not ws:
+        return "orch-reach join <address> <code>  (a person in the workspace gives you both)"
+    if not ws.get("checked"):
+        return "orch-reach check"
     if not s["addresses"]:
         return "orch-reach address add <computer:port>"
     if not s["until"]:
         return "orch-reach until <date>"
-    if not ws.get("checked"):
-        return "connect this computer to the workspace"
-    return "orch-reach log" if s["on"] else "orch-reach on"
+    return (
+        "orch-reach run  (takes commands while it runs; every one is in: orch-reach log)"
+        if s["on"]
+        else "orch-reach on"
+    )
+
+
+def _tell(c: computer.Computer) -> None:
+    """The switch, told right away when the relay answers; else `orch-reach run` tells it."""
+    from . import link
+
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        link.tell_switch(c, link.Relay.of(c), 5)
 
 
 def run(argv: list[str], c: computer.Computer) -> None:
-    from . import wire
+    from . import link, wire
 
     a = _parser().parse_args(argv)
-    if a.what == "status":
+    if a.what == "join":
+        ws = link.join(c, a.relay, a.code, a.name or platform.node()[:60] or "computer")
+        print(f"Joined {ws['name']}. It can do nothing here yet.")
+    elif a.what == "check":
+        link.check(c, link.Relay.of(c), input, print)
+    elif a.what == "run":
+        relay = link.Relay.of(c)  # refuses a computer that belongs to no workspace, before anything is said
+        print("Taking commands. Stop with Ctrl+C; switch off with: orch-reach off")
+        with contextlib.suppress(KeyboardInterrupt):
+            link.Service(c, relay).run()
+        return
+    elif a.what == "status":
         print(computer.settings_text(c))
         if not sys.platform.startswith("linux"):
             print(c.no_engine())
@@ -90,9 +123,11 @@ def run(argv: list[str], c: computer.Computer) -> None:
     elif a.what == "on":
         c.turn_on()
         print("On. Commands of the connected workspace may reach the addresses on your list.")
+        _tell(c)
     elif a.what == "off":
         c.turn_off()
         print("Off. Nothing runs, and what commands had stored here is deleted.")
+        _tell(c)
     elif a.what == "log":
         p = c.folder / "log.txt"
         lines = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
@@ -100,6 +135,8 @@ def run(argv: list[str], c: computer.Computer) -> None:
         print(f"The whole log: {p}")
         return
     elif a.what == "leave":
+        with contextlib.suppress(Refused, OSError):  # gone here also when the relay does not answer
+            link.Relay.of(c).call("POST", "/v1/reach/computer/leave", {})
         c.leave()
         print(f"Removed. The log stays: {c.folder / 'log.txt'}")
         return

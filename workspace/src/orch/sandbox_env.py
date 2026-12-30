@@ -77,7 +77,9 @@ def allowed(env: dict, tool: dict) -> dict:
     was started on)."""
     d = _data()
     names = {*d["env"], *tool.get("env", ()), *(n for n in env.get(launchenv.HANDED, "").split(",") if n)}
-    out = {k: v for k, v in env.items() if k in names or k.startswith(tuple(d["env_prefix"]))}
+    fold = str.upper if os.name == "nt" else str  # Windows: names ignore case, os.environ gives capitals
+    names, prefixes = {fold(n) for n in names}, tuple(fold(p) for p in d["env_prefix"])
+    out = {k: v for k, v in env.items() if fold(k) in names or fold(k).startswith(prefixes)}
     for k in d["proxy_env"]:  # a proxy with a password in its address is a sign-in
         if k in env and "@" not in env[k]:
             out[k] = env[k]

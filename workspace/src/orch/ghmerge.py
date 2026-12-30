@@ -10,6 +10,7 @@ request is still open).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -44,6 +45,18 @@ class GitHubUnreachable(Refused):
     merge card stays open and the person presses Merge again (ORCH-1415). Never a MergeFailed."""
 
 
+class BaseMoved(Refused):
+    """Another merge landed in the same seconds (ORCH-6718, #7328): nothing is wrong with this pull request,
+    so merge() tries again. Still so at the end: the card stays open. Never a MergeFailed. `reviewed`: this
+    try added the person's review already."""
+
+    def __init__(self, text: str, reviewed: bool = False):
+        super().__init__(text)
+        self.reviewed = reviewed
+
+
+# exactly GitHub's words; "Head branch was modified" (a new commit) stays a refusal
+BASE_MOVED = re.compile(r"\bBase branch was modified\. Review and try the merge again\b")
 # ORCH-1415 (22 Nov: a blip of under a minute turned a Merge click into "Send back: Merge failed"): words gh
 # prints when it got no answer from GitHub. A real refusal (not mergeable, a rule, a conflict) has none.
 NET_ERROR = re.compile(
@@ -60,6 +73,7 @@ UNREACHABLE = "GitHub did not answer; press Merge again."
 RETRY_FOR = 120
 RETRY_PHONE = 30  # a phone answer is applied by the relay inbox, which must not stand still for minutes
 RETRY_WAITS = (3, 6, 12, 24, 30)  # pause before each next try; the last one repeats until RETRY_FOR is used
+TURN_WAIT = 10  # seconds a merge waits for another click's merge on this computer, then it goes anyway
 
 
 def unreachable(cp: subprocess.CompletedProcess) -> bool:
@@ -1130,15 +1144,20 @@ def merge(
     ORCH-1415: while GitHub gives no answer the whole merge is tried again from the start; new tries start
     for RETRY_FOR seconds (retry_for: other seconds, a phone answer). A try that merged before its answer got
     lost then reads MERGED: already. Still no answer: GitHubUnreachable (the card stays open), never
-    MergeFailed (that sends the card back)."""
+    MergeFailed (that sends the card back). The same for BaseMoved, another merge in the same seconds
+    (ORCH-6718): each try reads the commit and its checks again, so only what the person saw is merged."""
     end, n = time.monotonic() + (RETRY_FOR if retry_for is None else retry_for), 0
     while True:
         try:
             return _merge_once(url, head, add_review, excused)
-        except GitHubUnreachable:
+        except (GitHubUnreachable, BaseMoved) as e:
             wait = RETRY_WAITS[min(n, len(RETRY_WAITS) - 1)]
             if time.monotonic() + wait > end:
+                if isinstance(e, BaseMoved):
+                    raise
                 raise GitHubUnreachable(UNREACHABLE) from None
+            if isinstance(e, BaseMoved) and e.reviewed:
+                add_review = False  # it is on this commit already: not a second time
             time.sleep(wait)
             n += 1
 
@@ -1150,6 +1169,18 @@ def _login_of(gh: str, repo: str) -> str:
     if who.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", login):
         raise Refused(NO_GH)
     return login
+
+
+@contextlib.contextmanager
+def _turn():
+    """Merges of this computer one after another (three Merge cards pressed in a row, ORCH-6718). Only to meet
+    less often: without the lock (busy for TURN_WAIT, no orch home) the merge goes on; merge() tries again."""
+    from orch import addons, procs
+
+    with contextlib.ExitStack() as stack:
+        with contextlib.suppress(OSError, Refused):
+            stack.enter_context(procs.file_lock(addons.home() / "github-merge.lock", wait=TURN_WAIT))
+        yield
 
 
 def _policy_refused(done) -> bool:
@@ -1208,7 +1239,8 @@ def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> di
 
     def merge_now():
         """(gh's answer, True when it is merged already: an earlier try landed, GitHub only showed it late)"""
-        out = _answered(_gh(gh, ["pr", "merge", url, "--merge", "--match-head-commit", head], 25))
+        with _turn():
+            out = _answered(_gh(gh, ["pr", "merge", url, "--merge", "--match-head-commit", head], 25))
         return out, out.returncode != 0 and _view(gh, url, env_own=True)[0] == "MERGED"
 
     if add_review and (
@@ -1219,11 +1251,16 @@ def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> di
     # ORCH-5187: the code owner's review can be wanted for any file CODEOWNERS names (#6947 changed only that
     # list), and only GitHub's refusal says so: the click's review is added then, and the merge tried again.
     if add_review and review == "" and not reviewed and not landed and _policy_refused(done):
-        refused = approve()
+        reviewed, refused = True, approve()
         if not refused:
             done, landed = merge_now()
     if landed:
         return {"login": login, "already": True}
+    if done.returncode != 0 and BASE_MOVED.search(f"{done.stderr}\n{done.stdout}"):
+        raise BaseMoved(
+            f"GitHub did not merge it: {_first_line(done.stderr or done.stdout)}. {OPEN_IT}",
+            reviewed=reviewed and not refused,
+        )
     if done.returncode != 0 and refused:
         raise MergeFailed(
             f"GitHub did not add your review ({refused}), so it did not merge it: "

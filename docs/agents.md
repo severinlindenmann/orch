@@ -62,7 +62,7 @@ The helper sandbox (off by default, ORCH-4110) limits which files and addresses 
 `orch config set sandbox.mode on` (`required` refuses a start this computer cannot limit), `sandbox.network
 off|list|open`, and `sandbox.hosts a.example,b.example` for `list`. It is kept in the orch home, not in the workspace.
 A ticket can only narrow it: `orch config set sandbox.network off --ticket <id>` (`workspace` follows the workspace
-again). A helper may make it stricter; only a person loosens it, in a terminal of their own. While it is on, every start
+again). Only a person loosens it, in a terminal of their own. While it is on, every start
 says what it limits. macOS and Linux limit it (Linux needs `bwrap`, bubblewrap); Windows says "Not limited yet".
 `python -m orch.sandboxescape` shows which ways out are open on this computer.
 On a Linux server a person can have each helper run in its own Kiri container instead of `bwrap`:
@@ -81,14 +81,50 @@ or filter in the project). Look at a helper's changes to those before you commit
 A helper that works in a copy of the workspace only looks into the workspace itself. A copy made in this run
 gets that from the helper's next start on, so look at its changes before you open it in an editor. `orch lock` works across helpers. A lock another Linux process space holds
 is freed only by its age (5 minutes), as nobody can see from outside whether its holder still runs.
-Of the workspace's `.orch` folder a helper reads only named parts (tickets, inbox, settings); secrets, recorded
-conversations, messages, people and the add-ons' data stay closed. The folder above another orch workspace inside this one cannot
+Of the workspace's `.orch` folder a helper reads only named parts (tickets, the inbox with the messages that came in,
+settings); secrets, recorded conversations, chats, messages on their way out, people and the add-ons' data stay closed. The folder above another orch workspace inside this one cannot
 be moved while a helper works. On a Mac a helper copies folders file by file, never as one clone.
 A workspace with more than 200,000 folders in it starts no limited helper: orch could not check them all. A folder orch
 itself cannot open is closed for the helper too.
 While it is on, a helper's orch commands work for its own ticket only: it reads other tickets, but changes no other
 ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
-answer its own question. It may make the sandbox of its own ticket stricter.
+answer its own question. An answer it writes into a ticket's file itself sends, starts, merges and deploys nothing: orch
+acts only on answers it recorded. An answer from before the sandbox was turned on counts, so look at the answered questions
+first when a helper worked without the sandbox. Stop the running helpers before you turn the sandbox off, also for a
+moment: what one that still runs writes after that counts. An answer orch refused stays refused when you turn the sandbox
+off. After an update to the first version that records answers, a workspace that had the sandbox on acts on none given before it. Read
+those answers first: turning the sandbox off and on takes in every answer that stands in the files then, also one a helper
+wrote. When you are not sure of one, leave the sandbox on and let the helper ask that question again.
+A question orch asked outside the sandbox takes no answer once its text, its answers to pick, the facts under it, its card or
+the workspace it names were changed in the ticket's file, and neither does one a helper made up there that only orch itself asks
+(the card of another workspace, for example): "This question changed or can't be checked. Ask again." The same holds for the
+way back (**Undo**, **Release anyway**) of a line about what orch did by itself. A question a helper asks with `orch ask` is its own
+words, also when it corrects them that way.
+A result goes back by itself only to the message orch made the ticket for, not to one a helper wrote into the file. The result of a
+group's task goes only after orch set the ticket to Done here (your click, your phone, your terminal, or the Reviewer where you turned
+it on) and only with the summary and the list of files it had then; Done written into the file sends nothing, and what orch tells about the task before that leaves the summary out. When a helper changed the summary after your
+accept and nothing went out, open the ticket again and accept it again. Where you let helpers finish tickets themselves, no accept is
+waited for. For all of this, what stands in the files counts when you turn the sandbox on, once at the update to the first
+version that notes it, and once more after `helper-answers.json` was damaged and you deleted it: look at the open questions first then.
+Not promised: a helper that asks a question itself chooses its words, so read what the card says will happen. On a plain question
+the suggested answer and its reason are not checked, also when orch asked it: a helper may change both, so decide by the
+question and its answers. What is inside a result file is not checked again between your accept and the moment it is sent
+(seconds, longer while the relay is away). With sync, a Done that comes from another of your computers counts as given there, for
+the summary and files it had there, and a card only orch asks can be answered only on the computer that asked it.
+A pull request orch ever made a Merge card for is merged only by a person's own click while the sandbox is on, and those
+from that time also after you turn it off: the merge queue checks it and asks with a new card, also when the card was taken
+back or is gone from the ticket. When its repository was renamed since the card was made, the queue finds that out only
+while the sandbox is on; what it found then holds after you turn it off too.
+"Merge when green" counts while the sandbox is on only when orch on this computer recorded who switched it on, not when a
+helper wrote it into the ticket's file. What was on when you turned the sandbox on, or at the update to the first version
+that records it, stays on, also one a helper had written there by then: look at which tickets have it on. One switched on
+on another computer works there. Here it counts once you allow it yourself with **Allow** (signed in on the dashboard, or
+`orch sync approve` in your own terminal); otherwise the ticket says that it does not count: turn it off and on again here
+if you want it here too.
+Not promised: on a ticket where you switched "Merge when green" on, the helper chooses which pull requests the ticket
+names. Any of them that is green and has no Merge card can then be merged without asking you, also one that is not the
+helper's own. Leave the switch off where you want to say yes to each one.
+orch's settings are closed to a helper, so it cannot make its sandbox stricter either.
 A helper that needs a closed folder or address asks for it with `orch ask <ticket> "<why>" --folder <path>` (or
 `--address <name>`) and goes on with its other steps. The ticket shows what it was stopped at. **Allow for this ticket**
 is a person's click only (someone who may start work); it holds for that ticket until it is done, and **Take back** ends it

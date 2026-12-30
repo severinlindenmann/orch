@@ -16,7 +16,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from orch import msgsummary, net, phone_view, relay, runs, runs_live, tickets
+from orch import msgsummary, net, phone_view, relay, runs, runs_live, startnote, tickets
 from orch.errors import Refused
 
 CUT_HOUR = 4  # local wall clock: before 04:00 still belongs to the day before
@@ -150,13 +150,13 @@ def clean_refs(root: Path, refs) -> list[dict]:
             if c:
                 out.append({**c, "added_by": by})
         elif kind == "reference":
-            url = phone_view.safe_url(str(r.get("url") or ""))
-            if url:
+            url = str(r.get("url") or "").strip()  # as given, a token in it included (ORCH-6743)
+            if len(url) <= 2000 and phone_view.safe_url(url):  # http(s) with a host and a real port
                 out.append(
                     {
                         "kind": "reference",
                         "url": url,
-                        "title": phone_view._clip(str(r.get("title") or url), 120),
+                        "title": " ".join(str(r.get("title") or url).split())[:120],
                         "added_by": by,
                     }
                 )
@@ -376,7 +376,7 @@ def days(root: Path) -> list[dict]:
                     {
                         "day": p.stem,
                         "count": len(d["messages"]),
-                        "last": phone_view._clip(last.get("text", ""), 120),
+                        "last": " ".join(str(last.get("text") or "").split())[:120],
                     }
                 )
     return sorted(out, key=lambda x: x["day"], reverse=True)
@@ -1004,6 +1004,7 @@ def _open_to(root: Path, ticket: dict, asker: dict) -> None:
         return  # already open to another workspace: never a second one
     r["messages"] = list(dict.fromkeys([*r.get("messages", []), asker["id"]]))[-50:]
     relay.add_ask(r, frm, asker["id"])  # ORCH-4711: its result goes back to them at Review
+    startnote.made_for(root, ticket["id"], frm, asker["id"])
     try:
         theirs = relay._peer_ticket(relay.load_message(root, asker["id"]))
     except (Refused, OSError, ValueError, KeyError):

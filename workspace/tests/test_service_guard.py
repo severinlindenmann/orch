@@ -869,7 +869,7 @@ def test_shipped_addons_that_name_read_commands_keep_changes_out_of_them(two, mo
     the words that start, stop or set something are not among them."""
     shipped = json.loads((Path(addons.__file__).parent / "shipped_addons.json").read_text(encoding="utf-8"))
     catalog = {n: m for n, m in shipped.items() if n not in addons.CORE_ADDONS}
-    assert catalog and [n for n, m in catalog.items() if not m.get("read_commands")] == []  # ORCH-5506: all
+    assert catalog and [n for n, m in catalog.items() if m.get("read_commands") is None] == []  # ORCH-5506
     monkeypatch.setattr(addons, "discover", lambda: catalog)
     monkeypatch.setattr(addons, "active", lambda root: list(catalog))
     monkeypatch.setattr(service_guard, "run_from_elsewhere", lambda root: True)

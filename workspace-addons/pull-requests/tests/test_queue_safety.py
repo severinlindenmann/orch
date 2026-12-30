@@ -126,6 +126,9 @@ class World:
 
     def delete_branch(self, repo, branch):
         git(self.bare, "update-ref", "-d", f"refs/heads/{branch}", check=False)
+        for g in self.groups.values():  # GitHub closes an open pull request with its branch
+            if g["branch"] == branch and g["state"] == "OPEN":
+                g["state"] = "CLOSED"
         return True
 
     def open_groups(self) -> list[str]:

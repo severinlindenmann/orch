@@ -236,7 +236,9 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
 - **What a limited helper reads of `.orch`** (ORCH-6575): only the names in `orch.sandboxrun.STORE_READ` (tickets, inbox,
   settings, what its orch commands need) and its own run's files. Everything else there is closed, a new file or folder too
   until it is added to that list: `secrets/`, `record/`, `chat/`, `addons/`, `local/people.json`. The `.orch` of another
-  workspace further down is read the same way and never written. A `.orch`, `.orch/secrets` or `.orch/run` that is a link
+  workspace further down is read the same way and never written. On a Mac also its own ticket's
+  `run/own-lines/<ticket>.json`, the names in `run/sync` and, in the orch home, this workspace's
+  `sync-enabled/` record, to read only (ORCH-6683). A `.orch`, `.orch/secrets` or `.orch/run` that is a link
   refuses the start.
 - **Allowed for one ticket** (ORCH-4383): `sandbox-allow.json` in the orch home, keyed like `sandbox.json`:
   `{<workspace>: {<ticket>: [{kind: "folder"|"address", what, question, by, at}]}}`. Written only by a person's answer to a
@@ -260,6 +262,20 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   retry_of, prepare, credit, subscription}}}}`. Names and words only, never a key's value. While the sandbox is on for the
   workspace or one of its tickets, a start from the line and a run take their key, account, extra permissions and who asked
   from here alone; a queued start that is not noted is removed. `run` is written only then and goes after 14 days.
+- **Answers orch recorded** (ORCH-6679): `helper-answers.json` in the orch home, keyed like `sandbox.json`:
+  `{<workspace>: {<ticket>: {<question id>: {sum, used?: true, over?: true, merge?, at?}}}}`. `sum` is a checksum over the question, its answer, who
+  gave it and when; no words. Written only while the sandbox is on for the workspace or one of its tickets, before the answer
+  is in the ticket file; turning it on notes the answers that stand then. While it is on, nothing is sent, started, merged or
+  deployed on an answer that is not noted. `used`: orch acted on it, once. `over`: the person changed it since. `merge`, `at`: the pull request of a Merge card and when it was answered.
+  Under a ticket also `+refused: {sums}`: the answers that were in the file unnoted when the sandbox was turned off; they count neither while it is off nor when it is turned on again. The sandbox is not turned off while the file is there and cannot be read. Under a ticket also `+request: {to}` (it has another workspace's request card; `to`: who asked, the only one its answer goes to) and `+plan: {}` (its plan waits for a yes): taking the card or the mark out of the file does not end the wait. The ticket id `""` holds `+noted`: answers were noted when the sandbox was turned on.
+  Under a ticket also `+field:<add-on>.<key>: {value, by?, at?}` (ORCH-6687): what orch set a field to that the add-on's schema marks with `x-orch-recorded`, or `{refused: <value>}`: the value that did not count when the sandbox was turned off, until orch sets the field again. `fields` of the workspace in `sandbox.json` lists the fields whose values in the ticket files were taken in: when the sandbox is turned on, and once for a workspace that had it on before. An empty list says that there was none.
+  Under a ticket also, in the same shape `{value}` or `{refused}` (ORCH-6680, ORCH-6681): `+asked:<question id>` (a checksum over what the person is shown of a question orch asked), `+from:<message id>` (who sent the message this ticket was made for: its result goes there and nowhere else) and `+allow:<message id>` (who sent the task this ticket's card asks about). A limited helper's own question is not noted; a line about what orch did by itself is, like a question, while its way back works. Also (ORCH-6697) `+group:<message id>: {}` (that message is a group's task, so its result waits for Done) and `+done` in the shape `{value, sent?: true}` or `{refused}` (`sent`: its result left, one accept sends once; a checksum over the summary and the list of result files the ticket had when orch, not a helper, set it to Done, here or on another computer through sync). The ticket id `""` also holds `+asked`: these entries were taken in; without it (the file was deleted) they are taken in once more. Sync moves `+asked:<question id>` of an open question along when it gives the question a new number. `asked: true` of the workspace in `sandbox.json`: the open questions and these messages were taken in from the ticket files, when the sandbox was turned on or once for a workspace that had it on before.
+- **Merge cards orch made** (ORCH-6686): `helper-merges.json` in the orch home, keyed like `sandbox.json`:
+  `{<workspace>: {"owner/name#12": <unix time>, "+off"?: ["owner/name#12"]}}`, the name in lower case. Written with the sandbox on or off, before the card
+  is in the ticket file, and never taken away; the new address of a renamed repository is added when the queue finds it. While the sandbox is on for the workspace or one of its tickets, the merge queue
+  only checks these pull requests and merges one on nothing but the person's recorded click; `+off`: those made until the sandbox
+  was last turned off, for which that holds after it too. While it is on, a card that cannot be
+  noted is not made, and with a note that cannot be read the queue merges nothing.
 - **Clean start** (ORCH-4380): only while a helper with the sandbox on works. `orch-box-<pid>-<random>/` (0700) in the
   system's temporary folder is its home, settings and temporary folder; deleted when its process ends, and one of a killed
   wrapper at the next start. In the orch home: `sandbox-signin-<hash>` and `.tried` beside it (a lock and the time of the last

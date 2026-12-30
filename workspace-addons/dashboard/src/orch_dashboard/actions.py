@@ -24,7 +24,7 @@ from pathlib import Path
 
 from orch import runfiles
 
-from . import people, spareops
+from . import people, reachops, spareops
 from .data import forget_static, publish_connected, publish_limit_mb, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
@@ -4106,6 +4106,16 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         return space_todo(root, orch_bin, args, session)
     if op in ("spare.add", "spare.remove", "spare.use", "spare.on", "spare.off"):  # ORCH-6409
         return spare_op(root, orch_bin, op, args, session)
+    if op in (
+        "reach.add",
+        "reach.ok",
+        "reach.code",
+        "reach.check",
+        "reach.allow",
+        "reach.remove",
+        "reach.end",
+    ):
+        return reach_op(root, orch_bin, op, args, session)
     if op in LOGIN_INPUT_OPS:  # a pasted code or a new key: on stdin only (ORCH-46)
         return login_input(root, orch_bin, op, args, session)
     if op == "app.env.set":  # an app's password or key (ORCH-2590): the value on stdin only
@@ -4633,6 +4643,7 @@ PERSON_GRANT_OPS = frozenset(
         "request.reason",  # ORCH-6261: the reason of a Decline goes to another workspace in the person's name
         "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too
         "contact.give_always",  # ORCH-4462: and so is giving one
+        *reachops.GRANT_OPS,  # ORCH-5235: a customer, their ok and the two codes too
         *spareops.GRANT_OPS,  # ORCH-6409: a spare computer and the sign-in it gets are a person's choice
     }
 )
@@ -4647,7 +4658,8 @@ DRAFT_GRANT_OPS = frozenset(
     }
 )
 # ORCH-6481: an add-on's button whose command adds a workspace to a chat for the person
-GRANT_ACTS = frozenset({("factory", "ask")})
+# ORCH-6687: and Allow of what another computer changed, recorded as said by a person
+GRANT_ACTS = frozenset({("factory", "ask"), ("sync", "allow")})
 # ORCH-818: a signed-in Start may raise a session's permission mode; without a session no grant, and the core
 # refuses a raise (keeping or lowering it starts as before)
 SESSION_GRANT_OPS = frozenset({"session.new"})
@@ -4771,7 +4783,7 @@ def login_input(
 
 
 def spare_op(root: Path, orch_bin: str | None, op: str, args, session: bool) -> tuple[int, str, dict | None]:
-    """A change on Settings > Spare computers: `orch.spare` itself, for the signed-in person only."""
+    """A change on Settings > Computers: `orch.spare` itself, for the signed-in person only."""
     if not isinstance(args, dict):
         raise BadRequest("The arguments must be an object.")
     if not session:
@@ -4791,6 +4803,33 @@ def spare_op(root: Path, orch_bin: str | None, op: str, args, session: bool) -> 
         raise Unavailable("The orch command could not be started.") from None
     forget_static()
     return (200, "", None) if r.returncode == 0 else (422, spareops.refusal(r), None)
+
+
+def reach_op(root: Path, orch_bin: str | None, op: str, args, session: bool) -> tuple[int, str, dict | None]:
+    """A click on a computer in a customer's network: `orch network-reach` itself, for the signed-in person only."""
+    if not isinstance(args, dict):
+        raise BadRequest("The arguments must be an object.")
+    if not session:
+        raise NeedsPerson(SIGNIN)
+    if not orch_bin:
+        raise Unavailable("The orch command is not available here.")
+    tail, file = reachops.words(op, args, BadRequest)
+    try:
+        with reachops.kept(
+            file
+        ) as ok:  # all that can go wrong comes before the grant: _run_with_fds closes its pipe
+            env, fds = _person_env(root, orch_bin, op, session)
+            r = _run_with_fds(
+                [*argv0(orch_bin), "network-reach", tail[0], "--by", actor(root), "--json", *ok, *tail[1:]],
+                fds, check=False, cwd=root,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                timeout=reachops.TIMEOUT, env=env,
+            )  # fmt: skip
+        return reachops.answer(op, r)
+    except subprocess.TimeoutExpired:
+        return 504, "That took too long. Look at the list before you try again.", None
+    except OSError:
+        raise Unavailable("The orch command could not be started.") from None
 
 
 def app_env_set(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int, str, dict | None]:

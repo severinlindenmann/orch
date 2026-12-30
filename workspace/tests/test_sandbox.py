@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
@@ -256,6 +257,8 @@ def test_the_start_line_says_what_is_limited_and_that_it_is_not_yet(proj, new_ti
     line = sandbox.start_line(proj, a, platform="darwin")
     assert line.startswith("Sandbox on. Files: only the workspace and this ticket's copy.")
     assert "its AI service and 2 more addresses (data can still leave through them)" in line
+    sandbox.set_value(proj, "sandbox.hosts", "none", True)
+    assert "Network: only its AI service. orch commands" in sandbox.start_line(proj, a, platform="darwin")
     assert "Not limited yet: orch cannot limit helpers on macOS yet" in line
     for p, name in (("linux", "Linux"), ("win32", "Windows")):
         assert f"on {name} yet" in sandbox.start_line(proj, a, platform=p)
@@ -372,6 +375,20 @@ def test_a_widen_try_is_refused_by_orch_itself(proj, tmp_path):
     assert not sandbox._file().exists() and sandbox._file().name == "sandbox.json"  # the store is back
 
 
+def test_the_widen_try_needs_no_orch_home_of_the_person(proj, no_engine, monkeypatch):
+    """Turning the sandbox on also reads the add-on list: from the try's own orch home, not the person's
+    (GitHub's Linux: ORCH_HOME in /tmp is refused there, and the way out was never tried; ORCH-6687)."""
+    monkeypatch.delenv("ORCH_HOME")  # with ORCH_HOME_STRICT every use of the person's orch home is refused
+    report = sandboxescape.run(only=["widen"])
+    assert [r["result"] for r in report["probes"]] == [sandboxescape.CLOSED]
+
+
+def test_a_widen_try_that_could_not_be_prepared_is_an_error(proj, no_engine, monkeypatch):
+    monkeypatch.setattr(sandboxescape, "_child", lambda name, *a, wrapped: sandboxescape.CLOSED)
+    report = sandboxescape.run(only=["widen"])
+    assert report["errors"] == 1 and not report["closed"]
+
+
 def test_a_broken_engine_is_an_error_never_limited(proj, monkeypatch):
     """A wrapper that crashes must not read as 'every way out closed'."""
     import sys
@@ -426,3 +443,13 @@ def test_an_orch_home_orch_does_not_use_leaves_the_accounts_own_setting(
     p.write_text(json.dumps({config._perm_key(proj): {"mode": "required"}}), encoding="utf-8")
     with pytest.raises(Refused, match="cannot limit"):
         sandbox.check_start(proj, a)
+
+
+def test_the_sandbox_page_says_that_a_helper_reads_the_inbox():
+    from orch import docs, sandboxrun
+
+    page = Path(docs.__file__).with_name("docs.json").read_text(encoding="utf-8")
+    said = next(line for line in page.splitlines() if "a .env file" in line and "The helper can read" in line)
+    can, cannot = said.split("It can't read")
+    assert "inbox" in sandboxrun.STORE_READ
+    assert "messages in the inbox" in can and "messages" not in cannot

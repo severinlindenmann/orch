@@ -145,7 +145,7 @@ def _person_since(root: Path, tid: str, at: str) -> bool:
     with contextlib.suppress(Refused, OSError, ValueError, KeyError):
         if runs.person_wrote_since(root, tid, at):
             return True
-        t = history.shown_ticket(root, tickets.load(root, tid))
+        t = history.acted_ticket(root, tickets.load(root, tid))
         for q in t.get("questions") or []:
             if review.applies_now(t, q) is not q:
                 continue  # they changed this answer: the newer one is in the list too

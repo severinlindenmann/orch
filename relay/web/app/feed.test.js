@@ -12,7 +12,7 @@ const VEC = require(path.join(__dirname, '../../../contracts/vectors/message-sta
 
 // feed.js is one part of the page's script (relay/src/api.rs app_js): it gets here what the other parts give it.
 const SRC = fs.readFileSync(path.join(__dirname, 'feed.js'), 'utf8');
-const feed = () => new Function('R', 'DEV', 'D', SRC + '\nreturn { F, feedTake, itemState, stateLabel, lastStop, v2Of, v2Open };')(R, { id: 'ph_me00000001' }, { ws: [], tickets: [] });
+const feed = () => new Function('R', 'DEV', 'D', SRC + '\nreturn { F, feedTake, mergeV2Tickets, itemState, stateLabel, lastStop, v2Of, v2Open };')(R, { id: 'ph_me00000001' }, { ws: [], tickets: [] });
 
 const WS = 'ws_orchdev001', ITEM = 'm_00000000000000q1';
 test('the contract has fold cases', () => assert.ok(VEC.fold.length >= 7));
@@ -213,4 +213,19 @@ test('a text sent with the key of this browser carries `general` in its envelope
   const body = async (req) => (await signedText(req, [])).envelope.body;
   assert.deepStrictEqual(await body({ to: 'ws_a', client_id: 'c1', text: 'Hello', general: true }), { client_id: 'c1', general: true, text: 'Hello' });
   assert.deepStrictEqual(await body({ to: 'ws_a', client_id: 'c2', text: 'Hi', ticket: 't_1' }), { client_id: 'c2', text: 'Hi' });
+});
+
+test('a ticket from the old list takes a newer snapshot from the feed, never an older one (ORCH-6737)', () => {
+  const D = { ws: [], tickets: [
+    { id: WS + '/t_aaaaaa', at: '2026-12-30T10:00:00Z', view: { title: 'Flyer', status: 'active', running: true } },
+    { id: WS + '/t_bbbbbb', at: '2026-12-30T12:00:00Z', view: { status: 'active', running: true } }] };
+  const p = new Function('R', 'DEV', 'D', 'wsById', SRC + '\nreturn { feedTake, mergeV2Tickets };')(R, { id: 'ph_me00000001' }, D, () => null);
+  for (const id of ['t_aaaaaa', 't_bbbbbb']) {
+    p.feedTake({ message: { schema: 'orch.msg/2', id: 'm_' + id, from: WS, to: 'person', kind: 'state', subtype: 'ticket', created_at: '2026-12-30T11:00:00Z',
+      ticket: { id, key: 'A-1' }, state: { rev: 2, light: true, ticket_view: { light: true, status: 'ready', started: true, running: false } } } });
+  }
+  p.mergeV2Tickets();
+  assert.strictEqual(R.ticketStatus(D.tickets.find((t) => t.id === WS + '/t_aaaaaa').view, 0), 'paused');
+  assert.strictEqual(D.tickets.find((t) => t.id === WS + '/t_aaaaaa').view.title, 'Flyer');
+  assert.strictEqual(R.ticketStatus(D.tickets.find((t) => t.id === WS + '/t_bbbbbb').view, 0), 'working');
 });

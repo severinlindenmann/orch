@@ -142,12 +142,18 @@ def _save(root: Path, change) -> None:
     from orch import config
 
     p = _file()
-    with config._writing(p.with_name(".sandbox.lock"), p):
-        doc = _doc(p)
-        mine = dict(_entry(root, doc, p))
-        change(mine)
-        doc[config._perm_key(root)] = mine
-        config._write_private(p, doc)
+    try:
+        with config._writing(p.with_name(".sandbox.lock"), p):
+            doc = _doc(p)
+            mine = dict(_entry(root, doc, p))
+            change(mine)
+            doc[config._perm_key(root)] = mine
+            config._write_private(p, doc)
+    except OSError as e:  # the engines close the orch home to a helper
+        raise Refused(
+            f"orch cannot save the sandbox settings ({p}: {e.strerror}). A helper in the sandbox cannot "
+            "change them, not even to make them stricter: ask the person on your ticket with orch ask."
+        ) from None
 
 
 def chat_id(root: Path) -> str | None:
@@ -208,8 +214,54 @@ def effective(root: Path | None, tid: str | None = None) -> dict:
 
 def any_on(root: Path) -> bool:
     """The sandbox is on for the workspace or for one of its tickets."""
-    mine = _mine(root)
+    return _on_somewhere(_mine(root))
+
+
+def _on_somewhere(mine: dict) -> bool:
     return any(d.get("mode", "off") != "off" for d in (mine, *mine.get("tickets", {}).values()))
+
+
+def _note_answers(root: Path) -> None:
+    from orch import startnote
+
+    startnote.answers_stand(root)  # ORCH-6679: from here on only a noted answer is acted on
+
+
+def fields_noted(root: Path) -> list[str]:
+    """The recorded fields (startnote.recorded_fields) whose values in the files were taken in here."""
+    got = _mine(root).get("fields")
+    return [n for n in got if isinstance(n, str)] if isinstance(got, list) else []
+
+
+def asked_noted(root: Path) -> bool:
+    """The open questions and the messages the tickets were made for were taken in here (ORCH-6680)."""
+    return _mine(root).get("asked") is True
+
+
+def note_fields(root: Path) -> None:
+    """A workspace that had the sandbox on before orch recorded fields: take in what the files say, once
+    (ORCH-6687). A field that is new after that (an add-on installed later) begins with nothing: a helper may
+    have written what stands there. So that there was none is noted too. The open questions and the messages
+    tickets were made for are taken in once in the same way (ORCH-6680), and again after a person deleted the
+    damaged note (startnote.lost)."""
+    from orch import startnote
+
+    names, gone = startnote.recorded_fields(root), asked_noted(root) and startnote.lost(root)
+    if asked_noted(root) and not gone and "fields" in _mine(root) and set(names) <= set(fields_noted(root)):
+        return
+
+    def change(mine: dict) -> None:
+        startnote.fields_stand(root, [] if "fields" in mine else names, made="asked" not in mine or gone)
+        mine["asked"] = True
+        mine["fields"] = sorted({*(mine.get("fields") or ()), *names})
+
+    _save(root, change)
+
+
+def _note_refused(root: Path) -> None:
+    from orch import startnote
+
+    startnote.answers_refused(root)
 
 
 def limiting(root: Path | None, tid: str | None = None) -> bool:
@@ -318,7 +370,7 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
             f"{engine()['system']}: "
             "it would stop every helper start. Ask the person on your ticket with orch ask."
         )
-    from orch import tickets
+    from orch import startnote, tickets
 
     name = key.split(".", 1)[1]
     clear = bool(tid) and str(value).strip().lower() == CLEAR
@@ -328,6 +380,8 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
 
         if no := sandbox_kiri.not_a_server():
             raise Refused(no)
+
+    went_on: list[bool] = []
 
     def change(mine: dict) -> None:
         if not person and _wider(mine, key, value, tid):  # against what is in force under the lock
@@ -344,8 +398,15 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
             )
         if name == "mode" and new not in (None, "off") and "chat" not in mine:
             mine["chat"] = tickets.general_id(root)  # no helper was limited before, so the files say it
+        was_on = _on_somewhere(mine)
+        if name == "mode" and new not in (None, "off") and not was_on:
+            _note_answers(root)
+            mine["fields"], mine["asked"] = startnote.recorded_fields(root), True
+            went_on.append(True)
         if not tid:
             mine[name] = new
+            if was_on and not _on_somewhere(mine):
+                _note_refused(root)
             return
         all_t = dict(mine.get("tickets", {}))
         own = dict(all_t.get(tid, {}))
@@ -358,8 +419,13 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
         else:
             all_t.pop(tid, None)
         mine["tickets"] = all_t
+        if was_on and not _on_somewhere(mine):
+            _note_refused(root)
 
     _save(root, change)
+    if went_on:
+        with contextlib.suppress(Refused, OSError):  # it is on all the same
+            startnote.came_meanwhile(root)
     return effective(root, tid)
 
 
@@ -376,11 +442,14 @@ def start_line(
     whose = " (narrowed for this ticket)" if s.get("narrowed") else ""
     if s["mode"] == "off":
         return "Sandbox off: this helper can read and change every file you can and reach any address."
+    only = "only its AI service"
     net = {
-        "off": "only its AI service",
-        "list": f"only its AI service and {len(s['hosts'])} more address"
+        "off": only,
+        "list": f"{only} and {len(s['hosts'])} more address"
         + ("" if len(s["hosts"]) == 1 else "es")
-        + " (data can still leave through them)",
+        + " (data can still leave through them)"
+        if s["hosts"]
+        else only,
         "open": "any address",
     }[s["network"]]
     meant = (

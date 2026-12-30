@@ -28,7 +28,7 @@ import contextlib
 from collections.abc import Callable
 from pathlib import Path
 
-from orch import runs, runs_live, tickets
+from orch import runs, runs_live, startnote, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -57,10 +57,13 @@ def _edit(root: Path, tid: str, fn: Callable[[list[dict]], list[dict] | None]) -
     """Change the ticket's entries under its run lock. fn returns the new list (None: as it is)."""
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid, True)  # noqa: SLF001 - the one reader of this file
+        noted = {i["id"]: i for i in startnote.messages(root, tid, items, read=True)}
+        items = [noted.get(i["id"], i) for i in items]  # what orch noted of its start, not the file's word
         new = fn(items)
         if new is None:
             return items
         runs._pending_write(root, tid, new)  # noqa: SLF001
+        startnote.woke(root, tid, [i for i in new if i["id"] in noted])
         rec = runs.read(root, tid)
         if rec is not None and rec.get("pending") and all(i.get("delivered_at") for i in new):
             rec["pending"] = False
@@ -174,6 +177,7 @@ def points(i: dict) -> bool:
 def _entries(root: Path, tid: str) -> list[dict]:
     """The unread entries of a ticket that may be in the list, a person's words by core's one allowlist."""
     unread = [i for i in runs.undelivered(root, tid) if i.get("via") not in ("start", "slots")]
+    unread = startnote.messages(root, tid, unread)  # ORCH-6631: none a helper wrote itself
     if not unread:
         return []
     human = {i["id"] for i in runs.human_waiting(root, tid)}

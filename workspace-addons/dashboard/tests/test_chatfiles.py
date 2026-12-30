@@ -133,10 +133,6 @@ def ws(tmp_path, monkeypatch):
     return root
 
 
-def _hide(text):
-    return text.replace(KEY, "[hidden]")
-
-
 def test_steps_carry_the_file_the_tool_and_the_page_it_read(ws):
     d = sessiontalk.talk(ws, "t_abcdef")
     steps = d["turns"][-1]["steps"]
@@ -153,11 +149,11 @@ def test_steps_carry_the_file_the_tool_and_the_page_it_read(ws):
     assert 'change": "' not in blob  # the change itself is never in the talk (read on the click)
 
 
-def test_a_touched_text_file_is_served_scrubbed(ws):
-    code, body, ctype, _ = chatfiles.file(ws, "t_abcdef", "notes.md", _hide)
+def test_a_touched_text_file_is_served(ws):
+    code, body, ctype, _ = chatfiles.file(ws, "t_abcdef", "notes.md")
     data = json.loads(body)
-    assert code == 200 and data["kind"] == "md" and KEY not in data["text"] and "[hidden]" in data["text"]
-    code, body, ctype, _ = chatfiles.file(ws, "t_abcdef", "shot.png", _hide)
+    assert code == 200 and data["kind"] == "md" and KEY in data["text"]
+    code, body, ctype, _ = chatfiles.file(ws, "t_abcdef", "shot.png")
     assert code == 200 and ctype == "image/png" and body.startswith(b"\x89PNG")
 
 
@@ -180,25 +176,25 @@ def test_a_touched_text_file_is_served_scrubbed(ws):
     ],
 )
 def test_every_refusal_is_the_same_404(ws, rel):
-    assert chatfiles.file(ws, "t_abcdef", rel, _hide) == chatfiles.NOT_FOUND
+    assert chatfiles.file(ws, "t_abcdef", rel) == chatfiles.NOT_FOUND
 
 
 def test_another_tickets_session_touched_nothing(ws, monkeypatch):
     from orch import tickets
 
     monkeypatch.setattr(tickets, "load", lambda root, tid: {"id": tid, "sessions": []})
-    assert chatfiles.file(ws, "t_other1", "notes.md", _hide) == chatfiles.NOT_FOUND
+    assert chatfiles.file(ws, "t_other1", "notes.md") == chatfiles.NOT_FOUND
 
 
 def test_see_change_reads_one_steps_change_scrubbed(ws):
-    code, body, _, _ = chatfiles.change(ws, "t_abcdef", "se1", _hide)
+    code, body, _, _ = chatfiles.change(ws, "t_abcdef", "se1")
     data = json.loads(body)
     assert code == 200 and data["name"] == "forms/signup.js"
     assert data["text"] == "- to: 'office'\n+ to: 'support'"
-    assert chatfiles.change(ws, "t_abcdef", "sw1", _hide) == chatfiles.NOT_FOUND  # .env
-    assert chatfiles.change(ws, "t_abcdef", "sw2", _hide) == chatfiles.NOT_FOUND  # outside the workspace
-    assert chatfiles.change(ws, "t_abcdef", "sr1", _hide) == chatfiles.NOT_FOUND  # a read has no change
-    assert chatfiles.change(ws, "t_abcdef", "nope", _hide) == chatfiles.NOT_FOUND
+    assert chatfiles.change(ws, "t_abcdef", "sw1") == chatfiles.NOT_FOUND  # .env
+    assert chatfiles.change(ws, "t_abcdef", "sw2") == chatfiles.NOT_FOUND  # outside the workspace
+    assert chatfiles.change(ws, "t_abcdef", "sr1") == chatfiles.NOT_FOUND  # a read has no change
+    assert chatfiles.change(ws, "t_abcdef", "nope") == chatfiles.NOT_FOUND
 
 
 def test_names_that_are_never_shown():
@@ -224,15 +220,12 @@ def test_names_that_are_never_shown():
     )
 
 
-def test_a_page_it_wrote_is_served_as_itself_scrubbed_only_raw_for_pages(ws):
-    code, body, ctype, _ = chatfiles.file(ws, "t_abcdef", "page.html", _hide, raw=True)
+def test_a_page_it_wrote_is_served_as_itself_only_raw_for_pages(ws):
+    code, body, ctype, _ = chatfiles.file(ws, "t_abcdef", "page.html", raw=True)
     assert (
-        code == 200
-        and ctype.startswith("text/html")
-        and b"<h1>Thanks</h1>" in body
-        and KEY.encode() not in body
+        code == 200 and ctype.startswith("text/html") and b"<h1>Thanks</h1>" in body and KEY.encode() in body
     )
-    assert chatfiles.file(ws, "t_abcdef", "notes.md", _hide, raw=True) == chatfiles.NOT_FOUND
+    assert chatfiles.file(ws, "t_abcdef", "notes.md", raw=True) == chatfiles.NOT_FOUND
     assert (
         "sandbox" in chatfiles.PAGE_CSP
         and "default-src 'none'" in chatfiles.PAGE_CSP
@@ -272,3 +265,22 @@ def test_the_dashboard_serves_it_with_its_rules(ws, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_copy_that_can_leave_keeps_chat_links_masked():
+    """ORCH-6743: the live Chat shows the real address; a published copy does not."""
+    from orch_dashboard import snapshot
+
+    url = f"https://pub.example.org/a/?token={KEY}"
+    card = {"kind": "reference", "url": url, "title": url}
+    state = {
+        "chat": {
+            "messages": [{"refs": [dict(card)]}],
+            "needs_you": [{"refs": [dict(card)]}],
+            "chats": [{"preview": "see " + url}],  # an older chat's line
+            "days": [{"day": "2026-12-01", "last": "see " + url}],  # the History list
+        },
+        "ticket_chats": [{"preview": "see " + url}],
+    }
+    snapshot._mask_chat(state)
+    assert KEY not in json.dumps(state)

@@ -276,7 +276,8 @@ def service_env(env: dict[str, str], extra: tuple[str, ...] = ()) -> dict[str, s
     """The environment an add-on starts with, whatever terminal ran the command: without the terminal's
     variables and with a clean PATH (its folders out; `extra` and the system folders in). A test install
     (ORCH_HOME_STRICT) only loses the terminal's variables and folders: its PATH is the test's own. Windows is
-    unchanged (no terminal is known to do this there)."""
+    unchanged (no terminal is known to do this there). The names of a helper that ran the command stay: an
+    add-on's own command (`orch services restart <id>`) decides by them what a helper may do."""
     if os.name == "nt":
         return dict(env)
     out = without_terminal(env)

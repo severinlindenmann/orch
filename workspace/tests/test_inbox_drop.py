@@ -690,3 +690,89 @@ def test_long_words_do_not_push_out_the_name_of_a_missing_file(proj):
     r = inbox_drop.from_phone(proj, msg, "Tester", lambda att: None, final=True)
     said = inbox_drop._message(proj, r["items"][0]["id"])["body"]["text"]
     assert said.endswith("Files that could not be fetched: wall.jpg")
+
+
+# ------------------------------------------------------------------ full test ft05 (ORCH-6731)
+
+
+@pytest.mark.parametrize("source,frm", [("computer", ""), ("phone", "ph_me")])
+def test_files_with_the_same_content_keep_their_own_names(proj, source, frm):
+    def hand_in(*names):
+        return inbox_drop.drop(proj, [(n, b"same") for n in names], source=source, frm=frm, by=ME)["items"]
+
+    first = hand_in("offer.txt", "copy.txt")
+    assert [x["new"] for x in first] == [True, True] and first[0]["id"] != first[1]["id"]
+    (third,) = hand_in("third.txt")
+    names = {i["files"][0]["name"] for i in inbox_sorted.items(proj)}
+    assert third["new"] and names == {"offer.txt", "copy.txt", "third.txt"}
+    again = hand_in("offer.txt", "copy.txt")  # a retry: the same two items
+    assert [(x["id"], x["new"]) for x in again] == [(x["id"], False) for x in first]
+
+
+def test_the_list_shows_the_persons_own_time(proj, monkeypatch):
+    if not hasattr(time, "tzset"):
+        pytest.skip("the time zone of a process cannot be set here")
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    time.tzset()
+    try:
+        assert inbox_sorted.local_minute("2026-12-30T13:56:07Z") == "2026-12-30 14:56"
+        assert inbox_sorted.local_minute("2026-07-30T13:56:07Z") == "2026-07-30 15:56"
+        inbox_drop.drop(proj, text="A note", by=ME)
+        d = inbox_drop.listing(proj)
+        assert inbox_sorted.local_minute(d["groups"][0]["came_at"]) in inbox_drop.text_list(d)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+# ------------------------------------------------------------- a file with no type in its name (ORCH-6720)
+
+
+@pytest.mark.parametrize(
+    "name,data,kept",
+    [
+        ("file", b'{"rating": 5, "words": "lovely"}\n', "file.txt"),
+        ("photo", JPEG, "photo.jpg"),
+        ("scan", b"%PDF-1.7\n", "scan.pdf"),
+        ("bundle", b"PK\x03\x04rest", "bundle.zip"),
+        ("blob", b"\x00\x01\x02", "blob.bin"),
+    ],
+)
+def test_a_file_without_an_extension_goes_on_a_ticket_typed_by_its_content(proj, name, data, kept):
+    tid = _ticket(proj, "Feedback")
+    r = inbox_drop.drop(proj, [(name, data)], by=ME)
+    out = inbox_drop.put(proj, [r["items"][0]["id"]], tid, how="person", by=ME)
+    assert out["files"] == [kept] and not out["failed"]
+    assert (proj / ".orch" / "tickets" / tid / "artifacts" / kept).read_bytes() == data
+
+
+def test_a_file_from_outside_without_an_extension_is_kept_when_a_person_puts_it(proj):
+    tid = _ticket(proj, "Feedback")
+    r = inbox_drop.drop(proj, [("file", b"a form answer\n")], source="webhook", frm="Website form", by=ME)
+    out = inbox_place.put(proj, r["items"][0]["id"], tid, how="person", by=ME)
+    assert out["files"] == ["file.txt"]
+
+
+def test_a_secret_in_text_with_a_byte_that_is_not_utf8_is_still_found(proj):
+    data = b"password=Zq8v!rT2mLx9Kd4wPn7s\nRen\xe9"
+    r = inbox_drop.drop(proj, [("note", data)], source="webhook", frm="Website form", by=ME)
+    e = _row(proj, r["items"][0]["id"])
+    assert e["files"][0]["mime"] == "text/plain" and e["secret"] is True
+
+
+@pytest.mark.parametrize(
+    "name,data,mime",
+    [
+        ("memo.m4a", b"\x00\x00\x00\x18ftypmp42\x00\x00", "audio/mp4"),
+        ("memo", b"\x00\x00\x00\x18ftypM4A \x00\x00", "audio/mp4"),
+        ("memo.webm", b"\x1a\x45\xdf\xa3\x00", "audio/webm"),
+        ("memo.ogg", b"OggS\x00", "audio/ogg"),
+        ("offer", b"%PDF-1.7\n", "application/pdf"),
+        ("clip.mp4", b"\x00\x00\x00\x18ftypmp42\x00\x00", "application/octet-stream"),
+    ],
+)
+def test_a_pdf_and_a_recording_are_told_by_their_content_and_may_show(proj, name, data, mime):
+    mid = inbox_drop.drop(proj, [(name, data)], by=ME)["items"][0]["id"]
+    assert _row(proj, mid)["files"][0]["mime"] == mime
+    stored = _row(proj, mid)["files"][0]["name"]
+    assert inbox_drop.file_info(proj, mid, stored)[1] is (mime != "application/octet-stream")

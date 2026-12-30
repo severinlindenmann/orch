@@ -178,7 +178,7 @@
         h('p', {className: 'meta', text: r.programs + (r.left_over ? ' · left over, its run ended' : '')})),
       r.action ? button(r.action, 'btn outline sm') : h('span', {className: 'meta nowrap', text: r.since ? 'since ' + stamp(r.since) : ''}),
       h('div', {className: 'mon-bars'}, r.bars.map(meter))));
-    if (!rows.length) rows.push(h('div', {className: 'mon-ticket'}, h('p', {className: 'muted', text: 'No helper works on this computer now.'})));
+    if (!rows.length) rows.push(h('div', {className: 'mon-ticket'}, h('p', {className: 'muted', text: 'No helper works on ' + (name || 'this computer') + ' now.'})));
     if (hp.other) rows.push(h('div', {className: 'mon-ticket'},
       h('div', null, h('h3', {text: hp.other.title}), h('p', {className: 'meta', text: hp.other.text})),
       h('span', {className: 'meta nowrap', text: hp.other.tag})));

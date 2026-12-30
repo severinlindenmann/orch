@@ -781,7 +781,10 @@ class Scheduler:
                 here = {x.get("id") for x in t["questions"] if isinstance(x, dict)}
                 # in place: own_questions reads it for the next one
                 acted[:] = [a for a in acted if a in here] + [q["id"]]
+                if not syncapproval.use(self.root, t["id"], q):
+                    break
                 if not orchcli.set_ext(self.root, t, acted=acted):
+                    syncapproval.use(self.root, t["id"], q, used=False)
                     break  # the ticket changed: look again next pass
                 t["revision"] = (t.get("revision") or 0) + 1
                 may = startrule.ask("try_again", t)
@@ -1240,7 +1243,7 @@ class Scheduler:
             return
         sched = (t.get("ext") or {}).get("automation") or {}
         cron = sched.get("cron")
-        if (sched.get("script") or "group" in sched) and fixcheck.holds_repeat(self.root, t):
+        if fixcheck.waits_for_answer(self.root, t):
             return  # ORCH-4566: a failed script's repeat waits while its card is open (switch on)
         repeats = sched.get("recurring") is True and startrule.ask(
             "repeat", t, status=scheduled(t), switch=switched_on(t)

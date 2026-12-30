@@ -18,7 +18,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from orch import diag, history, net, people, relay_space, secretscan, tickets
+from orch import diag, history, net, people, relay_space, secretscan, startnote, tickets
 from orch import home as orch_home
 from orch.errors import LockBusy, Refused, SecretInTicket
 from orch.text import clean_untrusted
@@ -866,7 +866,11 @@ def _task_of(msg: dict) -> str:
 def _allow_ticket(root: Path, mid: str) -> str | None:
     for t in tickets.list_all(root):
         r = t.get("ext", {}).get("relay", {})
-        if isinstance(r, dict) and r.get("allow_message") == mid:
+        if (
+            isinstance(r, dict)
+            and r.get("allow_message") == mid
+            and startnote.from_here(root, t, r.get("from"), mid, startnote.ALLOW)
+        ):
             return t["id"]
     return None
 
@@ -897,6 +901,7 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
     # who asked is in the ticket's first write: it never looks like the person's own ticket
     if tid is None:
         tid = tickets.create(root, f"{peer} wants to: {task}"[:200], by, ext={"relay": ext})["id"]
+        startnote.made_for(root, tid, msg["from"], msg["id"], startnote.ALLOW)
     else:
         tickets.ext_set(root, tid, "relay", json.dumps(ext), by)
     action = {
@@ -1041,6 +1046,15 @@ def apply_allow_answers(root: Path) -> list[str]:
 
                     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
 
+            if startnote.counts(root):  # ORCH-6679: a helper writes allow_message and allow_applied
+                if startnote.was_used(root, t["id"], q):
+                    continue
+                if (q.get("action") or {}).get("message") != mid:
+                    skip(
+                        "This ticket now names another message than the question you answered, so the answer "
+                        "is not applied - see: orch relay inbox"
+                    )
+                    continue
             ids = [str(x.get("id")) if isinstance(x, dict) else "" for x in raw["questions"]]
             # which one was answered here cannot be told: none counts (only with sync; without it there is no
             # peer, and a sync-free workspace keeps its old behaviour)
@@ -1134,7 +1148,7 @@ def apply_allow_answers(root: Path) -> list[str]:
                 _drop_note(root, mid, f"ignored by {who} ({via})")
                 if mid not in seen(root):
                     relay._mark_seen(root, mid)
-                label, status = f"Ignored by {who} ({via})", "dropped"
+                label, status = "Declined", "dropped"  # the button's word; who is the line's own name
             else:
                 try:
                     if not any(g.get("message_id") == mid for g in allows(root)["given"]):
@@ -1154,6 +1168,8 @@ def apply_allow_answers(root: Path) -> list[str]:
                     tk["status"], tk["waiting_on"] = status, None
 
             tickets.apply_op(root, t["id"], op, by=by)
+            # last: stopped before this, the next pass does the same for the same message again, never another
+            startnote.answer_used(root, t["id"], q["id"])
             notes.append(label)
     for mid in denied:  # outside relay.lock
         _group_denied(root, mid)
@@ -1943,6 +1959,7 @@ def _ticket_for(root: Path, msg: dict) -> str:
         # a re-run after a crash finds this ticket (allow_message) and reuses it, never makes a second
         first = {"allow_message": msg["id"], "from": msg["from"], **mark}
         tid = tickets.create(root, title, by, ext={"relay": first})["id"]
+        startnote.made_for(root, tid, msg["from"], msg["id"], startnote.ALLOW)
         if line := _allow_history(root, msg):
             tickets.apply_op(root, tid, lambda tk: tickets.add_history(tk, by, line, "relay"), by=by)
         # a New chat an Always let in has no card that shows the sender's first text: it opens the chat
@@ -1980,6 +1997,7 @@ def _ticket_for(root: Path, msg: dict) -> str:
         if card := relay._shared_card(msg):
             ext["shared_card"] = card  # the sender's whole ticket, kept as data (never an instruction)
             relay._note_shared(root, tid, by)
+    startnote.made_for(root, tid, msg["from"], msg["id"], group="group_task" in ext)
     tickets.ext_set(root, tid, "relay", json.dumps(ext), by)  # last: `done` finds the ticket by this
     return tid
 
