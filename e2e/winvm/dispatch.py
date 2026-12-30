@@ -337,6 +337,22 @@ def main() -> int:
                     del stops[old]
                 if stops[sha] >= _env_int("WINVM_HOST_FULL_MAX", 4):
                     outcome, text = "failure", f"{text}; {stops[sha]} times on this commit: counted as failed"
+            before = statuses.get(sha)  # only the nightly picks a commit that already has a green or a red
+            if before in ("success", "failure") and outcome in (NOT_FULL, *TRY_LATER):  # that result stays
+                word = "passed" if before == "success" else "failed"
+                post(sha, before, f"{why}: {word} earlier on this commit; this run could not check everything")
+                if outcome in TRY_LATER:
+                    st["host_full_until"] = time.time() + host_full_pause()
+                else:
+                    stops.pop(sha, None)
+                    st["nightly_done"] = dt.datetime.now(dt.timezone.utc).date().isoformat()
+                if not stops:
+                    st.pop("host_stopped")
+                state_file.write_text(json.dumps(st))
+                print(text, flush=True)
+                if a.once:
+                    return 0
+                continue
             if outcome in TRY_LATER:  # not the commit's fault: no red, it runs again after the pause
                 post(sha, "pending", text)
                 print(text, flush=True)

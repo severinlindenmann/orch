@@ -422,8 +422,9 @@ full Windows tests (they need 8 GB), so only the short set ran, and it passed (O
 and the standard-user install did not run. It is a final result, not a running check: GitHub has no yellow end result,
 so it stands as pending with a link to this section, and by that link orch tells it from a running one. The commit is
 not run again, and neither a release nor the Merge click waits for it; releases get GitHub's own full Windows run. It
-does not end a red Windows result either: only a full green run does. With enough free memory the next commit gets the
-full run again, green or red.
+does not end a red Windows result either: only a full green run does. A commit that already has a green or a red keeps
+it when the nightly can only run the short set. With enough free memory the next commit gets the full run again, green
+or red.
 
 ## Known red
 

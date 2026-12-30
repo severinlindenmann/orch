@@ -679,6 +679,30 @@ def test_a_short_re_run_never_hides_a_full_runs_failure(monkeypatch, tmp_path, f
     assert posts[-1][0] == state
 
 
+@pytest.mark.parametrize("before", ["success", "failure"])
+@pytest.mark.parametrize("rc,short", [(0, True), (75, False)])
+def test_a_nightly_that_could_not_check_everything_keeps_the_earlier_result(
+    monkeypatch, tmp_path, before, rc, short
+):
+    """ORCH-6645: the nightly runs a commit again. A short pass turned its full red (or green) yellow."""
+    d = _dispatch()
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setenv("WINVM_SELF_UPDATE", "0")
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
+    monkeypatch.setattr(d, "release_heads", lambda: [])
+    monkeypatch.setattr(d, "develop_head", lambda: "abc123")
+    monkeypatch.setattr(d, "status_of", lambda sha: before)
+    monkeypatch.setattr(d, "others_waiting", lambda: False)
+    monkeypatch.setattr(d, "pick", lambda *a: ("abc123", "nightly"))
+    posts = []
+    monkeypatch.setattr(d, "post", lambda sha, state, text: posts.append((state, text)))
+    monkeypatch.setattr(d, "attempt", lambda sha, why, *a: d.outcome_of(rc, why, 0, short))
+    assert d.main() == 0
+    state, text = posts[-1]
+    assert state == before and "earlier on this commit" in text and len(text) <= 140
+
+
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
 def test_a_setup_that_exits_with_a_try_later_code_is_still_a_failure(tmp_path):
     # ORCH-6493: setup runs the tested source in the VM; its exit code never reaches the dispatcher as 75-78.
