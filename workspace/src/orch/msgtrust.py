@@ -59,6 +59,7 @@ NOT_LISTED = "not_listed"
 # a validly signed message from a newer orch with a field this one does not know (ORCH-3713): refused, but
 # this side is old, nothing was forged; counted as such, never as Not valid
 NEWER_FORMAT = "newer_format"
+NO_ENVELOPE = "missing_signature"  # the message carries no envelope of its author
 REFUSED_KEEP = 100
 # Made by the relay itself, never signed: a closed list (relay-api.md). None of them is an allow, a person's
 # answer, a start or a trust change (test_msgtrust.py checks each).

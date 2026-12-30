@@ -3621,6 +3621,8 @@ def refused_notice(m: dict, code: str) -> dict | None:
     behind it (ORCH-6736). Nothing the message carried is in it, and it names no origin: the member's message
     still counts as new when it comes again. `refused` is ours alone (_pull takes it off
     every message that comes in)."""
+    from orch import msgtrust
+
     if not is_group_message(m) or message_errors(m):
         return None
     gw, o = m["body"]["group"], m["body"].get("origin")
@@ -3633,7 +3635,7 @@ def refused_notice(m: dict, code: str) -> dict | None:
     why = (
         f"{host} passed it on without what shows that it is from {who}. {host} needs an orch update, then "
         f"{who} can send it again."
-        if code == "missing_signature"
+        if code == msgtrust.NO_ENVELOPE
         else f"It could not be shown that it is from {who}. {who} can send it again."
     )
     body = {

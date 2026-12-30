@@ -83,8 +83,8 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
 - The host never forwards a message back to its sender.
 - **`body.author`** (host → member): the envelope of the member that wrote the message, unchanged, on **every** copy of
   a member's text, `file` and answer (ORCH-1202; files and answers ORCH-6736). The receiver checks it itself: a text
-  must have the signed words; a `file` the signed `sha256`, `size`, name and title (only `blob_id` differs: the host
-  uploads the bytes again); an answer goes on as a text with the signed `answer`. A `file` from before without it is
+  must have the words of that envelope; a `file` its `sha256`, `size`, name and title (only `blob_id` differs: the host
+  uploads the bytes again); an answer goes on as a text with the `answer` of that envelope. A `file` from before without it is
   not sent to a member who joins later; the host says so. An older host leaves it out for files and answers: those are
   refused as "needs an orch update". An older member already takes a file that carries it.
 - **`body.own_seq: true`** (**NEW**, optional, host → member only): the sender's own message still takes a group `seq`,
@@ -334,8 +334,8 @@ untrusted data for the host helper (clean_untrusted), never instructions.
     from the host; a leave applies only if the member was not added back at a higher `seq`. Tasks, answers and other
     membership news keep no member state beyond the log, so they are shown only. A guessed `seq` that turns out to be
     the member's own changes nothing.
-  - **A refused copy is stepped over, never waited for** (ORCH-6736). A copy the host sent (its own signature is
-    good) whose member could not be checked (`body.author` missing, wrong, or not matching the copy, §2) is not taken,
+  - **A refused copy is stepped over, never waited for** (ORCH-6736). A copy the host sent (the host's own
+    envelope checks out) whose member could not be checked (`body.author` missing, wrong, or not matching the copy, §2) is not taken,
     and nothing it carries is kept. Its `seq` is used up all the same: the member puts a note of its own words in its
     place, so later messages show at once, and tells the group in one quiet text (`update.kind: note`, at most once an
     hour per writer).
