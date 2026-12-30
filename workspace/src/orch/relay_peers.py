@@ -142,8 +142,8 @@ def _answered_ticket_why(root: Path, msg: dict) -> tuple[str, bool, str] | None:
         return topic, False, "their_ticket"
     # an answer (a reply link, or the sender's own ticket key) that reached none of ours: the one ticket
     # waiting on this workspace; a fresh message with neither stays in General (ORCH-1762)
-    # ORCH-6779: never when it answers what we sent for no ticket: that one ticket did not ask for it
-    if (msg.get("reply_to") or msg.get("ticket")) and _asked_without_ticket(root, msg) is None:
+    # ORCH-6779: never when its reply link names a message of ours: we know who asked, and it was not that one
+    if (msg.get("reply_to") or msg.get("ticket")) and _sent_line(root, msg) is None:
         asked = _waiting_on(root, frm)
         if asked and not _about_another(root, asked, msg):
             return asked, False, "waiting"
@@ -727,18 +727,24 @@ HELLO_WHY = "only a hello"
 CHAT_ANSWER_WHY = "it answers what your person wrote in Chat"
 
 
-def _asked_without_ticket(root: Path, msg: dict) -> dict | None:
-    """ORCH-5124: the message of ours this text answers (its reply link), when we sent it to that workspace
-    for no ticket (from Chat, or `orch relay send` with none): the sent log's line, else None.
-    ORCH-6779: a task or start handed over for no ticket counts too: its result, the files of it and a question
-    about it. A file that answers a text stays a request (docs/relay.md)."""
+def _sent_line(root: Path, msg: dict) -> dict | None:
+    """The sent log's line of the message of ours to that workspace which `msg` answers (its reply link)."""
     rt = msg.get("reply_to")
     if not isinstance(rt, str) or not rt:
         return None
     from orch import relay_view
 
     e = next((x for x in reversed(relay_view._sent(root)) if x.get("id") == rt), None)
-    if e is None or e.get("to") != msg["from"] or e.get("update"):
+    return e if e is not None and e.get("to") == msg["from"] else None
+
+
+def _asked_without_ticket(root: Path, msg: dict) -> dict | None:
+    """ORCH-5124: the message of ours this text answers (its reply link), when we sent it to that workspace
+    for no ticket (from Chat, or `orch relay send` with none): the sent log's line, else None.
+    ORCH-6779: a task or start handed over for no ticket counts too: its result, its files and a question
+    about it. A file that answers a text stays a request (docs/relay.md)."""
+    e = _sent_line(root, msg)
+    if e is None or e.get("update"):
         return None
     task = e.get("type") in ("delegate", "start")
     if not task and (e.get("type") != "text" or msg.get("type") != "text"):

@@ -1,8 +1,8 @@
 """ORCH-6779: what comes back for a task handed over for no ticket lands where it was given, in Chat.
 
 ORCH-5124 said so for texts ("an answer never makes a ticket", docs/relay.md), but the check knew only texts.
-The result of a task became a new request with Do it / Answer only / Decline. While exactly one open ticket here
-had written to that workspace, it landed on that ticket, which has nothing to do with it.
+The result of a task became a new request with Do it / Answer only / Decline. While exactly one open ticket
+here had written to that workspace, it landed on that ticket, which has nothing to do with it.
 """
 
 from __future__ import annotations
@@ -124,3 +124,14 @@ def test_a_result_moved_to_a_ticket_takes_the_next_one_along(proj, run, rel, new
     assert run("relay", "move", "m_result0000000030", "--ticket", tid)[0] == 0
     _back(run, rel, "m_result0000000031", order, {**RESULT, "text": "Finished: again"})
     assert next(p for p in relay.pickups(proj) if p["id"] == "m_result0000000031")["ticket"] == tid
+
+
+def test_the_result_for_a_closed_ticket_lands_on_no_other_one(proj, run, rel, new_ticket):
+    """The reply link says which ticket asked. It is closed: a new request (ORCH-2575), never a guess."""
+    connect(run, rel)
+    other, tid = _asks_reports(run, new_ticket), new_ticket("Flyers")
+    order = _order(run, rel, "--ticket", tid)
+    assert run("ticket", "status", tid, "dropped", "--by", ME)[0] == 0
+    _back(run, rel, "m_result0000000040", order, RESULT)
+    assert _untouched(proj, other)
+    assert [t["id"] for t in _made(proj)] == [p["ticket"] for p in relay.pickups(proj)]
