@@ -166,6 +166,8 @@ def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
         return out
     if http:
         entry = {"url": shape["url"], **({"type": shape["type"]} if shape.get("type") else {})}
+        if shape.get("scopes"):  # its sign-in here asks for no more than the tool's did (ORCH-4563)
+            entry["scopes"] = shape["scopes"]
         found_key = _header_key(raw, env)
     else:
         entry = {"command": [shape["command"], *shape["args"]]}

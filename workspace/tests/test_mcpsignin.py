@@ -663,6 +663,26 @@ def test_the_door_of_a_run_uses_only_a_sign_in_for_the_scopes(two, web):
     assert up.signin() is None and "new sign-in" in said[0] and "new sign-in" in up.signin_problem()
 
 
+def test_a_running_door_stops_using_the_broad_sign_in(two, web):
+    """Scopes narrowed during a run: neither its old sign-in nor a wait for a new one goes on there."""
+    from orch import mcpdoor_up
+
+    door = types.SimpleNamespace(root=two, say=lambda text: None, closed=False)
+    web()
+    _sign_in(two)
+    up = mcpdoor_up.make(door, "docs", "workspace", mcpsignin.target(two, "docs")["server"])
+    assert up.signin()["access_token"] == "at-11111111"
+    _scoped(two, "read")
+    for use in (up.signin, lambda: up.renewed("at-11111111"), lambda: up._look_until(time.time() + 5, None)):
+        with pytest.raises(Exception, match="permissions of docs changed"):
+            use()
+    _sign_in(two)  # the new one is for the next start
+    with pytest.raises(Exception, match="permissions of docs changed"):
+        up.signin()
+    mcpsignin.save_token(two, "docs", TOKEN)
+    assert up.signin()["access_token"] == TOKEN
+
+
 def test_other_things_of_the_entry_do_not_end_its_sign_in(two, web):
     web()
     _scoped(two, "read", "write")

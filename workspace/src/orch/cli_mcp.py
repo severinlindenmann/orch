@@ -410,12 +410,14 @@ def _moved(g: dict) -> str:
     if g["needs_ok"]:
         why = "It is not as it was at the last OK" if g["changed"] else "It comes from a file in this folder"
         no = ", ".join(mcplist.blocked(g["server"]) or []) or "none"
+        ask = mcplist.scopes(g["server"])
+        only = f" Sign-in asks only for: {', '.join(ask)}." if ask else ""
         out.append(
-            f"{why}. Blocked tools: {no}. Is it what you want to run? "
+            f"{why}. Blocked tools: {no}.{only} Is it what you want to run? "
             f"orch mcp ok {name} --seen {g['needs_ok']}"
         )
-    elif mcplist.blocked(g["server"]):  # as orch mcp add and ok name them
-        out.append(_blocked_text(mcplist.blocked(g["server"])))
+    elif off := _limits_text({k: g["server"].get(k) for k in ("blocked_tools", "scopes")}):
+        out.append(off)  # as orch mcp add and ok name them
     if g["key"] == "waits":
         out.append(f"Its key moves after that: orch mcp import {name}")
     elif g["key"] == "moved":
