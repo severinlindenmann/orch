@@ -418,3 +418,19 @@ test('ORCH-3017: our message shows Read, then Answered with a link to the reply;
   assert.match(view, /message-m_them000000000001-answers/);
   assert.doesNotMatch(view, /message-m_them000000000002-answers/);  // a reply to something unknown says nothing
 });
+
+test('a second text is taken at once and goes out after the first (ORCH-6737)', async () => {
+  const c = context(), sent = [], waiting = [];
+  c.window.orchAct = (op, args, opts) => op !== 'chat.send_ws' ? Promise.resolve({ok:true})
+    : new Promise(resolve => { sent.push([args.text, opts?.press]); waiting.push(resolve); });
+  vm.runInContext(`chatUi.drafts['${WS}'] = 'one';`, c);
+  assert.equal((await c.chatBoxSend(WS, {text:'one', files:[]})).ok, true);   // the box is free while it is on its way
+  vm.runInContext(`chatUi.drafts['${WS}'] = 'two';`, c);
+  await c.chatBoxSend(WS, {text:'two', files:[]});
+  assert.deepEqual(vm.runInContext(`chatDmMessages('${WS}').map(m => m.text).join()`, c), 'one,two');
+  assert.deepEqual(sent, [['one', false]]);
+  waiting[0]({ok:false});
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent.map(s => s[0]), ['one', 'two']);
+});

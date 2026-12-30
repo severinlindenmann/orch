@@ -814,6 +814,9 @@ function mountChatBoxes(main) {
 async function chatBoxSend(id, message) {
   chatUi.drafts[id] = message.text; chatUi.outFiles = array(message.files);
   let r;
+  // ORCH-6737: a text to a workspace shows its own Sending / Not sent under its line, so the box and Send are free at
+  // once, also while the relay is away and the send takes its time
+  if (chatDmId(id)) { chatSend(); return {ok:true, text:''}; }
   try { r = await chatSend(); } finally { chatUi.outFiles = []; }
   return r && r.ok === false ? {ok:false, text:r.text || 'Not sent. Try again.'} : {ok:true, text:''};
 }
@@ -1432,7 +1435,7 @@ function chatDmClientId() {
 }
 async function chatDmSend(text, retryId) {
   const ws = chatUi.open;
-  if (snapshot || !chatDmContact(ws)?.can?.chat || chatUi.sending.has(ws) || !text || text.length > 2000) return;
+  if (snapshot || !chatDmContact(ws)?.can?.chat || !text || text.length > 2000) return;
   const pending = chatDm.pending.get(ws) || [];
   const stored = chatObjects(chatDm.threads.get(ws)?.messages).find(m => m.id === retryId);
   const previous = !stored && pending.find(m => m.id === retryId);
@@ -1449,17 +1452,26 @@ async function chatDmSend(text, retryId) {
     const field = document.querySelector('.chat-page .chat-draft');
     if (field) { field.value = ''; field.style.height = ''; }
   }
-  chatUi.sending.add(ws); render();
+  render();
+  // one after the other per workspace, so the texts arrive in the order they were written
+  const before = chatDmQueue.get(ws);
+  const run = before ? before.then(() => chatDmPost(ws, entry)) : chatDmPost(ws, entry);
+  const tail = run.catch(() => {});
+  chatDmQueue.set(ws, tail);
+  try { await run; } finally { if (chatDmQueue.get(ws) === tail) chatDmQueue.delete(ws); }
+}
+const chatDmQueue = new Map();
+async function chatDmPost(ws, entry) {
   let accepted = false;
   try {
-    const result = await window.orchAct('chat.send_ws', {workspace:ws, text, client_id:entry.id, ...(entry.retry ? {retry:entry.retry} : {})});
+    const result = await window.orchAct('chat.send_ws', {workspace:ws, text:entry.text, client_id:entry.id, ...(entry.retry ? {retry:entry.retry} : {})}, {press:false});
     const saved = result?.state?.chat_dm_result;
     if (result?.ok && saved?.id) { Object.assign(entry, saved); accepted = true; }
   } catch { /* Reconcile a possibly stored send before reporting failure. */ }
   finally {
     // Accepted: show "Delivered" now and refresh in the background. Unknown: read the thread first (it may be stored).
     if (!accepted) { await chatDmLoad(true); entry.state = 'failed'; }
-    chatUi.sending.delete(ws); render();
+    render();
     if (accepted) chatDmLoad(true);
   }
 }
