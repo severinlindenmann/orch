@@ -146,6 +146,17 @@ final class GroupFeedTests: XCTestCase {
         XCTAssertEqual(try item("I will pay on Friday.").side, .me, "typed by the person on the dashboard: never the workspace's words")
     }
 
+    /// "The group was created" comes without words: it never names the ticket or replaces what stood there.
+    func testAGroupLineWithoutWordsDoesNotNameTheTicket() throws {
+        let lines = GroupMock.feed(GroupMock.messages(now: Date(), feed: true)).compactMap { V2Message($0) }.filter { $0.ticketKey == "FIN-8" }
+        XCTAssertEqual(lines.map(\.summary), ["(no text)", "The car tax is paid.", "(no text)"])
+        func ticket(_ lines: [V2Message]) throws -> Ticket {
+            try XCTUnwrap(TicketBuilder.build(updates: V2Fold.fold(lines).ticketUpdates, questions: [], answers: [:]).first)
+        }
+        XCTAssertEqual(try ticket(lines).displayTitle, "FIN-8")
+        XCTAssertEqual(try ticket(Array(lines.dropFirst())).text, "The car tax is paid.")
+    }
+
     /// An older workspace, or a group in a form this app does not know: no group, no crash, and never a wrong name.
     func testALineWhoseGroupCannotBeReadKeepsItsWriter() throws {
         let vec = try examples()

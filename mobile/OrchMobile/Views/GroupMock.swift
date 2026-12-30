@@ -75,7 +75,7 @@ enum GroupMock {
                 "schema": .string(V2.schema), "id": .string(m.id), "from": .string(m.message.from), "to": .string("person"),
                 "created_at": .string(m.message.createdAt), "kind": .string("message"),
                 "subtype": .string(m.message.body.update == nil ? "note" : "update"),
-                "summary": .string(lines.first ?? "(no text)"), "body": .object(body)]
+                "summary": .string(lines.first ?? GroupLines.noText), "body": .object(body)]
             if lines.count > 1 { raw["details"] = .string(lines[1]) }
             if let t = m.message.ticket {
                 raw["ticket"] = .object(["id": .string(t), "owner": .string(m.message.from), "key": .string(m.message.key ?? "FIN-14")])

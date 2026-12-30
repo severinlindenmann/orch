@@ -23,7 +23,7 @@ final class GroupFeedUITests: XCTestCase {
         XCTAssertTrue(room.waitForExistence(timeout: Self.slow))
         app.revealWhole(room); room.tap()
         let row = element(app, "group-13-ws_finance001-grp_t_cartax2027")
-        for _ in 0..<10 where !(row.exists && row.isHittable) { app.swipeUp() }
+        app.revealWhole(row)
         XCTAssertTrue(row.waitForExistence(timeout: Self.slow), "the group is under its workspace")
         try snap(app, name + "-list")
         row.tap()
@@ -59,7 +59,13 @@ final class GroupFeedUITests: XCTestCase {
 
     @MainActor func testTheGroupAtTheLargestText() throws {
         let app = try openGroup("UICTContentSizeCategoryAccessibilityXXXL", "largest")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "I will pay it on Friday")).firstMatch.waitForExistence(timeout: Self.slow))
+        // the room opens at the open question; at this size that fills the screen, the newest line is further down
+        XCTAssertTrue(element(app, "group-approval").waitForExistence(timeout: Self.slow))
+        try snap(app, "largest-question")
+        let newest = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "I will pay it on Friday")).firstMatch
+        let jump = app.buttons["jump-latest"]
+        for _ in 0..<8 where !newest.exists { if jump.exists, jump.isHittable { jump.tap() } else { element(app, "group-messages").swipeUp() } }
+        XCTAssertTrue(newest.waitForExistence(timeout: Self.slow))
         try snap(app, "largest-room")
         for i in 1...3 { element(app, "group-messages").swipeDown(); try snap(app, "largest-room-\(i)") }
     }

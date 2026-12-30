@@ -43,10 +43,14 @@ struct GroupLines {
                             workspaceName: m.workspaceName ?? m.fromName ?? "Workspace")
     }
 
+    /// What a workspace writes as the summary of a line without words (a group was created, a member joined; onesend.py).
+    /// Never shown to a person.
+    static let noText = "(no text)"
+
     /// The words as they were written: the summary and what the sender left of the text. A summary that was cut (it ends
     /// in "…") stands whole in the details.
     static func text(summary: String, details: String?) -> String {
-        guard let details, !details.isEmpty else { return summary == "(no text)" ? "" : summary }
+        guard let details, !details.isEmpty else { return summary == noText ? "" : summary }
         return summary.hasSuffix("…") ? details : summary + "\n" + details
     }
 
