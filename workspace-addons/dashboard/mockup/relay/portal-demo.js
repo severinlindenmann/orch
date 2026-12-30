@@ -104,8 +104,8 @@
   // The transcription service (ORCH-2822, one place since ORCH-3437): the same checks as PUT /admin/api/voice/service
   // (contracts/relay-api.md), else 422; it is saved as the shared item orch-transcription.
   else if(method==='PUT'&&path==='/voice/service'){const url=String(body.url||'').trim().replace(/\/+$/,''),token=String(body.token||'').trim();
-   if(!/^https?:\/\/[^/?#@\s]+$/.test(url)){status=422;value={message:'`url` must be the service address, such as http://transcription.example:8104, and `token` the service key (ort_ and 43 characters) from orch-transcription token add.'}}
-   else if(!/^ort_[A-Za-z0-9_-]{43}$/.test(token)){status=422;value={message:'`token` must be the service token (ort_ and 43 characters) from orch-transcription token add.'}}
+   if(!/^https?:\/\/[^/?#@\s]+$/.test(url)){status=422;value={message:'This address or key does not look right. Copy both from the transcription server.'}}
+   else if(!/^ort_[A-Za-z0-9_-]{43}$/.test(token)){status=422;value={message:'This address or key does not look right. Copy both from the transcription server.'}}
    else{state.shared.meeting_service={url};if(!state.shared.credentials.includes('orch-transcription'))state.shared.credentials.push('orch-transcription');value=serviceNow()}}
   else if(method==='DELETE'&&path==='/voice/service'){state.shared.credentials=state.shared.credentials.filter(n=>n!=='orch-transcription');for(const a of Object.values(state.shared.assign))a.credentials=(a.credentials||[]).filter(x=>x!=='orch-transcription');state.shared.meeting_service=null;value={}}
   // Model gateways (ORCH-4377): the same address rules as PUT /admin/api/gateways/<name> (contracts/relay-api.md), else 422

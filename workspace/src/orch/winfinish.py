@@ -518,6 +518,7 @@ def reinstall_once(last):
         env = dict(os.environ)
         env.update(job.get("env") or {})  # e.g. UV_TOOL_DIR pinned to where the person installed orch
         env.setdefault("UV_COMPILE_BYTECODE", "1")  # as addons.run_uv (ORCH-6518)
+        env.setdefault("UV_COMPILE_BYTECODE_TIMEOUT", "600")
         r = subprocess.run(job["uv"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=job["uv_timeout"], env=env, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:

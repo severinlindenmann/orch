@@ -348,7 +348,7 @@ def test_an_old_token_browser_is_refused_on_every_people_action(live, op):
     st, _, body = req(
         port, "POST", "/api/act", {"op": op, "args": PEOPLE_ACTS[op]}, cookie=s["cookie"], page=s["page"]
     )
-    assert st == 403 and b"owner at this computer" in body, (op, st, body)
+    assert st == 403 and b"Only the owner can change the people list" in body, (op, st, body)
     assert not _ran_people(calls)  # nothing ran
 
 
@@ -404,7 +404,7 @@ def test_a_token_browser_child_carries_the_browser_marker_and_run_op_refuses(liv
         env = actions.human_env(root, pagesession.SELF)
         assert env[actions.BROWSER_ENV] == "Lea"
         for op, args in PEOPLE_ACTS.items():
-            with pytest.raises(actions.NeedsPerson, match="owner at this computer"):
+            with pytest.raises(actions.NeedsPerson, match="Only the owner can change the people list"):
                 actions.run_op(root, pagesession.SELF, op, args, session=True)
     finally:
         actions.REQUEST_PERSON.set(None)

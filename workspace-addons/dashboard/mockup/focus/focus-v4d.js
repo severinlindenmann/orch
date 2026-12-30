@@ -394,7 +394,7 @@
   function stoppedHTML(s) {
     var line = '<div class="live-stopped" role="status"><span class="meta">The helper stopped' + (s.last ? ' · ' + esc(s.last) : '') + '</span>' + btn('btn ghost xs', 'stfresh', 'Fresh start', { 'data-k': s.k }) + '</div>';
     return chatHTML(s, false, false).replace('</div><form class="mw-comp"', line + '</div><form class="mw-comp"')
-      .replace('placeholder="Message the helper"', 'placeholder="Write to continue the helper"')
+      .replace('placeholder="Message the helper"', 'placeholder="Write to continue"')
       .replace('type="submit">Send</button>', 'type="submit">Continue helper (' + esc(mdl(s)) + ')</button>')
       .replace(/<\/form>$/, '<p class="meta">A message that starts with ! runs on this computer and does not start the helper.</p></form>');
   }

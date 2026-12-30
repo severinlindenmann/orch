@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 import sys
@@ -594,7 +595,31 @@ def _deny_delete(p):
 
 
 def _unlock(p):
-    subprocess.run(["find", str(p), "-exec", "chflags", "-h", "nouchg", "{}", "+", "-exec", "chmod", "-h", "-N", "{}", "+"])
+    """Two walks: at the end of one, macOS find runs the last chmod before the last chflags, and chmod -N fails on a
+    file that is still locked. Never a named pipe: chmod -N would wait for a writer."""
+    subprocess.run(["find", "-P", str(p), "-exec", "chflags", "-h", "nouchg", "{}", "+"])
+    subprocess.run(["find", "-P", str(p), "(", "-type", "f", "-o", "-type", "d", "-o", "-type", "l", ")",
+                    "-exec", "chmod", "-h", "-N", "{}", "+"])
+
+
+@pytest.fixture(autouse=True)
+def _nothing_stays_locked(tmp_path):
+    """Also after a red test: pytest cannot remove a locked or guarded file, and every later run on this computer then
+    tries again and says so in hundreds of lines (ORCH-6619)."""
+    yield
+    if sys.platform == "darwin":
+        _unlock(tmp_path)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS file flags and access rules (ACL)")
+def test_a_file_that_is_locked_and_guarded_can_be_removed_after_the_test(tmp_path):
+    f = tmp_path / "tree" / "f"
+    f.parent.mkdir()
+    f.write_text("x")
+    _deny_delete(f)
+    subprocess.run(["chflags", "uchg", str(f)], check=True)
+    _unlock(tmp_path)
+    shutil.rmtree(f.parent)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS access rules (ACL)")
@@ -621,6 +646,36 @@ def test_the_home_macos_guards_against_delete_is_moved_aside_and_removed(tmp_pat
     subprocess.run(["chmod", "-N", str(keep)])
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS file flags and access rules (ACL)")
+@pytest.mark.parametrize("walk", ["unguard", "CLEAN_AS_USER", "EMPTY_AS_USER", "unlock_rm"])
+def test_a_file_that_is_locked_and_guarded_loses_both(tmp_path, walk):
+    """ORCH-6622: in one walk with two -exec parts macOS find ran the last chmod -N before the last chflags, so a file
+    with both kept "deny delete"."""
+    d = tmp_path / "home"
+    d.mkdir()
+    f = d / "payload"
+    f.write_text("x")
+    _deny_delete(f)
+    subprocess.run(["chflags", "uchg", str(f)], check=True)
+    text = (RUNNER / ("setup.sh" if walk == "unlock_rm" else "runner-loop.sh")).read_text()
+    if walk == "unguard":
+        cmd = f'. "{_loop_functions(tmp_path)}"; unguard "{d}"'
+    else:  # only the lines that unlock, so the file is still there to look at
+        part = text[text.index(walk + ("() {" if walk == "unlock_rm" else "='")):]
+        part = part[:part.index("\n}" if walk == "unlock_rm" else "exit 0'")]
+        walks = [x.strip() for x in part.splitlines()
+                 if x.strip().startswith("find -P") and ("chflags" in x or "chmod -h -N" in x)]
+        assert walks
+        cmd = f'U=$(id -un); H="{d}"; d="{d}"; set -- "{d}"\n' + "\n".join(walks)
+    try:
+        subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=30)
+        seen = subprocess.run(["ls", "-leO", str(f)], capture_output=True, text=True).stdout
+        assert "uchg" not in seen and "deny delete" not in seen, seen
+    finally:
+        subprocess.run(["chflags", "nouchg", str(f)])
+        subprocess.run(["chmod", "-N", str(f)])
+
+
 def test_the_loop_clears_the_access_rules_before_it_moves_or_removes():
     loop = (RUNNER / "runner-loop.sh").read_text()
     fresh = loop[loop.index("fresh_home() {"):loop.index("fails=0")]
@@ -630,8 +685,8 @@ def test_the_loop_clears_the_access_rules_before_it_moves_or_removes():
     gone = loop[loop.index("gone() {"):loop.index("realdir() {")]
     assert "unguard" in gone
     # macOS chmod -R -N follows links inside the tree even with -P: root would change their targets
-    assert ('find -P "$1" -user "$U" -exec chflags -h nouchg,nouappnd {} + \\( -type f -o -type d -o -type l \\)'
-            ' -exec chmod -h -N {} +') in loop
+    assert 'find -P "$1" -user "$U" -exec chflags -h nouchg,nouappnd {} +' in loop
+    assert 'find -P "$1" -user "$U" \\( -type f -o -type d -o -type l \\) -exec chmod -h -N {} +' in loop
     code = "\n".join(line for line in loop.splitlines() if not line.lstrip().startswith("#"))
     assert "chmod -R -N" not in code and "chmod -R -P -N" not in code and "chflags -R" not in code
 
@@ -1049,6 +1104,7 @@ def test_an_unlock_that_hangs_ends_after_the_step_limit_and_the_round_says_so(tm
     d.mkdir()
     f = d / "payload"
     f.write_text("x")
+    _deny_delete(f)  # what chmod would clear, so the file stays
     subprocess.run(["chflags", "uchg", str(f)], check=True)
     fake = _hanging_chmod(tmp_path)
     lib = _loop_functions(tmp_path)
@@ -1058,6 +1114,7 @@ def test_an_unlock_that_hangs_ends_after_the_step_limit_and_the_round_says_so(tm
                            timeout=60, env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "STEP_MAX": "2"})
     finally:
         subprocess.run(["chflags", "-R", "nouchg", str(d)])
+        subprocess.run(["chmod", "-N", str(f)])
     assert time.monotonic() - t < 30
     assert (tmp_path / "chmod.calls").exists() and "took longer than 2s" in r.stderr, r.stderr
     assert "rc=1" in r.stdout and "could not remove" in r.stderr, (r.stdout, r.stderr)

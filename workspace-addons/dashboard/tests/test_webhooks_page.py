@@ -120,3 +120,14 @@ def test_turn_off_takes_a_webhook_id_and_nothing_else():
     ]:
         with pytest.raises(actions.BadRequest):
             actions.OPS["webhook.off"](args)
+
+
+def test_a_webhook_made_here_is_read_at_once(ws, orch, tmp_path):
+    from orch import webhooklog
+
+    assert mobile.load_webhooks(ws, orch) == VIEW
+    webhooklog.made(ws)  # orch relay webhook new, in a terminal
+    assert mobile.load_webhooks(ws, orch) == VIEW
+    assert len(reads(tmp_path)) == 2
+    assert mobile.load_webhooks(ws, orch) == VIEW  # and kept again
+    assert len(reads(tmp_path)) == 2

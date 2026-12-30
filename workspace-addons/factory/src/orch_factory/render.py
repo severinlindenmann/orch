@@ -258,12 +258,14 @@ def earlier_stop_text(s, n):
     return join(segments, f"Stop {n}", old=True)
 
 
-def autopilot_text(a, n, old=False):
+def autopilot_text(a, n, old=False, plural=False):
+    """`plural`: the words before 28 Dec 2026, which said "1 days" and "up to 1 orders"."""
     limits = a["limits"]
+    days, orders = limits["days"], limits["max_orders"]
     head = [
         f"Start autopilot '{clean(a['title'])}'? May decide: {', '.join(a['may_decide'])}",
-        f"{limits['days']} days",
-        f"up to {limits['max_orders']} orders",
+        f"{days} day" if days == 1 and not plural else f"{days} days",
+        "1 order" if orders == 1 and not plural else f"up to {orders} orders",
     ]
     target = f"target {limits['active_min_per_day']} min active per day"
     if "api_usd_per_day" in limits:
@@ -297,7 +299,8 @@ def earlier_renders(kind, data, n):
     if kind == "factory:change":
         return [(change_text(data, n, old=True), list(CHANGE_OPTIONS))]
     if kind == "factory:autopilot":
-        return [(autopilot_text(data, n, old=True), list(START_OPTIONS))]
+        olds = dict.fromkeys(autopilot_text(data, n, old, plural=True) for old in (False, True))
+        return [(text, list(START_OPTIONS)) for text in olds]
     return [
         (start_text(data, n, labels, old=True), list(START_OPTIONS))
         for labels in (START_LABELS, *EARLIER_START_LABELS)

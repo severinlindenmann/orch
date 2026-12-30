@@ -189,6 +189,14 @@ def _check_dir() -> Path:
         return Path(tempfile.mkdtemp(prefix="orch-check-"))
 
 
+def _own_temp() -> Path:
+    """A temp folder of this check alone: every test run of this computer shared one pytest folder (ORCH-6619). Not in
+    _check_dir: services never share what lies in a dot folder, so their tests are red there. /tmp, not a Mac's own long
+    one: a socket's path may have 104 letters. scripts/ci_light.py knows it by its name and stays inside."""
+    top = "/tmp" if os.name != "nt" and os.access("/tmp", os.W_OK) else None
+    return Path(tempfile.mkdtemp(prefix="orch-check-", dir=top))
+
+
 def _run(
     git,
     sha: str,
@@ -206,6 +214,7 @@ def _run(
     tmp = _check_dir()
     copy, home = tmp / "copy", tmp / "home"
     home.mkdir()
+    own_temp = _own_temp()
     failed_file = tmp / "failed.txt"
     env = {k: os.environ[k] for k in precheck.KEEP if k in os.environ}  # Windows needs SYSTEMROOT, PATHEXT
     env.setdefault("PATH", "/usr/bin:/bin")
@@ -221,8 +230,9 @@ def _run(
         "ORCH_CHECK_GITHUB_ONLY": str(tmp / "github-only.json"),
         "ORCH_CHECK_AGAIN": str(tmp / "again.json"),
         "ORCH_CHECK_LABELS": labels,  # the check command's own banned-words step reads it (ci_light --group)
+        **dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(own_temp)),
     }
-    for k in ("UV_CACHE_DIR", "PLAYWRIGHT_BROWSERS_PATH", "TMPDIR"):  # shared caches keep it fast
+    for k in ("UV_CACHE_DIR", "PLAYWRIGHT_BROWSERS_PATH"):  # shared caches keep it fast
         if os.environ.get(k):
             env[k] = os.environ[k]
     try:
@@ -287,6 +297,7 @@ def _run(
                 told["green"] = _tried_again(tmp / "again.json")["green"]
             git.worktree_remove(copy)  # also after a worktree add that broke halfway
     finally:
+        shutil.rmtree(own_temp, ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
 
 

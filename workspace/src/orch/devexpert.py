@@ -27,7 +27,7 @@ Each pass
      new ones are added to it while it is open.
   4. JUDGEMENT (old or overlapping pull requests, re-runs, duplicates, a long cancelled streak, slow
      merges, 20 or more jobs waiting for a machine on GitHub in the last 24 hours; a pull
-     request an open bundle holds makes no overlap or conflict finding): at
+     request an open bundle holds makes no old, overlap or conflict finding): at
      most one review ticket a day, only when the findings changed; it starts on the small model.
   5. a dated note on the role ticket and a dated report in its files. While no helper works and nothing
      changed,
@@ -247,9 +247,12 @@ class GitHub:
         return out
 
     def ci_waiting(self) -> dict:
-        """Jobs waiting for a machine now and the highest count of the last day (orch.cibusy)."""
-        now = cibusy.waiting(self.repo)
-        return {"now": now, "peak": recent_peak(cibusy.peaks(self.repo), datetime.now(UTC))}
+        """Jobs waiting for a machine now, the highest count of the last day and its fullest queue that is
+        news (orch.cibusy.is_full)."""
+        now, t = cibusy.waiting(self.repo), datetime.now(UTC)
+        peaks = cibusy.peaks(self.repo)
+        full = {d: v["full"] for d, v in peaks.items() if isinstance(v.get("full"), dict)}
+        return {"now": now, "peak": recent_peak(peaks, t), "full": recent_peak(full, t)}
 
     def failed_jobs(self, run_id) -> list[str]:
         d = self._json(["run", "view", str(run_id), "--json", "jobs"])
@@ -536,8 +539,8 @@ def overlaps(files: dict[int, list[str]]) -> list[dict]:
 
 def held_by_another(gh, prs: list[dict]) -> set[int]:
     """Open pull requests whose latest commit another open one holds (a bundle, ORCH-6642): that one carries
-    their work, so they make no overlap or conflict finding. One that got a commit since is not held. Of two
-    at the same commit the higher number is held. Commits that cannot be read hold nothing."""
+    their work, so they make no old, overlap or conflict finding. One that got a commit since is not held.
+    Of two at the same commit the higher number is held. Commits that cannot be read hold nothing."""
     heads = {p["number"]: p["headRefOid"] for p in prs if p.get("headRefOid")}
     out: set[int] = set()
     for p in prs[:MAX_BUNDLES] if len(heads) > 1 else []:
@@ -713,6 +716,7 @@ def survey(gh, rows: list[dict], live: int, t: datetime, queue=None, last_branch
     # a group branch repeats its members: neither a finding nor a bundle
     prs = [p for p in prs if not str(p.get("headRefName") or "").startswith(QUEUE_PREFIX)]
     held = held_by_another(gh, prs)  # before the queue is left out: a bundle may wait in it
+    s["held"] = sorted(held)
     # the queue orders its own pull requests, checks them and sends a conflict back to the ticket
     prs = [p for p in prs if p["link"] not in in_line]
     s["closed_tickets"] = closed_tickets(prs, rows)
@@ -753,7 +757,8 @@ def judgement(s: dict) -> list[str]:
     is not one of them: it has a ticket of its own (handle_lost)."""
     out = []
     lost = {c["number"] for c in s.get("closed_tickets") or []}
-    old = [p for p in s["stale_prs"] if p["number"] not in lost]
+    carried = lost | set(s.get("held") or [])  # a bundle carries its members (ORCH-6692)
+    old = [p for p in s["stale_prs"] if p["number"] not in carried]
     if old:
         more = len(old) > OLD_NAMED
         old = sorted(old, key=lambda p: -p["age_h"])[:OLD_NAMED]
@@ -794,11 +799,19 @@ def judgement(s: dict) -> list[str]:
             f"{s['branch']}: {c['cancelled']} {c['workflow']} runs cancelled in a row, "
             f"no finished run for {gap} h (merges in a burst cancel each other)"
         )
-    peak = (s.get("ci_waiting") or {}).get("peak")
-    if peak and peak.get("n", 0) >= cibusy.LIMIT:
+    # one full run alone fills the queue and is no finding (ORCH-6694)
+    full = (s.get("ci_waiting") or {}).get("full")
+    if full:
+        n, long = full.get("runs", 0), full.get("waited", 0) >= cibusy.LONG_WAIT
+        waited = f", one of them over {full['waited'] // 3600} h" if long else ""
         out.append(
-            f"{peak['n']} jobs waited for a machine on GitHub at {safe(peak.get('at'), 30)} (limit "
-            f"{cibusy.LIMIT}): find what started so many runs at once and stop it (no restarts in a burst)"
+            f"{full['n']} jobs of {n} run{'' if n == 1 else 's'} waited for a machine on GitHub at "
+            f"{safe(full.get('at'), 30)}{waited} (limit {cibusy.LIMIT}): "
+            + (
+                "find why no machine took them"
+                if n == 1
+                else "find what started so many runs at once and stop it (no restarts in a burst)"
+            )
         )
     m = s["merge"]
     if m and m["median_h"] > MERGE_SLOW_H:
