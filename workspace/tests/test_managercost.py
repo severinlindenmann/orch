@@ -251,6 +251,30 @@ def test_a_start_past_the_limit_covers_only_that_day_and_limit(on, costs, monkey
     assert managercost.hold(on)["stopped"] == ["its chat"] and stopped == [mid]
 
 
+def test_only_a_person_sends_work_to_the_chat_past_the_limit(on, costs, monkeypatch):
+    mid = tickets.ensure_manager(on, ME)
+    managercost.set_limit(on, 5, ME)
+    managercost.follow(on, mid, managercost.CHAT)
+    costs[mid] = 9.0
+    with pytest.raises(Refused, match="limit"):
+        runs_live.send(on, mid, "agent:claude", "do more")
+    assert runs.undelivered(on, mid) == []
+    assert runs_live.send(on, mid, ME, "what is up?")["queued"]
+
+
+def test_start_on_the_open_chat_past_the_limit_keeps_it(on, costs, monkeypatch):
+    mid = tickets.ensure_manager(on, ME)
+    managercost.set_limit(on, 5, ME)
+    managercost.follow(on, mid, managercost.CHAT)
+    costs[mid] = 9.0
+    stopped = []
+    helper_on(monkeypatch, lambda root, tid: tid not in stopped)
+    monkeypatch.setattr(runs_live, "stop", lambda root, tid, **kw: stopped.append(tid) or True)
+    assert manager.start(on, ME)["started"] is False  # already open, before the once-a-minute look
+    managercost.hold(on)
+    assert stopped == []
+
+
 @pytest.mark.parametrize("by,helper", [("orch:manager", False), ("human:t", True)])
 def test_no_one_else_starts_the_chat_past_the_limit(on, costs, monkeypatch, by, helper):
     mid = tickets.ensure_manager(on, ME)

@@ -9,6 +9,7 @@ when it is quiet, like any helper's; every start is a new conversation that begi
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 from orch import runs, runs_live, tickets
@@ -95,6 +96,13 @@ def start(root: Path, by: str, fresh: bool = False, agent: str | None = None) ->
     tid = tickets.ensure_manager(root, by)
     was = runs.snapshot(root, tid).held
     if was and not fresh:
+        from orch import brake, managercost
+
+        # asked for past the limit while it is still open: the once-a-minute look leaves it (ORCH-6797)
+        if brake.is_person(by) and not tickets.acting_by_helper():
+            if managercost.today(root)["state"] == "full":
+                with contextlib.suppress(Refused, OSError):
+                    managercost.follow(root, tid, managercost.CHAT, agent=agent, over=True)
         return {**status(root), "started": False, "fresh": False, "notes": []}
     if was:
         runs_live.stop(root, tid)

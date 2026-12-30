@@ -2754,6 +2754,12 @@ def send(
     the next turn end or start. The answer says which: delivered (n > 0, queued False) or queued.
     starts=False: waiting, it never starts a helper (runs.pending_add)."""
     tickets.load(root, tid)
+    if tickets.is_manager(root, tid) and (tickets.acting_by_helper() or not brake.is_person(by)):
+        from orch import managercost
+
+        # a chat a person opened past the limit stays open (ORCH-6797): only a person gives it work
+        if (now := managercost.today(root))["state"] == "full":
+            raise Refused(managercost.words(now))
     if kind == "answer":
         text = _fit_answer(text, tid)
     item = runs.pending_add(root, tid, by, kind, text, pid=pid, starts=starts)
