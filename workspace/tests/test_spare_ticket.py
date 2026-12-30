@@ -294,3 +294,27 @@ def test_origin_out_of_reach_refuses_only_a_folder_with_its_own_commits(world, t
 
     git(proj, "reset", "-q", "--hard", "HEAD~1")
     assert (spare_ticket.own_copy(proj, tid, None) / "a.txt").exists()
+
+
+@pytest.mark.parametrize("folder_is", ["behind", "ahead", "both"])
+def test_work_in_a_new_copy_can_still_come_back_on_done(world, monkeypatch, capsys, tmp_path, folder_is):
+    _, proj, origin, tid = world
+    if folder_is != "ahead":
+        other = tmp_path / "other"
+        git(tmp_path, "clone", "-q", str(origin), str(other))
+        git(other, "config", "user.name", "Other")
+        git(other, "config", "user.email", "other@example.invalid")
+        (other / "newer.txt").write_text("n\n")
+        git(other, "add", "newer.txt")
+        git(other, "commit", "-qm", "newer")
+        git(other, "push", "-q", "origin", "main")
+    if folder_is != "behind":
+        (proj / "mine.txt").write_text("not pushed\n")
+        git(proj, "add", "mine.txt")
+        git(proj, "commit", "-qm", "mine, never pushed")
+    assert start(world, monkeypatch) == 0, capsys.readouterr().err
+    tickets.set_status(proj, tid, "done", "human:tester")
+
+    back = worktrees.bring_back(proj, tid)
+
+    assert back and back.get("reason") != worktrees.BASE_CHANGED, back

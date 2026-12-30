@@ -1062,9 +1062,12 @@ def settings(ask: str, file: Path | None, root: Path) -> tuple[int, str, str]:
 _BRANCH = re.compile(r"(?!.*(\.\.|//|@\{|\.lock$))[A-Za-z0-9_][A-Za-z0-9._/+-]{0,199}")
 
 
+ORIGIN_HEAD = "refs/orch/origin-head"  # not FETCH_HEAD: any other fetch in that folder rewrites it
+
+
 def origin(what: str, branch: str, cwd: Path, timeout: float = 300) -> tuple[int, str]:
     """`fetch` the newest `branch` of origin into origin/<branch> ("HEAD": origin's default branch, into
-    FETCH_HEAD only), or `push` the branch of that name: (exit
+    ORIGIN_HEAD), or `push` the branch of that name: (exit
     code, error text). With the person's own login for that remote, and without hooks or a file watcher: a
     pre-push hook could run code that just came back from another computer. Never forced, never a prompt."""
     if what not in ("fetch", "push") or not _BRANCH.fullmatch(branch):
@@ -1076,7 +1079,7 @@ def origin(what: str, branch: str, cwd: Path, timeout: float = 300) -> tuple[int
     }[what]
     spec = f"+{ref}:refs/remotes/origin/{branch}" if what == "fetch" else f"{ref}:{ref}"
     if what == "fetch" and branch == "HEAD":
-        spec = "HEAD"
+        spec = f"+HEAD:{ORIGIN_HEAD}"
     quiet = ["-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false"]
     try:
         r = subprocess.run(

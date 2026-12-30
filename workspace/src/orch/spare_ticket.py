@@ -151,7 +151,7 @@ def new_start(top: Path, tid: str, base: str | None) -> str | None:
             continue
         rc, err = safegit.origin("fetch", branch, top)
         if rc == 0:
-            ref = "FETCH_HEAD" if branch == "HEAD" else f"refs/remotes/origin/{branch}"
+            ref = safegit.ORIGIN_HEAD if branch == "HEAD" else f"refs/remotes/origin/{branch}"
             return _git(top, "rev-parse", "--verify", ref).strip()
         if base:
             raise Refused(f"The newest {base} could not be fetched ({err[-200:]}).")

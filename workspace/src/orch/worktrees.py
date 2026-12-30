@@ -822,7 +822,7 @@ def _create_inner(root: Path, ticket: str, start: str | None = None) -> tuple[di
         mine["paths"] = [p for p in mine["paths"] if p.get("path") != entry["path"]] + [entry]
         _save_registry(root, reg)
     except OSError as e:
-        _drop_partial(top, dest, entry["branch"], made_branch, head)
+        _drop_partial(top, dest, entry["branch"], made_branch, entry["base"])
         return None, f"orch cannot write its list of copies: {e}"
     return entry, ""
 
@@ -878,7 +878,11 @@ def _add_copy(
     if rc not in (0, 1):  # a timeout or a git that failed is not "no branch": never start a new round on it
         return None, "git could not read the copy's branch; try again"
     made_branch = rc == 1
+    shared = head  # recorded for the bring-back, which needs a commit the project has
     if made_branch and start:
+        rc, shared, _ = _git(["merge-base", head, start], top, read_only=True)
+        if rc != 0:
+            return None, "your project's folder and origin share no history"
         head = start
     if bring_back:
         # The branch the work goes back to and the commit it starts from are recorded (guarded store) BEFORE
@@ -891,7 +895,7 @@ def _add_copy(
             if made_branch:
                 r.clear()  # a new branch starts a new round: nothing of an earlier one applies
             r.setdefault("origin_branch", origin)
-            r.setdefault("base", head)
+            r.setdefault("base", shared)
 
         try:
             _copy_authority(root, ticket, record)
