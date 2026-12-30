@@ -21,6 +21,7 @@
   const MODELS = [['any', 'Any'], ['first', 'Small first'], ['small', 'Small only']];
   const MODEL_WORD = Object.fromEntries(MODELS);
   const ORD = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'];
+  const LABEL = /^[\p{L}\p{N}][\p{L}\p{N} /._()&+-]{0,63}$/u;  // as acts.py reads it: umlauts are letters too (ORCH-6729)
   const NUMBER = /^\d{1,7}(\.\d{1,4})?$/;
   let model = null, busy = false;
   // The toast names what was saved: the account's name and the kind of change (the clicks that stay their own).
@@ -696,8 +697,8 @@
     const chips = KINDS.map(([k, word]) => h('button', {type: 'button', className: 'chip-btn', 'aria-pressed': 'false', 'data-kind': k,
       onclick: e => { const on = !kinds.has(k); if (on) kinds.add(k); else kinds.delete(k); e.currentTarget.classList.toggle('sel', on); e.currentTarget.setAttribute('aria-pressed', String(on)); }}, word));
     const add = h('button', {type: 'button', className: 'btn primary sm', onclick: e => {
-      const l = label.value.trim(), n = name.value.trim(), v = limit.value.trim().replace(/[\s$]/g, '');
-      if (!/^[A-Za-z0-9][A-Za-z0-9 /._()&+-]{0,63}$/.test(l)) { label.setAttribute('aria-invalid', 'true'); return say('Give it a short name with letters and numbers.', 'error'); }
+      const l = label.value.normalize('NFC').trim(), n = name.value.trim(), v = limit.value.trim().replace(/[\s$]/g, '');
+      if (!LABEL.test(l)) { label.setAttribute('aria-invalid', 'true'); return say('Give it a short name with letters and numbers.', 'error'); }
       if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(n)) { name.setAttribute('aria-invalid', 'true'); return say('Write the name the credit skill uses for it, like main. Never the key.', 'error'); }
       if (v && !NUMBER.test(v)) { limit.setAttribute('aria-invalid', 'true'); return say('Write a number, like 100, or leave it empty for no limit.', 'error'); }
       const list = KINDS.map(x => x[0]).filter(x => kinds.has(x));
@@ -726,8 +727,8 @@
     const chips = KINDS.map(([k, word]) => h('button', {type: 'button', className: 'chip-btn', 'aria-pressed': 'false', 'data-kind': k,
       onclick: e => { const on = !kinds.has(k); if (on) kinds.add(k); else kinds.delete(k); e.currentTarget.classList.toggle('sel', on); e.currentTarget.setAttribute('aria-pressed', String(on)); }}, word));
     const save = h('button', {type: 'button', className: 'btn primary sm', onclick: e => {
-      const l = label.value.trim(), u = url.value.trim(), t = token.value.trim(), v = limit.value.trim().replace(/[\s$]/g, '');
-      if (!a && !/^[A-Za-z0-9][A-Za-z0-9 /._()&+-]{0,63}$/.test(l)) { label.setAttribute('aria-invalid', 'true'); return say('Give it a short name with letters and numbers.', 'error'); }
+      const l = label.value.normalize('NFC').trim(), u = url.value.trim(), t = token.value.trim(), v = limit.value.trim().replace(/[\s$]/g, '');
+      if (!a && !LABEL.test(l)) { label.setAttribute('aria-invalid', 'true'); return say('Give it a short name with letters and numbers.', 'error'); }
       if (!a && !u) { url.setAttribute('aria-invalid', 'true'); return say('Paste the Databricks workspace address, like https://adb-123.azuredatabricks.net.', 'error'); }
       if (!t && !u) { token.setAttribute('aria-invalid', 'true'); return say('Paste a token from the Databricks workspace.', 'error'); }
       if (!a && !t) { token.setAttribute('aria-invalid', 'true'); return say('Paste a token from the Databricks workspace.', 'error'); }
@@ -798,8 +799,8 @@
     const key = h('input', {className: 'input', type: 'password', autocomplete: 'new-password', 'aria-label': 'API key'});
     const limit = h('input', {className: 'input amount', inputmode: 'decimal', placeholder: 'none', 'aria-label': 'Limit in $ per month'});
     const save = h('button', {type: 'button', className: 'btn primary sm', onclick: e => {
-      const l = label.value.trim(), k = key.value.trim(), v = limit.value.trim().replace(/[\s$]/g, '');
-      if (!a && !/^[A-Za-z0-9][A-Za-z0-9 /._()&+-]{0,63}$/.test(l)) { label.setAttribute('aria-invalid', 'true'); return say('Give it a short name with letters and numbers.', 'error'); }
+      const l = label.value.normalize('NFC').trim(), k = key.value.trim(), v = limit.value.trim().replace(/[\s$]/g, '');
+      if (!a && !LABEL.test(l)) { label.setAttribute('aria-invalid', 'true'); return say('Give it a short name with letters and numbers.', 'error'); }
       if (!k || /\s/.test(k)) { key.setAttribute('aria-invalid', 'true'); return say('Paste the API key from the provider\'s console.', 'error'); }
       if (v && !NUMBER.test(v)) { limit.setAttribute('aria-invalid', 'true'); return say('Write a number, like 150, or leave it empty for no limit.', 'error'); }
       const form = a ? {key: k} : {label: l, provider: prov.value, key: k, limit: v};

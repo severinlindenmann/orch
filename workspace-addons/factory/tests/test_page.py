@@ -1911,3 +1911,29 @@ def test_an_idea_while_the_helper_is_signed_out_says_so_and_starts_no_run(ws, sr
     assert _home_row(srv, got["order"])["signin"] is False
     js = _page_js()
     assert "if (!o.signin) return meta(" in js and "'Your helper is not signed in yet. It writes" in js
+
+
+def test_the_activity_lists_start_answers_changes_and_the_end(ws, run, srv):
+    """ORCH-6729: it said "No activity recorded." from Start to Shipped."""
+    order, q = waiting_stop(ws, run)
+    core(ws, "answer", order, q, "Continue", "--by", "human:anna")
+    run("next", order)
+    finish_crew(ws, run, order, "release")
+    core(ws, "answer", order, ask_stop(ws, run, order, "ship"), "Ship it", "--by", "human:anna")
+    run("next", order)
+    core(ws, "ticket", "summary", order, "The booking page is live.")
+    run("ship", order)
+    lines = get(srv, f"/api/order/{order}")[1]["activity"]
+    texts = [x["text"] for x in lines if not x["text"].startswith("Factory")]
+    assert texts[0] == "Run started" and texts[-1] == "Shipped"
+    assert texts[-2] == "Put it live: Ship it" and texts[1].endswith(": Continue")
+    assert [x["at"][:19] for x in lines] == sorted(x["at"][:19] for x in lines)
+
+
+def test_a_held_start_shows_no_command_that_does_not_exist():
+    why = (
+        "No helper started: your helper works on this ticket in its own session (last write 15:33, 5 min ago). "
+        "Tell that session, or start a helper anyway: orch run start STU-9 --take-over"
+    )
+    said = pageapi._held_words(why)
+    assert "orch run" not in said and said.endswith("Tell that session, or take over on its ticket.")

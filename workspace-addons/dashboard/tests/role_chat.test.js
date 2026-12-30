@@ -22,3 +22,16 @@ test('it opens at its end, but at the first words of a question that is higher t
   assert.equal(c.roleThreadTop(box(null)), 764);
   assert.equal(c.roleThreadTop(box({getBoundingClientRect:() => ({top:652})})), 302);
 });
+
+test('a repeat held by its open question promises no next run (ORCH-6729)', () => {
+  const c = vm.createContext({state:{paused:false}, snapshot:false});
+  const pick = re => role.match(re)[0];
+  vm.runInContext(pick(/const ROLE_HOLDS = \{[\s\S]*?\n\};/) + pick(/function roleHold\(t, sc\)[\s\S]*?\n\}/) + pick(/function roleNextStep[\s\S]*?\n\}/)
+    + ';globalThis.hold = roleHold; globalThis.step = roleNextStep;', c);
+  assert.equal(c.hold({}, {running:true, asks:true}).none, 'After your answer');
+  assert.equal(c.hold({}, {running:true, asks:false}), null);
+  assert.equal(c.hold({}, {running:false, asks:true}).id, 'stopped');
+  const failed = {outcome:'failed', findings:[]};
+  assert.equal(c.step(failed, true), 'It tries again after your answer.');
+  assert.equal(c.step(failed), 'The next run tries again.');
+});
