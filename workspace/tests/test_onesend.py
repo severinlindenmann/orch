@@ -1340,5 +1340,5 @@ GROUP_FEED = json.loads((_C / "vectors" / "group-feed-v1.json").read_text(encodi
     "case", [c for c in GROUP_FEED if "v1" in c], ids=[c["name"] for c in GROUP_FEED if "v1" in c]
 )
 def test_a_groups_line_on_the_feed_is_the_contracts_example(proj, case):
-    """ORCH-6756: the web app and the phone app replay `item`, so it must be what this workspace really sends."""
+    """ORCH-6756: web app and phone app replay `item`, so it must be what this workspace really sends."""
     assert onesend.to_person(proj, case["v1"]) == case["item"]
