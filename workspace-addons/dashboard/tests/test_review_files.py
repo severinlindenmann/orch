@@ -134,3 +134,25 @@ def test_the_page_and_the_kit_module_are_served(ws):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_reviewed_file_with_letters_of_another_language_is_served(rv):
+    """ORCH-6732: orch keeps the name as given (Büro.png); the card must get the picture, not a 404."""
+    folder = rv / ".orch" / "tickets" / "t_other000x" / "reviewed" / SHA
+    for name in ("Büro.png", "東京 (1).png", "_draft.png"):
+        (folder / name).write_bytes(b"\x89PNG")
+        assert ticketfiles.read_reviewed(rv, "t_other000x", f"{SHA}/{name}")[0] == 200, name
+
+
+def test_the_person_at_the_computer_is_the_owner_of_the_people_list(monkeypatch, tmp_path):
+    """ORCH-6732: the state names them, so another person's browser does not take the computer's history lines."""
+    from orch_dashboard import data
+
+    rows = [
+        {"name": "Lea", "owner": False, "removed": False},
+        {"name": "Anna", "owner": True, "removed": False},
+    ]
+    monkeypatch.setattr(data, "person_list", lambda root: {"state": "on", "people": rows})
+    assert data.machine_person(tmp_path) == "Anna"
+    monkeypatch.setattr(data, "person_list", lambda root: {"state": "off", "people": []})
+    assert data.machine_person(tmp_path) is None

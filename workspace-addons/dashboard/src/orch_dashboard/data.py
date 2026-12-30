@@ -2543,6 +2543,13 @@ def person_names(root: Path) -> dict:
     return orch_people.names(root)
 
 
+def machine_person(root: Path) -> str | None:
+    """The name of the person at this computer while the people list is on (its owner), else None. History lines
+    under the computer's login are theirs, also in the browser of another signed-in person."""
+    rows = person_list(root).get("people") or []
+    return next((p["name"] for p in rows if p.get("owner") and not p.get("removed")), None)
+
+
 def _prepare_cost(root: Path) -> str:
     """What one preparation costs in words ("about $0.50"); "" with an older orch core that cannot say."""
     try:
@@ -3731,6 +3738,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         else None,  # the "You: ..." switch (live page only)  # who "You" is in a history line (the live page only)
         # human:pr_... -> the person's name (people list, ORCH-1161); live page only, never in a shared copy
         "person_names": person_names(root) if with_settings else None,
+        **({"machine_person": machine} if with_settings and (machine := machine_person(root)) else {}),
         "tickets": ticket_rows_view(tickets) if with_settings else tickets,
         # every ticket's count per status, finished ones too (the live rows above are open and recent only)
         "ticket_counts": counts,
