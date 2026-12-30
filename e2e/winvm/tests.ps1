@@ -30,10 +30,15 @@ $t.Restart()
 # speed. A clone shares the Mac host with other VMs at background priority: the same suite took 55 min to 2 h 15 min
 # on 17 Dec, and a host stall put two unrelated tests on 217 s at once (develop ae176720, ORCH-4463).
 $files = @()
+$Limit = 300
 if ($Set -eq "short") {
+    # A small clone means a busy host (ORCH-6728): two workers on 2 CPU and 4 GB ran 7 times slower than usual, tests
+    # hit 300 s and the hang guard killed their workers. One worker and more time: slow is not broken.
+    $Workers = 1
+    $Limit = 900
     $files = @("test_init.py", "test_cli_status_start.py", "test_addons.py", "test_cli_addons_conn.py",
         "test_procs.py", "test_windows_paths.py", "test_install_path.py") | ForEach-Object { "tests/$_" }
 }
-$rc = Invoke-Native uv run pytest -q @files -n $Workers --part $Part --budget 300 --timeout-method thread --junitxml C:\ci\junit.xml
+$rc = Invoke-Native uv run pytest -q @files -n $Workers --part $Part --budget $Limit --timeout $Limit --timeout-method thread --junitxml C:\ci\junit.xml
 "STEP pytest $([int]$t.Elapsed.TotalSeconds)s rc=$rc" | Write-Host
 exit $rc

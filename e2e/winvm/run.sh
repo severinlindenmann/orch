@@ -118,7 +118,7 @@ echo "$started"; stamp clone-up $t
 # no CLI smoke and no standard-user install, and short-set.txt makes the result say so.
 SET=full; max="${WINVM_TEST_MAX:-10800}"; rm -f "$OUT/short-set.txt"
 if [ "${MEM%G}" -le "${SMALL_MEM%G}" ]; then
-  SET=short; max="${WINVM_TEST_MAX:-1620}"
+  SET=short; max="${WINVM_TEST_MAX:-3600}"
   echo "SHORT SET only (start, add-on install, processes, paths); not run: the rest of the tests, smoke, standard user" \
     | tee "$OUT/short-set.txt"
 fi
