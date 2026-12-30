@@ -408,7 +408,7 @@ jobs:
       linux: ${{ needs.changes.outputs.proven != 'true' }}
       # The Linux shards always run on GitHub's machines, never on orch edge: three long shards of one queue group
       # filled all three runners there and the next group stood in line (ORCH-4835).
-      # PRs into develop and merge queue groups: Linux only (+ the CLI smoke on Windows/macOS below). macOS and
+      # PRs into develop and merge queue groups: Linux only (+ the CLI smoke below). macOS and
       # Windows run on develop itself: every push (never cancelled, see concurrency), the nightly run and the
       # release check (the keeper's manual run with windows=true); a red one opens the release keeper's
       # red-develop ticket (releasekeeper.develop_red). Merge queue groups ran all three systems for a day
@@ -426,11 +426,15 @@ jobs:
       windows_pick: ${{ needs.changes.outputs.winpick }}
       mac_runs_on: ${{ needs.route.outputs.mac || '"macos-latest"' }}
   # Fast CLI smoke on Windows + macOS for PRs that touch the CLI or an add-on (R1.6, R3.4); the full suite is nightly.
-  # Queue groups always; every pull request (light ones too, ORCH-1118 q6) when it touches its files.
+  # Every pull request (light ones too, ORCH-1118 q6) when it touches its files: both systems. Queue groups always, but
+  # only Windows: on 28 Dec they waited up to 46 minutes for one of GitHub's five Macs. The macOS half runs on every push
+  # to develop instead, also when proven; a red one there stops the next release like any red develop job (ORCH-6591).
   cli-smoke:
     needs: changes
-    if: needs.changes.outputs.queue == 'true' || (needs.changes.outputs.smoke == 'true' && github.event_name == 'pull_request')
+    if: needs.changes.outputs.queue == 'true' || (needs.changes.outputs.smoke == 'true' && github.event_name == 'pull_request') || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
     uses: ./.github/workflows/cli-smoke.yml
+    with:
+      systems: ${{ needs.changes.outputs.queue == 'true' && '["windows-latest"]' || github.event_name == 'push' && '["macos-15"]' || '["windows-latest", "macos-15"]' }}
   # The 5-minute e2e smoke set (the fake-agent F1/F2 scenarios) on every pull request that can change what it tests,
   # light ones too (R3.4, ORCH-1118 q6); the full suite is nightly.
   e2e-smoke:

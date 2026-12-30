@@ -3,12 +3,17 @@ name: cli-smoke
 # umlaut: init, ticket, check record, ask, one add-on added and removed, uninstall. Under ~5 min per OS.
 on:
   workflow_call:
+    inputs:
+      systems:
+        description: "the machines, as a JSON list (ci.yml: a queue group only Windows, a push to develop only macOS, ORCH-6591)"
+        type: string
+        default: '["windows-latest", "macos-15"]'
 jobs:
   smoke:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15]
+        os: ${{ fromJSON(inputs.systems) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
