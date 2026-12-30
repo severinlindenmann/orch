@@ -9,8 +9,8 @@
 - A helper's start holds its room in one step with the look at the limit (follow), so two starts at once never
   share it. A person's yes does not go above a limit either; with no limit set the yes itself is enough.
 - From STEP_DOWN of the limit it stops using the big model. At the limit it starts no AI, the helpers it
-  started by itself and its chat are stopped (what was said is kept), its chat takes no new start, and the
-  record says so once. Its checks go on without AI.
+  started by itself and its chat are stopped (what was said is kept), and the record says so once. Its checks
+  go on without AI. A person's own start still opens the chat, and that one stays (ORCH-6797).
 - The numbers are this computer's, in manager-spend.json of the orch home by the workspace's real path: not in
   the workspace, where a helper could empty them, and apart from the switch: off and on again does not give a
   new day. A file that cannot be read counts as the limit reached."""
@@ -168,12 +168,14 @@ def follow(
     alone: bool | None = False,
     agent: str | None = None,
     room: bool = False,
+    over: bool = False,
 ) -> dict | None:
     """From now on what this ticket's helper costs is the Manager's. `alone`: it starts it
     with nobody's yes; False: a person said yes; None: neither, what holds stays.
     Room for what it may cost is held until the ticket is finished, so several starts never share it.
     `room`: only when it fits under the day's limit, looked at under the same lock; else NoRoom, and nothing
-    changed. Returns what was counted for the ticket before (release puts it back)."""
+    changed. `over`: a person opened the chat past the limit, so hold() leaves it.
+    Returns what was counted for the ticket before (release puts it back)."""
     base = _costs(root, [tid]).get(tid, 0.0)
     most = 0.0 if task == CHAT else _helper_most(root)
     blind = not countable(root, agent)
@@ -183,6 +185,8 @@ def follow(
             _need_room(root, d, tid, most, blind, yes=alone is False)
         row = d["helpers"].setdefault(tid, {"base": base, "task": task})
         row["for"] = task  # the task that starts it now; "task" is where the first cost was put
+        if task == CHAT:
+            row["over"] = over
         if alone is not None:
             row["asked"] = alone is False  # of this start alone; "yes" stands for all of them
         row["yes"] = bool(row.get("yes")) or alone is False  # a person's yes stands
@@ -353,6 +357,8 @@ def hold(root: Path) -> dict | None:
     stopped = []
     for tid, h in d["helpers"].items():
         chat = h.get("task") == CHAT
+        if full and chat and h.get("over"):
+            continue  # a person opened it past the limit (ORCH-6797)
         alone = h.get("alone") or h.get("asked") is False  # a yes to an earlier start does not cover this one
         if not runs.snapshot(root, tid).held or not (full if chat else alone):
             continue

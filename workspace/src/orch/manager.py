@@ -9,7 +9,6 @@ when it is quiet, like any helper's; every start is a new conversation that begi
 
 from __future__ import annotations
 
-import contextlib
 from pathlib import Path
 
 from orch import runs, runs_live, tickets
@@ -57,25 +56,27 @@ def _memory_text(root: Path) -> str:
     return head + runcard.masked(root, page["text"])
 
 
-def before_start(root: Path, tid: str, agent: str | None = None) -> None:
-    """Every start of the chat passes here: refused at the day's limit, else its cost counts from now on."""
-    from orch import managercost, managerservice
+def before_start(root: Path, tid: str, by: str, agent: str | None = None) -> None:
+    """Every start of the chat passes here: refused at the day's limit unless a person starts it (ORCH-6797),
+    and its cost counts from now on."""
+    from orch import brake, managercost, managerservice
 
     if tickets.acting_by_helper() and not managerservice.is_on(root):
         raise Refused("The Manager is off here, so only a person starts its chat. Ask them to start it.")
     now = managercost.today(root)
-    if now["state"] == "full":
+    over = now["state"] == "full"
+    if over and (tickets.acting_by_helper() or not brake.is_person(by)):
         raise Refused(managercost.words(now))
     if tickets.acting_by_helper() and managercost.no_room_for_helper(root, agent):
         raise Refused(
             "Only a person starts the Manager's chat when its limit a day has no room for it. "
             "Ask them to start it."
         )
-    if now["limit"]:
-        managercost.follow(root, tid, managercost.CHAT, agent=agent)
-    else:  # no limit: nothing holds the chat, a person started it
-        with contextlib.suppress(Refused, OSError):
-            managercost.follow(root, tid, managercost.CHAT, agent=agent)
+    try:
+        managercost.follow(root, tid, managercost.CHAT, agent=agent, over=over)
+    except (Refused, OSError):  # no limit, or a person past it: nothing holds the chat
+        if now["limit"] and not over:
+            raise
 
 
 def status(root: Path) -> dict:

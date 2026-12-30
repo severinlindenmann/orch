@@ -556,7 +556,7 @@ def start(
     if tickets.is_manager(root, tid):  # ORCH-4696: every way its chat starts is under the day's limit
         from orch import manager
 
-        manager.before_start(root, tid, agent)
+        manager.before_start(root, tid, by, agent)
     over_limit = over_limit or tickets.is_general(root, tid)
     # ORCH-1161: the Start work tick, at the moment of starting (ORCH-6253: under every path's own question)
     may = startrule.ask("start", None, sender=lambda: people.start_allowed(root, tid, by))
