@@ -1139,7 +1139,8 @@ def _result_sum(ticket: dict) -> str:
     """The words and files that leave as its result."""
     from orch import relay
 
-    return relay._told_mark(ticket)
+    marked = [ev.get("ref") for ev in relay._result_evidence(ticket)]  # only these are sent
+    return hashlib.sha256(json.dumps([relay._told_mark(ticket), marked]).encode()).hexdigest()[:16]
 
 
 def accepted_here(root: Path, ticket: dict) -> bool:
@@ -1156,6 +1157,14 @@ def accepted_here(root: Path, ticket: dict) -> bool:
     if not counts(root):
         return "refused" not in noted or noted["refused"] != _result_sum(ticket)
     return "value" in noted and noted["value"] == _result_sum(ticket)
+
+
+def words_wait(root: Path, ticket: dict) -> bool:
+    """A group task without its accept: no message about it carries its summary (relay_send.ticket_line).
+    Sandbox off: only one refused then."""
+    if not group_task(root, ticket) or accepted_here(root, ticket):
+        return False
+    return counts(root) or "refused" in _value_note(root, ticket.get("id"), DONE)
 
 
 def result_went(root: Path, ticket: dict) -> bool:

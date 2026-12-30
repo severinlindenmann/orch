@@ -96,7 +96,7 @@ way back (**Undo**, **Release anyway**) of a line about what orch did by itself.
 words, also when it corrects them that way.
 A result goes back by itself only to the message orch made the ticket for, not to one a helper wrote into the file. The result of a
 group's task goes only after orch set the ticket to Done here (your click, your phone, your terminal, or the Reviewer where you turned
-it on) and only with the summary and the list of files it had then; Done written into the file sends nothing. When a helper changed the summary after your
+it on) and only with the summary and the list of files it had then; Done written into the file sends nothing, and what orch tells about the task before that leaves the summary out. When a helper changed the summary after your
 accept and nothing went out, open the ticket again and accept it again. Where you let helpers finish tickets themselves, no accept is
 waited for. For all of this, what stands in the files counts when you turn the sandbox on, once at the update to the first
 version that notes it, and once more after `helper-answers.json` was damaged and you deleted it: look at the open questions first then.

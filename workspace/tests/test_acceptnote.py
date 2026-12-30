@@ -7,7 +7,7 @@ import json
 import pytest
 from test_answernote import _edit, _on
 from test_chat_groups import FIN, from_host, inbox, member, mid, sent  # noqa: F401
-from test_relay_client import connect  # noqa: F401
+from test_relay_client import connect, msg  # noqa: F401
 
 from orch import config, relay, startnote, tickets, tickets_status
 
@@ -254,3 +254,102 @@ def test_an_accept_that_cannot_be_noted_is_not_saved(proj, run, rel, task, monke
     assert tickets.load(proj, tid)["status"] == "active"
     _click(proj, run, tid)
     assert _told(run, rel) == (1, 1)
+
+
+def _not_started(t):
+    t.update(status="waiting", waiting_on={"start": True, "note": "x"})
+
+
+def _closed(proj, tid):
+    tickets.set_status(proj, tid, "dropped", ME, person=True)
+
+
+NO_RESULT = {
+    "a person closes it": _closed,
+    "closed in the file": lambda proj, tid: _edit(proj, tid, lambda t: t.update(status="dropped")),
+    "could not start": lambda proj, tid: _edit(proj, tid, _not_started),
+}
+
+
+@pytest.mark.parametrize("sandbox", ["on", "off"])
+@pytest.mark.parametrize("how", NO_RESULT)
+def test_told_without_an_accept_it_says_no_words_of_the_result(proj, run, rel, task, how, sandbox):
+    if sandbox == "on":
+        _on(proj)
+    tid = task()
+    NO_RESULT[how](proj, tid)
+    assert _told(run, rel) == (0, 0 if sandbox == "on" else 1)
+    told = next(m["body"] for m in sent(rel, to=FIN) if m["body"].get("text", "").startswith("Not "))
+    assert told["ticket_line"]["title"] == "From Finance: Find the letter"
+    if sandbox == "on":
+        assert "summary" not in told["ticket_line"]
+
+
+def test_the_short_line_has_the_words_again_after_the_accept(proj, run, rel, task, new_ticket):
+    _on(proj)
+    tid, other = task(), new_ticket("Numbers")
+    tickets.set_summary(proj, other, WORDS, "agent:test")
+    assert relay.ticket_line(proj, other)["summary"] == WORDS  # no group task: as ever
+    _edit(proj, tid, lambda t: (_no_mark(t), t.update(status="done")))
+    assert "summary" not in relay.ticket_line(proj, tid)
+    _on(proj, "off")
+    assert "summary" not in relay.ticket_line(proj, tid)  # refused then, refused after
+    _on(proj)
+    tickets.set_status(proj, tid, "review", ME)
+    _click(proj, run, tid)
+    assert relay.ticket_line(proj, tid)["summary"] == WORDS
+
+
+def _file_on(proj, rel, tid, **more):
+    """A file on the ticket; the group's host may get files."""
+    rel.snapshot["workspaces"]["workspaces"][0]["can_send"] = {"text": True, "files": True}
+    d = tickets.tickets_dir(proj) / tid / "evidence"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "notes.txt").write_text("private numbers", encoding="utf-8")
+    ref = f".orch/tickets/{tid}/evidence/notes.txt"
+    ev = {"type": "file", "ref": ref, "at": tickets.now(), "by": "agent:test", **more}
+    step = {"id": "c1", "text": "Look", "done": True, "evidence": [ev]}
+    tickets.apply_op(proj, tid, lambda t: t.update(checklist=[step]), by="agent:test")
+
+
+def _files(rel):
+    return [m for m in sent(rel, to=FIN) if m["type"] == "file"]
+
+
+@pytest.mark.parametrize("sandbox", ["on", "off"])
+def test_a_file_marked_as_the_result_after_the_accept_stays_here(proj, run, rel, task, sandbox):
+    if sandbox == "on":
+        _on(proj)
+    tid = task()
+    _file_on(proj, rel, tid)
+    _click(proj, run, tid)
+    _edit(proj, tid, lambda t: t["checklist"][0]["evidence"][0].update(role="result"))
+    went = _told(run, rel)
+    assert (went, len(_files(rel))) == (((0, 0), 0) if sandbox == "on" else ((1, 1), 1))
+
+
+def test_a_file_marked_before_the_accept_goes(proj, run, rel, task):
+    _on(proj)
+    tid = task()
+    _file_on(proj, rel, tid, role="result")
+    _click(proj, run, tid)
+    assert (_told(run, rel), len(_files(rel))) == ((1, 1), 1)
+
+
+def test_their_next_message_is_no_way_out_for_the_result(proj, run, rel, task):
+    """The helper writes that the task was asked for with a plain message: their next one took its place, and
+    a plain message is answered at Review already."""
+    _on(proj)
+    tid = task()
+    _file_on(proj, rel, tid)
+    r = tickets.load(proj, tid)["ext"]["relay"]
+    row = {"from": FIN, "message": r["message"], "results": 1}
+    _edit(proj, tid, lambda t: t["ext"]["relay"].update(asks=[row], peer_ticket="t_theirs0001"))
+    more = {"ticket": "t_theirs0001", "key": "FIN-15", "created_at": tickets.now(), "from": FIN}
+    rel.inbox.append({**msg(mid("more-6697"), "text", {"text": "Any news on the letter?"}), **more})
+    run("relay", "inbox")
+    assert mid("more-6697") in tickets.load(proj, tid)["ext"]["relay"]["messages"]
+    tickets.set_status(proj, tid, "review", "agent:test")
+    assert (_told(run, rel), len(_files(rel))) == ((0, 0), 0)
+    _click(proj, run, tid)
+    assert (_told(run, rel), len(_files(rel))) == ((1, 1), 0)

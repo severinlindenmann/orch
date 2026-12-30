@@ -981,7 +981,8 @@ def _next_ask(root: Path, t: dict, msg: dict) -> None:
     next result answers that one. Before the first result a second message is part of the same request."""
     for a in t["ext"]["relay"].get("asks") or []:
         if isinstance(a, dict) and a.get("from") == msg["from"] and a.get("results"):
-            if startnote.from_here(root, t, a["from"], a.get("message")):
+            here = startnote.from_here(root, t, a["from"], a.get("message"))
+            if here and not startnote.group_task(root, t):  # its result waits for Done (ORCH-6697)
                 startnote.made_for(root, t["id"], a["from"], msg["id"])
             a["message"] = msg["id"]
             a.pop("told", None)  # result_sent stays until the ticket is opened again: no old result for it
