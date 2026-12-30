@@ -71,7 +71,7 @@ class Box:
     """Stands in for the sandbox: runs nothing, remembers what it was asked."""
 
     def __init__(self, **outcome):
-        self.outcome, self.calls, self.hold = outcome, [], False
+        self.outcome, self.calls, self.hold, self.then = outcome, [], False, lambda: None
 
     def why_not(self, system):
         return None
@@ -84,6 +84,7 @@ class Box:
             if why := how["stop"]():
                 return box_linux.Outcome(why=why)
             time.sleep(0.01)
+        self.then()
         return box_linux.Outcome(**{"exit": 0, "out": b"42\n", **self.outcome})
 
 

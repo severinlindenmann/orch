@@ -124,7 +124,8 @@ def skill_dirs() -> dict[str, Path]:
 SKILLS = skill_dirs()
 ADDON_SRC = {
     # the command is the add-on name: orch_pull_requests -> pull-requests
-    p.parent.name.removeprefix("orch_").replace("_", "-"): p
+    # (Network reach: orch_reach -> network-reach, as in its orch-addon.toml)
+    {"reach": "network-reach"}.get(n := p.parent.name.removeprefix("orch_").replace("_", "-"), n): p
     for p in (ROOT / "workspace-addons").glob("*/src/*/cli.py")
 }
 
@@ -522,15 +523,9 @@ def addon_manifests() -> list[Path]:
     )
 
 
-# the computer's half of network reach; no workspace can turn it on before the workspace's half (ORCH-5234)
-NOT_AN_ADDON_YET = {"network-reach"}
-
-
 def test_every_addon_package_has_a_manifest():
     """R1.2: every add-on with code plugs in through orch-addon.toml (placeholders without src/ excepted)."""
     for src in sorted((ROOT / "workspace-addons").glob("*/src")):
-        if src.parent.name in NOT_AN_ADDON_YET:
-            continue
         assert list(src.glob("*/orch-addon.toml")), f"{src.parent.name}: no orch-addon.toml"
 
 

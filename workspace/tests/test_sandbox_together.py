@@ -799,6 +799,15 @@ def test_a_person_binds_a_session_that_runs(proj, new_ticket, inside, monkeypatc
 
 
 @limited
+def test_a_helper_that_changes_its_sandbox_is_told_plainly(proj, new_ticket, inside):
+    """The orch home is closed to it, so not even a stricter value can be saved: one sentence, no crash."""
+    tid = new_ticket("Mine")
+    out, rc = inside(proj, tid, f"ORCH config set sandbox.network off --ticket {tid}")
+    assert rc == 2 and "ask the person on your ticket" in out and "Traceback" not in out, out
+    assert sandbox.effective(proj, tid)["network"] == "open"
+
+
+@limited
 def test_two_writers_on_one_ticket_inside_and_outside(proj, new_ticket, inside):
     """Both write the ticket at the same time; no line is lost and nobody breaks the other's lock."""
     tid, n = new_ticket(), 12

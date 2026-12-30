@@ -75,8 +75,8 @@ def _load(root: Path) -> dict:
     return {k: v for k, v in d.items() if isinstance(k, str) and len(k) == 64 and k != EMPTY}
 
 
-def add(root: Path, data: bytes, name: str = "") -> str:
-    """Note `data` as from This Mac; returns its SHA-256 hex."""
+def add(root: Path, data: bytes, name: str = "", whose: str = "") -> str:
+    """Note `data` as from This Mac, or as from `whose` (a customer); returns its SHA-256 hex."""
     h = hashlib.sha256(bytes(data)).hexdigest()
     p = _path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -88,6 +88,8 @@ def add(root: Path, data: bytes, name: str = "") -> str:
         except _Unreadable:  # never write over the old hashes: they would be sendable again
             raise Refused(UNREADABLE_TEXT) from None
         d[h] = {"at": int(time.time()), "name": str(name)[:120]}
+        if whose:
+            d[h]["whose"] = str(whose)[:60]
         fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=p.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -106,6 +108,11 @@ def hashes(root: Path) -> frozenset[str] | None:
         return frozenset(_load(Path(root)))
     except _Unreadable:
         return None
+
+
+def _kept_text(entry: object) -> str:
+    whose = entry.get("whose") if isinstance(entry, dict) else None
+    return KEPT_TEXT.replace("your Mac", str(whose)) if whose else KEPT_TEXT
 
 
 def digest(data: bytes) -> str:
@@ -150,8 +157,8 @@ def refuse_if_held(root: Path | None, data: bytes, name: str = "") -> None:
         e = Refused(UNREADABLE_TEXT)
         e.mac_held = True
         raise e from None
-    if d and hashlib.sha256(bytes(data)).hexdigest() in d:
-        e = Refused(f"{name}: {KEPT_TEXT}" if name else KEPT_TEXT)
+    if d and (entry := d.get(hashlib.sha256(bytes(data)).hexdigest())) is not None:
+        e = Refused(f"{name}: {_kept_text(entry)}" if name else _kept_text(entry))
         e.mac_held = True
         raise e
 
