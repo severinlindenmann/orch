@@ -16,6 +16,7 @@ from orch import (
     runs,
     runtoken,
     sandbox,
+    sandbox_door,
     startnote,
     tickets,
     workspace_move,
@@ -273,13 +274,18 @@ def test_an_answer_that_cannot_be_noted_is_refused_and_a_broken_note_counts_noth
     assert _by(proj, tid, first) == history.SYNC_BY
 
 
-def test_inside_a_limited_helper_the_ticket_reads_as_it_is(proj, new_ticket, monkeypatch):
-    """It cannot read the note; what acts on an answer runs outside."""
+def test_inside_a_limited_helper_orch_outside_says_what_it_recorded(proj, new_ticket, monkeypatch):
+    """It cannot read the note; it asks (ORCH-6769). With nobody to ask, no answer is a person's."""
     _on(proj)
     tid = new_ticket()
     qid = _asked(proj, tid)
     _forge(proj, tid, qid, "Yes")
     monkeypatch.setattr(runtoken, "_NOW", {"run": "r_x"})
+    monkeypatch.setenv(sandbox_door.ENV, "127.0.0.1:1")
+    monkeypatch.setattr(sandbox_door, "_answers", None)
+    assert _by(proj, tid, qid) == history.UNRECORDED_BY
+    noted = {tid: {qid: startnote._answer_sum(tickets.load(proj, tid)["questions"][0])}}
+    monkeypatch.setattr(sandbox_door, "_answers", noted)
     assert _by(proj, tid, qid) == ME
 
 

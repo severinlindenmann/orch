@@ -408,6 +408,52 @@ def _answers_change(root: Path, change) -> None:
         config._write_private(p, doc)
 
 
+_ON: tuple[tuple | None, bool] = (None, False)
+
+
+def shown_counts(root: Path) -> bool:
+    """`counts` for what reads every ticket (a list, a page): read once while the settings stay as they are."""
+    global _ON
+    from orch import addons
+
+    try:
+        p = addons.home() / "sandbox.json"
+        st = p.stat()
+        mark = (str(root), str(p), st.st_mtime_ns, st.st_size, st.st_ino)
+    except FileNotFoundError:
+        return False  # nobody ever set the sandbox here
+    except (OSError, Refused):
+        return counts(root)
+    if _ON[0] != mark:
+        _ON = (mark, counts(root))
+    return _ON[1]
+
+
+def recorded_sums(root: Path) -> dict:
+    """{ticket: {question id: sum}} of the answers orch recorded here: checksums, for a helper's own view."""
+    out = {}
+    for tid, mine in _answers(root).items():
+        if isinstance(mine, dict):
+            sums = {k: v["sum"] for k, v in mine.items() if isinstance(v, dict) and v.get("sum")}
+            if sums:
+                out[tid] = sums
+    return out
+
+
+def recorded(root: Path, tid: object, q: dict) -> bool:
+    """Did orch record exactly this answer, so it may be shown as a person's (ORCH-6769)? Also one that was
+    replaced or used since. A helper asks orch outside."""
+    from orch import sandbox_door
+
+    if not isinstance(tid, str) or not isinstance(q.get("id"), str):
+        return False
+    if sandbox_door.inside():
+        noted = sandbox_door.recorded(tid).get(q["id"])
+    else:
+        noted = (_noted(root, tid, q) or {}).get("sum")
+    return noted is not None and noted == _answer_sum(q)
+
+
 def _answer_sum(q: dict) -> str | None:
     from orch import history
 

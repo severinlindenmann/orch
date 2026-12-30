@@ -682,6 +682,12 @@ def locked(root: Path, tid: str, wait: float = 5.0):
     the lock and checks again after taking it, so the sync step (which holds the gate and takes this same lock
     for every file it writes) never has a writer inside a file it replaces. Never waits for the gate while
     holding the lock."""
+    from orch import sandbox_door
+
+    if tid != "key" and sandbox_door.saves_outside(root):  # ORCH-6769: Linux, inside the sandbox
+        with sandbox_door.held(tid, wait):
+            yield
+        return
     gated = bool(ID_RE.fullmatch(tid)) or tid == "key"  # chat / relay state is never synced
     what = f"ticket {tid}" if tid != "key" else "the ticket counter"
     lock = tickets_dir(root) / f".lock-{tid}"
@@ -867,6 +873,13 @@ def write(root: Path, ticket: dict, done_stands: str = "") -> None:
         startnote.asked(root, ticket["id"], shown)
     startnote.accepted(root, ticket, done_stands)  # ORCH-6697
     startnote.cards_made(root, ticket.get("questions"), new=bool(new))
+    from orch import sandbox_door
+
+    if sandbox_door.saves_outside(root):
+        history.take_over(root, ticket["id"])
+        sandbox_door.save(ticket["id"], json.dumps(ticket, indent=2, ensure_ascii=False) + "\n")
+        history.register_written(root, ticket)
+        return
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".tmp-{ticket['id']}-", suffix=".json")
     try:

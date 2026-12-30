@@ -19,8 +19,9 @@ and passes every connection to orch's proxy (sandbox_proxy) through one Unix soc
 
 Where the system does not let bubblewrap work, `wrap` refuses in one sentence with what to do (`why_not`).
 
-Known limits: mounts open the ticket store for every ticket, not only the run's own (orch's commands hold to
-their ticket: runtoken); a workspace somebody makes inside this one while a helper runs is closed from the
+Known limits: .orch/run/tickets and .orch/run/pending (a ticket's run and its waiting messages) are open for
+every ticket, not only the run's own; a helper's own ticket is changed by orch's commands only; a session bound
+to a ticket while it runs can attach no file to it until its next start; a workspace somebody makes inside this one while a helper runs is closed from the
 next start on; a file that is replaced outside while a helper runs
 (.git/config) loses its read-only mount for that run; SIGTERM ends the helper at once, without its two
 seconds; a git project the helper makes has the settings it gave: orch's own git calls ignore those (safegit),
@@ -67,8 +68,10 @@ LOCKED = (
     ".vscode",
 )  # in the folder the helper works in, with the agent tools' own (_locked)
 # Of .orch; everything else in it is read only, and of .orch/run nothing else is there: other runs' start
-# files (env-, prompt-, hooks-, mcp-) lie beside it. Mounts open folders, not single tickets.
-STORE_OPEN = ("tickets", "diag", "run/tickets", "run/pending", "run/locks")
+# files (env-, prompt-, hooks-, mcp-) lie beside it. The tickets are read only too (ORCH-6769): a mount opens
+# a folder, not one file, so orch outside saves the run's own ticket (sandbox_door) and only the folder of
+# its files is open.
+STORE_OPEN = ("diag", "run/tickets", "run/pending", "run/locks")
 
 
 # ------------------------------------------------------------------ can this system do it?
@@ -650,7 +653,7 @@ def _store(box, view: _View, root: Path, tmp: Path) -> None:
             (d / name).mkdir(mode=mode)
         view.lock(d / name)  # refuses a link
         del view.at[str(d / name)]
-    for name in STORE_OPEN:
+    for name in ("tickets", *STORE_OPEN):
         with contextlib.suppress(FileExistsError):
             (d / name).mkdir()
     shown = _named_only(view, d, tmp)
@@ -660,10 +663,28 @@ def _store(box, view: _View, root: Path, tmp: Path) -> None:
     for kind in ("hooks", "mcp"):  # this run's own, for the helper tool's start
         with contextlib.suppress(FileNotFoundError):
             shutil.copyfile(d / "run" / f"{kind}-{box.run}.json", tmp / "run" / f"{kind}-{box.run}.json")
+    if (d / "tickets").is_symlink():
+        view.lock(d / "tickets")  # says why it cannot be
     for name in STORE_OPEN:
         if (d / name).is_symlink():
             view.lock(d / name)
         view.write(d / name)
+    _own_files(box, view, root)
+
+
+def _own_files(box, view: _View, root: Path) -> None:
+    """The folder of the files of the run's ticket (and of the one its session is bound to): open."""
+    from orch import runtoken, tickets
+
+    for tid in runtoken.own_tickets(root, {**box.record, "ticket": box.tid}):
+        if not tickets.ID_RE.fullmatch(tid) or not (tickets.tickets_dir(root) / f"{tid}.json").is_file():
+            continue
+        folder = tickets.tickets_dir(root) / tid
+        if folder.is_symlink():
+            view.lock(folder)  # says why it cannot be: opening it would open where it leads
+        with contextlib.suppress(FileExistsError):
+            folder.mkdir()
+        view.write(folder)
 
 
 def _named_only(view: _View, store: Path, tmp: Path) -> Path:

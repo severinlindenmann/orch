@@ -43,6 +43,7 @@ from orch import home as orch_home
 from orch import safefile
 
 SYNC_BY = "agent:sync"  # reserved: tickets.current_actor refuses it, only core and the sync merge write it
+UNRECORDED_BY = "agent:not recorded"  # shown only, never stored: an answer orch did not record
 SYNCED_UNVERIFIED = "(synced, not verified here) "
 RESERVED_AGENT_LABELS = ("sync",)
 OWN_LINES = (".orch", "run", "own-lines")  # local-only (run/ is never synced); one MAC'd file per ticket
@@ -1138,15 +1139,62 @@ def _need_root(root) -> Path:
 
 def shown_ticket(root: Path, ticket, _proof: _Proof | None = None):
     """The ticket to SHOW or give to an agent: every person field this core cannot prove here is SYNC_BY (a
-    history text gets "(synced, not verified here) " in front). A copy; the input is never changed. Sync never
-    enabled: the very same object. Idempotent."""
+    history text gets "(synced, not verified here) " in front), and with the sandbox on an answer orch did not
+    record is UNRECORDED_BY. A copy; the input is never changed. Nothing to say: the very same object.
+    Idempotent."""
     root = _need_root(root)
-    if not isinstance(ticket, dict) or not sync_enabled(root):
+    if not isinstance(ticket, dict):
         return ticket
-    try:
-        return _shown(_proof or _Proof(root), ticket)
-    except Exception:  # noqa: BLE001 - never show a person we could not check: every person field demoted
-        return _all_demoted(ticket)
+    out = ticket
+    if sync_enabled(root):
+        try:
+            out = _shown(_proof or _Proof(root), ticket)
+        except Exception:  # noqa: BLE001 - never show a person we could not check: every one demoted
+            out = _all_demoted(ticket)
+    return _unrecorded(root, out, ticket)
+
+
+def _persons(q) -> bool:
+    """An answer that reads as a person's."""
+    if not isinstance(q, dict) or q.get("answer") is None:
+        return False
+    by = q.get("answered_by")
+    return q.get("person") is True or (isinstance(by, str) and by.startswith("human:"))
+
+
+def _unrecorded(root: Path, shown: dict, raw: dict) -> dict:
+    """While the sandbox is on a helper may have written an answer into a ticket's file (ORCH-6769): one orch
+    did not record is nobody's, and neither is the history line that says a person gave it."""
+    from orch import startnote
+
+    qs, was = shown.get("questions"), raw.get("questions")
+    if not isinstance(qs, list) or not isinstance(was, list) or len(qs) != len(was):
+        return shown
+    if not any(_persons(q) for q in qs) or not startnote.shown_counts(root):
+        return shown
+    new, ids = [], []
+    for q, old in zip(qs, was, strict=True):
+        try:
+            fine = not _persons(q) or startnote.recorded(root, raw.get("id"), old)
+        except Exception:  # noqa: BLE001 - nobody can tell: no person's
+            fine = False
+        if not fine:
+            ids.append(str(q.get("id")))
+            q = {k: v for k, v in q.items() if k not in ("person", "via", "device")}
+            q["answered_by"] = UNRECORDED_BY
+        new.append(q)
+    if not ids:
+        return shown
+    out = {**shown, "questions": new}
+    said = tuple(f"Answered {i}:" for i in ids)
+    if isinstance(out.get("history"), list):
+        out["history"] = [
+            {**{k: v for k, v in h.items() if k not in ("by_name", "person", "via")}, "by": UNRECORDED_BY}
+            if isinstance(h, dict) and needs_proof(h.get("by")) and str(h.get("text", "")).startswith(said)
+            else h
+            for h in out["history"]
+        ]
+    return out
 
 
 def _all_demoted(t: dict) -> dict:
@@ -1247,8 +1295,10 @@ def _is_ticket(data) -> bool:
 def shown_json(root: Path, data, _proof: _Proof | None = None, _depth: int = 0):
     """JSON an agent or a person reads (`orch ticket show --json`, `list --json`, ...): every ticket in `data`
     (a ticket, or one inside a list or a dict) through shown_ticket. Other data is returned as it is."""
+    from orch import startnote
+
     root = _need_root(root)
-    if _depth > 64 or not sync_enabled(root):
+    if _depth > 64 or not (sync_enabled(root) or startnote.shown_counts(root)):
         return data
     proof = _proof or _Proof(root)
     if _is_ticket(data):
