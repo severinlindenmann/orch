@@ -332,6 +332,18 @@ function png(name) {
   await p4.screenshot({ path: `${OUT}/empty-1280.png` });
   await p4.setViewportSize({ width: 390, height: 844 }); await p4.screenshot({ path: `${OUT}/empty-390.png` });
 
+  // ---- empty: a new person without a workspace reads why, the same on every tab (ORCH-6781) ----
+  const p5 = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  await webSignIn(p5, await makePerson('Lea', {}));
+  await p5.locator('.empty-state').first().waitFor({ timeout: 20000 });
+  await p5.screenshot({ path: `${OUT}/no-workspace-1280.png` });
+  await p5.setViewportSize({ width: 390, height: 844 }); await p5.screenshot({ path: `${OUT}/no-workspace-390.png` });
+  await p5.setViewportSize({ width: 1280, height: 800 });
+  for (const tab of ['chats', 'tickets', 'needs', 'start']) {
+    await p5.locator(`.x-filter [data-tab=${tab}]`).click();
+    must(await p5.locator('.empty-state', { hasText: 'No workspace yet' }).count() === 1, `no workspace: ${tab} says the relay admin gives one`);
+  }
+
   must(errors.length === 0, 'no script errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   await browser.close();
   log('screens: all checks passed');

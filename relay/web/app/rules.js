@@ -453,6 +453,10 @@
   // else null = not known here), its pins as Start tiles, and a plain link to its dashboard on its own computer
   // while it is online and sent its port. `needsOf(id)` gives the count or null. `hidden`: the person hid it (ORCH-4525),
   // it stands under Hidden (N) and still counts in the summary line, so nothing that waits is lost.
+  // Why there is nothing to open (ORCH-6781). `places`: every workspace the person has a right on, null when the relay did not say.
+  const noWorkspace = (places) => (Array.isArray(places) && !places.length
+    ? { title: 'No workspace yet', text: 'Your relay admin gives you the workspaces you may open.' }
+    : { title: 'No workspace is open for the web app yet', text: 'Your relay admin turns it on for a workspace.' });
   function placeRows(places, needsOf) {
     const rows = (Array.isArray(places) ? places : []).slice(0, 200).filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string').map((p) => {
       const dash = dashboardUrl(p.dashboard_url), online = p.online === true;
@@ -552,7 +556,7 @@
   const api = { suggestion, oneFile, nextNeed, idleLists, stepWords, awayWords, NOT_REACHABLE, reviewSaid, topWord, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
-    feedbackText, locationOf, mapLink, canSpeak, refusedIds };
+    feedbackText, locationOf, mapLink, canSpeak, refusedIds, noWorkspace };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.OrchWebRules = api;
 })(typeof window !== 'undefined' ? window : globalThis);

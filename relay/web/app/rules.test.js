@@ -67,6 +67,14 @@ test('placeRows: state, needs, local link, pins and the summary line', () => {
   assert.strictEqual(h.summary, '2 things need you in 1 workspace.');
 });
 
+// ORCH-6781: a person without a workspace reads why, not that the web app is off
+test('noWorkspace: nothing given yet, or given and the web app is off there', () => {
+  assert.strictEqual(R.noWorkspace([]).title, 'No workspace yet');
+  assert.strictEqual(R.noWorkspace([]).text, 'Your relay admin gives you the workspaces you may open.');
+  // a workspace is given (also one hidden here), or the relay did not say: as before
+  for (const places of [[{ id: 'ws_a' }], [{ id: 'ws_a', hidden: true }], null, undefined]) assert.strictEqual(R.noWorkspace(places).title, 'No workspace is open for the web app yet');
+});
+
 // ORCH-4941: links in chat (linkParts)
 test('linkParts: only https becomes a link, without the sentence around it', () => {
   const links = (s) => R.linkParts(s).filter((p) => p.href).map((p) => p.href);
