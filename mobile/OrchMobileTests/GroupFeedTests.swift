@@ -212,6 +212,31 @@ final class GroupFeedTests: XCTestCase {
         XCTAssertEqual(m.groups.groups.first { $0.key == key }?.lastLine, "Home: One more question.")
     }
 
+    /// A quote in the ticket's own chat never turns into an answer to the whole group, also when the quoted line is in no
+    /// group on this phone: one behind a gap, one whose group breaks a rule, one in a form this app cannot read.
+    @MainActor func testAQuoteOfALineNoGroupShowsStaysPrivate() async throws {
+        let (m, mock) = try await paired()
+        let items = GroupMock.feed(GroupMock.messages(feed: true).filter { $0.message.ticket == GroupMock.ticket })
+        let base = try XCTUnwrap(items.last?.message.object), body = try XCTUnwrap(base["body"]?.object), group = try XCTUnwrap(body["group"]?.object)
+        func add(_ id: String, _ change: [String: JSONValue]) async {
+            var raw = base, b = body
+            raw["id"] = .string(id); raw["created_at"] = .string(V2.now()); b["origin"] = nil; b["by"] = .string(GroupMock.finance); b["via"] = .string("helper")
+            b["group"] = .object(group.merging(change) { $1 }); raw["body"] = .object(b)
+            await mock.appendV2(PhoneItem(message: .object(raw), workspaceName: "Finance"))
+        }
+        let ids = ["m_behindagap00001", "m_breaksarule0001", "m_unknownform0001"]
+        await add(ids[0], ["seq": .int(40)]); await add(ids[1], ["id": .string("grp_t_other00001")]); await add(ids[2], ["members": .string("new form")])
+        await m.refresh()
+        for id in ids {
+            XCTAssertNotNil(m.v2.notes[id], id)
+            XCTAssertFalse(m.groups.groups.contains { $0.messages.contains { $0.id == id } }, id)
+            _ = try await m.send(MessageDraft(text: "About " + id, replyTo: id), to: .topic(workspace: GroupMock.finance, ticket: GroupMock.ticket))
+            let asked = await mock.requests
+            let sent = try XCTUnwrap(asked.last { $0.text == "About " + id }, id)
+            XCTAssertNil(sent.replyTo, id)
+        }
+    }
+
     // MARK: An older server
 
     func testAnOlderServersRefusalSaysWhatToDo() {

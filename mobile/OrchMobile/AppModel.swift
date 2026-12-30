@@ -1591,8 +1591,10 @@ final class AppModel {
         return item
     }
 
+    /// Any line that says it is of a group, also one no group shows (held behind a gap, over a limit, or in a form this
+    /// app cannot read): an answer that names it goes to every member, so a plain send never does.
     func isGroupCopy(_ id: String) -> Bool {
-        groups.groups.contains { group in group.messages.contains { $0.id == id && $0.message.message.from == group.key.host } }
+        v2.notes[id]?.raw["body"]?["group"] != nil || texts.contains { $0.id == id && !$0.fromPhone && $0.message.body.group != nil }
     }
 
     /// Group sends explicitly opt into fan-out; plain sends strip group-copy quotes first.
