@@ -70,9 +70,9 @@
 
   // ---- groups: chats with several workspaces, held by one workspace's ticket (phone app GroupStore) ----
   function wsNames() { const o = {}; for (const w of D.ws) o[w.id] = w.name; return o; }
-  let GC = { src: null, ws: null, out: [] };
+  let GC = { src: null, ws: null, rows: null, n: 0, out: [] };
   function groupList() {
-    if (GC.src !== D.messages || GC.ws !== D.ws) GC = { src: D.messages, ws: D.ws, out: R.groupsOf(D.messages, wsNames(), [...ownIds()]) };
+    if (GC.src !== D.messages || GC.ws !== D.ws || GC.rows !== F.rows || GC.n !== F.rows.length) GC = { src: D.messages, ws: D.ws, rows: F.rows, n: F.rows.length, out: R.groupsOf(D.messages.concat(R.groupItems(F.rows)), wsNames(), [...ownIds()]) };
     return GC.out;
   }
   const groupByKey = (k) => groupList().find((g) => g.key === k);
