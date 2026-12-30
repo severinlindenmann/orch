@@ -172,6 +172,8 @@ actor MockRelay: RelayAPI {
             if UserDefaults.standard.bool(forKey: "mockGroupFeed") {
                 feedOn = true
                 v2Log += GroupMock.feed(GroupMock.messages(long: long, feed: true))
+                // `-mockGroupAskOld YES`: Bank's orch is from before ORCH-6785 and does not name the group
+                v2Log.append(GroupMock.feedQuestion(at: V2.now(), named: !UserDefaults.standard.bool(forKey: "mockGroupAskOld")))
             } else {
                 received.append(contentsOf: GroupMock.messages(long: long))
                 all.append(GroupMock.question(at: Self.now()))
@@ -1124,9 +1126,12 @@ actor MockRelay: RelayAPI {
                 // `-mockTeamRefuse YES`: the ticket's workspace cannot add it and says why on the Add text (ORCH-2814)
                 if UserDefaults.standard.bool(forKey: "mockTeamRefuse") {
                     let name = names[add] ?? "That workspace"
-                    deliverUpdate(workspace: to, ticket: r.ticket ?? newTicket, kind: "note", title: nil,
-                                  text: "\(TeamChatRules.refusedPrefix)\(name): \(name) is not connected both ways for text, so it can't join the group. Ask the admin to let both workspaces send texts to each other.",
-                                  replyTo: id)
+                    let why = "\(TeamChatRules.refusedPrefix)\(name): \(name) is not connected both ways for text, so it can't join the group. Ask the admin to let both workspaces send texts to each other."
+                    if feedOn {   // as a workspace of today sends it (ORCH-6785)
+                        v2Log.append(MockV2.updateNote(from: to, ticket: r.ticket ?? newTicket, text: why, replyTo: id, workspaceName: names[to]))
+                    } else {
+                        deliverUpdate(workspace: to, ticket: r.ticket ?? newTicket, kind: "note", title: nil, text: why, replyTo: id)
+                    }
                 } else { teamAdd(add) }
             }
             return SendReceipt(id: id, clientId: r.clientId, team: true)
@@ -1550,6 +1555,18 @@ enum MockV2 {
     static func pictureQuestion() -> PhoneItem {
         ticketRequest(pictureQuestionId, ticket: "t_q3sum1", question: "Which chart goes into the summary?",
                       options: ["Version A", "Version B"], previews: ["Version A": "a_bbbbbbbbbbbb"])
+    }
+    /// A quiet note on a ticket that answers one of the person's texts (onesend.py `to_person`): its first line as the summary.
+    static func updateNote(from: String, ticket: String, text: String, replyTo: String, workspaceName: String?) -> PhoneItem {
+        let cut = text.count > 200
+        var m: [String: JSONValue] = [
+            "schema": .string(V2.schema), "id": .string(V2.newId()), "from": .string(from), "to": .string("person"),
+            "chat": .string(V2.chatId(workspace: from, ticket: ticket)), "created_at": .string(V2.now()), "kind": .string("message"), "subtype": .string("update"),
+            "ticket": .object(["id": .string(ticket), "owner": .string(from)]), "reply_to": .string(replyTo),
+            "summary": .string(cut ? String(text.prefix(199)) + "…" : text), "summary_source": .string("first_line"),
+            "body": .object(["update": .object(["kind": .string("note")])])]
+        if cut { m["details"] = .string(text) }
+        return PhoneItem(message: .object(m), workspaceName: workspaceName)
     }
     static func ticketRequest(_ id: String, ticket: String, question: String, options: [String], freeText: Bool = true,
                               previews: [String: String] = [:], expiresAt: String? = nil, at: String = V2.now(),

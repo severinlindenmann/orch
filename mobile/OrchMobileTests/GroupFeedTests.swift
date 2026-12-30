@@ -14,7 +14,7 @@ final class GroupFeedTests: XCTestCase {
     }
     override func tearDown() async throws {
         Keychain.delete(); try? FileManager.default.removeItem(at: dir); PhoneKey.store = savedKeyStore
-        for k in ["mockGroups", "mockGroupFeed", "chatRead"] { UserDefaults.standard.removeObject(forKey: k) }
+        for k in ["mockGroups", "mockGroupFeed", "mockGroupAskOld", "mockTeamRefuse", "v2ClientIds", "chatRead"] { UserDefaults.standard.removeObject(forKey: k) }
     }
 
     private struct Example: Decodable {
@@ -23,8 +23,10 @@ final class GroupFeedTests: XCTestCase {
         var expect: Expect?
     }
     private struct Examples: Decodable {
+        struct Ask: Decodable { let name: String, item: JSONValue, expect: String }
         let workspaces: [String: String], ownDevices: [String], names: [String: String], cases: [Example]
-        enum CodingKeys: String, CodingKey { case workspaces, ownDevices = "own_devices", names, cases }
+        let host: String, group: String, members: [String], questions: [Ask]
+        enum CodingKeys: String, CodingKey { case workspaces, ownDevices = "own_devices", names, cases, host, group, members, questions }
     }
     /// contracts/vectors/group-feed-v1.json: the workspace's sender and the web app replay the same file.
     private func examples() throws -> Examples {
@@ -246,6 +248,117 @@ final class GroupFeedTests: XCTestCase {
             let sent = try XCTUnwrap(asked.last { $0.text == "About " + id }, id)
             XCTAssertNil(sent.replyTo, id)
         }
+    }
+
+    // MARK: The permission card of a group (ORCH-6785)
+
+    /// The same examples the workspace's sender replays: buttons only for a member's own question of this very group.
+    func testWhichQuestionsAreAnsweredOnTheGroupsCard() throws {
+        let vec = try examples()
+        XCTAssertEqual(Set(vec.questions.map(\.expect)), ["buttons", "answer_in_bank"])
+        for c in vec.questions {
+            let card = RequestCard(message: try note(c.item))
+            let task = GroupTask(delegate: "d_bank", ws: card.owner, ticket: card.message.ticketId, status: "waiting_approval", questionMessage: card.id)
+            let group = PhoneGroup(key: GroupKey(host: vec.host, id: vec.group), title: "Pay car tax 2027", members: vec.members.map { GroupMember(ws: $0, name: "Bank") },
+                                   hostName: "Finance", names: [:], externals: [], ticketKey: nil, ticket: "t_fin14a", messages: [], closed: false, startedHere: true, gaps: [], tasks: ["d_bank": task])
+            let event = GroupEvent(kind: "approval_needed", ws: card.owner, delegate: "d_bank", questionMessage: card.id)
+            let shown = GroupStore.approvalCard(for: event, in: group, questions: [card.groupQuestion].compactMap { $0 })
+            if c.expect == "buttons" { XCTAssertEqual(shown, .buttons(try XCTUnwrap(card.groupQuestion)), c.name) }
+            else { XCTAssertEqual(shown, .answerInWorkspace("Workspace"), c.name) }
+        }
+    }
+
+    private let ask = "m_groupallow00001", cartax = GroupKey(host: GroupMock.finance, id: "grp_" + GroupMock.ticket)
+    @MainActor private func permission(_ m: AppModel) throws -> (PhoneGroup, GroupEvent, ApprovalCard) {
+        let group = try XCTUnwrap(m.groups.groups.first { $0.key == cartax })
+        let event = try XCTUnwrap(group.messages.compactMap(\.event).first { $0.kind == "approval_needed" })
+        return (group, event, GroupStore.approvalCard(for: event, in: group, questions: m.groupQuestions(group)))
+    }
+    private func answers(_ sent: [JSONValue]) -> [JSONValue] { sent.filter { $0["reply_to"]?.string == ask || $0["message"]?["reply_to"]?.string == ask } }
+
+    @MainActor func testThePermissionIsAnsweredInTheGroupOnce() async throws {
+        let (m, mock) = try await paired()
+        m.undoDelay = .seconds(60)
+        let (group, event, card) = try permission(m)
+        guard case .buttons(let q) = card else { return XCTFail("no buttons: \(card)") }
+        XCTAssertEqual(q.message.body.text, "Bank: let Finance give tasks?")
+        XCTAssertNotNil(GroupRoomRules.openRowID(group, questions: m.groupQuestions(group), answered: m.groupQuestionsDone), "the room opens at it")
+        let request = try XCTUnwrap(m.v2.requests[ask]), once = try XCTUnwrap(request.options.first { $0.label == "once" }), always = try XCTUnwrap(request.options.first { $0.label == "always" })
+        m.chooseRequest(request, option: always)
+        m.undoRequest(ask)
+        XCTAssertNil(m.ownGroupAnswer(for: event, in: group), "taken back in time: nothing was answered")
+        m.chooseRequest(request, option: once)
+        m.chooseRequest(request, option: always)   // a second tap changes nothing
+        XCTAssertNil(GroupRoomRules.openRowID(group, questions: m.groupQuestions(group), answered: m.groupQuestionsDone))
+        await m.sendChosenRequest(ask)
+        await m.sendChosenRequest(ask)
+        await m.answerRequest(try XCTUnwrap(m.v2.requests[ask]), option: always)
+        let sent = answers(await mock.feedSent)
+        XCTAssertEqual(sent.count, 1, "one answer, to Bank's own question")
+        XCTAssertEqual(m.ownGroupAnswer(for: event, in: group), "once")
+        XCTAssertEqual(m.v2.requests[ask]?.isOpen, false)
+        // Bank did not take it: the card never says "You allowed"
+        await mock.ownerState(of: ask, from: GroupMock.bank, value: "expired", where_: "orch")
+        await m.refresh()
+        XCTAssertNil(m.ownGroupAnswer(for: event, in: group))
+    }
+
+    @MainActor func testAPermissionAnsweredElsewhereHasNoAnswerHere() async throws {
+        let (m, mock) = try await paired()
+        await mock.settledElsewhere(of: ask, from: GroupMock.bank, value: "answered", where_: "browser")
+        await m.refresh()
+        let (group, event, _) = try permission(m)
+        XCTAssertTrue(m.groupQuestionsDone.contains(ask)); XCTAssertNil(m.ownGroupAnswer(for: event, in: group))
+        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[ask])), "Answered in the browser · sent")
+        let request = try XCTUnwrap(m.v2.requests[ask])
+        m.chooseRequest(request, option: request.options[0])
+        XCTAssertNil(m.v2Chosen[ask])
+    }
+
+    /// Bank from before this change does not name the group; a server without the feed takes no answer for it.
+    @MainActor func testOlderSidesSayWhereToAnswer() async throws {
+        UserDefaults.standard.set(true, forKey: "mockGroupAskOld")
+        let (m, _) = try await paired()
+        XCTAssertNotNil(m.v2.requests[ask])
+        XCTAssertEqual(try permission(m).2, .answerInWorkspace("Bank"))
+    }
+    @MainActor func testAServerWithoutTheFeedGetsNoButtons() async throws {
+        let (m, _) = try await paired()
+        guard case .buttons = try permission(m).2 else { return XCTFail("no buttons") }
+        m.feedState = false
+        XCTAssertEqual(try permission(m).2, .answerInWorkspace("Bank"))
+    }
+
+    /// The group closed while the answer waited for Undo: it is not sent any more.
+    @MainActor func testAClosedGroupDropsAWaitingAnswer() async throws {
+        let (m, mock) = try await paired()
+        m.undoDelay = .seconds(60)
+        let request = try XCTUnwrap(m.v2.requests[ask])
+        m.chooseRequest(request, option: request.options[0])
+        XCTAssertNotNil(m.v2Chosen[ask])
+        let last = try XCTUnwrap(m.groups.groups.first { $0.key == cartax }?.messages.last)
+        var body = last.message.message.body
+        body.text = ""; body.group?.seq = (last.seq ?? 0) + 1; body.by = GroupMock.finance; body.via = "helper"; body.groupEvent = GroupEvent(kind: "closed")
+        body.origin = GroupOrigin(id: "m_closedorigin001", from: GroupMock.finance, at: V2.now())
+        for item in GroupMock.feed([PhoneMessage(message: TextMessage(id: "m_groupcopyclosed", from: GroupMock.finance, to: "person", type: "text", createdAt: V2.now(),
+                                                                      ticket: GroupMock.ticket, body: body, key: "FIN-14"), workspaceName: "Finance")]) { await mock.appendV2(item) }
+        await m.refresh()
+        XCTAssertEqual(m.groups.groups.first { $0.key == cartax }?.closed, true)
+        XCTAssertNil(m.v2Chosen[ask])
+        await m.sendChosenRequest(ask)
+        let sent = answers(await mock.feedSent)
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    /// An Add the ticket's workspace cannot do: its reason comes on the feed too and the sheet says it, uncut.
+    @MainActor func testAnAddThatFailsSaysWhy() async throws {
+        let (m, _) = try await paired()
+        UserDefaults.standard.set(true, forKey: "mockTeamRefuse")
+        let reports = try XCTUnwrap(m.workspace(MockRelay.reports))
+        let outcome = await m.addToTicketChat(workspace: MockRelay.pilatus, ticket: "t_7k3f9q", add: reports, waitTries: 2)
+        guard case .refused(let why)? = outcome else { return XCTFail("\(String(describing: outcome))") }
+        XCTAssertTrue(why.hasPrefix("Could not add Reports")); XCTAssertTrue(why.hasSuffix("send texts to each other."), why)
+        XCTAssertNil(m.teamNote(replyingTo: "m_another", from: MockRelay.pilatus))
     }
 
     // MARK: An older server

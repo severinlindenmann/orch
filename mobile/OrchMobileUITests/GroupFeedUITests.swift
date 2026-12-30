@@ -57,6 +57,21 @@ final class GroupFeedUITests: XCTestCase {
         try snap(app, "normal-sent")
     }
 
+    /// ORCH-6785: the permission of a member is answered on the group's card.
+    @MainActor private func answersThePermission(_ size: String?, _ name: String) throws {
+        let app = try openGroup(size, name + "-permission")
+        let card = element(app, "group-approval"), once = card.buttons["Allow once"]
+        XCTAssertTrue(once.waitForExistence(timeout: Self.slow), "the room opens at the open question, with its answers")
+        XCTAssertTrue(card.buttons["Always"].exists); XCTAssertTrue(card.buttons["No"].exists)
+        try snap(app, name + "-permission-card")
+        app.revealWhole(once); once.tap()
+        XCTAssertTrue(app.staticTexts["You allowed Bank once"].firstMatch.waitForExistence(timeout: Self.slow))
+        XCTAssertFalse(once.exists)
+        try snap(app, name + "-permission-answered")
+    }
+    @MainActor func testThePermissionIsAnsweredInTheGroup() throws { try answersThePermission(nil, "normal") }
+    @MainActor func testThePermissionAtTheLargestText() throws { try answersThePermission("UICTContentSizeCategoryAccessibilityXXXL", "largest") }
+
     @MainActor func testTheGroupAtTheLargestText() throws {
         let app = try openGroup("UICTContentSizeCategoryAccessibilityXXXL", "largest")
         // the room opens at the open question; at this size that fills the screen, the newest line is further down
