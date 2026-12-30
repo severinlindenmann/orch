@@ -275,13 +275,9 @@ def npm_dirs(home: Path) -> tuple[Path, ...]:
 def service_env(env: dict[str, str], extra: tuple[str, ...] = ()) -> dict[str, str]:
     """The environment an add-on starts with, whatever terminal ran the command: without the terminal's
     variables and with a clean PATH (its folders out; `extra` and the system folders in). A test install
-    (ORCH_HOME_STRICT) only loses the terminal's variables and folders: its PATH is the test's own. Windows
-    keeps the terminal's (no terminal is known to do this there).
-    On every system it also loses the names and handed keys of the helper that ran the command (an update from
-    a ticket): with them orch takes its own background program for that helper (ORCH-5363)."""
-    from orch import adapters  # it imports this module
-
-    env = adapters.human_environ(without_handed(env))
+    (ORCH_HOME_STRICT) only loses the terminal's variables and folders: its PATH is the test's own. Windows is
+    unchanged (no terminal is known to do this there). The names of a helper that ran the command stay: an
+    add-on's own command (`orch services restart <id>`) decides by them what a helper may do."""
     if os.name == "nt":
         return dict(env)
     out = without_terminal(env)

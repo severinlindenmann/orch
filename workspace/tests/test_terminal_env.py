@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import adapters, cli, detach, launchenv, runs, services
+from orch import adapters, addons, cli, detach, launchenv, runs, services
 from orch.diag_checks import addon_terminal_env
 
 posix = pytest.mark.skipif(os.name == "nt", reason="Windows keeps the caller's environment")
@@ -103,30 +103,46 @@ def test_a_test_install_keeps_its_harness_but_never_the_terminal(terminal_path):
     assert out["PATH"].split(os.pathsep) == [terminal_path["own"], terminal_path["gone"]]
 
 
-def test_an_addon_never_carries_the_helper_that_started_it(tmp_path, monkeypatch):
+HELPER = {
+    "ORCH_RUN": "r_1", "ORCH_TICKET": "t_1", "ORCH_AGENT": "claude", "ORCH_VIA": "cli", "CLAUDECODE": "1",
+    "ORCH_HANDED_ENV": "SOME_KEY", "SOME_KEY": "x",
+}  # fmt: skip
+
+
+def test_an_addon_orch_starts_never_carries_the_helper_that_ran_the_command(tmp_path, monkeypatch):
     """ORCH-5363: an update a helper's ticket started left ORCH_TICKET in the automation's environment, so
     orch took its own background program for a helper and refused every start on a stored key."""
-    env = {
-        "PATH": os.environ["PATH"], "HOME": "/home/x", "ORCH_HOME": "/home/x/.orch", "HTTPS_PROXY": "http://proxy:3128",
-        "ORCH_RUN": "r_1", "ORCH_TICKET": "t_1", "ORCH_AGENT": "claude", "ORCH_VIA": "cli", "CLAUDECODE": "1",
-        "ORCH_HANDED_ENV": "SOME_KEY", "SOME_KEY": "x",
-    }  # fmt: skip
-    out = launchenv.service_env(env)
-    assert {k for k in out if k != "PATH"} == {"HOME", "ORCH_HOME", "HTTPS_PROXY"}
-    assert adapters.helper_mark(out) is None
-
     seen = {}
 
     def run(argv, **kw):
-        seen.update(kw["env"])
+        seen[argv[-2]] = kw["env"]
         return subprocess.CompletedProcess(argv, 0, '{"running": true}', "")
 
     monkeypatch.setattr(services.subprocess, "run", run)
     monkeypatch.setattr(services, "WINDOWS", False)  # the fake stands in for the call
     monkeypatch.setattr(services.detach, "run", lambda *a, **k: None)
-    monkeypatch.setenv("ORCH_TICKET", "t_1")
-    services._call(tmp_path, "automation", {"run": "x_addon"}, "start")
-    assert "ORCH_TICKET" not in seen and seen["ORCH_ADDON"] == "automation"
+    for k, v in {**HELPER, "HTTPS_PROXY": "http://proxy:3128"}.items():
+        monkeypatch.setenv(k, v)
+    for sub in ("start", "stop"):
+        services._call(tmp_path, "automation", {"run": "x_addon"}, sub)
+    assert not set(HELPER) & set(seen["start"])
+    assert adapters.helper_mark(seen["start"]) is None
+    assert seen["start"]["HTTPS_PROXY"] == "http://proxy:3128" and seen["start"]["ORCH_ADDON"] == "automation"
+    assert seen["stop"]["ORCH_TICKET"] == "t_1"  # only the program that stays loses them
+
+
+def test_an_addons_own_command_still_sees_the_helper(tmp_path, monkeypatch):
+    """`orch services restart <id>` goes the same way as a start and refuses a helper by these names."""
+    seen = {}
+
+    def run(cmd, root, env, limit):
+        seen.update(env)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(detach, "run", run)
+    env = {"PATH": os.environ["PATH"], **HELPER}
+    assert addons._start_detached(tmp_path, "services", ["x"], env) == 0
+    assert set(HELPER) <= set(seen)
 
 
 @posix
