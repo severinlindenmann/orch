@@ -94,7 +94,7 @@ which saves it, so a helper there changes its ticket with orch commands and not 
 writes itself). A session you bind to a ticket while it runs can attach files to it from its next start. Still open on
 Linux: `.orch/run/tickets` and `.orch/run/pending` of every ticket (a ticket's run and the messages waiting for its
 helper), so a helper there can change another ticket's run notes or put a message in its line; such a message starts
-nothing, and the helper that gets it cannot tell it from yours.
+nothing, and the helper that gets it reads it as "not recorded", not as yours.
 An answer it writes into a ticket's file itself sends, starts, merges and deploys nothing, and orch shows it, to you and
 to helpers, as "not recorded by orch", not as yours: so does an answer that came from another of your computers. orch
 acts only on answers it recorded. An answer from before the sandbox was turned on counts, so look at the answered questions
