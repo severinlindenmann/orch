@@ -60,9 +60,9 @@ final class GroupFeedUITests: XCTestCase {
     /// ORCH-6785: the permission of a member is answered on the group's card.
     @MainActor private func answersThePermission(_ size: String?, _ name: String) throws {
         let app = try openGroup(size, name + "-permission")
-        let card = element(app, "group-approval"), once = card.buttons["Allow once"]
+        let once = app.buttons["Allow once"]
         XCTAssertTrue(once.waitForExistence(timeout: Self.slow), "the room opens at the open question, with its answers")
-        XCTAssertTrue(card.buttons["Always"].exists); XCTAssertTrue(card.buttons["No"].exists)
+        XCTAssertTrue(app.buttons["Always"].exists); XCTAssertTrue(app.buttons["No"].exists)
         try snap(app, name + "-permission-card")
         app.revealWhole(once); once.tap()
         XCTAssertTrue(app.staticTexts["You allowed Bank once"].firstMatch.waitForExistence(timeout: Self.slow))

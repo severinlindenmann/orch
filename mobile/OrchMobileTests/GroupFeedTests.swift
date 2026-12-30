@@ -256,12 +256,14 @@ final class GroupFeedTests: XCTestCase {
     func testWhichQuestionsAreAnsweredOnTheGroupsCard() throws {
         let vec = try examples()
         XCTAssertEqual(Set(vec.questions.map(\.expect)), ["buttons", "answer_in_bank"])
+        let asks = try XCTUnwrap(GroupMock.messages().map(\.message.body).first { $0.groupEvent?.questionMessage != nil })
+        let kind = try XCTUnwrap(asks.groupEvent?.kind), status = try XCTUnwrap(asks.task?.status)
         for c in vec.questions {
             let card = RequestCard(message: try note(c.item))
-            let task = GroupTask(delegate: "d_bank", ws: card.owner, ticket: card.message.ticketId, status: "waiting_approval", questionMessage: card.id)
+            let task = GroupTask(delegate: "d_bank", ws: card.owner, ticket: card.message.ticketId, status: status, questionMessage: card.id)
             let group = PhoneGroup(key: GroupKey(host: vec.host, id: vec.group), title: "Pay car tax 2027", members: vec.members.map { GroupMember(ws: $0, name: "Bank") },
                                    hostName: "Finance", names: [:], externals: [], ticketKey: nil, ticket: "t_fin14a", messages: [], closed: false, startedHere: true, gaps: [], tasks: ["d_bank": task])
-            let event = GroupEvent(kind: "approval_needed", ws: card.owner, delegate: "d_bank", questionMessage: card.id)
+            let event = GroupEvent(kind: kind, ws: card.owner, delegate: "d_bank", questionMessage: card.id)
             let shown = GroupStore.approvalCard(for: event, in: group, questions: [card.groupQuestion].compactMap { $0 })
             if c.expect == "buttons" { XCTAssertEqual(shown, .buttons(try XCTUnwrap(card.groupQuestion)), c.name) }
             else { XCTAssertEqual(shown, .answerInWorkspace("Workspace"), c.name) }
@@ -271,7 +273,7 @@ final class GroupFeedTests: XCTestCase {
     private let ask = "m_groupallow00001", cartax = GroupKey(host: GroupMock.finance, id: "grp_" + GroupMock.ticket)
     @MainActor private func permission(_ m: AppModel) throws -> (PhoneGroup, GroupEvent, ApprovalCard) {
         let group = try XCTUnwrap(m.groups.groups.first { $0.key == cartax })
-        let event = try XCTUnwrap(group.messages.compactMap(\.event).first { $0.kind == "approval_needed" })
+        let event = try XCTUnwrap(group.messages.compactMap(\.event).first { $0.questionMessage != nil })
         return (group, event, GroupStore.approvalCard(for: event, in: group, questions: m.groupQuestions(group)))
     }
     private func answers(_ sent: [JSONValue]) -> [JSONValue] { sent.filter { $0["reply_to"]?.string == ask || $0["message"]?["reply_to"]?.string == ask } }

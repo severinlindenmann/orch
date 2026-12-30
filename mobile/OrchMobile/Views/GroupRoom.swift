@@ -384,7 +384,7 @@ struct GroupApprovalView: View {
                     Text(question.message.body.text).themeFont(17, .semibold)
                     // one of the feed (ORCH-6785): the same card with the feed's own state and answer
                     let request = model.v2.requests[question.id]
-                    if let request, !request.isOpen { Text(V2Words.label(request) ?? "Answered").themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("group-approval-state") }
+                    if let request, !request.isOpen { Text(V2Words.label(request) ?? "Answered").themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("group-question-state") }
                     else if let option = model.v2Chosen[question.id]?.option { chosen(option.label, sending: false) { model.undoRequest(question.id) } }
                     else if let id = model.v2Pending[question.id] { chosen(request?.options.first { $0.id == id }?.label ?? id, sending: true) {} }
                     else if let answer = model.answers[question.id] { Text(answer).themeFont(13).foregroundStyle(Theme.muted) }
