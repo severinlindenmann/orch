@@ -850,9 +850,10 @@ def drop_link_keys(obj, own: tuple | list = ()):
     return obj
 
 
-def write(root: Path, ticket: dict) -> None:
+def write(root: Path, ticket: dict, done_stands: str = "") -> None:
     """Lock-free atomic write (tmp + fsync + os.replace). Callers hold the lock. The temp file names the
-    ticket, so the next writer cleans up after a writer that was killed before the replace."""
+    ticket, so the next writer cleans up after a writer that was killed before the replace. done_stands: how
+    it came to be done, for startnote.accepted ("": the file said so before, not orch)."""
     from orch import startnote
 
     drop_link_keys(ticket, own_link_secrets(root))
@@ -861,7 +862,11 @@ def write(root: Path, ticket: dict) -> None:
     people.stamp_lines(root, history.created_lines(ticket))  # new lines name the person and device (list on)
     if given := history.created_answers(ticket):  # ORCH-6679: before the file, so nobody acts on it unnoted
         startnote.answered(root, ticket["id"], given)
-    startnote.cards_made(root, ticket.get("questions"), new=bool(history.created_answers(ticket, "asked")))
+    new = history.created_answers(ticket, "asked")
+    if shown := [*new, *(q for q in given if itself_open(q))]:  # ORCH-6680
+        startnote.asked(root, ticket["id"], shown)
+    startnote.accepted(root, ticket, done_stands)  # ORCH-6697
+    startnote.cards_made(root, ticket.get("questions"), new=bool(new))
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".tmp-{ticket['id']}-", suffix=".json")
     try:
@@ -1022,6 +1027,16 @@ def apply_op(
     return out
 
 
+def _done_by(root: Path, ticket: dict) -> str:
+    """Before a change of the stored ticket: what a Done in it rests on afterwards (startnote.accepted)."""
+    from orch import startnote
+
+    if ticket.get("status") != "done":
+        return startnote.GIVEN
+    noted = startnote.group_task(root, ticket) and startnote.accepted_here(root, ticket)
+    return startnote.KEPT if noted else ""
+
+
 def _op_name(fn) -> str:
     name = getattr(fn, "__name__", "") or "op"
     return "op" if name == "<lambda>" else name.strip("_")[:60] or "op"
@@ -1055,6 +1070,7 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
             raise _conflict(root, ticket, parent.split(".")[-1] or leaf, _get(ticket, parent or leaf))
         was_review = ticket.get("status") == "review"
         wont_before = _wont_view(ticket)
+        stands = _done_by(root, ticket)
         result = fn(ticket)
         if ticket.get("status") != eff_status and history.status_here(
             root, {"id": tid, "status": eff_status}
@@ -1080,7 +1096,7 @@ def _apply_op(root: Path, tid: str, fn, expect, if_revision, by: str, info: dict
         if not info.get("keep_revision"):
             ticket["revision"] = revision(ticket) + 1
         ticket["updated_at"] = now()
-        write(root, ticket)
+        write(root, ticket, stands)
         info.update(status_to=ticket.get("status"), revision_to=revision(ticket), written=True)
         after = ticket.get("status")
         closed_now = after in CLOSED and eff_status not in CLOSED

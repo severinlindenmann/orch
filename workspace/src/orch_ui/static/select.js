@@ -4,6 +4,9 @@
    around it in memory (ORCH-5752). known: every enhanced select with its control, so one that comes back is not wrapped again. */
 const controls=new Map(),known=new WeakMap();
 const prune=()=>{for(const s of controls.keys())if(!s.isConnected)controls.delete(s);if(active&&!active.button.isConnected)active=null};
+/* The page scrolled or changed its size under an open list: the list goes, the keyboard goes back to its button (without
+   scrolling back to it), but only from the list itself (ORCH-6733). */
+const drop=()=>{if(!active)return;const {button,pop}=active,mine=pop.contains(document.activeElement);close(false);if(mine)button.focus({preventScroll:true})};
 function close(restore=true){if(!active)return false;const {button,pop}=active;pop.hidePopover();button.setAttribute('aria-expanded','false');active=null;if(restore)button.focus();return true}
 UI.closeSelect=scope=>!active||scope&&!scope.contains(active.button)?false:close();
 const printable=e=>[...e.key].length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.isComposing;
@@ -34,6 +37,6 @@ function enhance(s){if(controls.has(s))return;if(known.has(s)){controls.set(s,kn
  s.addEventListener('focus',()=>button.focus());if(had)button.focus();
 }
 UI.select={enhance,typeahead,sync:()=>controls.forEach(c=>c.sync()),count:()=>controls.size};
-document.addEventListener('pointerdown',e=>{if(active&&!active.button.contains(e.target)&&!active.pop.contains(e.target))close(false)},true);window.addEventListener('resize',()=>close(false));document.addEventListener('scroll',e=>{if(active&&!active.pop.contains(e.target))close(false)},true);
+document.addEventListener('pointerdown',e=>{if(active&&!active.button.contains(e.target)&&!active.pop.contains(e.target))close(false)},true);window.addEventListener('resize',drop);document.addEventListener('scroll',e=>{if(active&&!active.pop.contains(e.target))drop()},true);
 document.addEventListener('DOMContentLoaded',()=>{const scan=()=>{prune();document.querySelectorAll('select').forEach(enhance)};scan();new MutationObserver(scan).observe(document.body,{childList:true,subtree:true});document.addEventListener('click',()=>setTimeout(()=>UI.select.sync()));});
 })();
