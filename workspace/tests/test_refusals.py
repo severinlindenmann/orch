@@ -303,7 +303,24 @@ def _lines(*rows):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
         for text, ticket in rows:
-            f.write(json.dumps({"at": now, "ws": "w", "cmd": "ask", "text": text, "ticket": ticket}) + "\n")
+            row = {
+                "at": now,
+                "ws": "w",
+                "cmd": "ask",
+                "v": refusals._version(),
+                "text": text,
+                "ticket": ticket,
+            }
+            f.write(json.dumps(row) + "\n")
+
+
+def test_a_counted_refusal_names_the_running_version(proj, run, tid, monkeypatch, tmp_path):
+    monkeypatch.setattr(refusals, "BUILT", tmp_path / "built.txt")
+    (addons.home() / "installed.json").write_text(json.dumps({"sha": "b" * 40}), encoding="utf-8")
+    assert refusals._version() == "b" * 12
+    refusals.BUILT.write_text("a" * 40 + "\n", encoding="utf-8")  # the code's own word comes first
+    _refused(run, "ticket", "summary", tid, LONG)
+    assert json.loads((addons.home() / refusals.FILE).read_text(encoding="utf-8"))["v"] == "a" * 12
 
 
 def test_the_same_refusal_twice_on_one_ticket_is_known_without_its_name(proj, run, tid, helper, monkeypatch):
@@ -374,6 +391,21 @@ def test_a_repeated_refusal_is_due_once_and_again_when_it_doubled(proj):
     refusals.untold(again)  # as before: told at 6, so 12 is due again
     assert json.loads((addons.home() / refusals.TOLD).read_text(encoding="utf-8")) == {"Often.": 6}
     assert [r["times"] for r in refusals.due()] == [12]
+
+
+def test_a_told_refusal_is_counted_again_only_in_the_running_version(proj, monkeypatch):
+    often = [("Often.", f"t{i % 3}") for i in range(6)]
+    monkeypatch.setattr(refusals, "_version", lambda: "old")
+    _lines(*often)
+    assert [r["times"] for r in refusals.due()] == [6]
+    _lines(*often)  # 12 in the log, all from before the update
+    monkeypatch.setattr(refusals, "_version", lambda: "new")
+    assert refusals.due() == []
+    _lines(*often, *often[:5])
+    assert refusals.due() == []  # 11 of this version, told at 6
+    _lines(often[5])
+    (row,) = refusals.due()
+    assert (row["times"], row["tickets"]) == (12, 3)
 
 
 def test_single_refusals_on_many_tickets_are_no_report(proj):
