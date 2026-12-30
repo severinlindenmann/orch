@@ -77,7 +77,8 @@ person says to merge on green; leave it off when a person merges with a Merge ca
     orch pull-requests queue remove <pull request url>
 
 Also works while it is being checked: its group ends within about a minute and the others are checked again without it.
-Do not push to a pull request being checked: a helper's `git push` to its branch is refused while the group runs (take it out first). A new commit that still gets there ends the group only when it brings changes of a person: one that only takes in the base branch, or comes from the helpers' account (the set login), waits its turn and the group goes on with the commit it is checking.
+Taking one out of a running group cancels that whole group's checks, so do it only when it must not merge as it is, never to add more work: wait for the verdict, then put the new work in a new pull request (or push, when it left the queue unmerged).
+Do not push to a pull request being checked: a helper's `git push` to its branch is refused while the group runs: wait for the verdict. A new commit that still gets there ends the group only when it brings changes of a person: one that only takes in the base branch, or comes from the helpers' account (the set login), waits its turn and the group goes on with the commit it is checking.
 
 **6. See the checks** (no waiting, no GitHub call of your own)
 
