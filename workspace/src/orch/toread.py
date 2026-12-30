@@ -57,7 +57,7 @@ def _edit(root: Path, tid: str, fn: Callable[[list[dict]], list[dict] | None]) -
     """Change the ticket's entries under its run lock. fn returns the new list (None: as it is)."""
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid, True)  # noqa: SLF001 - the one reader of this file
-        noted = {i["id"]: i for i in startnote.messages(root, tid, items)}
+        noted = {i["id"]: i for i in startnote.messages(root, tid, items, read=True)}
         items = [noted.get(i["id"], i) for i in items]  # what orch noted of its start, not the file's word
         new = fn(items)
         if new is None:

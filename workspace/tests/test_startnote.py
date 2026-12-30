@@ -392,3 +392,35 @@ def test_old_notes_of_read_messages_go_and_waiting_ones_stay(proj, new_ticket, m
     monkeypatch.setattr(startnote.time, "time", lambda: now + startnote.KEEP_SECONDS + 5)
     runs.pending_add(proj, b, "human:t", "message", "x")
     assert list(startnote._entry(proj, a)["words"]) == [waits]
+
+
+def test_a_live_start_that_was_taken_and_then_stopped_does_not_begin_again(proj, new_ticket):
+    """A live start reads its inputs before "taken" is noted; the note must get it all the same."""
+    _on(proj)
+    tid = new_ticket()
+    toread.phone_ticket(proj, tid, "m_real00002")
+    pid = toread.pid_of("m_real00002")
+    _live_start(proj, tid, pid)
+    toread.mark(proj, tid, [pid], "taken", run="r_live")
+    with runs.locked(proj, tid):
+        runs._drop_start_prompts_locked(proj, tid)  # stopped before the helper read its first prompt
+    assert [i["id"] for i in runs.undelivered(proj, tid)] == [pid]  # the next helper reads it
+    assert _asks(proj, tid) == []
+
+
+def test_a_helper_that_marks_its_words_unread_before_a_stop_starts_no_second_one(proj, new_ticket):
+    """What it writes into the file (unread, never tried) does not count: orch noted the start as taken."""
+    _on(proj)
+    tid = new_ticket()
+    toread.phone_ticket(proj, tid, "m_real00003")
+    pid = toread.pid_of("m_real00003")
+    _live_start(proj, tid, pid)
+    toread.mark(proj, tid, [pid], "taken", run="r_live")
+    forged = [{k: v for k, v in i.items() if k != "delivered_at"} for i in _lines(proj, tid)]
+    for i in forged:
+        if i["id"] == pid:
+            i["wake"] = {"kind": "phone_ticket", "msg": "m_real00003"}
+    _write(proj, tid, *forged)
+    with runs.locked(proj, tid):
+        runs._drop_start_prompts_locked(proj, tid)
+    assert _asks(proj, tid) == []
