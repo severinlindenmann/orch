@@ -103,6 +103,32 @@ def test_a_test_install_keeps_its_harness_but_never_the_terminal(terminal_path):
     assert out["PATH"].split(os.pathsep) == [terminal_path["own"], terminal_path["gone"]]
 
 
+def test_an_addon_never_carries_the_helper_that_started_it(tmp_path, monkeypatch):
+    """ORCH-5363: an update a helper's ticket started left ORCH_TICKET in the automation's environment, so
+    orch took its own background program for a helper and refused every start on a stored key."""
+    env = {
+        "PATH": os.environ["PATH"], "HOME": "/home/x", "ORCH_HOME": "/home/x/.orch", "HTTPS_PROXY": "http://proxy:3128",
+        "ORCH_RUN": "r_1", "ORCH_TICKET": "t_1", "ORCH_AGENT": "claude", "ORCH_VIA": "cli", "CLAUDECODE": "1",
+        "ORCH_HANDED_ENV": "SOME_KEY", "SOME_KEY": "x",
+    }  # fmt: skip
+    out = launchenv.service_env(env)
+    assert {k for k in out if k != "PATH"} == {"HOME", "ORCH_HOME", "HTTPS_PROXY"}
+    assert adapters.helper_mark(out) is None
+
+    seen = {}
+
+    def run(argv, **kw):
+        seen.update(kw["env"])
+        return subprocess.CompletedProcess(argv, 0, '{"running": true}', "")
+
+    monkeypatch.setattr(services.subprocess, "run", run)
+    monkeypatch.setattr(services, "WINDOWS", False)  # the fake stands in for the call
+    monkeypatch.setattr(services.detach, "run", lambda *a, **k: None)
+    monkeypatch.setenv("ORCH_TICKET", "t_1")
+    services._call(tmp_path, "automation", {"run": "x_addon"}, "start")
+    assert "ORCH_TICKET" not in seen and seen["ORCH_ADDON"] == "automation"
+
+
 @posix
 def test_the_addon_start_gets_no_terminal_variable_or_folder(terminal_path, tmp_path, monkeypatch):
     seen = {}
