@@ -61,8 +61,6 @@ def setup(world, monkeypatch):  # noqa: F811
     keystore.add(proj, "a-password", "password", "pw-0123456789abcdef")
     monkeypatch.setattr(tickets, "agent_tool", lambda *a, **kw: None)  # as in orch's own service
     chosen(proj, key="spare-key", account="second", base="main")
-    from orch import adapters
-
     real = adapters.load
 
     def load(name, root=None):
@@ -285,7 +283,6 @@ def test_the_ticket_is_worked_on_there_with_the_stores_sign_in(setup, monkeypatc
 
 
 @needs_sh
-@pytest.mark.skipif(os.name == "nt", reason="a spare computer runs a POSIX shell")
 def test_the_built_in_line_lets_the_session_work_where_bubblewrap_is(tmp_path):
     """ORCH-5363, the first real ticket: with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 Claude Code drops its
     permission flag (as in ORCH-913), and nobody answers there. It was set where bubblewrap is installed."""
@@ -305,6 +302,7 @@ def test_the_built_in_line_lets_the_session_work_where_bubblewrap_is(tmp_path):
     assert "--dangerously-skip-permissions" in got and got[got.index("--model") + 1] == "sonnet"
 
 
+@needs_sh
 def test_what_is_left_goes_on_here_and_is_not_sent_twice(setup):
     fake, proj, _, tid = setup
     (fake / "half").touch()
