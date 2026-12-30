@@ -128,6 +128,19 @@ async function askCardsInPanes(page) {
           }
         }
       }
+      // ORCH-6731: the message box and Send are whole too, and the message box covers no button of the card
+      if (ids.includes(name) && card) {
+        const pb = p.querySelector('.live-pb[data-live-body]'), box = (pb || p).getBoundingClientRect(), under = p.querySelector('.live-msg');
+        const parts = [under?.querySelector('textarea'), under?.querySelector('[type=submit]'), ...card.querySelectorAll('.live-ask-opts .btn')].filter(Boolean);
+        if (parts.length < 3) out.push(name + ': the message box, Send or the answer buttons are missing');
+        for (const el of parts) {
+          const r = el.getBoundingClientRect(), what = el.matches('textarea') ? 'the message box' : `"${el.textContent.trim()}"`;
+          const floor = under && !under.contains(el) ? under.getBoundingClientRect().top : box.bottom;
+          if (r.width < (el.matches('textarea') ? 90 : 24) || r.height < 24 || r.top < box.top - 1 || r.bottom > floor + 1 || r.left < box.left - 1 || r.right > box.right + 1) {
+            out.push(`${name}: ${what} is not whole (${Math.round(r.width)} px wide, ${Math.round(r.top - box.top)} to ${Math.round(r.bottom - box.top)} px, room ${Math.round(floor - box.top)} of ${Math.round(box.height)} px)`);
+          }
+        }
+      }
       // ORCH-1616: the suggested answer looks the same in every pane; ORCH-1643: only with the helper's reason under
       // the question (draft D), otherwise no answer is highlighted
       if (ids.includes(name) && card) {
@@ -1805,6 +1818,10 @@ async function split(page, dash, width) {
     await page.waitForSelector('[data-key="live-split-menu"]', { state: 'detached', timeout: 5000 });
     await controls();
     await askCardsInPanes(page);
+    // the smallest panes: four in a part of the window, about 200 px each (ORCH-6731)
+    await page.$eval('#live-dock .live-panel', el => { el.style.width = '820px'; });
+    await askCardsInPanes(page);
+    await page.$eval('#live-dock .live-panel', el => { el.style.width = ''; });
   }
   // the split stays while the page changes (the same element, never painted again)
   await page.$eval('[data-key="live-panel"]', el => { el.dataset.kept = '1'; });
