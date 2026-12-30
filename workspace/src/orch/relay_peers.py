@@ -1020,15 +1020,15 @@ def _route_peer_text(
         if closing:
             _keep_line(r, got)
             tickets.add_history(t, by, line, "relay")
-            inbox_drop.several(t, r, {frm})
+            inbox_drop.several(root, t, r, {frm})
             return
         if not freed:  # a helper's next send to them counts on from here
             relay_space.count(r, frm, n)
         if rule == "their_ticket" and not msg.get("reply_to"):
-            relay._next_ask(r, msg)
+            relay._next_ask(root, t, msg)
         _keep_line(r, got)
         tickets.add_history(t, by, line, "relay")
-        if inbox_drop.several(t, r, {frm}):  # ORCH-5543: from a workspace this ticket does not answer
+        if inbox_drop.several(root, t, r, {frm}):  # ORCH-5543: from a workspace this ticket does not answer
             stopped.append(True)
         if t.get("status") == "done":  # Review/Done: the other workspace has more on it
             t["status"] = "open"
@@ -1192,7 +1192,7 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     mid, frm = msg["id"], msg["from"]
     for t in tickets.list_all(root, ext="relay"):
         r = (t.get("ext") or {}).get("relay") or {}
-        if r.get("request_message") == mid:
+        if r.get("request_message") == mid and startnote.from_here(root, t, frm, mid):
             asked = any(x.get("kind") == "relay:request" for x in t.get("questions") or [])
             # a crash before its card: ask now, never skip it
             if not asked and not startrule.ask("peer_request", None, sender=relay.may_give_tasks(root, frm)):
@@ -1216,6 +1216,7 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     if starts := startrule.ask("peer_request", None, sender=relay.may_give_tasks(root, frm)):
         ext["started_by_rule"] = True  # the ticket page says so and links to the setting (ORCH-6262)
     tid = tickets.create(root, title, by, ext={"relay": ext})["id"]
+    startnote.made_for(root, tid, frm, mid)  # its result goes back there (ORCH-6681)
     if starts:
         tickets.apply_op(
             root,
@@ -1397,7 +1398,7 @@ def _note_peer_status(root: Path, msg: dict) -> tuple[str, str | None]:
         tickets.set_outside(r)  # stays when the id drops off the list (dispatcher.refill)
         tickets.add_history(t, relay._by_relay(frm), line, "relay")
         if said and not _own_receipt(said):  # someone's words, whatever kind the sender gave them: ORCH-5594
-            inbox_drop.several(t, r, {frm})
+            inbox_drop.several(root, t, r, {frm})
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
     return f"noted on {tickets.load(root, tid).get('key') or tid}", tid

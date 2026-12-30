@@ -166,6 +166,10 @@ A fix never waits for a split: when an entry marked first waits, the parts of a 
 to the front without a try used and the fix runs next, alone.
 
 ## Runner
+While `orch pause` is on (rule R8.6) the runner merges nothing and opens no group; checks that run already may end.
+A group that got green meanwhile is kept and merged after `orch resume`, once everything was read anew. The list and the
+page then say core's own sentence for a pause. The runner is no service: `orch stop` and `orch restart` leave it
+working, and `orch pull-requests stop --json` says so in `warning` when pull requests are in line.
 At start the runner asks GitHub which login gh uses and does not run when GitHub does not say or it is not the
 set `login`; it takes only entries added by its own login. Per round: up to 5 waiting pull requests of the first
 one's repository and base branch, in line order. Merged already -> merged; closed, draft, base branch not allowed,
@@ -180,7 +184,11 @@ changes requested or missing review, no unanswered Merge card) before its group 
 group pull request is opened, and right before the merge: the core waiter asks the runner (`before_merge`) just
 before `gh pr merge`, after the wait for room. That last check also needs the group pull request itself still
 open, on the same head and the same allowed base branch, and gh still on the runner's login; a check that fails
-with an error stops the merge. Changes requested count from `reviewDecision` and from each reviewer's latest
+with an error stops the merge. No answer is not a "no" (ORCH-6726): when GitHub does not say which login gh uses (asked
+4 times within a minute), does not show a pull request or what landed on the base branch, or the tickets cannot be
+read right now, nothing is merged, but the group and its green checks are kept. The core waiter is called again every
+30 seconds and reads everything anew, for 30 minutes at most; then the members wait in line again (a counted try, but none
+while GitHub does not answer at all). A login that really is another one refuses at once. Changes requested count from `reviewDecision` and from each reviewer's latest
 decision in `reviews` (approved, changes requested or dismissed; a later comment does not take a change request
 back), because `reviewDecision` is empty when the base branch's rules require no reviews. A hold whose members
 did not change counts as a try. A member that changed is taken out (closed, draft, base not allowed, review, Merge card) or
@@ -199,7 +207,7 @@ one pull request "Merge queue: #a, #b" whose body lists them and repeats their `
 core waiter with a merge commit; GitHub then marks the included pull requests merged. A conflicting one and one
 whose head moved since it was looked at never join a group (the first runs in a group of one after it, the other
 waits again). The mark: right after its push the runner sets the commit status `orch/merge-queue` (success, "Built
-by the orch merge queue") on every group commit it built; no mark, no group run (a counted try). A develop branch
+by the orch merge queue") on every group commit it built, but for a proof run's (never merged); no mark, no group run (a counted try). A develop branch
 rule that requires `orch/merge-queue` therefore lets nothing in but queue groups: no merge by hand, no merge ahead
 of the queue. Alone (`alone_paths`): a pull request that changes CI or the queue itself (a file under one of the
 setting's paths, or more than 100 files, so GitHub's list may be cut) never joins others: it runs in a group of its
@@ -229,8 +237,10 @@ time, the pull request unreadable; a failed fetch or push; GitHub did not merge)
 2-minute pause, at most 3 counted tries (no room in the write limit is not counted). A pull request whose
 Merge card appears while it waits or runs (it had none when its round began) leaves the queue. A runner that died leaves entries `running`: the next
 runner puts them back first. Every group branch is written in the group file before its push; after each round,
-after an error and at every start the runner closes the group pull requests that are no longer used and deletes
-their branches. A close or delete that gets no room in the write limit or no answer stays in the file for the
+after an error and at every start the runner deletes the branches that are no longer used; GitHub closes an open
+group pull request with its branch (the runner closes it itself only when the delete was refused). While others are
+in line this waits at most a minute for room and leaves the last third of the hour to the next groups' pushes and
+marks. A close or delete that gets no room in the write limit or no answer stays in the file for the
 next round; a branch that could not be deleted 5 times is left to a person with a log line. The runner never
 deletes `orch-queue/*` branches it did not write down: two workspaces on one repository each keep their own. Red base branch (ORCH-391): before each round the runner reads the failed jobs of the base branch's last finished push run of each workflow (`gh run list --event push`, cancelled runs skipped; one look per minute). While that is red it builds no groups of several (the repair lane): one entry at a time, each still checked in its group of one on top of the base, fixes first (added with `--first`, or its ticket is a red-run ticket of the release keeper: a child of the `github.release_keeper` role ticket whose done-when line says a run is green). A pull request or group whose failed checks are all among the base branch's failed jobs is not blamed: not split, no try used, it waits 5 minutes for the fix (a fix that is still red in them uses a counted try). Group titles are
 written as code text, so words in a title never close issues; only GitHub's own closing references are repeated. Each verdict goes on the entry's ticket (history line and reference state). When an entry with a ticket leaves

@@ -16,7 +16,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from orch import msgsummary, net, phone_view, relay, runs, runs_live, tickets
+from orch import msgsummary, net, phone_view, relay, runs, runs_live, startnote, tickets
 from orch.errors import Refused
 
 CUT_HOUR = 4  # local wall clock: before 04:00 still belongs to the day before
@@ -1004,6 +1004,7 @@ def _open_to(root: Path, ticket: dict, asker: dict) -> None:
         return  # already open to another workspace: never a second one
     r["messages"] = list(dict.fromkeys([*r.get("messages", []), asker["id"]]))[-50:]
     relay.add_ask(r, frm, asker["id"])  # ORCH-4711: its result goes back to them at Review
+    startnote.made_for(root, ticket["id"], frm, asker["id"])
     try:
         theirs = relay._peer_ticket(relay.load_message(root, asker["id"]))
     except (Refused, OSError, ValueError, KeyError):

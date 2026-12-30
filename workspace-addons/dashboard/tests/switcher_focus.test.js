@@ -72,3 +72,29 @@ test('after Remove the keyboard stays in the list', () => {
   assert.equal(p.more(), undefined);
   assert.equal(p.inMenu(), true);
 });
+
+// ORCH-6733: Save and Cancel of Add place draw the list again too
+const steps = p => ({
+  add: () => p.click(p.doc.body.querySelector('[data-testid="ws-add"]')),
+  button: word => p.doc.body.querySelectorAll('button').find(b => p.words(b) === word),
+  form: () => p.doc.body.querySelector('form'),
+});
+
+test('after Add place, saved, the keyboard is on the new place', () => {
+  const p = page(), s = steps(p);
+  s.add();
+  const field = p.doc.body.querySelector('[id="sw-add-address"]');
+  field.value = 'https://eins.example.com'; field.oninput();
+  s.form().onsubmit({preventDefault() {}});
+  assert.equal(s.form(), null, 'saved');
+  assert.match(p.doc.activeElement.attrs['aria-label'] || '', /eins/i);
+  assert.equal(p.inMenu(), true);
+});
+
+test('after Cancel in Add place the keyboard stays in the list', () => {
+  const p = page(), s = steps(p);
+  s.add();
+  p.click(s.button('Cancel'));
+  assert.equal(s.form(), null);
+  assert.equal(p.inMenu(), true);
+});
