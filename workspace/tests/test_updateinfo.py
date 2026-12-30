@@ -223,3 +223,26 @@ def test_installed_since_reads_a_broken_record_as_no_install(tmp_path, monkeypat
     (tmp_path / "installed.json").write_text(text)
     assert updateinfo.installed_since(0) is False
     assert updateinfo.installed() == {"sha": None, "release": None}
+
+
+# -- the merge queue's commits (ORCH-6674): an update said only "-> main"
+QUEUE = [
+    "Merge pull request #7267 from u/release/part111-1229\n\nRelease 111: develop 0123d34a -> main",
+    "Release 111: merge main (ours) - tree equals develop",
+    "Merge pull request #7254 from u/orch-queue/develop-17985-505a95\n\nMerge queue: #7250, #7251",
+    "Merge queue: take in #7251\n\nfix(services): Windows says a service waits for the sign-in (ORCH-6669)",
+    "Merge queue: take in #7250",
+    "a commit of a pull request\n\nMerge queue: take in #1",
+]
+
+
+def test_an_update_names_the_changes_the_merge_queue_took_in():
+    assert updateinfo.changes_from(QUEUE) == ["Windows says a service waits for the sign-in"]
+
+
+def test_a_release_title_that_only_names_a_commit_is_no_change():
+    assert updateinfo.changes_from(QUEUE[:3]) == []
+
+
+def test_changes_of_the_queue_without_a_title_still_count():
+    assert updateinfo._waiting(QUEUE) == 2

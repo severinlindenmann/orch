@@ -162,6 +162,10 @@ log: `.orch/addons/services/checker.log` (service names and counts only).
 - Answers (no new act verbs): the next pass reads the question with `orch ticket show` and acts once (the state is
   written before acting): Restart = `restart`, Stop = `stop`, Look into it (or any other text) = nothing, one
   `orch log` line on the ticket. A question taken back by someone ends it too.
+- Windows, the person not signed in at the computer (a sign-in over SSH is none): a service that should run is not
+  failing and nothing is asked; its health reads `Waiting for sign-in: Windows runs a service only while you are
+  signed in at this computer`, `start`, `restart` and `add --start` say the same. One without `auto` is then stopped
+  until it is started through orch (ORCH-6669).
 - Healthy 10 minutes in a row (alive, answering, not started again) clears failing and takes an open question back
   (`orch ask <ticket> --take-back qN "<name> runs fine again for 10 minutes."`).
 

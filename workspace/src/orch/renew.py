@@ -39,6 +39,7 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
@@ -93,6 +94,19 @@ def hand_over(env: dict, key: str, secret: str) -> int | None:
     os.set_inheritable(r, True)
     env[key + "_FD"] = str(r)
     return r
+
+
+def hand_on(acts: dict, verbs: list[str]) -> dict:
+    """What subprocess.run needs so the add-on that runs a signed-in person's click gets their one-time proof
+    (GRANT_ENV) too: a child inherits no descriptor by itself, so it only got its number (ORCH-6615). Only for
+    a verb of `acts` that is a person's (who = "people")."""
+    if not any(acts.get(v, {}).get("who") == "people" for v in verbs):
+        return {}
+    fd = os.environ.get(GRANT_ENV + "_FD", "")
+    try:
+        return {"pass_fds": (int(fd),)} if fd.isdecimal() and stat.S_ISFIFO(os.fstat(int(fd)).st_mode) else {}
+    except (OSError, OverflowError):  # closed already: the command that needs the proof refuses
+        return {}
 
 
 def _take_secret(key: str) -> str:

@@ -187,7 +187,10 @@ class Windows(Driver):
         if cp.returncode != 0:
             raise tool_failed("start it", cp)
         end = time.monotonic() + START_WAIT
-        while time.monotonic() < end and not self.status(spec).running:
+        while time.monotonic() < end:
+            st = self.status(spec)
+            if st.running or st.signed_out:
+                break
             time.sleep(0.2)
 
     def stop(self, spec: Spec) -> None:
@@ -206,7 +209,7 @@ class Windows(Driver):
     def status(self, spec: Spec) -> Status:
         run = self._run_info(spec)
         if not self._keeper_alive(run) or not winproc.is_same(run.get("pid"), run.get("pid_start")):
-            return Status(running=False)
+            return Status(running=False, signed_out=winproc.signed_in() is False)
         return Status(running=True, pid=run["pid"], since=_since(run))
 
     def last_exit(self, spec: Spec) -> int | None:

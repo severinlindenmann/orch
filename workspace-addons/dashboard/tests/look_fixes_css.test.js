@@ -122,3 +122,20 @@ test('ORCH-4755: Pulse rows, the state on a ticket and the headings in Live are 
   assert.ok(has(/^[^@]*\.wall-bt\{min-height:var\(--touch\)\}/), 'Live');
   assert.ok(has(/^[^@]*summary\.pill:after\{[^}]*height:var\(--touch\)/), 'the state on a ticket');
 });
+
+test('full test, small shifts: the dot of a compact row on the phone never starts a line; quiet buttons of a question stay left', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(widgets, /\{content:"\\00b7"!important;position:absolute;left:-20px;width:20px;/);
+  assert.match(widgets, /\.blk-table\.data-table\.compact tr\{clip-path:polygon\(12px 0,/);
+  assert.match(kit, /\.qcard\[data-phase=pending\] \.qcontrols \.btn\{width:100%\}\n\s*\.qcard\[data-phase=pending\] \.qcontrols \.btn\.quiet\{justify-content:flex-start\}/);
+});
+test('full test, small shifts: Edit title is the small pencil next to a title with a link', () => {
+  const ticket = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.js'), 'utf8');
+  assert.match(ticket, /node\.className = 'btn ghost icon xs';[^\n]*\n\s*node\.replaceChildren\(iconEl\('pencil'\)\);\n\s*node\.setAttribute\('aria-label', 'Edit ' \+ FIELD_LABEL\[field\]\)/);
+});
+test('full test, small shifts: on the phone the Pauses button stands under its words, the Needs you button of the relay page too', () => {
+  const factory = fs.readFileSync(path.join(__dirname, '../../factory/src/orch_factory/web/factory.css'), 'utf8');
+  const relay = fs.readFileSync(path.join(__dirname, '../../../relay/web/style.css'), 'utf8');
+  assert.match(factory, /@media\(max-width:600px\)\{\.setting-row\.f-pauses\{grid-template-columns:minmax\(0,1fr\)\}\}/);
+  assert.match(relay, /@media\(max-width:720px\)\{\.card-row\.needs-row>\.btn\{margin-left:0\}\}/);
+});

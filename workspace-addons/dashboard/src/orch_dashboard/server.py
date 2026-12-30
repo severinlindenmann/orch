@@ -4109,7 +4109,16 @@ def _signin_answer(extra) -> dict:
     return out
 
 
-class _Server(BurstAccept, ThreadingHTTPServer):
+class _QuietGone:
+    """A browser that closed the connection (a tab shut, a page left while loading) is no failure: nothing in the log.
+    Windows says it as ConnectionAbortedError for nearly every one (ORCH-6621)."""
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)):
+            super().handle_error(request, client_address)
+
+
+class _Server(_QuietGone, BurstAccept, ThreadingHTTPServer):
     # Windows: SO_REUSEADDR lets a second program bind a port that is in use (ORCH-6486: two dashboards on
     # 8420, the newer one never reached); the port is taken exclusively
     allow_reuse_address = os.name != "nt"
@@ -4139,7 +4148,7 @@ class _Server(BurstAccept, ThreadingHTTPServer):
     )
 
 
-class _RemoteServer(BurstAccept, ThreadingHTTPServer):
+class _RemoteServer(_QuietGone, BurstAccept, ThreadingHTTPServer):
     """The second socket of remote listening: same handler, session, state cache and change feed as the
     loopback server (which owns and closes them). `remote` makes the handler trust no name of this computer."""
 

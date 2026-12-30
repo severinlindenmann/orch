@@ -460,6 +460,8 @@ def gather(root: Path, recent: bool = False) -> dict:
             f = by_key.get(src.get("key"))
             if f:
                 row["active"] = f.active
+                if f.full and a["label"] == f.label:
+                    row["full"] = f.full  # the whole name of a shortened one, for the hover
                 if f.disabled:
                     row["held_out"] = True  # turned off in the account switcher: it takes no work (ORCH-4918)
                 use = {name: asdict(w) for name, w in f.windows.items()}
@@ -1260,6 +1262,7 @@ def _gateway_cmd(args, root: Path, who: str) -> int:
     if unit == "%":
         raise Refused("The limit of a gateway is in dollars, like $100.")
     models = {"opus": args.opus, "sonnet": args.sonnet, "haiku": args.haiku}
+    gateway.check_address(root, args.label, args.url, args.kind)  # before the token is asked for
     a, added = gateway.setup(
         root,
         who,
@@ -1295,6 +1298,7 @@ def _allow(words: list[str] | None) -> list[str] | None:
 
 def _gateway_models(args, root: Path) -> int:
     """`orch usage gateway <label> --models`: the names the gateway lists, the picked and allowed ones marked."""
+    gateway.check_address(root, args.label, args.url, args.kind)
     token = _token(args) if args.token is not None or args.url or args.client_id else None
     r = gateway.listing(root, args.label, args.url, token, args.client_id, args.kind)
     by_name = {}

@@ -112,6 +112,7 @@ def test_the_addon_start_gets_no_terminal_variable_or_folder(terminal_path, tmp_
         return subprocess.CompletedProcess(argv, 0, '{"running": true}', "")
 
     monkeypatch.setattr(services.subprocess, "run", run)
+    monkeypatch.setattr(services, "WINDOWS", False)  # the fake stands in for the call
     monkeypatch.setenv("PATH", terminal_path["PATH"])
     monkeypatch.setenv("CMUX_SOCKET_PATH", "/tmp/cmux.sock")
     assert services._call(tmp_path, "automation", {"run": "x_addon"}, "start") == {"running": True}

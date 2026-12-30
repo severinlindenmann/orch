@@ -774,6 +774,7 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
   .section-head{flex-wrap:wrap}
   .qoptions{align-items:stretch;flex-direction:column}
   .qcard[data-phase=pending] .qcontrols .btn{width:100%}
+  .qcard[data-phase=pending] .qcontrols .btn.quiet{justify-content:flex-start}  /* Something else... starts left, as the answers above it */
   .qcompact .qoptions{flex-direction:row;align-items:center}
   .qcard.qcompact{justify-content:flex-start}
   .qcompact[data-phase=pending] .qcontrols .btn{width:auto}

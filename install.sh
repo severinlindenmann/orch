@@ -151,6 +151,8 @@ else
   esac
 fi
 if [ -n "$TESTED" ] && ! uv tool install --help 2>/dev/null | grep -q -e --build-constraints; then TESTED=""; fi
+# uv gives compiling 60 seconds, then takes the whole install back: a slow computer gets ten minutes (ORCH-6621)
+export UV_COMPILE_BYTECODE_TIMEOUT="${UV_COMPILE_BYTECODE_TIMEOUT:-600}"
 if [ -n "$TESTED" ]; then
   RC=0
   uv tool install --reinstall --refresh --compile-bytecode --constraints "$TESTED" --build-constraints "$TESTED" "$SPEC" || RC=$?

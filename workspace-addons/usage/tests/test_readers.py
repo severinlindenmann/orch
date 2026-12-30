@@ -143,3 +143,20 @@ def test_a_step_still_at_work_is_not_counted_as_unreported(tmp_path, monkeypatch
     assert use.spent == 1.5 and "1 helper step did not report its spend" in use.note  # r_old's run is over
     monkeypatch.setattr(runs, "state", lambda rec, at=None: "dead")
     assert "2 helper steps did not report" in spend_log.read({"path": str(log), "name": "gw"}, None).note
+
+
+def test_a_long_team_name_ends_in_dots_and_its_whole_name_stays_for_the_hover():
+    from conftest import switcher_data
+
+    from orch_usage import store, switching
+
+    team = "Fernscout Travel and Mountain Guides Association"
+    data = switcher_data()
+    data["accounts"][2]["organizationName"] = team
+    u = cswap.parse(data)[2]
+    assert u.label == "Fernscout Travel and Mountain Guides As…" and len(u.label) == 40 and u.full == team
+    assert cswap.parse(switcher_data())[2].full is None
+    assert switching._from_row(switching._found_row(u)).full == team
+    kept = [{"id": "a_1", "label": team[:40], "source": {"key": u.key}}, {"id": "a_2", "label": "mine"}]
+    store.sync_found(kept, [], [u], provider="anthropic", reader="cswap")  # kept by an earlier orch, cut
+    assert [a["label"] for a in kept] == [u.label, "mine"]

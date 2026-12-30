@@ -600,3 +600,12 @@ def test_with_no_gateway_set_up_usage_never_picks_one_and_the_page_shows_none(ws
     from orch import gateway as core
 
     assert core.keys(ws) == []
+
+
+@pytest.mark.parametrize("more", [[], ["--models"]])
+def test_a_wrong_address_is_refused_before_the_token_is_asked_for(cli, ws, monkeypatch, more):
+    from orch_usage import cli as usage_cli
+
+    monkeypatch.setattr(usage_cli, "_token", lambda args: pytest.fail("the token was asked for"))
+    code, _out = cli("gateway", "Work", "--url", "http://gateway.example.com", *more)[:2]
+    assert code == 2

@@ -4,7 +4,7 @@
 
 The folder is a connected Pilatus workspace (orch init, orch addon add relay, orch relay connect ...; isolated
 HOME under env -i). It pulls the inbox until the peer (E2E_RELAY_PEER, the "peer" of pilatus.json) sent
-"windows ping <nonce>" and a file; it answers "pong <nonce>" (as a reply) and sends the file back as is.
+"windows ping <nonce>" and a file; it answers "pong <nonce>" and sends the file back as is.
 Prints one "ok:"/"FAIL:" line per step; exit 0 when both answers went out, 1 on timeout or error.
 """
 
@@ -62,7 +62,9 @@ def main() -> int:
                 hit := re.search(r"windows ping ([a-z0-9]{8})", body.get("text", ""))
             ):
                 nonce = hit.group(1)
-                r = orch(ws, "relay", "send", peer, f"pong {nonce}", "--reply-to", m["id"])
+                # a message of its own, no --reply-to: a helper may not answer another workspace's request by
+                # itself, orch refuses that until a person said Do it
+                r = orch(ws, "relay", "send", peer, f"pong {nonce}")
                 say(("ok: " if r.returncode == 0 else "FAIL: ") + f"answered the text ({nonce}) {tail(r)}")
                 text_done = r.returncode == 0
             elif m.get("type") == "file":

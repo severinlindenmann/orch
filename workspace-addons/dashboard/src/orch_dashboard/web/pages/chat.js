@@ -1099,6 +1099,7 @@ const chatDm = {contacts:[], threads:new Map(), pending:new Map(), loading:false
   lastPeek:-Infinity, peeking:false, quiet:false, want:null, watch:null};
 // How often an open workspace thread looks for new texts (relay delivery is ~1 s; R8.3 wants the screen within 2 s).
 const CHAT_DM_POLL = 2000;
+const CHAT_DM_KEPT = 1000;  // how often a text still going out is looked up in the kept thread
 const chatDmId = id => typeof id === 'string' && /^ws_[a-z0-9]{10}$/.test(id);
 const chatDmContact = ws => chatDm.contacts.find(c => c.ws === ws);
 // "Send a message" on Relay already knows the name: the thread opens with it, before the contacts have loaded.
@@ -1514,6 +1515,18 @@ function chatDmClientId() {
   }
   return id;
 }
+// orch keeps a text on this computer before it goes out; while the relay is away the tries go on for seconds. Resolves once
+// the thread lists the text: from then on nothing can get lost and the box is free for the next one.
+async function chatDmKept(ws, id, over) {
+  for (;;) {
+    await new Promise(done => setTimeout(done, CHAT_DM_KEPT));
+    if (over()) return;
+    try {
+      const r = await fetch('/api/chat/thread/' + ws);
+      if (r.ok && chatObjects((await r.json()).messages).some(m => m.id === id)) return;
+    } catch { /* asked again */ }
+  }
+}
 async function chatDmSend(text, retryId) {
   const ws = chatUi.open;
   if (snapshot || !chatDmContact(ws)?.can?.chat || chatUi.sending.has(ws) || !text || text.length > 2000) return false;
@@ -1534,6 +1547,13 @@ async function chatDmSend(text, retryId) {
     if (field) { field.value = ''; field.style.height = ''; }
   }
   chatUi.sending.add(ws); render();
+  let over = false, held = true;
+  const free = () => { if (held) { held = false; chatUi.sending.delete(ws); render(); } };  // once: a next text holds the box itself
+  const going = chatDmGoing(ws, entry, text, () => { over = true; free(); });
+  await Promise.race([going, chatDmKept(ws, entry.id, () => over)]);
+  free();
+}
+async function chatDmGoing(ws, entry, text, ended) {
   let accepted = false;
   try {
     const result = await window.orchAct('chat.send_ws', {workspace:ws, text, client_id:entry.id, ...(entry.retry ? {retry:entry.retry} : {})});
@@ -1543,7 +1563,7 @@ async function chatDmSend(text, retryId) {
   finally {
     // Accepted: show "Delivered" now and refresh in the background. Unknown: read the thread first (it may be stored).
     if (!accepted) { await chatDmLoad(true); entry.state = 'failed'; }
-    chatUi.sending.delete(ws); render();
+    ended(); render();
     if (accepted) chatDmLoad(true);
   }
 }

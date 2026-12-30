@@ -15,7 +15,7 @@ from .cron import fmt, next_after, valid
 from .listen import NOT_LISTENING
 from .loop import Scheduler, group_of, scheduled, workspace_paused
 from .runner import load_state
-from .view import cron_human
+from .view import count, cron_human, tickets_words
 
 
 class Refused(Exception):
@@ -729,6 +729,14 @@ def _script(args, root: Path, out) -> int:
             # in the background these lines are scripts.log: say when and for which ticket (ORCH-5040)
             return f"{fmt(datetime.now(UTC))} {t.get('key') or t['id']}: {text}"
 
+        unknown = {n: scripts.missing(root, n) for n, _ in todo if scripts.command(root, n) is None}
+
+        def said(name: str, code: int) -> str:
+            # a script that is not here or not allowed never ran: no exit code to tell (ORCH-6674)
+            if name in unknown:
+                return ended(f"Script {name} did not run: {unknown[name]}")
+            return ended(f"Script {name} ended with exit code {code}.")
+
         for name, member in todo:
             code = scripts.run(
                 root,
@@ -753,13 +761,10 @@ def _script(args, root: Path, out) -> int:
                     ended(f"Script {name} is still running from before."),
                 )
                 return 0
-            out({"ticket": t["id"], "exit": code}, ended(f"Script {name} ended with exit code {code}."))
+            out({"ticket": t["id"], "exit": code}, said(name, code))
             return 0 if code == 0 else 1
         lines = [
-            ended(f"Script {n} is still running from before.")
-            if c == 75
-            else ended(f"Script {n} ended with exit code {c}.")
-            for n, c in results
+            ended(f"Script {n} is still running from before.") if c == 75 else said(n, c) for n, c in results
         ]
         out({"ticket": t["id"], "exit": worst, "scripts": dict(results)}, "\n".join(lines))
         return 0 if worst == 0 else 1
@@ -850,7 +855,7 @@ def _role_cmd(args, root: Path, out) -> int:
         rl = roles.runs(root, t, running)
         tot = roles.totals(root, t, all_t, rl)
         lines = [
-            f"{key}: {tot['runs']} runs, {tot['findings']} findings, {tot['fixed']} fixed, {tot['open']} open, {tot['dropped']} dropped."
+            f"{key}: {count(tot['runs'], 'run')}, {count(tot['findings'], 'finding')}, {tickets_words(tot)}."
         ]
         lines += [
             f"  Run {r['run']} · {r['words']}" + (f": {r['text']}" if r["text"] else "") for r in rl[:10]
