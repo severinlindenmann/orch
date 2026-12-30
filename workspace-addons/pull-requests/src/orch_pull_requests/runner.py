@@ -147,6 +147,9 @@ SETTLE_SECS = (
     15  # new code must stay the same this long before a fresh runner takes over (an update in progress)
 )
 TIDY_TRIES = 5  # failed deletes of one group branch before it is left to a person
+LOGIN_WAITS = (5, 15, 30)  # before a merge: pauses before GitHub is asked again which login gh uses
+KEEP_SECS = 30  # a green group whose merge had to wait (keep_green) is tried again this often
+TIDY_WAIT_SECS = 60  # how long the clean-up waits for room in the write limit while others are in line
 FLAKY_LOOK_SECS = 30  # how often the checks of a red group are looked at while it waits for them (ORCH-1340)
 FLAKY_END_SECS = 3600  # how long a red group waits for its other checks to end before a flaky rerun
 FLAKY_START_SECS = 300  # how long GitHub may take to show a rerun's jobs as running again
@@ -1903,8 +1906,10 @@ class Runner:
         elif mode == "shadow":  # next to GitHub's run; GitHub's verdict decides
             shadow = _Shadow(self, repo, sha, on, label)
             started.append(shadow)
-        # the develop rule requires the mark (a green local check has set it already)
-        if local is None and not self.mark(repo, sha, "Built by the orch merge queue"):
+        # the develop rule requires the mark (a green local check has set it already). A proof group never merges, so
+        # it needs none: one write less
+        proof = len(inside) == 1 and bool(inside[0].get("proof"))
+        if local is None and not proof and not self.mark(repo, sha, "Built by the orch merge queue"):
             self.retry(inside, "the queue's mark was not set on the group commit")
             return []
         good = self.check_members(inside, base)  # just before the group pull request is opened
@@ -1932,7 +1937,7 @@ class Runner:
             self._since_lone = 0
         for e in inside:
             store.set_state(self.root, e["url"], RUNNING, f"in the group {url}", group=url)
-        if len(inside) == 1 and inside[0].get("proof"):
+        if proof:
             return self._proof(repo, base, url, inside[0])
         if self._ahead is not None:
             for e in inside:
@@ -2358,7 +2363,13 @@ class Runner:
             o = self.waiter(url, None, merge=False)
         if o.status == "stopped":
             self.cancel_rest(repo, url)
-        self.tidy()  # never merged here: the group pull request is closed, its branch deleted
+        try:
+            return self._proved(repo, base, url, e, o)
+        finally:  # never merged here: its branch goes, after the mark and the merge the person waits for
+            self.tidy()
+
+    def _proved(self, repo: str, base: str, url: str, e: dict, o) -> list[dict]:
+        """What the ended checks of a proof group mean (_proof)."""
         unknown = bool(getattr(getattr(o, "verdict", None), "unknown", False))
         if o.ok and o.status == "checks passed":
             if not self.check_members([e], base):  # it changed meanwhile: settled there
@@ -2529,25 +2540,21 @@ class Runner:
 
     def _tidy(self) -> None:
         for g in store.groups(self.root):
-            repo, branch, url = g["repo"], g["branch"], g.get("url")
+            repo, branch, url, still_open = g["repo"], g["branch"], g.get("url"), False
             if branch in self._live:  # its checks run now (a group with the next one on top of it)
                 continue
             if url and not g.get("closed"):
                 v = self.gh.pr(url)
                 if v is None and self.gh.login() is None:  # GitHub does not answer at all: next round, no try
                     continue
-                # not shown while GitHub answers (gone, or not readable): the delete below closes it and counts
-                # its tries, so the record is never skipped forever (ORCH-3982)
-                if v is not None and v.get("state") == "OPEN":
-                    if not self.take("other", f"{url} close"):
-                        continue  # no room: next round
-                    if self.gh.close(url):
-                        store.change_group(self.root, repo, branch, closed=True)
-                    # a close GitHub refused: deleting the branch below closes the pull request too
-                elif v is not None:
+                # not shown while GitHub answers (gone, or not readable): the delete below counts its tries, so the
+                # record is never skipped forever (ORCH-3982)
+                still_open = v is not None and v.get("state") == "OPEN"
+                if v is not None and not still_open:
                     store.change_group(self.root, repo, branch, closed=True)
-            if not self.take("other", f"{repo} delete {branch}"):
-                continue
+            if not self._tidy_room(f"{repo} delete {branch}"):
+                break  # nor for the ones after it: next round
+            # GitHub closes an open group pull request with its branch
             if self.gh.delete_branch(repo, branch):
                 store.change_group(self.root, repo, branch, drop=True)
                 continue
@@ -2629,6 +2636,13 @@ class Runner:
     def send_fixer(self, e: dict, line: str, text: str, what: str, status: str = "") -> None:
         """Its helper put it in line and finished: a helper is woken to fix what the queue said, on its ticket or on
         the one fixer() finds."""
+    def _tidy_room(self, what: str) -> bool:
+        """A place of the write limit for the clean-up. While others are in line it never waits for the next hour, and
+        it leaves the last third of the hour to the pushes and marks of the next groups (ghlimit.kept)."""
+        if self._take is not None or not store.waiting(self.root):
+            return self.take("other", what)
+        return self._limit_take("other", what, wait=TIDY_WAIT_SECS, helper=True)
+
         from orch import tickets
         from orch.errors import Refused as CoreRefused
 
@@ -2653,6 +2667,8 @@ def _note_wake(root: Path, url: str, head: str | None, by: str) -> None:
     from . import stuckwake  # stuckwake imports runner
 
     with contextlib.suppress(Exception):  # a lost note costs one more wake, never the queue's round
+            if still_open and self._tidy_room(f"{url} close") and self.gh.close(url):
+                store.change_group(self.root, repo, branch, closed=True)
         stuckwake.note(root, url, head, by)
 
 

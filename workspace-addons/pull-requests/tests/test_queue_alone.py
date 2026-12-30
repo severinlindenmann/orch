@@ -87,8 +87,7 @@ def test_a_workflow_change_is_proved_alone_never_merged_and_gets_the_owners_card
     assert (f"{1:040d}", "Checked green in a queue group on top of develop") in gh.marks  # its head is marked
     row = store.find(store.read(ws), url(1))
     assert "checked green in its own queue group" in row["why"] and "Merge card on ORCH-9" in row["why"]
-    assert gh.closed == [calls[0]]  # the proof group itself is closed, its branch deleted
-    assert calls[0].rsplit("/", 1)[0] and gh.deleted
+    assert len(gh.deleted) == 2 and store.groups(ws) == []  # the proof group's branch too: GitHub closes it
 
 
 def test_a_red_proof_run_leaves_without_a_mark_or_a_card(ws):
