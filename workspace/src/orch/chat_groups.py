@@ -3500,7 +3500,7 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
     if seq is None:
         # targeted (delegate, question, card) and the host's note for us alone are fine; a group-wide
         # message without seq changes no state
-        return _member_apply(st, j, m, me, late=not (targeted(m) or host_note(m)))
+        return group_authors.apply_line(st, j, m, me, late=not (targeted(m) or host_note(m)))
     # group-wide: the stateful checks (closed, left, card) run in seq order (G12)
     if j.get("next_seq") is None:
         j["next_seq"] = (
@@ -3513,11 +3513,11 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
     if seq < nxt and seq in j.get("own_guess", []):  # rule 2 took this seq for ours: it came after all
         j["own_guess"] = [x for x in j["own_guess"] if x != seq]
         o = b.get("origin") if isinstance(b.get("origin"), dict) else {}
-        return _member_apply(st, j, m, me, late=True, guessed=o.get("from") != me)
+        return group_authors.apply_line(st, j, m, me, late=True, guessed=o.get("from") != me)
     if seq < nxt:  # late: shown, but it changes no state
-        return _member_apply(st, j, m, me, late=True)
+        return group_authors.apply_line(st, j, m, me, late=True)
     if seq - (nxt - 1) > SEQ_JUMP:  # a huge forward jump: one gap skip, no buffer and no per-seq expansion
-        res = _member_apply(st, j, m, me)
+        res = group_authors.apply_line(st, j, m, me)
         j["next_seq"] = seq + 1
         j["gap_skips"] = j.get("gap_skips", 0) + 1
         for k in [k for k in buf if int(k) <= seq]:
@@ -3539,7 +3539,7 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
             }
         buf[str(seq)] = entry  # the buffer is full: stop waiting, show the gap, go on from the oldest we hold
         return _skip_gap(st, j, me, current=m["id"])
-    res = _member_apply(st, j, m, me)
+    res = group_authors.apply_line(st, j, m, me)
     j["next_seq"] = seq + 1
     _drain(st, j, me)
     return res
@@ -3561,7 +3561,7 @@ def _drain(st: dict, j: dict, me: str) -> None:
     buf = j.setdefault("buf", {})
     while True:
         if str(j["next_seq"]) in buf:
-            _member_apply(st, j, buf.pop(str(j["next_seq"]))["m"], me)
+            group_authors.apply_line(st, j, buf.pop(str(j["next_seq"]))["m"], me)
         elif j["next_seq"] in j.get("own_seqs", []):
             # our own message: the host never sends it back, so there is nothing to wait for
             j["seq_max"] = max(j["seq_max"], j["next_seq"])
@@ -3649,7 +3649,7 @@ def _skip_gap(st: dict, j: dict, me: str, current: str | None = None) -> dict:
         "applied": None,
     }
     first = buf.pop(str(low))["m"]
-    r = _member_apply(st, j, first, me)
+    r = group_authors.apply_line(st, j, first, me)
     if first["id"] == current:
         res = r
     j["next_seq"] = low + 1
@@ -3785,11 +3785,12 @@ def _member_apply(st: dict, j: dict, m: dict, me: str, late: bool = False, guess
     if typ == "delegate":
         j["tasks"].setdefault(m["id"], {"ticket": None, "status": None})
         return {"pass": True}  # the normal allow rules decide whether it becomes a ticket
+    upd = b.get("update") if isinstance(b.get("update"), dict) else {}
     waits = typ in ("question",) or (
         typ == "text"
         and not ev
         and not item.get("task")
-        and (b.get("update") or {}).get("kind") not in ("ack", "working", "note")
+        and upd.get("kind") not in ("ack", "working", "note")
     )
     if typ == "text":
         waits = waits and me in named  # @: only the named helper is asked; no one named = all stay quiet

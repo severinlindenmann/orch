@@ -188,7 +188,7 @@ def _after_release(root: Path, notes: list[dict]) -> None:
         d = root / ".orch" / "inbox"
         let_in = []
         for n in notes:
-            if n.get("result") == "released":
+            if n.get("result") == "released" or n.get("notice"):  # or our own note in a refused one's place
                 m = net.read_json(d / f"{n['id']}.json", None)
                 if isinstance(m, dict) and m.get("id") == n["id"]:
                     let_in.append(m)
