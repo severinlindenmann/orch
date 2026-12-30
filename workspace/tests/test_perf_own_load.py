@@ -82,7 +82,8 @@ def test_the_nightly_runs_it_and_the_merge_queue_does_not():
 
 
 def test_every_perf_job_installs_chromium_with_the_shared_step():
-    # ORCH-6695: a bare `--with-deps` stops at one unreachable Microsoft package list; the shared step sets it aside
+    # ORCH-6695: a bare `--with-deps` stops at one unreachable Microsoft package list
+    # (the shared step sets that list aside)
     wf = (PERF.parents[1] / ".github" / "workflows" / "perf.yml").read_text(encoding="utf-8")
     assert wf.count("uses: ./.github/actions/playwright-chromium") == 3
     assert "--with-deps" not in wf
