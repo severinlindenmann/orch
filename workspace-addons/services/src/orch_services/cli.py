@@ -255,7 +255,7 @@ def _rows(root: Path) -> tuple[list[dict], int, str | None]:
         wid = _workspace_id(root)
     except Refused as e:
         drv, wid, note = None, None, str(e)
-        unasked = isinstance(e, drivers.Unavailable)
+        unasked = isinstance(e, (drivers.Unavailable, drivers.NoAnswer))
     rows = []
     for r in recs:
         st, off = drivers.Status(running=False, unknown=True) if unasked else None, False
@@ -265,6 +265,8 @@ def _rows(root: Path) -> tuple[list[dict], int, str | None]:
                 spec = _spec(root, r, wid, strict=False)
                 st = drv.status(spec)
                 off = _switched_off(drv, r, spec)
+            except drivers.NoAnswer:
+                st = drivers.Status(running=False, unknown=True)
             except Refused:
                 st = None
         rows.append(_row(root, r, st, off))

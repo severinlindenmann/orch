@@ -262,3 +262,20 @@ def test_linux_does_not_say_stopped_when_the_service_manager_cannot_be_asked(
     assert item["state"] == {"label": "Unknown", "tone": "neutral"}
     assert "action" not in item and item["panel"]["buttons"] == []  # no button could reach it
     assert item["panel"]["facts"][0]["value"] == "Unknown"
+
+
+@pytest.mark.parametrize("hangs", ["show-environment", "show"])
+def test_linux_a_hung_service_manager_is_unknown_not_stopped(scli, sd, ws, monkeypatch, hangs):
+    from orch_services import drivers
+
+    assert jrun(scli, "add", "Web", "--id", "web", "--start", "--", "python3", "-m", "http.server")[0] == 0
+    real = drivers.run_tool
+
+    def run_tool(argv, timeout=60):
+        if hangs in argv:
+            raise drivers.NoAnswer("systemctl did not answer within 60 seconds.")
+        return real(argv, timeout)
+
+    monkeypatch.setattr(systemd, "run_tool", run_tool)
+    code, text, _ = scli("list")
+    assert code == 0 and "(Unknown" in text and "Stopped" not in text

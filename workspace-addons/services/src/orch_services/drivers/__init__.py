@@ -24,6 +24,10 @@ class Unavailable(Refused):
         super().__init__(NO_TOOL.format(reason))
 
 
+class NoAnswer(Refused):
+    """The platform tool hung: nothing is known, which is not the same as stopped."""
+
+
 @dataclass
 class Spec:
     """What a driver needs to know about one service, with every path made absolute."""
@@ -119,7 +123,10 @@ def _env_for(argv: list[str]) -> dict | None:
     manager: fill it in for `--user` calls. None: the environment as it is."""
     if "--user" not in argv or os.environ.get("XDG_RUNTIME_DIR"):
         return None
-    from orch.userbus import user_bus_env
+    try:
+        from orch.userbus import user_bus_env
+    except ImportError:  # an older core: the environment as it is
+        return None
 
     found = user_bus_env()
     return {**found, **os.environ, "XDG_RUNTIME_DIR": found["XDG_RUNTIME_DIR"]} if found else None
@@ -141,7 +148,7 @@ def run_tool(argv: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
     except FileNotFoundError:
         raise Unavailable(f"{Path(argv[0]).name} is missing") from None
     except subprocess.TimeoutExpired:
-        raise Refused(
+        raise NoAnswer(
             f"{Path(argv[0]).name} did not answer within {timeout} seconds. Try again in a moment."
         ) from None
 

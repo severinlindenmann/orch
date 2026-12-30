@@ -501,7 +501,14 @@ def row_extra(root: Path, rec: dict, st: drivers.Status | None) -> dict:
     owner = _owner_seen(rec, st, w, stale or age is None)
     h = health(rec, st, wanted, just_started(root, rec["id"]), w.get("ended") is True, down, owner)
     taken = (
-        _held(rec, w) if wanted and not down and not stale and not h["ok"] and not h.get("starting") else None
+        _held(rec, w)
+        if wanted
+        and not down
+        and not stale
+        and not h["ok"]
+        and not h.get("starting")
+        and not h.get("unknown")
+        else None
     )
     if taken:
         h = _taken_health(h, taken)
