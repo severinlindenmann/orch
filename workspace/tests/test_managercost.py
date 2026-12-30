@@ -230,6 +230,27 @@ def test_a_persons_start_opens_the_chat_past_the_limit_and_it_stays(on, costs, m
     assert stopped == []  # and the once-a-minute look leaves it
 
 
+@pytest.mark.parametrize("later", ["next day", "another limit"])
+def test_a_start_past_the_limit_covers_only_that_day_and_limit(on, costs, monkeypatch, later):
+    mid = tickets.ensure_manager(on, ME)
+    managercost.set_limit(on, 5, ME)
+    managercost.follow(on, mid, managercost.CHAT)
+    costs[mid] = 9.0
+    manager.before_start(on, mid, ME)
+    stopped = []
+    helper_on(monkeypatch, lambda root, tid: tid not in stopped)
+    monkeypatch.setattr(runs_live, "stop", lambda root, tid, **kw: stopped.append(tid) or True)
+    managercost.hold(on)
+    assert stopped == []
+    if later == "next day":  # it is still open, and today's limit is used up too
+        monkeypatch.setattr(tickets, "local_day", lambda at=None: "2099-01-01")
+        assert managercost.today(on)["state"] != "full"  # the new day starts from what it had cost
+        costs[mid] = 18.0
+    else:
+        managercost.set_limit(on, 3, ME)
+    assert managercost.hold(on)["stopped"] == ["its chat"] and stopped == [mid]
+
+
 @pytest.mark.parametrize("by,helper", [("orch:manager", False), ("human:t", True)])
 def test_no_one_else_starts_the_chat_past_the_limit(on, costs, monkeypatch, by, helper):
     mid = tickets.ensure_manager(on, ME)

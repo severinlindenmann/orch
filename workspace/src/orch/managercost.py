@@ -174,7 +174,8 @@ def follow(
     with nobody's yes; False: a person said yes; None: neither, what holds stays.
     Room for what it may cost is held until the ticket is finished, so several starts never share it.
     `room`: only when it fits under the day's limit, looked at under the same lock; else NoRoom, and nothing
-    changed. `over`: a person opened the chat past the limit, so hold() leaves it.
+    changed. `over`: a person opened the chat past the limit, so hold() leaves it for
+    that day and limit.
     Returns what was counted for the ticket before (release puts it back)."""
     base = _costs(root, [tid]).get(tid, 0.0)
     most = 0.0 if task == CHAT else _helper_most(root)
@@ -186,7 +187,7 @@ def follow(
         row = d["helpers"].setdefault(tid, {"base": base, "task": task})
         row["for"] = task  # the task that starts it now; "task" is where the first cost was put
         if task == CHAT:
-            row["over"] = over
+            row["over"] = [tickets.local_day(), limit(root)] if over else None
         if alone is not None:
             row["asked"] = alone is False  # of this start alone; "yes" stands for all of them
         row["yes"] = bool(row.get("yes")) or alone is False  # a person's yes stands
@@ -353,12 +354,13 @@ def hold(root: Path) -> dict | None:
         return None
     d = _read(root) or {"helpers": {}, "said": True}
     full = now["state"] == "full"
+    opened = [tickets.local_day(), now["limit"]]
     why = f"its limit of ${now['limit']} a day is reached" if full else "it may use no AI any more (limit 0)"
     stopped = []
     for tid, h in d["helpers"].items():
         chat = h.get("task") == CHAT
-        if full and chat and h.get("over"):
-            continue  # a person opened it past the limit (ORCH-6797)
+        if full and chat and h.get("over") == opened:
+            continue  # a person opened it past this limit, today (ORCH-6797)
         alone = h.get("alone") or h.get("asked") is False  # a yes to an earlier start does not cover this one
         if not runs.snapshot(root, tid).held or not (full if chat else alone):
             continue
