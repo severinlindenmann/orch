@@ -1810,6 +1810,7 @@ from orch.tickets_fields import (  # noqa: E402, F401
     _keep_name,
     _set_field,
     _set_parent,
+    app_link_hint,
     clean_field,
     edit,
     kept_open,

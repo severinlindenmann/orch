@@ -11,7 +11,7 @@ import json
 import re
 from pathlib import Path
 
-from orch import history
+from orch import history, net
 from orch.errors import Refused, SecretInTicket
 
 # ------------------------------------------------------- plain fields (owner, due, note, done_when, summary)
@@ -40,6 +40,9 @@ def no_secret(root: Path, body, what: str) -> None:
     try:
         secretscan.refuse_if_secret_in(root, body, what, verb="saved")
     except Refused as e:
+        hint = app_link_hint(root, body)
+        if hint and "could not" not in str(e):
+            raise Refused(f"{e} {hint}") from None
         if what != "ticket" or "could not" in str(e):  # a scan that could not run has no key to keep
             raise
         err = SecretInTicket(str(e), KEEP_AS_KEY)
@@ -50,6 +53,23 @@ def no_secret(root: Path, body, what: str) -> None:
         ):  # the one value can be kept with one click (ORCH-3022): the name it would get, never the value
             err.extra["keep_name"] = name
         raise err from None
+
+
+def app_link_hint(root: Path, body) -> str:
+    """ORCH-6708: where this workspace's own private app link goes, "" when `body` holds none. The link stays
+    refused here (R5.2); only chat takes it (ORCH-3593). Names no token. Never fails."""
+    try:
+        path = net.secrets_dir(root) / "apps" / "view-tokens.json"
+        saved = net.read_json(path, {}) if path.is_file() else {}
+        text = json.dumps(body, default=str)
+        if not any(isinstance(v, str) and len(v) >= 16 and v in text for v in saved.values()):
+            return ""
+    except Exception:  # noqa: BLE001 - the advice is extra; the refusal stands without it
+        return ""
+    return (
+        "For this workspace's own app link with ?token=: send the whole link with "
+        'orch chat reply --ticket <ticket> "<link>", and record the address here without ?token=.'
+    )
 
 
 def _keep_name(root: Path, body) -> str | None:
