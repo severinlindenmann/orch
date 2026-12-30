@@ -291,6 +291,25 @@ def _write_file(root: Path, mid: str, name: str, data: bytes) -> None:
     os.replace(tmp, dest)
 
 
+def _own_file(
+    rows: dict[str, dict], taken: dict[str, str], source: str, frm: str, data: bytes, name: str
+) -> str:
+    """The sender part of a file's id. A person's own file with the content of another one but its own name is
+    an item of its own (ORCH-6731): one id for both lost a name, while the page said that two files are in
+    the Inbox. `taken`: this drop's names by id. The same name again (a retry) stays the same item, and one
+    in the bin comes back under the new name."""
+    if source not in OWN:
+        return frm
+    mid = item_id(source, frm, "file", data)
+    row = rows.get(mid) or {}
+    there = [] if row.get("reason") in BIN else row.get("files") or []
+    kept = taken.get(mid) or next((f.get("name") for f in there), None)
+    if kept in (None, name):
+        taken[mid] = name
+        return frm
+    return f"{frm}\x00name\x00{name}"
+
+
 def _own_again(
     rows: dict[str, dict], source: str, frm: str, kind: str, data: bytes, batch: str | None
 ) -> str:
@@ -369,9 +388,10 @@ def drop(
     if words:
         mid = _own_again(rows, source, frm, "text", words.encode("utf-8"), batch)
         parts.append((mid, {"summary_text": words}, "", None))
+    taken: dict[str, str] = {}
     for name, data in files:
         nm = _safe_name(name) if source in KEEPS_GUIDE_NAMES else adapters.outside_name(_safe_name(name))
-        mid = _own_again(rows, source, frm, "file", data, batch)
+        mid = _own_again(rows, source, _own_file(rows, taken, source, frm, data, nm), "file", data, batch)
         parts.append((mid, {}, nm, data))
     fresh = [p for p in parts if p[0] not in rows]
     named = batch is not None
@@ -1423,7 +1443,7 @@ def text_list(d: dict) -> str:
     lines = [head + "."]
     for g in d["groups"]:
         who = g.get("from_name") or g.get("from") or "?"
-        lines.append(f"{g['came_at'][:16].replace('T', ' ')}  {g['source']}  {who}  [{g['batch']}]")
+        lines.append(f"{inbox_sorted.local_minute(g['came_at'])}  {g['source']}  {who}  [{g['batch']}]")
         for it in g["items"]:
             ln = f"  {it['id']}  {it['summary']}"
             if (keeper := it.get("keeper")) and keeper["verdict"] == "blocked":

@@ -48,3 +48,18 @@ for (const [name, text] of Object.entries(RELAY_ROWS)) {
   document.querySelector('[data-key="needs-notes-card"]').prepend(row);
   row.scrollIntoView({block:'center'});
 }
+/* ORCH-6688: ?sync-allow a held add-on value from another computer; ?sync-allow=many three settings at once. */
+const HELD_ROWS = {
+  '': 'Plan the autumn newsletter (DEMO-12): another computer changed Pull requests: Merge when green from “Off” to “On”. Allow?',
+  many: 'Weekly sales report (DEMO-31): another computer changed Automation: Paused from “Yes” to “No”; Cron from “0 9 * * MON” to “0 7 * * *”; Agent (its value is not shown); also Last run, Next run. Allow? 1 more change waits after this.',
+};
+const heldRow = HELD_ROWS[new URLSearchParams(location.search).get('sync-allow')];
+if (heldRow) {
+  const row = document.createElement('div');
+  row.className = 'card-row home-need need-acts';
+  row.innerHTML = '<div class="grow"><p></p><p class="meta">Backup</p></div><div class="acts"><button class="btn outline sm" type="button">Allow</button><button class="btn outline sm" type="button">Ignore</button></div>';
+  row.querySelector('p').textContent = heldRow;
+  row.querySelectorAll('button').forEach(b => { b.onclick = () => row.remove(); });
+  document.querySelector('[data-key="needs-notes-card"]').prepend(row);
+  row.scrollIntoView({block:'center'});
+}

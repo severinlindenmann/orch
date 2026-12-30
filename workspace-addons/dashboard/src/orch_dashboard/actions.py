@@ -2245,7 +2245,7 @@ HIDDEN_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u
 
 def _act_target(v) -> str:
     """What an add-on verb acts on: a ticket id, or one plain value the add-on checks itself (a sync address, a file
-    of a ticket, `<ticket>:<add-on>`): one line, no control, bidi or zero-width character, never starting with "-".
+    of a ticket, `<ticket>:<add-on>:<code>`): one line, no control, bidi or zero-width character, never starting with "-".
     It always goes after `--`, so it can never be read as an option."""
     if isinstance(v, str) and TID.fullmatch(v):
         return v

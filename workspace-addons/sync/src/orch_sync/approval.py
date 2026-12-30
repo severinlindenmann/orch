@@ -1,8 +1,6 @@
 """A peer's add-on value is used here only after a person allows it: content addressed, never inferred from ticket text."""
 
 import contextvars
-import hashlib
-import json
 import os
 import re
 from datetime import UTC, datetime
@@ -10,7 +8,8 @@ from pathlib import Path
 
 from orch import addons, statefile, syncgate, tickets
 
-from . import cli, records, repo
+from . import cli, heldline, records, repo
+from .heldline import digest
 
 manifest_cache = contextvars.ContextVar("sync_manifests", default=None)
 MAX_EXT = 64  # add-on blocks per ticket (Fable B4)
@@ -23,15 +22,6 @@ def manifests():
     if "value" not in cached:
         cached["value"] = addons.discover()
     return cached["value"]
-
-
-def canonical(value):
-    """The exact bytes digest() hashes."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-
-
-def digest(value):
-    return hashlib.sha256(canonical(value)).hexdigest()
 
 
 MAX_HELD = 512  # held add-on changes in all tickets together (Opus hard3 #5): more pauses sync
@@ -178,7 +168,19 @@ def _record(root, tid, addon, value, by):
         startnote.field_gone(root, tid, addon)
 
 
-def approve(root, tid, addon, args):
+def _exactly(root, tid, block, shown, args):
+    """ORCH-6688: a choice counts only for the change its line named (`shown`, the code of that line)."""
+    line, code = heldline.look(root, tid, block, manifests())
+    if shown == code:
+        return
+    if getattr(args, "cmd", None) != "approve":  # a click: the page shows the new line itself
+        raise repo.Refused(heldline.CHANGED)
+    why = "This changed since you saw it. Nothing was used or ignored." if shown else "Look at it first."
+    step = heldline.command(tid, block["addon"], code, getattr(args, "ignore", False))
+    raise repo.Refused(f"{why}\n{line}\nNext, for exactly this: {step}")
+
+
+def approve(root, tid, addon, args, shown=None):
     from orch import ownerpick
 
     from .step import document, encoded, step_lock, write
@@ -192,6 +194,7 @@ def approve(root, tid, addon, args):
         if len(candidates) != 1:
             raise repo.Refused("No single held change for this ticket and add-on")
         p, block = candidates[0]
+        _exactly(root, tid, block, shown, args)
         hashed = digest(block["value"])
         # Fable B12: Ignore and Allow are different decisions.
         kind = "ignore" if getattr(args, "ignore", False) else "allow"
