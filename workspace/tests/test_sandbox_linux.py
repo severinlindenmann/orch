@@ -316,7 +316,7 @@ def test_a_helper_commits_in_a_tickets_copy_but_cannot_point_it_elsewhere(box, p
     ):  # fmt: skip
         assert sh(b := box(work=copy), script).returncode != 0, script
         b.end()
-    assert sh(box(work=copy), f"echo x > '{ws}/.orch/tickets/t'").returncode == 0  # its ticket
+    assert sh(box(work=copy), f"echo x > '{ws}/.orch/tickets/t'").returncode != 0  # read only (ORCH-6769)
 
 
 @boxed

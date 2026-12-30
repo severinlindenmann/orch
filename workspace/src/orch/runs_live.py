@@ -1594,13 +1594,14 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
     if not _TID.fullmatch(tid):
         raise Refused("Say which ticket: orch run input <ticket id>")
     if not agent:
-        return input_text(runs.undelivered(root, tid)), 0
+        return input_text(startnote.as_noted(root, tid, runs.undelivered(root, tid), unread=True)), 0
     with runs.locked(root, tid):
         rec = runs.read(root, tid)
         if not runs.snapshot(root, rec=rec).held:
             # no run holds the ticket (it ended): the agent working on it now reads what waits, so it can
             # go on (ORCH-914); a start or slot request stays for the next start
             items = oneshot_waiting(root, tid)
+            told = startnote.as_noted(root, tid, items, unread=True)  # before they are marked read
             if items:
                 runs.mark_delivered_locked(root, tid, [i["id"] for i in items])
             rec = None
@@ -1614,6 +1615,7 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
             if rec.get("stop_requested"):
                 raise Refused(f"The run on {tid} is closing; the input waits for the next start.")
             items = oneshot_waiting(root, tid) if mode == "oneshot" else runs.undelivered(root, tid)
+            told = startnote.as_noted(root, tid, items, unread=True)
             if items:
                 runs.mark_delivered_locked(root, tid, [i["id"] for i in items])
         if rec is not None and mode == "live":
@@ -1624,7 +1626,7 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
             runs._write(root, rec)
     if items:
         runs.notify_working(root)
-    return input_text(items) + _still_open(root, tid, items), len(items)
+    return input_text(told) + _still_open(root, tid, items), len(items)
 
 
 def _still_open(root: Path, tid: str, items: list[dict]) -> str:
