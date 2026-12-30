@@ -768,7 +768,7 @@ NOT_EMPTY = (
 # Turning it on takes in what stands in the files, also an answer a helper wrote there, so the person reads them first
 SANDBOX_ON = (
     "The helper sandbox is on here. Turn it off ({}) and restore. Then read the "
-    "restored answers, a helper may have written one, and turn it on again: from then on they all count. "
+    "restored answers, a helper may have written one, and turn on again what you turned off: from then on they all count. "
     "Nothing was changed."
 )
 

@@ -239,9 +239,12 @@ def test_the_command_a_restore_names_also_turns_off_what_one_ticket_has_on(work,
     sandbox.set_value(empty, "sandbox.mode", "on", True, tid)
     for p in (empty / ".orch/tickets").glob(f"{tid}*"):
         shutil.rmtree(p) if p.is_dir() else p.unlink()
+    sandbox.set_value(empty, "sandbox.mode", "on", True)
     with pytest.raises(repo.Refused) as no:
         safecopy.restore(empty, folder, code)
-    assert f"orch config set sandbox.mode workspace --ticket {tid}" in str(no.value)
+    both = f"(orch config set sandbox.mode off, then orch config set sandbox.mode workspace --ticket {tid})"
+    assert both in str(no.value)
+    sandbox.set_value(empty, "sandbox.mode", "off", True)
     with pytest.raises(sandbox.Refused, match="Only a person"):  # a helper still loosens nothing
         sandbox.set_value(empty, "sandbox.mode", "workspace", False, tid)
     sandbox.set_value(empty, "sandbox.mode", "workspace", True, tid)
