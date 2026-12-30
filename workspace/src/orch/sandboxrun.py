@@ -245,7 +245,7 @@ def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | Non
     from orch import sandbox_procs
 
     with contextlib.suppress(OSError):  # of a run whose orch process was killed
-        sandbox_procs.sweep(root)
+        sandbox_procs.sweep()
     limits = {k: limits[k] for k in ("mode", "network", "hosts")}
     from orch import addons, sandbox_allow, worktrees
 

@@ -385,8 +385,17 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
     if name == "mode":  # ORCH-6766: what ended runs left behind goes before anything counts differently
         from orch import sandbox_procs
 
-        left = sandbox_procs.sweep(root)
-        if left and new in (None, "off"):
+        loosens = new in (None, "off")
+        try:
+            left = sandbox_procs.sweep()
+        except OSError as e:
+            left = []
+            if loosens:
+                raise Refused(
+                    f"The sandbox stays on: orch could not check for programs earlier helpers left ({e}). "
+                    "Try again, or restart the computer first."
+                ) from None
+        if left and loosens:
             raise Refused(
                 f"{len(left)} program(s) an earlier helper left behind still run and orch could not end them "
                 f"(process {', '.join(map(str, left))}). The sandbox stays on. End them or restart the "
