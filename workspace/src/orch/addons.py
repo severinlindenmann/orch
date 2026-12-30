@@ -665,6 +665,15 @@ def home_override_text(other: Path) -> str:
     )
 
 
+def home_in_pass(root: Path) -> Path:
+    """home() for readers that ask once per ticket: inside one read-only pass (ticketindex.reuse) it is worked
+    out once. home() looks up a dozen paths, and asking it for every ticket shown was a quarter of the
+    processor time of a busy workspace's dashboard (ORCH-6800). Never for a write: those call home()."""
+    from orch import ticketindex
+
+    return ticketindex.once("orch-home", root, home)
+
+
 def home(root: Path | None = None) -> Path:
     """The user's orch folder: ORCH_HOME when set, else ~/.orch-tool. An ORCH_HOME that is not trusted (see
     _untrusted_rule) is refused, always: a folder that was asked for is used or refused, never replaced by

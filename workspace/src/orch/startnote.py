@@ -451,7 +451,7 @@ def shown_counts(root: Path) -> bool:
     from orch import addons
 
     try:
-        p = addons.home() / "sandbox.json"
+        p = addons.home_in_pass(root) / "sandbox.json"
         st = p.stat()
         mark = (str(root), str(p), st.st_mtime_ns, st.st_size, st.st_ino)
     except FileNotFoundError:
