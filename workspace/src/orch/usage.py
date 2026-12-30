@@ -561,6 +561,7 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
     finished_use = {"tickets": 0, "cost": 0.0, "seconds": 0}
     bases: dict = {}
     counted = list(_counted(root, cutoff))  # every unfinished ticket is in it, so the Stuck count below holds
+    lookup = _batch_folders(counted)
     sharing = _Sharing(root, counted)
     # ORCH-476: the one Stuck count (the ticket rule or a stuck helper), as every page shows
     from orch import counts
@@ -586,7 +587,7 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
         name = m.get("name") if isinstance(m, dict) else None
         if name:
             with_model += 1
-        r = _scan(root, t, environ, cache, live, bases, sharing=sharing)
+        r = _scan(root, t, environ, cache, live, bases, lookup=lookup, sharing=sharing)
         use = r["use"]
         if not use:
             continue
@@ -669,11 +670,13 @@ def estimate_range(root: Path, environ: Mapping[str, str] | None = None) -> dict
     costs: list[float] = []
     bases: dict = {}
     items = list(tickets.list_all(root))
+    # ORCH-6713: without it each conversation that is not on this computer looked through every project folder
+    lookup = _batch_folders(items)
     sharing = _Sharing(root, items)
     for t in items:
         if t.get("status") != "done" or not t.get("sessions"):
             continue
-        r = _scan(root, t, environ, cache, set(), bases, sharing=sharing)
+        r = _scan(root, t, environ, cache, set(), bases, lookup=lookup, sharing=sharing)
         if r["seconds"] >= 60:
             mins.append(r["seconds"] / 60)
             if r["cost"] > 0:
