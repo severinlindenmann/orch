@@ -92,7 +92,8 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
   host's own lines** (ORCH-6757): a copy with a member's words that also carries `group_event`, `shared_ticket`,
   `shared_chat` or another host-only field but `origin` is refused, and its `task` must have the `ws`, `ticket`, `key`,
   `question_message` and `title` of the envelope (the host may add a `title` the member left out). No host ever sent
-  anything else, so nothing changes on the wire and older workspaces need no update. A `file` from before without it is
+  anything else, so nothing changes on the wire and an older workspace keeps working; an older receiver still takes
+  such a line until it updates. A `file` from before without it is
   not sent to a member who joins later; the host says so. An older host leaves it out for files and answers: those are
   refused as "needs an orch update". An older member already takes a file that carries it.
 - **`body.own_seq: true`** (**NEW**, optional, host → member only): the sender's own message still takes a group `seq`,
