@@ -1189,6 +1189,20 @@ def claim_routed(root: Path, tid: str, by: str, agent: str, mode: str, **kw) -> 
     return rec, notes
 
 
+def drop_refused_start(
+    root: Path, tid: str, run: str, by: str, agent: str, before: dict, e: BaseException
+) -> None:
+    """A start that failed after its claim: no claim stays and the ticket is where it was (ORCH-6783)."""
+    release(root, tid, run)
+    with contextlib.suppress(Exception):  # the first error is the one the person reads
+        try:
+            label = adapters.load(agent, root)["label"]
+        except Refused:
+            label = agent
+        why = str(e) if isinstance(e, Refused) else "the start failed"
+        tickets.start_refused(root, tid, by, before, label, why, lambda: read(root, tid) is not None)
+
+
 def set_process(root: Path, tid: str, run: str, pid: int, **fields) -> bool:
     with locked(root, tid):
         rec = read(root, tid)

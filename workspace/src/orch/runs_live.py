@@ -1094,6 +1094,7 @@ def start_live(
         lambda why: _queue_for_slot(root, tid, by, slot_text, priority, start=start),
         skip=mine or free or tickets.is_general(root, tid),
     ):  # fmt: skip
+        before = tickets.load(root, tid)
         rec, copy_notes = runs.claim_routed(
             root, tid, by, name, "live", take_over=take_over, busy_text=busy_text, start_opts=start_opts,
             **({"retry_of": retry_of} if retry_of else {}),  # ORCH-3992: a live retry is the only one too
@@ -1155,8 +1156,8 @@ def start_live(
         )  # fmt: skip
         runs.set_process_fields(root, tid, run, permissions=p.get("permissions"))  # ORCH-818: the pane header
         runs.notify_working(root)  # ORCH-6641: the window is there: a phone's new topic hears it now
-    except BaseException:
-        runs.release(root, tid, run)
+    except BaseException as e:
+        runs.drop_refused_start(root, tid, run, by, name, before, e)
         hooks_path.unlink(missing_ok=True)
         (runs.run_dir(root) / f"env-{run}.json").unlink(missing_ok=True)
         with contextlib.suppress(Exception):

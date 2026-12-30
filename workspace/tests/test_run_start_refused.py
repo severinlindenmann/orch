@@ -1,0 +1,50 @@
+"""A start orch refuses while it builds the command leaves the ticket where it was (ORCH-6783): on Windows a
+.cmd helper is refused only there, after the claim has marked the ticket Working."""
+
+import pytest
+
+from orch import adapters, config, runs, runs_live, tickets
+from orch.errors import Refused
+
+WHY = "This helper uses a Windows batch launcher that cannot safely carry prompts."
+
+
+def _refuse(*args, **kwargs):
+    raise Refused(WHY)
+
+
+def _as_it_was(proj, tid, before):
+    after = tickets.load(proj, tid)
+    assert after["status"] == before["status"]
+    assert after.get("started") == before.get("started")
+    assert after.get("waiting_on") == before.get("waiting_on")
+    assert runs.read(proj, tid) is None
+    assert "did not start" in after["history"][-1]["text"]
+
+
+@pytest.mark.parametrize("status", ["open", "review"])
+def test_a_refused_one_step_start(proj, new_ticket, run, monkeypatch, tmp_path, status):
+    tid = new_ticket()
+    if status == "review":
+        run("ticket", "status", tid, "review", "--by", "human:t")
+    exe = tmp_path / "agent.sh"
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    config.add_agent(proj, "probe", f'"{exe.as_posix()}" {{prompt}}', approve=True)
+    monkeypatch.setattr(adapters, "direct_program", _refuse)
+    before = tickets.load(proj, tid)
+    assert before["status"] == status
+    code, _, err = run("run", "start", tid, "--agent", "probe", "--mode", "oneshot", "--by", "human:t")
+    assert code == 2 and WHY in err
+    _as_it_was(proj, tid, before)
+
+
+def test_a_refused_live_start(proj, new_ticket, monkeypatch):
+    tid = new_ticket()
+    monkeypatch.setattr(runs_live, "session_exists", lambda *a: False)
+    monkeypatch.setattr(runs_live, "tmux", lambda *a, **k: None)
+    monkeypatch.setattr(runs, "plan", _refuse)
+    before = tickets.load(proj, tid)
+    with pytest.raises(Refused, match="batch launcher"):
+        runs_live.start_live(proj, tid, "human:t", "claude", fresh=False, take_over=False, busy_text=None)
+    _as_it_was(proj, tid, before)

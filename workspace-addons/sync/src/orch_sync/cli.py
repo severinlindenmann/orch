@@ -92,6 +92,12 @@ def copy_line(c):
         line += f" {c['files']} files."
     if c["left_out"]:
         line += f" Left out: {c['left_out']} links or files named like a key{_first(c.get('left_out_names'), c['left_out'])}."
+    if c.get("held"):  # a copy state written by an older orch has no such key
+        it = "it" if c["held"] == 1 else "them"
+        line += (
+            f" Not copied this time: {c['held']} {'file' if c['held'] == 1 else 'files'} another program holds or orch may not read"
+            f"{_first(c.get('held_names'), c['held'])}. Close {it}; the next copy takes {it}."
+        )
     if c["last_error"]:
         line += f" Problem: {c['last_error']}"
     if not c["code_seen"] and not c["no_key"] and not c.get("key_damaged"):
