@@ -383,11 +383,13 @@ def look_again(root, settings):
 
 
 def _pair(target):
-    """`<ticket>:<add-on>` of a held add-on change."""
-    tid, sep, addon = str(target).partition(":")
+    """`<ticket>:<add-on>:<code of the line shown>` of a held add-on change. A page from before the code sends none:
+    its click counts for nothing (ORCH-6688)."""
+    tid, sep, rest = str(target).partition(":")
+    addon, _, shown = rest.partition(":")
     if not sep:
-        raise repo.Refused("Say the ticket and the add-on: <ticket>:<add-on>")
-    return tid, addon
+        raise repo.Refused("Say the ticket, the add-on and the code of the change: <ticket>:<add-on>:<code>")
+    return tid, addon, shown
 
 
 def copy_card(root):
@@ -524,9 +526,12 @@ def act(root, settings, args):
     if verb in ("allow", "ignore"):
         from .approval import approve
 
-        tid, addon = _pair(target)
+        tid, addon, shown = _pair(target)
         args.ignore = verb == "ignore"
-        return {**approve(root, tid, addon, args), "text": "Allowed." if verb == "allow" else "Ignored."}
+        return {
+            **approve(root, tid, addon, args, shown),
+            "text": "Allowed." if verb == "allow" else "Ignored.",
+        }
     if verb in ("undo-address", "keep-address"):
         return cli.answer_address_change(root, settings, verb == "undo-address", args)
     if verb in ("leave-deleted", "restored"):

@@ -112,7 +112,15 @@ const needActs = row => !snapshot && /^[a-z][a-z0-9-]{1,31}$/.test(String(row.so
 async function needActRun(row, a) {
   const result = a.op ? await act(a.op, {}) : await act('addon.act', {addon:row.source, verb:a.verb, target:a.target});
   if (!a.sign) window.orch.toast(result.ok ? 'Done.' : changeError(result), result.ok ? 'ok' : 'error');
+  if (!result.ok && result.status && !a.op) await needsReload();
   return result;
+}
+// ORCH-6688: an add-on refused a click, often because what the row says changed meanwhile: the page shows it as it is now
+async function needsReload() {
+  try {
+    const res = await fetch('/api/state?fresh=1', {cache:'no-store'});
+    if (res.ok) accept(await res.json());
+  } catch (_) { /* the next refresh brings it */ }
 }
 function needActionsRow(row, key) {
   // ORCH-4920: a row whose one button opens the add-on's own page: what is wrong, the facts, the page
@@ -121,9 +129,12 @@ function needActionsRow(row, key) {
     h('a', {className:'btn outline sm', href:'#addon/' + row.source, 'data-key':key + '-open'}, clean(open.label)), {'data-need-row':row.id});
   const acts = needActs(row), signed = acts.some(a => a.sign && !a.later && !a.view);
   const source = typeof addonLabel === 'function' && typeof addons === 'function' ? addonLabel(addons().find(a => a.name === row.source) || {name:capitalise(row.source)}) : capitalise(row.source);
-  const controls = acts.map(a => {
-    const quiet = a.later || a.view;
-    const control = button(needLabel(a), quiet ? 'quiet sm' : 'outline sm', async () => {
+  const controls = acts.map(named => {
+    const quiet = named.later || named.view;
+    const control = button(needLabel(named), quiet ? 'quiet sm' : 'outline sm', async () => {
+      // ORCH-6688: a redraw keeps this button and its listener and updates only its attributes: what it acts on is read
+      // from there, so a click is always for the line shown now
+      const a = control.dataset.needTarget === undefined ? named : {...named, target:control.dataset.needTarget};
       if (changeUnavailable() || locks.has(key)) return;
       if (a.later) {
         try { localStorage.setItem(NEED_LATER, JSON.stringify({...needsLater(), [row.id]:today()})); } catch (_) { /* fine without storage */ }
@@ -136,7 +147,8 @@ function needActionsRow(row, key) {
       locks.add(key);
       try { await needActRun(row, a); } finally { locks.delete(key); render(); }
     });
-    control.dataset.key = key + '-act-' + needLabel(a);
+    control.dataset.key = key + '-act-' + needLabel(named);
+    if (typeof named.target === 'string') control.dataset.needTarget = named.target;
     return control;
   });
   return h('div', {className:'card-row home-need need-acts', 'data-key':key, 'data-need-row':row.id},
