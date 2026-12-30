@@ -1193,14 +1193,14 @@ def _unrecorded(root: Path, shown: dict, raw: dict) -> dict:
             and (q.get("person") is True or _claims(root, q.get("answered_by")))
         )
 
-    def answer_line(h) -> str | None:
-        found = _ANSWERED.match(str(h.get("text", ""))) if isinstance(h, dict) else None
-        return found[1] if found and _claims(root, h.get("by")) else None
+    def answer_line(h) -> bool:
+        found = isinstance(h, dict) and _ANSWERED.match(str(h.get("text", "")))
+        return bool(found) and _claims(root, h.get("by"))
 
     if not (any(map(persons, qs)) or any(map(answer_line, hist))) or not startnote.shown_counts(root):
         return shown
     notes = startnote.notes_of(root, raw.get("id"))
-    new, bad, good = [], 0, {}
+    new, bad, good = [], 0, []
     for q, old in zip(qs, was, strict=True):
         try:
             fine = not persons(q) or startnote.recorded(notes, old)
@@ -1211,14 +1211,15 @@ def _unrecorded(root: Path, shown: dict, raw: dict) -> dict:
             q = {k: v for k, v in q.items() if k not in ("person", "via", "device")}
             q["answered_by"] = UNRECORDED_BY
         elif isinstance(old, dict) and old.get("answer") is not None:
-            good[str(old.get("id"))] = old
+            good.append(old)
         new.append(q)
+    left = startnote.lines_of(notes, good)
     lines = [
         {
             **{k: v for k, v in h.items() if k not in ("by_name", "person", "via", "device")},
             "by": UNRECORDED_BY,
         }
-        if (qid := answer_line(h)) is not None and not startnote.line_recorded(notes, qid, h, good.get(qid))
+        if answer_line(h) and not startnote.line_recorded(left, h)
         else h
         for h in hist
     ]

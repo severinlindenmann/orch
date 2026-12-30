@@ -77,6 +77,7 @@ ALLOW = {
 PERSON_OK = {
     ("workspace/src/orch/cli.py", "_who_answered"): "a question of _show's shown ticket",
     ("workspace/src/orch/startnote.py", "line_recorded"): "compares it with orch's note, shows nothing",
+    ("workspace/src/orch/startnote.py", "lines_of"): "compares it with orch's note, shows nothing",
     ("workspace/src/orch/startnote.py", "_said"): "notes an answer orch records, shows nothing",
     (
         "workspace/src/orch/startnote.py",

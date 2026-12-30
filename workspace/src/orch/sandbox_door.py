@@ -95,10 +95,10 @@ def recorded(tid: str) -> dict:
     return got if isinstance(got, dict) else {}
 
 
-def inputs(tid: str) -> dict:
+def inputs(tid: str, unread: bool = False) -> dict:
     """Inside: {input id: sum} of the messages orch took in for the run's own ticket; {}: nobody can tell."""
     try:
-        got = ask("inputs", ticket=tid).get("sums")
+        got = ask("inputs", ticket=tid, unread=unread).get("sums")
     except Refused:
         return {}
     return got if isinstance(got, dict) else {}
@@ -186,7 +186,7 @@ def answer(box, kind: str, asked: object) -> dict:
             of = asked.get("ticket") if isinstance(asked, dict) else None
             if of not in runtoken.own_tickets(root, {**box.record, "ticket": tid}):
                 return {"sums": {}}
-            return {"sums": startnote.input_sums(root, of)}
+            return {"sums": startnote.input_sums(root, of, asked.get("unread") is True)}
         if kind == "copy-place" and isinstance(project, str):
             return sandbox_copies.place_for_copy(root, tid, project)
         if kind == "copy-made" and isinstance(project, str):
