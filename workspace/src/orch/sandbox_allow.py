@@ -457,7 +457,9 @@ def view(root: Path, ticket: dict) -> dict | None:
                 continue
             state, why = _closed(root, it["what"])[:2] if it["kind"] == "folder" else ("ok", None)
             stopped.append({"question": q["id"], **it, "shown": _shown(it), "state": state, "note": why})
-        held = [{**r, "shown": _shown(r), "by": people.show(root, r["by"])} for r in allowed(root, tid)]
+        # ORCH-6781: with the sandbox off nothing is closed, so nothing is named as open
+        rows = allowed(root, tid) if sandbox.limiting(root, tid) else []
+        held = [{**r, "shown": _shown(r), "by": people.show(root, r["by"])} for r in rows]
     return {"stopped": stopped, "allowed": held} if stopped or held else None
 
 
