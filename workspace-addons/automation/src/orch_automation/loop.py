@@ -1243,7 +1243,7 @@ class Scheduler:
             return
         sched = (t.get("ext") or {}).get("automation") or {}
         cron = sched.get("cron")
-        if (sched.get("script") or "group" in sched) and fixcheck.holds_repeat(self.root, t):
+        if fixcheck.waits_for_answer(self.root, t):
             return  # ORCH-4566: a failed script's repeat waits while its card is open (switch on)
         repeats = sched.get("recurring") is True and startrule.ask(
             "repeat", t, status=scheduled(t), switch=switched_on(t)

@@ -23,7 +23,8 @@
     if (t.dataset.tab) to = page[t.dataset.tab];
     else if (t.dataset.go) to = page[t.dataset.go] || 'index.html';
     // ORCH-6362: a ticket whose computer is off says so
-    else if (t.hasAttribute('data-open-ticket')) to = /Computer not reachable/.test(t.textContent) ? 'ticket-not-reachable.html' : 'ticket.html';
+    // ORCH-6737: a ticket whose helper stopped says Paused
+    else if (t.hasAttribute('data-open-ticket')) to = /Computer not reachable/.test(t.textContent) ? 'ticket-not-reachable.html' : /the helper stopped/.test(t.textContent) ? 'ticket-paused.html' : 'ticket.html';
     else if (t.hasAttribute('data-open-chat')) to = 'index.html';
     else if (t.hasAttribute('data-signin')) to = 'index.html';
     else if (t.hasAttribute('data-open-group')) to = 'group.html';

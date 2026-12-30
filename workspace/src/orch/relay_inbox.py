@@ -1148,7 +1148,7 @@ def apply_allow_answers(root: Path) -> list[str]:
                 _drop_note(root, mid, f"ignored by {who} ({via})")
                 if mid not in seen(root):
                     relay._mark_seen(root, mid)
-                label, status = f"Ignored by {who} ({via})", "dropped"
+                label, status = "Declined", "dropped"  # the button's word; who is the line's own name
             else:
                 try:
                     if not any(g.get("message_id") == mid for g in allows(root)["given"]):

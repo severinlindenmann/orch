@@ -635,8 +635,10 @@ def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) 
     if res["held"] or res["running"] + len(res["started"]) >= res["target"]:
         from orch import spare_auto
 
-        with contextlib.suppress(Exception):  # an extra: it never breaks the pass
+        try:
             res["spare"] = spare_auto.offer(root, {c["ticket"] for c in res["started"]})
+        except Exception as e:  # noqa: BLE001 - an extra: it never breaks the pass, but it says why
+            res["spare_error"] = str(e)
     return res
 
 
@@ -715,6 +717,8 @@ def text(res: dict, dry_run: bool = False) -> str:
         head += f"; {verb}" + ", ".join(c["key"] for c in res["promoted"])
     if res.get("spare"):
         head += f"; offered to a spare computer: {res['spare']['key']}"
+    if res.get("spare_error"):
+        head += f"; nothing sent to a spare computer: {res['spare_error'].rstrip('.')}"
     if res["held"]:
         return f"{head}; no new helper: {res['held']}."
     picked = res["would"] if dry_run else res["started"]

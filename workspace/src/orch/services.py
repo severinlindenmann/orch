@@ -19,7 +19,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, detach, launchenv, procs, skills, startguard
+from orch import adapters, addons, detach, launchenv, procs, skills, startguard
 from orch.errors import Refused
 
 _local = threading.local()  # lock depth per thread: reentrant inside one thread only
@@ -216,6 +216,11 @@ def last_port(root: Path, name: str) -> int | None:
     return v if isinstance(v, int) and not isinstance(v, bool) and 1024 <= v < 65536 else None
 
 
+def remember_port(root: Path, name: str, port: int) -> None:
+    """For an add-on that was started or stopped by its own command, not by `orch start` (ORCH-6744)."""
+    _remember_ports({name: port}, root)
+
+
 def _remember_ports(found: dict[str, int], root: Path) -> None:
     """Best effort; a start never fails because this file cannot be written."""
     if not found:
@@ -373,6 +378,10 @@ def _call(
     if sub == "start" and (pref := last_port(root, name)):
         env["ORCH_PREFERRED_PORT"] = str(pref)  # sticky ports: the add-on tries this one first
     if sub == "start":
+        # ORCH-5363: an update run from a ticket left its names in the automation's environment, and orch took
+        # its own background program for that helper. Only here: who may run `orch start`, `restart` and
+        # `update` is checked before (service_guard.command); an add-on's own command still needs the names.
+        env = adapters.human_environ(launchenv.without_handed(env))
         env = launchenv.with_tmux(env)  # a short PATH never hides an installed tmux (ORCH-2367)
     env = addons.addon_env(m, env)  # an add-on from a link: the cleaned environment (ORCH-4320)
     argv = addons.command(m, sub, "--json")
