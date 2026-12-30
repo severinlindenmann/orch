@@ -78,6 +78,7 @@ CARDRUN_ENTER = 15 * 60  # seconds the window waits for the person's Enter befor
 CARDRUN_ENV = "ORCH_CARDRUN"  # the window's one-time code (never passed on to the command)
 CARDRUN_SAVE_MAX = 256 * 1024  # bytes of the command's output kept as evidence on the ticket
 OK_LABEL = "I ran it"
+RUN_USER_DIR = Path("/run/user")  # Linux: <uid>/ here is where the person's own service manager listens
 # the card's other answer: orch's own words, one of these (never a helper's, which could look like "I ran it")
 NO_LABELS = ("Not now", "Leave it off for now", "Leave it as it is", "Skip it", "Do it later")
 PHONE_RUN = (
@@ -658,6 +659,10 @@ def _env(root: Path) -> dict:
     for k in ("ORCH_HOME", "ORCH_HOME_STRICT", "TMPDIR"):  # where this orch keeps its own files
         if os.environ.get(k):
             env[k] = os.environ[k]
+    # ORCH-6796: `systemctl --user` (orch services) finds the person's service manager only through this.
+    # From the user id, never from the dashboard's env (after su or cron it is missing or another user's).
+    if sys.platform.startswith("linux") and (runtime := RUN_USER_DIR / str(os.getuid())).is_dir():
+        env["XDG_RUNTIME_DIR"] = str(runtime)
     return env
 
 

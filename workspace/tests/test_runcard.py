@@ -677,6 +677,25 @@ def test_brew_never_loads_a_formula_from_a_path(tk):
     assert runcard._env(Path(root))["HOMEBREW_FORBID_PACKAGES_FROM_PATHS"] == "1"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Linux only; Windows has no user id")
+def test_on_linux_a_card_command_can_reach_the_persons_service_manager(tk, monkeypatch, tmp_path):
+    # ORCH-6796: `orch services auto <id> on` from the card said the service manager is not running, because
+    # the small environment had no XDG_RUNTIME_DIR and `systemctl --user` finds the manager through it
+    root, _tid = tk
+    mine = tmp_path / str(os.getuid())
+    mine.mkdir()
+    monkeypatch.setattr(runcard, "RUN_USER_DIR", tmp_path)
+    monkeypatch.setattr(runcard.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "someone-else"))  # the dashboard's is not used
+    assert runcard._env(Path(root))["XDG_RUNTIME_DIR"] == str(mine)
+    assert runcard._cardrun_env(Path(root))["XDG_RUNTIME_DIR"] == str(mine)
+    mine.rmdir()  # no service manager for this account: nothing is made up
+    assert "XDG_RUNTIME_DIR" not in runcard._env(Path(root))
+    mine.mkdir()
+    monkeypatch.setattr(runcard.sys, "platform", "darwin")
+    assert "XDG_RUNTIME_DIR" not in runcard._env(Path(root))
+
+
 @pytest.mark.parametrize("label", ["I ran it.", "I ran it \u2713", "Done"])
 def test_a_card_made_another_way_cannot_carry_a_look_alike(tk, label):
     root, tid = tk
