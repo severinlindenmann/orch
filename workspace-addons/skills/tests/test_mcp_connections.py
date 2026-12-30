@@ -124,6 +124,8 @@ def test_a_new_workspace_server_says_it_waits_for_a_persons_ok(ws, monkeypatch):
     row = _item(model.build(ws), "files")
     assert row["looks"] and row["looks"][0]["say"] == "Helpers get it after your OK."
     assert row["looks"][0]["fix"] == "It is a program on this computer: npx files-mcp."
+    assert row["waits"] is True  # ORCH-6733: its panel names no helper tool as seeing it yet
+    assert "reach" not in row
 
 
 def test_the_allow_button_says_yes_to_exactly_what_the_page_shows(ws, monkeypatch):

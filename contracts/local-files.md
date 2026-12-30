@@ -237,7 +237,8 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   settings, what its orch commands need) and its own run's files. Everything else there is closed, a new file or folder too
   until it is added to that list: `secrets/`, `record/`, `chat/`, `addons/`, `local/people.json`. The `.orch` of another
   workspace further down is read the same way and never written. On a Mac also its own ticket's
-  `run/own-lines/<ticket>.json` and the names in `run/sync`, to read only (ORCH-6683). A `.orch`, `.orch/secrets` or `.orch/run` that is a link
+  `run/own-lines/<ticket>.json`, the names in `run/sync` and, in the orch home, this workspace's
+  `sync-enabled/` record, to read only (ORCH-6683). A `.orch`, `.orch/secrets` or `.orch/run` that is a link
   refuses the start.
 - **Allowed for one ticket** (ORCH-4383): `sandbox-allow.json` in the orch home, keyed like `sandbox.json`:
   `{<workspace>: {<ticket>: [{kind: "folder"|"address", what, question, by, at}]}}`. Written only by a person's answer to a
