@@ -2648,13 +2648,32 @@ def test_approval_needs_a_valid_question_message_and_approved_needs_it_open(proj
     assert not [m for m in rel.sent if m["body"].get("group_event", {}).get("kind") == "approved"]
 
 
-def test_file_names_are_redacted(proj, run, rel, host):
+def test_a_key_in_a_file_name_stops_the_share_and_is_told(proj, run, rel, host):
     run("relay", "group", "add", host, HOME)
-    f = proj / ("ghp_" + "a" * 30 + ".txt")
+    f = proj / ("ghp_" + "a" * 36 + ".txt")
     f.write_text("fine words")
-    assert run("relay", "group", "share", host, str(f))[0] == 0
-    fm = sent(rel, to=HOME, type="file")[0]
-    assert "ghp_" not in fm["body"]["name"]
+    code, out, err = run("relay", "group", "share", host, str(f))
+    assert code != 0 and "nothing was sent" in err and "a" * 36 not in out + err
+    assert not sent(rel, type="file")
+
+
+@pytest.mark.parametrize("words", ["my token ghp_" + "a" * 36, "password=hunter22222", "pass: 12"])
+def test_a_key_in_a_group_line_stops_the_send_and_the_writer_is_told(proj, run, rel, grp, words):
+    """ORCH-6736: the others read [hidden], the writer saw the line as sent and was never told."""
+    host, gid, d = grp
+    code, out, err = run("relay", "group", "say", host, words)
+    assert code != 0 and "nothing was sent" in err and words[-6:] not in out + err
+    assert gout(rel) == [] and not [h for h in tickets.load(proj, host)["history"] if "ghp_" in str(h)]
+    # words about a password, and a line that only quotes the mark, still go
+    assert run("relay", "group", "say", host, "The password is changed on Monday, it read [hidden]")[0] == 0
+    assert len(sent(rel, to=HOME)) == 1
+
+
+def test_a_key_in_a_members_line_stops_the_send(proj, run, rel, member):
+    inbox(run, rel, _added(1))
+    rel.sent.clear()
+    code, _, err = run("relay", "group", "reply", FIN, "grp_t_fin14a", "token ghp_" + "a" * 36)
+    assert code != 0 and "nothing was sent" in err and gout(rel) == []
 
 
 def test_member_bad_seq_is_dropped_and_a_huge_jump_skips_the_gap(proj, run, rel, member):

@@ -33,7 +33,7 @@ import time
 import zlib
 from pathlib import Path
 
-from orch import history, net, phone_view, startnote, tickets
+from orch import group_authors, history, net, phone_view, startnote, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -2207,7 +2207,9 @@ def chat_of_ticket(root: Path, tid: str, g: dict | None = None) -> dict:
             who, name = "member", _line(names[by] or "", 60)
         else:
             who, name = "helper", ""
-        text = phone_view.redact(h["text"].removeprefix("Group: "))[:CHAT_LINE_MAX]
+        # a file's place in this workspace's folder is nothing for another one: only its name
+        said = h["text"].removeprefix("Group: ").replace(f".orch/tickets/{tid}/artifacts/", "")
+        text = phone_view.redact(said)[:CHAT_LINE_MAX]
         line = {"who": who, "text": text}
         if name:
             line["name"] = name
@@ -2419,7 +2421,7 @@ def replay_pending(root: Path, g: dict) -> None:
                     for k in ("origin_from", "blob_id", "name", "size", "sha", "mime", "ttl", "only")
                 }
                 _publish_file(root, g, oid, **a, errors=[], snap=spec["snap"], view=spec.get("view"),
-                              echo_of=spec.get("echo_of"))  # fmt: skip
+                              echo_of=spec.get("echo_of"), author=spec.get("author"))  # fmt: skip
             else:
                 _publish(root, g, origin_id=oid, **{**spec, "exclude": tuple(spec.get("exclude") or ())})
         except Refused:
@@ -2445,6 +2447,7 @@ def say(
         via == tickets.PERSON_VIA
     ):  # "by you" is the person at this dashboard: an agent can't write as the person
         tickets.require_human("Write into the group as yourself?", "writing as the person", by)
+    group_authors.no_secret(root, {"text": text}, "message")
     gid = ensure_group(root, tid, by)
     me = _me(root)
     origin = tickets.PERSON_VIA if via == tickets.PERSON_VIA else me
@@ -2647,6 +2650,7 @@ def share_file(
     mime = _checked(data, path.name, by_click, confirm)
     if by_click:
         tickets.require_human("Share this file with the group?", "sharing a file", by)
+    group_authors.no_secret(root, {"name": path.name, "title": title or ""}, "file name")
     gid = ensure_group(root, tid, by)
     name = relay.safe_name(phone_view.redact(path.name))[:120] or "file"
     ttl = _line(title or name, 120) or name
@@ -2681,8 +2685,11 @@ def _publish_file(
     snap: dict | None = None,
     view: dict | None = None,
     echo_of: str | None = None,
+    author: dict | None = None,
 ) -> None:
-    """One file to every member and the phones. `echo_of`: the phone text this file came with."""
+    """One file to every member and the phones. `echo_of`: the phone text this file came with. `author`: the
+    envelope of the member whose file it is, handed on unchanged like a text's (ORCH-6736): without it every
+    other member refuses the file."""
     host = g["host"]
     prev = g["origins"].get(oid)
     # what can fail comes first; only then the number, the origin and the intent are written together
@@ -2721,11 +2728,11 @@ def _publish_file(
         g.setdefault("pending", {})[oid] = {
             "kind": "file", "origin_from": origin_from, "blob_id": blob_id, "name": name, "size": size,
             "sha": sha, "mime": mime, "ttl": ttl, "only": only, "snap": snap, "view": view,
-            "echo_of": echo_of,
+            "echo_of": echo_of, "author": author,
         }  # fmt: skip
         if not only:
             f = {"oid": oid, "origin_from": origin_from, "blob_id": blob_id, "name": name, "size": size,
-                 "sha": sha, "ttl": ttl, "at": at, "seq": seq, "mime": mime}  # fmt: skip
+                 "sha": sha, "ttl": ttl, "at": at, "seq": seq, "mime": mime, "author": author}  # fmt: skip
             g["files"] = [*g.get("files", []), f][-FILES_KEEP:]
         _trim_origins(g)
         _persist(root)
@@ -2735,7 +2742,9 @@ def _publish_file(
     for ws in snap["recipients"]:
         if ws == origin_from or (only and ws != only) or _gone(g, ws, {}):
             continue
-        body = _file_body(g, gw, oid, origin_from, blob_id, name, size, sha, mime, ttl, at)
+        body = group_authors.file_body(
+            g, gw, oid, origin_from, blob_id, name, size, sha, mime, ttl, at, author
+        )
         _send(root, ws, "file", body, g["ticket"], fanout_id(host, oid, ws), at=at, errors=errors)
     if origin_from in snap["recipients"] and (not only or only == origin_from):
         _own_seq_stub(root, g, oid, origin_from, at, gw, ttl, errors)
@@ -2759,29 +2768,6 @@ def _publish_file(
         g["msgs"] += 1  # counted when the intent completes (also after a crash), never twice
 
 
-def _file_body(
-    g: dict, gw: dict, oid: str, origin_from: str, blob_id: str, name: str, size: int, sha: str, mime: str,
-    ttl: str, at: str,
-) -> dict:  # fmt: skip
-    """The `file` message a member gets."""
-    by, via, phone = _by_via(origin_from, g["host"])
-    body = {
-        "blob_id": blob_id,
-        "name": name,
-        "size": size,
-        "sha256": sha,
-        "text": ttl,
-        "group": gw,
-        "by": by,
-        "via": via,
-        "share": {"kind": "image" if mime.startswith("image/") else "file", "title": ttl, "mime": mime},
-        "origin": {"id": oid, "from": origin_from, "at": at},
-    }
-    if phone:
-        body["phone"] = phone
-    return body
-
-
 def _send_files(root: Path, g: dict, ws: str) -> None:
     """A member who joined later gets the files shared before it came, once, with the number and time they
     had: a number below its own start is shown and changes nothing (G12). The fan-out ids stay the same, so
@@ -2789,12 +2775,19 @@ def _send_files(root: Path, g: dict, ws: str) -> None:
     m = g["members"].get(ws) or {}
     if not m.get("files_due") or m.get("chat_due"):
         return  # nothing owed, or its card is still on the way: that comes first
+    stays = []
     for f in g.get("files", []):
         if f["origin_from"] == ws:
             continue
+        if not group_authors.file_goes(g, f):
+            who = _line((g["members"].get(f["origin_from"]) or {}).get("name") or f["origin_from"], 60)
+            stays.append(f"{f['name']} ({who})")
+            continue
         what = [f[k] for k in ("oid", "origin_from", "blob_id", "name", "size", "sha", "mime", "ttl", "at")]
-        body = _file_body(g, {**_wire(g), "seq": f["seq"]}, *what)
+        body = group_authors.file_body(g, {**_wire(g), "seq": f["seq"]}, *what, f.get("author"))
         _send(root, ws, "file", body, g["ticket"], fanout_id(g["host"], f["oid"], ws), at=f["at"])
+    if stays:
+        _send(root, ws, "text", group_authors.not_passed_on(_wire(g), stays), g["ticket"])
     m.pop("files_due", None)
 
 
@@ -2906,6 +2899,8 @@ def receive(root: Path, m: dict) -> dict | None:
             res = _host_receive(root, st, g, m)
         else:
             res = _member_receive(root, st, m)
+            if m.get("refused") and not res.get("dropped"):
+                group_authors.tell_refused(root, st, m)
         if res.get("pass"):
             st["processed"][_pkey(m)] = {"pass": True}
         elif res.get("handled") and not res.get("dropped"):
@@ -3112,11 +3107,16 @@ def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list) -> dict:
     ttl = _line(b["share"].get("title") or name, 120) or name
     missed: list = []
     _publish_file(
-        root, g, m["id"], frm, blob["blob_id"], name, len(raw), blob["sha256"], mime, ttl, None, missed
-    )
+        root, g, m["id"], frm, blob["blob_id"], name, len(raw), blob["sha256"], mime, ttl, None, missed,
+        author=m["envelope"] if isinstance(m.get("envelope"), dict) else None,
+    )  # fmt: skip
     errors.extend(missed)
     _tell_missed(root, g, m["id"], name, missed)
-    _history(root, g["ticket"], _by_name(g, frm), f"Group file: {ttl}", chat=True, mid=m["id"])
+    # the file is on the ticket too, and the line names where: the page shows it there to open (ORCH-6736)
+    saved, _ = relay._attach_request_file(root, g["ticket"], name, raw, _by_name(g, frm))
+    where = f".orch/tickets/{g['ticket']}/artifacts/{saved}" if saved else ""
+    line = where if where and ttl in (name, saved) else f"{ttl} ({where})" if where else ttl
+    _history(root, g["ticket"], _by_name(g, frm), f"Group file: {line}", chat=True, mid=m["id"])
     return {
         "handled": True,
         "auto": False,
@@ -3146,6 +3146,8 @@ def after_answer(root: Path, m: dict, ticket: str | None, qtext: str | None = No
             origin_from=m["from"],
             at=m.get("created_at") or tickets.now(),
             update={"kind": "note"},
+            # the member's own answer goes along, as with its texts and files
+            extra={"author": m["envelope"]} if isinstance(m.get("envelope"), dict) else None,
             errors=[],
         )
         _tick(g, m["from"], False)
@@ -4246,6 +4248,7 @@ def say_member(
     list; only those helpers are asked."""
     if not text.strip():
         raise Refused("A group message needs text.")
+    group_authors.no_secret(root, {"text": text}, "message")
     me = _me(root)
     with _state(root) as st:
         j = st["joined"].get(_jkey(host, gid))
@@ -4292,6 +4295,7 @@ def share_member(
             "The file changed after you approved it. Nothing was sent. Ask again."
         )  # the proof's bytes
     mime = _checked(data, path.name, True, confirm)
+    group_authors.no_secret(root, {"name": path.name, "title": title or ""}, "file name")
     with _state(root) as st:
         j = st["joined"].get(_jkey(host, gid))
         if j is None or j["left"] or j["closed"]:
