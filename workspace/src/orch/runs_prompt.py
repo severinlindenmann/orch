@@ -92,7 +92,8 @@ def _history_text(h: dict) -> str:
     return _item_text(text, 300)
 
 
-def _items_text(items: list[dict]) -> str:
+def _items_text(items: list[dict], root: Path, tid: str) -> str:
+    items = startnote.as_noted(root, tid, items)  # ORCH-6769: no person's name on what orch did not take in
     return "\n".join(f"- {i['by']}: {_item_text(i['text'])}" for i in items)
 
 
@@ -542,7 +543,7 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
             "What changed lately:\n" + "\n".join(f"- {h.get('by', '?')}: {_history_text(h)}" for h in hist)
         )
     if items:
-        out.append("New since the work was asked for:\n" + _items_text(items))
+        out.append("New since the work was asked for:\n" + _items_text(items, root, tid))
     out[2:2] = (
         _ios_builds_plan(root) + copies_plan(root, tid) + _sandbox_plan(root, tid)
     )  # after "read the skill"
@@ -625,7 +626,7 @@ def prepare_prompt(ticket: dict, items: list[dict], root: Path) -> str:
     if ticket.get("done_when"):
         out.append(f"Done when, as the person wrote it (keep it): {_clip(ticket['done_when'], 500)}")
     if items:
-        out.append("New since the ticket was saved:\n" + _items_text(items))
+        out.append("New since the ticket was saved:\n" + _items_text(items, root, tid))
     out[1:1] = _launcher_plan()
     return "\n\n".join(out)[:12000]
 
@@ -718,7 +719,7 @@ def resume_prompt(ticket: dict, items: list[dict], since: str | None, agent: str
     if news and (len(prepared) < 2 or cut):  # a whole list of what changed since Prepare names these lines
         parts.append("New on the ticket since last time:\n" + "\n".join(news[-10:]))
     if items:
-        parts.append("New input:\n" + _items_text(items))
+        parts.append("New input:\n" + _items_text(items, root, tid))
     if not parts and not prepared:
         parts.append(f"Continue orch ticket {tid}{_title_text(ticket)}")
     planned = startnote.plan_ticket(root, ticket)

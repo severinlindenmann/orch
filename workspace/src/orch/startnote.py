@@ -64,6 +64,7 @@ import hashlib
 import json
 import re
 import time
+from collections import Counter
 from pathlib import Path
 
 from orch.errors import Refused
@@ -267,15 +268,18 @@ def _words(old: dict) -> dict:
 
 def came(root: Path, tid: str, item: dict, inside: bool) -> None:
     """orch takes this input in, before it is in the file. inside: written from inside an agent, so it is
-    no person's words; a note that cannot be written (the sandbox) then only means that it starts nothing."""
-    if not (item.get("human") or item.get("wake")):
+    no person's words; a note that cannot be written (the sandbox) then only means that it starts nothing.
+    What starts nothing anyway (the copy of an answer, a start prompt) is noted as `told`: it is shown as from
+    whoever sent it only then (as_noted, ORCH-6769)."""
+    told = not (item.get("human") or item.get("wake"))
+    if told and (inside or not counts(root)):
         return
 
     def add(old: dict) -> dict:
         new = {"sum": _sum(item), "at": time.time(), "wake": item.get("wake")}
-        return {"words": {**_words(old), item["id"]: new}}
+        return {"words": {**_words(old), item["id"]: {**new, "told": True} if told else new}}
 
-    if counts(root) and not inside:
+    if counts(root) and not inside and not told:
         _change(root, tid, add)
         return
     with contextlib.suppress(Refused, OSError):
@@ -358,10 +362,40 @@ def messages(root: Path, tid: str, items: list[dict], read: bool = False) -> lis
     out = []
     for i in items:
         noted = words.get(i.get("id")) or {}
-        if noted.get("sum") == _sum(i) and (read or not noted.get("read")):
+        if noted.get("sum") == _sum(i) and not noted.get("told") and (read or not noted.get("read")):
             i = {k: v for k, v in i.items() if k != "wake"}
             out.append({**i, "wake": noted["wake"]} if noted.get("wake") else i)
     return out
+
+
+def input_sums(root: Path, tid: str, unread: bool = False) -> dict:
+    """{input id: sum} of what orch took in for this ticket. unread: only what no helper has read."""
+    with contextlib.suppress(Refused):
+        words = _words(_entry(root, tid)).items()
+        return {k: v["sum"] for k, v in words if v.get("sum") and not (unread and v.get("read"))}
+    return {}
+
+
+def as_noted(root: Path, tid: str, items: list[dict], unread: bool = False) -> list[dict]:
+    """The inputs as a helper or a person may read them (ORCH-6769). With the sandbox on a helper may have put
+    one into the file: one orch did not take in is from nobody, and no start prompt either.
+    unread: so is one that was read before and stands there as new. Not for a start prompt: a start that hung
+    is built again from what it just marked read."""
+    from orch import history, sandbox_door
+
+    def claims(i: dict) -> bool:
+        # a phone is a person too, whatever stands in `by` (runs._human_author)
+        return i.get("via") in ("start", "phone") or bool(i.get("phone")) or history.needs_proof(i.get("by"))
+
+    if not any(claims(i) for i in items) or not counts(root):
+        return items
+    sums = sandbox_door.inputs(tid, unread) if sandbox_door.limited() else input_sums(root, tid, unread)
+    return [
+        {**i, "by": history.UNRECORDED_BY, "via": None, "phone": None, "human": False}
+        if claims(i) and sums.get(i.get("id")) != _sum(i)
+        else i
+        for i in items
+    ]
 
 
 # ------------------------------------------------------------------ answers (ORCH-6679)
@@ -406,6 +440,101 @@ def _answers_change(root: Path, change) -> None:
         change(mine)
         doc[top] = mine
         config._write_private(p, doc)
+
+
+_ON: tuple[tuple | None, bool] = (None, False)
+
+
+def shown_counts(root: Path) -> bool:
+    """`counts` for what reads every ticket (a list, a page): read once while the settings stay."""
+    global _ON
+    from orch import addons
+
+    try:
+        p = addons.home() / "sandbox.json"
+        st = p.stat()
+        mark = (str(root), str(p), st.st_mtime_ns, st.st_size, st.st_ino)
+    except FileNotFoundError:
+        return False  # nobody ever set the sandbox here
+    except (OSError, Refused):
+        return counts(root)
+    if _ON[0] != mark:
+        _ON = (mark, counts(root))
+    return _ON[1]
+
+
+def recorded_sums(root: Path) -> dict:
+    """{ticket: {question id: {"sum", "over"?}}} of the answers orch recorded here: checksums, for a helper's
+    own view."""
+    out = {}
+    for tid, mine in _answers(root).items():
+        if isinstance(mine, dict):
+            sums = {
+                k: {n: v[n] for n in ("sum", "over", "said") if v.get(n)}
+                for k, v in mine.items()
+                if isinstance(v, dict) and v.get("sum")
+            }
+            if sums:
+                out[tid] = sums
+    return out
+
+
+def notes_of(root: Path, tid: object) -> dict:
+    """{question id: {"sum", "over"?}} noted for this ticket. A helper asks orch outside."""
+    from orch import sandbox_door
+
+    if not isinstance(tid, str):
+        return {}
+    got = sandbox_door.recorded(tid) if sandbox_door.limited() else _answers(root).get(tid)
+    if not isinstance(got, dict):
+        return {}
+    return {k: v for k, v in got.items() if isinstance(v, dict) and v.get("sum")}
+
+
+def recorded(notes: dict, q: dict) -> bool:
+    """Did orch record exactly this answer, so it may be shown as a person's (ORCH-6769)? notes: notes_of. One
+    that was replaced since only while the ticket says so: put back in place of the newer one it is none."""
+    noted = _note_of(notes, q)
+    if noted is None or noted["sum"] != _answer_sum(q):
+        return False
+    d = q.get("decision")
+    return not noted.get("over") or bool(isinstance(d, dict) and d.get("replaced_by"))
+
+
+def line_of(q: dict) -> str:
+    """The history line of an answer (tickets.answer)."""
+    return f"Answered {q.get('id')}: {q.get('answer')}"
+
+
+def _line_sum(by: object, text: object) -> str:
+    return hashlib.sha256(json.dumps([by, text]).encode()).hexdigest()[:16]
+
+
+def _said(had: dict, q: dict) -> list[str]:
+    """The lines of every answer to this question so far, the new one last."""
+    said = list(had.get("said") or [])
+    if said and had.get("sum") == _answer_sum(q):  # noted once more, not given once more
+        return said
+    return [*said, _line_sum(q.get("answered_by"), line_of(q))][-20:]
+
+
+def lines_of(notes: dict, now: list[dict]) -> Counter:
+    """How often each history line about an answer may be shown as a person's: as often as orch noted it.
+    now: the questions whose answer is recorded (all there is for one from before the sandbox was on)."""
+    out: Counter = Counter()
+    for noted in notes.values():
+        out.update(noted.get("said") or ())
+    for q in {str(q.get("id")): q for q in now}.values():  # a question written twice counts once
+        if not (notes.get(q.get("id")) or {}).get("said"):
+            out[_line_sum(q.get("answered_by"), line_of(q))] += 1
+    return out
+
+
+def line_recorded(left: Counter, h: dict) -> bool:
+    """Is this history line one of them? It is used up then: a copy of a real line is nobody's."""
+    k = _line_sum(h.get("by"), h.get("text"))
+    left[k] -= 1
+    return left[k] >= 0
 
 
 def _answer_sum(q: dict) -> str | None:
@@ -472,6 +601,9 @@ def answered(root: Path, tid: str, questions: list[dict]) -> None:
 
     def change(mine: dict) -> None:
         had = {k: {**v, "over": True} if k in olds else v for k, v in (mine.get(tid) or {}).items()}
+        for q in questions:  # the history lines of every answer it had, also one taken back since
+            if q.get("id") in new:
+                new[q["id"]]["said"] = _said(had.get(q["id"]) or {}, q)
         mine[tid] = {**had, **new}
 
     try:
