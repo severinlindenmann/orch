@@ -237,7 +237,7 @@ def set_again(root, r):
     lines += [
         "- logins and keys",
         "- the encrypted copy: orch sync copy on <folder>. It gets a new recovery code, write that one down.",
-        "Your private notes are not in the copy either.",
+        "Spaces and your private notes are not in the copy either.",
     ]
     if r["synced"]:
         lines.append(

@@ -156,6 +156,14 @@ def _run_reader(root: Path, mode: str, frm: dt.date | None = None, days: int = 7
         raise Refused("The calendar reader gave an answer orch cannot read. Try again.") from None
 
 
+def way_name(root: Path) -> str | None:
+    """The name of the way in the calendars come from; None: the Calendar app of this computer."""
+    source = store.part(root, "calendar")["source"]
+    if not source.startswith("way:"):
+        return None
+    return (ways_mod.found(root).get(source[4:]) or {}).get("name") or source[4:]
+
+
 def _run_way(root: Path, slug: str, frm: dt.date, days: int) -> dict:
     w = ways_mod.found(root).get(slug)
     if not w or w["part"] != "calendar":
@@ -183,8 +191,16 @@ def read(root: Path, frm: dt.date, days: int = 7) -> dict:
         _status(root, "stopped", str(e))
         raise
     if ans["status"] != "full":
-        _status(root, "permission", permission_words(ans["status"]))
-        raise Refused(permission_words(ans["status"]))
+        way = way_name(root)
+        # "Allow calendars" asks for this Mac's Calendar app: it helps no other source (ORCH-6751)
+        words = (
+            f"{way} may not read your calendars at the moment. Give it access where the calendars are, then try "
+            "again."
+            if way
+            else permission_words(ans["status"])
+        )
+        _status(root, "stopped" if way else "permission", words)
+        raise Refused(words)
     _status(root, "works", None)
     return ans
 
@@ -412,6 +428,7 @@ def set_source(root: Path, source: str) -> dict:
             raise Refused("Add Calendar first: orch personal add calendar")
         if source != p["source"]:
             p["cals"] = {}  # another source has other calendars: every one starts at nothing again
+            (store.base(root) / "calendar" / "status.json").unlink(missing_ok=True)  # it was about the other one
         p["source"] = source
 
     store.update_settings(root, apply)
@@ -545,6 +562,7 @@ def for_owner(root: Path, frm: dt.date, days: int = 7) -> dict:
         "overlaps": overlaps(ans),
         "moves": p["moves"],
         "note": ans["note"],
+        "way": way_name(root),
     }
     with _LOCK:
         _OWNER_CACHE[key] = (time.monotonic(), view)
@@ -597,6 +615,8 @@ def _status(root: Path, status: str, problem: str | None) -> None:
 def state(root: Path) -> dict:
     s = store._read_json(store.base(root) / "calendar" / "status.json", {})
     st = s.get("status") if s.get("status") in STATE_WORDS else "permission"
+    if st == "permission" and way_name(root):  # not read yet: the first look at the week says how it is
+        st = "works"
     return {
         "status": st,
         "words": STATE_WORDS[st],

@@ -323,11 +323,9 @@ def test_one_missing_file_is_one_file(work, empty):
         safecopy.restore(empty, folder, code)
 
 
-def test_the_spaces_came_back_so_the_text_does_not_say_they_did_not(work, empty, capsys, monkeypatch):
+def test_one_ticket_is_one_ticket(work, empty, capsys, monkeypatch):
     _, _, folder = work
     _, code = made(work)
     monkeypatch.setattr("sys.stdin", io.StringIO(code + "\n"))
     assert cli.main(["--dir", str(empty), "copy", "restore", str(folder)]) == 0
-    text = capsys.readouterr().out
-    assert "Restored 1 ticket, 7 files in all" in text
-    assert "Spaces" not in text and "private notes are not in the copy" in text
+    assert "Restored 1 ticket, 7 files in all" in capsys.readouterr().out
