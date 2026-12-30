@@ -20,7 +20,7 @@ function load() {
   return {c, asked, sent, page:() => text(c.settingsSparePage())};
 }
 const mac = {name:'spare-mac', ssh:'studio', sessions:2};
-const bad = {...mac, room:false, reached:false, line:'not reached (ssh: x)', help:'Look for a typing mistake in it.', swap:true};
+const bad = {...mac, room:false, line:'not reached (ssh: x)', help:'Look for a typing mistake in it.', swap:true};
 const doc = (computers, on = false) => ({computers, keys:['k'], accounts:['a'], notes:[], projects:[], chosen:{key:'k', account:'a', on}});
 const LOST = 'nothing is sent';
 
@@ -49,7 +49,7 @@ test('opening the page asks the computers only while sending is on', async () =>
 
 test('one computer that can be reached, also a full one, is enough', async () => {
   const {asked, page} = load(); page(); await asked[0].answer(doc([mac], true));
-  await asked[1].answer(doc([bad, {name:'full', ssh:'full', sessions:1, room:false, reached:true, line:'no room: busy'}], true));
+  await asked[1].answer(doc([bad, {name:'full', ssh:'full', sessions:1, room:false, help:null, line:'no room: busy'}], true));
   assert.ok(!page().includes(LOST));
 });
 
@@ -74,4 +74,13 @@ test('the swap is two ops of the person: add with the fields turned round, then 
   const {c, sent} = load();
   await c.spareSwap(bad);
   assert.deepEqual(sent, [['spare.add', {name:'studio', ssh:'spare-mac', sessions:2}], ['spare.remove', {name:'spare-mac'}]]);
+});
+
+test('a swap offered before a change is not kept until a new check offers it again', async () => {
+  const {c, asked, page} = load(); page(); await asked[0].answer(doc([mac], true));
+  await asked[1].answer(doc([bad], true));
+  const other = {name:'studio', ssh:'other', sessions:1};
+  await c.spareSend('spare.add', other, 'Added.');
+  await asked[2].answer(doc([mac, other], true));
+  assert.ok(!page().includes('can be reached as an address'));
 });

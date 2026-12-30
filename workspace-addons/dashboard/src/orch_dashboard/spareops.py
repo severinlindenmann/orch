@@ -23,7 +23,7 @@ def _asked(c: dict, computers: list[dict]) -> dict:
 
     seen = spare.look(c)
     free, line = spare.room_line(c, seen)
-    row = {"room": free, "line": line, "reached": bool(seen.get("ok")), "help": seen.get("help")}
+    row = {"room": free, "line": line, "help": seen.get("help")}
     if row["help"] and c["name"] != c["ssh"] and spare.NAME_RE.match(c["ssh"]):
         others = [x for x in computers if x["name"] != c["name"]]
         # never over another entry

@@ -139,14 +139,14 @@ def test_the_check_says_what_to_look_at_and_whether_the_fields_were_mixed_up(roo
     spare.add({"name": "attic", "ssh": "attic.example"})
     reach.add("studio")
     got = rows(root)
-    assert got["studio"]["reached"] is False and "typing mistake" in got["studio"]["help"]
+    assert "typing mistake" in got["studio"]["help"]
     assert got["studio"]["swap"] is True
     assert "swap" not in got["attic"]  # attic.example cannot be a short name: nothing to turn round
     # an offer, never a change
     assert [c["ssh"] for c in spare.load()[0]] == ["spare-studio", "attic.example"]
     reach.add("spare-studio")
     got = rows(root)["studio"]
-    assert got["reached"] and got["room"] and got["help"] is None and "swap" not in got
+    assert got["room"] and got["help"] is None and "swap" not in got
 
 
 @pytest.mark.parametrize(

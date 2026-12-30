@@ -26,10 +26,11 @@ function spareLoad(force = false, check = false) {
     if (route().kind === 'settings') render();
   });
 }
-// The plain list says nothing about reach: what the last check said stays, for a computer that did not change.
+// The plain list says nothing about reach: what the last check said stays, for a computer that did not change. Not the
+// swap: it depends on the other entries, so only a new check may offer it.
 function spareKeep(d) {
   const before = array(spareUi.data?.computers);
-  return {...d, computers:array(d.computers).map(c => ({...before.find(x => x.name === c.name && x.ssh === c.ssh && x.sessions === c.sessions), ...c}))};
+  return {...d, computers:array(d.computers).map(c => ({...before.find(x => x.name === c.name && x.ssh === c.ssh && x.sessions === c.sessions), swap:false, ...c}))};
 }
 async function spareSend(op, args, done) {
   const result = await settingsSend(op, args, 'spare');
@@ -127,7 +128,7 @@ function settingsSparePage() {
     : h('div', {className:'card-row'}, h('div', {className:'grow'}, aboutLoading('Loading the spare computers…', 2, 'spare-loading'))))];
   if (d.owner_only) return [h('div', {className:'card'}, h('div', {className:'card-row'}, settingsText('p', {className:'meta'}, 'Only the owner sees the spare computers.')))];
   const computers = array(d.computers), chosen = d.chosen, on = chosen?.on === true && computers.length > 0, busy = settingsBusy.has('spare');
-  const lost = on && computers.every(c => c.line && c.reached === false);
+  const lost = on && computers.every(c => c.help);
   const can = computers.length && array(d.accounts).length && array(d.keys).length;
   const why = !computers.length ? 'Add a computer first.' : !array(d.keys).length ? 'No sign-in key is stored in this workspace yet.' : !array(d.accounts).length ? 'Usage shows no account yet.' : '';
   const toggle = h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Send waiting build tickets', 'aria-checked':chosen?.on === true, 'data-key':'spare-switch', disabled:busy || (!chosen?.on && !can)});
