@@ -58,6 +58,8 @@ const MEASURE = () => {
   for (const s of all('F16', '.ui-native-select')) if (box(s).width > 2 || box(s).height > 2) bad.F16.push(`the hidden list under "${s.getAttribute('aria-label') || s.name}" is ${Math.round(box(s).width)} x ${Math.round(box(s).height)} px`);
   for (const t of all('F17', '.result[data-size=sm] .result-prtitle')) if (box(t).bottom > box(t.closest('.result-body')).bottom + 1) bad.F17.push(`"${words(t)}" is cut by ${Math.round(box(t).bottom - box(t.closest('.result-body')).bottom)} px`);
   inside('F18', '#g-narrow-tile .wall-acts :is(a,.btn)', '.wall-tile');   // a pinned tile beside an open pane (ORCH-6559)
+  // panes under 900 px stand one below the other (ORCH-6733)
+  for (const p of all('F19', '.panes')) if (innerWidth < 900) { const k = [...p.children].filter(seen); for (let i = 1; i < k.length; i++) if (box(k[i]).top < box(k[i - 1]).bottom - 1) bad.F19.push(`part ${i + 1} lies ${Math.round(box(k[i - 1]).bottom - box(k[i]).top)} px over part ${i}`); for (const c of k) if (c.scrollHeight > c.clientHeight + 1) bad.F19.push(`"${words(c)}" is cut`); }
   return bad;
 };
 
@@ -99,5 +101,36 @@ for (const engine of ENGINES) {
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
     assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Open dialog');
+  });
+  // ORCH-6733: the keyboard comes back after an open list closes by scrolling and after Copy with the clipboard refused;
+  // an open menu's sample (data-open="true") names no window.
+  test(`${engine}: the keyboard is not lost by scrolling under an open list or by Copy; an open menu sample gives no error`, { timeout: 120000 }, async t => {
+    const page = await browsers[engine].newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }), errors = [];
+    t.after(() => page.close());
+    page.setDefaultTimeout(100000);
+    page.on('pageerror', e => errors.push(String(e)));
+    await page.goto(base, { waitUntil: 'domcontentloaded', timeout: 100000 });
+    const list = page.locator('.ui-select-trigger:visible').first();
+    await list.scrollIntoViewIfNeeded();
+    await list.focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.ui-option:visible');
+    const y = await page.evaluate(() => scrollY);
+    await page.mouse.move(5, 400);
+    await page.mouse.wheel(0, 300);
+    await page.waitForFunction(() => !document.querySelector('.ui-select-trigger[aria-expanded=true]'));
+    assert.equal(await list.evaluate(b => b === document.activeElement), true, 'after scrolling the keyboard is not on the list');
+    await page.waitForFunction(was => scrollY > was, y);
+    const got = await page.evaluate(async () => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('refused')) } });
+      const b = document.createElement('button'); b.textContent = 'Copy path'; document.body.append(b); b.focus();
+      await UI.copyText('/a/b');
+      return document.activeElement === b;
+    });
+    assert.equal(got, true, 'after Copy the keyboard is not on the button');
+    await page.evaluate(() => document.querySelectorAll('[data-open="true"]').forEach(el => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))));
+    await page.waitForTimeout(50);
+    // WebKit reports the closed frame of the app sample as an error of the page: not ours
+    assert.deepEqual(errors.filter(e => !/sandboxed/.test(e)), []);
   });
 } });

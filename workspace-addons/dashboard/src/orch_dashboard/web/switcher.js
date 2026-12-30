@@ -176,7 +176,7 @@
       kids.push(show);
     } else if (r.saved || (r.hide && !r.here)) {
       const more = n('button', {className: 'btn ghost icon sm sw-more', type: 'button', 'aria-label': 'More for ' + r.name, 'aria-haspopup': 'menu',
-        'aria-expanded': String(S.rowMenu === r.key), 'data-more': r.key}, '⋯');
+        'aria-expanded': String(S.rowMenu === r.key), 'data-more': r.key, 'data-saved': r.saved ? r.saved.id : null}, '⋯');  // the saved place's id: land() finds its row
       more.onclick = e => { e.stopPropagation(); S.rowMenu = S.rowMenu === r.key ? null : r.key; draw(); };
       kids.push(more);
     } else kids.push(n('span', {className: 'sw-more-gap', 'aria-hidden': 'true'}));  // the marks stay in one column
@@ -378,7 +378,7 @@
   // draw() replaces every row: the keyboard goes on at the "…" of this place, or at the first row when it is gone
   function land(id) {
     if (!menu) return;
-    ([...menu.querySelectorAll('[data-more]')].find(b => b.getAttribute('data-more') === id) || menu.querySelector('[role=menuitem]'))?.focus({preventScroll: true});
+    ([...menu.querySelectorAll('[data-more]')].find(b => [b.getAttribute('data-more'), b.getAttribute('data-saved')].includes(id)) || menu.querySelector('[role=menuitem]'))?.focus({preventScroll: true});
   }
 
   function removePlace(p) {
@@ -439,7 +439,7 @@
       if (!r.ok) { f.error = r.why; draw(); return; }
       if (!save(r.list)) { refused(); return; }
       S.form = null; S.step = null;
-      draw();
+      draw(); land(r.place.id);
       toast('Saved ' + r.place.name);
     };
     setTimeout(() => address.focus(), 0);
@@ -501,7 +501,14 @@
       n('p', {className: 'meta'}, 'Addresses that only work on this computer are not included' + (locals.length ? ' (' + locals.join(', ') + ').' : '.')));
   }
 
+  // Every step (Save, Cancel, Keep, Not now) draws the menu again: the keyboard stays in it, never on nothing (ORCH-6733).
+  // The callers that know a better place (land, a field) go on from here.
   function draw() {
+    const had = !!menu && menu.contains(document.activeElement);
+    drawMenu();
+    if (had && menu && document.activeElement === document.body) (menu.querySelector('[role=menuitem]') || menu.querySelector('button'))?.focus({preventScroll: true});
+  }
+  function drawMenu() {
     if (!menu) return;
     dropRowMenu();
     const back = title => {
