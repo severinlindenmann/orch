@@ -534,13 +534,30 @@ def count(root: Path, places: bool = False, spare: bool = False) -> int:
     for ticket, v in registry(root).items():
         if places and any(e.get("spare") is True for e in v["paths"]) != spare:
             continue
-        if places and _ticket_closed(root, ticket) and not _alive_here(root, ticket):
+        if places and _holds_no_place(root, ticket):
             continue
         if _is_multi(v["paths"]):  # one copy folder, however many projects it holds
             n += Path(v["paths"][0]["path"]).parent.is_dir()
         else:
             n += sum(Path(e["path"]).is_dir() for e in v["paths"])
     return n
+
+
+def _holds_no_place(root: Path, ticket: str) -> bool:
+    """No helper is on the ticket and it is closed, or it waits or is in Review (ORCH-6786: such tickets
+    filled every place while helpers were free). The second only while the limit follows the helpers at
+    once: a number the person set counts every open ticket's copy."""
+    if _alive_here(root, ticket):
+        return False
+    if _ticket_closed(root, ticket):
+        return True
+    if config.copies_max_set(root):
+        return False
+    try:
+        t = tickets.load(root, ticket)
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(t, dict) and t.get("status") in ("waiting", "review")
 
 
 @contextlib.contextmanager
