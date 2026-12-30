@@ -26,8 +26,6 @@ def build() -> dict:
 
     out = {}
     for name in sorted(d.name for d in (ROOT / "workspace-addons").iterdir() if (d / "src").is_dir()):
-        if not list((ROOT / "workspace-addons" / name).glob("src/*/orch-addon.toml")):
-            continue  # a package no workspace can turn on yet
         m = addons.folder_manifest(ROOT / "workspace-addons" / name)
         m = dict(m)
         where = m.pop("dir")  # the manifest's own folder: its schema files sit next to it

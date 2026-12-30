@@ -143,7 +143,7 @@ SERVER_CONTRACTS = (
     r"contracts/(look|relay-api|relay-signin|publish-api|crypto|msgsig|tool-alert|blocks|chat-groups|transcription"
     r"|message-standard|relay-partners|mcp-return|mcp-shared|common)[^/]*$"
     r"|contracts/(message|message-v2|phone-api|workspaces|subscriber-event)\.schema\.json$"
-    r"|contracts/(look|vectors|review|examples/message)/|contracts/examples/ticket/valid-refs\.json$"
+    r"|contracts/reach[^/]*$|contracts/(look|vectors|review|examples/message)/|contracts/examples/ticket/valid-refs\.json$"
 )
 # The relay path outside relay/ (ORCH-2552): ci.yml's filter w2w. A group that changes it runs the workspace-to-workspace
 # flows MSG-A to MSG-G on GitHub (e2e-w2w.yml: they need the built relay), so it is never checked here alone.

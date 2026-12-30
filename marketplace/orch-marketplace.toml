@@ -110,3 +110,9 @@ name = "fleet"
 path = "workspace-addons/fleet"
 tier = "orch"
 why = "Preview: sets up a Linux server and its workspaces from one file; not finished yet"
+
+[[addon]]
+name = "network-reach"
+path = "workspace-addons/network-reach"
+tier = "orch"
+why = "Only for work in a customer's network, with their written ok"

@@ -1,5 +1,5 @@
 'use strict';
-// ORCH-6409: Settings > Spare computers. What `python -m orch.spare add/remove/list/use` did, as clicks. The list and
+// ORCH-6409: Settings > Computers (its second half: settings-reach.js). What `python -m orch.spare add/remove/list/use` did, as clicks. The list and
 // the choices come from GET /api/spare (the owner's session only); every change is one spare.* op, which the core
 // takes only from a signed-in person. Room is asked over ssh, so only on a click.
 // Mockup: workspace-addons/dashboard/mockup/settings/settings-spare.html.
@@ -127,10 +127,11 @@ function settingsSparePage() {
           settingsText('p', {className:'meta', 'data-key':'spare-chosen'}, chosen ? 'Key ' + chosen.key + ' · account ' + chosen.account : 'Not chosen yet.')),
         choose)),
     h('div', {className:'stack', 'data-key':'spare-list'},
-      h('div', {className:'row between'}, h('h3', {className:'set-sub'}, 'Computers'), h('div', {className:'row'}, check, add)),
+      h('div', {className:'row between'}, h('h3', {className:'set-sub'}, 'Your spare computers'), h('div', {className:'row'}, check, add)),
       h('div', {className:'card'}, computers.length ? computers.map(spareComputer)
         : h('div', {className:'card-row'}, settingsText('p', {className:'meta'}, 'No spare computer yet.')))),
     spareUi.failed ? settingsText('p', {className:'meta warn', role:'alert'}, 'This list could not be refreshed. Reload the page.') : null,
     array(d.notes).map(n => settingsText('p', {className:'meta warn'}, n)),
+    typeof settingsReach === 'function' ? settingsReach() : null,
   ].flat().filter(Boolean);
 }
