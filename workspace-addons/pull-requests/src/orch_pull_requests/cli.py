@@ -18,6 +18,7 @@ from .picture import block_now, block_text, picture
 from .store import FINISHED, MERGED, Refused
 
 POLL_SECS = 15
+QUEUE_GOES_ON = "The merge queue still merges what is in line. To hold it too: orch pause"
 LOOK_EVERY = 4  # `--wait` asks GitHub itself every LOOK_EVERY polls (a minute) whether a waiting one merged
 
 
@@ -568,7 +569,13 @@ def _switch_cmd(args, root: Path) -> int:
         return 0
     if args.cmd == "stop":
         stopped = service.stop(root)
-        say({"stopped": stopped}, "Merge when green watcher stopped." if stopped else "It was not running.")
+        got = {"stopped": stopped}
+        text = "Merge when green watcher stopped." if stopped else "It was not running."
+        # the runner is no service and works on (it holds a checked group); the stop of a restart needs no word
+        if os.environ.get("ORCH_SERVICE_RESTART") != "1" and store.needs_runner(root) and runner_alive(root):
+            got["warning"] = QUEUE_GOES_ON
+            text += f" {QUEUE_GOES_ON}"
+        say(got, text)
         return 0
     pid = service.running_pid(root)
     say(
