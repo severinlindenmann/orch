@@ -62,10 +62,40 @@ def _shown(pulled: dict) -> dict:
     return {**pulled, "view": view}
 
 
+def _mask_chat(state: dict) -> None:
+    """A copy can leave this computer (publish): the Chat's previews, History lines and link cards stay masked
+    there (ORCH-6743), wherever in the chat data they sit (the chats list and the days carry their own)."""
+    try:
+        from orch import phone_view
+    except ImportError:
+        return
+
+    def walk(v) -> None:
+        if isinstance(v, list):
+            for x in v:
+                walk(x)
+            return
+        if not isinstance(v, dict):
+            return
+        if v.get("kind") == "reference" and "url" in v:
+            url = str(v.get("url") or "")
+            v["url"] = phone_view.safe_url(url) or ""
+            v["title"] = phone_view._clip(str(v.get("title") or url), 120)
+        for key in ("preview", "last"):  # one-line cuts of a message
+            if isinstance(v.get(key), str):
+                v[key] = phone_view._clip(v[key], 120)
+        for x in v.values():
+            walk(x)
+
+    walk(state.get("chat"))
+    walk(state.get("ticket_chats"))
+
+
 def render_snapshot(root: Path, with_addons: bool = False, orch_bin: str | None = None) -> str:
     """Return the snapshot as one HTML string (css, js, logo and data inline)."""
     orch_bin = orch_bin or _env_bin()
     state = load_state(root, orch_bin=orch_bin, with_addons=with_addons)
+    _mask_chat(state)
     if with_addons:  # the user asked: add-on tabs go along, each with its pulled view
         puller = ViewPuller(root, orch_bin)
         state["views"] = {

@@ -180,3 +180,16 @@ def test_a_rule_on_a_folder_monitor_does_not_know_is_refused(env, capsys):
     got = capsys.readouterr()
     assert "test-homes" in got.out + got.err
     assert store.own_rules(env["root"])[0] == []
+
+
+def test_what_happened_names_a_rule_that_was_removed(env, monkeypatch):
+    """ORCH-6729: it said "r_841ef553."."""
+    from orch_monitor import charts
+
+    monkeypatch.setattr(cli, "is_person", lambda who: True)
+    root, r = env["root"], _rule(env)
+    store.audit(root, {"rule": r["id"], "do": "tell"})
+    store.audit(root, {"rule": "r_gone000000", "do": "tell"})  # a removal whose line is gone
+    assert cli.main(["rule", "remove", r["id"]]) == 0
+    texts = [i["title"] for i in charts.actions_list(store.actions(root), {})["items"]]
+    assert texts == ["A rule that was removed.", "Many browsers."]

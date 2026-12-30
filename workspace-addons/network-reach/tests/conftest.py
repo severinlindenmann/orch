@@ -22,6 +22,8 @@ def own_home(tmp_path, monkeypatch):
     d = tmp_path / "home"
     d.mkdir()
     monkeypatch.setattr(Path, "home", lambda: d)
+    (tmp_path / "machine").mkdir()
+    monkeypatch.setenv("ORCH_MACHINE_DIR", str(tmp_path / "machine"))  # never the real /var/tmp
     return d
 
 

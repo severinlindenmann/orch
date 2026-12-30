@@ -97,9 +97,10 @@ def run(argv: list[str], c: computer.Computer) -> None:
     elif a.what == "check":
         link.check(c, link.Relay.of(c), input, print)
     elif a.what == "run":
+        relay = link.Relay.of(c)  # refuses a computer that belongs to no workspace, before anything is said
         print("Taking commands. Stop with Ctrl+C; switch off with: orch-reach off")
         with contextlib.suppress(KeyboardInterrupt):
-            link.Service(c, link.Relay.of(c)).run()
+            link.Service(c, relay).run()
         return
     elif a.what == "status":
         print(computer.settings_text(c))

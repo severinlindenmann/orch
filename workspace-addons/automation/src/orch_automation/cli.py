@@ -902,7 +902,8 @@ def _role_cmd(args, root: Path, out) -> int:
 
 
 def _role_schedule(root: Path, t: dict) -> dict:
-    """The Repeats tab in words: how it repeats, the next three times (none while paused), quick check, time limit."""
+    """The Repeats tab in words: how it repeats, the next three times (none while paused or while it waits for an answer), quick check, time limit."""
+    from . import fixcheck
     from .loop import script_of, time_limit
 
     sched = (t.get("ext") or {}).get("automation") or {}
@@ -911,8 +912,9 @@ def _role_schedule(root: Path, t: dict) -> dict:
     )
     tz = plain.zone(sched.get("tz")) or plain.zone(plain.workspace_tz(root))
     paused = sched.get("paused") is True
+    asks = fixcheck.waits_for_answer(root, t)
     nxt: list[str] = []
-    if cron and not paused:
+    if cron and not paused and not asks:
         at = datetime.now(UTC)
         for _ in range(3):
             at = next_after(cron, at, tz)
@@ -923,6 +925,7 @@ def _role_schedule(root: Path, t: dict) -> dict:
         "repeats": cron_human(cron, tz, local=tz) if cron else None,
         "cron": cron,
         "paused": paused,
+        "asks": asks,
         "next": nxt,
         "quick": "on" if sched.get("when_changed") else "off" if sched.get("when_changed_off") else "none",
         "time_limit": time_limit(t),
