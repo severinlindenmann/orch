@@ -384,13 +384,14 @@ def as_noted(root: Path, tid: str, items: list[dict], unread: bool = False) -> l
     from orch import history, sandbox_door
 
     def claims(i: dict) -> bool:
-        return i.get("via") == "start" or history.needs_proof(i.get("by"))
+        # a phone is a person too, whatever stands in `by` (runs._human_author)
+        return i.get("via") in ("start", "phone") or bool(i.get("phone")) or history.needs_proof(i.get("by"))
 
     if not any(claims(i) for i in items) or not counts(root):
         return items
     sums = sandbox_door.inputs(tid, unread) if sandbox_door.limited() else input_sums(root, tid, unread)
     return [
-        {**i, "by": history.UNRECORDED_BY, "via": None}
+        {**i, "by": history.UNRECORDED_BY, "via": None, "phone": None, "human": False}
         if claims(i) and sums.get(i.get("id")) != _sum(i)
         else i
         for i in items
