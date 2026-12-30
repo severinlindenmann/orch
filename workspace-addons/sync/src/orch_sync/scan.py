@@ -21,7 +21,7 @@ PATTERNS = {
     "private-key": rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
     # the last one: a GitHub App's token since 2 Oct 2026, ghs_<app number>_<JWT>
     "github-token": rb"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"
-    rb"|ghs_\d++_eyJ[A-Za-z0-9_.-]{20,}+)",
+    rb"|ghs_\d++_eyJ[A-Za-z0-9_-]{10,}+(?:\.[A-Za-z0-9_-]++)*+)",
     "api-key": rb"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}",
     "aws-key": rb"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])",
     # Slack bot, user, app-level (xapp-), refresh (xoxe-, xoxe.xoxp-) and client (xoxc-) tokens, as orch.secretscan
