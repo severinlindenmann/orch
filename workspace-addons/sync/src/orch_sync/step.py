@@ -981,6 +981,21 @@ def _note_arrived(root, path, current, data):
         )
 
 
+def _note_synced(root, current, data, remote):
+    """With the helper sandbox on, orch goes by its own note: a Done from another computer and a question that got a
+    new number are noted before the file has them (startnote.synced). A lock that is busy: the next pass tries again.
+    """
+    from orch import startnote
+
+    if not hasattr(startnote, "synced"):  # an older orch
+        return
+    try:
+        startnote.synced(root, json.loads(current) if current else None, json.loads(data), remote)
+    except (repo.CoreRefused, OSError):
+        if not startnote.unreadable(root):  # a damaged note: nothing counts until a person looks
+            raise Busy("the sandbox's note: busy") from None
+
+
 def apply(root, old, new, state, merges=None):
     before, after = entries(root, old), entries(root, new)
     changed = sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
@@ -1037,6 +1052,9 @@ def apply(root, old, new, state, merges=None):
             if data is not None and current not in (None, previous) and paths.TICKET.fullmatch(path):
                 data = hiding.restore(root, path, data, current)
             plan.append((path, p, current, data))
+        for path, _, current, data in plan:
+            if data is not None and paths.TICKET.fullmatch(path):
+                _note_synced(root, current, data, (merges or {}).get(path, {}).get("remote"))
         for path, p, current, data in plan:
             if (p.read_bytes() if p.is_file() else None) != current:
                 raise Busy(f"{path}: busy")  # a plain file writer slipped in since the check

@@ -4151,8 +4151,14 @@ def sync(root: Path) -> None:
                 for t in tickets.list_all(root):
                     r = t.get("ext", {}).get("relay", {})
                     gt = r.get("group_task") if isinstance(r, dict) else None
-                    if isinstance(gt, dict) and gt.get("delegate") == did:
+                    if (
+                        isinstance(gt, dict)
+                        and gt.get("delegate") == did
+                        and startnote.from_here(root, t, j["host"], did)
+                    ):
                         tid = t["id"]
+                        if t.get("status") == "done" and not startnote.accepted_here(root, t):
+                            break  # ORCH-6697: a helper wrote that into the file
                         status = _status_of(root, t)
                         if t.get("status") == "review":
                             # not accepted by the member's person yet: stay working, one generic note

@@ -17,7 +17,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from orch import diag, history, net, relay_space, secretscan, tickets
+from orch import diag, history, net, relay_space, secretscan, startnote, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -689,7 +689,8 @@ def ticket_line(root: Path, tid: str | None) -> dict | None:
     if t.get("key"):
         line["key"] = relay._line(t["key"], 20)
     full = str(t.get("summary") or "")  # the summary only (written to be read): never the description
-    if about := relay._line(full, TICKET_LINE_MAX):
+    about = relay._line(full, TICKET_LINE_MAX)
+    if about and not startnote.words_wait(root, t):  # ORCH-6697: a group task's words wait for the accept
         line["summary"] = about
     try:  # the whole texts: a secret cut at the end still counts
         relay.scan_outgoing(root, {**line, "title": str(t.get("title") or ""), "summary": full})
