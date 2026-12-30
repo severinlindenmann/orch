@@ -13,9 +13,9 @@ says so. orch's own notices to the helper (its start text, "New input on ...") a
 come from the ticket, where orch keeps them. Each answer is kept while the file stays the same, so polling panes
 read a long conversation only when it grew.
 
-What looks like a key, token or password, and every stored key value of the workspace, is shown as [hidden]
-(ORCH-2352, security L3 of #3328): the same scrub the phone view uses, so a secret the helper printed does not
-land on a shared screen or in a screenshot (R5.2).
+Everything is shown as the helper wrote and printed it, keys, tokens and whole links included (ORCH-6743, the
+owner's call): the Chat is for the signed-in person. What leaves this computer over the relay is scrubbed where
+it is sent, not here.
 """
 
 from __future__ import annotations
@@ -30,8 +30,6 @@ TEXT = 4000  # characters of one turn; a longer one says "long" and "Show all" r
 STEPS = 50  # steps shown per answer (failed and running ones first kept); the rest is counted
 RESULTS = 12  # results shown per answer
 LINE = 400  # characters of one shown output line
-SHOW_MAX = 20000  # characters of one answer Show all can show (the scrub's own limit, phone_view.TEXT_CUT)
-TOO_LONG = "The rest of this answer is too long to show here."
 CMD = 4000  # characters of a shown command
 CARDS = 20  # subagent cards shown, the newest (ORCH-3564)
 _CACHE: dict[tuple, tuple[dict, float | None]] = {}  # key -> (answer, kept until: see talk)
@@ -60,18 +58,6 @@ def _cut(text: str) -> str:
     return text if len(text) <= TEXT else text[: TEXT - 1].rstrip() + "…"
 
 
-def _safe(text: str, hide) -> str:
-    """One turn's text with secrets as [hidden], in the phone view's order (phone_view._clip): the stored
-    values on the raw text, the pattern scrub, the stored values again (cleaning can join a split value), all
-    on the whole turn before any cut. A scrub that fails shows nothing of the turn, never the raw text."""
-    try:
-        from orch import phone_view
-
-        return hide.hide_text(phone_view.redact(hide.hide_text(text)))
-    except Exception:  # noqa: BLE001 - never a pass
-        return "[hidden]"
-
-
 def _ticket_file(root: Path, tid: str, r: dict) -> bool:
     """A result file of this ticket that is there now: inside its artifacts or evidence folder, no link on the way,
     never a secrets or key file."""
@@ -94,9 +80,9 @@ def _ticket_file(root: Path, tid: str, r: dict) -> bool:
         return False
 
 
-def _step_out(s: dict, safe, root: Path | None = None) -> dict:
+def _step_out(s: dict, root: Path | None = None) -> dict:
     out = {k: s[k] for k in ("id", "at", "state") if s.get(k) is not None}
-    out["words"] = safe(str(s.get("words") or "Used a tool"))
+    out["words"] = str(s.get("words") or "Used a tool")
     for k in ("exit", "plus", "minus", "out_lines", "end"):
         if s.get(k) is not None:
             out[k] = s[k]
@@ -109,62 +95,47 @@ def _step_out(s: dict, safe, root: Path | None = None) -> dict:
         from orch_dashboard import chatfiles
 
         where = chatfiles.shown(root, str(s["path"]))
-        p = safe(where["path"])
-        if "[hidden]" not in p:
-            out["file"] = {**where, "path": p}
-            if where.get("outside") or not chatfiles.allowed(p):
-                out["file"]["locked"] = True  # listed by name, never opened (a key-like or hidden file)
-            elif s.get("change"):
-                out["change"] = True
+        out["file"] = dict(where)
+        if where.get("outside") or not chatfiles.allowed(where["path"]):
+            out["file"]["locked"] = True  # listed by name, never opened (a key or dot file)
+        elif s.get("change"):
+            out["change"] = True
     if s.get("url"):
-        u = safe(str(s["url"]))
-        if u == s["url"] and u.startswith(("https://", "http://")):
+        u = str(s["url"])
+        if u.startswith(("https://", "http://")):
             out["url"] = u
-    # secrets are hidden on the whole text first, then it is cut for showing
     if s.get("cmd"):
-        c = safe(s["cmd"])
+        c = s["cmd"]
         out["cmd"] = c if len(c) <= CMD else c[: CMD - 1] + "…"
     if s.get("out"):
-        out["out"] = "\n".join(
-            x if len(x) <= LINE else x[: LINE - 1] + "…" for x in safe(s["out"]).split("\n")
-        )
+        out["out"] = "\n".join(x if len(x) <= LINE else x[: LINE - 1] + "…" for x in s["out"].split("\n"))
     n = s.get("note")
     if isinstance(n, dict) and isinstance(n.get("kind"), str):
-        out["note"] = _note_out(n, safe)
+        out["note"] = _note_out(n)
     t = s.get("test")
     if isinstance(t, dict):
         out["test"] = {
             "passed": t["passed"],
             "failed": t["failed"],
-            "names": [safe(n) for n in t.get("names") or []],
+            "names": list(t.get("names") or []),
         }
     return out
 
 
-_NOTE_FIXED = {"kind", "sev", "what", "fixed", "ok", "new", "by"}  # a program's own words, never the helper's
+def _note_out(n: dict) -> dict:
+    """A step's note (ORCH-3275: orch said no, a handover, a ticket changed, ...) without "src", the whole text it
+    was taken from."""
 
-
-def _note_out(n: dict, safe) -> dict:
-    """A step's note (ORCH-3275: orch said no, a handover, a ticket changed, ...) with every text scrubbed.
-    The scrub runs on the whole text the note was taken from ("src"): when it hid anything there, the note's
-    own texts are left out too (a key cut away from its label would no longer look like a key)."""
-    src = n.get("src")
-    dirty = isinstance(src, str) and safe(src) != src
-
-    def clean(v, key=""):
-        if isinstance(v, str):
-            if dirty and key not in _NOTE_FIXED:
-                return "[hidden]"
-            return safe(v)
-        if isinstance(v, bool) or v is None or isinstance(v, (int, float)):
+    def clean(v):
+        if isinstance(v, (str, bool, int, float)) or v is None:
             return v
         if isinstance(v, list):
-            return [clean(x, key) for x in v[:20]]
+            return [clean(x) for x in v[:20]]
         if isinstance(v, dict):
-            return {str(k): clean(x, str(k)) for k, x in v.items() if k != "src"}
+            return {str(k): clean(x) for k, x in v.items() if k != "src"}
         return None
 
-    return clean({k: v for k, v in n.items() if k != "src"})
+    return clean(n)
 
 
 def _pick_steps(steps: list[dict]) -> tuple[list[dict], int]:
@@ -177,7 +148,7 @@ def _pick_steps(steps: list[dict]) -> tuple[list[dict], int]:
     return [steps[i] for i in keep], len(steps) - len(keep)
 
 
-def _answer(root: Path, tid: str, turn: dict | None, steps: list[dict], seen: set, safe) -> dict:
+def _answer(root: Path, tid: str, turn: dict | None, steps: list[dict], seen: set) -> dict:
     """One helper answer: its words, the steps before it and what they made (each result once per session)."""
     out: list[dict] = []
     for s in steps:
@@ -189,12 +160,12 @@ def _answer(root: Path, tid: str, turn: dict | None, steps: list[dict], seen: se
                 item = {
                     "kind": "file",
                     "where": r["where"],
-                    "name": safe(r["name"]),
+                    "name": r["name"],
                     "at": s.get("end") or s.get("at"),
                 }
             else:
-                url = safe(str(r.get("url") or ""))
-                if not url.startswith(("https://", "http://")) or "[hidden]" in url.split("#")[0]:
+                url = str(r.get("url") or "")
+                if not url.startswith(("https://", "http://")):
                     continue
                 key = ("url", url)
                 item = {"kind": r["kind"], "url": url, "at": s.get("end") or s.get("at")}
@@ -205,7 +176,7 @@ def _answer(root: Path, tid: str, turn: dict | None, steps: list[dict], seen: se
     shown, hidden = _pick_steps(steps)
     a: dict = {"w": "h", "text": "", "at": None}
     if turn is not None:
-        text = safe(turn["text"])
+        text = turn["text"]
         a = {"w": "h", "text": _cut(text), "at": turn.get("at"), "id": turn.get("id")}
         if len(text) > TEXT:
             a["long"] = True
@@ -217,7 +188,7 @@ def _answer(root: Path, tid: str, turn: dict | None, steps: list[dict], seen: se
         a["at"] = steps[-1].get("end") or steps[-1].get("at")
         a["working"] = any(s.get("state") == "running" for s in steps)
     if steps:
-        a["steps"] = [_step_out(s, safe, root) for s in shown]
+        a["steps"] = [_step_out(s, root) for s in shown]
         if hidden:
             a["steps_more"] = hidden
     if out:
@@ -253,24 +224,6 @@ def _launched(root: Path, tid: str) -> dict:
         return {}
 
 
-def scrubber(root: Path):
-    """A function that hides secrets in a text the way the Chat's steps are hidden, or None when the stored keys
-    cannot be read (then nothing is shown)."""
-    hide = _hider(root)
-    if hide is None:
-        return None
-    return lambda text: _safe(text, hide)
-
-
-def _hider(root: Path):
-    try:
-        from orch import phone_results
-
-        return phone_results.value_hider(root)
-    except Exception:  # noqa: BLE001 - no stored keys readable: no conversation
-        return None
-
-
 def talk(root: Path, tid: str) -> dict:
     """{"available", "turns": [{w: "h"|"y", text, at, id?, long?, steps?, steps_more?, out?, working?}, and the
     subagent cards {w: "n", at, end?, since?, name, engine, state, teaser, text, tech?} after them], "more"},
@@ -295,16 +248,6 @@ def talk(root: Path, tid: str) -> dict:
     h = session_steps.read(cur[0], cur[1], root=root)
     if not h["found"]:
         return dict(NONE)
-    hide = _hider(root)
-    if hide is None:  # the stored keys cannot be read: no conversation (the Chat shows the ticket's summary)
-        return dict(NONE)
-    memo: dict[str, str] = {}
-
-    def safe(text: str) -> str:
-        if text not in memo:
-            memo[text] = _safe(text, hide)
-        return memo[text]
-
     # (kind, turn, steps): a person's message, or an answer with the steps before it (no words: the helper is
     # still at it, or stopped before it said something)
     groups: list[tuple[str, dict | None, list[dict]]] = []
@@ -321,7 +264,7 @@ def talk(root: Path, tid: str) -> dict:
             if got is not None:
                 # shown from its launch on (the running card it turns into), else from the notice
                 start = launched.get("s" + got["tool"][-40:]) if got.get("tool") else None
-                notices.merge(cards, got, it.get("at"), safe)
+                notices.merge(cards, got, it.get("at"))
                 c = next(c for c in cards if (got.get("task") or got.get("tool")) in c["_keys"])
                 if start and (not c.get("at") or start < c["at"]):
                     c["at"] = start
@@ -340,12 +283,12 @@ def talk(root: Path, tid: str) -> dict:
     turns = []
     for w, it, steps in groups[-TURNS:]:
         if w == "y":
-            turns.append({"w": "y", "text": _cut(safe(it["text"])), "at": it.get("at")})
+            turns.append({"w": "y", "text": _cut(it["text"]), "at": it.get("at")})
         else:
-            turns.append(_answer(root, tid, it, steps, seen, safe))
+            turns.append(_answer(root, tid, it, steps, seen))
     agents = _launched(root, tid)
     now = time.time()
-    notices.running(cards, agents, safe, now)
+    notices.running(cards, agents, now)
     ends = [
         a["since"] + notices.RUNNING_MAX
         for a in agents.values()
@@ -366,7 +309,7 @@ def talk(root: Path, tid: str) -> dict:
 
 
 def turn_text(root: Path, tid: str, turn: str) -> dict:
-    """{"found", "text"}: the whole text of one answer of the session in use (Show all), secrets hidden."""
+    """{"found", "text"}: the whole text of one answer of the session in use (Show all)."""
     try:
         from orch import session_steps
 
@@ -377,13 +320,7 @@ def turn_text(root: Path, tid: str, turn: str) -> dict:
         h = session_steps.read(cur[0], cur[1], root=root)
     except Exception:  # noqa: BLE001 - as talk
         return {"found": False, "text": ""}
-    hide = _hider(root)
     hit = next((x for x in h["items"] if x["t"] == "turn" and x.get("id") == turn), None)
-    if hit is None or hide is None:
+    if hit is None:
         return {"found": False, "text": ""}
-    text = _safe(hit["text"], hide)
-    if len(hit["text"]) > SHOW_MAX:
-        # the scrub looks at this much of one text and hides the rest (never split: a secret across a cut
-        # would slip through); say so plainly
-        text += "\n\n" + TOO_LONG
-    return {"found": True, "text": text}
+    return {"found": True, "text": hit["text"]}
