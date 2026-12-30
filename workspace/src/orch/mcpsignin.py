@@ -287,6 +287,17 @@ def asked(rec: dict, t: dict) -> bool:
     return rec.get("kind") == "token" or same_scopes(chosen, t.get("scopes"))
 
 
+def end_other_scopes(root: Path, name: str, server: dict) -> None:
+    """A person said OK to an entry with other scopes than its sign-in asked for: that sign-in ends now, for a
+    run already going too, whatever the list says later (ORCH-4563)."""
+    if read(root, name) is None:
+        return
+    with lock(root, name):
+        rec = read(root, name)
+        if rec and bound(rec, {"source": "workspace", "where": where(server)}) and not asked(rec, server):
+            _save(root, {**rec, "state": AGAIN})
+
+
 # ---------------------------------------------------------------------------------- pasting a token
 
 

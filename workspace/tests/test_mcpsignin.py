@@ -683,6 +683,16 @@ def test_a_running_door_stops_using_the_broad_sign_in(two, web):
     assert up.signin()["access_token"] == TOKEN
 
 
+def test_the_ok_for_other_scopes_ends_the_old_sign_in_for_good(two, web):
+    """An entry put back in the file afterwards does not bring the broad sign-in back."""
+    web()
+    before = mcpsignin.target(two, "docs")
+    _sign_in(two)
+    _scoped(two, "read")
+    _scoped(two, ok=False)
+    assert mcpsignin.usable(two, "docs", before)[0] is None
+
+
 def test_other_things_of_the_entry_do_not_end_its_sign_in(two, web):
     web()
     _scoped(two, "read", "write")

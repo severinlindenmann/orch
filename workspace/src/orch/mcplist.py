@@ -763,6 +763,9 @@ def approve(
     if program:
         _set_ok(root, name, program_version(program), "admin_ok")
     else:
+        from orch import mcpsignin
+
+        mcpsignin.end_other_scopes(root, name, shape(raw)[0])  # first: no OK while the old one still counts
         _set_ok(root, name, v)
     return {"name": name, "version": v, "server": raw}
 
