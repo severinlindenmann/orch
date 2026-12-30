@@ -16,7 +16,7 @@ from orch import tickets
 root = Path.cwd()
 for tid in sys.argv[1:]:
     t = tickets.load(root, tid)
-    t["runs"] = [{"id": "r_ft05" + tid[-4:], "agent": "claude", "by": "human:me", "started": tickets.now()}]
+    t["runs"] = [{"id": "r_ft05" + tid[-4:], "agent": "standin", "by": "human:me", "started": tickets.now()}]
     tickets.write(root, t)
 `, ...ids);
     const live = { name: 'focus', label: 'Focus', icon: 'target', active: true, removable: true, shipped: false,
