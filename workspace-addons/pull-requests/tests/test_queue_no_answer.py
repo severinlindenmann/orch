@@ -4,6 +4,7 @@ because GitHub did not say which login gh uses. And `orch pause` holds the queue
 from __future__ import annotations
 
 import json
+import threading
 import time
 
 import pytest
@@ -233,6 +234,47 @@ def test_a_persons_merge_of_a_proved_change_waits_for_the_end_of_the_pause(ws):
     resume_after(r, ws, 4, lambda: then.append(gh.prs[3].get("state", "OPEN")))
     r.run()
     assert then == [None, "OPEN"] and states(ws) == {3: "merged"} and tries(ws) == []
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_a_group_on_top_waits_out_a_pause_but_not_a_group_that_never_ends(ws, world, monkeypatch, paused):
+    monkeypatch.setattr(runner, "LEAD_WAIT_SECS", 0.02)
+    monkeypatch.setattr(runner, "LEAD_STEP_SECS", 0.01)
+    if paused:
+        brake.pause(ws, "human:p")
+    lead = runner.Lead(tq.REPO, "develop", "g", "a" * 40, threading.Event())
+    why = make(ws, world)._after_lead(lead)
+    assert isinstance(why, runner.Later) is paused and ("did not end in time" in why) is not paused
+
+
+def test_a_pause_set_while_the_members_are_looked_at_stops_the_merge(ws, world, monkeypatch):
+    add(ws, 1)
+    r = make(ws, world)
+    r.sign_in()
+    real = r.look
+    monkeypatch.setattr(r, "look", lambda *a: (brake.pause(ws, "human:p"), real(*a))[1])
+    why = r.why_not([store.find(store.read(ws), url(1))], "develop")
+    assert isinstance(why, runner.Later) and brake.PAUSED_REFUSAL in why
+
+
+def test_a_proved_change_the_waiter_never_sees_gets_a_round_of_its_own_in_the_end(ws):
+    store.add(ws, url(3), None, "agent:t", login="bot", base="develop")
+    _said_merge(ws, 3, f"{3:040d}")
+    gh = SaidGitHub({3: dict(CI)})
+    r, _ = tq.make(ws, gh, tq.FakeGit())
+    r.sign_in()
+    head = f"{3:040d}"
+    # the waiter's own look gets no answer, pass after pass, while the queue's looks and the login work
+    r.waiter = lambda u, before, **k: prwait.Outcome(u, False, "held", "not shown", unanswered=True)
+
+    def once():
+        e = dict(store.find(store.read(ws), url(3)), head=head, clicked=head)
+        e["proved"] = runner._proof_key("develop", head)
+        return r.merge_proved(e, "develop")
+
+    assert once() is True
+    r.sleep(runner.SILENT_SECS)
+    assert once() is False and states(ws) != {3: "merged"}
 
 
 NOT_ANY_MORE = {

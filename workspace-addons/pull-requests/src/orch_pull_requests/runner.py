@@ -140,6 +140,7 @@ from .store import FINISHED, MERGED, OUT, RUNNING, WAITING, Refused
 MAX_GROUP = settings.DEFAULT_MAX_GROUP  # the setting max_group wins (settings.max_group)
 MAX_TRIES = 3
 LEAD_WAIT_SECS = 3 * 3600  # how long a green group built on top of another waits for that one to end
+LEAD_STEP_SECS = 30  # that wait looks this often whether automation was paused meanwhile
 PAUSE_SECS = 120  # before a group that hit trouble is tried again
 ROUND_FAILS = 5  # rounds in a row that end in an error before the runner stops (ORCH-3817)
 SHADOW_LOOK_SECS = 20  # an idle runner looks this often whether its side-by-side local check has ended
@@ -1388,7 +1389,8 @@ class Runner:
                 return Later(line)
             if kind != OK:
                 return line or f"{e['url']} could not be looked at"
-        return None
+        paused = self.paused()  # again: the looks above take time, and a pause set meanwhile counts
+        return Later(paused) if paused else None
 
     def why_not_group(self, url: str, base: str, head: str) -> str | None:
         """The group pull request itself, right before its merge: still open, same head, same allowed base."""
@@ -1688,7 +1690,17 @@ class Runner:
         o = None if stopped else self.waiter(e["url"], asked)
         if not ended and o is not None and o.status == "held" and not self.check_members([e], base):
             return True  # it waits for its security review, or it changed: settled there, the proof stays
-        if not ended and o is not None and (asked.later(o) or getattr(o, "unanswered", False)):
+        silent = not ended and o is not None and (asked.later(o) or getattr(o, "unanswered", False))
+        since = float(e.get("silent_since") or 0)
+        if not silent or self.paused():  # a pause has no limit: the time starts over after it
+            if since:
+                store.set_state(self.root, e["url"], RUNNING, str(e.get("why") or ""), silent_since=0)
+            since = 0
+        if silent:
+            since = since or self.clock()
+            if self.clock() - since >= SILENT_SECS:
+                return False  # silent too long: a round of its own, which counts its tries
+            store.set_state(self.root, e["url"], RUNNING, o.line, silent_since=since)
             self.retry([e], o.line, count=False)  # the proof stays: no second round for a missing answer
             return True
         if not ended:  # the round that follows decides
@@ -2413,8 +2425,13 @@ class Runner:
 
     def _after_lead(self, lead: Lead) -> str | None:
         """Right before the merge of a group on top of another: that one must have ended merged."""
-        if not lead.done.wait(LEAD_WAIT_SECS):
-            return f"the group {lead.url} before it did not end in time"
+        left = LEAD_WAIT_SECS
+        while not lead.done.wait(min(left, LEAD_STEP_SECS)):
+            if why := self.paused():  # a pause has no limit: keep_green holds the green result and asks again
+                return Later(why)
+            left -= LEAD_STEP_SECS
+            if left <= 0:
+                return f"the group {lead.url} before it did not end in time"
         return lead.failed() or (self.base_moved(lead) if lead.beside else None)
 
     def base_moved(self, lead: Lead) -> str | None:
