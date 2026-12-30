@@ -525,12 +525,15 @@ def _save_registry(root: Path, reg: dict) -> None:
     )
 
 
-def count(root: Path, places: bool = False) -> int:
+def count(root: Path, places: bool = False, spare: bool = False) -> int:
     """How many registered copy folders currently exist (not vanished registry paths). `places`: only those
     that take a place under workflow.copies_max. ORCH-6434: the copy of a closed ticket that is only kept
-    (uncommitted changes) takes none, else closing a ticket would free no place."""
+    (uncommitted changes) takes none, else closing a ticket would free no place. The copies made
+    for a spare computer (`spare`) and the others each have their own places."""
     n = 0
     for ticket, v in registry(root).items():
+        if places and any(e.get("spare") is True for e in v["paths"]) != spare:
+            continue
         if places and _ticket_closed(root, ticket) and not _alive_here(root, ticket):
             continue
         if _is_multi(v["paths"]):  # one copy folder, however many projects it holds
@@ -1137,22 +1140,27 @@ def _register_copy(root: Path, ticket: str, project: str, entry: dict) -> None:
     _save_registry(root, reg)
 
 
-def make_project_copy(root: Path, ticket: str, project: str) -> tuple[Path, bool, list[str]]:
+def make_project_copy(
+    root: Path, ticket: str, project: str, spare: bool = False
+) -> tuple[Path, bool, list[str]]:
     """ORCH-3008 `orch copy make`: the ticket's copy of one project of a several-projects workspace, made when
     it is not there: (its folder, made now, notes of the setup command). Refused with a plain reason
-    otherwise. A new copy counts against workflow.copies_max; an existing one is found with copies off."""
+    otherwise. A new copy counts against workflow.copies_max; an existing one is found with copies off.
+    `spare`: for a helper on a spare computer (sandbox_copies._copy_due)."""
     from orch import sandbox_copies, sandbox_door
 
     if sandbox_door.inside():
         return sandbox_copies._make_inside(root, ticket, project)
     with _scoped(root), start_lock(root):
-        dest, top, head = sandbox_copies._copy_due(root, ticket, project)
+        dest, top, head = sandbox_copies._copy_due(root, ticket, project, spare=spare)
         if top is None:
             return dest, False, []
         entry, why = _add_copy(root, ticket, top, "", head, dest, bring_back=False)
         if entry is None:
             raise Refused(f"{project}: {why}")
         made = entry.pop("_made", False)
+        if spare:
+            entry["spare"] = True
         try:
             _register_copy(root, ticket, project, entry)
         except OSError as e:
