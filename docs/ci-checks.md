@@ -379,8 +379,8 @@ pushed while the clone was busy are skipped. A failed run is run once more befor
 the commit as the status `windows (winvm)`, and a failed one on develop opens the red-develop ticket
 (`releasekeeper.winvm_red`).
 When the host has no room for that size, a 2 CPU, 4 GB clone runs a fixed **short set** instead (start, add-on
-install, processes, paths; `tests.ps1`), without the CLI smoke and the standard-user install. The status text then
-says `SHORT SET only`: a green one is not the full Windows check.
+install, processes, paths; `tests.ps1`), without the CLI smoke and the standard-user install. A failure there is red
+and says `SHORT SET only`; a pass is yellow, see below.
 A busy VM is never a red (ORCH-6493): when another run or clone holds the one VM slot for 2 hours
 (`WINVM_SLOT_WAIT`), `run.sh` ends with exit 75 before anything ran; the commit keeps a pending status "Windows VM
 busy, try later", gets no re-run, and the dispatcher runs it again after the same pause as for a full host.
@@ -415,6 +415,17 @@ waited on: the release keeper cancels the run (force-cancels it when GitHub has 
 runs its failed jobs once more and writes both on its role ticket; a second hang of that run is cancelled and goes
 the normal red way (ORCH-3395). The limit is read from the workflow files at the run's commit, through reusable
 workflows; a limit it cannot read counts as GitHub's default of 360 minutes.
+
+### Windows not fully checked
+
+A yellow `windows (winvm)` that says "Not fully checked" means: the test computer had too little free memory for the
+full Windows tests (they need 8 GB), so only the short set ran, and it passed (ORCH-6645). Most tests, the CLI smoke
+and the standard-user install did not run. It is a final result, not a running check: GitHub has no yellow end result,
+so it stands as pending with a link to this section, and by that link orch tells it from a running one. The commit is
+not run again, and neither a release nor the Merge click waits for it; releases get GitHub's own full Windows run. It
+does not end a red Windows result either: only a full green run does. A commit that already has a green or a red keeps
+it when the nightly can only run the short set. With enough free memory the next commit gets the full run again, green
+or red.
 
 ## Known red
 

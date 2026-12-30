@@ -339,9 +339,27 @@ JSON_CHECKS = "state,isDraft,baseRefName,headRefOid,statusCheckRollup"
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
 
 
+# The Windows check of a commit whose test computer had too little memory for the full set (ORCH-6645): the
+# short set passed and GitHub shows it yellow, for good. A status that is still running has no such link.
+WINDOWS_STATUS = "windows (winvm)"
+NOT_FULL_ANCHOR = (
+    "/docs/ci-checks.md#windows-not-fully-checked"  # the end of e2e/winvm/dispatch.py NOT_FULL_URL
+)
+
+
+def short_windows(c: dict) -> bool:
+    """A yellow Windows result that is final: nothing waits for it, and it is neither a pass nor a failure."""
+    return (
+        c.get("context") == WINDOWS_STATUS
+        and c.get("state") == "PENDING"
+        and str(c.get("targetUrl") or "").endswith(NOT_FULL_ANCHOR)
+    )
+
+
 def _newest(rollup: list) -> list:
     """One entry per check: GitHub lists every run of a workflow on the commit (a first run made while the
-    pull request was a draft, the full run after), and only the newest run of a check counts."""
+    pull request was a draft, the full run after), and only the newest run of a check counts. A Windows check
+    that is yellow for good (short_windows) is not among them."""
     last: dict = {}
     for n, c in enumerate(rollup):
         if not isinstance(c, dict):
@@ -350,7 +368,7 @@ def _newest(rollup: list) -> list:
         when = str(c.get("startedAt") or "")
         if key not in last or when >= last[key][0]:
             last[key] = (when, c)
-    return [c for _, c in last.values()]
+    return [c for _, c in last.values() if not short_windows(c)]
 
 
 def passed(rollup) -> bool:
@@ -486,6 +504,9 @@ def checks_state(rollup) -> tuple[str, str]:
     if not isinstance(rollup, list) or not rollup:
         return "working", "No checks have run yet"
     runs = [c for c in _newest(rollup) if isinstance(c, dict)]
+    yellow = any(isinstance(c, dict) and short_windows(c) for c in rollup)
+    if yellow and not runs:
+        return "working", "Windows not fully checked, no other check has run yet"
     failed, running = [], 0
     for c in runs:
         if "state" in c and "status" not in c:
@@ -507,7 +528,10 @@ def checks_state(rollup) -> tuple[str, str]:
         )
     if running:
         return "working", f"{running} of {len(runs)} checks still running"
-    return "done", f"All {len(runs)} checks passed" if len(runs) > 1 else "The check passed"
+    words = f"All {len(runs)} checks passed" if len(runs) > 1 else "The check passed"
+    if yellow:  # said, never counted as a pass
+        words += ", Windows not fully checked"
+    return "done", words
 
 
 def summary(url: str, head: str) -> dict | None:

@@ -86,7 +86,7 @@ struct NewTopicVoiceView: View {
                 Text(starting ? "Starting…" : recorder?.isPaused == true ? "Paused" : "Recording").themeFont(17, .semibold)
             }.accessibilityElement(children: .combine)
             waves
-            if hint { Text("Too short. Hold on a little longer.").themeFont(14).foregroundStyle(Theme.warn) }
+            if hint { Text("Too short. Tap and talk a little longer.").themeFont(14).foregroundStyle(Theme.warn) }
             if let error { Text(error).themeFont(14).foregroundStyle(Theme.danger).multilineTextAlignment(.center) }
             Spacer(minLength: 0)
             if KeepAwake.isOn { ScreenStaysOnChip() }
@@ -198,7 +198,7 @@ struct NewTopicVoiceView: View {
         self.recorder = nil
         guard NewTopicRules.longEnough(segments) else {
             for s in segments { try? FileManager.default.removeItem(at: s.url) }
-            if ready.isEmpty { finished = true; onFailed("Too short. Hold on a little longer.") }
+            if ready.isEmpty { finished = true; onFailed("Too short. Tap and talk a little longer.") }
             else { hint = true; flow.discardTake() }
             return
         }

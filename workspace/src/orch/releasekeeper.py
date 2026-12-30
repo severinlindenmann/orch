@@ -477,10 +477,11 @@ def known_name(name: str, names) -> str | None:
 
 
 def _ignored(c: dict, ignore) -> bool:
-    """A check that does not count: named in `ignore` (known red, roll-ups) or of a never required workflow
-    (quarantine, known-flaws)."""
+    """A check that does not count: named in `ignore` (known red, roll-ups), of a never required workflow
+    (quarantine, known-flaws), or the Windows check that is yellow for good (ORCH-6645)."""
     return (
         c.get("workflowName") in (QUARANTINE_WORKFLOW, FLAWS_WORKFLOW)
+        or ghmerge.short_windows(c)
         or known_name(c.get("name") or c.get("context") or "", ignore) is not None
     )
 
@@ -3386,13 +3387,14 @@ def _revert_if_due(
     return [f"{name} red on develop: opened revert pull request {url} for #{pr}"]
 
 
-WINVM_CONTEXT = "windows (winvm)"
+WINVM_CONTEXT = ghmerge.WINDOWS_STATUS
 
 
 def winvm_red(w: World, st: dict, role: str) -> list[str]:
     """The Windows checks on our own Windows VM (ORCH-1127) report as a commit status, not a workflow run:
     the newest develop commit with a FINISHED result that failed (after the dispatcher's one re-run) opens
-    the same red-develop ticket as a red run, once per commit."""
+    the same red-develop ticket as a red run, once per commit. A short set that passed is pending here too
+    (yellow, ORCH-6645): neither red nor the green that ends a red."""
     for sha, state in w.winvm_results():
         if state == "pending":
             continue
@@ -3408,7 +3410,8 @@ def winvm_red(w: World, st: dict, role: str) -> list[str]:
             f"The Windows checks on our own Windows VM failed on develop {sha[:8]} (status "
             f"'{WINVM_CONTEXT}', after one re-run; logs on the Mac under ~/.orch-test/winvm-runs). Fix it on "
             "develop with a normal pull request and put it first in the merge queue.",
-            "The next windows (winvm) result on develop is green",
+            "The next windows (winvm) result on develop is green (when only the short test set had failed: "
+            "yellow, not fully checked, is enough)",
         )
     return []
 
