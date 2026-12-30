@@ -192,9 +192,9 @@ test('ORCH-6731: files in the box go along; when they cannot be added nothing st
 
 test('ORCH-6731: Fresh start with files: one upload for a double press and a retry, none while they load, long words as a file', async () => {
   let ups = 0, files = [{name: 'a.png', progress: 50}], open;
-  const gate = new Promise(r => { open = r; }), got = [];
+  const uploading = new Promise(r => { open = r; }), got = [];
   const {c, fresh} = stoppedPage({TALK_TYPED_MAX: 1500, ticketTalkText: (t, names) => t + '+' + names,
-    ticketAttachFiles: async (id, f) => { ups++; got.push(f.map(x => x.name).join()); await gate; return {ok: true, names: f.map(x => x.name)}; }});
+    ticketAttachFiles: async (id, f) => { ups++; got.push(f.map(x => x.name).join()); await uploading; return {ok: true, names: f.map(x => x.name)}; }});
   c.window.orch = {toast() {}};
   c.window.UI = {composerLongFile: () => ({name: 'long.md', progress: 100})};
   c.liveMsgBoxes.set('t_1:stopped', {composer: {files: () => files, clear() { files = []; }}});
