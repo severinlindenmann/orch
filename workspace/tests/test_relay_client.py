@@ -2169,6 +2169,9 @@ def test_allow_question_always_and_ignore(proj, run, rel):
     assert len(sent) == 1 and sent[0]["body"]["mode"] == "permanent" and sent[0]["body"]["key"] == "weekly"
     dropped = json.loads(run("ticket", "show", d["id"], "--json")[1])
     assert dropped["status"] == "dropped"
+    # ORCH-6737: the button's word, without the computer's user name
+    said = [h["text"] for h in dropped["history"] if "Declined" in h["text"] or "Ignored" in h["text"]]
+    assert said == ["Declined"], dropped["history"]
     notes = json.loads((proj / ".orch/inbox-notes.json").read_text())
     assert "m_deleg00000000002" in notes
     rel.acked.clear()

@@ -226,6 +226,15 @@ function png(name) {
   must(topic && !topic.ticket && topic.body.human_review === false, 'New topic: sent to the picked workspace, no ticket, the helper finishes by itself');
   await page.locator('#b-thread h1', { hasText: 'Altyca office' }).waitFor();
 
+  // ---- the account menu closes with Escape and with a click beside it (ORCH-6737) ----
+  const menuOpen = () => page.locator('.b-me').evaluate((d) => d.open);
+  await page.locator('.b-me summary').click();
+  await page.keyboard.press('Escape');
+  must(!(await menuOpen()), 'Account menu: Escape closes it');
+  await page.locator('.b-me summary').click();
+  await page.locator('#b-thread h1').click();
+  must(!(await menuOpen()), 'Account menu: a click beside it closes it');
+
   // ---- Settings: mute, the shared computer ----
   await page.locator('.b-me summary').click();
   await page.getByRole('button', { name: 'Settings' }).click();

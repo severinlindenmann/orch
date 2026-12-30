@@ -67,6 +67,31 @@
    "want": "working"
   },
   {
+   "why": "started and no helper on it: paused, never working (ORCH-6737)",
+   "fn": "ticketStatus",
+   "args": [
+    {
+     "status": "ready",
+     "started": true,
+     "running": false
+    },
+    0
+   ],
+   "want": "paused"
+  },
+  {
+   "why": "not started yet is still working",
+   "fn": "ticketStatus",
+   "args": [
+    {
+     "status": "ready",
+     "running": false
+    },
+    0
+   ],
+   "want": "working"
+  },
+  {
    "why": "groups: review sits under Needs you, newest first, empty groups left out",
    "fn": "ticketGroups",
    "args": [

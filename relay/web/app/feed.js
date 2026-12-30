@@ -87,6 +87,11 @@
       if (!t) { t = { id, ws, ticket: tid, key: m.ticket.key || '', title: (view && view.title) || m.ticket.key || 'Ticket', view, at: m.created_at, last: m.summary || '', v2: true }; D.tickets.push(t); }
       else if (t.v2) { if (view) { t.view = view; t.title = view.title || t.title; } if (!isDev(m.from) && m.summary && Date.parse(m.created_at) >= Date.parse(t.at || 0)) { t.at = m.created_at; t.last = isCard(m) && RANK[itemState(m.id).value] >= 2 ? stateLabel(itemState(m.id)) : m.summary; } }
     }
+    // a ticket the old list brought also takes a newer snapshot from the feed (ORCH-6737: a stopped helper)
+    for (const t of D.tickets) {
+      const tv = F.tview.get(t.id);
+      if (!t.v2 && tv && Date.parse(tv.at || 0) >= Date.parse(t.at || 0)) t.view = { ...(t.view || {}), ...tv.view };
+    }
     D.tickets.sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
   }
 
