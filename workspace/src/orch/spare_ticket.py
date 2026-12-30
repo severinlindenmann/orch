@@ -138,13 +138,26 @@ def own_copy(root: Path, tid: str, project: str | None) -> Path:
     if names:
         if not project:
             raise Refused(f"This workspace holds several projects. Name one: --project {' | '.join(names)}")
-        return worktrees.make_project_copy(root, tid, project)[0]
+        there = sum(c["sessions"] for c in spare.load()[0])
+        return worktrees.make_project_copy(root, tid, project, spare=there)[0]
     entry = worktrees.create(root, tid)
     if entry is None:
         raise Refused(
             "orch cannot make a separate copy of this folder (it needs a git project with a commit)."
         )
     return worktrees.work_dir(entry)
+
+
+def current_branch(folder: Path) -> str | None:
+    """The branch the person's own folder is on, when origin has it: what an empty Branch means. None (no
+    branch, or one that is only here): the work starts from the folder's own commit."""
+    rc, branch, _ = safegit.run(["symbolic-ref", "-q", "--short", "HEAD"], folder, read_only=True)
+    if rc != 0 or not branch:
+        return None
+    ref = f"refs/remotes/origin/{branch}"
+    return (
+        branch if safegit.run(["show-ref", "--verify", "-q", ref], folder, read_only=True)[0] == 0 else None
+    )
 
 
 def from_base(folder: Path, base: str) -> None:
@@ -353,8 +366,9 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
         runs.set_process(root, tid, rec["run"], os.getpid(), spare=True)
         sandbox.say_started(root, tid, rec["run"], elsewhere=True)
         folder = own_copy(root, tid, job.project)
-        if job.base:
-            from_base(folder, job.base)
+        base = job.base or current_branch(root / job.project if job.project else root)
+        if base:
+            from_base(folder, base)
         secrets_in = {}
         if job.key:
             secrets_in[job.key[0]] = sign_in(root, rec["run"], tid, job.key[1])
@@ -377,7 +391,7 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
             _hold(root, tid, folder, what, held)
         looked = True
         if push and not what:
-            url = pull_request(folder, got.get("out"), job.base)
+            url = pull_request(folder, got.get("out"), base)
         record(root, tid, got.get("out"), url, rc)
         ended = f"Helper on a spare computer ended with code {rc}; " + (
             url or (f"its commits are in {folder}" if made else "it made no commits")
@@ -405,7 +419,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("ticket")
     ap.add_argument("--env", action="append", default=[], metavar="VAR", help="a variable the session gets")
     ap.add_argument("--project", help="which project, in a workspace of several")
-    ap.add_argument("--base", help="the branch the pull request goes into (default: the project's own)")
+    ap.add_argument("--base", help="the branch the work starts from and goes into (default: the current one)")
     ap.add_argument("--push", action="store_true", help="push and open a draft pull request")
     args = ap.parse_args(argv[:cut])
     command = argv[cut + 1 :]

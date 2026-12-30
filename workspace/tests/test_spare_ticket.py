@@ -218,3 +218,13 @@ def test_a_key_in_the_job_is_not_sent(world, monkeypatch, capsys):
 
     assert not (fake / "brief").exists() and runs.read(proj, tid) is None
     assert "looks like a key" in capsys.readouterr().err
+
+
+def test_an_empty_branch_is_the_folders_own_when_origin_has_it(world):
+    _, proj, _, _ = world
+    assert spare_ticket.current_branch(proj) == "main"
+
+    git(proj, "checkout", "-q", "-b", "only-here")
+    assert spare_ticket.current_branch(proj) is None
+    git(proj, "checkout", "-q", "--detach")
+    assert spare_ticket.current_branch(proj) is None
