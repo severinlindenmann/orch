@@ -29,6 +29,7 @@ OPEN = startrule.OPEN
 WATCH_AGAIN = 5  # seconds between two looks at the runs going on (watch_pass)
 WATCH_FULL = 30  # seconds between two whole passes while a run goes on, also when nothing asks for one sooner
 LINE_AGAIN = 31  # seconds to the next pass while the line moves: just over core's pace between two starts
+PLAN_AFTER = 0.2  # seconds past a repeat's planned time the pass begins, so it never finds it "not due yet"
 LINE_LOOK = timedelta(minutes=4)  # core moves the line itself this often, also when it looks stuck
 WAITS_AGAIN = timedelta(minutes=10)  # ORCH-4298: a wait core did not start is asked about again after this
 REPORT_STARTS = 2  # helpers started on new problem-report tickets per pass (the old watcher: 2)
@@ -429,6 +430,7 @@ class Scheduler:
         self.watch: dict[str, dict] = {}  # tid -> {t0, at, log, run, hist} for the runs just started
         self.now: datetime | None = None  # the pass going on (tick)
         self.line_moves = False  # core started a ticket from the line for a free place and more wait in it
+        self.next_plan: datetime | None = None  # the next planned time of a repeat, as the last pass saw it
         self._input_seen: list = []  # core's input files at the last look (watch_pass)
         self._nothing_to_read: list | None = None  # the input files when core last said that nothing waits
         self._pings: dict[str, set[str]] = {}  # tid -> the webhooks whose calls wait for its helper
@@ -1054,11 +1056,39 @@ class Scheduler:
     def _whole_pass_due(self, since: float) -> bool:
         """A whole pass now, `since` seconds after the last one began, or only a look at the runs going on?"""
         every = min(self.cfg["interval"], WATCH_FULL)
-        return not self.watch or self.wake.is_set() or since >= every
+        planned = self.next_plan is not None and self.next_plan <= datetime.now(UTC)
+        return not self.watch or self.wake.is_set() or planned or since >= every
+
+    def _plan(self, rows: list[dict], now: datetime) -> datetime | None:
+        """The next planned time of any repeat that is on, or None."""
+        times = []
+        for t in rows:
+            try:
+                sched = (t.get("ext") or {}).get("automation") or {}
+                cron = sched.get("cron")
+                on = scheduled(t) and switched_on(t) and sched.get("recurring") is True
+                if on and isinstance(cron, str):
+                    times.append(next_after(cron, now, self.tz_of(sched)))
+            except Exception:  # noqa: BLE001, S112 - ORCH-3795: the pass itself named the bad one
+                continue
+        return min(filter(None, times), default=None)
+
+    def _rest(self, secs: float) -> float:
+        """How long the loop rests: `secs`, or only until the next planned time of a repeat. ORCH-6702: it rested
+        a whole interval whatever was planned, so a repeat started up to a minute late. The pass brought forward is
+        a full one: what is asked once a minute is asked in it too, else that would wait for the pass after it."""
+        if self.next_plan is None:
+            return secs
+        left = max(0.0, (self.next_plan - datetime.now(UTC)).total_seconds()) + PLAN_AFTER
+        if left >= secs:
+            return secs
+        self.last_own = self.last_inbox = self.last_doctor = None
+        return left
 
     def _tick(self, now: datetime) -> list[str]:
         self.cfg = load_config(self.root)
         self.now = now
+        self.next_plan = None  # a pass that breaks off, or a pause: the usual rest
         self.settle_keys(now)
         self.check_watch()
         self.begin_lined()
@@ -1099,6 +1129,7 @@ class Scheduler:
             # what that look put on the list starts now, not one interval later (fb6)
             started += readpass.run(self, now, started, relay=True)
             self.sort_guesses()
+        self.next_plan = self._plan(rows, now)
         started += [t for t in self.start_waits(now, rows) if t not in started]
         self.own_passes(now, rows)
         self.doctor_soon(now)
@@ -1647,6 +1678,7 @@ class Scheduler:
                 secs = min(self.cfg["interval"], WATCH_AGAIN) if self.watch else self.cfg["interval"]
                 if self.line_moves:
                     secs = min(secs, LINE_AGAIN)
+                secs = self._rest(secs)
                 if sleep is not None:
                     sleep(secs)
                 else:

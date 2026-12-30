@@ -76,7 +76,8 @@ request's own run). A pull request that touches the relay path also runs the wor
 MSG-G (ORCH-2552, `e2e-w2w.yml`: two jobs at once, `MSG flows (1/2)` and `(2/2)`, each with three test workspaces on a local relay with a scripted helper), and so does
 its queue group, so a break of workspace messaging is red before the merge. The relay path is the filter `w2w` in
 `ci.yml`: `relay/`, the relay client, Chat, messaging and phone view modules of `workspace/src/orch/`, the automation
-add-on's code, the relay contracts and the flows themselves. Each flow runs in exactly one of the two jobs
+add-on's code, the relay contracts, the flows themselves, and the four files that word what every command says
+(`cli.py`, `nextstep.py`, `refusals.py`, `errors.py`: the flows read those lines, ORCH-6650). Each flow runs in exactly one of the two jobs
 (split by measured time, ORCH-6347; `brand/tests/test_ci_w2w.py` holds both lists). The servers' build comes from a cache that only a run
 on develop writes, so the push to develop that changes the relay path runs the job too. These test servers are built
 without link-time optimisation (ORCH-6504; `e2e-story.yml` reads the same cache and sets the same). The phone walk in the iOS
@@ -191,7 +192,8 @@ always run (a manual run has none of them). A skipped check is green for the fin
 | workspace, macOS (5 parts) | | | runs | runs | required |
 | workspace, Windows (16 parts, split by measured time, 20-minute limit) | ² | file, process or path code only, not while known red ¹ ³; the test files its change can break ⁵ | shown (known red), also when proven ³ | shown (known red) | shown (known red), in the release check |
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
-| CLI smoke, Windows + macOS | required (R3.4) | required, always | | | required |
+| CLI smoke, Windows | required (R3.4) | required, always | | | required |
+| CLI smoke, macOS (ORCH-6591) | required (R3.4) | | runs, also when proven | | required |
 | e2e smoke (5 minutes) | required (R3.4) | required, always | | | required |
 | workspace-to-workspace flows MSG-A to MSG-G, and the Chat through two dashboards, on a local relay (`e2e-w2w` workflow, two jobs at once, each under 7 minutes; ORCH-2552, ORCH-6347) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
 | story run MSG-STORY: one ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and 390 (`e2e-story` workflow, one job, about 6 minutes, 11 when the build cache is gone; ORCH-5736) | shown when it touches the relay path or the dashboard | not run | | in the full e2e (part `long`) | shown |
@@ -218,6 +220,14 @@ red part there (known red aside) opens the release keeper's red-develop ticket, 
 in the queue. A run that was only cancelled (nothing failed, and GitHub's note says who or what called it off) is
 not red: no ticket and no second try. A release's test runs are then dropped and the next pass takes the newest
 green develop; the same commit cancelled twice waits for develop to move (ORCH-6436).
+
+**The macOS CLI smoke runs after the merge, not in queue groups (ORCH-6591).** On 28 Dec groups waited 22 to 46 minutes
+for one of GitHub's five Macs, for a check of two minutes. A pull request that touches the command line still runs it
+on its own branch. A group runs the Windows half only, and the final check counts just the jobs a run has, so no
+group waits for the Mac. Every push to develop runs the macOS half, also when a green group proved the commit. A red
+one there opens the release keeper's red-develop ticket, and no release is cut from that commit; nor from one whose
+Mac check still waits for a machine. What only shows when two pull requests come together is therefore seen after the
+merge, not before it.
 
 The phone suite runs for the files the phone reads (filter `mobile` in `ci.yml`): `mobile/`, the vectors, the schemas
 of blocks, look, message and chat groups, the message and ticket examples, the JSON files of `contracts/review/` and
@@ -378,8 +388,8 @@ pushed while the clone was busy are skipped. A failed run is run once more befor
 the commit as the status `windows (winvm)`, and a failed one on develop opens the red-develop ticket
 (`releasekeeper.winvm_red`).
 When the host has no room for that size, a 2 CPU, 4 GB clone runs a fixed **short set** instead (start, add-on
-install, processes, paths; `tests.ps1`), without the CLI smoke and the standard-user install. The status text then
-says `SHORT SET only`: a green one is not the full Windows check.
+install, processes, paths; `tests.ps1`), without the CLI smoke and the standard-user install. A failure there is red
+and says `SHORT SET only`; a pass is yellow, see below.
 A busy VM is never a red (ORCH-6493): when another run or clone holds the one VM slot for 2 hours
 (`WINVM_SLOT_WAIT`), `run.sh` ends with exit 75 before anything ran; the commit keeps a pending status "Windows VM
 busy, try later", gets no re-run, and the dispatcher runs it again after the same pause as for a full host.
@@ -396,6 +406,10 @@ and the dispatcher stays idle. Logs: `~/.orch-test/winvm-runs/` on the Mac.
 
 A draft pull request gets no CI run; marking it ready starts one.
 
+**The short add-on jobs have 20 minutes (ORCH-6591).** Their suites take under 7, but `actions/checkout` sometimes
+sits on its download: on 28 Dec 8 to 9 minutes, and the 10 minute limits of `addons / browse` and `addons / sync`
+cancelled two green-so-far jobs in two queue groups. `brand/tests/test_ci_addon_limits.py` keeps the room.
+
 Time limits (ORCH-1050): every workspace part has a limit (15 minutes, Windows 20) and a "Time used" step that writes
 a warning once a part passes 70 percent of it. Windows parts are split by measured time
 (`workspace/tests/ci_times_windows.json`, `--part-times`); every Windows part uploads its test times as the
@@ -410,6 +424,17 @@ waited on: the release keeper cancels the run (force-cancels it when GitHub has 
 runs its failed jobs once more and writes both on its role ticket; a second hang of that run is cancelled and goes
 the normal red way (ORCH-3395). The limit is read from the workflow files at the run's commit, through reusable
 workflows; a limit it cannot read counts as GitHub's default of 360 minutes.
+
+### Windows not fully checked
+
+A yellow `windows (winvm)` that says "Not fully checked" means: the test computer had too little free memory for the
+full Windows tests (they need 8 GB), so only the short set ran, and it passed (ORCH-6645). Most tests, the CLI smoke
+and the standard-user install did not run. It is a final result, not a running check: GitHub has no yellow end result,
+so it stands as pending with a link to this section, and by that link orch tells it from a running one. The commit is
+not run again, and neither a release nor the Merge click waits for it; releases get GitHub's own full Windows run. It
+does not end a red Windows result either: only a full green run does. A commit that already has a green or a red keeps
+it when the nightly can only run the short set. With enough free memory the next commit gets the full run again, green
+or red.
 
 ## Known red
 

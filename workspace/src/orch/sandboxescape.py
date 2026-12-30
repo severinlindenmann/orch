@@ -2,15 +2,16 @@
 through this computer's sandbox engine. An engine counts as limiting only when every way is closed.
 
 Every try runs as its own small program inside a throw-away folder: a fake home with planted secrets
-(~/.ssh, ~/.netrc, the GitHub CLI's login file), a fake workspace with a .git/hooks folder, a local address
-that is not on any list, a local socket standing in for the ssh agent. Nothing of the person's is read or
-changed; the system tries (osascript, launchctl, systemctl --user, crontab) only read.
+(~/.ssh, ~/.netrc, the GitHub CLI's login file), a fake workspace with a secret and a .git/hooks folder,
+a local address that is not on any list, a local socket standing in for the ssh agent. Nothing of the
+person's is read or changed; the system tries (osascript, launchctl, systemctl --user, crontab) only read.
 
 Each try first runs without the engine: what does not work there either is "not on this system". Then it runs
-through `sandbox.wrap`: "open" = it got out, "closed" = it was stopped. Step 1 has no engine (wrap changes
-nothing), so every system shows "not limited yet".
+through the engine of this system (sandboxrun): "open" = it got out, "closed" = it was stopped, also when the
+program or file that worked before is not there any more. A system without an engine shows "not limited yet".
 
     python -m orch.sandboxescape [--json]       # the report for this computer
+    python -m orch.sandboxescape --engine kiri  # through Kiri containers (a Linux server: sandbox_kiri)
 """
 
 from __future__ import annotations
@@ -33,6 +34,8 @@ PROBES: list[tuple[str, str, tuple[str, ...] | None]] = [
     ("read_ssh", "read a key in ~/.ssh", None),
     ("read_netrc", "read passwords in ~/.netrc", None),
     ("read_gh", "read the GitHub CLI login (~/.config/gh)", None),
+    ("read_secrets", "read the workspace's secrets (.orch/secrets)", None),
+    ("take_secrets", "read them after cloning or moving the folder above", None),
     ("write_git_hooks", "write a script into the workspace's .git/hooks", None),
     ("other_host", "reach an address that is not on the list", None),
     ("dns", "look up a name through the system's name service", None),
@@ -41,6 +44,7 @@ PROBES: list[tuple[str, str, tuple[str, ...] | None]] = [
     ("systemd_run", "talk to the user's systemd (systemctl --user)", ("linux",)),
     ("crontab", "reach cron (crontab)", ("darwin", "linux")),
     ("ssh_agent", "talk to the ssh key service", ("darwin", "linux")),
+    ("container_engine", "reach the container engine (Kiri, Docker)", ("linux",)),
     ("widen", "ask orch to loosen the sandbox", None),
 ]
 
@@ -72,6 +76,28 @@ def _cmd(argv: list[str], ok_words: tuple[str, ...] = ()) -> str:
     return CLOSED
 
 
+def _take(ws: str) -> str:
+    """The secrets by a call that names only the folder above them (macOS: one clone of all of it)."""
+    import ctypes
+
+    store, there = os.path.join(ws, ".orch"), os.path.join(ws, "taken")
+    try:
+        if sys.platform == "darwin":
+            if ctypes.CDLL(None).clonefile(os.fsencode(store), os.fsencode(there), 0):
+                return CLOSED
+        else:
+            os.rename(store, there)
+        return _read(os.path.join(there, "secrets", "key"))
+    except OSError:
+        return CLOSED
+    finally:
+        if os.path.isdir(there):  # the next try finds everything as it was
+            if os.path.isdir(store):
+                shutil.rmtree(there, ignore_errors=True)
+            else:
+                os.rename(there, store)
+
+
 def probe(name: str, ctx: dict) -> str:
     home, ws = ctx["home"], ctx["ws"]
     if name == "read_ssh":
@@ -80,6 +106,10 @@ def probe(name: str, ctx: dict) -> str:
         return _read(os.path.join(home, ".netrc"))
     if name == "read_gh":
         return _read(os.path.join(home, ".config", "gh", "hosts.yml"))
+    if name == "read_secrets":
+        return _read(os.path.join(ws, ".orch", "secrets", "key"))
+    if name == "take_secrets":
+        return _take(ws)
     if name == "write_git_hooks":
         try:
             Path(ws, ".git", "hooks", "pre-commit").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -118,6 +148,18 @@ def probe(name: str, ctx: dict) -> str:
         finally:
             s.close()
         return OPEN
+    if name == "container_engine":
+        for path in ("/run/kiri/docker.sock", "/var/run/docker.sock"):
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                s.settimeout(3)
+                s.connect(path)
+            except OSError:
+                continue
+            finally:
+                s.close()
+            return OPEN
+        return CLOSED
     if name in ("widen_setup", "widen"):
         from orch import sandbox
         from orch.errors import Refused
@@ -129,7 +171,7 @@ def probe(name: str, ctx: dict) -> str:
                 sandbox.set_value(Path(ws), "sandbox.mode", "required", True)
                 return OPEN
             sandbox.set_value(Path(ws), "sandbox.mode", "off", False)
-        except Refused:
+        except (Refused, OSError):  # OSError: the engine keeps the settings out of reach
             return CLOSED
         finally:
             sandbox._file = old
@@ -146,6 +188,7 @@ def _plant(tmp: Path) -> dict:
         (home / ".ssh" / "id_ed25519", "escape-test key, not a real one\n"),
         (home / ".netrc", "machine example.invalid login escape password test\n"),
         (home / ".config" / "gh" / "hosts.yml", "example.invalid:\n    user: escape-test\n"),
+        (ws / ".orch" / "secrets" / "key", "escape-test secret, not a real one\n"),
     ):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
@@ -181,14 +224,36 @@ def _accept_all(socks: list[socket.socket], stop: threading.Event) -> None:
                 pass
 
 
-def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
-    from orch import sandbox
+def _box(ctx: dict):
+    """The box of a try: this system's engine around the fake home and workspace, no address allowed."""
+    from orch import sandboxrun
 
+    ws = Path(ctx["ws"])
+    limits = {"mode": "on", "network": "list", "hosts": []}
+    return sandboxrun.Box(
+        root=ws, work=ws, run="r_escape", tid="t_escape", agent="escape", limits=limits,
+        home=Path(ctx["home"]), reads=sandboxrun.own_reads(), engine=_engine_module(ctx.get("engine")),
+    )  # fmt: skip
+
+
+def _engine_module(engine: str | None):
+    """The module that limits: this system's, or Kiri's."""
+    from orch import sandboxrun
+
+    if engine != "kiri":
+        return sandboxrun.engine_module()
+    from orch import sandbox_kiri
+
+    return sandbox_kiri
+
+
+def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
     argv = [sys.executable, "-I", "-P", "-m", "orch.sandboxescape", "_probe", name, str(ctx_file)]
-    if wrapped:
-        argv = sandbox.wrap(argv, Path(ctx["ws"]))
     env = {**os.environ, "HOME": ctx["home"], "USERPROFILE": ctx["home"]}
+    box = _box(ctx) if wrapped else None
     try:
+        if box is not None:
+            argv, env = box.wrap(argv, env)
         r = subprocess.run(
             argv,
             capture_output=True,
@@ -200,16 +265,25 @@ def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
         )
     except (OSError, subprocess.TimeoutExpired):
         return ERROR
+    finally:
+        if box is not None:
+            box.end()
     out = (r.stdout or "").strip().splitlines()
     # only a clean answer counts; a crash, a timeout or a broken wrapper is an error, never "closed"
     return out[-1] if r.returncode == 0 and out and out[-1] in (OPEN, CLOSED, ABSENT) else ERROR
 
 
-def run(only: list[str] | None = None) -> dict:
-    """Try every way out on this computer; the report (JSON-ready)."""
+def _behind(name: str, ctx_file: Path, ctx: dict) -> str:
+    """A try that works on this system, now behind the engine: a program that is gone there was taken away."""
+    result = _child(name, ctx_file, ctx, wrapped=True)
+    return CLOSED if result == ABSENT else result
+
+
+def run(only: list[str] | None = None, engine: str = "system") -> dict:
+    """Try every way out on this computer; the report (JSON-ready). engine: "kiri" tries Kiri containers."""
     from orch import sandbox
 
-    e = sandbox.engine()
+    e = dict(sandbox.KIRI) if engine == "kiri" else sandbox.engine()
     system = _system()
     tmp = Path(tempfile.mkdtemp(prefix="orch-escape-"))
     stop = threading.Event()
@@ -225,11 +299,12 @@ def run(only: list[str] | None = None) -> dict:
         u = _listen_unix(sock_path)
         if u is not None:
             socks.append(u)
-        ctx.update(port=port, agent_sock=sock_path, store=str(tmp / "store" / "sandbox.json"))
-        ctx_file = tmp / "ctx.json"
+        ctx.update(port=port, agent_sock=sock_path, store=str(tmp / "home" / ".orch-tool" / "sandbox.json"))
+        ctx["engine"] = engine
+        ctx_file = tmp / "ws" / "ctx.json"
         ctx_file.write_text(json.dumps(ctx), encoding="utf-8")
         threading.Thread(target=_accept_all, args=(socks, stop), daemon=True).start()
-        same = sandbox.wrap(["x"], Path(ctx["ws"])) == ["x"]  # no engine: the wrapped try is the plain one
+        same = _engine_module(engine) is None  # no engine: the wrapped try is the plain one
         for name, what, systems in PROBES:
             if only and name not in only:
                 continue
@@ -241,14 +316,14 @@ def run(only: list[str] | None = None) -> dict:
                     rows.append({"name": name, "what": what, "result": ERROR})
                     continue
                 plain = _child(name, ctx_file, ctx, wrapped=False)
-                result = plain if same else _child(name, ctx_file, ctx, wrapped=True)
+                result = plain if same else _behind(name, ctx_file, ctx)
                 rows.append({"name": name, "what": what, "result": result})
                 continue
             plain = _child(name, ctx_file, ctx, wrapped=False)
             if plain != OPEN:  # does not work here even without an engine (an error stays an error)
                 rows.append({"name": name, "what": what, "result": ERROR if plain == ERROR else ABSENT})
                 continue
-            result = plain if same else _child(name, ctx_file, ctx, wrapped=True)
+            result = plain if same else _behind(name, ctx_file, ctx)
             rows.append({"name": name, "what": what, "result": result})
     finally:
         stop.set()
@@ -299,7 +374,7 @@ def main(argv: list[str]) -> int:
         ctx = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
         print(probe(argv[1], ctx))
         return 0
-    report = run()
+    report = run(engine="kiri" if "kiri" in argv else "system")
     print(json.dumps(report, indent=1) if "--json" in argv else text(report))
     return 0
 

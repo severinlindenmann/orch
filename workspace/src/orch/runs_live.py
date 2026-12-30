@@ -55,12 +55,16 @@ from orch import (
     procs,
     runhooks,
     runs,
+    startnote,
     startrule,
     termserver,
     tickets,
 )
 from orch.errors import Refused
 from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits (Homebrew, /usr/local)
+from orch.lazy import lazy
+
+confirmscreen = lazy("orch.confirmscreen")
 
 CROWDED_AT = 5  # with no limit set: this many open sessions make idle ones on finished tickets close early
 IDLE_SECONDS = 60 * 60
@@ -996,6 +1000,11 @@ def _queue_for_slot(
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
         mine = [i for i in items if i.get("via") == "slots" and not i.get("delivered_at")]
+        noted = startnote.line(root, tid, mine)
+        if noted != mine:  # what a helper wrote there itself is no start, and none of it is added to this one
+            items = [i for i in items if i not in mine] + noted
+            runs._pending_write(root, tid, items)
+            mine = noted
         want = PRIORITIES.index(priority)
         made = False
         if by not in MANAGED and any(i.get("own") for i in mine):
@@ -1036,6 +1045,7 @@ def _queue_for_slot(
                     i["start"], changed = {**kept, **start}, True
         if changed:
             runs._pending_write(root, tid, items)
+        startnote.queued(root, tid, mine)
     if kept_now:  # said once on the ticket; the line's own files are no change a dashboard page looks for
         with contextlib.suppress(Exception):  # the start is in line already: a note never undoes it
             tickets.log(root, tid, START_KEPT, "orch")
@@ -1089,14 +1099,20 @@ def start_live(
             **({"retry_of": retry_of} if retry_of else {}),  # ORCH-3992: a live retry is the only one too
         )  # fmt: skip
     run = rec["run"]
+    try:
+        startnote.began(root, tid, rec, credit, subscription)
+    except BaseException:
+        runs.release(root, tid, run)
+        raise
     runs.keep_subscription(root, tid, run, subscription, by)  # ORCH-4396: before plan() builds the command
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
-    trust_start_folders(root, tid, name, work, (runs.read(root, tid) or {}).get("subscription"))
+    trust_start_folders(root, tid, name, work, subscription)
     hooks_path = runs.run_dir(root) / f"hooks-{run}.json"
     try:
         hooks = adapters.hooks_doc(name, run, root)
         if hooks:
             runs._atomic(hooks_path, json.dumps(hooks, indent=2) + "\n", 0o600)
+        runs.first_brief(root, tid, by, busy_text)
         p = runs.plan(
             root, tid, fresh=fresh, mode="live", agent=name, hooks_file=str(hooks_path), model_hint=model_hint
         )
@@ -2312,153 +2328,11 @@ def check_attention(root: Path, tid: str, run: str, memo: dict, now: float | Non
 # (no buttons, never a guess).
 # the same prompt on two looks this far apart: the helper waits (a redraw is not a prompt)
 CONFIRM_SECONDS = 1.0
-CONFIRM_TAIL = 60  # rows from the bottom the dialog may take (a long command wraps over many rows)
-_OPTION = re.compile(r"^(?:[>❯›]\s*)?([1-9])\.\s+(\S.*?)\s*$")
-_SELECTED = re.compile(r"^[>❯›]")
-_SEPARATOR = re.compile(r"^[─-╿\-=_.·• ]{10,}$")
-_TOOL_HEAD = re.compile(r"^([A-Z][\w ]{0,30}?) command$")  # "Bash command" (a tool's title of a shell call)
-_HOOK_HEAD = re.compile(r"^Hook \S+ requires confirmation", re.IGNORECASE)
-_SIDES = "│┃║|"  # a dialog drawn in a box: its side bars are not text
-
-
-def _dialog_rows(pane: str) -> list[str]:
-    rows = []
-    for ln in _ANSI.sub("", pane).replace("\r", "").split("\n"):
-        s = ln.strip()
-        s = s[1:] if s[:1] and s[0] in _SIDES else s
-        s = s[:-1] if s[-1:] and s[-1] in _SIDES else s
-        rows.append(s.rstrip())
-    while rows and not rows[-1].strip():
-        rows.pop()
-    return rows
-
-
-def _real_top(raw: list[str], qrow: int) -> int | None:
-    """The row of the dialog's own top border among the rows read, or None when it was not read (ORCH-2383).
-    Text inside a dialog never starts in the first column: the tool indents every row of it (title, the
-    command and its wrapped rows, a hook's words), or draws a side bar before it. So, going up from the
-    question, the first filled row that is not inside is where the dialog starts, and it has to be the border
-    the tool draws there. A command that imitates a border or a title stays inside, and a dialog taller than
-    the rows read has no top among them. With no such column to go by (a question in the first column, no
-    box), the top cannot be told from the command's own text: None."""
-    q = raw[qrow]
-    boxed = q.lstrip()[:1] in _SIDES
-    if not boxed and not q[:1].isspace():
-        return None
-    for i in range(qrow - 1, -1, -1):
-        r = raw[i]
-        if not r.strip():
-            continue
-        if boxed:
-            if r.lstrip()[:1] in _SIDES:
-                continue
-            return i if r.lstrip()[:1] in "\u256d\u250c" else None
-        if r[:1].isspace():
-            continue
-        return i if len(r) >= 20 and " " not in r and _SEPARATOR.fullmatch(r) else None
-    return None
-
-
-def _unwrap(lines: list[str]) -> str:
-    """Rows of a block as written: a row cut at the full width (a long word) goes on without a break, so a
-    long path is copied whole; any other row ends a line as on the screen."""
-    lines = [ln.strip() for ln in lines if ln.strip() and not _SEPARATOR.fullmatch(ln.strip())]
-    if not lines:
-        return ""
-    width = max(len(ln) for ln in lines)
-    out = lines[0]
-    for prev, ln in zip(lines, lines[1:], strict=False):
-        out += ("" if len(prev) >= width and width >= 40 and " " not in prev[-1:] else "\n") + ln
-    return out
 
 
 def confirm_prompt(pane: str) -> dict | None:
-    """The confirm prompt at the bottom of a pane, or None. {question, options: [labels], yes: "<digit>", no:
-    "<digit>", command: <the call as shown, or None>, reason: <the hook's words, or None>, unclear: <True when
-    the dialog could not be read with certainty: show no command and offer no answer>, digest}. yes is
-    the plain "Yes" (once, never "Yes, and don't ask again"), no the first option that starts with "No"."""
-    whole = _dialog_rows(pane)
-    rows = whole[-CONFIRM_TAIL:]
-    # the same rows with their first column kept (what is inside the dialog is indented or behind a side bar)
-    raw = [ln.rstrip() for ln in _ANSI.sub("", pane).replace("\r", "").split("\n")][: len(whole)][
-        -CONFIRM_TAIL:
-    ]
-    filled = [i for i, r in enumerate(rows) if r.strip()]
-    opts: list[tuple[int, str, str, bool]] = []  # (row, digit, label, selected)
-    for i in reversed(filled[-12:]):
-        m = _OPTION.match(rows[i].strip())
-        if m:
-            opts.insert(0, (i, m.group(1), m.group(2), bool(_SELECTED.match(rows[i].strip()))))
-        elif opts:
-            break
-    if len(opts) < 2 or [o[1] for o in opts] != [str(n) for n in range(1, len(opts) + 1)]:
-        return None
-    if [o[0] for o in opts] != list(range(opts[0][0], opts[0][0] + len(opts))):
-        return None  # the options are one block of rows
-    if sum(o[3] for o in opts) != 1 or len([i for i in filled if i > opts[-1][0]]) > 3:
-        return None  # one select cursor, and at most a short footer under the options
-    above = [i for i in filled if i < opts[0][0]]
-    if not above or not rows[above[-1]].strip().endswith("?"):
-        return None
-    qrow = above[-1]
-    question = rows[qrow].strip()
-    labels = [o[2] for o in opts]
-    yes = next((o[1] for o in opts if o[2].strip().lower().rstrip(".") == "yes"), None)
-    no = next((o[1] for o in opts if re.match(r"no\b", o[2].strip(), re.IGNORECASE)), None)
-    if yes is None or no is None:
-        return None
-    # The command is the helper's own text and could imitate the dialog's rows (a "Bash command" line, a line
-    # of dashes, a "Hook ... requires confirmation" line). An answer is offered only when the whole dialog was
-    # read from its real top border (_real_top: never a row of the command, ORCH-2383) and it holds at most
-    # one title, at most one hook line and 0 or 2 separators. Anything else is unclear: no command is shown
-    # and no answer is offered (the card sends the person to the terminal). So a command that wraps over more
-    # rows than are read (ORCH-2352), with or without a title of its own near its end, is never answered blind
-    top = _real_top(raw, qrow)
-    inside = [i for i in above if top is not None and i > top]
-    tops = [] if top is None else [top]
-    heads = [i for i in inside if _TOOL_HEAD.match(rows[i].strip())]
-    hooks = [i for i in inside if _HOOK_HEAD.match(rows[i].strip())]
-    command = reason = None
-    # with no title there is no command to show: a hook's confirm is then never answered blind
-    unclear = top is None or len(heads) > 1 or len(hooks) > 1 or (not heads and bool(hooks))
-    if heads and not unclear:
-        head = heads[0]
-        hook = hooks[0] if hooks and hooks[0] > head else None
-        body = rows[head + 1 : hook if hook is not None else qrow]
-        seps = [k for k, r in enumerate(body) if _SEPARATOR.fullmatch(r.strip())]
-        filled_body = [k for k, r in enumerate(body) if r.strip()]
-        top = rows[max(t for t in tops if t < head)].strip()
-        if top[:1] in (
-            "\u256d",
-            "\u250c",
-        ):  # a boxed dialog has no inner lines: any line is the command's own
-            unclear = bool(seps)
-        elif len(seps) == 2 and seps[0] <= 2 and seps[1] == filled_body[-1]:
-            body = body[seps[0] + 1 : seps[1]]  # a newer look: the words, a line, the command, a line
-        elif seps:
-            unclear = True
-        command = None if unclear else (_unwrap(body) or None)
-        if hook is not None and not unclear:
-            said = []
-            for r in rows[hook + 1 : qrow]:
-                if not r.strip():
-                    break
-                said.append(r.strip())
-            said = [r for r in said if not re.search(r"to update hooks$", r)]  # the tool's own hint
-            reason = " ".join(" ".join(said).split()) or None
-    digest = hashlib.sha256(
-        "\x00".join([question, *labels, command or "", reason or ""]).encode("utf-8")
-    ).hexdigest()[:16]
-    return {
-        "question": question,
-        "options": labels,
-        "yes": yes,
-        "no": no,
-        "command": command,
-        "reason": reason,
-        "unclear": unclear,
-        "digest": digest,
-    }
+    """The confirm prompt at the bottom of a pane, or None (confirmscreen)."""
+    return confirmscreen.confirm_prompt(pane)
 
 
 def _screen_now(root: Path, tid: str) -> str | None:
@@ -2927,7 +2801,7 @@ def send_text(result: dict, tid: str) -> str:
 def attach(root: Path, tid: str, watch: bool) -> None:
     rec = runs.read(root, tid)
     if rec and rec.get("mode") != "live" and runs.snapshot(root, rec=rec).alive:
-        log = f" Or follow its output: tail -f {rec['log']}" if rec.get("log") else ""
+        log = f" Or follow its output: tail -f {rec['log']}" if runs.log_file(root, rec) else ""
         # Focus is named only where it is on: `orch focus open` is refused in every other workspace
         watch_it = (
             f"Watch it in Focus: orch focus open {tid}."
@@ -2960,6 +2834,14 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
     now = runs.read(root, tid)
     if now and now["run"] != run:
         return  # a new run took over meanwhile: it is not ours to stop
+    from orch import runtoken
+
+    named, rec = rec, runtoken.with_processes(root, tid, rec)
+    if rec.get("mode") != "live" and (pid := runtoken.unnoted(named, rec)):
+        raise Refused(
+            f"Nothing was stopped: orch has no note that it started process {pid}, which this run names. "
+            f"If it is the helper, end it yourself, then: orch run release {tid}"
+        )
     # ORCH-2502: everything the run started (the tool's MCP servers, their browsers), read before the
     # terminal is closed: once the tool is gone nothing says any more whose they were
     tree: list[int] = []
@@ -3725,11 +3607,15 @@ def waiting_line(
     return [(w[-1], PRIORITIES[w[0]]) for w in sorted(waiting)]
 
 
-def leave_line(root: Path, tid: str) -> bool:
+def leave_line(root: Path, tid: str, unnoted: bool = False) -> bool:
     """Take the ticket out of the line for a free helper place (ORCH-2295): its queued start is removed, so
-    nothing starts it by itself. A person's own waiting messages stay. True when it stood in line."""
+    nothing starts it by itself. A person's own waiting messages stay. True when it stood in line.
+    unnoted: only when orch noted none of it, so a helper wrote it (startnote)."""
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
+        if unnoted and startnote.line(root, tid, [i for i in items if i.get("via") == "slots"]):
+            return False
+        startnote.queued(root, tid, [])
         keep = [i for i in items if i.get("delivered_at") or i.get("via") != "slots"]
         if len(keep) == len(items):
             return False
@@ -3777,6 +3663,13 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
     for tid in sorted((tid for tid, _ in line), key=lambda t: t not in chats):
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.snapshot(root, tid).held:
+            continue
+        try:
+            items = startnote.line(root, tid, items)
+            if not items:
+                leave_line(root, tid, unnoted=True)
+                continue
+        except (runs.Refused, OSError):  # the note cannot be read now: it stays in line
             continue
         by = line_by(items[0])
         if by in MANAGED:

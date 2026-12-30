@@ -226,6 +226,46 @@ def test_spend_finds_cold_sessions_in_one_pass(proj, env, monkeypatch):
     assert listed.count(p) == 1
 
 
+@pytest.mark.parametrize(
+    "ask",
+    [
+        lambda root, items, env: usage.spend(root, items, env),
+        lambda root, items, env: usage.estimate_range(root, env),
+        lambda root, items, env: usage.workspace_usage(root, 30, env),
+    ],
+    ids=["spend", "estimate_range", "workspace_usage"],
+)
+def test_conversations_not_on_this_computer_share_one_look_at_the_folders(proj, env, monkeypatch, ask):
+    """ORCH-6713: each finished ticket whose conversation is not here looked through every project folder.
+    3,000 of them times 3,257 folders kept a dashboard at a whole processor for minutes, every ten minutes."""
+    p, items = projects(env), []
+    folders = [p / f"-copy-{n}" for n in range(40)]
+    for folder in folders:
+        folder.mkdir(parents=True)
+    for n in range(12):
+        raw = make(proj, f"Finished {n}", [f"{n:08d}-1111-4111-8111-111111111111"])
+        raw["status"] = "done"
+        tickets.write(proj, raw)
+        items.append(raw)
+    looks, real_is_file, real_listdir = [], type(p).is_file, usage.os.listdir
+
+    def is_file(self, **kw):
+        if self.parent in folders:
+            looks.append(self)
+        return real_is_file(self, **kw)
+
+    def listdir(path="."):
+        if path in folders:
+            looks.append(path)
+        return real_listdir(path)
+
+    monkeypatch.setattr(type(p), "is_file", is_file)
+    monkeypatch.setattr(usage.os, "listdir", listdir)
+    ask(proj, items, env)
+    assert folders[0] in {x if x in folders else x.parent for x in looks}, "it did look for them"
+    assert len(looks) <= 3 * len(folders), f"{len(looks)} looks for {len(items)} conversations"
+
+
 def test_team_finished_open_and_stuck(proj, env):
     """ORCH-189: per owner finished (in the window), open, helper time and money; stuck counts open ones."""
     a = make(proj, "Anna works", [SID])

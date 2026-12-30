@@ -1,19 +1,38 @@
 """ORCH-4379: the helper sandbox setting (off, on, required per workspace, narrowed per ticket), the start
-line every run start says, the refusal under `required`, and the escape tests (every engine: not limited
-yet)."""
+line every run start says, the refusal under `required`, and the escape tests without an engine."""
 
 from __future__ import annotations
 
 import json
 import os
+import sys
+import types
 
 import pytest
 
-from orch import config, runs, runs_prompt, sandbox, sandboxescape, settingrules, tickets, workspace_move
+from orch import (
+    config,
+    runs,
+    runs_prompt,
+    runtoken,
+    sandbox,
+    sandboxescape,
+    sandboxrun,
+    settingrules,
+    tickets,
+    workspace_move,
+)
 from orch.errors import Refused
 
 H = ("--by", "agent:helper")
 P = ("--by", "human:owner")
+
+
+@pytest.fixture
+def no_engine(monkeypatch):
+    """A system whose engine is not built yet; the engines have tests of their own."""
+    monkeypatch.setattr(sandbox, "ENGINES", {k: {**e, "limits": False} for k, e in sandbox.ENGINES.items()})
+    monkeypatch.setattr(sandboxrun, "engine_module", lambda platform=None: None)
 
 
 def test_default_is_off_and_says_so(proj):
@@ -53,7 +72,7 @@ def test_a_helper_may_only_make_it_stricter(proj, run):
     assert run("config", "set", "sandbox.mode", "off", *P)[0] == 0
 
 
-def test_a_helper_cannot_lock_every_start_with_required(proj, run, new_ticket):
+def test_a_helper_cannot_lock_every_start_with_required(proj, run, new_ticket, no_engine):
     """`required` is stricter, but with no engine it stops every start: only a person sets it."""
     a = new_ticket()
     for extra in ((), ("--ticket", a)):
@@ -149,18 +168,19 @@ def test_looser(s, than, want):
 def test_a_running_session_is_not_bound_to_a_stricter_ticket(proj, new_ticket):
     """Judged by what the session was started with, not by what the workspace says now."""
     a = new_ticket("strict")
-    sandbox.check_bind(proj, {}, a, "helper")  # off: as before
+    sandbox.check_bind(proj, "r_s", a, "helper")  # off: as before
     sandbox.set_value(proj, "sandbox.mode", "on", True)
     with pytest.raises(Refused, match="looser sandbox than this ticket allows"):
-        sandbox.check_bind(proj, {}, a, "helper")  # it began before the sandbox was switched on
-    rec = {"sandbox_limits": sandbox.effective(proj, a)}
-    sandbox.check_bind(proj, rec, a, "helper")
+        sandbox.check_bind(proj, "r_s", a, "helper")  # it began before the sandbox was switched on
+    rec = runtoken.mint(proj, "r_s", "t_session", "claude", sandbox.effective(proj))
+    sandbox.check_bind(proj, "r_s", a, "helper")
     sandbox.set_value(proj, "sandbox.network", "off", True, a)
     with pytest.raises(Refused, match="looser sandbox than this ticket allows"):
-        sandbox.check_bind(proj, rec, a, "helper")
+        sandbox.check_bind(proj, "r_s", a, "helper")
+    runtoken.end(rec)
 
 
-def test_a_run_takes_no_further_turn_once_required_cannot_be_kept(proj, new_ticket):
+def test_a_run_takes_no_further_turn_once_required_cannot_be_kept(proj, new_ticket, no_engine):
     a = new_ticket()
     assert sandbox.may_go_on(proj, a)
     sandbox.set_value(proj, "sandbox.mode", "required", True)
@@ -228,7 +248,7 @@ def test_required_holds_for_a_helper_on_a_spare_computer(proj, new_ticket):
     assert "Not limited: this helper works on a spare" in sandbox.start_line(proj, a, elsewhere=True)
 
 
-def test_the_start_line_says_what_is_limited_and_that_it_is_not_yet(proj, new_ticket):
+def test_the_start_line_says_what_is_limited_and_that_it_is_not_yet(proj, new_ticket, no_engine):
     a = new_ticket()
     sandbox.set_value(proj, "sandbox.mode", "on", True)
     sandbox.set_value(proj, "sandbox.network", "list", True)
@@ -243,13 +263,13 @@ def test_the_start_line_says_what_is_limited_and_that_it_is_not_yet(proj, new_ti
     assert "Sandbox on (narrowed for this ticket)" in sandbox.start_line(proj, a)
 
 
-def test_every_engine_says_not_limited_yet():
+def test_only_a_built_engine_says_it_limits():
     for p in ("darwin", "linux", "win32"):
-        assert sandbox.engine(p)["limits"] is False
-    assert sandbox.wrap(["a", "b"], None) == ["a", "b"]
+        e = sandbox.engine(p)
+        assert not e["limits"] or sandboxrun.engine_module(p) is not None, p
 
 
-def test_required_refuses_the_start(proj, new_ticket):
+def test_required_refuses_the_start(proj, new_ticket, no_engine):
     a = new_ticket()
     sandbox.set_value(proj, "sandbox.mode", "required", True)
     with pytest.raises(Exception) as e:
@@ -292,7 +312,7 @@ def test_off_changes_nothing_at_a_start(proj, run, new_ticket, fake_start):
     assert code == 0 and "sandbox" not in out
 
 
-def test_the_start_line_goes_on_the_run_and_the_ticket(proj, run, new_ticket, fake_start):
+def test_the_start_line_goes_on_the_run_and_the_ticket(proj, run, new_ticket, fake_start, no_engine):
     a = new_ticket()
     sandbox.set_value(proj, "sandbox.mode", "on", True)
     r, rec = _started(proj, a)
@@ -310,12 +330,21 @@ def test_the_helper_is_told_when_it_is_on(proj, new_ticket):
     assert "Never try to get around it" in line
 
 
+@pytest.mark.parametrize("limits", [True, False])
+def test_a_limited_helper_is_told_what_a_cleared_environment_must_keep(proj, new_ticket, monkeypatch, limits):
+    a = new_ticket()
+    monkeypatch.setitem(sandbox.ENGINES, sys.platform, {**sandbox.engine(), "limits": limits})
+    sandbox.set_value(proj, "sandbox.mode", "on", True)
+    (line,) = sandbox.prompt_lines(proj, a)
+    assert ("HTTP_PROXY, HTTPS_PROXY and TMPDIR" in line) is limits
+
+
 def test_the_setting_rules_table_lists_the_sandbox(proj):
     rows = {r["key"]: r for r in settingrules.table(proj)}
     assert rows["sandbox.mode"]["value"] == "off" and rows["sandbox.mode"]["rule"] == settingrules.STRICTER
 
 
-def test_escape_tests_show_this_engine_as_not_limited_yet(proj):
+def test_escape_tests_show_this_engine_as_not_limited_yet(proj, no_engine):
     """Runs on every system of CI; the report goes into the job summary there."""
     report = sandboxescape.run()
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -352,9 +381,10 @@ def test_a_broken_engine_is_an_error_never_limited(proj, monkeypatch):
         "linux" if sys.platform.startswith("linux") else sys.platform,
         {"system": "Test", "engine": "broken", "limits": True},
     )
-    monkeypatch.setattr(
-        sandbox, "wrap", lambda argv, root, tid=None: [sys.executable, "-c", "raise SystemExit(3)"]
+    broken = types.SimpleNamespace(
+        wrap=lambda box, argv, env: ([sys.executable, "-c", "raise SystemExit(3)"], env), end=lambda box: None
     )
+    monkeypatch.setattr(sandboxrun, "engine_module", lambda platform=None: broken)
     report = sandboxescape.run(only=["read_ssh", "read_netrc"])
     assert [r["result"] for r in report["probes"]] == [sandboxescape.ERROR] * 2
     assert report["errors"] == 2 and not report["limited"] and report["verdict"] == "not limited yet"
@@ -378,7 +408,9 @@ def test_other_settings_never_depend_on_the_sandbox_file(proj, run, monkeypatch)
     assert code == 0 and json.loads(out)["sandbox.mode"] == "cannot be read"
 
 
-def test_an_orch_home_orch_does_not_use_leaves_the_accounts_own_setting(proj, new_ticket, monkeypatch):
+def test_an_orch_home_orch_does_not_use_leaves_the_accounts_own_setting(
+    proj, new_ticket, monkeypatch, no_engine
+):
     """Off stays off (nothing is refused), and what the person set there still holds."""
     from orch import home
 

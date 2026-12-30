@@ -494,10 +494,8 @@ struct ConversationView: View {
         else if case .starting = resolved { Text("Getting started…").themeFont(13).foregroundStyle(Theme.muted) }
         else if case .topic = resolved, !finished {
             WhenAway(workspace: resolved.workspace) { _ in
-                HStack(spacing: 4) {
-                    Text(TicketStepWords.notReachable).foregroundStyle(Theme.warn).lineLimit(1).layoutPriority(1)
-                    Text("· \(workspaceName)").lineLimit(1).truncationMode(.tail)
-                }.themeFont(13).foregroundStyle(Theme.muted)
+                HeaderLine(name: workspaceName) { Text(TicketStepWords.notReachable).foregroundStyle(Theme.warn) }
+                    .themeFont(13).foregroundStyle(Theme.muted)
                     .accessibilityElement(children: .combine).accessibilityLabel("\(TicketStepWords.notReachable), \(workspaceName)")
                     .accessibilityIdentifier("chat-away")
             } here: { state }
@@ -509,43 +507,43 @@ struct ConversationView: View {
     @ViewBuilder private var state: some View {
         if historyDay == nil, let mark = PrepareRules.mark(ticket?.view) {
             // ORCH-742 (look B): a saved ticket says Preparing / Prepared (described by the helper, not checked)
-            HStack(spacing: 4) {
-                if mark == .preparing { ProgressView().controlSize(.mini).tint(Theme.muted) }
-                Text(PrepareRules.word(mark)).foregroundStyle(mark == .prepared ? Theme.text : Theme.muted)
-                    .fontWeight(mark == .prepared ? .semibold : .regular).lineLimit(1).layoutPriority(1)
-                Text("· \(workspaceName)").lineLimit(1).truncationMode(.tail)
+            HeaderLine(name: workspaceName) {
+                HStack(spacing: 4) {
+                    if mark == .preparing { ProgressView().controlSize(.mini).tint(Theme.muted) }
+                    Text(PrepareRules.word(mark)).foregroundStyle(mark == .prepared ? Theme.text : Theme.muted)
+                        .fontWeight(mark == .prepared ? .semibold : .regular)
+                }
             }.themeFont(13).foregroundStyle(Theme.muted)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(mark == .preparing ? "Preparing, \(workspaceName)" : "Prepared: described by the helper, not checked, \(workspaceName)")
                 .accessibilityIdentifier("chat-prepare")
         }
         else if headerStatus == .review, let ticket, ConversationRules.isAcceptedSince(ticket.at, in: items) {
-            HStack(spacing: 4) {
-                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.brand)
-                Text(ReviewRules.acceptedTop).fontWeight(.semibold).foregroundStyle(Theme.brand).lineLimit(1).layoutPriority(1)
-                Text("· \(workspaceName)").lineLimit(1).truncationMode(.tail)
+            HeaderLine(name: workspaceName) {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.brand)
+                    Text(ReviewRules.acceptedTop).fontWeight(.semibold).foregroundStyle(Theme.brand)
+                }
             }.themeFont(13).foregroundStyle(Theme.muted)
                 .accessibilityElement(children: .combine).accessibilityLabel("Status: \(ReviewRules.acceptedTop), \(workspaceName)")
                 .accessibilityIdentifier("chat-status")
         }
         else if let status = headerStatus {
-            HStack(spacing: 4) {
-                Circle().fill(status.tone).frame(width: 7, height: 7)
-                Text(status.label).foregroundStyle(status.tone).lineLimit(1).layoutPriority(1)
-                Text("· \(workspaceName)").lineLimit(1).truncationMode(.tail)
+            HeaderLine(name: workspaceName) {
+                HStack(spacing: 4) {
+                    Circle().fill(status.tone).frame(width: 7, height: 7)
+                    Text(status.label).foregroundStyle(status.tone)
+                }
             }.themeFont(13).foregroundStyle(Theme.muted)
                 .accessibilityElement(children: .combine).accessibilityLabel("Status: \(status.label), \(workspaceName)")
                 .accessibilityIdentifier("chat-status")
         } else {
             TimelineView(.everyMinute) { context in
                 let presence = model.presence(of: resolved.workspace, now: context.date)
-                HStack(spacing: 4) {
-                    if presence == .online { PresenceDot() }
-                    // where both do not fit, the state is read whole and the name gives way
-                    let state = presence.text(now: context.date)
-                    ViewThatFits(in: .horizontal) {
-                        Text("\(workspaceName) · \(state)").lineLimit(1)
-                        Text("\(state) · \(workspaceName)").lineLimit(1).truncationMode(.tail)
+                HeaderLine(name: workspaceName) {
+                    HStack(spacing: 4) {
+                        if presence == .online { PresenceDot() }
+                        Text(presence.text(now: context.date))
                     }
                 }
             }.themeFont(13).foregroundStyle(Theme.muted)
@@ -847,6 +845,7 @@ struct ConversationView: View {
                     if scrolledQuestion != model.focusedQuestion { focusQuestion(model.focusedQuestion, proxy: proxy) }
                 }
         }
+        .environment(\.underDayHeading, true)
     }
     /// A tap on a picture, file or preview in the conversation: `id` is a blob id, or the id of a topic attachment / question preview.
     private func openArtifact(_ id: String) { openArtifact(id, in: resolved) }
@@ -1214,5 +1213,18 @@ struct TicketHeadRow: View {
                 .frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(PressStyle()).fixedSize().padding(.horizontal, 18)
             .accessibilityLabel("\(SharedFiles.button), \(count)").accessibilityIdentifier("ticket-files")
+    }
+}
+
+/// The line under a chat's title, always in one order: the workspace, then how it stands. The name gives way (ORCH-6572).
+struct HeaderLine<Standing: View>: View {
+    let name: String
+    @ViewBuilder let state: () -> Standing
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(name).lineLimit(1).truncationMode(.tail)
+            Text("·").accessibilityHidden(true)
+            state().lineLimit(1).layoutPriority(1)
+        }
     }
 }

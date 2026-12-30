@@ -142,7 +142,8 @@ jobs:
             e2e: ['workspace/**', 'workspace-addons/**', 'e2e/**', 'install.sh', '.github/workflows/e2e-smoke.yml']
             # the relay path (ORCH-2552): the relay server, the relay client, Chat, messaging, the phone view, the
             # automation that carries every message, and the flows themselves. scripts/ci_light.py W2W is the same list.
-            w2w: ['relay/**', 'workspace/src/orch/builtin/relay/**', 'workspace/src/orch/relay*.py', 'workspace/src/orch/chat*.py', 'workspace/src/orch/cli_chat.py', 'workspace/src/orch/msg*.py', 'workspace/src/orch/phone_*.py', 'workspace/src/orch/people.py', 'workspace/src/orch/cli_people.py', 'workspace/src/orch/ticketchats.py', 'workspace-addons/automation/src/**', 'contracts/relay-api*', 'contracts/message*', 'contracts/phone-api*', 'e2e/scenarios_w2w.py', 'e2e/dash_chat_lines.cjs', 'e2e/fixtures/w2w-agent/**', '.github/workflows/e2e-w2w.yml']
+            # Also the four files that word what every command says: the flows read those lines (ORCH-6650).
+            w2w: ['relay/**', 'workspace/src/orch/builtin/relay/**', 'workspace/src/orch/relay*.py', 'workspace/src/orch/chat*.py', 'workspace/src/orch/cli_chat.py', 'workspace/src/orch/msg*.py', 'workspace/src/orch/phone_*.py', 'workspace/src/orch/people.py', 'workspace/src/orch/cli_people.py', 'workspace/src/orch/ticketchats.py', 'workspace/src/orch/cli.py', 'workspace/src/orch/nextstep.py', 'workspace/src/orch/refusals.py', 'workspace/src/orch/errors.py', 'workspace-addons/automation/src/**', 'contracts/relay-api*', 'contracts/message*', 'contracts/phone-api*', 'e2e/scenarios_w2w.py', 'e2e/dash_chat_lines.cjs', 'e2e/fixtures/w2w-agent/**', '.github/workflows/e2e-w2w.yml']
             # the story run's own files and the dashboard's pages (ORCH-5736): with w2w, what MSG-STORY clicks through
             story: ['workspace-addons/dashboard/src/**', 'workspace/src/orch_ui/static/**', 'e2e/scenarios_story.py', 'e2e/story_walk.cjs', 'e2e/fixtures/story-agent/**', '.github/workflows/e2e-story.yml']
             addons: ['workspace-addons/**', 'workspace/**', 'contracts/**', 'e2e/focus_insights*', 'e2e/scenarios_services.py', 'e2e/dash_services_tab.cjs', '.github/workflows/addons.yml']
@@ -407,7 +408,7 @@ jobs:
       linux: ${{ needs.changes.outputs.proven != 'true' }}
       # The Linux shards always run on GitHub's machines, never on orch edge: three long shards of one queue group
       # filled all three runners there and the next group stood in line (ORCH-4835).
-      # PRs into develop and merge queue groups: Linux only (+ the CLI smoke on Windows/macOS below). macOS and
+      # PRs into develop and merge queue groups: Linux only (+ the CLI smoke below). macOS and
       # Windows run on develop itself: every push (never cancelled, see concurrency), the nightly run and the
       # release check (the keeper's manual run with windows=true); a red one opens the release keeper's
       # red-develop ticket (releasekeeper.develop_red). Merge queue groups ran all three systems for a day
@@ -425,11 +426,15 @@ jobs:
       windows_pick: ${{ needs.changes.outputs.winpick }}
       mac_runs_on: ${{ needs.route.outputs.mac || '"macos-latest"' }}
   # Fast CLI smoke on Windows + macOS for PRs that touch the CLI or an add-on (R1.6, R3.4); the full suite is nightly.
-  # Queue groups always; every pull request (light ones too, ORCH-1118 q6) when it touches its files.
+  # Every pull request (light ones too, ORCH-1118 q6) when it touches its files: both systems. Queue groups always, but
+  # only Windows: on 28 Dec they waited up to 46 minutes for one of GitHub's five Macs. The macOS half runs on every push
+  # to develop instead, also when proven; a red one there stops the next release like any red develop job (ORCH-6591).
   cli-smoke:
     needs: changes
-    if: needs.changes.outputs.queue == 'true' || (needs.changes.outputs.smoke == 'true' && github.event_name == 'pull_request')
+    if: needs.changes.outputs.queue == 'true' || (needs.changes.outputs.smoke == 'true' && github.event_name == 'pull_request') || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
     uses: ./.github/workflows/cli-smoke.yml
+    with:
+      systems: ${{ needs.changes.outputs.queue == 'true' && '["windows-latest"]' || github.event_name == 'push' && '["macos-15"]' || '["windows-latest", "macos-15"]' }}
   # The 5-minute e2e smoke set (the fake-agent F1/F2 scenarios) on every pull request that can change what it tests,
   # light ones too (R3.4, ORCH-1118 q6); the full suite is nightly.
   e2e-smoke:

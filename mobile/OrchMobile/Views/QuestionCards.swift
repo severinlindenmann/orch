@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct QuestionCard: View, Equatable {
+    @Environment(\.underDayHeading) private var underDayHeading
     let item: ConvItem
     let conversationId: ConversationID
     var onReply: (Question) -> Void
@@ -142,7 +143,7 @@ struct QuestionCard: View, Equatable {
         CardFootRow { ownWaysOut(q) } end: { timeText }
     }
 
-    private var timeText: some View { Text(ChatBuilder.timeText(item.at)).themeFont(13).foregroundStyle(Theme.muted) }
+    private var timeText: some View { Text(ChatBuilder.bubbleTime(item.at, underDayHeading: underDayHeading)).themeFont(13).foregroundStyle(Theme.muted) }
 
     @ViewBuilder private func ownWaysOut(_ q: Question) -> some View {
         if !isStale, item.answer == nil, ConversationRules.showsWriteOwn(q) {

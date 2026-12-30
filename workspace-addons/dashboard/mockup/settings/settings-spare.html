@@ -9,4 +9,9 @@
 const deviceDemo=document.getElementById('device-demo');
 document.addEventListener('click',event=>{if(event.target.closest('[data-device-demo]')){deviceDemo.querySelector('.device-qr').replaceChildren(OrchQR.svg('https://example.org/'));deviceDemo.showModal();}});
 document.querySelector('[data-device-copy]').onclick=()=>UI.copy('https://example.org/');
+// ?state=not-reached (ORCH-6711): sending is on, and the only computer's address was typed as its short name
+if(initialState==='not-reached'){const [sending,list]=document.querySelectorAll('#settings-panel-computers .card'),note=(cls,t)=>{const p=document.createElement('p');p.className=cls;p.textContent=t;return p;};
+sending.querySelector('.grow').append(note('meta warn','On, but nothing is sent: no computer on the list can be reached.'));list.querySelector('.card-row').remove();
+const [head,at,line]=list.querySelectorAll('.grow p');head.querySelector('strong').textContent='spare-mac';at.textContent='studio · up to 2 at once';line.textContent='not reached (ssh: Could not resolve hostname studio: Name or service not known)';line.before(note('','No computer is known by the address studio. Look for a typing mistake in it.'));
+const row=document.createElement('div');row.className='row';row.append(note('meta','The short name spare-mac can be reached as an address. Were the two mixed up?'),Object.assign(document.createElement('button'),{type:'button',className:'btn outline sm',textContent:'Swap them'}));line.after(row);}
 </script></body></html>

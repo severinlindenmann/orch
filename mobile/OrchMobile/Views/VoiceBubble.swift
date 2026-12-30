@@ -248,6 +248,7 @@ struct OwnVoiceBubble: View, Equatable {
     /// The day the time stamp is written for, as in `MessageBubble`.
     var day = Date.distantPast
     @Environment(AppModel.self) private var model
+    @Environment(\.underDayHeading) private var underDayHeading
     @State private var player = NotePlayer()
     @State private var loadFailed = false
     @State private var reload = 0
@@ -331,7 +332,7 @@ struct OwnVoiceBubble: View, Equatable {
         }
     }
     private var receipt: some View {
-        ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), note: waitNote, onRetry: onRetry, onDiscard: onDiscard, word: item.receiptWord)
+        ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.bubbleTime(item.at, underDayHeading: underDayHeading), note: waitNote, onRetry: onRetry, onDiscard: onDiscard, word: item.receiptWord)
     }
     private var scrubber: some View {
         GeometryReader { proxy in
@@ -374,6 +375,7 @@ struct AgentMemoBubble: View, Equatable {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.underDayHeading) private var underDayHeading
     @State private var showText = false
     @State private var timingDate = Date()
     @State private var elapsed: Double = 0
@@ -381,7 +383,8 @@ struct AgentMemoBubble: View, Equatable {
     private var current: Bool { model.speech.current?.messageId == item.id }
     private var playing: Bool { model.speech.state == .playing(item.id) }
     private var listened: Bool { model.speech.isListened(item.id) }
-    private var playState: VoicePlayState { .agent(model.speech.state, id: item.id, listened: listened) }
+    private var failed: Bool { model.speech.failedId == item.id }
+    private var playState: VoicePlayState { failed ? .failed : .agent(model.speech.state, id: item.id, listened: listened) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -432,13 +435,16 @@ struct AgentMemoBubble: View, Equatable {
                     }.accessibilityIdentifier("memo-show-text")
                         .accessibilityValue(showText ? "Expanded" : "Collapsed")
                     Spacer(minLength: 8)
-                    Text(ChatBuilder.timeText(item.at)).themeFont(13).foregroundStyle(Theme.muted)
+                    Text(ChatBuilder.bubbleTime(item.at, underDayHeading: underDayHeading)).themeFont(13).foregroundStyle(Theme.muted)
                 }
                 if showText {
                     Text(item.text).themeFont(17).textSelection(.enabled).accessibilityIdentifier("voice-transcript")
                 }
             }.padding(.vertical, 11).padding(.horizontal, 13)
                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous))
+            if failed {
+                Text("Audio not available, try again").themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("voice-failed")
+            }
             if current, let notice = model.speech.notice {
                 Text(notice).themeFont(13).foregroundStyle(Theme.muted)
             }

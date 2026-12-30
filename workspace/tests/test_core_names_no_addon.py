@@ -170,7 +170,8 @@ def test_allowlist_has_no_stale_entries():
 def test_shipped_addons_come_from_the_catalog():
     from orch import addons
 
-    assert set(addons.SHIPPED_ADDONS) == set(ADDONS)
+    # network-reach: the computer's half only, no add-on yet (ORCH-5234 brings its manifest)
+    assert set(addons.SHIPPED_ADDONS) == set(ADDONS) - {"network-reach"}
 
 
 def _help(capsys, flag):

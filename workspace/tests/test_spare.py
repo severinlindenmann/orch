@@ -178,6 +178,15 @@ def test_a_full_or_busy_computer_is_passed_over(world, monkeypatch, capfd):
     assert "two: only 0.0 GB of disk free" in capfd.readouterr().err
 
 
+def test_a_computer_kept_for_another_job_takes_no_session(world):
+    """contracts/reach.md §1: a computer shares computing power or does the other job, never both."""
+    fake, _ = world
+    (fake / "one" / ".orch-no-spare").touch()
+    got = spare.look({"name": "one", "ssh": "one", "sessions": 2})
+    assert got["ok"] is False and "kept for another job" in got["why"]
+    assert not (fake / "one" / "orch-spare").exists()  # the look leaves nothing behind either
+
+
 def test_the_last_place_is_given_once(world):
     fake, _ = world
     assert spare._ssh("one", spare.PLACE, "first", "1")[1].strip() == "ok"  # noqa: SLF001
@@ -404,3 +413,31 @@ def test_a_compressed_answer_is_refused_and_no_login_is_lent(tmp_path):
                 spare._plain_tar(tmp_path / "t.tar")
     argv = spare.ssh_argv("one", "true")
     assert "ForwardAgent=no" in argv and "ClearAllForwardings=yes" in argv
+
+
+@pytest.mark.parametrize(
+    ("err", "says"),
+    [
+        ("ssh: Could not resolve hostname far-mac: Name or service not known", "typing mistake"),
+        ("ssh: connect to host far-mac port 22: Connection refused", "on and awake"),
+        ("no answer in 60 seconds", "on and awake"),
+        ("person@far-mac: Permission denied (publickey,password).", "asks for a password"),
+        ("No ED25519 host key is known for far-mac.\nHost key verification failed.", "say yes"),
+        ("Host key for far-mac has changed and you have requested strict checking.", "Find out why"),
+    ],
+)
+def test_a_computer_not_reached_says_what_to_look_at(err, says):
+    text = spare.reach_help("far-mac", 255, err)
+    assert says in text
+    assert ("say yes" in text) == ("is known for" in err)  # a changed computer is never waved through
+
+
+def test_one_that_was_reached_or_never_asked_gives_its_own_reason_only():
+    assert spare.reach_help("far-mac", 3, "it is kept for another job") is None
+    assert spare.reach_help("far-mac", 255, "ssh could not start (No such file)") is None
+
+
+def test_whether_an_address_answers_writes_nothing_there(world):
+    fake, _ = world
+    assert spare.answers("one") and not spare.answers("nowhere")
+    assert list((fake / "one").iterdir()) == []

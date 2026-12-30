@@ -807,6 +807,7 @@ def _run_publish(args, root: Path, out) -> None:
             "Secret check passed. Nothing was uploaded."
             + (
                 publish.app_left_out(r.get("skipped") or [], r["name"])
+                + publish.app_storage(r.get("browser_storage") or [])
                 if r["kind"] == "app"
                 else f"\nLeft out (look like secrets): {', '.join(r['skipped'])}"
                 if r.get("skipped")
@@ -877,7 +878,8 @@ def _run_publish(args, root: Path, out) -> None:
             args,
             r,
             f"Deployed {r['name']} ({word}, {publish.describe(r)}), {_exp(r['expires_at'])}. "
-            f"Open this link:\n{r['link']}{note}{publish.app_left_out(r.get('skipped') or [], r['name'])}",
+            f"Open this link:\n{r['link']}{note}{publish.app_left_out(r.get('skipped') or [], r['name'])}"
+            f"{publish.app_storage(r.get('browser_storage') or [])}",
         )
     elif sub == "new":
         r = templates.create(args.stack, args.store, Path(args.folder), lang=args.lang)

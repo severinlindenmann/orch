@@ -4,6 +4,7 @@ The run's wrapper process (`orch run _wrap`) opens it: HTTP on 127.0.0.1, a rand
 counts for this run only. A helper tool gets `<address>/<server>` per server of the workspace's list and
 nothing else; orch does the rest behind it (servers in mcpdoor_up.py):
 - an https server is called by orch with the sign-in added; the sign-in is renewed during the run;
+- a server the relay shares with one team sign-in is called through the relay (mcpshared.py);
 - a program server is started by orch, its key goes to that program alone;
 - `blocked_tools` are taken out of every tool list and refused when called, the same for every helper tool;
 - each tool call is one line in `.orch/run/mcp-calls/<run>.jsonl`: never its contents, only a keyed hash of
@@ -173,12 +174,25 @@ class Call:
         name = p["name"] if mcplist.TOOL_RE.match(p["name"]) else "(odd name)"  # never free text in the log
         self.row = {"server": server, "tool": name, "args": door.hash(p.get("arguments"))}
         self.then = None  # what to do with the server's answer once it is on its way to the helper
+        self.relay = door.upstreams[server].source == "relay"
+        if self.relay:
+            self.row.update(call=None, code=None)
 
-    def end(self, result: str) -> None:
-        """ok, error (the server said so), refused (orch did not pass it on), no-answer."""
+    def known(self, call_id) -> None:
+        """The relay's id of this call, which joins its log with this one."""
+        from orch import mcpshared
+
+        if isinstance(call_id, str) and mcpshared.CALL_ID.fullmatch(call_id):
+            self.row["call"] = call_id
+
+    def end(self, result: str, code: str | None = None) -> None:
+        """ok, error (the server said so), refused (orch or the relay did not pass it on), no-answer, unknown
+        (through the relay: it may have happened). code: why, for a server the relay shares."""
         if self.done:
             return
         self.done = True
+        if self.relay:
+            self.row["code"] = code
         self.door.write_call(
             {**self.row, "result": result, "ms": int((time.monotonic() - self.began) * 1000)}
         )
@@ -439,6 +453,27 @@ def app_call(root: Path, server: str, method: str, params: dict, at: dict | None
         mcpdoor_up.end_all(up.take_sessions())
 
 
+def tool_names(root: Path, server: str) -> list[str]:
+    """The tools a server of the list offers now, by a connection of orch's own (orch mcp block)."""
+    from orch import mcpdoor_up, runs
+
+    door = Door(root, "look", "", Path(root), runs._agent_environ(Path(root)), only=server)
+    up = door.upstreams.get(server)
+    if up is None:
+        raise Refused(f"{server} is not connected here.")
+    lane = None
+    try:
+        lane = up.begin(time.monotonic() + APP_WAIT)
+        up.list_tools(lane)
+        return sorted(up.tools)
+    finally:
+        door.closed = True
+        if lane is not None:
+            with contextlib.suppress(Exception):
+                up.leave(lane)
+        mcpdoor_up.end_all(up.take_sessions())
+
+
 def close_all() -> None:
     for d in list(_open):
         with contextlib.suppress(Exception):
@@ -570,7 +605,7 @@ class _Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             call = Call(self.server.door, up.name, msg)
             tool = msg["params"]["name"]
             if tool in up.blocked:
-                call.end("refused")
+                call.end("refused", "blocked_here")
                 text = f"The tool {tool} of {up.name} is blocked for helpers in this workspace."
                 return self.message(failed(msg, text)) if is_request(msg) else self.plain(202)
         try:

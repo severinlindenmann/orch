@@ -127,6 +127,18 @@ jobs:
         if: matrix.part == 1
       - run: uv run ruff format --check .
         if: matrix.part == 1
+      # The helper sandbox on Linux (ORCH-4382): without bubblewrap and Ubuntu's own profile for it, its tests skip.
+      # Not on the edge runner (no sudo there).
+      - uses: ./.github/actions/apt-install
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        with:
+          packages: bubblewrap apparmor-profiles
+      - name: Let bubblewrap make its spaces (Linux)
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
+        run: |
+          p=bwrap-userns-restrict
+          { sudo cp "/usr/share/apparmor/extra-profiles/$p" /etc/apparmor.d/ && sudo apparmor_parser -r "/etc/apparmor.d/$p"; } ||
+            echo "::warning::bubblewrap has no profile here: the sandbox tests are skipped."
       # -n auto: the runners have 3-4 vCPU (pytest-xdist is a dev dependency; the suite is xdist-safe, #237).
       # --durations=30 (pyproject.toml) lists the 30 slowest tests of every part at the end of its log.
       # Time budget per test: 90 s on Ubuntu (slowest ~34 s, but up to 60 s on a slow runner), 180 s on the slower macOS and Windows runners

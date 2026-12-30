@@ -19,6 +19,7 @@ const OWNER_CONTROLS = [
   ['[data-key="review-paused-on"]', 'pause.resume'],
   ['[data-key^="key-remove-"]', 'ticket.key'],
   ['[data-key="bring-back"] button', 'copies.approve'],
+  ['[data-key^="sandbox-"] button', 'answer.take_back'],  // allowing changes what a helper reaches (ORCH-4383)
   ['[data-wh-off]', 'webhook.off'],
   ['[data-renew], [data-replace], [data-approve]', 'logins.renew'],
   ['[data-sync-allow]', 'addon.allow'],

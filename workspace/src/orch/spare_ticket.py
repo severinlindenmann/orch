@@ -138,7 +138,7 @@ def own_copy(root: Path, tid: str, project: str | None) -> Path:
     if names:
         if not project:
             raise Refused(f"This workspace holds several projects. Name one: --project {' | '.join(names)}")
-        return worktrees.make_project_copy(root, tid, project)[0]
+        return worktrees.make_project_copy(root, tid, project, spare=True)[0]
     entry = worktrees.create(root, tid)
     if entry is None:
         raise Refused(
@@ -147,17 +147,43 @@ def own_copy(root: Path, tid: str, project: str | None) -> Path:
     return worktrees.work_dir(entry)
 
 
-def from_base(folder: Path, base: str) -> None:
+def current_branch(folder: Path) -> str | None:
+    """The branch the person's own folder is on, when origin has it: what an empty Branch means. None (no
+    branch, or one that is only here): the work starts from the folder's own commit."""
+    rc, branch, _ = safegit.run(["symbolic-ref", "-q", "--short", "HEAD"], folder, read_only=True)
+    if rc != 0 or not branch:
+        return None
+    ref = f"refs/remotes/origin/{branch}"
+    return (
+        branch if safegit.run(["show-ref", "--verify", "-q", ref], folder, read_only=True)[0] == 0 else None
+    )
+
+
+def from_current(root: Path, folder: Path, project: str | None) -> str | None:
+    """No branch was chosen: the copy starts from the newest commit of the one the person's folder is on,
+    and the pull request goes into it. None when that cannot be, or the copy has work from before (nobody
+    knows which branch that was for): it starts as it is, and it goes into the default branch."""
+    branch = current_branch(root / project if project and worktrees.several_projects(root) else root)
+    if branch:
+        with contextlib.suppress(Refused):  # gone from origin, say: the fetch does not work
+            if from_base(folder, branch):
+                return branch
+    say("no branch is chosen, and the current one could not be used: the work starts from the copy as it is.")
+    return None
+
+
+def from_base(folder: Path, base: str) -> bool:
     """The copy starts from the newest commit of `base` on origin: the person's own folder may be days behind.
-    A copy with work of its own keeps it as it is."""
+    A copy with work of its own keeps it as it is (False)."""
     rc, err = safegit.origin("fetch", base, folder)
     if rc != 0:
         raise Refused(f"The newest {base} could not be fetched ({err[-200:]}).")
     if _git(folder, "rev-list", "--count", f"origin/{base}..HEAD").strip() != "0":
-        return
+        return False
     rc, _, err = safegit.run(["merge", "-q", "--ff-only", f"origin/{base}"], folder)
     if rc != 0:
         raise Refused(f"The copy could not be brought to the newest {base} ({err.strip()[-200:]}).")
+    return True
 
 
 def sign_in(root: Path, run: str, tid: str, name: str) -> str:
@@ -353,6 +379,7 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
         runs.set_process(root, tid, rec["run"], os.getpid(), spare=True)
         sandbox.say_started(root, tid, rec["run"], elsewhere=True)
         folder = own_copy(root, tid, job.project)
+        base = job.base or from_current(root, folder, job.project)
         if job.base:
             from_base(folder, job.base)
         secrets_in = {}
@@ -377,7 +404,7 @@ def start(root: Path, job: Job, began: Callable[[], None] | None = None) -> int:
             _hold(root, tid, folder, what, held)
         looked = True
         if push and not what:
-            url = pull_request(folder, got.get("out"), job.base)
+            url = pull_request(folder, got.get("out"), base)
         record(root, tid, got.get("out"), url, rc)
         ended = f"Helper on a spare computer ended with code {rc}; " + (
             url or (f"its commits are in {folder}" if made else "it made no commits")
@@ -405,7 +432,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("ticket")
     ap.add_argument("--env", action="append", default=[], metavar="VAR", help="a variable the session gets")
     ap.add_argument("--project", help="which project, in a workspace of several")
-    ap.add_argument("--base", help="the branch the pull request goes into (default: the project's own)")
+    ap.add_argument("--base", help="the branch the work starts from and goes into (default: the current one)")
     ap.add_argument("--push", action="store_true", help="push and open a draft pull request")
     args = ap.parse_args(argv[:cut])
     command = argv[cut + 1 :]

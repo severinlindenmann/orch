@@ -180,6 +180,8 @@ final class SpeechPlayer {
     private(set) var current: SpeechClip?
     /// Set when the relay refused with a reason a person should know ("Read-aloud budget used up. Using the phone's voice.").
     private(set) var notice: String?
+    /// The message whose audio could not be had or played: its bubble says so until Play is tapped again (ORCH-6572).
+    private(set) var failedId: String?
     /// 0...1 position in the current clip (updated while it plays; 0 for the phone's own voice).
     private(set) var progress: Double = 0
     private var progressTask: Task<Void, Never>?
@@ -256,6 +258,7 @@ final class SpeechPlayer {
     private func start(_ clip: SpeechClip) {
         generation += 1; let gen = generation
         state = .loading(clip.messageId); usingPhoneVoice = false
+        if failedId == clip.messageId { failedId = nil }
         job = Task { [weak self] in
             guard let self else { return }
             do {
@@ -325,7 +328,7 @@ final class SpeechPlayer {
     }
 
     private func fallBack(_ clip: SpeechClip, because error: Error, _ gen: Int) {
-        guard Self.shouldUsePhoneVoice(error) else { state = .idle; current = nil; queue = []; return }
+        guard Self.shouldUsePhoneVoice(error) else { failedId = clip.messageId; state = .idle; current = nil; queue = []; return }
         notice = Self.notice(for: error); usingPhoneVoice = true
         AudioSession.playback()
         state = .playing(clip.messageId)
