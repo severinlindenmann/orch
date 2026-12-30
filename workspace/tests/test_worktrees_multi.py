@@ -698,3 +698,23 @@ def test_a_page_in_a_projects_copy_can_be_shared(ws):
         publish.check(ws, folder / "app" / ".drafts")
     with pytest.raises(Refused, match="whole copy"):
         publish.check(ws, folder)
+
+
+def test_a_spare_copy_of_a_project_starts_on_origin(ws, tmp_path):
+    from orch import spare_ticket
+
+    name = sorted(p.name for p in ws.iterdir() if (p / ".git").is_dir())[0]
+    project, t = ws / name, ws.tids[0]
+    origin = tmp_path.parent / f"{tmp_path.name}_origin.git"
+    git(ws, "init", "-q", "--bare", str(origin))
+    git(project, "remote", "add", "origin", str(origin))
+    git(project, "push", "-q", "origin", "HEAD:main")
+    git(origin, "symbolic-ref", "HEAD", "refs/heads/main")
+    pushed = git(project, "rev-parse", "HEAD")
+    (project / "mine.txt").write_text("not pushed\n")
+    git(project, "add", "mine.txt")
+    git(project, "commit", "-qm", "mine, never pushed")
+
+    folder = spare_ticket.own_copy(ws, t, name)
+
+    assert git(folder, "rev-parse", "HEAD") == pushed
