@@ -228,3 +228,17 @@ def test_an_empty_branch_is_the_folders_own_when_origin_has_it(world):
     assert spare_ticket.current_branch(proj) is None
     git(proj, "checkout", "-q", "--detach")
     assert spare_ticket.current_branch(proj) is None
+
+
+def test_without_a_branch_a_start_is_never_refused_and_older_work_is_not_redirected(world, monkeypatch):
+    fake, proj, origin, tid = world
+    git(proj, "checkout", "-q", "-b", "side")
+    git(proj, "push", "-q", "origin", "side")
+    git(origin, "branch", "-D", "side")  # merged and deleted there; nobody pruned here
+
+    assert start(world, monkeypatch, "--push") == 0
+    assert "--base" not in (fake / "gh.log").read_text().splitlines()
+
+    git(proj, "push", "-q", "origin", "side")
+    folder = spare_ticket.own_copy(proj, tid, None)  # it has the first session's commit
+    assert spare_ticket.from_current(proj, folder, "no-such-project") is None

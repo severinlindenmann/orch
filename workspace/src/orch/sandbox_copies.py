@@ -29,13 +29,13 @@ def _note_name(top: Path, dest: Path) -> str | None:
 
 
 def _copy_due(
-    root: Path, ticket: str, project: str, made: bool = False, spare: int | None = None
+    root: Path, ticket: str, project: str, made: bool = False, spare: bool = False
 ) -> tuple[Path, Path | None, str]:
     """Lock held by the caller: (the copy that is there, None, ""), or where a new one goes with the project's
     git folder and HEAD. Refused with a plain reason when none is due. `made`: a helper in the sandbox just
-    made it (keep_copy), so the folder may be there. `spare`: the helper works on a spare computer, and this
-    many sessions fit there: it always needs a copy, and those come on top of workflow.copies_max, because a
-    ticket goes there just when the places here, and so the copies, are taken."""
+    made it (keep_copy), so the folder may be there. `spare`: the helper works on a spare computer: it always
+    needs a copy, and those are counted for themselves, because a ticket goes there just when the places here,
+    and so the copies, are taken."""
     names = worktrees.several_projects(root)
     if not names:
         raise Refused(
@@ -66,7 +66,7 @@ def _copy_due(
         raise Refused("Separate copies are turned off here: change the project in its own folder.")
     if (
         not ent
-        and spare is None
+        and not spare
         and config.copies_mode(root) == "together"
         and not worktrees._had_project_copy(root, ticket)
         and not sharedfolder.alive_in(root, root, ticket)
@@ -75,10 +75,9 @@ def _copy_due(
             "No other helper works in this workspace, so no copy is made: change the project in its "
             "own folder."
         )
-    most = config.copies_max(root) + (spare or 0)
-    if not ent and worktrees.count(root, places=True) >= most:
+    if not ent and worktrees.count(root, places=True, spare=spare) >= config.copies_max(root):
         raise Refused(
-            f"{most} separate copies exist already (the most at once): change the "
+            f"{config.copies_max(root)} separate copies exist already (the most at once): change the "
             "project in its own folder, or close a ticket with a copy first."
         )
     if group is None:  # the helper kept running and the folder is gone: make it again
