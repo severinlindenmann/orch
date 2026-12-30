@@ -36,7 +36,7 @@ import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import history, inbox_sorted, startrule, tickets
+from orch import history, inbox_sorted, startnote, startrule, tickets
 from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
@@ -67,6 +67,8 @@ LIMITS = {
 }
 SOURCE_TIMES = 3  # all senders of one source together get 3 times one sender's daily room
 INLINE = ("image/png", "image/jpeg", "image/webp", "image/gif")  # safe to show on a page (orch's own sniff)
+# ORCH-6720: shown in the item's window too (a PDF viewer, a sound player), served as what they are
+PLAYED = ("application/pdf", "audio/mp4", "audio/webm", "audio/ogg", "audio/wav", "audio/mpeg")
 HOW = ("guess", "agent", "named", "person", "space")
 WAITING, BIN = ("drop",), ("deleted", "expired")
 BY = tickets.SYSTEM
@@ -119,7 +121,65 @@ def _mime(data: bytes, name: str) -> str:
         return m
     if data[:6] in (b"GIF87a", b"GIF89a"):
         return "image/gif"
-    return "application/octet-stream"
+    return _audio(data, name) or "application/octet-stream"
+
+
+def _audio(data: bytes, name: str) -> str | None:
+    """ORCH-6720: a recording, told by its first bytes. An mp4 or webm box can also be a video: then the name
+    has to say sound (.m4a, .webm, what a phone and a browser record), or the box itself (brand M4A)."""
+    ext = str(name).rpartition(".")[2].lower()
+    if data[4:8] == b"ftyp":
+        return "audio/mp4" if data[8:11] == b"M4A" or ext == "m4a" else None
+    if data[:4] == b"\x1a\x45\xdf\xa3":
+        return "audio/webm" if ext == "webm" else None
+    if data[:4] == b"OggS":
+        return "audio/ogg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return "audio/wav"
+    if data[:3] == b"ID3" or (ext == "mp3" and data[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")):
+        return "audio/mpeg"
+    return None
+
+
+_EXT_OF = {
+    "application/pdf": "pdf",
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "image/gif": "gif",
+    "image/heic": "heic",
+    "audio/mp4": "m4a",
+    "audio/ogg": "ogg",
+    "audio/wav": "wav",
+    "audio/mpeg": "mp3",
+}
+
+
+def kept_name(name: str, data: bytes) -> str:
+    """ORCH-6720: the name an Inbox file gets on a ticket. A ticket keeps only names with a type at the end,
+    so a file without one gets it from its content: a picture, PDF, zip, text (txt), else bin."""
+    name = str(name)
+    _, dot, ext = name.rpartition(".")
+    if dot and re.fullmatch(r"[A-Za-z0-9_-]{1,16}", ext):
+        return name
+    ext = _EXT_OF.get(_mime(data, name))
+    if not ext:
+        if data.startswith(b"PK\x03\x04"):
+            ext = "zip"
+        else:
+            ext = "txt" if _is_text(data) else "bin"
+    return f"{name.rstrip('. ')}.{ext}"
+
+
+def _is_text(data: bytes) -> bool:
+    """All of it is UTF-8 with no NUL byte, as a ticket asks of a text file."""
+    if b"\x00" in data:
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 def _has_secret(text: str) -> bool:
@@ -361,7 +421,11 @@ def drop(
             mime = _mime(data, name)
             f = {"name": name, "size": len(data), "mime": mime, "sha256": hashlib.sha256(data).hexdigest()}
             body.update({"name": name, "size": len(data), "mime": mime})
-            if _text_of(data) is not None and _has_secret(_text_of(data) or ""):
+            scan = _text_of(data)
+            # ORCH-6720: what the page shows as text is scanned too, also with a byte that is not UTF-8
+            if scan is None and len(data) <= 2 * 1024 * 1024 and _mime(data, name).startswith("text/"):
+                scan = data.decode("utf-8", "replace")
+            if scan is not None and _has_secret(scan):
                 line["secret"] = True
             _write_file(root, mid, name, data)
             line["files"] = [f]
@@ -598,7 +662,7 @@ def sent_by(item: dict) -> str | None:
     return f"agent:relay from {item['from']}" if item.get("source") == "workspace" else None
 
 
-def several(tk: dict, r: dict, senders: set) -> bool:
+def several(root: Path, tk: dict, r: dict, senders: set) -> bool:
     """ORCH-4711, ORCH-5543: inside a ticket write, after a message of the workspaces `senders` went on ticket
     `tk` (r: its ext.relay). When the ticket answers a workspace by itself at Review and one of the senders is
     not among those it answers, it answers nobody any more and says so once: what one workspace sent is never
@@ -613,6 +677,7 @@ def several(tk: dict, r: dict, senders: set) -> bool:
     handed = isinstance(r.get("message"), str) and str(r.get("from")).startswith("ws_")
     if handed and not r.get("several") and senders - {r["from"]}:
         r["several"] = stopped = True
+    startnote.senders_mixed(root, tk, senders)
     if stopped:
         tickets.add_history(tk, BY, SEVERAL, VIA)
     return stopped
@@ -700,11 +765,12 @@ def put(
         bad = False
         for name, p in _saved(root, e):
             try:
+                data = p.read_bytes()
                 final = tickets.attach(
                     root,
                     tid,
-                    name,
-                    p.read_bytes(),
+                    kept_name(name, data),
+                    data,
                     BY,
                     originals=True,
                     any_type=inbox_place.any_type(e, how),
@@ -742,7 +808,7 @@ def put(
         if any(not is_own(e) for e in todo):
             mark_outside(r)
         tickets.add_history(tk, BY, note, VIA, chat=True)
-        several(tk, r, {e.get("from") for e in todo if e.get("source") == "workspace"})
+        several(root, tk, r, {e.get("from") for e in todo if e.get("source") == "workspace"})
         wrote.extend(new)
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -788,8 +854,9 @@ def _refuse_unsavable(root: Path, items: list[dict]) -> None:
         bad = []
         for name, p in _saved(root, e):
             try:
+                data = p.read_bytes()
                 tickets.attach_check(
-                    name, p.read_bytes(), originals=True, any_type=inbox_place.any_type(e, "person")
+                    kept_name(name, data), data, originals=True, any_type=inbox_place.any_type(e, "person")
                 )
             except (Refused, OSError, ValueError) as err:
                 bad.append(f"{name} ({str(err).splitlines()[0][:300]})")
@@ -858,6 +925,7 @@ def _ask_back(root: Path, tid: str, items: list[dict]) -> None:
             return
         r = tk.setdefault("ext", {}).setdefault("relay", {})
         relay.add_ask(r, asked[0]["from"], asked[0]["relay_message"])
+        startnote.made_for(root, tid, asked[0]["from"], asked[0]["relay_message"])
         if hops := max(int(e.get("hops") or 0) for e in asked):
             r["hops"] = hops
 
@@ -1277,14 +1345,15 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
 
 
 def file_info(root: Path, mid: str, name: str) -> tuple[Path, bool]:
-    """(path, inline) of a file the item lists, for the dashboard: inline only for a picture orch recognised
-    in an item with no secret. Refused for anything else (a temp file, a name the item does not list)."""
+    """(path, inline) of a file the item lists, for the dashboard: inline only for a picture, PDF or
+    recording orch recognised in an item with no secret. Refused for anything else (a temp file, a name the
+    item does not list)."""
     e = next((x for x in inbox_sorted.items(root) if x["id"] == mid), None)
     f = next((x for x in (e or {}).get("files") or [] if x.get("name") == name), None)
     if e is None or f is None or not _is_drop(e):
         raise Refused("That file is not in the Inbox.")
     p = file_path(root, mid, name)
-    return p, f.get("mime") in INLINE and not e.get("secret")
+    return p, f.get("mime") in INLINE + PLAYED and not e.get("secret")
 
 
 def file_path(root: Path, mid: str, name: str) -> Path:
