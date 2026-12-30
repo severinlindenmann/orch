@@ -128,7 +128,8 @@ def test_start_waits_for_a_server_that_is_silent_for_long(ws, monkeypatch):
     try:
         assert service.running(ws) == cur
     finally:
-        monkeypatch.undo()
+        # never monkeypatch.undo() before a stop: it also undoes the private ORCH_HOME (the stop writes ports.json)
+        monkeypatch.setattr(service, "ident", real)
         service.stop(ws)
 
 
