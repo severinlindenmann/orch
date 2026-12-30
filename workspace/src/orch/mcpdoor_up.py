@@ -4,7 +4,7 @@ relay shares: mcpshared.py).
 `Remote` passes a streamable HTTP server through, message by message. `Piped` gives a server that speaks over
 one pipe (a program's stdin/stdout, or the older SSE transport) a streamable HTTP face: one pipe per session.
 A sign-in is read from the key store for every request and only while it is bound to the server the door
-opened with (its source and address), so a changed list never sends it somewhere else.
+opened with (its source, address and scopes), so a changed list never sends it somewhere else.
 """
 
 from __future__ import annotations
@@ -78,7 +78,8 @@ class Upstream:
 
         self.door, self.name, self.source, self.server = door, name, source, server
         self.blocked = frozenset(server.get("blocked_tools") or [])
-        self.target = {"source": source, "where": mcpsignin.where(server)}
+        self.target = {"source": source, "where": mcpsignin.where(server)}  # which server it is (app_call)
+        self._for = {**self.target, "scopes": server.get("scopes") or []}  # what its sign-in must be for
         self._forced = 0.0
         self._lock = threading.RLock()
         self._renewing = threading.Lock()
@@ -109,7 +110,7 @@ class Upstream:
         """The usable sign-in record, renewed when it is about to end, or None (the server gets none)."""
         from orch import mcpsignin
 
-        rec, why = mcpsignin.usable(self.door.root, self.name, self.target)
+        rec, why = mcpsignin.usable(self.door.root, self.name, self._for)
         if why:
             self.door.say(why)
         return self._use(rec)
@@ -122,11 +123,11 @@ class Upstream:
         root, name = self.door.root, self.name
         with self._renewing:  # two calls refused at once: the second waits and uses the first one's token
             if self._forced and time.monotonic() - self._forced < FORCE_EVERY:
-                rec, why = mcpsignin.usable(root, name, self.target)
+                rec, why = mcpsignin.usable(root, name, self._for)
                 if rec and rec["access_token"] != refused:
                     return self._use(rec)
                 raise Refused(self._why or why or self.again())
-            rec, self._why = mcpsignin.usable(root, name, self.target, refused=refused)
+            rec, self._why = mcpsignin.usable(root, name, self._for, refused=refused)
             self._forced = time.monotonic()
             if rec is None:
                 raise Refused(self._why or self.again())
@@ -219,7 +220,7 @@ class Upstream:
             if st in (None, "other-address"):  # signed out, or another address: nothing to wait for
                 return None
             if st != mcpsignin.AGAIN:
-                rec, _why = mcpsignin.usable(door.root, self.name, self.target)
+                rec, _why = mcpsignin.usable(door.root, self.name, self._for)
                 if rec is not None:
                     return rec
             if time.monotonic() - beaten >= mcpdoor.KEEPALIVE:

@@ -46,6 +46,19 @@ def add_parsers(sub, common) -> None:
         help="a tool of this server helpers do not get, by its exact name; repeat it or separate with commas",
     )
     b.add_argument("--block-none", action="store_true", help="helpers get every tool of this server again")
+    c = a.add_mutually_exclusive_group()
+    c.add_argument(
+        "--scope",
+        action="append",
+        metavar="SCOPE",
+        help="a permission the sign-in asks for, by its exact name, instead of every one the server lists; "
+        "repeat it or separate with commas",
+    )
+    c.add_argument(
+        "--scope-default",
+        action="store_true",
+        help="the sign-in asks for every permission the server lists again",
+    )
     a.add_argument("command", nargs="*", help="after --: the program and its arguments")
     m = s.add_parser(
         "import",
@@ -157,12 +170,19 @@ def _line(e: dict, raw: dict | None) -> str:
     tail = f" - {mcplist.plain(e['why'])}" if e["why"] else ""
     where = _where(e["server"] or raw)
     ver = f"  [version {mcplist.short(e['version'])}]" if e["state"] == "needs-ok" else ""
-    off = _blocked_text(e.get("blocked_tools"))
+    off = _limits_text(e)
     return f"{head}{tail}" + (f"\n    {where}{ver}" if where else "") + (f"\n    {off}" if off else "")
 
 
 def _blocked_text(names: list[str] | None) -> str:
     return f"Blocked tools: {', '.join(names)}" if names else ""
+
+
+def _limits_text(e: dict) -> str:
+    """The limits of an entry, one per line: its blocked tools and the only scopes its sign-in asks for."""
+    ask = e.get("scopes")
+    lines = [_blocked_text(e.get("blocked_tools")), f"Sign-in asks only for: {', '.join(ask)}" if ask else ""]
+    return "\n    ".join(x for x in lines if x)
 
 
 def dispatch(args, root: Path) -> bool:
@@ -199,6 +219,11 @@ def dispatch(args, root: Path) -> bool:
         block = [t.strip() for x in args.block or [] for t in x.split(",") if t.strip()]
         if args.block and not block:
             raise Refused("Name the tool to block after --block, or use --block-none to block none.")
+        scope = [t.strip() for x in args.scope or [] for t in x.split(",") if t.strip()]
+        if args.scope and not scope:
+            raise Refused("Name the scope after --scope, or use --scope-default to ask for every one.")
+        if scope and not args.url:
+            raise Refused("--scope goes with --url: a program signs in by itself or takes a key.")
         got = mcplist.add(
             root,
             args.name,
@@ -206,6 +231,7 @@ def dispatch(args, root: Path) -> bool:
             url=args.url,
             label=args.label,
             block=block or ([] if args.block_none else None),
+            scope=scope or ([] if args.scope_default else None),
         )
         approved = False
         if mcplist.is_person(root, _actor(args)):
@@ -216,7 +242,7 @@ def dispatch(args, root: Path) -> bool:
             if approved
             else f"Added {got['name']}. Helpers get it after a person's OK: orch mcp ok {got['name']}"
         )
-        off = _blocked_text(got["blocked_tools"])
+        off = _limits_text(got)
         _out(args, {**got, "ok": approved}, text + (f"\n{off}" if off else ""))
         return True
     if args.sub == "import":
@@ -252,7 +278,7 @@ def dispatch(args, root: Path) -> bool:
     if args.sub == "ok":
         got = mcplist.approve(root, args.name, _actor(args), seen=args.seen)
         text = f"OK given for {got['name']}: {_where(got['server'])}\nHelpers get it from their next start."
-        off = _blocked_text(mcplist.blocked(got["server"]))
+        off = _limits_text({k: got["server"].get(k) for k in ("blocked_tools", "scopes")})
         text += f"\n{off}" if off else ""
         _out(args, {"name": got["name"], "version": got["version"]}, text)
         return True

@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 import tomllib
+import types
 import urllib.parse
 import urllib.request
 
@@ -596,6 +597,93 @@ def test_a_server_that_answers_without_a_token_but_names_its_sign_in_is_signed_i
     web(_google((200, {}, {"jsonrpc": "2.0"})))
     got = mcpoauth.start(two, "docs", port=40123, client_key="g-client")
     assert got["url"].startswith(GOOGLE + "/o/oauth2/v2/auth?")
+
+
+# ---- the scopes an entry names (ORCH-4563)
+
+
+def _scoped(root, *names, ok=True, **more):
+    entry = {"url": SERVER, **({"scopes": list(names)} if names else {}), **more}
+    _ws(root, {"docs": entry, "files": {"command": ["uvx", "files-mcp"]}})
+    if ok:
+        mcplist.approve(root, "docs")
+
+
+def _sign_in(root):
+    q = _q(mcpoauth.start(root, "docs", port=40123)["url"])
+    mcpoauth.finish(root, "docs", f"http://127.0.0.1:40123/callback?code=c&state={q['state']}")
+    return q
+
+
+def test_a_sign_in_asks_only_for_the_scopes_the_entry_names(two, web):
+    web()  # its 401 and its details both name "read write"
+    _scoped(two, "read")
+    assert _sign_in(two)["scope"] == "read"
+    assert _use(two) == "at-11111111"
+    state = mcpsignin.state(two, "docs", "workspace", {"url": SERVER, "scopes": ["read"]})
+    assert state == "signed-in"
+
+
+def test_google_is_asked_only_for_the_read_only_scope(two, web):
+    _google_client(two)
+    routes = _google((200, {}, {"jsonrpc": "2.0"}))
+    details = routes[("GET", "https://docs.example/.well-known/oauth-protected-resource/mcp")][2]
+    base = "https://www.googleapis.com/auth/"
+    details["scopes_supported"] = [base + "drive", base + "drive.readonly", base + "drive.file"]
+    web(routes)
+    _scoped(two, base + "drive.readonly")
+    q = _q(mcpoauth.start(two, "docs", port=40123, client_key="g-client")["url"])
+    assert q["scope"] == base + "drive.readonly" and "include_granted_scopes" not in q
+
+
+@pytest.mark.parametrize("before, after", [((), ("read",)), (("read",), ("read", "write")), (("read",), ())])
+def test_a_sign_in_that_asked_for_other_scopes_is_not_used(two, web, before, after):
+    web()
+    _scoped(two, *before)
+    _sign_in(two)
+    _scoped(two, *after)
+    server = mcpsignin.target(two, "docs")["server"]
+    assert mcpsignin.state(two, "docs", "workspace", server) == "again"
+    rec, why = mcpsignin.usable(two, "docs", mcpsignin.target(two, "docs"))
+    assert rec is None and "new sign-in" in why
+    _sign_in(two)
+    assert _use(two) == "at-11111111"
+
+
+def test_the_door_of_a_run_uses_only_a_sign_in_for_the_scopes(two, web):
+    """The door as a helper's run has it: the broad sign-in of before is never sent on."""
+    from orch import mcpdoor_up
+
+    said = []
+    door = types.SimpleNamespace(root=two, say=said.append, needles=set())
+    web()
+    _sign_in(two)
+    _scoped(two, "read")
+    up = mcpdoor_up.make(door, "docs", "workspace", mcpsignin.target(two, "docs")["server"])
+    assert up.signin() is None and "new sign-in" in said[0] and "new sign-in" in up.signin_problem()
+
+
+def test_other_things_of_the_entry_do_not_end_its_sign_in(two, web):
+    web()
+    _scoped(two, "read", "write")
+    _sign_in(two)
+    _scoped(two, "write", "read", blocked_tools=["drop"], label="Docs")
+    assert _use(two) == "at-11111111"
+
+
+def test_a_pasted_token_stays_when_scopes_are_named(two):
+    mcpsignin.save_token(two, "docs", TOKEN)
+    _scoped(two, "read")
+    assert _use(two) == TOKEN
+
+
+def test_scopes_changed_during_the_sign_in_end_it(two, web):
+    web()
+    q = _q(mcpoauth.start(two, "docs", port=40123)["url"])
+    _scoped(two, "read")
+    with pytest.raises(Exception, match="changed during the sign-in"):
+        mcpoauth.finish(two, "docs", f"http://127.0.0.1:40123/callback?code=c&state={q['state']}")
+    assert mcpsignin.read(two, "docs") is None
 
 
 def test_a_program_server_cannot_use_the_browser_flow(two, web):
