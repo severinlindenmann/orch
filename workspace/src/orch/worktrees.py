@@ -768,18 +768,18 @@ def _drop_partial(top: Path, dest: Path, branch: str, made_branch: bool, head: s
             _git(["branch", "-D", branch], top, filters=False)
 
 
-def _create(root: Path, ticket: str) -> tuple[dict | None, str]:
+def _create(root: Path, ticket: str, start: str | None = None) -> tuple[dict | None, str]:
     """Make the copy of this ticket within CREATE_BUDGET seconds of git time (see _create_inner)."""
     before = getattr(_ctx, "deadline", None)
     _ctx.deadline = time.monotonic() + CREATE_BUDGET
     try:
         with _scoped(root):
-            return _create_inner(root, ticket)
+            return _create_inner(root, ticket, start)
     finally:
         _ctx.deadline = before
 
 
-def _create_inner(root: Path, ticket: str) -> tuple[dict | None, str]:
+def _create_inner(root: Path, ticket: str, start: str | None = None) -> tuple[dict | None, str]:
     """Make the copy of this ticket (lock held by the caller). (registry entry, "") or (None, why).
     A workspace folder that is not a git project but holds git projects one folder down gets the
     several-projects copy instead (_create_multi)."""
@@ -812,7 +812,7 @@ def _create_inner(root: Path, ticket: str) -> tuple[dict | None, str]:
         _git(["worktree", "prune"], top, filters=False)
     if dest.exists() or dest.is_symlink():
         return None, "That copy folder is already there."
-    entry, why = _add_copy(root, ticket, top, rel, head, dest, bring_back=True)
+    entry, why = _add_copy(root, ticket, top, rel, head, dest, bring_back=True, start=start)
     if entry is None:
         return None, why
     made_branch = entry.pop("_made", False)
@@ -856,13 +856,21 @@ def _copies_folder(root: Path, dest: Path) -> str:
 
 
 def _add_copy(
-    root: Path, ticket: str, top: Path, rel: str, head: str, dest: Path, bring_back: bool
+    root: Path,
+    ticket: str,
+    top: Path,
+    rel: str,
+    head: str,
+    dest: Path,
+    bring_back: bool,
+    start: str | None = None,
 ) -> tuple[dict | None, str]:
     """`git worktree add` of the project at `top` into `dest` on branch orch/<ticket>, filled without the
     project's tracked .orch. `bring_back`: the work goes back by orch's merge on Done, so the branch it goes
     back to and the commit it starts from are recorded (signed) first, and the project must be on a branch.
     (entry, "") with `_made` (this call made the branch) for the caller to pop, or (None, why); a failure
-    takes back what this call made."""
+    takes back what this call made. `start`: the commit a new branch starts at instead of `head` (a branch
+    that is there already stays as it is)."""
     branch = f"orch/{ticket}"
     rc, _, _ = _git(
         ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], top, read_only=True, filters=False
@@ -870,6 +878,8 @@ def _add_copy(
     if rc not in (0, 1):  # a timeout or a git that failed is not "no branch": never start a new round on it
         return None, "git could not read the copy's branch; try again"
     made_branch = rc == 1
+    if made_branch and start:
+        head = start
     if bring_back:
         # The branch the work goes back to and the commit it starts from are recorded (guarded store) BEFORE
         # anything is made: a detached HEAD or an unusable store is a plain reason, never a half-made copy.
@@ -892,7 +902,7 @@ def _add_copy(
         "add",
         "--no-checkout",
     ]  # no checkout: the project's tracked .orch must never land in it
-    add += ["-b", branch, str(dest), "HEAD"] if made_branch else [str(dest), branch]
+    add += ["-b", branch, str(dest), head] if made_branch else [str(dest), branch]
     rc, _, err = _git(add, top, GIT_ADD_TIMEOUT, filters=False)
     if rc != 0:
         _drop_partial(top, dest, branch, made_branch, head)
@@ -1141,12 +1151,12 @@ def _register_copy(root: Path, ticket: str, project: str, entry: dict) -> None:
 
 
 def make_project_copy(
-    root: Path, ticket: str, project: str, spare: bool = False
+    root: Path, ticket: str, project: str, spare: bool = False, start: str | None = None
 ) -> tuple[Path, bool, list[str]]:
     """ORCH-3008 `orch copy make`: the ticket's copy of one project of a several-projects workspace, made when
     it is not there: (its folder, made now, notes of the setup command). Refused with a plain reason
     otherwise. A new copy counts against workflow.copies_max; an existing one is found with copies off.
-    `spare`: for a helper on a spare computer (sandbox_copies._copy_due)."""
+    `spare`: for a helper on a spare computer (sandbox_copies._copy_due). `start`: see _add_copy."""
     from orch import sandbox_copies, sandbox_door
 
     if sandbox_door.inside():
@@ -1155,7 +1165,7 @@ def make_project_copy(
         dest, top, head = sandbox_copies._copy_due(root, ticket, project, spare=spare)
         if top is None:
             return dest, False, []
-        entry, why = _add_copy(root, ticket, top, "", head, dest, bring_back=False)
+        entry, why = _add_copy(root, ticket, top, "", head, dest, bring_back=False, start=start)
         if entry is None:
             raise Refused(f"{project}: {why}")
         made = entry.pop("_made", False)
@@ -1293,7 +1303,7 @@ def _write_copy_note(group: Path, ticket: str, names: list[str]) -> None:
         harness.write_text(f, text.rstrip("\n") + note)
 
 
-def create(root: Path, ticket: str) -> dict | None:
+def create(root: Path, ticket: str, start: str | None = None) -> dict | None:
     """Make (or find) the copy of a ticket: the registry entry, or None when copies cannot be made here
     (no git,
     git missing, no commit, a folder in the way). The caller then works in the project folder."""
@@ -1301,7 +1311,7 @@ def create(root: Path, ticket: str) -> dict | None:
         ent = (registry(root).get(ticket) or {"paths": []})["paths"]
         if ent and _mine(root, ticket, ent[0]):
             return ent[0]
-        entry, why = _create(root, ticket)
+        entry, why = _create(root, ticket, start)
         if entry is None:
             _note(root, ticket, why)
         return entry
