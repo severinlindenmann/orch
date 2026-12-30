@@ -424,6 +424,8 @@ enum ConversationBuilder {
         }
         // Team chat step 2: a quiet group copy of a message in the ticket's group (members' talk) belongs in the ticket chat.
         if let t = m.ticket, isGroupTalk(pm, ticket: t) { return .topic(workspace: ws, ticket: t) }
+        // what the group did (somebody joined, a task moved) has no words of its own: only the group shows it
+        if m.body.group != nil, m.body.text.isEmpty, m.body.sharedFiles?.isEmpty != false { return nil }
         if let k = m.body.update?.kind, !["result", "failure", "stopped"].contains(k) { return nil }   // ack, working, note, question
         if let t = m.ticket { return .topic(workspace: ws, ticket: t) }
         if m.body.general != true, let r = m.replyTo, let t = ix.ticketOfPhoneText[r] { return .topic(workspace: ws, ticket: t) }
@@ -455,7 +457,9 @@ enum ConversationBuilder {
 
     private static func bubble(_ pm: PhoneMessage, _ ix: Index, _ d: ConversationInputs, chat: Bool = false) -> ConvItem {
         let m = pm.message, b = m.body
-        var item = ConvItem(id: pm.id, at: m.createdAt, side: chat ? ChatDay.side(by: b.by, via: b.via, fromPhone: pm.fromPhone) : (pm.fromPhone ? .me : .them), text: b.text, attachments: b.attachments, voice: b.voice,
+        // General, and a line of this ticket's group: what the person typed on the dashboard is theirs, never the workspace's
+        let theirs = chat || (!pm.fromPhone && b.group?.host == pm.workspaceId)
+        var item = ConvItem(id: pm.id, at: m.createdAt, side: theirs ? ChatDay.side(by: b.by, via: b.via, fromPhone: pm.fromPhone) : (pm.fromPhone ? .me : .them), text: b.text, attachments: b.attachments, voice: b.voice,
                             location: b.location, feedback: b.feedback)
         if chat {
             item.by = b.by; item.day = b.day
@@ -467,6 +471,10 @@ enum ConversationBuilder {
             item.senderWs = from
         }
         item.originId = b.origin?.id
+        if !pm.fromPhone, let shared = b.sharedFiles, b.group?.host == pm.workspaceId {   // the files of a group's line open here too
+            item.artifacts = (b.ticketView?.attachments ?? []).filter { shared.contains($0.blobId ?? "") }
+        }
+        if !pm.fromPhone, !chat, item.side == .me { item.receipt = .delivered }
         if !pm.fromPhone, b.update?.kind == "result" { item.artifacts = b.ticketView?.attachments ?? [] }
         if !pm.fromPhone { item.canPlay = d.speak == .always || (b.speak != nil && d.speak != .never) }
         if pm.fromPhone {
@@ -545,7 +553,9 @@ enum ConversationBuilder {
         }
         for n in p.notes[id] ?? [] {
             let details = n.details.map { "\n\n" + $0 } ?? ""
-            var item = ConvItem(id: n.id, at: n.createdAt, side: .them, text: n.summary + details)
+            let writer = n.groupWriter
+            var item = ConvItem(id: n.id, at: n.createdAt, side: writer == "you" ? .me : .them, text: n.summary + details)
+            if writer == "you" { item.receipt = .delivered } else { item.senderWs = writer }
             if case .general = id { item.unreadEligible = n.seq != nil; item.seq = n.seq }
             out.append(item)
         }

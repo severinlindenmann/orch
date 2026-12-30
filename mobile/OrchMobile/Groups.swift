@@ -64,6 +64,21 @@ struct GroupMessage: Identifiable, Equatable {
     let quiet: Bool
     let message: PhoneMessage
     var late: Bool = false
+
+    /// The files the host shared with this line: only those it names (chat-groups.md, `shared_files`).
+    var files: [TicketSnapshot.Attachment] { (ticketView?.attachments ?? []).filter { sharedFiles.contains($0.blobId ?? "") } }
+    /// Does the room show the words? Quiet lines are the helpers among themselves. The host marks its copy of a person's
+    /// text quiet too, but a person's words stay (as in the web app); the name of a file they sent is no text of theirs.
+    var showsText: Bool {
+        guard event == nil, !text.isEmpty else { return false }
+        guard quiet else { return true }
+        switch sender {
+        case .you, .otherPhone: return message.message.body.echoOf == nil || files.isEmpty
+        case .host, .member, .person: return false
+        }
+    }
+    /// A line somebody wrote: words, a file, or both.
+    var showsLine: Bool { showsText || !files.isEmpty }
 }
 struct PhoneGroup: Identifiable, Equatable {
     let key: GroupKey
@@ -88,7 +103,7 @@ struct PhoneGroup: Identifiable, Equatable {
     func name(of ws: String) -> String { names[ws] ?? "Workspace" }
 
     var lastLine: String? {
-        guard let last = messages.last(where: { !$0.quiet && $0.event == nil && !$0.text.isEmpty }) else { return nil }
+        guard let last = messages.last(where: \.showsText) else { return nil }
         let name: String
         switch last.sender {
         case .you: name = "You"
@@ -480,7 +495,8 @@ enum GroupStore {
 
     static func replyTarget(in group: PhoneGroup) -> String? {
         guard !group.closed else { return nil }
-        return group.messages.last { $0.message.message.from == group.key.host && $0.message.message.to == "phones" }?.id
+        // `phones` is the older form; since the one feed a line goes to `person` (ORCH-6756)
+        return group.messages.last { $0.message.message.from == group.key.host && ["phones", "person"].contains($0.message.message.to) }?.id
     }
 
     static func approvalCard(for event: GroupEvent, in group: PhoneGroup, questions: [Question], late: Bool = false) -> ApprovalCard {

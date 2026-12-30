@@ -201,9 +201,11 @@ struct GroupRoomView: View {
                 if !text.isEmpty { pill(text, external: group.isExternal(event.ws ?? "")) }
             }
         }
-        if !message.quiet && !message.text.isEmpty && message.event == nil {
-            let mine = isMine(message.sender)
-            if !mine && (previous?.sender != message.sender || previous?.event != nil || previous?.quiet == true) {
+        let mine = isMine(message.sender)
+        if message.showsLine {
+            // a file has its writer above it as a text has; one of the person's own from another device says which
+            let named = !mine || !message.showsText
+            if named && (previous?.sender != message.sender || previous?.event != nil || previous?.showsLine != true) {
                 HStack(spacing: 6) {
                     switch message.sender {
                     case .host(let ws), .member(let ws), .person(let ws):
@@ -214,6 +216,8 @@ struct GroupRoomView: View {
                     }
                 }
             }
+        }
+        if message.showsText {
             MessageBubble(item: ConvItem(id: message.id, at: message.at, side: mine ? .me : .them,
                                          text: message.text, label: phoneLabel(message.sender)),
                           conversationId: .topic(workspace: key.host, ticket: group.ticket ?? ""),
@@ -221,7 +225,7 @@ struct GroupRoomView: View {
                           quotedText: nil, onRetry: nil, onDiscard: nil, onOpenArtifact: { viewer = MessageLinks.sharedPage($0) }, hugsContent: true)
         }
         if let task = message.task, GroupRoomRules.showsTaskCard(message, group: group) { GroupTaskView(task: group.tasks[task.delegate] ?? task, group: group) }
-        ForEach(message.ticketView?.attachments.filter { message.sharedFiles.contains($0.blobId ?? "") } ?? []) { attachment in
+        ForEach(message.files) { attachment in
             let open = { viewer = ArtifactItem(attachment, in: .topic(workspace: key.host, ticket: group.ticket ?? "")) }
             if AttachmentTile.opensItself(attachment) {
                 // The picture is its own button: a failed one tries again on a tap.

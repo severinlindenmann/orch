@@ -1,0 +1,66 @@
+import XCTest
+
+/// ORCH-6756: a group between workspaces whose lines come on the one feed, as every workspace sends them today: it is in
+/// the list, its room names who wrote each line, a file opens, and a text written there is sent. With pictures at the
+/// normal and the largest text size (the mobile workflow keeps them as the run's "phone-shots").
+final class GroupFeedUITests: XCTestCase {
+    private static let slow: TimeInterval = 20
+    override func setUp() { continueAfterFailure = false }
+
+    @MainActor private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+    @MainActor private func snap(_ app: XCUIApplication, _ name: String) throws {
+        guard let out = ProcessInfo.processInfo.environment["ORCH_DRAFT_SHOTS"], FileManager.default.fileExists(atPath: out) else { return }
+        sleep(1)
+        try app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: out).appendingPathComponent("group-feed-\(name).png"))
+    }
+    @MainActor private func openGroup(_ size: String?, _ name: String) throws -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES",
+                                "-mockGroups", "YES", "-mockGroupFeed", "YES"]
+        if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
+        app.launch()
+        let room = app.buttons["room-ws_finance001"]
+        XCTAssertTrue(room.waitForExistence(timeout: Self.slow))
+        app.revealWhole(room); room.tap()
+        let row = element(app, "group-13-ws_finance001-grp_t_cartax2027")
+        for _ in 0..<10 where !(row.exists && row.isHittable) { app.swipeUp() }
+        XCTAssertTrue(row.waitForExistence(timeout: Self.slow), "the group is under its workspace")
+        try snap(app, name + "-list")
+        row.tap()
+        XCTAssertTrue(element(app, "group-members").waitForExistence(timeout: Self.slow))
+        return app
+    }
+
+    @MainActor func testTheGroupItsFileAndAnAnswer() throws {
+        let app = try openGroup(nil, "normal")
+        let words = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "It is from March")).firstMatch
+        XCTAssertTrue(words.waitForExistence(timeout: Self.slow), "a member's line")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "I will pay it on Friday")).firstMatch.exists)
+        XCTAssertGreaterThan(app.staticTexts.matching(NSPredicate(format: "label == %@", "Home")).count, 0, "who wrote it")
+        try snap(app, "normal-room")
+        let file = app.buttons.matching(NSPredicate(format: "label == %@", "Open Car tax letter")).allElementsBoundByIndex.last
+        let picture = try XCTUnwrap(file, "the file of a line")
+        XCTAssertTrue(picture.isHittable)
+        picture.tap()
+        let close = element(app, "artifact-close")
+        XCTAssertTrue(close.waitForExistence(timeout: Self.slow), "the file opens")
+        try snap(app, "normal-file")
+        close.tap()
+        let field = element(app, "composer-field")
+        XCTAssertTrue(field.waitForExistence(timeout: Self.slow))
+        field.tap()
+        // the words go in one step: typing them key by key is slow on a busy machine
+        field.typeText("Thanks both")
+        element(app, "composer-send").tap()
+        let sent = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Thanks both")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: Self.slow))
+        try snap(app, "normal-sent")
+    }
+
+    @MainActor func testTheGroupAtTheLargestText() throws {
+        let app = try openGroup("UICTContentSizeCategoryAccessibilityXXXL", "largest")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "I will pay it on Friday")).firstMatch.waitForExistence(timeout: Self.slow))
+        try snap(app, "largest-room")
+        for i in 1...3 { element(app, "group-messages").swipeDown(); try snap(app, "largest-room-\(i)") }
+    }
+}
