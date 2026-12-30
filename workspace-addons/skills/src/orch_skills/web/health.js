@@ -13,6 +13,7 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage, looksOnly = () => fal
   const LOOK_AGAIN = 5000;
   const node = h('section', {className: 'card', id: 'health', 'aria-labelledby': 'health-h', hidden: true});
   let view = null, busy = '', timer = 0;
+  let held = null;  // the button the keyboard was on when the card was drawn again: {key, row, nth}
 
   const when = iso => {
     const d = new Date(iso);
@@ -47,11 +48,11 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage, looksOnly = () => fal
     else if (done) say(done);
     await load(true);
   }
-  const button = (text, cls, onclick) => h('button', {type: 'button', 'data-owner-act': '', className: 'btn ' + cls, disabled: !!busy, text, onclick});
+  const button = (text, cls, onclick, key) => h('button', {type: 'button', 'data-hold': key, 'data-owner-act': '', className: 'btn ' + cls, disabled: !!busy, text, onclick});
 
   function weekly() {
     const off = view.weekly === 'unavailable';
-    const box = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Every Monday 07:00', disabled: off || !!busy || looksOnly()});
+    const box = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Every Monday 07:00', 'data-hold': 'weekly', disabled: off || !!busy || looksOnly()});
     box.checked = view.weekly === 'on';
     box.addEventListener('change', () => click('Saving…', 'health-weekly', box.checked ? 'on' : 'off', box.checked ? 'It runs every Monday at 07:00.' : 'It no longer runs by itself.'));
     const row = h('label', {className: 'row check-row'}, box, h('span', {text: 'Every Monday 07:00'}), off ? h('span', {className: 'meta', text: 'Needs Automation'}) : null);
@@ -64,7 +65,7 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage, looksOnly = () => fal
       h('div', {className: 'grow'}, h('h2', {id: 'health-h', text: 'Health check'}), h('p', {className: 'meta', role: 'status', text: busy || lastLine()})),
       weekly(),
       ticket && embedded ? h('a', {className: 'btn ghost sm', href: '/#ticket/' + encodeURIComponent(ticket), target: '_top', text: 'See the ticket'}) : null,
-      h('button', {type: 'button', className: 'btn outline', 'data-owner-act': '', disabled: !!busy || view.running, text: view.running ? 'Checking…' : stopped() ? 'Run it again' : 'Run a health check',
+      h('button', {type: 'button', className: 'btn outline', 'data-owner-act': '', 'data-hold': 'start', disabled: !!busy || view.running, text: view.running ? 'Checking…' : stopped() ? 'Run it again' : 'Run a health check',
         onclick: () => click('Starting…', 'health-start', 'health', 'A health check starts. It takes about 10 minutes.')}));
   }
 
@@ -79,9 +80,9 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage, looksOnly = () => fal
   }
   function mainButton(p) {
     if (!canTest(p)) return null;
-    if (p.status === 'proposed') return button(didNotPass(p) ? 'Test again' : 'Test it', 'outline sm', () => click('Trying it in a copy…', 'health-test', p.id));
-    if (p.status === 'tested') return button('Accept', 'outline sm', () => openAccept(p));
-    if (p.status === 'accepted') return button('Undo', 'outline sm', () => click('Undoing…', 'health-undo', p.id, 'Undone.'));
+    if (p.status === 'proposed') return button(didNotPass(p) ? 'Test again' : 'Test it', 'outline sm', () => click('Trying it in a copy…', 'health-test', p.id), 'main');
+    if (p.status === 'tested') return button('Accept', 'outline sm', () => openAccept(p), 'main');
+    if (p.status === 'accepted') return button('Undo', 'outline sm', () => click('Undoing…', 'health-undo', p.id, 'Undone.'), 'main');
     return null;
   }
   // ORCH-6599: a fix that did not pass says what it would change and why the test failed; the other rows stay short
@@ -98,11 +99,11 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage, looksOnly = () => fal
   function row(p) {
     const missed = p.status === 'proposed' && canTest(p) && didNotPass(p);
     const more = askAdmin(p) ? 'Ask your admin' : p.status === 'stale' ? 'The skill changed since this was proposed. Run a new health check.' : p.likely ? 'The cause is a guess' : '';
-    return h('div', {className: 'card-row row-split', 'data-state': p.status},
+    return h('div', {className: 'card-row row-split', 'data-state': p.status, 'data-proposal': p.id},
       h('div', {className: 'grow'}, h('h3', {text: p.title}), more ? h('p', {className: 'meta', text: more}) : null,
         missed ? whatItAdds(p) : null, missed ? whyNot(p) : null),
       badge(p),
-      p.status === 'proposed' || p.status === 'tested' ? button('Dismiss', 'ghost sm', () => click('Dismissing…', 'health-dismiss', p.id, 'Dismissed.')) : null,
+      p.status === 'proposed' || p.status === 'tested' ? button('Dismiss', 'ghost sm', () => click('Dismissing…', 'health-dismiss', p.id, 'Dismissed.'), 'dismiss') : null,
       mainButton(p));
   }
 
@@ -112,6 +113,7 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage, looksOnly = () => fal
   // Accept shows what will happen first: the helper's words, and the change behind one small click.
   async function openAccept(p) {
     if (busy) return;
+    const from = {key: 'main', row: p.id, nth: view.proposals.indexOf(p)};
     let shown;
     try {
       const r = await fetch(P + '/api/health/' + encodeURIComponent(p.id), {cache: 'no-store'});
@@ -119,17 +121,40 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage, looksOnly = () => fal
       shown = await r.json();
     } catch (_) { return say('This proposal could not be read. Reload the page and try again.', 'error'); }
     const cancel = h('button', {type: 'button', className: 'btn ghost', text: 'Cancel', onclick: () => sheet.close()});
-    const yes = h('button', {type: 'button', className: 'btn primary', text: 'Accept', onclick: () => { sheet.close(); click('Accepting…', 'health-accept', p.id, 'Accepted. You can undo it.'); }});
+    const yes = h('button', {type: 'button', className: 'btn primary', text: 'Accept', onclick: () => { sheet.close(); held = from; click('Accepting…', 'health-accept', p.id, 'Accepted. You can undo it.'); }});
     const sheet = window.UI.sheet(p.title, h('div', {className: 'stack'}, h('p', {text: shown.plain}),
       shown.diff.length ? h('details', {className: 'disclosure'}, h('summary', {text: 'Show the change'}), shown.diff.map(change)) : null,
       h('div', {className: 'row actions-end'}, cancel, yes)));
   }
 
+  // ORCH-6733: every click draws the card again (twice: all off while it runs, then the answer) and the keyboard was on
+  // nothing. It goes back to the same button, else to the next one of that proposal, else to the row that took its place.
+  function hold() {
+    const at = document.activeElement;
+    if (!at || !node.contains(at)) return;
+    const row = at.closest('[data-proposal]');
+    held = {key: at.dataset.hold, row: row?.dataset.proposal, nth: row ? [...node.querySelectorAll('[data-proposal]')].indexOf(row) : -1};
+  }
+  function giveBack() {
+    if (!held) return;
+    if (busy) return;  // all off until the answer is here
+    const at = document.activeElement;
+    if (at && at !== document.body && !node.contains(at)) { held = null; return; }  // the person went on
+    const rows = [...node.querySelectorAll('[data-proposal]')], same = rows.find(r => r.dataset.proposal === held.row);
+    const row = same || (held.nth < 0 ? null : rows[Math.min(held.nth, rows.length - 1)]);
+    const own = held.row && !same ? null : (same || node).querySelector('[data-hold="' + held.key + '"]');
+    // the same button is where it was: the look every 5 seconds never moves the page
+    if (own && !own.disabled) own.focus({preventScroll: true});
+    else window.UI?.handBack?.(...(row ? [...row.querySelectorAll('button')].reverse() : []), node.querySelector('[data-hold=start]'), ...node.querySelectorAll('a,button'));
+    held = null;
+  }
   function draw() {
     node.hidden = !(view && view.available);
     if (node.hidden) return;
     const rows = view.proposals.map(row), empty = emptyLine();
+    hold();
     node.replaceChildren(head(), ...(rows.length ? rows : empty ? [h('p', {className: 'muted pad', text: empty})] : []));
+    giveBack();
   }
   async function load(fresh) {
     clearTimeout(timer);
