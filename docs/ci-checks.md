@@ -396,6 +396,10 @@ and the dispatcher stays idle. Logs: `~/.orch-test/winvm-runs/` on the Mac.
 
 A draft pull request gets no CI run; marking it ready starts one.
 
+**The short add-on jobs have 20 minutes (ORCH-6591).** Their suites take under 7, but `actions/checkout` sometimes
+sits on its download: on 28 Dec 8 to 9 minutes, and the 10 minute limits of `addons / browse` and `addons / sync`
+cancelled two green-so-far jobs in two queue groups. `brand/tests/test_ci_addon_limits.py` keeps the room.
+
 Time limits (ORCH-1050): every workspace part has a limit (15 minutes, Windows 20) and a "Time used" step that writes
 a warning once a part passes 70 percent of it. Windows parts are split by measured time
 (`workspace/tests/ci_times_windows.json`, `--part-times`); every Windows part uploads its test times as the
