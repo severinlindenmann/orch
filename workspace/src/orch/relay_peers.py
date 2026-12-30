@@ -14,7 +14,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import history, msgsummary, net, people, relay_space, runs, startrule, tickets
+from orch import history, msgsummary, net, people, relay_space, runs, startnote, startrule, tickets
 from orch import home as orch_home
 from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
@@ -885,6 +885,9 @@ def _route_peer_text(
     data = relay._request_file(root, msg) if is_file and not force and (hit is None or not hit[1]) else None
     if hit is not None:
         tid, general, rule = hit
+        if not general and startnote.counts(root) and startnote.unreadable(root):
+            # nobody can tell whether it waits: not taken in yet, the next pull asks everything again
+            raise LockBusy("orch cannot read its own note of what waits for you just now. Try again.")
         # still waits for the person's OK
         hold = (
             None if general else _waiting_request(root, tid) or _waiting_task(root, tickets.load(root, tid))
@@ -1280,11 +1283,24 @@ def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
         f'and you press Send. {REQUEST_NO}: {who} is told "Not taken on"; no helper starts.'
     )
     options = [REQUEST_YES, REQUEST_ANSWER, REQUEST_NO]
-    card = {"who": who, "title": f"{who} asks this workspace to do something", "said": said}
+    card = {
+        "who": who,
+        "title": f"{who} asks this workspace to do something",
+        "said": said,
+    }
     card |= {"notes": relayask.request_notes(who), **relayask.first_and_whole(root, msg["body"].get("text"))}
     if whole:
         card["more"] = f"({shortened(whole)})"  # the person sees that this is not all of it
-    _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:request", request=card)
+    # first: not noted, no card, and the next pull tries again
+    startnote.note_wait(root, tid, startnote.REQUEST, to=msg.get("from"))
+    try:
+        _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:request", request=card)
+    except BaseException:
+        with contextlib.suppress(Refused, OSError):
+            startnote.note_wait(
+                root, tid, startnote.REQUEST, on=False
+            )  # no card was asked: nothing waits for it
+        raise
     return q["id"]
 
 
@@ -1302,10 +1318,10 @@ def _waiting_request(root: Path, tid: str) -> str | None:
     something else, or answered by anyone but a person), else None."""
     from orch import relayask
 
-    t = history.shown_ticket(root, tickets.load(root, tid))
+    t = history.acted_ticket(root, tickets.load(root, tid))
     q = relayask.request_question(t)
-    if q is None:
-        return None
+    if q is None:  # a card taken out of the file is still waited for (the id of no question)
+        return startnote.REQUEST if startnote.waits_for(root, tid, startnote.REQUEST) else None
     return None if relayask.choice(root, tid, q) == "go" else q["id"]
 
 
@@ -1330,7 +1346,7 @@ def _task_allow(root: Path, t: dict, q: dict) -> tuple[str | None, bool]:
 
 def _task_said_yes(root: Path, tid: str, qid: str) -> bool:
     """`qid` is a handed-over task's question that a person already answered with Do it."""
-    t = history.shown_ticket(root, tickets.load(root, tid))  # answered_by: as proven
+    t = history.acted_ticket(root, tickets.load(root, tid))  # answered_by: as proven
     q = next((q for q in t.get("questions") or [] if q.get("id") == qid), None)
     if not q or q.get("kind") != "relay:allow":
         return False

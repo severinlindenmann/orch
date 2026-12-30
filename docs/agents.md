@@ -81,14 +81,34 @@ or filter in the project). Look at a helper's changes to those before you commit
 A helper that works in a copy of the workspace only looks into the workspace itself. A copy made in this run
 gets that from the helper's next start on, so look at its changes before you open it in an editor. `orch lock` works across helpers. A lock another Linux process space holds
 is freed only by its age (5 minutes), as nobody can see from outside whether its holder still runs.
-Of the workspace's `.orch` folder a helper reads only named parts (tickets, inbox, settings); secrets, recorded
-conversations, messages, people and the add-ons' data stay closed. The folder above another orch workspace inside this one cannot
+Of the workspace's `.orch` folder a helper reads only named parts (tickets, the inbox with the messages that came in,
+settings); secrets, recorded conversations, chats, messages on their way out, people and the add-ons' data stay closed. The folder above another orch workspace inside this one cannot
 be moved while a helper works. On a Mac a helper copies folders file by file, never as one clone.
 A workspace with more than 200,000 folders in it starts no limited helper: orch could not check them all. A folder orch
 itself cannot open is closed for the helper too.
 While it is on, a helper's orch commands work for its own ticket only: it reads other tickets, but changes no other
 ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
-answer its own question. orch's settings are closed to it, so it cannot make its sandbox stricter either.
+answer its own question. An answer it writes into a ticket's file itself sends, starts, merges and deploys nothing: orch
+acts only on answers it recorded. An answer from before the sandbox was turned on counts, so look at the answered questions
+first when a helper worked without the sandbox. Stop the running helpers before you turn the sandbox off, also for a
+moment: what one that still runs writes after that counts. An answer orch refused stays refused when you turn the sandbox
+off. After an update to the first version that records answers, a workspace that had the sandbox on acts on none given before it. Read
+those answers first: turning the sandbox off and on takes in every answer that stands in the files then, also one a helper
+wrote. When you are not sure of one, leave the sandbox on and let the helper ask that question again.
+A pull request orch ever made a Merge card for is merged only by a person's own click while the sandbox is on, and those
+from that time also after you turn it off: the merge queue checks it and asks with a new card, also when the card was taken
+back or is gone from the ticket. When its repository was renamed since the card was made, the queue finds that out only
+while the sandbox is on; what it found then holds after you turn it off too.
+"Merge when green" counts while the sandbox is on only when orch on this computer recorded who switched it on, not when a
+helper wrote it into the ticket's file. What was on when you turned the sandbox on, or at the update to the first version
+that records it, stays on, also one a helper had written there by then: look at which tickets have it on. One switched on
+on another computer works there. Here it counts once you allow it yourself with **Allow** (signed in on the dashboard, or
+`orch sync approve` in your own terminal); otherwise the ticket says that it does not count: turn it off and on again here
+if you want it here too.
+Not promised: on a ticket where you switched "Merge when green" on, the helper chooses which pull requests the ticket
+names. Any of them that is green and has no Merge card can then be merged without asking you, also one that is not the
+helper's own. Leave the switch off where you want to say yes to each one.
+orch's settings are closed to a helper, so it cannot make its sandbox stricter either.
 A helper that needs a closed folder or address asks for it with `orch ask <ticket> "<why>" --folder <path>` (or
 `--address <name>`) and goes on with its other steps. The ticket shows what it was stopped at. **Allow for this ticket**
 is a person's click only (someone who may start work); it holds for that ticket until it is done, and **Take back** ends it

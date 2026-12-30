@@ -90,17 +90,33 @@ function reachBanner(c, away) {
   return null;
 }
 const reachRow = (label, value, action) => h('div', {className:'setting-row'}, h('div', {className:'row-label'}, label), h('div', {className:'row-value'}, value), action ? h('div', {className:'row-action'}, action) : null);
+// ORCH-6609: a person allows a ticket here, as `orch network-reach allow` does. Only tickets the add-on would take: open, of
+// this workspace, not allowed yet; the ones being worked on first.
+function reachTickets(d) {
+  const taken = new Set(array(d.allowed).map(a => a.ticket)), now = t => ['active', 'waiting'].includes(t.status) ? 0 : 1;
+  const theirs = r => r?.origin === 'workspace' || String(r?.from || '').startsWith('ws_');
+  return tickets().filter(t => t.status !== 'done' && !t.general && !t.manager && !taken.has(t.id) && !theirs(t.ext?.relay))
+    .sort((a, b) => now(a) - now(b) || String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+}
+function reachAllow(c, d) {
+  const pick = h('select', {className:'input', name:'ticket', required:''}, reachTickets(d).map(t => h('option', {value:t.id}, [window.DashHelpers.ticketKey(t), clean(t.title)].filter(Boolean).join(' '))));
+  spareForm('Allow a ticket', [['Ticket', pick, 'Ends when the ticket is done, in 7 days at the latest.']],
+    'Its helper can then run commands at ' + c.customer + ', only to ' + array(c.addresses).join(', ') + '.', 'Allow',
+    () => reachSend('reach.allow', {ticket:pick.value, customer:c.customer}, 'Allowed.'));
+}
 function reachCustomer(c, d) {
   const [tone, word, since] = reachState(c, d.away), name = c.customer;
   const allowed = array(d.allowed).filter(a => a.customer === name), runs = array(d.commands).filter(r => r.customer === name);
+  const allow = c.ok_counts && c.checked && reachTickets(d).length ? reachButton('Allow a ticket', 'outline', 'reach-allow-' + name, 'Allow a ticket at ' + name, () => reachAllow(c, d)) : null;
   const link = (id, text) => h('a', {href:'#ticket/' + encodeURIComponent(id)}, text);
   return h('section', {className:'card', 'aria-label':name, 'data-key':'reach-' + name},
     h('div', {className:'card-h'}, h('h4', {}, name), h('span', {className:'chip ' + tone}, word), since ? settingsText('span', {className:'meta'}, since) : null),
     reachBanner(c, d.away),
-    allowed.length ? allowed.map(a => reachRow('Allowed for', [link(a.ticket, a.key + (a.title ? ' ' + a.title : '')),
+    allowed.length ? [allowed.map(a => reachRow('Allowed for', [link(a.ticket, a.key + (a.title ? ' ' + a.title : '')),
       settingsText('p', {className:'meta'}, 'Allowed by ' + a.by + '. Ends when the ticket is done, ' + window.UI.stamp(new Date(a.ends_ms).toISOString()) + ' at the latest.')],
-      reachButton('End now', 'outline', 'reach-end-' + a.ticket, 'End network reach for ' + a.key + ' now', () => reachSend('reach.end', {ticket:a.ticket}, 'Ended for ' + a.key + '.'))))
-      : reachRow('Allowed for', settingsText('span', {className:'muted'}, c.ok_counts ? 'No ticket. When a helper needs it, the ticket asks you.' : 'No ticket.')),
+      reachButton('End now', 'outline', 'reach-end-' + a.ticket, 'End network reach for ' + a.key + ' now', () => reachSend('reach.end', {ticket:a.ticket}, 'Ended for ' + a.key + '.')))),
+      allow ? reachRow('Another ticket', settingsText('span', {className:'muted'}, 'Each ticket needs your ok.'), allow) : null]
+      : reachRow('Allowed for', settingsText('span', {className:'muted'}, c.ok_counts ? 'No ticket. When a helper needs it, the ticket asks you.' : 'No ticket.'), allow),
     reachRow('Customer’s ok', [(c.ok_back_ms ? 'Taken back ' + reachDay(new Date(c.ok_back_ms).toISOString()) : (c.ok_counts ? 'Until ' : 'Ended ') + reachDay(c.ok_until)),
       settingsText('p', {className:'meta'}, 'From ' + c.ok_from + ', ' + reachDay(c.ok_date))],
       reachButton('Open file', 'ghost', 'reach-file-' + name, 'Open the ok of ' + name, () => reachFile(c))),

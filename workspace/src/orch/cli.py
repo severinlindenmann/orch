@@ -2281,7 +2281,7 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
             else ""  # the Next line says what happens with the ideas (nextstep)
             if q.get("ideas")
             else "\n" + cardkinds.ASK_HINT
-            if not card and not args.kind and not (args.option and args.recommend)
+            if not card and not place and not args.kind and not (args.option and args.recommend)
             else ""
         ),
     )

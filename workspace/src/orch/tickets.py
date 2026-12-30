@@ -853,10 +853,15 @@ def drop_link_keys(obj, own: tuple | list = ()):
 def write(root: Path, ticket: dict) -> None:
     """Lock-free atomic write (tmp + fsync + os.replace). Callers hold the lock. The temp file names the
     ticket, so the next writer cleans up after a writer that was killed before the replace."""
+    from orch import startnote
+
     drop_link_keys(ticket, own_link_secrets(root))
     settle_waits(ticket)
     p = ticket_path(root, ticket["id"])
     people.stamp_lines(root, history.created_lines(ticket))  # new lines name the person and device (list on)
+    if given := history.created_answers(ticket):  # ORCH-6679: before the file, so nobody acts on it unnoted
+        startnote.answered(root, ticket["id"], given)
+    startnote.cards_made(root, ticket.get("questions"), new=bool(history.created_answers(ticket, "asked")))
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=f".tmp-{ticket['id']}-", suffix=".json")
     try:
@@ -1550,6 +1555,14 @@ def create(
     history.created("status", ticket)  # ORCH-5298: made on this computer
     if tid is not None and ticket_path(root, tid).exists():
         raise Refused(f"That ticket already exists. Open it with: orch ticket show {tid}")
+    if plan_first:  # ORCH-6679: noted where a helper cannot take it away
+        from orch import startnote
+
+        startnote.note_wait(root, ticket["id"], startnote.PLAN)
+    for addon, data in (ext or {}).items():  # ORCH-6687
+        from orch import startnote
+
+        startnote.field_set(root, ticket["id"], addon, data, by)
     save(
         root, ticket
     )  # under the ticket lock; it also refuses an id that appeared meanwhile (revision differs)
@@ -1715,6 +1728,7 @@ def ext_set(
         raise Refused("ext data must be a JSON object.") from None
     if not isinstance(obj, dict):
         raise Refused("ext data must be a JSON object.")
+    from orch import startnote
 
     def op(ticket):
         ext = ticket.setdefault("ext", {})
@@ -1723,6 +1737,10 @@ def ext_set(
         merged = {**cur, **obj} if isinstance(cur, dict) and not replace else obj
         if schema is not None:
             validate_ext(schema, merged, addon)  # small schema check; no subprocess
+        startnote.field_set(root, tid, addon, obj, by, schema)
+        if replace and isinstance(cur, dict):
+            for key in cur.keys() - obj.keys():
+                startnote.field_gone(root, tid, addon, key)
         ext[addon] = merged
         # the add-on's own notes of a run are no change of the plan; anyone else's write always leaves a line
         if not (by == f"agent:{addon}" and bookkeeping_only(cur, merged, schema)):
@@ -1754,7 +1772,10 @@ def ext_unset(
             "Name the data as <add-on> or <add-on>.<key>; the add-on is lowercase letters, digits or -."
         )
 
+    from orch import startnote
+
     def op(ticket):
+        startnote.field_gone(root, tid, addon, key)  # also when a helper took it out of the file
         cur = (ticket.get("ext") or {}).get(addon)
         if cur is None or (key and not (isinstance(cur, dict) and key in cur)):
             return NO_WRITE  # checked inside the lock, after the --if-revision check

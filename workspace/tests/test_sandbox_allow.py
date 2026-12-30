@@ -279,3 +279,21 @@ def test_from_outside_only_a_paired_phone_answers_it(proj, tid, monkeypatch):
     for frm in ("sub_1", "ws_other"):
         assert "only a person" in sent(frm) and not sandbox_allow.allowed(proj, tid)
     assert "answered" in sent("ph_1") and sandbox_allow.allowed(proj, tid)
+
+
+def test_the_ticket_names_the_person_who_allowed_it(proj, tid):
+    """ORCH-6683: a person signed in with their own password acts under an id; the page shows the name."""
+    from orch import personid
+
+    personid.remember(proj, "pw.p_1a2b3c4d5e6f", "Anna Müller")
+    say(proj, tid, ask(proj, tid, host="a.example.com"), by="human:pw.p_1a2b3c4d5e6f")
+    say(proj, tid, ask(proj, tid, host="b.example.com"))
+    held = sandbox_allow.view(proj, tickets.load(proj, tid))["allowed"]
+    assert [r["by"].removeprefix("human:") for r in held] == ["Anna Müller", "anna"]
+
+
+def test_asking_for_a_place_gives_no_tip_about_answers_it_has(proj, tid, run):
+    from orch import cardkinds
+
+    code, out, err = run("ask", tid, "The pictures are there.", "--address", "a.example.com", "--by", HELPER)
+    assert code == 0 and "Asked q1" in out and cardkinds.ASK_HINT not in out, out + err

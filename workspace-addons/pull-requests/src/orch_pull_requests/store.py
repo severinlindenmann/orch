@@ -366,6 +366,18 @@ def add(
     return change(root, go)
 
 
+def only_check(root: Path, urls: set[str]) -> None:
+    """From now on the queue only checks these and a person merges them (ORCH-6686). Nothing else about them
+    changes: one asked out while its group runs still leaves."""
+
+    def go(rows):
+        for r in rows:
+            if r.get("url") in urls and r.get("state") not in FINISHED:
+                r["check_only"] = True
+
+    change(root, go)
+
+
 def _left(row: dict) -> bool:
     """An entry asked out while its group was checked (remove) leaves now, as if it had been waiting."""
     if not row.get("leave"):

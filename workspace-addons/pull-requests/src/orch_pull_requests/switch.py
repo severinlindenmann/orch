@@ -7,6 +7,8 @@
   queue runner merges it only on green checks of the checked commit (orch.prwait), every GitHub write through
   this computer's write limit (orch.ghlimit). Never a pull request a person merges with a Merge card on any
   ticket; never a draft (the runner checks both again before it merges).
+- with the helper sandbox on, a switch counts only when orch recorded who set it (startnote, ORCH-6687): one a
+  helper wrote into the ticket's file is off, and the ticket says so once.
 - switch off: a pull request this switch put in line and still waiting leaves the queue (one being checked
   right now finishes its round).
 
@@ -30,6 +32,8 @@ import json
 import time
 from pathlib import Path
 
+from orch.errors import Refused as CoreRefused
+
 from . import poll, store
 from .store import FINISHED, WAITING, Refused
 
@@ -47,6 +51,10 @@ TRIES = 3
 GONE = "GitHub did not show it"
 SOON = "it left the merge queue a moment ago at this commit; tried again later"
 FAILED_HERE = "a check of this commit failed: push a fix"
+NOT_RECORDED = (
+    "orch on this computer has no record of who switched it on (a helper with the sandbox on wrote it into the "
+    "ticket, or it was switched on on another computer). Turn it off and on again here if you want it"
+)
 QUIET = (GONE, SOON, "a draft")  # passing or expected: not said on the ticket
 
 
@@ -132,10 +140,14 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
     """One pass; start(root) starts the queue runner (unless one lives) when something was put in line or still
     waits there. Returns {"added": [url], "removed": [url], "skipped": [(url, why)]}. Refused when the tickets
     cannot be read (nothing is queued)."""
-    from orch import stuck, ticketindex
+    from orch import startnote, stuck, ticketindex
 
     from .runner import _release_fix, admit, merge_cards, move_clicked_up, pr_key
 
+    try:
+        startnote.fields_once(root)  # ORCH-6687: with the sandbox on only a switch orch recorded counts
+    except CoreRefused as e:
+        raise Refused(f"{e} Merge when green queued nothing.") from None
     entries = store.read(root)
     queue, counted = _newest_rows(entries), _rounds(entries)
     queued = {r.get("ticket") for r in queue.values()}
@@ -161,6 +173,10 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
     cache = poll.fresh(root, now)
     for t in all_tickets:
         on = is_on(t)
+        if unknown := on and not startnote.field_here(root, t, ADDON, FIELD):
+            on = False
+        elif not on:
+            startnote.field_left(root, t, ADDON, FIELD)
         ready = set(_ready_refs(t)) if not on and stopped_on else set()
         auto = bool(ready) and _helper_stopped(root, t)
         for url in stuck.open_pulls(t):
@@ -183,6 +199,9 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
                             log(
                                 f"Merge when green is off on {t.get('key') or t['id']}: {row['url']} left the queue."
                             )
+                elif unknown and k not in cards and (row is None or row.get("state") in FINISHED):
+                    keep.add(k)  # said once
+                    _skip(root, out, seen, t, True, url, k, log, NOT_RECORDED)
                 continue
             keep.add(k)
             if k in cards:

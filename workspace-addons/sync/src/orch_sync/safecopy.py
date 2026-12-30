@@ -464,10 +464,11 @@ def _never(name):
     return bool(paths.SECRET.fullmatch(name)) or name.lower() == ".git"
 
 
-def _local_only(name):
-    """Locks and temp files."""
-    low = name.lower()
-    return low.endswith((".lock", ".tmp")) or low.startswith((".lock-", ".tmp-"))
+def _local_only(rel):
+    """Locks and temp files. Among a ticket's files only orch's own: a person's yarn.lock or draft.tmp is saved."""
+    low = rel.rpartition("/")[2].lower()
+    ending = low.endswith((".lock", ".tmp")) and not paths.ARTIFACT_FOLDER.fullmatch(rel)
+    return ending or low.startswith((".lock-", ".tmp-"))
 
 
 def _files(root, left_out):
@@ -491,7 +492,7 @@ def _files(root, left_out):
             dirs[:] = sorted(set(dirs) - set(skipped))
             for name in sorted(names):
                 p = here / name
-                if _local_only(name):
+                if _local_only(p.relative_to(base).as_posix()):
                     continue
                 if _never(name) or repo.is_link(p):
                     left_out.append(p.relative_to(base).as_posix())

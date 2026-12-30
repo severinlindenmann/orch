@@ -85,6 +85,15 @@ def _person_merges(root: Path, gh, url: str, old: dict | None) -> bool:
     return True
 
 
+def _had_card(root: Path, url: str) -> bool:
+    """orch made a Merge card for it while the sandbox was on: the queue only checks it (ORCH-6686)."""
+    from orch import startnote
+
+    from .runner import pr_key
+
+    return pr_key(url) in startnote.carded(root)
+
+
 # -- the runner process ------------------------------------------------------------------------------------
 def _runner_lock(root: Path) -> Path:
     return store.folder(root) / "runner.lock"
@@ -807,7 +816,7 @@ def main(argv: list[str] | None = None) -> int:
         url = store.canonical(args.url)
         ticket = _ticket(root, args.ticket)
         old = store.find(store.read(root), url)
-        person = _person_merges(root, _github(), url, old) or args.check_only
+        person = _person_merges(root, _github(), url, old) or args.check_only or _had_card(root, url)
         seen = {} if old and old.get("state") not in FINISHED else admit(root, _github(), url)
         if person:
             seen["check_only"] = True

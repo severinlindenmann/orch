@@ -35,6 +35,7 @@ SERVER_OPS = {
     "reach.add",
     "reach.check",
     "reach.code",
+    "reach.allow",
     "reach.end",
     "reach.ok",
     "reach.remove",

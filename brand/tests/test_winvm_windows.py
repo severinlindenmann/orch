@@ -453,6 +453,17 @@ def test_the_short_set_names_tests_that_exist():
     assert len(names) == 7 and all((ROOT / "workspace" / "tests" / n).is_file() for n in names)
 
 
+def test_the_short_set_gives_a_starved_clone_room():
+    # ORCH-6728: two workers on a 2 CPU, 4 GB clone of a busy host ran into the 300 s hang guard, which on Windows
+    # kills the worker ("node down"), and develop went red with no product change.
+    ps = (ROOT / "e2e" / "winvm" / "tests.ps1").read_text(encoding="utf-8")
+    short = ps.split('if ($Set -eq "short") {', 1)[1].split("\n}", 1)[0]
+    assert "$Workers = 1" in short and "$Limit = 900" in short
+    assert "--timeout $Limit" in ps and "--budget $Limit" in ps and "$Limit = 300" in ps
+    run_sh = (ROOT / "e2e" / "winvm" / "run.sh").read_text(encoding="utf-8")
+    assert 'SET=short; max="${WINVM_TEST_MAX:-3600}"' in run_sh
+
+
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
 def test_a_clone_asked_for_small_is_never_made_bigger(tmp_path):
     r, _ = _guard_run(tmp_path, GUARD_REFUSE="1", WINVM_MEM="2G", WINVM_CPUS="1")
