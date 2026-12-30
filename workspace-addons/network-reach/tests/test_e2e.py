@@ -493,7 +493,7 @@ def test_one_computer_is_one_customers_and_one_workspaces(ready, tmp_path, relay
     )  # fmt: skip
     url, code = re.search(r"orch-reach join (\S+) (\S+)", said).groups()
     assert "belongs to" in c.person("join", url, code, ok=False)
-    # the relay itself: the other workspace's request, properly signed, to this computer
+    # the relay itself: the other workspace's own, valid request to this computer
     computer = json.loads((c.folder / "keys.json").read_text(encoding="utf-8"))["device"]
     send = textwrap.dedent(
         """
@@ -506,7 +506,7 @@ def test_one_computer_is_one_customers_and_one_workspaces(ready, tmp_path, relay
         at, me = int(time.time() * 1000), ws._relay()._cfg(root)["workspace"]
         m = {"v": 1, "id": mc.new_id("rq_"), "from": me, "to": to, "type": "reach", "action": "reach.run",
              "created_ms": at, "expires_ms": at + 120000, "sealed": {"inline": msgsig.b64url(b"OMS1" + bytes(100))}}
-        env = ws._envelope(root, "msg", m)  # signed with that workspace's own key
+        env = ws._envelope(root, "msg", m)  # with that workspace's own key
         try:
             ws._call(root, "POST", "/v1/reach/requests", {"envelope": env})
             print("taken")
