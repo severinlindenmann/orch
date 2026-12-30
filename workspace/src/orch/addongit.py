@@ -203,12 +203,16 @@ def _fetch_words(rc: int, err: str, ref: str | None) -> str:
         return "Reading that link took too long. Nothing was changed."
     if ref and ("couldn't find remote ref" in low or "not our ref" in low or "no such remote ref" in low):
         return f"There is no version '{ref}' at that link."
+    # git's own words for a path with no repository; its next line ("Could not read from remote repository")
+    # is no sign-in
+    if "does not appear to be a git repository" in low:
+        return "There is no repository at that link. Check the link."
     if "could not read" in low or "authentication" in low or "permission denied" in low or "denied" in low:
         return (
             "orch could not sign in at that link with your own git sign-in. "
             "Check that you can open it yourself."
         )
-    if "not found" in low or "does not appear to be a git repository" in low or "does not exist" in low:
+    if "not found" in low or "does not exist" in low:
         return "Nothing was found at that link. Check the link."
     return "orch could not open that link. Check that it is right and that you can open it yourself."
 
