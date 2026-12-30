@@ -593,3 +593,10 @@ def test_the_commands_of_the_person(tmp_path, box, capsys, monkeypatch):
     assert (s["on"], s["addresses"], s["logins"]) == (False, ["db.intern:5432"], ["PGPASSWORD"])
     assert (c.folder / "logins.json").stat().st_mode & 0o077 == 0
     assert "Off." in said("off") and "Switched off" in said("log")
+
+
+def test_run_on_a_computer_that_belongs_nowhere_says_only_that(tmp_path, box, capsys):
+    c = computer.Computer(tmp_path / "r", engine=box, shared=lambda: None)
+    with pytest.raises(Refused, match="belongs to no workspace"):
+        cli_computer.run(["run"], c)
+    assert capsys.readouterr().out == ""
