@@ -6,6 +6,7 @@ The home folder for its files is `Path.home()` (tests point HOME at a temp folde
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -55,6 +56,8 @@ class Status:
     loaded: bool | None = None
     # Windows: not running, and it cannot run now because the person is not signed in at the computer (ORCH-6669)
     signed_out: bool = False
+    # the computer's service tool could not be asked: `running=False` then says nothing
+    unknown: bool = False
 
 
 class Driver:
@@ -111,6 +114,17 @@ class Driver:
         return None
 
 
+def _env_for(argv: list[str]) -> dict | None:
+    """A shell without XDG_RUNTIME_DIR (a card's terminal, cron, sudo -u) still reaches the person's own service
+    manager: fill it in for `--user` calls. None: the environment as it is."""
+    if "--user" not in argv or os.environ.get("XDG_RUNTIME_DIR"):
+        return None
+    from orch.userbus import user_bus_env
+
+    found = user_bus_env()
+    return {**found, **os.environ, "XDG_RUNTIME_DIR": found["XDG_RUNTIME_DIR"]} if found else None
+
+
 def run_tool(argv: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
@@ -120,6 +134,7 @@ def run_tool(argv: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
             text=True,
             errors="replace",  # Windows tools print in the console code page: never fail on one letter
             timeout=timeout,
+            env=_env_for(argv),
             stdin=subprocess.DEVNULL,
             creationflags=0x08000000 if sys.platform == "win32" else 0,  # CREATE_NO_WINDOW: no console flash
         )

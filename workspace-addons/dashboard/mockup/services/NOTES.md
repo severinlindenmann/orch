@@ -4,7 +4,10 @@ The product tab follows this page since ORCH-326 (see "Built" below). `services.
 (layout C of three drafts: table, cards by state, list and panel). `services-data.js` holds the demo snapshot and
 the preview actions. Use the Preview pill for Loaded, Loading, Empty and Error.
 
-Words: Services; Running, Stopped, Failing; Starts by itself; Start, Stop, Restart, Open log, Remove; Found on this
+When the computer's service manager cannot be asked (`?case=unreachable`, ORCH-6798), every service reads Unknown,
+never Stopped, has no Start, Stop or Restart, and the notice on top says why.
+
+Words: Services; Running, Stopped, Failing, Unknown; Starts by itself; Start, Stop, Restart, Open log, Remove; Found on this
 computer; Manage with orch.
 
 ## The page: list and panel
