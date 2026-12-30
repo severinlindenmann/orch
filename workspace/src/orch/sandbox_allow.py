@@ -90,7 +90,7 @@ def address(text: str) -> str:
         raise Refused("Give the address alone, e.g. --address photos.example.com (with :port when not web).")
     host = v.partition(":")[0]
     own = host == "localhost" or host.endswith((".localhost", ".invalid"))
-    # the computer also reads 127.1, 2130706433 and 0x7f000001 as numbers: judge what it would connect to (ORCH-6767)
+    # 127.1, 2130706433 and 0x7f000001 are numbers to the computer too: judge where they lead (ORCH-6767)
     with contextlib.suppress(OSError):
         own = own or sandbox_proxy._own_address(socket.inet_ntoa(socket.inet_aton(host)))
     if own:

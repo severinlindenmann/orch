@@ -132,8 +132,8 @@ def test_places_no_ticket_may_open(proj, tid, home):
 
 @pytest.mark.parametrize(
     "spelled",
-    # ORCH-6767: the computer reads all of these as itself, so they are refused in the same words as 127.0.0.1
-    ["127.1", "127.0.1", "2130706433", "0x7f000001", "0x7f.0.0.1", "0177.0.0.1", "127.1:8000", "0", "0xa9fea9fe"],
+    # ORCH-6767: the computer reads all of these as itself: refused in the same words as 127.0.0.1
+    "127.1 127.0.1 2130706433 0x7f000001 0x7f.0.0.1 0177.0.0.1 127.1:8000 0 0xa9fea9fe".split(),
 )
 def test_every_spelling_of_this_computers_own_address_is_refused(spelled):
     with pytest.raises(Refused, match="^That address is this computer itself"):
