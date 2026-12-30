@@ -22,7 +22,9 @@ MSG-M  a message to another workspace shows Delivered, Read and Answered (linkin
        and the same for the reply on the other side (ORCH-3017)
 MSG-N  a workspace takes another workspace's orch.msg/2 with its envelope: a command and its state back, and the
        fan-out copies of a group chat's item (the owner's states and the relay's own) (ORCH-2872)
-MSG-O  Accept tapped on a review round from a device: the ticket leaves Review, the owner says answered (ORCH-5607)"""
+MSG-O  Accept tapped on a review round from a device: the ticket leaves Review, the owner says answered (ORCH-5607)
+MSG-GROUP  a group of three workspaces: a member's text, file and answer reach the other member and the owner
+       (ORCH-6736)"""
 from __future__ import annotations
 
 import base64
@@ -971,3 +973,86 @@ def msg_o(e, f: Fan):
     check(wait_for(owner_answered, 30, 1),
           f"the owner's state of the round: {[(m['state'].get('value'), m['state'].get('reason'), bool(m.get('relay'))) for m in states(ph.items, item['id'])]}")
     return f"review round {item['id']} of {tid}: Accept on the phone -> ticket done, owner state answered on the phone"
+
+
+# ---- MSG-GROUP -------------------------------------------------------------------------------------------------
+
+
+def refused_by(e, f: Fan) -> dict:
+    return {w: e.orchj(w, "relay", "contacts", "refused").get("items", []) for w in (f.P, f.M, f.F)}
+
+
+class Group:
+    """A group of Personal's (the host) with Management and Fernscout, over the real relay."""
+
+    def __init__(self, e, f: Fan, title: str):
+        self.e, self.f, self.n = e, f, f.n
+        ids = f.ids
+        full = {"text": True, "files": True, "delegate": False, "start": False}
+        old = (e.rel.admin.call("GET", "/admin/api/rules").json() or {}).get("rules", [])
+        pairs = {(ids[f.P], ids[w]) for w in (f.M, f.F)} | {(ids[w], ids[f.P]) for w in (f.M, f.F)}
+        rules = [r for r in old if (r["from"], r["to"]) not in pairs] + [{"from": a, "to": b, **full} for a, b in sorted(pairs)]
+        r = e.rel.admin.call("PUT", "/admin/api/rules", {"rules": rules})
+        check(r.status == 200, f"files between the group's workspaces: {r}")
+        f.done.append(lambda: e.rel.admin.call("PUT", "/admin/api/rules", {"rules": old}))
+        f._refresh()
+        self.tid = f.ticket(title)
+        self.gid = "grp_" + self.tid
+        for w in (f.M, f.F):
+            e.person_at_terminal(f.P, "relay", "group", "add", self.tid, w)
+            e.orch(w, "relay", "inbox")
+
+    def pull(self) -> None:
+        """The host passes on what waits for it, then each member takes its copies."""
+        for w in (self.f.P, self.f.M, self.f.F):
+            self.e.orch(w, "relay", "inbox")
+
+    def share(self, ws: str, name: str, words: str) -> None:
+        p = self.e.ws(ws) / name
+        p.write_text(words)
+        self.e.person_at_terminal(ws, "relay", "group", "send-file", self.f.ids[self.f.P], self.gid, name, "--click")
+
+    def seen(self, ws: str) -> dict:
+        """The group as `ws` keeps it: its lines in order and what still waits for an earlier one."""
+        st = net_read(self.e.ws(ws) / ".orch/secrets/groups.json").get("joined") or {}
+        j = st.get(f"{self.f.ids[self.f.P]}/{self.gid}") or {}
+        return {"lines": [(x.get("type"), x.get("text")) for x in j.get("log") or []], "waits": sorted(j.get("buf") or {})}
+
+
+@fan_scenario("MSG-GROUP")
+def msg_group(e, f: Fan):
+    """GROUP. What a member writes and shares reaches the other member (ORCH-6736). Management (a member) writes,
+    shares a file and answers Personal's question; Fernscout (the other member) gets all three in order, checks
+    Management's own signature on each and refuses none. Before, the file and the answer were refused and every
+    later line waited behind them. Personal, which owns the group, has the file on its ticket."""
+    M, P, F, n = f.M, f.P, f.F, f.n
+    before = {k: len(v) for k, v in refused_by(e, f).items()}
+    g = Group(e, f, "GROUP car tax with two others")
+    host = f.ids[P]
+    e.orch(M, "relay", "group", "reply", host, g.gid, "I look for the letter")
+    g.pull()
+    g.share(M, "Offer Müller.txt", "The offer is 412.")
+    g.pull()
+    e.orchj(P, "ask", g.tid, "Which account paid?", by="agent:e2e")
+    e.orch(P, "relay", "group", "ask", g.tid, M, "q1")
+    e.orch(M, "relay", "inbox")
+    q = next((m for m in (json.loads(p.read_text()) for p in (e.ws(M) / ".orch/inbox").glob("m_*.json"))
+              if m.get("type") == "question" and m.get("ticket") == g.tid), None)
+    check(q is not None, "Management did not get the question")
+    e.orch(M, "relay", "group", "answer", q["id"], "The household one")
+    g.pull()
+    e.orch(M, "relay", "group", "reply", host, g.gid, "That was all")
+    g.pull()
+    got = g.seen(F)
+    want = ["I look for the letter", "Offer Müller.txt", "The household one", "That was all"]
+    texts = [t for _, t in got["lines"] if t in want]
+    new = {k: v[before[k]:] for k, v in refused_by(e, f).items() if v[before[k]:]}
+    check(not new, f"a group message was refused: {new}")
+    check(texts == want and not got["waits"], f"Fernscout's view of the group: {got}")
+    kept = e.ws(P) / ".orch/tickets" / g.tid / "artifacts/Offer Müller.txt"
+    check(kept.is_file() and kept.read_text() == "The offer is 412.", f"the file is not on Personal's ticket: {kept}")
+    said = [h.get("text") for h in n.ticket(P, g.tid)["history"]]
+    check(any(str(t).startswith("Group file: ") and "artifacts/Offer Müller.txt" in t for t in said), f"no line names it: {said[-6:]}")
+    rc, out, err = e.orch(M, "relay", "group", "reply", host, g.gid, "my key is ghp_" + "a" * 36, ok=False)
+    check(rc != 0 and "nothing was sent" in err, f"a key in a group line went out without a word: {rc} {out} {err}")
+    return "text, file and answer of one member reached the other in order, nothing refused; the file is on the owner's ticket"

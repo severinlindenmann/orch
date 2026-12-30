@@ -23,7 +23,7 @@ CHAT = ["MSG-CHAT", "MSG-CTX"]  # ORCH-5124: a chat between two workspaces stays
 # in a browser: ORCH-6422 the same chat through two dashboards; ORCH-5126 a result on the ticket that asked for it
 CLICK = ["MSG-CHAT-UI", "MSG-P"]
 # ORCH-2835: relay fan-out flows with no browser (e2e/scenarios_fanout.py); MSG-N: ORCH-2872; MSG-O: ORCH-5607
-FANOUT = ["MSG-K", "MSG-L", "MSG-N", "MSG-O"]
+FANOUT = ["MSG-K", "MSG-L", "MSG-N", "MSG-O", "MSG-GROUP"]  # MSG-GROUP: ORCH-6736
 HARD = ["MSG-CLOCK", "MSG-NIGHT"]  # real-life trouble on the phone side (e2e/scenarios_hard.py), no browser
 
 
