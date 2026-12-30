@@ -294,7 +294,9 @@ ADDRESS = "run/sync/address.json"  # the address the person chose (set / use-pub
 NOW_WAIT = 120.0
 NOW_POLL = 0.2
 ADDRESS_CHANGE = "run/sync/address-change.json"  # #941: a remote address change the person has not seen yet
-UNCONFIRMED = "Backup found an address you did not choose and did not use it. Choose where to back up in Settings."
+UNCONFIRMED = (
+    "Backup found an address you did not choose and did not use it. Choose where to back up in Settings."
+)
 
 
 class Unconfirmed(repo.RemoteRefused):
@@ -615,9 +617,7 @@ def status_result(root, settings):
     }
 
 
-CHANGED_SINCE = (
-    "This ticket was changed after the last backup, so it stays. Look at it, make a backup now, then choose again."
-)
+CHANGED_SINCE = "This ticket was changed after the last backup, so it stays. Look at it, make a backup now, then choose again."
 
 
 def _take_away(root, ticket, rows):

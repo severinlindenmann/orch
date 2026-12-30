@@ -145,7 +145,9 @@ def test_previews_per_kind(srv):
     env = pv("prod.env")
     assert env["private"] and "text" not in env and env["download"] is None
     assert get(srv, "/api/preview?p=nope.md")[0] == 404
-    (srv.indexer.root / "Finance" / "summary.md").unlink()  # deleted; the list is read again later (ORCH-6751)
+    (
+        srv.indexer.root / "Finance" / "summary.md"
+    ).unlink()  # deleted; the list is read again later (ORCH-6751)
     gone = pv("Finance/summary.md")
     assert gone["state"] == "gone" and "download" not in gone and "href" not in gone
 

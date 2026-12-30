@@ -276,9 +276,8 @@ def validate_tree(root, tree):
     docs = {}
     for oid_, data in blobs(root, by_oid, size_of):
         for path in by_oid[oid_]:
-            if (path, oid_) not in _CLEAN:
-                if findings := _findings(root, path, oid_, data):
-                    raise pause.Pause(f"Not synced: {path}: {findings[0].code}", [path])
+            if (path, oid_) not in _CLEAN and (findings := _findings(root, path, oid_, data)):
+                raise pause.Pause(f"Not synced: {path}: {findings[0].code}", [path])
             if is_doc(path):
                 docs[path] = document(path, data)
                 if docs[path].get("general") is True:
@@ -613,7 +612,9 @@ def stage(root, head, index, state, now, theirs=frozenset()):
         {p: e for p, e in old.items() if p not in excluded and p not in moved},
         rows,
         allowed=pause.deletable(root, prune=old)
-        | {f"{p}:{e[1]}" for p, e in old.items() if p.split("/")[0] == "tickets" and p.split("/")[1] in spent},
+        | {
+            f"{p}:{e[1]}" for p, e in old.items() if p.split("/")[0] == "tickets" and p.split("/")[1] in spent
+        },
     )
     validate_tree(root, tree)  # every byte, including unchanged staged blobs
     held = {Path(p).stem for p in entries(root, tree) if paths.TICKET.fullmatch(p)}

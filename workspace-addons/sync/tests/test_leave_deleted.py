@@ -85,8 +85,6 @@ def test_ok_keeps_it(root):
     assert repo.safe(root, TICKET).exists() and {TICKET, ART} <= tracked(root)
 
 
-
-
 def words(rows):
     """Everything a person reads of the rows on Home; not the commands."""
     for r in rows:
@@ -120,8 +118,16 @@ def test_home_says_backup_as_the_backup_page_does(root, monkeypatch):
         ("The two histories cannot be combined", [], {"kind": pause.HISTORY}),
     ):
         state = cli.read(root, "state")
-        state["paused"] = {"reason": reason, "files": files, "since": "2026-01-01T00:00:00Z", "remote_sha": None, **more}
-        monkeypatch.setattr(cli, "read", lambda r, name, s=state, real=cli.read: s if name == "state" else real(r, name))
+        state["paused"] = {
+            "reason": reason,
+            "files": files,
+            "since": "2026-01-01T00:00:00Z",
+            "remote_sha": None,
+            **more,
+        }
+        monkeypatch.setattr(
+            cli, "read", lambda r, name, s=state, real=cli.read: s if name == "state" else real(r, name)
+        )
         said += words(needs.rows(root))
     assert any(t.startswith("Backup paused: ") for t in said)
     assert not [t for t in said if re.search(r"\bsync", t, re.IGNORECASE)]

@@ -184,7 +184,9 @@ def test_a_page_on_a_blocked_sandbox_says_why_and_no_number(ws, folder, monkeypa
             return False
 
         def connect_over_cdp(self, *_a, **_k):
-            raise pw.Error("BrowserType.connect_over_cdp: Unexpected status 503 when connecting to http://127.0.0.1")
+            raise pw.Error(
+                "BrowserType.connect_over_cdp: Unexpected status 503 when connecting to http://127.0.0.1"
+            )
 
     monkeypatch.setattr(pw, "sync_playwright", Refuses)
     assert use.command(ws, A, "open", ["https://example.com"]) == (2, why)
@@ -195,7 +197,10 @@ def test_the_browsers_error_page_does_not_count_as_opened(folder):
 
     page = types.SimpleNamespace(url="chrome-error://chromewebdata/", goto=lambda *_a, **_k: None)
     tab = types.SimpleNamespace(
-        page=page, context=types.SimpleNamespace(pages=[page]), settle=lambda _b: None, look=lambda: "Page:  ()"
+        page=page,
+        context=types.SimpleNamespace(pages=[page]),
+        settle=lambda _b: None,
+        look=lambda: "Page:  ()",
     )
     with pytest.raises(use.Stop, match="did not open"):
         use._step(tab, folder, "open", ["http://plain.example.com"])

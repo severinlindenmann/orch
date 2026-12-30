@@ -428,7 +428,9 @@ def set_source(root: Path, source: str) -> dict:
             raise Refused("Add Calendar first: orch personal add calendar")
         if source != p["source"]:
             p["cals"] = {}  # another source has other calendars: every one starts at nothing again
-            (store.base(root) / "calendar" / "status.json").unlink(missing_ok=True)  # it was about the other one
+            (store.base(root) / "calendar" / "status.json").unlink(
+                missing_ok=True
+            )  # it was about the other one
         p["source"] = source
 
     store.update_settings(root, apply)

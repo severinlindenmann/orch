@@ -230,7 +230,9 @@ def many(work):
     root, files, _ = work
     for n in range(9):
         for rel, data in {
-            f"tickets/t_more0{n}.json": json.dumps({"id": f"t_more0{n}", "key": f"ABC-{n + 20}", "title": "x"}),
+            f"tickets/t_more0{n}.json": json.dumps(
+                {"id": f"t_more0{n}", "key": f"ABC-{n + 20}", "title": "x"}
+            ),
             f"tickets/t_more0{n}/artifacts/a.txt": f"text {n}",
         }.items():
             p = root / ".orch" / rel
@@ -265,8 +267,8 @@ def test_work_done_between_the_two_tries_is_kept(many, empty, monkeypatch):
     with monkeypatch.context() as m, pytest.raises(Killed):
         killed_after(m, len(files) - 1)
         safecopy.restore(empty, folder, code)
-    here = sorted((empty / ".orch/tickets").glob("t_more*.json"))[0]
-    here.write_text('{"id": "%s", "title": "my own words"}' % here.stem, encoding="utf-8")
+    here = min((empty / ".orch/tickets").glob("t_more*.json"))
+    here.write_text(json.dumps({"id": here.stem, "title": "my own words"}), encoding="utf-8")
     r = safecopy.restore(empty, folder, code)
     assert "my own words" in here.read_text(encoding="utf-8")
     assert r["kept"] == [f"tickets/{here.name}"]
@@ -310,7 +312,9 @@ def test_a_closed_terminal_leaves_nothing_open(many, empty):
         "cli.main(sys.argv[1:])\n"
     )
     args = ["--dir", str(empty), "copy", "restore", str(folder)]
-    r = subprocess.run([sys.executable, "-c", script, *args], input=code + "\n", text=True, capture_output=True)
+    r = subprocess.run(
+        [sys.executable, "-c", script, *args], check=False, input=code + "\n", text=True, capture_output=True
+    )
     assert r.returncode == 1, r
     assert not left_open(empty)
 
@@ -318,7 +322,10 @@ def test_a_closed_terminal_leaves_nothing_open(many, empty):
 def test_one_missing_file_is_one_file(work, empty):
     _, _, folder = work
     target, code = made(work)
-    max((p for p in (target).rglob("*") if p.is_file() and "days" not in p.parts), key=lambda p: p.stat().st_size).unlink()
+    max(
+        (p for p in (target).rglob("*") if p.is_file() and "days" not in p.parts),
+        key=lambda p: p.stat().st_size,
+    ).unlink()
     with pytest.raises(repo.Refused, match="1 file of this copy is not here yet"):
         safecopy.restore(empty, folder, code)
 

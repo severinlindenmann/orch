@@ -985,7 +985,9 @@ def _restore(root, folder, code, day):
         placed = {rel: list(digests) for rel, digests in before.items()}
         for rel, tmp in ready:
             placed[rel] = [*placed.get(rel, []), _digest(tmp)]
-        _save(root, RESTORING, {"files": placed})  # before the first file moves: from here on it can be done again
+        _save(
+            root, RESTORING, {"files": placed}
+        )  # before the first file moves: from here on it can be done again
         for rel in _as_restored(root, before):  # what the unfinished one left makes way for this one
             repo.safe(root, rel).unlink(missing_ok=True)
         synced = doc.get("synced") is not False
@@ -1025,7 +1027,9 @@ def _restore(root, folder, code, day):
                 taken.add(_fold(rel.rpartition("/")[0] + "/" + place.name))
             except (OSError, repo.Refused):
                 failed.append(rel)
-        repo.safe(root, RESTORING).unlink(missing_ok=True)  # it ended: from now on these are the person's files
+        repo.safe(root, RESTORING).unlink(
+            missing_ok=True
+        )  # it ended: from now on these are the person's files
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return {
