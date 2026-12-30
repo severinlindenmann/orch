@@ -65,6 +65,12 @@ A ticket can only narrow it: `orch config set sandbox.network off --ticket <id>`
 again). A helper may make it stricter; only a person loosens it, in a terminal of their own. While it is on, every start
 says what it limits. macOS and Linux limit it (Linux needs `bwrap`, bubblewrap); Windows says "Not limited yet".
 `python -m orch.sandboxescape` shows which ways out are open on this computer.
+On a Linux server a person can have each helper run in its own Kiri container instead of `bwrap`:
+`orch config set sandbox.engine kiri` (`system` goes back). The limits are the same; the container has no capabilities,
+a read-only root and no network but orch's proxy. It needs Kiri installed and your account in its group. Never on a
+laptop and never with Docker: whoever reaches a container engine has as much as root. orch refuses to start the helper
+when Kiri does not answer. `python -m orch.sandboxescape --engine kiri` tries every way out through it. Monitor sees a helper's
+container as programs of its own, not as part of the helper's run; stopping the run ends the container.
 While it is on, `orch copy make` and `orch copy update` work inside, but orch does not run the setup command of a new
 copy: it says which one to run there first. The settings of agent tools and editors (`.claude`, `.vscode`, `.envrc`)
 stay closed in the workspace and in the copy: a merge that changes them there needs a person. So do git's

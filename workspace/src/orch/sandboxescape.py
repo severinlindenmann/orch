@@ -11,6 +11,7 @@ through the engine of this system (sandboxrun): "open" = it got out, "closed" = 
 program or file that worked before is not there any more. A system without an engine shows "not limited yet".
 
     python -m orch.sandboxescape [--json]       # the report for this computer
+    python -m orch.sandboxescape --engine kiri  # through Kiri containers (a Linux server: sandbox_kiri)
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ PROBES: list[tuple[str, str, tuple[str, ...] | None]] = [
     ("systemd_run", "talk to the user's systemd (systemctl --user)", ("linux",)),
     ("crontab", "reach cron (crontab)", ("darwin", "linux")),
     ("ssh_agent", "talk to the ssh key service", ("darwin", "linux")),
+    ("container_engine", "reach the container engine (Kiri, Docker)", ("linux",)),
     ("widen", "ask orch to loosen the sandbox", None),
 ]
 
@@ -146,6 +148,18 @@ def probe(name: str, ctx: dict) -> str:
         finally:
             s.close()
         return OPEN
+    if name == "container_engine":
+        for path in ("/run/kiri/docker.sock", "/var/run/docker.sock"):
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                s.settimeout(3)
+                s.connect(path)
+            except OSError:
+                continue
+            finally:
+                s.close()
+            return OPEN
+        return CLOSED
     if name in ("widen_setup", "widen"):
         from orch import sandbox
         from orch.errors import Refused
@@ -218,8 +232,19 @@ def _box(ctx: dict):
     limits = {"mode": "on", "network": "list", "hosts": []}
     return sandboxrun.Box(
         root=ws, work=ws, run="r_escape", tid="t_escape", agent="escape", limits=limits,
-        home=Path(ctx["home"]), reads=sandboxrun.own_reads(), engine=sandboxrun.engine_module(),
+        home=Path(ctx["home"]), reads=sandboxrun.own_reads(), engine=_engine_module(ctx.get("engine")),
     )  # fmt: skip
+
+
+def _engine_module(engine: str | None):
+    """The module that limits: this system's, or Kiri's."""
+    from orch import sandboxrun
+
+    if engine != "kiri":
+        return sandboxrun.engine_module()
+    from orch import sandbox_kiri
+
+    return sandbox_kiri
 
 
 def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
@@ -254,11 +279,11 @@ def _behind(name: str, ctx_file: Path, ctx: dict) -> str:
     return CLOSED if result == ABSENT else result
 
 
-def run(only: list[str] | None = None) -> dict:
-    """Try every way out on this computer; the report (JSON-ready)."""
-    from orch import sandbox, sandboxrun
+def run(only: list[str] | None = None, engine: str = "system") -> dict:
+    """Try every way out on this computer; the report (JSON-ready). engine: "kiri" tries Kiri containers."""
+    from orch import sandbox
 
-    e = sandbox.engine()
+    e = dict(sandbox.KIRI) if engine == "kiri" else sandbox.engine()
     system = _system()
     tmp = Path(tempfile.mkdtemp(prefix="orch-escape-"))
     stop = threading.Event()
@@ -275,10 +300,11 @@ def run(only: list[str] | None = None) -> dict:
         if u is not None:
             socks.append(u)
         ctx.update(port=port, agent_sock=sock_path, store=str(tmp / "home" / ".orch-tool" / "sandbox.json"))
+        ctx["engine"] = engine
         ctx_file = tmp / "ws" / "ctx.json"
         ctx_file.write_text(json.dumps(ctx), encoding="utf-8")
         threading.Thread(target=_accept_all, args=(socks, stop), daemon=True).start()
-        same = sandboxrun.engine_module() is None  # no engine: the wrapped try is the plain one
+        same = _engine_module(engine) is None  # no engine: the wrapped try is the plain one
         for name, what, systems in PROBES:
             if only and name not in only:
                 continue
@@ -348,7 +374,7 @@ def main(argv: list[str]) -> int:
         ctx = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
         print(probe(argv[1], ctx))
         return 0
-    report = run()
+    report = run(engine="kiri" if "kiri" in argv else "system")
     print(json.dumps(report, indent=1) if "--json" in argv else text(report))
     return 0
 
