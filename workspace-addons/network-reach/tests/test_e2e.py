@@ -92,6 +92,15 @@ def _until(what, seconds=40):
     return got
 
 
+def _stop(p: subprocess.Popen):
+    p.terminate()
+    try:
+        p.wait(20)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait(10)
+
+
 class Terminal:
     """A command a person runs at a terminal."""
 
@@ -116,7 +125,9 @@ class Terminal:
     def see(self, pattern, seconds=60) -> re.Match:
         end = time.monotonic() + seconds
         while not (m := re.search(pattern, self.text)):
-            assert time.monotonic() < end and (self._read() or self.p.poll() is None), self.text
+            if time.monotonic() > end or not (self._read() or self.p.poll() is None):
+                self.p.kill()
+                raise AssertionError(self.text)
         return m
 
     def type(self, line):
@@ -125,7 +136,9 @@ class Terminal:
     def end(self, seconds=60) -> tuple[int, str]:
         end = time.monotonic() + seconds
         while self.p.poll() is None:
-            assert time.monotonic() < end, self.text
+            if time.monotonic() > end:
+                self.p.kill()
+                raise AssertionError(self.text)
             self._read()
         while self._read(0):
             pass
@@ -150,7 +163,11 @@ class Relay:
         }
         self.log = (tmp / "relay.log").open("wb")
         self.p = subprocess.Popen([RELAY_BIN], env=env, stdout=self.log, stderr=self.log)
-        _until(self._up, 120)
+        try:
+            _until(self._up, 120)
+        except BaseException:
+            self.stop()
+            raise
 
     def _up(self):
         assert self.p.poll() is None, "the relay stopped"
@@ -174,8 +191,7 @@ class Relay:
         return got["id"], got["token"]
 
     def stop(self):
-        self.p.terminate()
-        self.p.wait(10)
+        _stop(self.p)
         self.log.close()
 
 
@@ -276,8 +292,7 @@ class Computer:
 
     def stop(self):
         if self.service:
-            self.service.terminate()
-            self.service.wait(20)
+            _stop(self.service)
             self.out.close()
 
     def log(self) -> str:
@@ -336,6 +351,13 @@ class Setup:
         """Both codes, read to each other by phone."""
         there = Terminal(self.c.argv("check"), self.c.env, self.c.home)
         here = Terminal([str(BIN / "orch"), "network-reach", "check"], self.w.env, self.w.root)
+        try:
+            self._codes(there, here)
+        finally:
+            _stop(there.p)
+            _stop(here.p)
+
+    def _codes(self, there, here):
         a = here.see(r"Code A: (\d{3} \d{3})", 100)[1]
         there.see(r"Code A, which the workspace shows")
         there.type(a)
@@ -350,9 +372,20 @@ class Setup:
         self.c.person("address", "add", self.c.address)
         self.c.person("until", _day(30))
         self.c.person("on")
-        self.c.serve()
-        _until(lambda: "seal key" not in self.w.plain("network-reach", "status"))
+        self.serve(on=True)
         return self
+
+    def serve(self, on):
+        self.c.serve()
+
+        def there():
+            assert self.c.service.poll() is None, (self.c.home / "service.log").read_text(encoding="utf-8")
+            found = [
+                x for x in self.w.relay.admin_call("/admin/api/reach")["computers"] if x["name"] == "server"
+            ]
+            return found and found[0]["seal"] and (not on or (found[0]["switch"] or {}).get("on"))
+
+        _until(there)
 
     def allow(self, tid):
         self.w.person("network-reach", "allow", tid, CUSTOMER)
@@ -363,9 +396,11 @@ class Setup:
 
 @pytest.fixture
 def ready(tmp_path, relay, page):
-    s = Setup(tmp_path, relay, page[0]).ready()
-    yield s
-    s.c.stop()
+    s = Setup(tmp_path, relay, page[0])
+    try:
+        yield s.ready()
+    finally:
+        s.c.stop()
 
 
 def test_a_listed_address_answers_from_the_sandbox_on_the_other_computer_only(ready, page):
@@ -398,6 +433,13 @@ def test_without_the_written_ok_reach_cannot_be_turned_on(tmp_path, relay):
     assert "no letter or mail" in add(tmp_path / "empty.pdf")
     assert "is past" in add(tmp_path / "letter.txt", date=-30, until=-1)
     assert "12 months" in add(tmp_path / "letter.txt", until=400)
+    for what in ("add", "ok"):  # a helper cannot bring the ok itself
+        line = [
+            "network-reach", what, CUSTOMER, "--ok", str(tmp_path / "letter.txt"), "--from", "Mia Muster",
+            "--date", _day(-1), "--until", _day(60), "--address", "db.muster.intern:5432",
+        ]  # fmt: skip
+        ((code, said),) = w.helper(w.ticket(), line)
+        assert code != 0 and "Only a person" in said, said
     assert CUSTOMER not in w.plain("network-reach", "status") and not w.relay_log()
 
 
@@ -412,7 +454,8 @@ def test_the_ok_and_the_customers_own_list_and_date_limit_every_command(ready, p
     c.person("until", _day(-1), ok=False)  # their person cannot date it back; time passing does
     settings = c.folder / "settings.json"
     data = json.loads(settings.read_text(encoding="utf-8"))
-    settings.write_text(json.dumps({**data, "until": _day(-1)}), encoding="utf-8")
+    settings.with_suffix(".new").write_text(json.dumps({**data, "until": _day(-1)}), encoding="utf-8")
+    settings.with_suffix(".new").replace(settings)
     code, said = w.run(tid, ready.curl(), c.address)
     assert code != 0 and "refused: ended" in c.log(), said
     assert not seen
@@ -428,6 +471,8 @@ def test_the_ok_taken_back_ends_it_on_both_sides(ready, page):
     assert not list((c.folder / "tickets").iterdir())
     code, said = w.run(tid, ready.curl(), c.address)
     assert code != 0 and len(page[1]) == 1, said
+    refused = w.person("network-reach", "allow", w.ticket("A later one"), CUSTOMER, ok=False)
+    assert "written ok of Muster AG is over" in refused
 
 
 # ---- Per customer
@@ -469,7 +514,9 @@ def test_one_computer_is_one_customers_and_one_workspaces(ready, tmp_path, relay
         [sys.executable, "-c", send, str(other.root), computer],
         check=False, env=other.env, cwd=other.root, capture_output=True, text=True,
     )  # fmt: skip
-    assert r.stdout.startswith("403"), r.stdout + r.stderr
+    assert r.stdout.startswith("403") and "not a reach computer of this workspace" in r.stdout, (
+        r.stdout + r.stderr
+    )
     time.sleep(3)  # nothing of it arrives there
     assert c.log() == before
     # a second customer of the same workspace: a ticket stays with the first
@@ -497,7 +544,8 @@ def test_a_person_allows_each_ticket_and_it_ends_with_the_ticket(ready, page):
     assert "1 to 7 days" in w.person("network-reach", "allow", tid, CUSTOMER, "--days", "8", ok=False)
     ready.allow(tid)
     assert w.run(tid, ready.curl(), c.address)[0] == 0
-    assert w.run(another, ready.curl(), c.address)[0] != 0
+    code, said = w.run(another, ready.curl(), c.address)
+    assert code != 0 and "not allowed for this ticket" in said, said
     said = w.person("network-reach", "run", "--ticket", tid, "--address", c.address, ready.curl(), ok=False)
     assert "Only the helper that works on a ticket" in said  # no run: not from a terminal, Chat or a timer
     assert len(seen) == 1
@@ -516,8 +564,8 @@ def test_every_switch_is_off_at_first(tmp_path, relay, page):
     assert "network-reach" not in (w.root / ".orch" / "harness" / "AGENTS.orch.md").read_text(
         encoding="utf-8"
     )
-    w.person("network-reach", "status", ok=False)
-    assert not w.relay_log()
+    assert "add-on is not turned on" in w.person("network-reach", "status", ok=False)
+    assert not w.relay_log() and not relay.admin_call("/admin/api/reach")["computers"]
 
 
 def test_the_computer_is_off_until_its_person_switches_it_on(tmp_path, relay, page):
@@ -526,9 +574,8 @@ def test_the_computer_is_off_until_its_person_switches_it_on(tmp_path, relay, pa
     s.c.person("address", "add", s.c.address)
     s.c.person("until", _day(30))
     assert '"on": false' in s.c.person("status")
-    s.c.serve()
     try:
-        _until(lambda: "seal key" not in s.w.plain("network-reach", "status"))
+        s.serve(on=False)
         tid = s.w.ticket()
         s.allow(tid)
         code, said = s.w.run(tid, s.curl(), s.c.address)
@@ -554,7 +601,10 @@ def test_a_run_and_a_refusal_are_in_all_three_logs_with_one_id(ready):
         assert rid in history and rid in plain and rid in at_relay, rid
     line = next(x for x in plain.splitlines() if ids[0] in x)
     assert all(x in line for x in (tid, "Check the stock export", "curl", c.address, "done"))
+    assert "allowed by " in line and f"customer's ok until {_day(60)}" in line
     assert "not_listed" in next(x for x in plain.splitlines() if ids[1] in x)
+    relayed = {x["id"]: (x["status"], x["reason"]) for x in w.relay_log()}
+    assert [relayed[i] for i in ids] == [("done", None), ("refused", "not_listed")]
     assert "curl" in history and "not_listed" in history
     assert (
         "stock: 42" not in history + plain + at_relay and "curl" not in at_relay
@@ -574,9 +624,9 @@ def test_a_computer_that_shares_computing_power_gives_no_reach(tmp_path, relay, 
     assert "one of the two" in s.c.person("on", ok=False)
     spare.rmdir()
     s.c.person("on")
-    s.c.serve()
+    assert (s.c.home / ".orch-no-spare").is_file()  # orch.spare leaves a reach computer alone
     try:
-        _until(lambda: "seal key" not in s.w.plain("network-reach", "status"))
+        s.serve(on=True)
         tid = s.w.ticket()
         s.allow(tid)
         spare.mkdir()  # it starts to share while reach is on
