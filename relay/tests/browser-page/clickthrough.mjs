@@ -62,6 +62,15 @@ async function devSend(dev, m) {
 }
 async function devFeed(dev) { return (await (await fetch(PUB + '/v1/feed?limit=200', { headers: devHeaders(dev) })).json()).items.map((i) => i.message); }
 async function inboxOf(ws) { const x = await wsCall(ws, 'GET', '/v1/inbox'); return (x.items || x).map((i) => i.message || i); }
+// The page shows a text of its own before the relay has it (the outbox, ORCH-5839), so one read of the inbox can come too
+// early (ORCH-6712): wait for the text, with a limit. Undefined when it never came.
+async function inboxText(ws, text, ms = 20000) {
+  for (const end = Date.now() + ms; ;) {
+    const m = (await inboxOf(ws)).find((x) => x.type === 'text' && x.body.text === text);
+    if (m || Date.now() > end) return m;
+    await new Promise((ok) => setTimeout(ok, 200));
+  }
+}
 const view = (title, status, done, total) => ({ title, status, running: status === 'active', checklist: Array.from({ length: total }, (_, i) => ({ text: 'Step ' + (i + 1), done: i < done })), done, total, history_tail: [], attachments: [] });
 
 // B2 (ORCH-3776): one filled button per relay admin page, counting the top bar, at 1280 and 390, empty and with data.
@@ -147,10 +156,8 @@ async function oneFilledPerPage(browser, stage) {
   await page.getByText('Please keep it short.').waitFor();
   must(true, 'text sent on the ticket');
   // The workspace receives both, from the browser's own id, named by the admin label.
-  const inbox = await wsCall(ws, 'GET', '/v1/inbox');
-  const items = (inbox.items || inbox).map((x) => x.message || x);
-  const ans = items.find((m) => m.type === 'answer');
-  const txt = items.find((m) => m.type === 'text' && m.body.text === 'Please keep it short.');
+  const txt = await inboxText(ws, 'Please keep it short.');
+  const ans = (await inboxOf(ws)).find((m) => m.type === 'answer');
   must(ans && ans.from === d.j.phone_id && ans.body.answered_by === 'human:' + devName, 'workspace got the answer from the browser id, answered_by human:' + devName);
   must(txt && txt.from === d.j.phone_id && txt.ticket === 't_aaaaaa', 'workspace got the text from the browser id on the ticket');
   // ORCH-3623: with the relay's "signed only" switch on, a text still goes out, carrying the browser's envelope.
@@ -158,7 +165,7 @@ async function oneFilledPerPage(browser, stage) {
   await page.getByPlaceholder(/^Write /).fill('Sent while signed only is on');
   await page.getByRole('button', { name: 'Send' }).click();
   await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Sent while signed only is on' }).first().waitFor();
-  const sinbox = (await inboxOf(ws)).find((m) => m.type === 'text' && m.body.text === 'Sent while signed only is on');
+  const sinbox = await inboxText(ws, 'Sent while signed only is on');
   must(sinbox && sinbox.from === d.j.phone_id && sinbox.envelope && sinbox.envelope.key_id, 'a text from the browser passes signed only, with its envelope');
   // A browser without a key that the relay refuses says what to do instead of the relay's code.
   await page.route('**/v1/phone/send', (r) => r.fulfill({ status: 422, contentType: 'application/json', body: '{"error":"missing_signature","message":"The message signature was refused (missing_signature)."}' }));

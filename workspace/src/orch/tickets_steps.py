@@ -480,7 +480,13 @@ def refuse_secret_in_evidence(root: Path, evidence: list) -> None:
             while key in body:  # never overwrite a field already in the body: every value is scanned
                 key += " "
             body[key] = v
-        secretscan.refuse_if_secret_in(root, body, "evidence", verb="saved", strict=True)
+        try:
+            secretscan.refuse_if_secret_in(root, body, "evidence", verb="saved", strict=True)
+        except Refused as e:
+            hint = tickets.app_link_hint(root, body)
+            if hint and "could not" not in str(e):
+                raise Refused(f"{e} {hint}") from None
+            raise
 
 
 def check_done(

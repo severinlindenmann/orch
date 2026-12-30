@@ -124,7 +124,8 @@ server app listens on `$HOST:$PORT`, writes only to `$DATA_DIR` and uses relativ
 An app's own `Authorization: Bearer <key>` header (a key its phone app sends) reaches it; Basic logins, orch's keys and cookies never do.
 
 Apps run sandboxed in the browser: no `localStorage`, `sessionStorage`, IndexedDB or cookies (they throw or stay empty).
-Keep state on the app's backend and identify people by a link token or a typed name. `fetch()` to the app's own paths works
+Keep state on the app's backend and identify people by a link token or a typed name.
+`orch publish check` and `orch publish app` warn when a page file (HTML or script) mentions one of these. `fetch()` to the app's own paths works
 for apps without auth. In apps with auth use relative links (`style.css`, not `/a/<name>/style.css`). The app cannot turn this off.
 {{/apps}}
 
@@ -142,6 +143,12 @@ Record every link on its ticket: `orch ref add <id> "<link>" --title "<what it i
 link as printed, also in a question, a note and your reply to the person: never shorten it and never write
 `#k=…` yourself (a cut link does not open). orch keeps the key out of the ticket file by itself and puts it back
 where the person reads the ticket on this computer. Never send the key to another workspace.
+{{#apps}}
+
+An app link with `?token=` is the exception: `orch ref add`, step evidence, notes and summaries refuse
+it. Send the whole link with `orch chat reply --ticket <id> "<link>"`, and record the address without `?token=`
+on the ticket.
+{{/apps}}
 
 **Describe this workspace (once, after connecting)**
 

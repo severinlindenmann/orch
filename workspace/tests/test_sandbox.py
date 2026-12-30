@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import types
 
 import pytest
@@ -327,6 +328,15 @@ def test_the_helper_is_told_when_it_is_on(proj, new_ticket):
     sandbox.set_value(proj, "sandbox.mode", "on", True)
     (line,) = runs_prompt._sandbox_plan(proj, a)
     assert "Never try to get around it" in line
+
+
+@pytest.mark.parametrize("limits", [True, False])
+def test_a_limited_helper_is_told_what_a_cleared_environment_must_keep(proj, new_ticket, monkeypatch, limits):
+    a = new_ticket()
+    monkeypatch.setitem(sandbox.ENGINES, sys.platform, {**sandbox.engine(), "limits": limits})
+    sandbox.set_value(proj, "sandbox.mode", "on", True)
+    (line,) = sandbox.prompt_lines(proj, a)
+    assert ("HTTP_PROXY, HTTPS_PROXY and TMPDIR" in line) is limits
 
 
 def test_the_setting_rules_table_lists_the_sandbox(proj):

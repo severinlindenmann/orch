@@ -37,6 +37,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 NAME = "linux"  # box.state[NAME]
@@ -753,7 +754,8 @@ def _orch_home(box, view: _View, tmp: Path) -> None:
         (mine / "sandbox.json").write_text(text, encoding="utf-8")
     if box.token is not None:
         rec = {k: v for k, v in box.record.items() if not k.startswith(("pid", "agent_pid"))}
-        rec["agent_pid"] = 2  # bubblewrap's first process is 1, the helper 2
+        # bubblewrap's first process is 1 and the helper 2; in a container all descend from 1
+        rec["agent_pid"] = box.state.get(NAME, {}).get("first", 2)
         runs = mine / "sandbox-runs"
         (runs / f"{box.run}.json").write_text(json.dumps(rec), encoding="utf-8")
         shutil.copyfile(box.token, runs / box.token.name)
@@ -773,16 +775,35 @@ def _orch_home(box, view: _View, tmp: Path) -> None:
 
 def wrap(box, argv: list[str], env: dict) -> tuple[list[str], dict]:
     exe = program()
+    return wrapped(box, argv, env, lambda plan: _bwrap(exe, plan, argv))
+
+
+def wrapped(box, argv: list[str], env: dict, build, first: int = 2) -> tuple[list[str], dict]:
+    """build(plan) on a fresh plan of this box; nothing stays behind when either fails. For both Linux
+    engines (sandbox_kiri). first: the process number inside that everything of the helper descends from."""
     end(box)  # a box is wrapped once; nothing of an earlier try stays
-    box.state[NAME] = {"held": []}
+    box.state[NAME] = {"held": [], "first": first}
     try:
-        return _wrap(box, exe, argv, env)
+        return build(_plan(box, argv, env))
     except BaseException:
         end(box)
         raise
 
 
-def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
+@dataclass
+class _Plan:
+    """What a helper sees and how it gets out, whichever program closes it in."""
+
+    view: _View
+    tmp: Path  # this sandbox's private folder
+    root: Path
+    work: Path
+    env: dict  # the helper's
+    door: Path  # the socket of orch's proxy, DOOR inside
+    ways: dict  # for _inside
+
+
+def _plan(box, argv: list[str], env: dict) -> _Plan:
     from orch import sandbox_proxy
 
     st = box.state[NAME]
@@ -866,6 +887,12 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     if (view.home / ".rustup").is_dir():
         env.setdefault("RUSTUP_HOME", str(view.home / ".rustup"))
 
+    ways = {"port": port, "local": r.local_names()}
+    return _Plan(view=view, tmp=tmp, root=root, work=work, env=env, door=tmp / "n", ways=ways)
+
+
+def _bwrap(exe: str, plan: _Plan, argv: list[str]) -> tuple[list[str], dict]:
+    view, tmp = plan.view, plan.tmp
     out = [exe, *SPACES, "--unshare-cgroup-try", "--die-with-parent", "--cap-drop", "ALL"]
     for p in SYSTEM:
         if os.path.islink(p):
@@ -875,17 +902,21 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     out += ["--proc", "/proc", "--dev", "/dev"]
     out += ["--bind", str(tmp / "tmp"), "/tmp", "--symlink", "/tmp", "/var/tmp"]
     out += ["--perms", "0000", "--dir", "/var/spool/cron"]
-    out += ["--ro-bind", str(tmp / "n"), DOOR]
+    out += ["--ro-bind", str(plan.door), DOOR]
     out += [*view.args(), *view.link_args()]
     if len(out) > 8900:  # bubblewrap itself takes 9000
         raise OSError(
-            f"No helper started: {root} holds more git projects, submodules and working copies than the "
+            f"No helper started: {plan.root} holds more git projects, submodules and working copies than the "
             "sandbox can keep apart. Remove some, or start the ticket in a smaller folder."
         )
-    out += ["--remount-ro", "/", "--chdir", str(work), "--"]
-    ways = json.dumps({"port": port, "local": r.local_names()})
-    out += [os.path.realpath(sys.executable), "-I", "-S", str(Path(__file__).resolve()), ways, *argv]
-    return out, env
+    out += ["--remount-ro", "/", "--chdir", str(plan.work), "--"]
+    return out + inside_argv(plan.ways, argv), plan.env
+
+
+def inside_argv(ways: dict, argv: list[str]) -> list[str]:
+    """This file as the first program in the sandbox."""
+    exe, me = os.path.realpath(sys.executable), str(Path(__file__).resolve())
+    return [exe, "-I", "-S", me, json.dumps(ways), *argv]
 
 
 def end(box) -> None:
@@ -996,14 +1027,73 @@ def _way_out(servers: list) -> None:
                 threading.Thread(target=_pass_on, args=(c, key.data), daemon=True).start()
 
 
+def _not_to_be_touched() -> None:
+    """The first process of a container runs as the same user as the helper, which could stop or change it as
+    a debugger does. Not from now on; the helper itself is an ordinary program again once it starts."""
+    import ctypes
+
+    if ctypes.CDLL(None, use_errno=True).prctl(4, ctypes.c_ulong(0), 0, 0, 0):
+        raise OSError(ctypes.get_errno(), "the first process could not be protected")
+
+
+def _from_host(path: str) -> tuple:
+    """What orch outside sends before the helper starts (sandbox_kiri): its environment and the values it
+    handed over through a descriptor. The connection stays: once it ends, the sandbox ends."""
+    import socket
+
+    line = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    line.connect(path)
+    head = b""
+    while not head.endswith(b"\n"):
+        if not (more := line.recv(65536)):
+            raise OSError("orch outside went away")
+        head += more
+    said = json.loads(head)
+    env = said["env"]
+    for name, value in said["handed"].items():
+        r, w = os.pipe()
+        os.write(w, value.encode())  # one short line: it fits the pipe
+        os.close(w)
+        os.set_inheritable(r, True)
+        env[name] = str(r)
+    return line, env
+
+
+def _stay(line, child: int) -> int:
+    """The first process of a container: it passes a stop on to the helper, and everything in the sandbox
+    ends with the helper, or once orch outside is gone."""
+    import select
+    import signal
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda n, _f: os.kill(child, n))
+    while True:
+        with contextlib.suppress(ChildProcessError):
+            while (ended := os.waitpid(-1, os.WNOHANG))[0]:  # also what was left to the first process
+                if ended[0] == child:
+                    code = os.waitstatus_to_exitcode(ended[1])
+                    return code if code >= 0 else 128 - code
+        if select.select([line], [], [], 0.1)[0]:
+            try:
+                gone = not line.recv(4096)
+            except OSError:
+                gone = True
+            if gone:
+                return 137  # leaving ends every process here: the first one of its process space
+
+
 def _inside(ways: dict, argv: list[str]) -> int:
     import socket
 
+    line, env = None, None
     try:
         servers = [(socket.create_server(("127.0.0.1", ways["port"]), backlog=64), b"")]
         for p, name in ways["local"].items():
             ask = f"CONNECT {name}:{p} HTTP/1.1\r\n\r\n".encode()
             servers.append((socket.create_server(("127.0.0.1", int(p)), backlog=64), ask))
+        if ways.get("host"):
+            _not_to_be_touched()
+            line, env = _from_host(ways["host"])
         _no_typing_into_the_terminal()
         if os.fork() == 0:
             try:
@@ -1014,10 +1104,15 @@ def _inside(ways: dict, argv: list[str]) -> int:
     except Exception as e:  # noqa: BLE001  never go on without a limit
         print(f"No helper started: the sandbox could not be set up ({e}).", file=sys.stderr)
         return 126
+    child = os.fork() if line is not None else 0  # in a container this process stays, as its first one
+    if child:
+        return _stay(line, child)
     try:
-        os.execvp(argv[0], argv)
+        os.execvpe(argv[0], argv, env if env is not None else os.environ)
     except OSError as e:
         print(f"The helper could not be started: {argv[0]}: {e.strerror}", file=sys.stderr)
+        if line is not None:
+            os._exit(127)  # the helper's own process: it never goes on as a second copy of this one
         return 127
 
 

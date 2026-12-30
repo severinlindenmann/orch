@@ -228,6 +228,13 @@ def own_reads() -> tuple[Path, ...]:
     return tuple(dict.fromkeys(p.resolve() for p in found))
 
 
+def _engine_of(root: Path):
+    """The module that limits a run of this workspace: it may have chosen Kiri containers (Linux servers)."""
+    if sys.platform.startswith("linux") and sandbox.chosen(root) == "kiri":
+        return _module(sandbox.KIRI["module"])
+    return engine_module()
+
+
 def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | None:
     """The box of the helper process about to start; None while the sandbox is off. Refused when it is
     `required` and this computer cannot limit helpers."""
@@ -246,7 +253,7 @@ def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | Non
     box = Box(
         root=Path(root), work=Path(work), run=run, tid=tid, agent=agent, limits=limits, home=Path.home(),
         copies=worktrees.group_for(Path(root), tid) if on else None,
-        engine=engine_module() if on else None, clean=_module("sandbox_env"),
+        engine=_engine_of(root) if on else None, clean=_module("sandbox_env"),
         reads=(*own_reads(), *mine, Path(record["bound"])),
         looks=tuple(sandbox_allow.folders(root, tid)) if on else (),
         token=runtoken.token_path(run), record=record, key=key,

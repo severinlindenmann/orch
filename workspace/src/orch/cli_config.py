@@ -460,12 +460,13 @@ def _sandbox(args, root: Path) -> None:
     name = args.key.split(".", 1)[1]
     ref = {"ticket": tid} if tid else {}
     if args.sub == "get":
-        v = sandbox.effective(root, tid)[name]
+        v = sandbox.chosen(root) if name == "engine" else sandbox.effective(root, tid)[name]
         _out(args, {args.key: v, **ref}, _shown(v) or "(none)")
         return
     who = _actor(args)
     person = ownerpick.person_here(root, who)
-    v = sandbox.set_value(root, args.key, args.value, person, tid)[name]
+    now = sandbox.set_value(root, args.key, args.value, person, tid)
+    v = sandbox.chosen(root) if name == "engine" else now[name]
     line = sandbox.start_line(root, tid)
     where = f"for {args.ticket}" if tid else "for this workspace"
     _out(

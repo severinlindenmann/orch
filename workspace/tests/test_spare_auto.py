@@ -222,8 +222,10 @@ def test_the_offer_starts_one_process_and_waits_before_the_next(setup, monkeypat
 
 
 @needs_sh
-def test_the_ticket_is_worked_on_there_with_the_stores_sign_in(setup, monkeypatch, capsys):
+@pytest.mark.parametrize("base", ["main", None])
+def test_the_ticket_is_worked_on_there_with_the_stores_sign_in(setup, monkeypatch, capsys, base):
     fake, proj, origin, tid = setup
+    chosen(proj, key="spare-key", account="second", base=base)  # None: the branch the folder is on
     # origin is newer than the person's folder: the work starts from there
     other = fake / "other"
     git(fake, "clone", "-q", "-b", "main", str(origin), str(other))
