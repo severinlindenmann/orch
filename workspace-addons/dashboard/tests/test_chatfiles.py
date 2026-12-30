@@ -272,8 +272,14 @@ def test_a_copy_that_can_leave_keeps_chat_links_masked():
     from orch_dashboard import snapshot
 
     url = f"https://pub.example.org/a/?token={KEY}"
+    card = {"kind": "reference", "url": url, "title": url}
     state = {
-        "chat": {"messages": [{"refs": [{"kind": "reference", "url": url, "title": url}]}]},
+        "chat": {
+            "messages": [{"refs": [dict(card)]}],
+            "needs_you": [{"refs": [dict(card)]}],
+            "chats": [{"preview": "see " + url}],  # an older chat's line
+            "days": [{"day": "2026-12-01", "last": "see " + url}],  # the History list
+        },
         "ticket_chats": [{"preview": "see " + url}],
     }
     snapshot._mask_chat(state)
