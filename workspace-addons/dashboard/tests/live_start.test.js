@@ -94,3 +94,12 @@ test('ORCH-2201: Why it waits names the open question, else the review, else not
   assert.equal(S.liveStartWhy({id:'t_abc123', status:'active', questions:[{id:'q', text:'old', answer:'yes'}]}), null);
   assert.equal(S.liveStartWhy({id:'t_abc123', status:'active', questions:[{id:'q', text:'a plan', kind:'plan', answer:null}]}), null);
 });
+
+test('ORCH-6731: a ticket in line says the real reason, not only that a place gets free', () => {
+  const K = require('../../../workspace/src/orch_ui/static/start-choice-state.js');
+  const why = '3 helpers are working at once, the most orch starts by itself (Settings > Limits > Helpers working at once)';
+  const p = K.places({}, {live_max:8}, {waiting:['t_1'], why});
+  assert.equal(K.lineWords(p), 'Why it waits: 3 helpers are working at once, the most orch starts by itself. It starts by itself when that is over.');
+  assert.equal(K.lineWords(K.places({}, {}, {waiting:['t_1'], why:null})), 'It starts by itself when a place is free.');
+  assert.match(K.why('main', {inLine:true, lineWords:K.lineWords(p)}), /^This ticket already waits in line\. Why it waits: 3 helpers/);
+});
