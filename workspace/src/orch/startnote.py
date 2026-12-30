@@ -1145,11 +1145,12 @@ def group_task(root: Path, ticket: dict) -> bool:
 
 
 def _file_marks(root: Path, ticket: dict, files: list | None = None) -> dict:
-    """{name: sha256 of its bytes} of the result files, None for one that cannot be sent. files: the
-    (name, bytes) that are about to leave, so that what is checked is what goes."""
+    """{name: sha256 of its bytes} of the result files that go, None for one of the newest that cannot be
+    sent. files: the (name, bytes) that are about to leave, so that what is checked is what goes."""
     from orch import relay
 
-    marks = {str(ev.get("ref")).rsplit("/", 1)[-1]: None for ev in relay._result_evidence(ticket)}
+    names = [str(ev.get("ref")).rsplit("/", 1)[-1] for ev in reversed(relay._result_evidence(ticket))]
+    marks = dict.fromkeys(list(dict.fromkeys(names))[: relay.PEER_RESULT_FILES])
     for name, data in relay._result_files(root, ticket) if files is None else files:
         marks[name] = hashlib.sha256(data).hexdigest()
     return marks
@@ -1241,7 +1242,7 @@ def accepted(root: Path, ticket: dict, stands: str, known: dict | None = None) -
             marks = {k: known.get(k) for k in marks}
         elif stands == KEPT:  # a file accepted before stays as it was, also when it changes just now
             old = noted.get("files") or {}
-            marks = {k: v and (old.get(k) or v) for k, v in marks.items()}
+            marks = {k: old.get(k, v) for k, v in marks.items()}
         files = {"files": marks} if marks else {}
         new = {DONE: {"value": _result_sum(ticket, marks), **files, **sent}}
     if new.get(DONE, {}) == noted:

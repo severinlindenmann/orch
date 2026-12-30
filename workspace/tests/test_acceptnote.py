@@ -397,6 +397,19 @@ def test_a_file_that_was_not_here_at_the_accept_does_not_go_later(proj, run, rel
     assert (_told(run, rel), len(_files(rel))) == ((0, 0), 0)
 
 
+def test_a_file_missing_at_the_accept_is_not_taken_in_by_a_later_write(proj, run, rel, task):
+    """It appears between orch's look at the accept and its write."""
+    _on(proj)
+    tid = task()
+    _file_on(proj, rel, tid, role="result")
+    f = tickets.tickets_dir(proj) / tid / "evidence" / "notes.txt"
+    f.unlink()
+    _click(proj, run, tid)
+    f.write_text("other numbers", encoding="utf-8")
+    startnote.accepted(proj, tickets.load(proj, tid), startnote.KEPT)
+    assert not startnote.accepted_here(proj, tickets.load(proj, tid))
+
+
 def test_the_bytes_that_leave_are_the_ones_that_were_checked(proj, run, rel, task, monkeypatch):
     _, f, left = _accepted_with_a_file(proj, run, rel, task, monkeypatch)
     read = relay._result_files
