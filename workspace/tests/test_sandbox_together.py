@@ -1313,18 +1313,7 @@ print("free")
     assert rc == 0 and "did " not in out and out.count("closed ") == 4, out
     assert "waited True" in out and "free" in out, out
     assert tickets.ticket_path(proj, other).read_bytes() == before
-    keep = " ".join(
-        f'{k}="${k}"'
-        for k in (
-            "PATH",
-            "HOME",
-            "HTTP_PROXY",
-            "TMPDIR",
-            "PYTHONPATH",
-            "ORCH_ROOT",
-            "ORCH_HOME",
-            "ORCH_RUN_TOKEN_FILE",
-        )
-    )
-    out, rc = inside(proj, mine, f"env -i {keep} ORCH log {mine} 'from a clean environment'")
-    assert rc == 0 and "from a clean environment" in json.dumps(tickets.load(proj, mine)), out
+    # `inside` puts the command in for every such word, so the variable's name goes through a file
+    Path(proj, "clean.sh").write_text(f'unset {sandbox_door.ENV}\nexec "$@"\n', encoding="utf-8")
+    out, rc = inside(proj, mine, f"sh clean.sh ORCH log {mine} 'without the variable'")
+    assert rc == 0 and "without the variable" in json.dumps(tickets.load(proj, mine)), out
