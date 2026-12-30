@@ -132,7 +132,7 @@ struct Composer: View {
                 let shown = MentionRules.matches(mentionables, query: query)
                 if !shown.isEmpty { mentionPicker(shown) }
             }
-            if hint { Text("Hold to record").themeFont(13).foregroundStyle(Theme.muted) }
+            if hint { Text("Too short. Tap and talk a little longer.").themeFont(13).foregroundStyle(Theme.muted) }
             ZStack(alignment: .bottomTrailing) {
                 if !isAnswering && (hasAudio || busy && !segments.isEmpty) { recordingRow } else { composeRow }
                 // Keep the gesture's view alive when the bar switches to recording.
@@ -148,8 +148,9 @@ struct Composer: View {
                         }
                     }
             }
-            if isAnswering, text.unicodeScalars.count > 1800 {
-                Text("\(text.unicodeScalars.count)/2000").themeFont(13).foregroundStyle(Theme.muted)
+            if isAnswering, let length = AnswerFiles.counter(text, names: answerFiles.map(\.name),
+                                                             card: reply?.request?.workspaceRequest ?? reply?.answering?.message.body.requestCard) {
+                Text(length.words).themeFont(13).foregroundStyle(length.over ? Theme.warn : Theme.muted).accessibilityIdentifier("answer-length")
             }
             if target == nil { Text(unavailableText).themeFont(13).foregroundStyle(Theme.muted) }
             else if let note, !hasAudio, !isAnswering {
@@ -658,11 +659,27 @@ struct Composer: View {
 enum AnswerFiles {
     /// As many as one message takes (relay-api.md `attachments`).
     static let most = 10
+    private static func seeLine(_ names: [String]) -> String {
+        "See " + names.prefix(most).map { String($0.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(80)) }.joined(separator: ", ")
+    }
+    /// How many characters of the typed words go out: an answer holds 2000, less what the file names and a card's own
+    /// first words take.
+    static func room(names: [String], card: WorkspaceRequestCard?) -> Int {
+        let files = names.isEmpty ? 2000 : 1990 - seeLine(names).unicodeScalars.count
+        return min(files, 2000 - WorkspaceRequestCard.ownWords("", card: card).unicodeScalars.count)
+    }
+    /// The line under the field, from 200 characters before the end; past it, it says what is left out (ORCH-6572).
+    static func counter(_ typed: String, names: [String], card: WorkspaceRequestCard?) -> (words: String, over: Bool)? {
+        let count = typed.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count, limit = room(names: names, card: card)
+        guard count > limit - 200 else { return nil }
+        guard count > limit else { return ("\(count)/\(limit)", false) }
+        return ("\(count)/\(limit) · only the first \(limit) characters are sent", true)
+    }
     /// The answer with the names of its files, so the helper knows what belongs to it. An answer is at most 2000 characters
     /// and never empty: files alone answer as "See plan.pdf".
     static func words(_ typed: String, names: [String]) -> String {
         guard !names.isEmpty else { return typed }
-        let see = "See " + names.prefix(most).map { String($0.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(80)) }.joined(separator: ", ")
+        let see = seeLine(names)
         guard !typed.isEmpty else { return see }
         return String(String.UnicodeScalarView(typed.unicodeScalars.prefix(1990 - see.unicodeScalars.count))) + "\n" + see
     }
