@@ -490,6 +490,14 @@ def copies_max_set(root: Path | None) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= MAX_COPIES_MAX
 
 
+def copies_max_by_person(root: Path | None) -> bool | None:
+    """Did a person store the number? None: no number, or one stored before orch kept this."""
+    if not copies_max_set(root):
+        return None
+    by = _copies_get(root, "copies_max_by")
+    return {"person": True, "helper": False}.get(by) if isinstance(by, str) else None
+
+
 def copies_max(root: Path | None) -> int:
     """The person's own number. Unless one is set: as many as helpers may work at once (auto_max), at least
     DEFAULT_COPIES_MAX. ORCH-6539: 7 helpers with 3 copies refused the fourth its copy again and again."""
@@ -511,10 +519,17 @@ def set_copies_mode(root: Path, value: str) -> str:
     return value
 
 
-def set_copies_max(root: Path, value: str) -> int:
+def set_copies_max(root: Path, value: str, by: str | None = None) -> int | None:
+    """A number, or "auto" to remove the person's number (None): the limit follows the helpers again."""
+    if value == "auto":
+        _copies_set(root, "copies_max", None)
+        _copies_set(root, "copies_max_by", None)
+        return None
     if not value.isdigit() or not 1 <= int(value) <= MAX_COPIES_MAX:
-        raise Refused(f"Give a whole number of copies, from 1 to {MAX_COPIES_MAX}.")
+        raise Refused(f"Give a whole number of copies, from 1 to {MAX_COPIES_MAX}, or auto.")
     _copies_set(root, "copies_max", int(value))
+    # by: who; None is orch's own code acting for the person (as in _set_switch)
+    _copies_set(root, "copies_max_by", "helper" if by and not by.startswith("human:") else "person")
     return int(value)
 
 

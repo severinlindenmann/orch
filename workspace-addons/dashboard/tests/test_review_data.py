@@ -115,7 +115,7 @@ def _share(ws):
 
 def test_a_card_link_this_workspace_shared_opens_with_its_key(ws, tmp_path):
     kept = f"{PUB}/f/AbCdEf12#k=…"
-    text = f"See {PUB}/f/AbCdEf12#k=… please"  # text around a link stays as it is
+    text = f"See {PUB}/f/AbCdEf12#k=… please"  # inside a sentence too (ORCH-6867)
     other = "https://other.example/f/AbCdEf12#k=…"  # another server never gets this workspace's key
     unknown = f"{PUB}/f/Unknown1#k=…"  # a file this workspace did not share
     card = _link_card(kept, [text, other, unknown])
@@ -126,7 +126,7 @@ def test_a_card_link_this_workspace_shared_opens_with_its_key(ws, tmp_path):
     full = f"{PUB}/f/AbCdEf12#k={FILE_KEY}"
     c = got["cards"][0]
     assert c["card"]["open"] == full and c["links"][0]["url"] == full
-    assert c["card"]["preview"]["paras"] == [full, text, other, unknown]
+    assert c["card"]["preview"]["paras"] == [full, f"See {full} please", other, unknown]
     assert got["answered"][0]["card"]["open"] == full
     assert card["card"]["open"] == kept  # a copy: what orch said is not changed
     assert load_state(ws, orch_bin=orch, with_settings=True)["review"]["cards"][0]["card"]["open"] == full

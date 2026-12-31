@@ -53,7 +53,7 @@ NIGHTLY_HOUR_UTC = 1
 SLOT_BUSY_RC = slot.BUSY  # run.sh: the VM slot stayed taken for the whole wait, nothing of the commit ran
 HOST_FULL_RC = 76  # run.sh: the host guard refused to start the clone (the tested code cannot cause that)
 HOST_STOPPED_RC = 77  # run.sh: the clone was found paused or stopped after a failed step (counted, see main)
-HOST_SLOW_RC = 78  # run.sh: the tests were still moving at the time limit (counted like 77: slow code looks the same)
+HOST_SLOW_RC = 78  # run.sh: a step or moving tests hit a time limit (counted like 77: slow code looks the same)
 HOST_FULL = "host full"
 HOST_STOPPED = "host stopped"
 HOST_SLOW = "host slow"
@@ -226,7 +226,7 @@ def outcome_of(rc: int, why: str, mins: int, short: bool = False) -> tuple[str, 
     if rc == HOST_STOPPED_RC:
         return HOST_STOPPED, f"{why}: host full, try later (the host guard paused or stopped the Windows VM)"
     if rc == HOST_SLOW_RC:
-        return HOST_SLOW, f"{why}: host busy, try later (the tests were still running at the time limit)"
+        return HOST_SLOW, f"{why}: host busy, try later (a step hit its time limit)"
     if short and rc == 0:  # a small clone (run.sh): never read as the full check
         return NOT_FULL, (f"Not fully checked: too little memory on the test computer, only a short set "
                           f"passed ({why}, {mins} min)")

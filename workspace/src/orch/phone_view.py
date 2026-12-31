@@ -1946,14 +1946,15 @@ def _url_art(source: str, url: str, kind_hint: str | None = None) -> tuple[str, 
 # text (summary, history, chat line), and a link to an app THIS workspace published carries its view token
 # (`?token=apv_…`, kept in `.orch/secrets/apps/view-tokens.json` since the deploy; nothing is minted). The
 # outgoing scan lets exactly that token through, only inside a link to that app on this workspace's publish
-# server, only to its own phones (mask_own_links); any other secret in the same message is still refused.
-# The relay keeps it encrypted at rest (its admin could read it: accepted by the owner for his own phones).
-# Other workspaces, groups, subscribers, the ticket file, git and logs never get it. Off switches: sign out a
+# server, only to its own phones (mask_own_links); any other secret in the same message is still refused. The
+# relay keeps it encrypted at rest (its admin could read it: accepted by the owner for his own phones). Other
+# workspaces, groups, subscribers, the ticket file, git and logs never get it. ORCH-6867: the same goes for a
+# link another workspace shared, whose key the save of a ticket kept here (linkkeys). Off switches: sign out a
 # lost phone (no new messages), Stop sharing the file or renew the app's token in Publish (old links die).
 _SHARED_FILE = re.compile(r"/f/([A-Za-z0-9_-]{1,64})/?")
 
 
-def _publish_origin(root: Path) -> tuple[str, str] | None:
+def publish_origin(root: Path) -> tuple[str, str] | None:
     """(scheme, host[:port]) of the publish server this workspace shares on, or None when not connected."""
     cfg = net.read_json(net.secrets_dir(root) / "publish.json", None)
     if not isinstance(cfg, dict) or not isinstance(cfg.get("url"), str):
@@ -1967,7 +1968,7 @@ def _publish_origin(root: Path) -> tuple[str, str] | None:
     return p.scheme, p.netloc.lower()
 
 
-def _saved(path: Path) -> dict:
+def saved_json(path: Path) -> dict:
     saved = net.read_json(path, {}) if path.is_file() else {}
     return saved if isinstance(saved, dict) else {}
 
@@ -1999,8 +2000,8 @@ def with_link_keys(root: Path, view: dict, whole: bool = True) -> dict:
     if whole:
         out = whole_links(root, view)
     else:
-        origin = _publish_origin(root)
-        files = _saved(net.secrets_dir(root) / "files" / "keys.json") if origin else {}
+        origin = publish_origin(root)
+        files = saved_json(net.secrets_dir(root) / "files" / "keys.json") if origin else {}
         out = _url_keys(view, origin, files) if files else view
     if out is view:
         return view
@@ -2033,11 +2034,63 @@ def _url_keys(view, origin, files):
     return walk(view)
 
 
-# The word-start guard of a link inside text (ORCH-3339/3346): only a link that starts the text or follows an
-# ASCII space or an opening mark: never one inside another address (`https://other/?u=https://pub/…` would
-# hand the key to the other site). Anything else before the link leaves it as it is, which is safe.
-_SP = "[ \t\n\r\f\v]"
-_WORD_START = rf"(?:^|(?<={_SP})|(?<=^[(<\[\"'])|(?<={_SP}[(<\[\"']))"
+# May a key go back onto the link at this place in a text? Never inside another address
+# (`https://other/?u=https://pub/…` would hand the key to the other site), so it is decided by what stands
+# between the last blank and the link (ORCH-3339, ORCH-3346, one rule since ORCH-6867). Only an ASCII space,
+# tab or line break is a blank: Python's \s also counts control characters, NBSP and line separators, on which
+# a browser may not split. Allowed: nothing, opening and Markdown marks (`**https://…`, `(https://…`), a word
+# with a colon or `=` (`Overview:https://…`) and the address of a Markdown link (`[Q3 report](https://…`, also
+# when its text is the link itself). Anything else, also every control or invisible character and a word that
+# could be an address (`other.example/…`), leaves the link cut, which is safe.
+_BLANKS = " \t\n\r\f\v"
+_OPENING = re.compile(r"""[(<\["'*_`|~]*""")
+_WORD_COLON = re.compile(r"""[(\["'*_`|~]*(?!https?:)[^\W_][\w'-]*[)\]"'*_`]*[:=][*_`]*""", re.IGNORECASE)
+_LABEL_MARKS = frozenset(".,:;!?'\"()[*_`|&+/#%-")
+_LOOK_BACK = 50_000  # characters; a link with a longer line before it stays cut (no slow page, R8.3)
+_WORD_MAX = 2_000
+
+
+def _plain_words(s: str) -> bool:
+    """Only letters, digits and usual marks, and nothing a phone or browser could read as an address."""
+    for c in s:
+        if c in _LABEL_MARKS:
+            continue
+        if unicodedata.category(c)[0] not in "LN" or not unicodedata.normalize("NFKC", c).isalnum():
+            return False
+    return "//" not in s and not ("." in s and any(c in s for c in "/?#%"))
+
+
+def _md_label_ok(s: str, at: int, i: int) -> bool:
+    """`](` or `](<` stands right before the link at `i`; the word it ends began at `at`."""
+    before = s[at:i].removesuffix("<")
+    if not before.endswith("]("):
+        return False
+    end = i - (1 if s[i - 1] == "<" else 0) - 2
+    line = max(s.rfind("\n", max(0, at - _WORD_MAX), end), at - _WORD_MAX, 0)
+    if "[" not in s[line:end]:
+        return False
+    word = s[at:end]
+    if _plain_words(word):
+        return True
+    # `[https://pub/f/x#k=…](https://pub/f/x#k=…)`: the text is the same link, whole already or not
+    label = re.fullmatch(r"""[(\["'*_`|~]*\[[*_`]*(https?://[^\s<>()\[\]#?]+)[#?][^\s<>()\[\]#?/]*""", word)
+    return bool(label) and s.startswith(label[1], i) and s[i + len(label[1]) : i + len(label[1]) + 1] in "#?"
+
+
+def _may_go_whole(s: str, i: int) -> bool:
+    """True when the link at position `i` of `s` stands on its own (see above)."""
+    at = i
+    while at and s[at - 1] not in _BLANKS:
+        at -= 1
+        if i - at > _WORD_MAX:
+            return False
+    before = s[at:i]
+    ok = _OPENING.fullmatch(before) or (
+        _WORD_COLON.fullmatch(before) and unicodedata.normalize("NFKC", before) == before
+    )
+    return bool(ok or _md_label_ok(s, at, i)) and not _inside_other_address(s, i)
+
+
 _APP_NAME = re.compile(r"[a-z0-9-]{1,63}")
 
 # ORCH-3770: in CommonMark an address inside angle brackets may hold a space or a tab (`[x](<https://other/c?
@@ -2051,7 +2104,10 @@ def _inside_other_address(s: str, i: int) -> bool:
     """True when position `i` of `s` lies inside an address that began before it on the same line: after an
     unclosed `<` that is not right before `i`, or after a markdown `](` with no `)` yet and something other
     than space or `<` between it and `i`. Then the link at `i` keeps its cut form (safe)."""
-    line = max(s.rfind("\n", 0, i), s.rfind("\r", 0, i)) + 1  # only these end a markdown line
+    line = s.rfind("\n", 0, i) + 1  # only \n and \r end a markdown line
+    line = max(s.rfind("\r", line, i) + 1, line)
+    if i - line > _LOOK_BACK:
+        return True
     before = _ESCAPED.sub("__", s[line:i])
     lt = before.rfind("<")
     if lt > before.rfind(">") and lt != len(before) - 1:
@@ -2087,7 +2143,7 @@ _KEPT_TOKEN = ("\u2026", "%E2%80%A6", "%e2%80%a6", "...")  # what the ticket fil
 
 def _app_tokens(root: Path) -> dict:
     """{app name: view token} of the apps this workspace published (publish keeps them since the deploy)."""
-    saved = _saved(net.secrets_dir(root) / "apps" / "view-tokens.json")
+    saved = saved_json(net.secrets_dir(root) / "apps" / "view-tokens.json")
     return {
         k: v
         for k, v in saved.items()
@@ -2095,17 +2151,36 @@ def _app_tokens(root: Path) -> dict:
     }
 
 
+def _file_origins(root: Path) -> list[tuple[tuple[str, str], dict]]:
+    """[(origin, {file id: key})]: the files this workspace shared, on its publish server, and the files of
+    other workspaces whose whole link a ticket here held (linkkeys.seen), each only on its own address."""
+    from orch import linkkeys
+
+    out = {tuple(at.split("://", 1)): keys for at, keys in linkkeys.seen(root)["files"].items() if keys}
+    if origin := publish_origin(root):
+        if files := saved_json(net.secrets_dir(root) / "files" / "keys.json"):
+            out[origin] = {**out.get(origin, {}), **files}
+    return list(out.items())
+
+
 def _app_origins(root: Path) -> list[tuple[tuple[str, str], dict]]:
     """[(origin, {app name: view token})]: the publish server's own address with every app this workspace
     published, then (ORCH-3999) the private-network address publish gave an app that is only on the private
     network (`reach` private: `https://publish.internal.example/a/<name>`, kept in the Publish list next to
-    the keys, no token in it), with only that app's token. Nothing when not connected or nothing published."""
-    origin = _publish_origin(root)
+    the keys, no token in it), with only that app's token; and the apps of other workspaces whose whole link a
+    ticket here held (linkkeys.seen), each only on its own address."""
+    from orch import linkkeys
+
+    out: dict[tuple[str, str], dict] = {}
+    for at, kept in linkkeys.seen(root)["apps"].items():  # ORCH-6867: links other workspaces shared
+        if good := {k: v for k, v in kept.items() if _APP_NAME.fullmatch(k) and _APP_TOKEN.fullmatch(v)}:
+            out[tuple(at.split("://", 1))] = good
+    origin = publish_origin(root)
     tokens = _app_tokens(root) if origin else {}
     if not tokens:
-        return []
-    out: dict[tuple[str, str], dict] = {origin: tokens}
-    ledger = _saved(net.secrets_dir(root) / "files" / "shares.json")
+        return list(out.items())
+    out[origin] = {**out.get(origin, {}), **tokens}
+    ledger = saved_json(net.secrets_dir(root) / "files" / "shares.json")
     apps = ledger.get("apps")
     for a in apps if isinstance(apps, list) else []:
         if not isinstance(a, dict) or a.get("reach") != "private":
@@ -2165,7 +2240,7 @@ def _plain_app_path(path: str) -> bool:
 
 
 def _app_link_rx(origin: tuple[str, str], token: str = _TOKEN_OR_KEPT):
-    host = _WORD_START + re.escape(f"{origin[0]}://") + "(?i:" + re.escape(origin[1]) + ")"
+    host = re.escape(f"{origin[0]}://") + "(?i:" + re.escape(origin[1]) + ")"
     # the path never ends in a dot (the end of a sentence); the link ends at a space, an end mark or the end
     return re.compile(
         host + r"/a/(?P<name>[a-z0-9-]{1,63})(?:/(?:[A-Za-z0-9_~%/-]|\.(?=[A-Za-z0-9_~%/-]))*)?"
@@ -2195,23 +2270,22 @@ def whole_links(root: Path, obj):
         for origin, tokens, rx in groups:
             o = rx.sub(
                 lambda m, o=o, origin=origin, tokens=tokens: (
-                    m.group(0)
-                    if _inside_other_address(o, m.start())
-                    else _with_token(m.group(0), origin, tokens)
+                    _with_token(m.group(0), origin, tokens) if _may_go_whole(o, m.start()) else m.group(0)
                 ),
                 o,
             )
         return o
 
-    origins = tuple(g[0] for g in groups)
+    shared = _file_origins(root)
+    origin, *also = [*(g[0] for g in groups), *(o for o, _ in shared)]
     secrets = tuple(t for _, tokens, _ in groups for t in tokens.values()) + tuple(
-        _saved(net.secrets_dir(root) / "files" / "keys.json").values()
+        k for _, files in shared for k in files.values() if isinstance(k, str) and k
     )
 
     def walk(o):
         if isinstance(o, str):
             w = text(o)
-            return o if w != o and _key_in_outside_address(w, origins[0], secrets, origins[1:]) else w
+            return o if w != o and _key_in_outside_address(w, origin, secrets, also) else w
         if isinstance(o, dict):
             return {k: walk(v) for k, v in o.items()}
         if isinstance(o, list):
@@ -2236,7 +2310,7 @@ def mask_own_links(root: Path, obj):
     def hide(m, tokens):
         if m.group("tok") is None or tokens.get(m.group("name")) != m.group("tok"):
             return m.group(0)
-        if _inside_other_address(m.string, m.start()):
+        if not _may_go_whole(m.string, m.start()):
             return m.group(0)  # inside another address (ORCH-3770): the token stays and the scan refuses it
         g, a, b = m.group(0), m.start("tok") - m.start(0), m.end("tok") - m.start(0)
         if not _plain_app_path(urllib.parse.urlsplit(g[: a - len("?token=")]).path):
@@ -2261,54 +2335,55 @@ def mask_own_links(root: Path, obj):
 
 
 def with_own_link_keys(root: Path, obj, in_text: bool = False):
-    """A copy of `obj` in which every string that is a whole link (no space in it) to a file this workspace
-    shared carries its key again (`#k=<key>`, also where the ticket kept `#k=…`). ORCH-2765: a review card's
-    Open and its Link line on this workspace's own signed-in dashboard (the live page, never a snapshot or a
-    send) keep the whole link, so the shared page opens and a copy of it works. The ticket file keeps the link
-    without the key (R5.1). Links of other workspaces stay as they are.
-    `in_text` (ORCH-3339, owner q1): also a kept link inside text (a history line, a question, a note:
-    "page: https://…/f/<id>#k=…") gets its key back, so the person never reads a cut link that does not open.
-    Only a link that carries the kept marker changes; the text around it stays."""
-    origin = _publish_origin(root)
-    if origin is None:
+    """A copy of `obj` in which every string that is a whole link (no space in it) to a shared file whose key
+    this workspace has (_file_origins) carries its key again (`#k=<key>`, also where the ticket kept `#k=…`).
+    ORCH-2765: for this workspace's own signed-in dashboard (the live page, never a snapshot or a send) and
+    the person's own phones, so the shared page opens and a copy of it works. The ticket file keeps the link
+    without the key (R5.1). A link whose key is not here stays as it is. `in_text` (ORCH-3339, owner q1): also
+    a kept link inside text (a history line, a question, a note: "page: https://…/f/<id>#k=…"), also one cut
+    in the middle of its key (`#k=Ab…`), gets its key back, so the person never reads a cut link that does not
+    open. The text around it stays (_may_go_whole)."""
+    groups = _file_origins(root)
+    if not groups:
         return obj
-    files = _saved(net.secrets_dir(root) / "files" / "keys.json")
-    if not files:
-        return obj
-    kept = None
-    secrets = tuple(v for v in files.values() if isinstance(v, str) and v)
-    if in_text:
-        # only a link that starts the text or follows a space or an opening mark: never one inside another
-        # address (`https://other/?u=https://pub/f/x#k=…` would hand the key to the other site).
-        # ORCH-3346: "a space" is only an ASCII space, tab or line break. Python's \s also counts control
-        # characters (\x1c-\x1f, \x85), NBSP, bidi and line separators; a browser linkifier may not split
-        # on them and would see one link to the other site with our key in its fragment. Anything else
-        # before the link (control, format, zero-width, any non-ASCII mark) leaves it cut, which is safe.
-        sp = "[ \t\n\r\f\v]"
-        start = rf"(?:^|(?<={sp})|(?<=^[(<\[\"'])|(?<={sp}[(<\[\"']))"  # opening mark only at a word start
-        host = start + re.escape(f"{origin[0]}://") + "(?i:" + re.escape(origin[1]) + ")"
-        # re.ASCII: no Unicode case folding (the Kelvin letter K is not a "k") in the host either
-        kept = re.compile(host + r"/f/[A-Za-z0-9_-]{1,64}/?#k=(?:\u2026|%E2%80%A6|\.\.\.)", re.ASCII)
+    origins = tuple(o for o, _ in groups)
+    secrets = tuple(v for _, files in groups for v in files.values() if isinstance(v, str) and v)
+    # re.ASCII: no Unicode case folding (the Kelvin letter K is not a "k") in the host either
+    kept = [
+        (
+            origin,
+            files,
+            re.compile(
+                re.escape(f"{origin[0]}://") + "(?i:" + re.escape(origin[1]) + ")"
+                r"/f/[A-Za-z0-9_-]{1,64}/?#k=[A-Za-z0-9_-]*(?:\u2026|%E2%80%A6|\.\.\.)",
+                re.ASCII,
+            ),
+        )
+        for origin, files in groups
+    ]
+
+    def text(o: str) -> str:
+        if "/f/" not in o:
+            return o
+        if not any(c.isspace() for c in o):
+            for origin, files in groups:
+                if (whole := _with_key(o, origin, files)) != o:
+                    return whole
+        if not in_text or "#k=" not in o:
+            return o
+        w = o
+        for origin, files, rx in kept:
+            w = rx.sub(
+                lambda m, w=w, origin=origin, files=files: (
+                    _with_key(m.group(0), origin, files) if _may_go_whole(w, m.start()) else m.group(0)
+                ),
+                w,
+            )
+        return o if w != o and _key_in_outside_address(w, origins[0], secrets, origins[1:]) else w
 
     def walk(o):
         if isinstance(o, str):
-            if "/f/" not in o:
-                return o
-            if not any(c.isspace() for c in o):
-                whole = _with_key(o, origin, files)
-                if whole != o or kept is None:
-                    return whole
-            if kept is not None and "#k=" in o:
-                w = kept.sub(
-                    lambda m: (
-                        m.group(0)
-                        if _inside_other_address(o, m.start())
-                        else _with_key(m.group(0), origin, files)
-                    ),
-                    o,
-                )
-                return o if w != o and _key_in_outside_address(w, origin, secrets) else w
-            return o
+            return text(o)
         if isinstance(o, dict):
             return {k: walk(v) for k, v in o.items()}
         if isinstance(o, list):

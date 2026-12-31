@@ -401,6 +401,10 @@ pending status "host full, try later", gets no re-run, and the dispatcher picks 
 (`WINVM_HOST_FULL_PAUSE`) before it runs the commit again. A shutdown inside Windows also looks like 77, so the
 fourth 77 on one commit (`WINVM_HOST_FULL_MAX`) counts as failed, and a real failure whose re-run finds the host
 full stays a failure.
+Getting the clone ready has time limits too (ORCH-6848: a setup that hung held the only clone slot without end):
+each create, start or remove gets 30 minutes (`WINVM_CLONE_MAX`), copy and setup together 3 hours
+(`WINVM_SETUP_MAX`), `winvm ls` 60 seconds. Past a limit the clone is removed and `run.sh` ends with exit 78
+"host busy, try later", counted like 77.
 The VM is ARM64, so release checks and pull requests keep GitHub's x86-64 Windows run.
 **Switch back:** delete the variable or set it to `github`. GitHub runs the Windows parts again on the next push,
 and the dispatcher stays idle. Logs: `~/.orch-test/winvm-runs/` on the Mac.
