@@ -3451,19 +3451,12 @@ def _refresh(root: Path, name: str, cmd: list[str], env: dict, argv: list[str]) 
     return 0
 
 
-def scheduled_by_addon(ticket: dict) -> bool:
+def scheduled_by_addon(ticket: dict, off: bool = False) -> bool:
     """An add-on starts this ticket on its own schedule (a repeat or a script in its `ext` part): the
-    dispatcher leaves it alone (ORCH-507). Here, not in the dispatcher: core text names no add-on field."""
+    dispatcher leaves it alone (ORCH-507). Here, not in the dispatcher: core text names no add-on field.
+    off: only a schedule that is switched off (ORCH-6868)."""
     return any(
-        isinstance(v, dict) and (v.get("recurring") or v.get("cron"))
-        for v in (ticket.get("ext") or {}).values()
-    )
-
-
-def schedule_off(ticket: dict) -> bool:
-    """An add-on's own schedule stands on this ticket and is switched off (`paused` beside it)."""
-    return any(
-        isinstance(v, dict) and (v.get("recurring") or v.get("cron")) and v.get("paused") is True
+        isinstance(v, dict) and (v.get("recurring") or v.get("cron")) and (not off or v.get("paused") is True)
         for v in (ticket.get("ext") or {}).values()
     )
 

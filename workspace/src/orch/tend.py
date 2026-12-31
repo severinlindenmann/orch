@@ -269,7 +269,7 @@ def restart_cut(root: Path, t: dict, state: dict, now: float) -> dict | None:
         return None
     if cut and cut["idle"] and not _open_steps(t):
         return None  # its session only stood open after the work: nothing was cut
-    if cut and addons.schedule_off(t):
+    if cut and addons.scheduled_by_addon(t, off=True):
         return None  # a person switched the repeat off meanwhile
     seen = state.get(f"cut:{t['id']}") if cut else None
     if isinstance(seen, dict):

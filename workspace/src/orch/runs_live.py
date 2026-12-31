@@ -3009,10 +3009,9 @@ def stop(root: Path, tid: str, hold: bool = False, run: str | None = None) -> bo
     Every other stop holds nothing. `run`: only that run (a Stop from the phone, ORCH-5928), never another."""
     with runs.locked(root, tid):  # the run we stop is the one that holds the claim now
         rec = runs.read(root, tid)
+        startnote.ended(root, tid, run)  # before the helper hears of it, whatever its record says (ORCH-6868)
         if run is not None and (not rec or rec.get("run") != run):
-            startnote.ended(root, tid, run)  # that run only: over, or its record says something else
             return False
-        startnote.ended(root, tid)  # before the helper hears of it, whatever its record says (ORCH-6868)
         if rec:
             if hold:
                 try:
