@@ -216,3 +216,34 @@ def test_a_real_program_goes_low_and_back():
         p.kill()
         p.wait()
     assert lower._low([p.pid]) == {}
+
+
+def as_person(monkeypatch, *argv):
+    """The same command outside the helper's run (inside it, --by human:... counts as the helper)."""
+    with monkeypatch.context() as m:
+        for k in ("ORCH_RUN", "ORCH_TICKET", "ORCH_AGENT"):
+            m.delenv(k, raising=False)
+        return cli.main([*argv, "--by", "human:me"])
+
+
+def test_a_helper_does_not_take_back_what_a_person_ordered(env, capsys, monkeypatch):
+    r = add(capsys, "--any-ticket")  # reaches other runs: the person turns it on
+    assert as_person(monkeypatch, "rule", "on", r["id"]) == 0
+    heavy(env)
+    assert env["low"] == {11, 12}
+    capsys.readouterr()
+    assert cli.main(["raise", env["tid"]]) == 2
+    assert "The person's rule or click" in capsys.readouterr().err and env["low"] == {11, 12}
+    assert as_person(monkeypatch, "raise", env["tid"]) == 0
+    assert env["low"] == set()
+
+
+def test_a_helpers_full_speed_does_not_hold_against_the_persons_rule(env, capsys, monkeypatch):
+    add(capsys)
+    heavy(env)
+    assert cli.main(["raise", env["tid"]]) == 0 and env["low"] == set()
+    capsys.readouterr()
+    r = add(capsys, "--any-ticket")
+    assert as_person(monkeypatch, "rule", "on", r["id"]) == 0
+    heavy(env, start=T0 + 300)
+    assert env["low"] == {11, 12}

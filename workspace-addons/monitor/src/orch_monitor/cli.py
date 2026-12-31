@@ -675,6 +675,9 @@ def cmd_raise(args, root: Path, target: str, who: str) -> int:
         st = store.state(root)
         done = lower.by_hand(root, st, ticket, target == "all", sample.take().procs, who)
         store.save_state(root, st)
+        left = ticket is not None and any(r.get("ticket") == ticket for r in st["lowered"].values())
+    if not done and left and not is_person(who):
+        raise Refused("The person's rule or click slowed these programs down. " + WHO_PERSON)
     text = f"{len(done)} program(s) run at full speed again." if done else "Nothing is slowed down there."
     return emit(args, {"do": "raise", **lower.what(done)}, f"{text} Next: orch monitor")
 

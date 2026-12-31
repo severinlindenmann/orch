@@ -64,7 +64,7 @@ ticket's new stop and clean rules start as try runs too.
 `{"do": "lower"}` gives the matching programs, and all they started, the background priority of macOS: they go on
 running and get the processor when others leave some. New matching programs follow on every look while the rule
 counts, so the limit an hour below does not apply; one line per episode goes on the ticket.
-- Undo: a person (or the helper, for its own ticket) with `orch monitor raise <ticket>` or the button; when the rule is
+- Undo: a person (or the helper, for what its own rule or click slowed down on its own ticket) with `orch monitor raise <ticket>` or the button; when the rule is
   off, removed or ended; when Monitor stops. Never because the rule's number went down: a slowed program uses less, and
   the rule would switch on and off. A program given full speed by hand is not slowed down again.
 - What is low is written in `state.json` (`lowered`) before the change, so a crash leaves nothing low for good.

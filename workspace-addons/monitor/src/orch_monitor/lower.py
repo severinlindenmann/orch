@@ -4,10 +4,11 @@ macOS only: the background band (what `taskpolicy -b -p` sets) is the one way a 
 cannot be raised again without root; on Linux a systemd scope can, but it takes the program out of its own service.
 Children a lowered program starts later are low too.
 
-The list of lowered programs is `lowered` in state.json ({"pid:start": {pid, start, name, ticket, rule, at}}), saved
+The list of lowered programs is `lowered` in state.json ({"pid:start": {pid, start, name, ticket, rule, by, at}}), saved
 before the first change. `tend` compares it with the rules on every look, so a crash, a removed rule or a rule that was
 switched off leaves nothing low for good. Undo never follows the rule's own number: a lowered program uses less, and
-the rule would switch on and off. `kept_up` names the programs a person gave full speed again: never lowered twice.
+the rule would switch on and off. `kept_up` names the programs that were given full speed by hand: never lowered twice.
+`by` is who ordered it (the rule's yes, or who pressed the button): a helper takes back only what a helper ordered.
 
 A program that is low already is left out: somebody else lowered it, so nothing here may raise it.
 """
@@ -90,12 +91,21 @@ def _group(members: list[dict], table, helper_pids: set, now: float) -> list[dic
     return list(out.values())
 
 
-def apply(root: Path, st: dict, rule: str, members: list[dict], table, helper_pids: set, now: float) -> list[dict]:
-    """Lower these programs and what they started; the ones already done, or given full speed by a person, are left
-    out. Returns the programs lowered now."""
+def _helpers(by: str) -> bool:
+    """Ordered by a helper: its own rule for its own run (`allowed_by`), or its press of a suggestion."""
+    return str(by).startswith(("own run:", "agent:"))
+
+
+def apply(
+    root: Path, st: dict, rule: str, members: list[dict], table, helper_pids: set, now: float, by: str
+) -> list[dict]:
+    """Lower these programs and what they started; the ones already done, or given full speed by hand, are left out (a
+    helper's own full speed does not hold against a person's order). Returns the programs lowered now."""
     if cannot():
         return []
     rows, kept = st.setdefault("lowered", {}), st.setdefault("kept_up", {})
+    if not _helpers(by):
+        kept = {k: r for k, r in kept.items() if not _helpers(r.get("by", ""))}
     new = [
         g
         for g in _group(members, table, helper_pids, now)
@@ -106,7 +116,7 @@ def apply(root: Path, st: dict, rule: str, members: list[dict], table, helper_pi
     if not new:
         return []
     for g in new:
-        rows[_key(g)] = {**g, "rule": rule, "at": now}
+        rows[_key(g)] = {**g, "rule": rule, "by": by, "at": now}
     store.save_state(root, st)  # written down first: a crash right after can still be undone
     done = []
     for g in new:
@@ -162,11 +172,15 @@ def lift_all(root: Path, table, why: str) -> int:
 
 
 def by_hand(root: Path, st: dict, ticket: str | None, everything: bool, table, by: str) -> list[dict]:
-    """A person (or the helper, for its own ticket) gives programs full speed again: they are not lowered twice."""
-    keys = [k for k, r in st["lowered"].items() if everything or r.get("ticket") == ticket]
+    """A person (or the helper, for what a helper ordered on its own ticket) gives programs full speed again."""
+    keys = [
+        k
+        for k, r in st["lowered"].items()
+        if (everything or r.get("ticket") == ticket) and (by.startswith("human:") or _helpers(r.get("by", "")))
+    ]
     done = lift(st, keys, table)
     for r in done:
-        st["kept_up"][_key(r)] = {"pid": r["pid"], "start": r["start"]}
+        st["kept_up"][_key(r)] = {"pid": r["pid"], "start": r["start"], "by": by}
     _said(root, done, None, by)
     return done
 

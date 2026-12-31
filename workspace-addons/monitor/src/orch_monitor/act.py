@@ -675,7 +675,13 @@ def _lower(
     if rule["state"] != "on" or paused(root):
         return []
     with store.action_lock(root) as got:
-        done = lower.apply(root, st, rule["id"], members, ctx.sample.procs, ctx.helper_pids, now) if got else []
+        done = (
+            lower.apply(
+                root, st, rule["id"], members, ctx.sample.procs, ctx.helper_pids, now, str(rule.get("allowed_by") or "")
+            )
+            if got
+            else []
+        )
     if not done:
         return []
     if not ep.get("told"):
@@ -730,7 +736,7 @@ def run_proposal(root: Path, pid: str, by: str, st: dict, table, helper_pids: se
             if not got:
                 raise RuntimeError("Another Monitor action runs right now. Try again in a moment.")
             live = [m for m in prop["members"] if m.get("start") is not None and owned.still_same(m["pid"], m["start"])]
-            done = lower.apply(root, st, rule["id"], live, table, helper_pids, now)
+            done = lower.apply(root, st, rule["id"], live, table, helper_pids, now, by)
         if done:
             told_lower(root, done, f"as {by} asked")
         return _pressed(root, st, pid, prop, by, {"do": "lower", **lower.what(done)})
