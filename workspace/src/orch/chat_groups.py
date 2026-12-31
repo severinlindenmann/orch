@@ -2996,10 +2996,6 @@ def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
         if "title" in update:
             update["title"] = _line(update["title"], TITLE_MAX)
         update = update if update.get("kind") else None
-    from orch import msgtrust
-
-    # "written by the person" goes on only when it is proven: every receiver refuses the copy otherwise
-    by_person = b.get("via") == tickets.PERSON_VIA and msgtrust.from_person(m)
     _publish(
         root,
         g,
@@ -3007,7 +3003,7 @@ def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
         origin_id=m["id"],
         origin_from=frm,
         at=m.get("created_at") or tickets.now(),
-        via=tickets.PERSON_VIA if by_person else "helper",
+        via=group_authors.passed_via(m),
         update=update,
         task=task,
         # the member's own envelope rides along unchanged: every other member checks the author's own

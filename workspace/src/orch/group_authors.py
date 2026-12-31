@@ -86,6 +86,15 @@ def not_passed_on(gw: dict, names: list[str]) -> dict:
     }
 
 
+def passed_via(m: dict) -> str:
+    """The `via` a host puts on a member's text: "written by the person" only when it is proven, because every
+    receiver refuses the copy otherwise (ORCH-6836)."""
+    from orch import msgtrust, tickets
+
+    by_person = (m.get("body") or {}).get("via") == tickets.PERSON_VIA and msgtrust.from_person(m)
+    return tickets.PERSON_VIA if by_person else "helper"
+
+
 def refused_notice(m: dict, code: str) -> dict | None:
     """What is kept of a group copy the host sent (its own envelope checked out) but whose author could not be
     checked (msgtrust): a line of our own words with the copy's id and number, so the later lines do not wait
