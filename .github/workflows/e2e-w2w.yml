@@ -2,8 +2,8 @@ name: e2e-w2w
 # ORCH-2552: the workspace-to-workspace flows MSG-A to MSG-G (e2e/scenarios_w2w.py, ORCH-2530) on every pull request
 # and merge queue group that touches the relay path (ci.yml filter w2w: the relay server, the relay client, Chat,
 # messaging, the phone view, automation), so a break of workspace messaging is red before the merge (R3.4, R8.1).
-# Two jobs at once on GitHub's machines (ORCH-6347), the flows split by measured time; each with three real local
-# workspaces on a local relay with a scripted helper, no real agent, no secrets; a browser in part 2 alone (MSG-CHAT-UI, MSG-GROUP-WEB).
+# Three jobs at once on GitHub's machines (ORCH-6347), the flows split by measured time; each with three real local
+# workspaces on a local relay with a scripted helper, no real agent, no secrets; a browser in part 3 alone (MSG-CHAT-UI, MSG-P, MSG-GROUP-WEB).
 # About 4 minutes of scenarios a part plus the build of the two servers, which comes from the cache.
 # The cache is written only by a run on develop (a pull request's own cache is of no use to the next one), so
 # ci.yml also runs this job on the push to develop that changes the relay path.
@@ -22,9 +22,9 @@ permissions:
   contents: read
 jobs:
   flows:
-    name: MSG flows (${{ matrix.part }}/2)
+    name: MSG flows (${{ matrix.part }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 30  # about 7 min with the build from the cache; room for a cold cargo build of both servers
+    timeout-minutes: 30  # about 6 min with the build from the cache; room for a cold cargo build of both servers
     # ORCH-6504: test servers only, no link-time optimisation (release builds keep it): with the dependencies cached the
     # build of the two crates went from 118 to 50 s. On the job, so run.sh's own cargo build finds them built.
     env:
@@ -33,15 +33,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # ORCH-6347: split by the middle time of each flow in 6 green queue groups of 27 Dec, about 245 and 255 s.
-        # MSG-F stays with MSG-C: it needs the "always allow" MSG-C gives.
-        # ORCH-6504: MSG-D (about 40 s) moved to part 1 after part 2 got three more flows and the browser install.
-        # Every flow is in exactly one part (brand/tests/test_ci_w2w.py); a new one goes to the shorter part.
+        # ORCH-6504: split by the middle time of each flow in 6 green queue groups of 30 and 31 Dec, about 245, 260
+        # and 260 s (two parts could not both stay under 7 minutes). MSG-F stays with MSG-C: it needs the "always
+        # allow" MSG-C gives; MSG-N passed only after MSG-D and MSG-E ran before it. The flows in a browser are in part 3.
+        # Every flow is in exactly one part (brand/tests/test_ci_w2w.py); a new one goes to the shortest part.
         include:
           - part: 1
-            flows: MSG-A,MSG-B,MSG-C,MSG-D,MSG-F,MSG-G,MSG-H,MSG-GROUP
+            flows: MSG-A,MSG-B,MSG-C,MSG-F,MSG-G
           - part: 2
-            flows: MSG-E,MSG-K,MSG-L,MSG-N,MSG-O,MSG-P,MSG-CHAT,MSG-CHAT-UI,MSG-CLOCK,MSG-CTX,MSG-NIGHT,MSG-GROUP-WEB
+            flows: MSG-H,MSG-K,MSG-L,MSG-O,MSG-CHAT,MSG-CLOCK,MSG-CTX,MSG-NIGHT,MSG-GROUP
+          - part: 3
+            flows: MSG-D,MSG-E,MSG-N,MSG-P,MSG-CHAT-UI,MSG-GROUP-WEB
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-uv
@@ -63,10 +65,10 @@ jobs:
           (cd relay && cargo build --release -j 4 -q) & relay=$!
           wait "$publish"
           wait "$relay"
-      # ORCH-6736: MSG-GROUP-WEB (part 2) needs this browser too.
-      # ORCH-6422: MSG-CHAT-UI (part 2) clicks through two real dashboards; 109 went red on it after its merge
+      # ORCH-6736: MSG-GROUP-WEB (part 3) needs this browser too.
+      # ORCH-6422: MSG-CHAT-UI (part 3) clicks through two real dashboards; 109 went red on it after its merge
       - uses: ./.github/actions/playwright-chromium
-        if: matrix.part == 2
+        if: matrix.part == 3
       - name: Flows of part ${{ matrix.part }}
         timeout-minutes: 25
         shell: bash
