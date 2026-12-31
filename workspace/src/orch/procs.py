@@ -537,7 +537,15 @@ def service_start(root: Path, argv: list[str], *, start=None, **popen) -> subpro
         again and again (each add-on also keeps its own "one per workspace" record) ends there.
     The process itself is a root, not background work: it carries no depth marker, so the work it starts later
     is counted and limited like a command's. `start`: the caller's own Popen (a module's test seam).
-    NotStarted when refused; raises what Popen raises."""
+    NotStarted when refused; raises what Popen raises.
+    It never carries the names or the handed keys of a helper that ran the command: it stays after the helper
+    is gone. The command that starts it keeps the names, so its own check of who may start comes first."""
+    from orch import adapters, launchenv, runtoken  # they import this module
+
+    env = popen.get("env")
+    env = adapters.human_environ(launchenv.without_handed(dict(os.environ if env is None else env)))
+    env.pop(runtoken.TOKEN_ENV, None)  # a limited run's own sign-in: refused once that run ended
+    popen["env"] = env
     if bg_depth() >= 1:
         raise NotStarted("Not started from inside orch's own background work. Start it yourself: orch start")
     slot = bg_claim(Path(root), "service")
