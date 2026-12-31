@@ -73,7 +73,8 @@ CATCH_UP_MOST = 1.0
 # a quarter of a processor for hours. A changed ticket then waits for that build too (no quick copy in _changed),
 # and the next click is back at BUILD_SHARE with the budget full.
 IDLE_AFTER = 300.0
-IDLE_SHARE = 0.05
+# 0.05 until ORCH-6800: what a build starts and its pages fetch come on top (own_load.py: open_cpu)
+IDLE_SHARE = 0.03
 # ORCH-6800: ... and the minutes before that are no reason for a quarter either. A budget is a share of the time, so a
 # cheaper build only came more often. Nobody clicked for CALM_AFTER seconds: CALM_SHARE, and CALM_BURST seconds of
 # building saved up at most. The first changed ticket after a build still reaches the page at once (the quick copy in
@@ -1007,10 +1008,14 @@ class StateCache:
         with self.lock:
             self._credit()  # the time until now still counts at the share it had
             now = time.monotonic()
+            back = now - self.clicked >= IDLE_AFTER
             if now - self.clicked >= CALM_AFTER:  # somebody is back: nothing is held against the first builds
                 self.credit = BUILD_BURST
             self.clicked = now
         self.wake.set()
+        look_again = getattr(self.revisions, "look_again", None)
+        if back and look_again is not None:  # outside the lock: the watcher takes it while it holds its own
+            look_again()
 
     def idle(self) -> bool:
         """Nobody acted on a page for IDLE_AFTER seconds (the watcher asks too, see events.Revisions.idle)."""

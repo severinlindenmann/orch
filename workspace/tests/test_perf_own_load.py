@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -34,7 +35,7 @@ def _targets() -> dict:
 
 
 def test_the_targets_are_half_a_core_two_gigabytes_and_a_tenth_of_a_core_at_rest():
-    assert _targets() == {"work_cpu": 50, "work_mb": 2048, "rest_cpu": 10}
+    assert _targets() == {"work_cpu": 50, "work_mb": 2048, "open_cpu": 15, "rest_cpu": 10}
 
 
 def test_a_third_more_processor_or_memory_than_develop_fails():
@@ -52,6 +53,35 @@ def test_a_little_more_and_noise_pass():
     ol = _own_load()
     now = {"work_cpu": 38.0, "work_mb": 1290, "rest_cpu": 7.9, "rest_mb": 950}
     assert ol.compare(now, [DEVELOP], _targets())[1] == []
+
+
+def test_an_untouched_page_clearly_over_15_percent_fails_whatever_develop_has():
+    """ORCH-6800: a page that sat open while helpers wrote used 35-50% of a core, and no check saw it."""
+    ol = _own_load()
+    over = {**DEVELOP, "open_cpu": 18.4}
+    what = "Helpers write, Home open and untouched: the dashboard's share of one processor"
+    says = f"{what}: 18.4 %, limit 15 %"
+    assert ol.compare(over, [], _targets())[1] == [says]
+    assert ol.compare(over, [{**DEVELOP, "open_cpu": 18.4}], _targets())[1] == [says]
+    assert ol.compare({**DEVELOP, "open_cpu": 16.5}, [], _targets())[1] == []  # single runs differ so much
+    # develop's older runs lack the row
+    lines, bad = ol.compare({**DEVELOP, "open_cpu": 14.9}, [DEVELOP], _targets())
+    assert bad == []
+    assert any(line.endswith("| 14.9 % | - | 15 % |") for line in lines)
+
+
+def test_a_reader_that_ends_does_not_make_the_dashboards_share_smaller():
+    """ORCH-6800: the shares of a real run at 10,000 tickets. The reader's seconds moved to orch.resident,
+    which started it: without that row the sum said 15.6% where it was 30.5%."""
+    each = {"orch_dashboard": 25.8, "orch.resident": 14.9, "orch_automation": 3.8, "orch.readworker": -10.2}
+    assert _own_load().dashboards(each) == 30.5
+
+
+def test_the_open_stretch_begins_when_the_dashboard_counts_the_page_as_untouched():
+    ol = _own_load()
+    src = PERF.parents[1] / "workspace-addons" / "dashboard" / "src" / "orch_dashboard" / "state_cache.py"
+    after = re.search(r"^IDLE_AFTER = ([\d.]+)", src.read_text(encoding="utf-8"), re.M)
+    assert float(after[1]) < ol.UNTOUCHED
 
 
 def test_a_failed_night_is_no_yardstick_and_no_numbers_pass():

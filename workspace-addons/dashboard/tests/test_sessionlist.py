@@ -135,12 +135,35 @@ def test_ORCH_4273_several_tickets_in_one_read_each_its_own_list(monkeypatch, tm
 def test_ORCH_4273_one_ticket_that_cannot_be_listed_does_not_fail_the_others(monkeypatch, tmp_path):
     real = sessionlist.listing
 
-    def flaky(root, orch_bin, tid):
+    def flaky(root, orch_bin, tid, untouched):
         if tid == "t_broken1":
             raise OSError("gone")
-        return real(root, orch_bin, tid)
+        return real(root, orch_bin, tid, untouched)
 
     _counting(monkeypatch, {"sessions": [GOOD]})
     monkeypatch.setattr(sessionlist, "listing", flaky)
     got = sessionlist.listings(tmp_path, "orch", ["t_broken1", "t_abcdef"])
     assert got["t_broken1"] == {"available": False, "sessions": []} and got["t_abcdef"]["available"] is True
+
+
+def test_an_untouched_page_gets_the_kept_lists_although_helpers_change_the_tickets(monkeypatch, tmp_path):
+    """ORCH-6800: eight working tickets were read again every 30 s for a page nobody used, 4% of a core."""
+    clock = [1000.0]
+    monkeypatch.setattr(sessionlist, "_now", lambda: clock[0])
+    sessionlist.forget()
+    calls = _counting(monkeypatch, {"sessions": [GOOD]})
+    ids = ["t_abcdef", "t_abcdeg"]
+    for tid in ids:
+        _ticket(tmp_path, tid)
+    sessionlist.listings(tmp_path, "orch", ids, untouched=True)
+    assert len(calls) == 2
+    for tid in ids:
+        _ticket(tmp_path, tid, '{"a": 1}')
+    clock[0] += 200
+    sessionlist.listings(tmp_path, "orch", ids, untouched=True)
+    assert len(calls) == 2, "nobody uses the page: the kept lists"
+    sessionlist.listings(tmp_path, "orch", ids)
+    assert len(calls) == 4, "somebody is back: read again"
+    clock[0] += sessionlist.KEEP_UNTOUCHED
+    sessionlist.listings(tmp_path, "orch", ids, untouched=True)
+    assert len(calls) == 6, "and not kept for ever"

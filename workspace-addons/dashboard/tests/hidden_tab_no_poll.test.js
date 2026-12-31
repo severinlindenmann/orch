@@ -25,7 +25,7 @@ test('every page poller goes through the visibility guard and a shown tab refres
   assert.match(app, /setInterval\(whenShown\(refresh\), 3000\)/);
   assert.match(app, /setInterval\(whenShown\(refresh\), up \? 20000 : 3000\)/);
   // ORCH-5935: shown again (or its window picked again) it says the person came back, through the same guard
-  assert.match(app, /const comeBack = whenShown\(\(\) => \{ window\.orchCameBack = true; refresh\(\); \}\);/);
+  assert.match(app, /const comeBack = whenShown\(\(\) => \{[^}]*window\.orchCameBack = true;/);
   assert.match(app, /document\.addEventListener\('visibilitychange', comeBack\)/);
 });
 
@@ -47,4 +47,20 @@ test('the add-on page asks nothing in a hidden tab, nor beside its last ask', ()
   addonBusy.clear();
   tick();
   assert.deepEqual(asked, ['relay'], 'shown and free: one ask');
+});
+
+test('the first click after a minute counts as coming back, once, and the session lists are asked again (ORCH-6800)', () => {
+  const app = fs.readFileSync(web + 'app.js', 'utf8');
+  const block = app.slice(app.indexOf('let lastHere = Date.now();'), app.indexOf("document.addEventListener('visibilitychange', comeBack)"));
+  assert.ok(block.length > 100, 'the block is there');
+  let now = 1000, refreshed = 0, old = 0;
+  const on = {}, window = {};
+  const document = {addEventListener: (type, fn) => { on[type] = fn; }};
+  const drawAgain = new Function('Date', 'window', 'document', 'whenShown', 'refresh', 'startSessionsOld', 'let oldChanged = false;' + block + 'return () => oldChanged;')(
+    {now: () => now}, window, document, fn => fn, () => { refreshed++; }, () => { old++; });
+  now += 30000; on.click();
+  now += 50000; on.keydown();
+  assert.deepEqual([refreshed, old, drawAgain()], [0, 0, false], 'somebody who works on the page costs nothing more');
+  now += 61000; on.click(); on.click();
+  assert.deepEqual([refreshed, old, drawAgain(), window.orchCameBack], [1, 1, true, true]);
 });

@@ -1,15 +1,17 @@
 """What orch's own processes cost this computer at 10,000 tickets (ORCH-5741, R8.3): processor and memory of all of
 them together, under work and at rest, with Home open.
 
-usage: python e2e/perf/own_load.py <base folder> [--tickets 10000] [--work 240] [--rest 240]
+usage: python e2e/perf/own_load.py <base folder> [--tickets 10000] [--work 240] [--open 240] [--rest 240]
          [--against <develop's own-load.json> ...]
 
 Run it like check_limits.py: orch installed as a tool and on PATH, ORCH_HOME a throwaway folder with
 ORCH_HOME_STRICT=1, PW_DIR the folder holding node_modules/playwright. Linux only (it reads /proc).
 
 It seeds a throwaway workspace (seed.py, 8 working tickets), turns on the add-ons that keep a process running, opens
-Home and measures two stretches:
+Home and measures three stretches:
 - work: a person and helpers write to tickets every 3 seconds (new, log, steps, state);
+- open: the same writes go on, and nobody touched the page for 5 minutes (ORCH-6800): the share of the dashboard and
+  the short programs it starts. This is the page that sits open on a busy workspace, so its target is a limit;
 - rest: nobody does anything.
 Counted is every process that carries this run's ORCH_HOME, children that already ended included; the commands of the
 work itself run without a place in that count and get their own row, shown only. A loop that reads every ticket again
@@ -17,7 +19,8 @@ and again costs nothing a page or a command shows, which is how orch came to use
 
 --against (several times): fails when a number is more than 30% higher than the highest of these runs and by more
 than a small noise floor. A run that failed is no yardstick: a slow night would otherwise make the next one pass. No
-numbers to compare with: it says so and passes. The targets in limits.json (own_load) are shown, never fail it.
+numbers to compare with: it says so and passes. The targets in limits.json (own_load) are shown and never fail it,
+except open_cpu: more than its noise floor over it fails.
 Writes <base>/out/own-load.json.
 """
 
@@ -43,10 +46,16 @@ import check_limits  # noqa: E402  (the same 30% and the same job summary)
 ADDONS = ("dashboard", "factory", "automation", "pull-requests", "monitor", "usage")
 SETTLE = 90  # seconds after the start: the first reading of every ticket is not what a day costs
 SAMPLE = 5
+UNTOUCHED = 310  # seconds without a click before the open stretch: over the dashboard's IDLE_AFTER (state_cache.py)
+# The dashboard and the programs that read for it. orch.resident starts the readers and gets the seconds of one that
+# ended (used() takes them off the reader's number): without it a reader that retires made the sum too low.
+DASHBOARD = ("orch_dashboard", "orch.readworker", "orch.resident")
+LIMITS = ("open_cpu",)  # targets that fail the run, once passed by more than the noise
 # (key, what the table says, unit, a difference below this is noise)
 ROWS = (
     ("work_cpu", "Under work: share of one processor", "%", 3.0),
     ("work_mb", "Under work: memory", "MB", 100.0),
+    ("open_cpu", "Helpers write, Home open and untouched: the dashboard's share of one processor", "%", 3.0),
     ("rest_cpu", "At rest, Home open: share of one processor", "%", 2.0),
     ("rest_mb", "At rest, Home open: memory", "MB", 100.0),
 )
@@ -131,12 +140,19 @@ def worker(ws: Path, orch: str):
     return step
 
 
+def dashboards(each: dict[str, float]) -> float:
+    """The share of the dashboard with the programs that read for it, out of one stretch's shares per module."""
+    return round(sum(each.get(k, 0.0) for k in DASHBOARD), 1)
+
+
 def compare(now: dict, develops: list[dict], targets: dict) -> tuple[list[str], list[str]]:
     """(table lines, what costs more than 30% more than develop's highest number in plain words)."""
     good = [d for d in develops if not d.get("failed")]
     lines, bad = ["| orch's own processes | Measured | develop | Target |", "|---|---:|---:|---:|"], []
     for key, what, unit, floor in ROWS:
-        v = now[key]
+        v = now.get(key)
+        if v is None:  # an older run's numbers have no such row
+            continue
         had = [d[key] for d in good if check_limits._num(d.get(key))]
         b = max(had) if had else None
         t = targets.get(key)
@@ -144,10 +160,12 @@ def compare(now: dict, develops: list[dict], targets: dict) -> tuple[list[str], 
                      f"{'-' if t is None else f'{t:g} {unit}'} |")  # fmt: skip
         if b is not None and v > b * check_limits.REGRESSION and v - b > floor:
             bad.append(f"{what}: {v:g} {unit}, develop {b:g} {unit}")
+        elif key in LIMITS and t is not None and v > t + floor:
+            bad.append(f"{what}: {v:g} {unit}, limit {t:g} {unit}")
     return lines, bad
 
 
-def measure(base: Path, tickets: int, work: float, rest: float) -> dict:
+def measure(base: Path, tickets: int, work: float, untouched: float, rest: float) -> dict:
     orch = shutil.which("orch")
     if not orch:
         raise SystemExit("No orch on PATH (install it as a tool in the throwaway home first).")
@@ -170,6 +188,7 @@ def measure(base: Path, tickets: int, work: float, rest: float) -> dict:
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE)  # fmt: skip
         if page.stdout.readline().strip() != "open":
             raise SystemExit("Home did not open.")
+        opened = time.monotonic()  # the sign-in is the last thing anybody did on the page
         time.sleep(SETTLE)
         leave_out = {os.getpid(), stand_in}
 
@@ -181,14 +200,20 @@ def measure(base: Path, tickets: int, work: float, rest: float) -> dict:
             return r.ru_utime + r.ru_stime
 
         c0 = commands()
-        busy = stretch(work, look, worker(ws, orch))
+        step = worker(ws, orch)
+        busy = stretch(work, look, step)
         typed = commands() - c0
+        while time.monotonic() - opened < UNTOUCHED:
+            step()
+            time.sleep(3)
+        still = stretch(untouched, look, step)
         time.sleep(30)  # what the last write started is still work
         quiet = stretch(rest, look)
         return {
-            "tickets": tickets, "work_cpu": busy["cpu"], "work_mb": busy["mb"], "rest_cpu": quiet["cpu"],
+            "tickets": tickets, "work_cpu": busy["cpu"], "work_mb": busy["mb"],
+            "open_cpu": dashboards(still["each"]), "rest_cpu": quiet["cpu"],
             "rest_mb": quiet["mb"], "work_commands_cpu": round(100 * typed / work, 1),
-            "each": {"work": busy["each"], "rest": quiet["each"]},
+            "each": {"work": busy["each"], "open": still["each"], "rest": quiet["each"]},
         }  # fmt: skip
     finally:
         if page:
@@ -214,6 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("base")
     ap.add_argument("--tickets", type=int, default=10000)
     ap.add_argument("--work", type=float, default=240)
+    ap.add_argument("--open", type=float, default=240)
     ap.add_argument("--rest", type=float, default=240)
     ap.add_argument(
         "--against", action="append", default=[], help="own-load.json of a develop run (several times)"
@@ -226,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     base = Path(a.base).resolve()
     out = base / "out"
     out.mkdir(parents=True, exist_ok=True)
-    now = measure(base, a.tickets, a.work, a.rest)
+    now = measure(base, a.tickets, a.work, a.open, a.rest)
     develops = [d for d in map(_read, a.against) if d]
     targets = json.loads((HERE / "limits.json").read_text(encoding="utf-8"))["own_load"]
     lines, bad = compare(now, develops, targets)
@@ -240,7 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     if not any(not d.get("failed") for d in develops):
         text += "\nNo develop numbers to compare with yet: nothing to fail on.\n"
     if bad:
-        text += "\n**More than 30% above develop:**\n" + "\n".join(f"- {b}" for b in bad) + "\n"
+        text += "\n**More than 30% above develop, or over a limit:**\n" + "\n".join(f"- {b}" for b in bad) + "\n"
         text += (
             "\nFind the process in the lines above: a background loop reads or starts more than it needs.\n"
         )
