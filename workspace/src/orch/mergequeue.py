@@ -7,7 +7,7 @@ import sys
 from functools import cached_property
 from pathlib import Path
 
-from orch import addons
+from orch import addons, procs
 from orch.errors import Refused
 
 
@@ -85,3 +85,26 @@ class Queue:
         if not m:
             raise Refused("No merge queue is on. Check the workspace add-ons before merging.")
         return [m["name"], *m["merge_queue"]["add"], url, "--ticket", ticket, *(["--first"] if first else [])]
+
+    def take_click(self, url: str, ticket: str, head: str) -> str:
+        """ORCH-6770: a person's Merge click on this commit would throw away a group being checked now: the
+        queue takes the click and merges it right after that group. The line that says so, or "": merge it
+        now, as always (no queue, one too old to know this, no such group, no answer)."""
+        try:
+            argv = [*self.add_args(url, ticket), "--on-click", head, "--json"]
+            r = subprocess.run(
+                procs.orch_python_argv(*argv),
+                cwd=self.root,
+                env={**os.environ, "ORCH_ROOT": str(self.root)},
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+                check=False,
+            )
+            got = json.loads(r.stdout) if r.returncode == 0 else {}
+        except (Refused, OSError, ValueError, subprocess.SubprocessError):
+            return ""
+        line = got.get("line") if isinstance(got, dict) and got.get("taken") is True else ""
+        return line if isinstance(line, str) else ""

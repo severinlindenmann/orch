@@ -57,7 +57,11 @@ def _copy_due(
             if worktrees._mine(root, ticket, e) and worktrees._git_has_worktree(
                 root / project, there, e["branch"]
             ):
+                if made and e.get("note") != _note_name(root / project, there):
+                    break  # made again under another of git's names: record that one
                 return there, None, ""
+            if not os.path.lexists(there):
+                break  # removed outside orch (ORCH-6825): make it again, on the same branch
             raise Refused(
                 f"The copy of {project} for {ticket} is not usable any more. Look at it with orch copy "
                 "clean, or close the ticket and make a new one."
@@ -75,7 +79,8 @@ def _copy_due(
             "No other helper works in this workspace, so no copy is made: change the project in its "
             "own folder."
         )
-    if not ent and worktrees.count(root, places=True, spare=spare) >= config.copies_max(root):
+    holds = any(Path(e["path"]).is_dir() for e in ent)  # this ticket has its place already
+    if not holds and worktrees.count(root, places=True, spare=spare) >= config.copies_max(root):
         raise Refused(
             f"{config.copies_max(root)} separate copies exist already (the most at once): change the "
             "project in its own folder, or close a ticket with a copy first."
