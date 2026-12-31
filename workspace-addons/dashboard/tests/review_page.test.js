@@ -802,6 +802,19 @@ test('ORCH-2185: the helper tab: the live screen, the plain terminal Run it star
   assert.equal(host.attrs['data-review-term'], 't_term01'); assert.equal(host.attrs['data-review-plain'], 'yes');
   assert.doesNotMatch(text(term), /session/i, 'never "session" on screen');
 });
+test('ORCH-6882: a card with a ticket gets Open in Live, which opens that ticket full screen on its chat', () => {
+  const c = panelCtx('#review', {}), calls = [];
+  c.liveFocusOn = () => true; c.liveLayerPage = () => ({name:'focus'}); c.liveLayerName = () => 'Live';
+  c.liveViewSet = (id, view) => calls.push(['view', id, view]);
+  c.window.LiveLayer = {open:(id, into) => calls.push(['open', id, into]), place:mode => calls.push(['place', mode])};
+  const button = c.reviewLiveButton({ticketId:'t_abcdef'});
+  assert.equal(button.label, 'Open in Live');
+  button.onClick();
+  jeq(calls, [['view', 't_abcdef', 'chat'], ['open', 't_abcdef', true], ['place', 'full']]);
+  assert.equal(c.reviewLiveButton({}), null, 'a card without a ticket has none');
+  c.liveLayerPage = () => null;
+  assert.equal(c.reviewLiveButton({ticketId:'t_abcdef'}), null, 'no live page: no button');
+});
 test('ORCH-2185: More gets Ask about this (and Watch the helper with a live helper); Ask prefills the box once', () => {
   const off = panelCtx('#review', {});
   jeq(off.reviewMoreItems({ticketId:'t_abcdef'}), [], 'switch off: nothing');

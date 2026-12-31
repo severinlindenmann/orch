@@ -828,6 +828,21 @@ test('decision first: o.moreItems adds the page rows to More and a click gets th
   const off = deck([asked()], {moreItems: items}).host;
   assert.equal(off.querySelectorAll('.swipe-more-item').length, 0, 'off: no page rows');
 });
+// ORCH-6882: o.liveButton puts one button on the card itself (never folded into More), so the live view is one click
+test('o.liveButton: a button on the card, outside More, with the decision-first card and without', () => {
+  for (const decisionFirst of [true, false]) {
+    const got = [];
+    const liveButton = it => ({label: 'Open in Live', onClick: () => got.push(it.id)});
+    const {host} = deck([asked()], {decisionFirst, liveButton});
+    const b = host.querySelector('.swipe-live');
+    assert.equal(words(b).trim(), 'Open in Live');
+    assert.equal(b.type, 'button');
+    assert.equal(host.querySelector('.swipe-more')?.querySelector('.swipe-live') ?? null, null, 'not in More');
+    b.click();
+    assert.deepEqual(got, ['q1']);
+  }
+  assert.equal(deck([asked()], {liveButton: () => null}).host.querySelector('.swipe-live'), null, 'no live view: no button');
+});
 // ORCH-2316: the gaps of the Review overhaul against the approved drafts (R2 A, R3 B, R4 A, R6 A)
 // ORCH-3443 (owner, 8 Dec): Comment opens the comment box at once, on every card; no click-a-paragraph step first
 test('ORCH-3443: Comment opens the box at once on a card with words, a question and pictures', async () => {
