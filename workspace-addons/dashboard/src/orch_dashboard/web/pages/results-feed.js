@@ -332,10 +332,8 @@ function resultsDraw(host, list, o = {}) {
     p.className = 'meta'; p.textContent = o.empty;
     parts.push(p);
   }
-  const log = host.closest('[data-live-chat]'), end = log && log.scrollHeight - log.scrollTop - log.clientHeight < 8;
   resultsPlace(host, parts);
   host.hidden = !parts.length;
-  if (end) log.scrollTop = log.scrollHeight;  // a chat that was at its end stays there when the widgets come in
 }
 // The big overlay over every result of a ticket. A tile read only the ones it shows: the rest are read first, for at
 // most RESULTS_OPEN_WAIT (a slow file then shows its own loading state); a second click meanwhile opens nothing more.

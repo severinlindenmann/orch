@@ -227,7 +227,7 @@
     const root = el('div', {className: 'term', 'data-typing': 'off', 'data-state': 'loading'}, bar, screen, loading, note, go);
 
     let state = 'loading', live = false, typing = false, allowed = false, canType = true, taken = false, escAt = 0, escTimer = null;
-    let stick = true, autoTop = -1, followAsked = false;
+    let followAsked = false, inHistory = false;  // inHistory: the person turned back in the helper's history
     let out = '', timer = null, chain = Promise.resolve(), gen = 0, sizeTimer = null, sent = '', lastFocus = null;
     let xt = null, fit = null, tried = false, cols = 80, rows = 24, watcher = null, baseFont = 13;
     let fresh = false, sizeNo = false, baseCell = null;  // fresh: the first screen after a hello sizes the window; sizeNo: refused (403)
@@ -369,26 +369,52 @@
       if (taken && typing) setTyping(false, true); else words();
       if (by === 'none') measure(true);  // nobody types (the page that sized it may have left): size it again
     }
-    /* while watching, the box keeps the newest line and the cursor in view, until the person scrolls away */
+    /* the box keeps the newest line and the cursor in view (ORCH-882), until the person scrolls away: the kit's
+       UI.stayAtEnd (ORCH-6874), which also brings the helper's own history (xterm's) back with its button */
+    function followAt() {
+      if (!xt) return null;  // no screen: the box stays where it is (the last screen stays while it reconnects)
+      const b = xt.buffer && xt.buffer.active;
+      const scr = host.querySelector && host.querySelector('.xterm-screen');
+      /* xterm's own history goes to its top when the pane is drawn again or changes its size: unless the person turned
+         back in it, it stays at the newest line, and its scroll box with it (else the next wheel turn jumps to the oldest) */
+      if (!inHistory && !(screen._stay && screen._stay.byHand())) {  // not while their wheel turns it
+        if (back()) xt.scrollToBottom();
+        const view = host.querySelector && host.querySelector('.xterm-viewport');
+        if (view) view.scrollTop = view.scrollHeight;
+      }
+      const height = scr ? scr.offsetHeight : 0;
+      if (!b || !height || !rows) return null;
+      let last = 0;
+      for (let i = rows - 1; i >= 0; i--) { const l = b.getLine(b.baseY + i); if (l && l.translateToString(true).trim()) { last = i; break; } }
+      const pad = scr.getBoundingClientRect().top - screen.getBoundingClientRect().top + screen.scrollTop;
+      return followTop({cursorRow: b.cursorY, lastRow: last, rowPx: height / rows, pad, view: screen.clientHeight, height: screen.scrollHeight});
+    }
+    const back = () => { const b = xt && xt.buffer && xt.buffer.active; return !!b && b.viewportY < b.baseY; };
+    const stay = () => (window.UI && typeof window.UI.stayAtEnd === 'function'
+      ? window.UI.stayAtEnd(screen, {end: followAt, away: () => inHistory, latest: () => { inHistory = false; if (xt) xt.scrollToBottom(); }}) : null);
+    /* xterm draws a new font or size a frame later: the box follows when the drawn screen has its height */
+    let drawn = null, drawnWatch = null;
+    function watchDrawn() {
+      const scr = typeof ResizeObserver === 'function' && host.querySelector && host.querySelector('.xterm-screen');
+      if (!scr || scr === drawn) return;
+      if (drawnWatch) drawnWatch.disconnect();
+      drawn = scr; drawnWatch = new ResizeObserver(() => follow()); drawnWatch.observe(scr);
+    }
     function follow() {
+      watchDrawn();
       if (followAsked) return;
       followAsked = true;
-      const run = () => {
-        followAsked = false;
-        if (!xt || !live || typing || !stick) return;
-        const b = xt.buffer && xt.buffer.active;
-        const scr = host.querySelector && host.querySelector('.xterm-screen');
-        const height = scr ? scr.offsetHeight : 0;
-        if (!b || !height || !rows) return;
-        let last = 0;
-        for (let i = rows - 1; i >= 0; i--) { const l = b.getLine(b.baseY + i); if (l && l.translateToString(true).trim()) { last = i; break; } }
-        const pad = scr.getBoundingClientRect().top - screen.getBoundingClientRect().top + screen.scrollTop;
-        const top = followTop({cursorRow: b.cursorY, lastRow: last, rowPx: height / rows, pad, view: screen.clientHeight, height: screen.scrollHeight});
-        if (screen.scrollTop !== top) screen.scrollTop = top;
-        autoTop = screen.scrollTop;
-      };
+      const run = () => { followAsked = false; const s = stay(); if (s) s.put(); };
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else run();
     }
+    /* a scroll of the helper's history (xterm's own, inside the box): the person's turns it back, any other is undone */
+    if (typeof host.addEventListener === 'function') host.addEventListener('scroll', e => {
+      const s = stay(), v = e.target;
+      if (!s) return;
+      if (s.byHand()) inHistory = v.scrollHeight - v.clientHeight - v.scrollTop > 4;
+      else if (!inHistory) follow();
+      s.paint();
+    }, {capture: true, passive: true});
     /* ORCH-3594: while typing, a wheel turn goes to a program that asked for the mouse (tmux scrolls its history);
        watching, or a program that did not ask, the box scrolls as usual */
     screen.addEventListener('wheel', e => {
@@ -408,18 +434,12 @@
       out += one.repeat(Math.min(Math.abs(steps), 10));
       schedule();
     }, {capture: true, passive: false});
-    /* a scroll the person made away from where the box followed stops following; back at it, it follows again */
-    screen.addEventListener('scroll', () => {
-      if (autoTop < 0 || typing) return;
-      stick = Math.abs(screen.scrollTop - autoTop) < 4 || screen.scrollTop + screen.clientHeight >= screen.scrollHeight - 4;
-    });
     function screenNow(s) {
       if (!make()) return;
       const z = clamp(s);
       xt.reset();
       mouse.clear(); mouseOff = 0; wheelAcc = 0;  // the screen tells its modes again
       if (z) { cols = z.cols; rows = z.rows; xt.resize(cols, rows); }
-      stick = true;
       xt.write(bytes(s && s.data), follow);
       live = true; state = 'live'; words();
       fitWidth();  // after words(): the box is shown now and can be measured

@@ -94,6 +94,39 @@ const tabRow=row=>{if(!row)return;if(tabSize&&!row._tabSize){row._tabSize=true;t
 const tabRowsNow=()=>$$('.tabs').forEach(tabRow);let tabFrame=0;const tabRowsSoon=()=>{if(!tabFrame&&typeof requestAnimationFrame==='function')tabFrame=requestAnimationFrame(()=>{tabFrame=0;tabRowsNow()})};UI.tabRows=tabRowsSoon;
 document.addEventListener('scroll',e=>{if(e.target.classList?.contains('tabs'))tabRow(e.target)},{capture:true,passive:true});
 document.addEventListener('click',e=>{const row=e.target.closest?.('.tabs');if(!row)return;if(e.target===row){if(row.dataset.moreEnd!==undefined&&e.clientX>row.getBoundingClientRect().right-32)row.scrollBy({left:Math.round(row.clientWidth*.7),behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});return}const tab=e.target.closest('button,a');if(tab&&row.dataset.more!==undefined)tabReveal(row,tab)});
+/* ORCH-6874: a chat or terminal box opens at its newest line and stays there: after it was hidden or drawn again, when it
+   or the window changes size, and when history, a picture or a font comes late. Only the person's own scrolling away stops
+   it; their place then stays, and a button at the box's foot (the phone app's "Jump to latest") goes back. o.end() is the scrollTop that counts as the end (null: leave the box alone);
+   o.away()/o.latest() for a box with a history of its own inside (the terminal). The page never writes this scrollTop. */
+const stayBoxes=new Set();let stayFrame=0,stayMoves=null;
+const staySoon=()=>{if(!stayFrame&&typeof requestAnimationFrame==='function')stayFrame=requestAnimationFrame(()=>{stayFrame=0;for(const b of stayBoxes){if(b.isConnected)b._stay.put();else stayBoxes.delete(b)}})};
+UI.stayAtEnd=(box,o={})=>{if(!box)return null;if(box._stay){box._stay.put();return box._stay}
+const s={follow:true,top:0};
+const end=()=>o.end?o.end():box.scrollHeight-box.clientHeight;
+let hand=0,held=false,wrap=null,seen=null;
+const sizes=()=>box.scrollHeight+'/'+box.clientHeight;
+const paint=()=>{const show=box.isConnected&&box.clientHeight>0&&(!s.follow||!!o.away?.());
+if(!show){wrap?.remove();return}
+if(!wrap){wrap=document.createElement('div');wrap.className='jump-end';const b=document.createElement('button');b.type='button';b.className='btn icon';b.dataset.jumpEnd='';b.setAttribute('aria-label','Jump to latest');b.title='Jump to latest';if(window.icon)b.innerHTML=window.icon('chevron-down',20);else b.textContent='\u2193';b.addEventListener('click',()=>latest());wrap.append(b)}
+if(box.nextSibling!==wrap){box.after(wrap);const gap=parseFloat(getComputedStyle(box.parentNode).rowGap)||0;wrap.style.marginTop=(-gap)+'px'}};
+const put=()=>{if(box.isConnected&&box.clientHeight){if(s.follow){const t=end();if(t!=null&&Math.abs(box.scrollTop-t)>=1)box.scrollTop=t}else if(!box.scrollTop&&s.top)box.scrollTop=s.top;seen={sizes:sizes(),top:box.scrollTop}}paint()};
+const latest=()=>{s.follow=true;hand=0;o.latest?.();put()};
+/* a scroll is the person's: their wheel, finger, key or pointer on the box just before it, or a move inside an unchanged
+   box (find in page, a "show me" button). A box that changed its size, or was put back at its top, is not. */
+box.addEventListener('scroll',()=>{const t=end(),top=box.scrollTop;if(t==null)return;
+if(top>=t-8&&(!o.end||top<=t+8)){s.follow=true}
+else if(held||Date.now()-hand<700){s.follow=false;hand=Date.now()}
+else if(s.follow){if(seen&&seen.sizes===sizes()&&top>0&&top<seen.top-1)s.follow=false;else{put();return}}
+else if(!top&&s.top){put();return}
+s.top=top;seen={sizes:sizes(),top};paint()},{passive:true});
+for(const type of ['wheel','touchstart','touchmove','keydown','focusin'])box.addEventListener(type,()=>{hand=Date.now()},{passive:true,capture:true});
+box.addEventListener('pointerdown',e=>{if(e.target===box||e.target.classList?.contains('xterm-viewport')){held=true;hand=Date.now()}},{passive:true});  // its scroll bar
+if(typeof addEventListener==='function')addEventListener('pointerup',()=>{held=false},{passive:true});
+const watched=new WeakSet(),ro=typeof ResizeObserver==='function'?new ResizeObserver(()=>{if(box.isConnected){stayBoxes.add(box);box._stay.put()}}):null;
+const watch=()=>{if(!ro)return;for(const n of [box,...box.children])if(!watched.has(n)){watched.add(n);ro.observe(n)}};
+if(!stayMoves&&typeof MutationObserver==='function'&&document.documentElement){stayMoves=new MutationObserver(staySoon);stayMoves.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','open','class']})}
+box._stay={put:()=>{watch();put()},latest,paint,byHand:()=>held||Date.now()-hand<700,get following(){return s.follow}};
+stayBoxes.add(box);box._stay.put();return box._stay};
 function init(){menus();$$('details.menu-layer').forEach(layer);$$('input.switch').forEach(n=>n.setAttribute('role','switch'));$$('[role=tablist]').forEach(g=>$$('[role=tab]',g).forEach(b=>b.tabIndex=b.getAttribute('aria-selected')==='true'?0:-1))}
 document.addEventListener('DOMContentLoaded',()=>{init();fitSoon();tabRowsSoon();document.fonts?.ready?.then(tabRowsSoon);new MutationObserver(fitSoon).observe(document.body,{attributes:true});new MutationObserver(()=>{init();fitSoon();tabRowsSoon()}).observe(document.body,{childList:true,subtree:true})});
 })();

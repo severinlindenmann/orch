@@ -1088,6 +1088,7 @@ function reviewPanelRun(term, ticket) {
 }
 // After the paint: the panel's message box and terminal (each once per host; the paint leaves a mounted host alone)
 function mountReviewPanel(main) {
+  main.querySelectorAll('.review-panel-log').forEach(log => window.UI?.stayAtEnd?.(log));  // ORCH-6874: its newest line
   main.querySelectorAll('[data-review-chat-box]').forEach(host => {
     if (mounts.has(host) || !window.UI?.composer) return;
     const id = host.dataset.reviewChatBox, t = ticketOf(id), shared = typeof tcShared === 'function' && typeof tcGroupOf === 'function' && tcShared(tcGroupOf(t));

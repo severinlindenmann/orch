@@ -2675,7 +2675,9 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .review-ticket-tabs .btn,.review-ticket-h>.btn{white-space:nowrap;text-decoration:none}
 .review-ticket[data-tab=chat] .review-ticket-b,.review-ticket[data-tab=helper] .review-ticket-b{display:flex;flex-direction:column;min-height:0}
 .review-panel-chat{display:flex;flex-direction:column;gap:var(--s3);flex:1 1 auto;min-height:0}
-.review-panel-log{display:flex;flex-direction:column;gap:var(--s3);flex:1 1 auto;min-height:0}
+.review-panel-log{display:flex;flex-direction:column;gap:var(--s3);flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.review-panel-log>*{flex:none}
+@media (max-width:720px){.review-panel-log{max-height:60dvh}}/* a phone's panel stands in the page: the log scrolls in itself, so it opens at its newest line (ORCH-6874) */
 .review-panel-box{position:sticky;bottom:0;padding-top:var(--s2);background:var(--surface)}
 .review-panel-term{display:flex;flex-direction:column;flex:1 1 auto;min-height:calc(var(--s9) * 5)}
 @media (max-width:720px){.swipe-acts-row>.swipe-later kbd{display:none}}/* a phone has no keys: Later keeps the answers' row */

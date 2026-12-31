@@ -252,7 +252,7 @@ function roleChatPanel(t, data, openQs) {
     else window.orch.toast(typeof changeError === 'function' ? changeError(result) : 'Not saved. Try again.', 'error');
   };
   const next = data?.schedule?.next?.[0];
-  requestAnimationFrame(() => { const box = main.querySelector('[data-role-thread="' + t.id + '"]'); if (box && !box.dataset.scrolled) { box.scrollTop = box.scrollHeight; box.dataset.scrolled = '1'; } });
+  requestAnimationFrame(() => { const box = main.querySelector('[data-role-thread="' + t.id + '"]'); if (box) window.UI?.stayAtEnd?.(box); });
   return [thread, form, h('p', {className:'meta role-say-hint'}, next && !data?.schedule?.paused ? 'It reads this when it starts at ' + time(next) + '.' : 'It reads this when the next run starts.')];
 }
 function roleHeader(t, run, data, openQs, menu, tabs) {

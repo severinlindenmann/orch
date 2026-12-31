@@ -1775,7 +1775,7 @@ function conversationPane(t) {
     ? h('a', {className:'btn ghost sm', href:tcHash(t.id), 'data-key':'conversation-chat'}, iconEl('chat'), 'Write in Ticket chat') : null;
   const body = list.length ? conversationDays(t, list) : [emptyRow('Nothing said or done on this ticket yet.')];
   if (snapshot) return h('section', {className:'history-list', 'aria-label':'Conversation', 'data-key':'conversation-' + t.id}, body);
-  if (list.length && typeof setTimeout === 'function') setTimeout(() => conversationStick(t.id, list.length), 0);
+  if (list.length && typeof setTimeout === 'function') setTimeout(() => conversationStick(t.id), 0);
   return h('section', {className:'stack conversation', 'data-key':'conversation-wrap-' + t.id},
     h('div', {className:'history-list history-scroll fill', role:'log', tabindex:'0', 'aria-label':'Conversation, newest at the bottom', 'data-key':'conversation-' + t.id}, body),
     chat ? h('div', {className:'history-foot', 'data-key':'conversation-foot'}, h('span', {className:'meta'}, 'Newest at the bottom.'), chat) : null);
@@ -1793,19 +1793,12 @@ function conversationFit(box) {
     window.addEventListener('resize', () => { const b = document.querySelector('.history-scroll.fill'); if (b && b.getClientRects().length) conversationFit(b); }, {passive:true});
   }
 }
-// It opens at the newest line, and stays there when a new entry arrives, unless the person scrolled up to read.
-const convSeen = new Map();  // ticket id -> {n, up}
-function conversationStick(tid, n) {
+// It opens at the newest line and stays there (the kit's UI.stayAtEnd, ORCH-6874), unless the person scrolled up to read.
+function conversationStick(tid) {
   const box = typeof document === 'object' && document.querySelector('[data-key="conversation-' + CSS.escape(tid) + '"].history-scroll');
   if (!box || !box.getClientRects().length) return;
   conversationFit(box);
-  const seen = convSeen.get(tid) || {n:0, up:false};
-  if (!box._convBound) {
-    box._convBound = true;
-    box.addEventListener('scroll', () => { const s = convSeen.get(tid); if (s) s.up = box.scrollHeight - box.scrollTop - box.clientHeight > 24; }, {passive:true});
-  }
-  if (!box._convPlaced || seen.n !== n && !seen.up) { box.scrollTop = box.scrollHeight; box._convPlaced = true; }
-  convSeen.set(tid, {n, up:seen.up});
+  window.UI?.stayAtEnd?.(box);
 }
 // ORCH-777's Overview history moved to the Conversation (above); what stays here is the rule for the files that came
 // with the request.
