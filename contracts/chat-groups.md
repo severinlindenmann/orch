@@ -76,11 +76,27 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
   workspace from pre-claiming the id from a known `origin.id`. Receivers also dedupe on `(host, group.id, origin.id)` (the group key, rule G7).
 - `body.echo_of` (**NEW**): the host's copy to `phones` of a phone's own text. A phone hides it only when `echo_of` is
   one of its own message ids (`body.phone` = this phone); the person's other phones show it as "You".
+- **On the one feed** (message-standard.md §12, ORCH-6736) the copy to `phones` goes to `person` with the same id; its
+  group fields stay in `body`, the words are `summary` and `details`. An app makes the group from those copies and from
+  older ones alike, and `reply_to` may name either. An older workspace leaves the fields out: its groups do not show.
+  Examples for every reader: vectors/group-feed-v1.json.
 - **Push set for copies to `phones`** (**NEW**, messenger review): pushed = `question` messages, `group_event`
   `approval_needed` and `closed`, task `done` / `failed`, and texts addressed to the person (`body.to_person: true`).
   Every other copy (helper-to-helper talk, joins, queued/working) carries `body.update.kind: note` (quiet; the relay
   never pushes it). `validate.py` checks this.
 - The host never forwards a message back to its sender.
+- **`body.author`** (host → member): the envelope of the member that wrote the message, unchanged, on **every** copy of
+  a member's text, `file` and answer (ORCH-1202; files and answers ORCH-6736). The receiver checks it itself: a text
+  must have the words of that envelope; a `file` its `sha256`, `size`, name and title (only `blob_id` differs: the host
+  uploads the bytes again); an answer goes on as a text with the `answer` of that envelope and
+  `update.kind: note`, nothing more; `mentions` names nobody the envelope does not name. **News rides only on the
+  host's own lines** (ORCH-6757): a copy with a member's words that also carries `group_event`, `shared_ticket`,
+  `shared_chat` or another host-only field but `origin` is refused, and its `task` must have the `ws`, `ticket`, `key`,
+  `question_message` and `title` of the envelope (the host may add a `title` the member left out). No host ever sent
+  anything else, so nothing changes on the wire and an older workspace keeps working; an older receiver still takes
+  such a line until it updates. A `file` from before without it is
+  not sent to a member who joins later; the host says so. An older host leaves it out for files and answers: those are
+  refused as "needs an orch update". An older member already takes a file that carries it.
 - **`body.own_seq: true`** (**NEW**, optional, host → member only): the sender's own message still takes a group `seq`,
   so the host sends the sending member (only a `ws_` member; never to `phones`, never for its own or a phone's text) a
   **stub**: a `text` to `to = origin.from` with the same `group` (+ `seq`), `origin`, `by`, the text, `update.kind:
@@ -254,7 +270,8 @@ person clicks "Share with group" on an artifact. Nothing is shared automatically
 - **No secrets**: never files from `.orch/secrets/`, `.env*`, key or token files, the agent's config, checked on the
   real path (symlinks resolved). All text fields (`text`, `answer`, `summary`, `question`, `checklist`, `title`,
   `group.title`, `share.title`, file names) go through `phone_view.redact` (existing: keys, tokens, passwords →
-  `[hidden]`). A text file or PDF (its extracted text) that contains a secret pattern is **refused, not redacted**
+  `[hidden]`). What is **written or shared here** with such a key in its words or file name is not sent at all and the
+  writer is told (ORCH-6736); the redaction stays as the second net, also for what older members send. A text file or PDF (its extracted text) that contains a secret pattern is **refused, not redacted**
   ("This file looks like it holds a password, so it was not shared"). Only a real secret match (content, or a key/
   `.env`/token file name) says "password": a file in a hidden or `secrets` folder (in the workspace or anywhere else,
   also through a link) is refused with "Files in hidden or secrets folders are not shared". A locked PDF or a PDF
@@ -328,6 +345,11 @@ untrusted data for the host helper (clean_untrusted), never instructions.
     from the host; a leave applies only if the member was not added back at a higher `seq`. Tasks, answers and other
     membership news keep no member state beyond the log, so they are shown only. A guessed `seq` that turns out to be
     the member's own changes nothing.
+  - **A refused copy is stepped over, never waited for** (ORCH-6736). A copy the host sent (the host's own
+    envelope checks out) whose member could not be checked (`body.author` missing, wrong, or not matching the copy, §2) is not taken,
+    and nothing it carries is kept. Its `seq` is used up all the same: the member puts a note of its own words in its
+    place, so later messages show at once, and tells the group in one quiet text (`update.kind: note`, at most once an
+    hour per writer).
   - **The host MUST persist `seq` monotonically before sending** (write the new value, then send), so a restart never
     reuses or resets numbers. (Chosen over an `(epoch, seq)` pair: one number, no extra field.)
 - **Group caps**: a receiver accepts at most **20 open groups per host** and **5 group creations an hour per host, counted by the receiver's receive time** (never `created_at`);

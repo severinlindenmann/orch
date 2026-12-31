@@ -772,7 +772,8 @@ def _waits_for_ok(root: Path, e: dict) -> tuple[str, str | None]:
         whole = False
     if raw.get("url"):
         parts = urlsplit(where)  # an https address without a login in it: mcplist.shape took it
-        whole = whole and not (parts.query or parts.fragment)
+        # nor does this page name the scopes its sign-in asks for (ORCH-4563): orch mcp list does
+        whole = whole and not (parts.query or parts.fragment or raw.get("scopes"))
         place = where.removeprefix("https://").rstrip("/") if whole else parts.netloc
         words = f"It is a web service at {place}."
     else:

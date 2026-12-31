@@ -142,7 +142,8 @@ def _answered_ticket_why(root: Path, msg: dict) -> tuple[str, bool, str] | None:
         return topic, False, "their_ticket"
     # an answer (a reply link, or the sender's own ticket key) that reached none of ours: the one ticket
     # waiting on this workspace; a fresh message with neither stays in General (ORCH-1762)
-    if msg.get("reply_to") or msg.get("ticket"):
+    # ORCH-6779: never when its reply link names a message of ours: we know who asked, and it was not that one
+    if (msg.get("reply_to") or msg.get("ticket")) and _sent_line(root, msg) is None:
         asked = _waiting_on(root, frm)
         if asked and not _about_another(root, asked, msg):
             return asked, False, "waiting"
@@ -726,16 +727,27 @@ HELLO_WHY = "only a hello"
 CHAT_ANSWER_WHY = "it answers what your person wrote in Chat"
 
 
-def _asked_without_ticket(root: Path, msg: dict) -> dict | None:
-    """ORCH-5124: the message of ours this text answers (its reply link), when we sent it to that workspace
-    for no ticket (from Chat, or `orch relay send` with none): the sent log's line, else None."""
+def _sent_line(root: Path, msg: dict) -> dict | None:
+    """The sent log's line of the message of ours to that workspace which `msg` answers (its reply link)."""
     rt = msg.get("reply_to")
     if not isinstance(rt, str) or not rt:
         return None
     from orch import relay_view
 
     e = next((x for x in reversed(relay_view._sent(root)) if x.get("id") == rt), None)
-    if e is None or e.get("to") != msg["from"] or e.get("type") != "text" or e.get("update"):
+    return e if e is not None and e.get("to") == msg["from"] else None
+
+
+def _asked_without_ticket(root: Path, msg: dict) -> dict | None:
+    """ORCH-5124: the message of ours this text answers (its reply link), when we sent it to that workspace
+    for no ticket (from Chat, or `orch relay send` with none): the sent log's line, else None.
+    ORCH-6779: a task or start handed over for no ticket counts too: its result, its files and a question
+    about it. A file that answers a text stays a request (docs/relay.md)."""
+    e = _sent_line(root, msg)
+    if e is None or e.get("update"):
+        return None
+    task = e.get("type") in ("delegate", "start")
+    if not task and (e.get("type") != "text" or msg.get("type") != "text"):
         return None
     had = e.get("ticket")
     return e if not isinstance(had, str) or relay._is_general(root, had) else None
@@ -801,6 +813,13 @@ def open_asks(root: Path, to: str, only: str | None = None) -> list[tuple[str, d
     return out
 
 
+def _note_came_back(root: Path, msg: dict) -> None:
+    """A task we handed over: its result came back, or its helper there could not start."""
+    if msg.get("type") == "text" and (kind := _update_kind(msg["body"])) in ("result", "failure"):
+        with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+            relay._note_task_state(root, msg, "result" if kind == "result" else "failed")
+
+
 def _stays_in_chat(root: Path, msg: dict, who: str, why: str) -> tuple[str, None]:
     """ORCH-5124: the text stays a line of the Chat conversation with its workspace: unread there until the
     person opens it, with Move under it. No ticket, no card, no helper, and no receipt: the sender sees
@@ -853,16 +872,17 @@ def _route_peer_text(
     hit = (force, False, "put") if force else _answered_ticket_why(root, msg)
     is_file = msg.get("type") == "file"
     answers = False
-    if not force and not is_file and (hit is None or hit[2] == "waiting"):
-        # "waiting" is a guess (the one open ticket that wrote to them): a reply link that names a text we
-        # sent for no ticket says where the answer belongs, so it wins over the guess
+    if not force and hit is None:
         if (asked := _asked_without_ticket(root, msg)) is not None:
-            # ORCH-5124: the answer to a text sent for no ticket lands where it was asked, in Chat: never a
-            # new request. A person asked: they read it in the conversation. A helper asked: the Chat helper
+            # ORCH-5124: the answer to what was sent for no ticket lands where it was asked, in Chat: never
+            # a new request. A person asked: they read it in the conversation. A helper asked: the Chat helper
+            if asked.get("given_by") == "person":  # a task (ORCH-6779)
+                _note_came_back(root, msg)
+                return _stays_in_chat(root, msg, who, landed_why("answer"))
             if asked.get("by") == "person":
                 return _stays_in_chat(root, msg, who, CHAT_ANSWER_WHY)
             hit, answers = (tickets.ensure_general(root, by), True, "chat"), True
-        elif hit is None and _typed_line(msg):
+        elif _typed_line(msg):
             # the one open ticket that waits on them takes it as their answer; else it is a chat line
             if (waits := _asking_ticket(root, frm)) is None:
                 return _stays_in_chat(root, msg, who, CHAT_LINE_WHY)
@@ -1077,10 +1097,7 @@ def _route_peer_text(
                 data[mid]["accepted"] = True  # until a helper has read it (relayask.tell_working)
 
     relay._pickups_edit(root, add)
-    if not is_file and (kind := _update_kind(body)) in ("result", "failure"):
-        # a task we handed over: its result came back, or its helper there could not start
-        with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
-            relay._note_task_state(root, msg, "result" if kind == "result" else "failed")
+    _note_came_back(root, msg)
     if general:
         note = "picked up in Chat" + (f", no helper started: {LOOP_WHY}" if loop else "")
     elif new:

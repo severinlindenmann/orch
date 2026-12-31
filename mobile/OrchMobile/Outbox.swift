@@ -680,6 +680,12 @@ final class Outbox {
         }
         save()
     }
+    /// A server from before ORCH-6736 does not take an answer to a line that came on the one feed, where a group's lines
+    /// are. Its own words are for programs ("`reply_to` must be ..."): this says what to do.
+    nonisolated static func refusal(_ status: Int, _ message: String, answers: Bool) -> String {
+        guard status == 422, answers, message.hasPrefix("`reply_to`") else { return message }
+        return "Your server does not know the message you answer. Ask its admin to update it, then try again."
+    }
     /// Refused: the message is marked, and so is the answer that waits for its files. The event names the answer then.
     private func refuse(_ id: String, status: Int, message: String) -> Event {
         let waiting = answer(after: id)?.clientId
@@ -856,7 +862,7 @@ final class Outbox {
                         pass.events.append(.answerTaken(clientId: id, questionMessageId: item.questionMessageId ?? "", message: message)); discard(id)
                     } else if item.kind == .answer && status == 409 && code == "taken_back" {
                         pass.events.append(.questionTakenBack(clientId: id, questionMessageId: item.questionMessageId ?? "", message: message)); discard(id)
-                    } else { pass.events.append(refuse(id, status: status, message: message)) }
+                    } else { pass.events.append(refuse(id, status: status, message: Self.refusal(status, message, answers: item.replyTo != nil))) }
                 case .badLink: break
                 }
             } catch is URLError { pass.stop(.offline); return }

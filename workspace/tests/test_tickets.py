@@ -1354,3 +1354,18 @@ def test_done_when_is_not_split_at_an_abbreviation():
         _t([_c("c1", covers="Order no. 4711 is sent")], done_when="Order no. 4711 is sent")
     )
     assert ps["uncovered"] == []
+
+
+def test_done_when_list_numbers_are_no_parts():
+    """Issue 7402: "1." became a part of its own, which no task can cover, so Review was refused twice."""
+    dw = "1. A helper changes no other ticket. 2. The docs say so.\n3. A test is green; 4. No file is lost"
+    assert tickets.done_when_parts(dw) == [
+        "A helper changes no other ticket.",
+        "The docs say so.",
+        "A test is green",
+        "No file is lost",  # still first word "No": a guard, never asked for
+    ]
+    proven = ["A helper changes no other ticket", "The docs say so", "A test is green"]
+    ps = tickets.proof_state(_t([_c("c1", proves=proven)], done_when=dw))
+    assert ps["uncovered"] == []
+    assert tickets.done_when_parts("The port is 8780. Then stop.") == ["The port is 8780.", "Then stop."]

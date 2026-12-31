@@ -273,6 +273,17 @@
     return c.length > 40 ? c.slice(0, 39).join('') + '…' : t;
   }
 
+  // The host's group texts that came through the one feed (orch.msg/2, ORCH-6736), in the form groupsOf reads. The words
+  // are the summary and what the sender left of the text; a cut summary stands whole in the details.
+  function groupText(m) {
+    const s = m.summary || '', d = m.details || '';
+    return !d ? (s === '(no text)' ? '' : s) : s.endsWith('…') ? d : s + '\n' + d;
+  }
+  const groupBody = (m) => (m && m.kind === 'message' && m.body && m.body.group && typeof m.body.group === 'object' ? m.body : null);
+  function groupItems(rows) {
+    return (rows || []).filter(groupBody).map((m) => ({ message: { id: m.id, from: m.from, to: m.to, ticket: (m.ticket || {}).id, created_at: m.created_at, body: { ...m.body, text: groupText(m) } } }));
+  }
+
   // The groups of a list of phone texts (newest or oldest first, any order): kept messages per group in seq order
   // (texts without seq by time, after the seq they follow), its newest copy's title and members, closed or not.
   // workspaces: {ws id: name} of this browser's list. own: this device's id, or the ids of all devices of its person
@@ -359,7 +370,7 @@
   }
   function groupReplyTo(group) {
     if (!group || group.closed) return null;
-    for (let i = group.lines.length - 1; i >= 0; i--) { const l = group.lines[i]; if (l.from === group.host && l.to === 'phones') return l.id; }
+    for (let i = group.lines.length - 1; i >= 0; i--) { const l = group.lines[i]; if (l.from === group.host && (l.to === 'phones' || l.to === 'person')) return l.id; }
     return null;
   }
 
@@ -453,6 +464,10 @@
   // else null = not known here), its pins as Start tiles, and a plain link to its dashboard on its own computer
   // while it is online and sent its port. `needsOf(id)` gives the count or null. `hidden`: the person hid it (ORCH-4525),
   // it stands under Hidden (N) and still counts in the summary line, so nothing that waits is lost.
+  // Why there is nothing to open (ORCH-6781). `places`: every workspace the person has a right on, null when the relay did not say.
+  const noWorkspace = (places) => (Array.isArray(places) && !places.length
+    ? { title: 'No workspace yet', text: 'Your relay admin gives you the workspaces you may open.' }
+    : { title: 'No workspace is open for the web app yet', text: 'Your relay admin turns it on for a workspace.' });
   function placeRows(places, needsOf) {
     const rows = (Array.isArray(places) ? places : []).slice(0, 200).filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string').map((p) => {
       const dash = dashboardUrl(p.dashboard_url), online = p.online === true;
@@ -550,9 +565,9 @@
   const isMark = (b) => !!b && !!((b.update && ['ack', 'working'].includes(b.update.kind)) || b.sorted);
 
   const api = { suggestion, oneFile, nextNeed, idleLists, stepWords, awayWords, NOT_REACHABLE, reviewSaid, topWord, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
-    groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
+    groupDrop, cleanName, groupText, groupBody, groupItems, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
-    feedbackText, locationOf, mapLink, canSpeak, refusedIds };
+    feedbackText, locationOf, mapLink, canSpeak, refusedIds, noWorkspace };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.OrchWebRules = api;
 })(typeof window !== 'undefined' ? window : globalThis);

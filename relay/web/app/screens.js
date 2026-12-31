@@ -81,7 +81,8 @@
     if (!D.loaded) return h + LOADING;
     // ORCH-4249: Your workspaces lists every right, also where the web app is off
     if (tab === 'start' && Array.isArray(D.places)) return h + startHtml();
-    if (!D.ws.length) return h + `<div class="empty-state"><span class="ico">${ic('chat', 20)}</span><strong>No workspace is open for the web app yet</strong><p>Your relay admin turns it on for a workspace.</p></div>`;
+    const none = R.noWorkspace(D.places);
+    if (!D.ws.length) return h + `<div class="empty-state"><span class="ico">${ic('chat', 20)}</span><strong>${none.title}</strong><p>${none.text}</p></div>`;
     if (F.filling && !F.kept) h += `<span class="badge" role="status" data-feed-loading><span class="dot working" aria-hidden="true"></span> Loading messages…</span>`;
     if (tab === 'chats') return h + chatsHtml() + groupsListHtml() + hiddenHereHtml();
     if (tab === 'tickets') return h + ticketsHtml();
@@ -227,6 +228,12 @@
     out.push(...outLines(t ? t.ws : ws, t ? t.ticket : null));
     for (const m of v2Of(ws, t ? t.ticket : null)) {
       if (m.kind === 'message' && ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // shown as the card's label
+      const g = R.groupBody(m), o = g && g.by === 'you' && g.origin; // the group's copy of a person's text (ORCH-6736): as above
+      if (o) {
+        const mine = o.from === 'dashboard' || isMine(o.from);
+        if (!D.messages.some((it) => it.message.id === o.id || it.message.id === g.echo_of)) out.push({ k: mine ? 'me' : 'other', at: m.created_at, text: R.groupText(m), id: m.id, who: SOMEONE, delivered: true });
+        continue;
+      }
       out.push({ k: 'v2', at: m.created_at, id: m.id, m });
     }
     const wsId = t ? t.ws : ws;
@@ -373,8 +380,8 @@
 
   // ---- new ticket ----
   function newPane() {
-    const can = shownWs(), pick = can.some((w) => w.id === V.newWs) ? V.newWs : (can.find(reachable) || can[0] || {}).id;
-    if (!can.length) return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><div class="grow"><h1>New ticket</h1></div></header><div class="b-scroll"><div class="empty-state">${D.ws.length ? '<strong>All workspaces are hidden in this browser</strong><p>Show one again at the end of Chats, then start a ticket there.</p>' : '<strong>No workspace is open for the web app yet</strong><p>Your relay admin turns it on for a workspace.</p>'}</div></div>`;
+    const none = R.noWorkspace(D.places), can = shownWs(), pick = can.some((w) => w.id === V.newWs) ? V.newWs : (can.find(reachable) || can[0] || {}).id;
+    if (!can.length) return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><div class="grow"><h1>New ticket</h1></div></header><div class="b-scroll"><div class="empty-state">${D.ws.length ? '<strong>All workspaces are hidden in this browser</strong><p>Show one again at the end of Chats, then start a ticket there.</p>' : `<strong>${none.title}</strong><p>${none.text}</p>`}</div></div>`;
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><div class="grow"><h1>New ticket</h1></div></header>
       <div class="b-scroll"><form class="x-col x-new" data-new>
         <fieldset class="x-fs"><legend>Workspace</legend><div class="pick-list x-picklist">${can.map((w) => `<label class="pick-row"><input type="radio" name="ws" value="${esc(w.id)}"${w.id === pick ? ' checked' : ''}><span class="grow"><strong>${esc(w.name)}</strong><br><span class="meta">${reachable(w) ? 'Online' : esc(presenceWord(w)) + '. It starts when the workspace is back.'}</span></span></label>`).join('')}</div></fieldset>

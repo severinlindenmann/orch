@@ -383,6 +383,14 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   module that names a secret), a colon, one quoted name (at most 40 characters of letters joined by `_ . -`), then at most closing marks
   and six lower-case words. A value with a digit, anything else after it, `TokenError` and `EncryptionKeyError` stay
   refused; a later `name: value` on the same line is still read. A short letters-only word there passes.
+- ORCH-6745: a place in orch's own code, as its logs name it (`cli_secret:_scan`, also with `orch.`, `.py` or a line
+  number), is no value when text is saved or sent (the phone view, and `orch secret scan` of anything but a git diff, keep the full rule): the module must be a file of orch and the word after the colon a function or class it
+  defines, written without a space or quotes and with only closing punctuation behind. It stays refused when a value may
+  follow: the function's name is a label itself (`runtoken:ticket_key: <value>`) or one of the next three words looks
+  like a value. Token patterns and stored
+  keys are still checked.
+- ORCH-6745: a finding of `orch secret scan` is the answer to the question, not a blocked command: it is not counted
+  in `refusals.jsonl`. A scan that could not run is, and so is a write or send the check blocks.
 - Never prints the matched text or a key's value. Kinds: `private-key`, `orch-token`, `api-key`, `github-token`,
   `gitlab-or-slack-token`, `aws-key`, `jwt`, `bearer-token`, `api-token`, `password-in-url`, `webhook-token`,
   `secret-value`, `stored-key`.

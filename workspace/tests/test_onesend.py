@@ -1269,3 +1269,76 @@ def test_an_agent_session_never_applies_a_person_only_answer(proj, run, conn, ne
     assert tickets.load(proj, tid)["status"] == "done" and len(tickets.list_all(proj)) == before + 1
     assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
     assert _round_states(conn, preq["id"]) == [("answered", "phone", None)]
+
+
+GROUP = {
+    "id": "grp_t_abc123",
+    "host": WS,
+    "title": "Car tax",
+    "seq": 4,
+    "members": [{"ws": WS, "name": "Pilatus"}, {"ws": "ws_reports001", "name": "Home"}],
+}
+
+
+def _group_copy(**body) -> dict:
+    return {
+        "schema": "orch.msg/1",
+        "id": "m_00000000000000g1",
+        "from": WS,
+        "to": "phones",
+        "type": "text",
+        "ticket": "t_abc123",
+        "created_at": "2026-12-30T10:00:00Z",
+        "body": {"group": GROUP, "by": "ws_reports001", "via": "helper", **body},
+    }
+
+
+def test_a_group_line_keeps_what_the_web_app_makes_the_group_from(proj):
+    """ORCH-6736: these fields were dropped on the way to `person`, so no group ever showed in the web app."""
+    more = {
+        "origin": {"id": "m_00000000000000g2", "from": "ws_reports001", "at": "2026-12-30T10:00:00Z"},
+        "task": {"id": "m_00000000000000g3", "ws": "ws_reports001", "status": "working", "title": "Find it"},
+        "group_event": {"kind": "created", "at": "2026-12-30T10:00:00Z"},
+        "mentions": ["ws_reports001"],
+        "echo_of": "m_00000000000000g2",
+        "phone": "ph_aaaaaaaaaa",
+        "update": {"kind": "note"},
+    }
+    # the envelope of a member and anything not on the list never reach the devices
+    m = onesend.to_person(
+        proj, _group_copy(text="Found it", author={"sig": "x"}, own_seq=True, surprise=1, **more)
+    )
+    assert (m["to"], m["kind"], m["id"], m["summary"]) == (
+        "person", "message", "m_00000000000000g1", "Found it",
+    )  # fmt: skip
+    assert m["body"] == {"group": GROUP, "by": "ws_reports001", "via": "helper", **more}
+
+
+def test_a_groups_file_is_a_line_with_its_file_not_only_a_ticket_page(proj):
+    view = {"title": "Car tax", "attachments": [{"kind": "file", "blob_id": "b_1", "name": "a.pdf"}]}
+    file = {"text": "The offer", "ticket_view": view, "update": {"kind": "note"}, "shared_files": ["b_1"]}
+    m = onesend.to_person(proj, _group_copy(**file))
+    assert (
+        m["kind"] == "message" and m["body"]["shared_files"] == ["b_1"] and m["body"]["ticket_view"] == view
+    )
+    # a page without a group stays the state of its ticket
+    plain = _group_copy(**file)
+    plain["body"].pop("group")
+    assert onesend.to_person(proj, plain)["kind"] == "state"
+
+
+def test_a_text_that_is_no_group_line_carries_no_group_field(proj):
+    m = _group_copy(text="Hi")
+    m["body"].pop("group")
+    assert "by" not in (onesend.to_person(proj, m).get("body") or {})
+
+
+GROUP_FEED = json.loads((_C / "vectors" / "group-feed-v1.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize(
+    "case", [c for c in GROUP_FEED if "v1" in c], ids=[c["name"] for c in GROUP_FEED if "v1" in c]
+)
+def test_a_groups_line_on_the_feed_is_the_contracts_example(proj, case):
+    """ORCH-6756: web app and phone app replay `item`, so it must be what this workspace really sends."""
+    assert onesend.to_person(proj, case["v1"]) == case["item"]

@@ -438,6 +438,22 @@ def test_moving_a_server_in_again_keeps_its_blocked_tools(proj, person):
     assert mcplist.handed(proj)["drive"]["blocked_tools"] == ["create_file"]
 
 
+def test_moving_a_server_in_again_keeps_its_scopes(proj, person):
+    """ORCH-4563: its sign-in never asks for more because the tool's own entry is moved in again."""
+    mcplist.add(proj, "drive", url="https://d.example/mcp", scope=["drive.readonly"])
+    _claude({"drive": {"url": "https://d.example/mcp"}})
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    assert mcplist.handed(proj)["drive"]["scopes"] == ["drive.readonly"]
+
+
+def test_scopes_named_in_the_tool_move_too(proj, person, capsys):
+    """ORCH-4563: a sign-in here never asks for more than the tool's own did."""
+    _claude({"drive": {"url": "https://d.example/mcp", "scopes": ["drive.readonly"]}})
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    assert "Sign-in asks only for: drive.readonly" in capsys.readouterr().out
+    assert mcplist.handed(proj)["drive"]["scopes"] == ["drive.readonly"]
+
+
 def test_tools_turned_off_in_the_tool_move_as_blocked_tools(proj, person, capsys):
     """ORCH-5410: a tool's `disabled_tools` of exact names is the limit orch keeps as blocked_tools."""
     _codex(

@@ -1137,10 +1137,18 @@ def _judge_annotated(t: str, hit, start: int, code: bool | str, before: str, tes
     return _judge(before + tail, bare, at, code, before, test)
 
 
+def _code_place(name: str, t: str, start: int) -> re.Match[str] | None:
+    from orch import secretplaces  # only when a secret name has a value: every command loads this file
+
+    return secretplaces.code_place(name, t, start)
+
+
 def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bool = False) -> bool:
     """Is one `name: value` hit of the line t (the value at t[start:]) a secret? before: the line up to the
     secret name. test: the line is in a test file (is_test)."""
     name, sep = hit.group(1), hit.group(2).strip()
+    if sep == ":" and _code_place(name, t, start) is not None:
+        return False
     words = re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
     if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
@@ -1283,6 +1291,8 @@ def _kv_value_at(t: str, code: bool | str = False, test: bool = False) -> int | 
             return pos + start
         # ${API_TOKEN:-}, auth::Token: no new name inside a reference or a quoted type
         ref = None if code is True else _REF_AT.match(t, pos + start) or _CODE_TYPE.match(t, pos + start)
+        # a code place is one thing: its function's name and line number are no `name: value` of their own
+        ref = _code_place(hit.group(1), t, pos + start) or ref
         pos = ref.end() if ref is not None else pos + max(start, 1)
     return -1  # a line with that many secret names is not judged one by one: it counts (fail closed)
 

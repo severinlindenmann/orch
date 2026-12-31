@@ -18,8 +18,9 @@ Steps, each a test in test_mcpsignin.py:
    loopback address and used again while that port is free. With an https return address (mcpreturn.py,
    contracts/mcp-return.md) a client description can take the registration's place.
 4. S256 PKCE only (refused when the metadata lists methods without S256), a random state, the resource
-   indicator (RFC 8707) = the server's address, the scopes from the 401 or the resource metadata. Google only:
-   access_type=offline and prompt=consent, or the sign-in could not be renewed.
+   indicator (RFC 8707) = the server's address, the scopes the entry names (`orch mcp add --scope`), else
+   those from the 401 or the resource metadata. Google only: access_type=offline and prompt=consent, or the
+   sign-in could not be renewed.
 5. The answer: state compared in constant time, `iss` checked when present or announced (RFC 9207), the code
    exchanged once at the token endpoint; Bearer tokens only.
 Every address orch talks to is https (the loopback callback is the only http one), redirects are never
@@ -254,9 +255,10 @@ def server_metadata(issuer: str) -> dict | None:
     return None
 
 
-def discover(server_url: str) -> dict:
+def discover(server_url: str, chosen: list[str] | None = None) -> dict:
     """Where and how to sign in to one MCP server: {issuer, authorization_endpoint, token_endpoint,
-    registration_endpoint, client_document, scope, resource, iss_param, auth_methods}."""
+    registration_endpoint, client_document, scope, resource, iss_param, auth_methods}. chosen: the scopes the
+    entry names; asked for instead of everything the server lists."""
     probe = _probe(server_url)
     is_open = bool(probe.get("status")) and probe["status"] < 300
     # Google's servers answer the first call openly, a token is for the tools: what they publish counts
@@ -290,7 +292,8 @@ def discover(server_url: str) -> dict:
         raise Refused(
             "The sign-in server does not offer the safe sign-in method (PKCE S256). orch did not sign in."
         )
-    scope = probe.get("scope") or " ".join(s for s in scopes if isinstance(s, str) and " " not in s)
+    scope = " ".join(chosen or []) or probe.get("scope")
+    scope = scope or " ".join(s for s in scopes if isinstance(s, str) and " " not in s)
     # whose account it is: asked for only next to the server's own scopes (alone it would replace its default)
     # and only when the sign-in server offers both
     offered = meta.get("scopes_supported") if isinstance(meta.get("scopes_supported"), list) else []
@@ -505,7 +508,8 @@ def start(
         raise Refused(
             f"{name} is a program, not an address: give it a key with orch mcp signin {name} --token"
         )
-    meta = discover(t["server"]["url"])
+    chosen = t["server"].get("scopes") or []
+    meta = discover(t["server"]["url"], chosen)
     if via and not meta.get(
         "pkce"
     ):  # the code passes other computers: it must be worthless without the verifier
@@ -573,6 +577,7 @@ def start(
                 "verifier": verifier,
                 "meta": meta,
                 "client": client,
+                "chosen": chosen,
                 "created": time.time(),
             },
         )
@@ -629,7 +634,12 @@ def finish(root: Path, name: str, address: str, *, hold: bool = False) -> dict:
     if not one.get("code"):
         raise Refused("This address holds no sign-in answer. Paste the whole address the browser shows.")
     t = mcpsignin.target(root, name)
-    if t["source"] != pend["source"] or t["where"] != pend["where"]:
+    chosen = pend.get("chosen") or []
+    if (
+        t["source"] != pend["source"]
+        or t["where"] != pend["where"]
+        or not mcpsignin.same_scopes(chosen, t["scopes"])
+    ):
         mcpsignin.pending_drop(root, name, pend["state"])
         raise Refused(f"{name} changed during the sign-in. Start again.")
     client = pend["client"]
@@ -656,6 +666,7 @@ def finish(root: Path, name: str, address: str, *, hold: bool = False) -> dict:
         "token_endpoint": meta["token_endpoint"],
         "resource": meta["resource"],
         "scope": meta.get("scope"),
+        "chosen": chosen,
         "client_id": client["client_id"],
         "client_secret": client.get("client_secret"),
         "auth_methods": meta.get("auth_methods") or [],
