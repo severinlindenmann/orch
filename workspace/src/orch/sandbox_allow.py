@@ -335,11 +335,17 @@ def _file() -> Path:
     return addons.home() / FILE
 
 
-def _doc() -> dict:
-    """{} when it is not there or cannot be read: then nothing more than the limits is open."""
+def _doc(shown: Path | None = None) -> dict:
+    """{} when it is not there or cannot be read: then nothing more than the limits is open. `shown`: the
+    workspace of a read that asks for every ticket (the orch folder is then worked out once per pass)."""
     global _SEEN
     try:
-        p = _file()
+        if shown is None:
+            p = _file()
+        else:
+            from orch import ticketindex
+
+            p = ticketindex.orch_home(shown) / FILE
         st = p.stat()
         mark = (str(p), st.st_mtime_ns, st.st_size, st.st_ino)
         if _SEEN[0] != mark:  # the page asks for every ticket
@@ -389,7 +395,7 @@ def allowed(root: Path, tid: str) -> list[dict]:
     """What this ticket holds now. A ticket that is over holds nothing, also when it is opened again."""
     from orch import tickets
 
-    rows = _rows(_doc(), root, tid)
+    rows = _rows(_doc(root), root, tid)
     if not rows:
         return []
     try:

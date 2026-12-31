@@ -340,12 +340,14 @@ def outbox_list(root: Path) -> list[dict]:
 def drop_from_outbox(root: Path, drop) -> list[str]:
     """Delete the messages still waiting in .orch/outbox/ for which `drop(message)` is true (e.g. copies for
     a workspace that was removed from a group). Returns the ids deleted. Unreadable entries are left alone."""
+    from orch import procs
+
     gone = []
     for item in relay.outbox_list(root):
         p = _outbox(root) / f"{item['id']}.json"
         m = net.read_json(p, None)
         if isinstance(m, dict) and drop(m):
-            p.unlink(missing_ok=True)
+            procs.unlink(p)
             gone.append(item["id"])
     return gone
 
@@ -466,6 +468,8 @@ def _scan_view(msg: dict) -> dict:
 
 def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
     """resend_outbox without applying allow answers; also returns the relay's refusal per dropped id."""
+    from orch import procs
+
     res: dict = {"sent": [], "waiting": [], "dropped": [], "failed": []}
     errors: dict[str, Refused] = {}
     items = relay.outbox_list(root)
@@ -488,14 +492,17 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                         res["waiting"].append(m["id"])
                         continue
                     res["dropped"].append({"id": m["id"], "reason": why})
-                    p.unlink(missing_ok=True)
+                    procs.unlink(p)
                     continue
                 # every field, as decoded (escapes, signed bytes)
                 relay.scan_outgoing(root, _for_scan(root, _scan_view(msg), msg.get("to")))
                 from orch import msgtrust
 
                 # waited past its hour (ORCH-3711): signed again, else the receiver drops it as expired
-                queued = p.lstat().st_mtime_ns // 1_000_000  # first saved: kept by every re-signing
+                try:
+                    queued = p.lstat().st_mtime_ns // 1_000_000  # first saved: kept by every re-signing
+                except FileNotFoundError:
+                    continue  # ORCH-6818: another command sent or removed it since it was read
                 if (fresh := msgtrust.reseal_expiring(root, msg, queued_ms=queued)) is not None:
                     raw = json.dumps(fresh).encode("utf-8")
                     _replace_outbox(p, raw)
@@ -503,6 +510,8 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
             else:
                 secretscan.refuse_if_secret(raw, "message", root)  # not a message we know: scan the bytes
         except Refused as e:
+            if not p.exists():
+                continue  # ORCH-6818: another command dealt with it meanwhile; nothing to report here
             if getattr(e, "unchecked", False) and _queued_recently(p):
                 # the check itself could not run (nothing was found): it waits for the next try, as its
                 # own words say ("Try again"). Before, it was deleted like a message with a secret in it
@@ -510,7 +519,7 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                 continue
             res["failed"].append({"id": m["id"], "reason": str(e)})
             _record_not_sent(root, m["id"], str(e))
-            p.unlink(missing_ok=True)  # a secret is not kept on disk for another try
+            procs.unlink(p)  # a secret is not kept on disk for another try
             continue
         try:
             relay._post_message(root, raw)
@@ -534,7 +543,7 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
         else:
             _record_posted(root, m["id"])
             res["sent"].append(m["id"])
-        p.unlink(missing_ok=True)
+        procs.unlink(p)
     if not res["waiting"] and "problem" not in res:
         _set_problem(root, None)  # nothing is blocked any more
     return res, errors

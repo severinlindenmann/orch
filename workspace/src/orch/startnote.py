@@ -449,10 +449,10 @@ _ON: tuple[tuple | None, bool] = (None, False)
 def shown_counts(root: Path) -> bool:
     """`counts` for what reads every ticket (a list, a page): read once while the settings stay."""
     global _ON
-    from orch import addons
+    from orch import ticketindex
 
     try:
-        p = addons.home() / "sandbox.json"
+        p = ticketindex.orch_home(root) / "sandbox.json"
         st = p.stat()
         mark = (str(root), str(p), st.st_mtime_ns, st.st_size, st.st_ino)
     except FileNotFoundError:
