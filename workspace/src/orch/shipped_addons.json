@@ -1965,6 +1965,11 @@
      "refs",
      "ext.pull-requests"
     ]
+   },
+   "start-queue": {
+    "summary": "Start the merge queue again after it stopped",
+    "who": "people",
+    "writes": []
    }
   },
   "agents_block": "skills/orch-pull-requests/AGENTS-block.md",

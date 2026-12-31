@@ -23,6 +23,14 @@ if(attention.length){
  attention.forEach(source=>{const row=document.createElement('div');row.className='list-row';const main=document.createElement('div');main.className='grow';const link=source.querySelector('.cell-main a');if(link)main.append(link.cloneNode(true));const words=document.createElement('p');words.className='meta';words.textContent=source.querySelector('.cell-long').textContent;main.append(words);row.append(main);section.append(row);});
  loaded.prepend(section);
 }
+if(new URLSearchParams(location.search).get('stopped')==='1'){
+ // ORCH-6915: nothing runs the queue: the sentence and one button below it
+ const stage=loaded.querySelector('.flow-stage.active');stage.classList.replace('active','t-warn');
+ stage.querySelector('.flow-value').textContent='Nothing right now';
+ const again=document.createElement('button');again.type='button';again.className='btn outline sm';again.textContent='Start it again';
+ const said=stage.querySelector('.flow-text');said.textContent='The merge queue has stopped.';
+ stage.replaceChildren(stage.querySelector('.flow-head'),said,again);
+}
 if(new URLSearchParams(location.search).get('checking')==='1'){
  const stage=loaded.querySelector('.flow-stage.active');stage.querySelector('.flow-value').textContent='Checking 1 pull request';
  const links=stage.querySelectorAll('.flow-items a');links.forEach((a,i)=>{if(i)a.remove();});

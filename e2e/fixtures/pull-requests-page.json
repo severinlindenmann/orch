@@ -4,7 +4,8 @@
   "acts": [
    "group-check",
    "group-size",
-   "refresh"
+   "refresh",
+   "start-queue"
   ],
   "dashboard": {
    "icon": "check",

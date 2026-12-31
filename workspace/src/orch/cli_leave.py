@@ -359,7 +359,8 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
 
 
 def helper_checks(root: Path) -> list[dict]:
-    """The person's own helpers whose program is gone: none of them can start (ORCH-5111)."""
+    """No helper tool on this computer at all (ORCH-6915), and the person's own helpers whose program is gone:
+    none of them can start (ORCH-5111)."""
     from orch import config
 
     rows = []
@@ -367,6 +368,10 @@ def helper_checks(root: Path) -> list[dict]:
         names = sorted(config.agent_entries(root))
     except (Refused, OSError, ValueError):
         return []
+    if not names and not any(a["found"] for a in adapters.detect(versions=False)):
+        page, cmd = "pick it in Settings > Your helper.", "run: orch config set workspace.agent <name>"
+        fix = f"Install one, then {page if _page_on(root) else cmd}"
+        rows.append(_row("helper tool", False, "No helper tool is found on this computer.", fix))
     for name in names:
         try:
             a = adapters.load(name, root)

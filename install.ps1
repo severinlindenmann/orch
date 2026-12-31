@@ -275,11 +275,19 @@ if ($foundPath -and [IO.Path]::ChangeExtension($foundPath, $null) -ieq [IO.Path]
     $run = "orch"
     $go = "Open a new terminal, go to your project folder and run"
 } else {
-    $what = if ($foundPath) { "starts another orch ($foundPath)" } elseif ($found) { "starts a PowerShell $("$($found.CommandType)".ToLower()) named orch" } else { "finds no orch" }
-    $still = if ($found) { "keeps starting the other one" } else { "finds nothing" }
-    Write-Host "Typing orch in this window $what, not the one just installed: $orchRun"
-    Write-Host "Start it by its full path, as below: that is safe, works in any PowerShell window and changes nothing on this computer."
-    Write-Host "Typing just orch $still until your Path lists $(Split-Path $orchRun) before any other orch."
+    if ($found) {
+        $what = if ($foundPath) { "starts another orch ($foundPath)" } else { "starts a PowerShell $("$($found.CommandType)".ToLower()) named orch" }
+        Write-Host "Typing orch in this window $what, not the one just installed: $orchRun"
+        Write-Host "Start it by its full path, as below: that is safe, works in any PowerShell window and changes nothing on this computer."
+        Write-Host "Typing just orch keeps starting the other one until your Path lists $(Split-Path $orchRun) before any other orch."
+    } else {
+        # uv was here before orch and its folder is not on the Path (ORCH-6915): the one command that puts it there.
+        # The person runs it, never this installer.
+        Write-Host "To start it by typing just orch, run this once:"
+        Write-Host "  uv tool update-shell"
+        Write-Host "Then open a new window."
+        Write-Host "Or start it by its full path, which changes nothing here."
+    }
     # A single-quoted path keeps spaces, umlauts and `$ as typed; every kind of apostrophe in it is doubled.
     $run = "& '" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($orchRun) + "'"
     $go = "Go to your project folder and run"
