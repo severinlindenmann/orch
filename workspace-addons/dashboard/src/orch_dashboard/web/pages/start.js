@@ -40,6 +40,8 @@ function startSessions(id, ran = true) {
   startAsk.add(id);
   return hit?.data || null;
 }
+// Somebody is back on the page (app.js): the next draw asks again; the lists held stay on screen until then.
+function startSessionsOld() { startSess.forEach(hit => { hit.at = 0; }); }
 // ORCH-4273: the buttons of one draw ask together, in reads of up to 10 tickets (GET /api/sessions/many): one read per
 // row (about 26 on a Tickets list open) queued behind the browser's six connections and held the list's reopen. Reads
 // of 10 keep a first open filling in row by row while the server reads lists it has not kept.

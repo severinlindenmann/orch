@@ -561,6 +561,18 @@ def test_an_untouched_page_reads_every_file_only_when_a_folder_moved(tmp_path, m
         rev.close()
 
 
+def test_somebody_back_just_before_the_rest_begins_is_not_missed(tmp_path):
+    rev = Counted(_ws(tmp_path))
+    rev.clients = 1
+    rev.look_again()  # the watcher is between its look and its rest: nobody waits on the condition yet
+    began = time.monotonic()
+    rev._pause(30)
+    assert time.monotonic() - began < 5
+    assert not rev.again, "for one rest only"
+    rev.clients = 0
+    rev.close()
+
+
 def test_somebody_coming_back_ends_the_watchers_long_rest(tmp_path, monkeypatch):
     """ORCH-6800: the watcher rests up to IDLE_MOST while nobody acts; a person who comes back does not wait for it."""
     monkeypatch.setattr(events, "IDLE_FACTOR", 1e9)

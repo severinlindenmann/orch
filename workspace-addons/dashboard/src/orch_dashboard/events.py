@@ -64,6 +64,7 @@ class Revisions:
         self.closed = False
         self.folders = []  # the folders the last full look went through (_folders_mark)
         self.asked = time.monotonic()  # the last request for the state, or the last stream opened (ATTENTION)
+        self.again = False  # look_again() was called: the watcher's rest ends, also one that has not begun yet
         self.resting = False  # the watcher waits for the next request: its last look may be old
         self._health = None  # the login check results file in the guarded home, once found
         self._gone = (
@@ -222,6 +223,7 @@ class Revisions:
     def look_again(self):
         """Somebody is back on a page nobody used: the watcher's long rest ends now."""
         with self.condition:
+            self.again = True
             self.condition.notify_all()
 
     def _unwatched(self):
@@ -395,7 +397,8 @@ class Revisions:
             self.look_at_cards()
             left = end - time.monotonic()
             with self.condition:
-                if not self.clients or self.closed or left <= 0:
+                if not self.clients or self.closed or left <= 0 or self.again:
+                    self.again = False
                     return
                 told = self.condition.wait(left if self.cards is None else min(left, CARD_LOOK))
             if told:  # a new copy was stored: look at every file again
