@@ -320,3 +320,13 @@ for (const plain of [true, false]) {
     assert.deepEqual(sent, ['Send back', 'Send back: ship it']);
   });
 }
+
+test('facts with a warning: the Needs you line, the question, what cannot be undone, then the rows (ORCH-6916)', () => {
+  const facts = {warn: 'This cannot be undone.', asks: true, rows: [['Undo', ['Call the printer']]]};
+  const card = mountOwn(tabStore(), undefined, {title: 'Send it?', facts}, false);
+  const words = card.host.children[0].children.map(n => n.textContent || n.tag);
+  assert.deepEqual(words.slice(0, 4), ['div', 'Send it?', 'This cannot be undone.', 'dl']);
+  assert.ok(card.host.all(n => n.textContent === 'Needs you').length);
+  const none = mountOwn(tabStore(), undefined, {title: 'Send it?', facts: {rows: []}}, false);
+  assert.equal(none.host.all(n => n.tag === 'dl').length, 0);
+});

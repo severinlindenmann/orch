@@ -822,21 +822,27 @@
   /* The whole start question as label and value rows (ORCH-6599): {rows, more}. `rows` is what the person decides on, `more`
      the rest of the plan (behind one click). Null when a part cannot be told apart for sure: the card then shows the whole
      text as before. A hand-over names every file that leaves this computer, so it always stands in `rows`. */
-  const START_PARTS = ['Done means', 'Pauses', 'Tasks', 'Team', 'Time limit', 'Goes live', "Won't do", 'Handover', 'Unsure'];
-  function factoryStartFacts(text) {
-    const all = String(text || ''), end = / \(Proposal \d+\)$/.exec(all), top = /^Start '[^\n]+?'\? ~((?:[^.\n]|\.\d)+?)\. Goal: /.exec(all);
-    if (!top || !end || all.split("'? ~").length !== 2 || all.split('Goal: ').length !== 2) return null;
-    // a label that stands twice, or not at the start of a sentence: a text inside the plan looks like a part of it
-    const at = START_PARTS.map(k => {
+  /* The text of a Factory card cut at its labels: {from, ...parts by label}, or null when a label stands twice, not at the
+     start of a sentence or out of order: a text inside the plan looks like a part of it. `from`: where the first one starts. */
+  function factoryParts(all, labels, start, end) {
+    const at = labels.map(k => {
       const n = all.split(k + ': ').length - 1, i = all.indexOf(k + ': ');
       return !n ? {k, from:-1} : n > 1 || !/[.?!…] $/.test(all.slice(0, i)) ? null : {k, from:i - 2, to:i + k.length + 2};
     });
     if (at.includes(null)) return null;
-    const there = at.filter(x => x.from >= 0);
-    if (there[0]?.from < top[0].length || there.slice(0, 6).some((x, i) => x.k !== START_PARTS[i]) || there.length < 6 || there.some((x, i) => i && x.from < there[i - 1].to)) return null;
+    const there = at.filter(x => x.from >= 0), cut = i => i + (all[i] === '.' ? 0 : 1);
+    if (there[0]?.from < start || there.some((x, i) => i && x.from < there[i - 1].to)) return null;
     const part = {};
-    there.forEach((x, i) => { const stop = there[i + 1]; part[x.k] = all.slice(x.to, stop ? stop.from + (all[stop.from] === '.' ? 0 : 1) : end.index).trim(); });
-    const head = top[1].split(' · '), goal = all.slice(top[0].length, there[0].from + (all[there[0].from] === '.' ? 0 : 1));
+    there.forEach((x, i) => { part[x.k] = all.slice(x.to, there[i + 1] ? cut(there[i + 1].from) : end).trim(); });
+    return {part, first:there.length ? cut(there[0].from) : end};
+  }
+  const START_PARTS = ['Done means', 'Pauses', 'Tasks', 'Team', 'Time limit', 'Goes live', "Won't do", 'Handover', 'Unsure'];
+  function factoryStartFacts(text) {
+    const all = String(text || ''), end = / \(Proposal \d+\)$/.exec(all), top = /^Start '[^\n]+?'\? ~((?:[^.\n]|\.\d)+?)\. Goal: /.exec(all);
+    if (!top || !end || all.split("'? ~").length !== 2 || all.split('Goal: ').length !== 2) return null;
+    const got = factoryParts(all, START_PARTS, top[0].length, end.index), part = got?.part;
+    if (!part || START_PARTS.slice(0, 6).some(k => !(k in part))) return null;
+    const head = top[1].split(' · '), goal = all.slice(top[0].length, got.first);
     const usd = head.map(x => /^AI cost about \$([0-9.]+)$/.exec(x)?.[1]).find(Boolean), you = head.map(x => /^you're needed for ~(.+)$/.exec(x)?.[1]).find(Boolean);
     const long = t => t.replace(/(\d+) h\b/, (_, n) => n + (n === '1' ? ' hour' : ' hours')).replace(/(\d+) min\b/, (_, n) => n + (n === '1' ? ' minute' : ' minutes'));
     const items = t => t.split('; ').filter(Boolean), up = t => t.charAt(0).toUpperCase() + t.slice(1);
@@ -860,6 +866,35 @@
       .map(o => ({answer: o, label: FACTORY_START_LABEL[o] || o}));
   }
 
+  /* The question of a stop as a short list (ORCH-6916): {title, warn, rows}; null, as above, when its text cannot be cut for
+     sure. One thing to decide is the title itself; several are the first row, each with its own note. */
+  const STOP_PARTS = ['Ship it', 'Undo', 'Checked', 'Not checked', 'Changed during run'], NO_UNDO = "can't be undone";
+  function factoryStopFacts(text) {
+    const all = String(text || ''), end = / \(Stop \d+\)$/.exec(all), top = /^Stop at ([^.\n]+)\. Decide: /.exec(all);
+    const got = top && end && all.split('Decide: ').length === 2 ? factoryParts(all, STOP_PARTS, top[0].length, end.index) : null;
+    // what Ship it does stands at the last stop only, always with its Undo: elsewhere these are a title's own words
+    if (!got || ('Ship it' in got.part) !== ('Undo' in got.part) || ('Ship it' in got.part && top[1] !== 'ship')) return null;
+    const {part} = got, up = t => t.charAt(0).toUpperCase() + t.slice(1), list = t => t.split('; ').filter(Boolean);
+    const items = list(all.slice(top[0].length, got.first)).map(x => {
+      const m = / \(((?:your call|can't be undone|suggested: [^(),]+)(?:, suggested: [^(),]+)?)\)$/.exec(x);
+      return {all:x, name:m ? x.slice(0, m.index) : x, notes:m ? m[1].split(', ') : []};
+    });
+    if (!items.length || items.some(x => / \((?:taste|routine|cant-undo)\b[^()]*\)$/.test(x.all))) return null;  // asked by an earlier release, in its own tags
+    const lost = items.filter(x => x.notes.includes(NO_UNDO)).length, one = items.length === 1 ? items[0] : null, rows = [];
+    if (all.split(NO_UNDO).length - 1 !== lost) return null;  // said somewhere else too: never left out of the warning
+    if (one) {
+      const said = one.notes.filter(x => x !== NO_UNDO).join(', ');
+      if (top[1] !== 'ship') rows.push(['Step', [up(top[1])]]);
+      if (said) rows.push(['Note', [up(said)]]);
+    } else rows.push(['Decide', items.map(x => x.all)]);
+    for (const k of STOP_PARTS) if (part[k]) {
+      const lines = k === 'Ship it' || k === 'Undo' ? [part[k]] : list(part[k]);
+      // a few single words stand in one line
+      rows.push([k, lines.length > 1 && lines.every(x => x.length <= 24 && !x.includes(',')) ? [lines.join(', ')] : lines]);
+    }
+    return {title:one ? one.name + (/[.?!…]$/.test(one.name) ? '' : '?') : top[1] === 'ship' ? 'Put it live?' : 'Check at ' + up(top[1]),
+      warn:!lost ? '' : lost === items.length ? 'This cannot be undone.' : 'Part of this cannot be undone.', rows, asks:true};
+  }
   /* ORCH-6916: Send back at a stop asks what should change. The words go out behind "Send back: ", so words like "ship it"
      are never taken for that button; Factory hands the helper only the words (flow.SENT_BACK). */
   function factoryStopOptions(options) {
@@ -1422,5 +1457,5 @@
     return {home: page('home'), tickets: page('tickets'), inbox: page('inbox'), review: page('review'), live: liveOpen || liveHere,
       more: !!menuOpen || (!over && !!here && !liveHere && !['#home', '#tickets', '#inbox', '#review'].includes(here))};
   }
-  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartFacts, factoryStartOptions, factoryStopOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks, WAIT_LINES, WAIT_NOTE, workStopped, prOf, mergeWaitWords};
+  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartFacts, factoryStartOptions, factoryStopFacts, factoryStopOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks, WAIT_LINES, WAIT_NOTE, workStopped, prOf, mergeWaitWords};
 });

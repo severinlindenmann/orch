@@ -2083,7 +2083,7 @@ function ticketQuestion(t, q, next = false) {
   const card = q.card && typeof q.card === 'object' ? q.card : null;
   const words = clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text);
   const ideas = array(q.ideas).filter(x => typeof x === 'string' && x.trim());
-  const facts = q.kind === 'factory:start' ? window.DashHelpers.factoryStartFacts?.(clean(q.text)) : null;  // ORCH-6599
+  const facts = q.kind === 'factory:start' ? window.DashHelpers.factoryStartFacts?.(clean(q.text)) : q.kind === 'factory:stop' ? window.DashHelpers.factoryStopFacts?.(clean(q.text)) : null;  // ORCH-6599, ORCH-6916
   const request = requestInfo(q), theirs = request ? requestWords(q) : '';
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
@@ -4043,8 +4043,10 @@ function mountQuestion(host, q, context = {}) {
   // ORCH-6599: the Start of a Factory order as a short list of facts, Start filled; Home's one-line row stays as it is
   const facts = q.kind === 'factory:start' && context.compact !== true ? window.DashHelpers.factoryStartFacts?.(clean(q.title)) : null;
   const start = facts ? {facts, title:facts.title, options:array(q.options).map(o => ({...o, primary:o.text === 'Start'}))} : {};
-  // ORCH-6916: Send back at a Factory stop asks what should change (Needs you rows do not say the kind, the ticket does)
-  const stop = (q.kind || raw?.kind) === 'factory:stop' ? {options:window.DashHelpers.factoryStopOptions(q.options)} : {};
+  // ORCH-6916: a Factory stop is a short list too, and its Send back asks what should change (Home's rows do not say the kind,
+  // the ticket does)
+  const isStop = (q.kind || raw?.kind) === 'factory:stop', list = isStop && context.compact !== true ? window.DashHelpers.factoryStopFacts(clean(q.title)) : null;
+  const stop = isStop ? {options:window.DashHelpers.factoryStopOptions(q.options), ...(list ? {facts:list, title:list.title} : {})} : {};
   const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text), ...start, ...stop}, {
     plain:context.plain === true,
     compact:context.compact === true,

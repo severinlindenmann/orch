@@ -3,7 +3,8 @@
   'use strict';
   let serial = 0;
   /* A decision as label and value rows (ORCH-6599, the Start of a Factory order): {rows, more}, each [label, [line, ...]].
-     `more` stands behind one click. Text only: a helper wrote the values. */
+     `more` stands behind one click, `warn` is one line above the rows (what cannot be undone). With `asks` the card keeps
+     its Needs you line (ORCH-6916, a Factory stop). Text only: a helper wrote the values. */
   function factRows(doc, facts) {
     const list = rows => {
       const dl = doc.createElement('dl');
@@ -17,7 +18,13 @@
       });
       return dl;
     };
-    const out = [list(facts.rows)];
+    const out = facts.rows.length ? [list(facts.rows)] : [];
+    if (facts.warn) {
+      const warn = doc.createElement('p');
+      warn.className = 'warn';
+      warn.textContent = facts.warn;
+      out.unshift(warn);
+    }
     if (facts.more && facts.more.length) {
       const more = doc.createElement('details'), head = doc.createElement('summary');
       more.className = 'disclosure';
@@ -67,7 +74,7 @@
     const controls = make('div', 'qcontrols');
     if (compact) card.append(title, status, controls);
     else if (plain) card.append(title, ...(question.text ? [make('p', 'muted', question.text)] : []), status, controls);
-    else if (question.facts) card.append(title, ...factRows(doc, question.facts), status, controls);
+    else if (question.facts) card.append(...(question.facts.asks ? [meta] : []), title, ...factRows(doc, question.facts), status, controls);
     else card.append(meta, title, make('p', 'muted', question.text), status, controls);
     root.FileViewer?.linkify?.(card);
     el.replaceChildren(card);
