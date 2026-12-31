@@ -76,3 +76,15 @@ def test_a_live_start_that_fails_before_its_plan(proj, new_ticket, monkeypatch):
     with pytest.raises(Refused, match="batch launcher"):
         runs_live.start_live(proj, tid, "human:t", "claude", fresh=False, take_over=False, busy_text=None)
     _as_it_was(proj, tid, before)
+
+
+def test_an_agent_s_refused_start_is_written_as_that_agent(proj, new_ticket, monkeypatch):
+    tid = new_ticket()
+    monkeypatch.setattr(runs_live, "session_exists", lambda *a: False)
+    monkeypatch.setattr(runs_live, "tmux", lambda *a, **k: None)
+    monkeypatch.setattr(runs, "plan", _refuse)
+    before = tickets.load(proj, tid)
+    with pytest.raises(Refused, match="batch launcher"):
+        runs_live.start_live(proj, tid, "agent:claude", "claude", fresh=False, take_over=False, busy_text=None)
+    _as_it_was(proj, tid, before)
+    assert tickets.load(proj, tid)["history"][-1]["by"] == "agent:claude"

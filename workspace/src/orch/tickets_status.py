@@ -636,7 +636,7 @@ def start_refused(
             ticket.pop("started", None)
         tickets.add_history(ticket, by, f"{agent_label} did not start: {' '.join(why.split())[:200]}")
 
-    tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+    tickets.apply_op(root, tid, op, by=by)
 
 
 STOPPED_TEXT = "The helper stopped before the work was finished. Continue goes on where it left off."
