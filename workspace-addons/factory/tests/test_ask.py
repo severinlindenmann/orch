@@ -79,6 +79,12 @@ def test_ask_sends_only_the_ticked_item(ws, run):
     assert {c[4].rsplit("/", 1)[1] for c in sent} == {"before.png", "after.png"}  # poster.png stays here
     assert not any("poster" in " ".join(c) for c in calls(ws) if c[:2] != ["ticket", "show"])
     assert any(c[:3] == ["relay", "group", "ask"] for c in calls(ws))
+    # ORCH-6913: it is theirs to answer, so core leaves it out of this person's own list
+    assert any(
+        c[:1] == ["ask"] and c[c.index("--for-workspace") + 1] == WS
+        for c in calls(ws)
+        if "--for-workspace" in c
+    )
     parent = core(ws, "ticket", "show", order)
     assert any(h["text"] == "Asked Design for a view on Build" for h in parent["history"])
     rows = Store(ws).journal_read()
@@ -176,7 +182,7 @@ def test_replies_are_cleaned_untrusted_text_and_never_the_stop_answer(ws, run):
     row = pageapi.order(ws, order)["stops"][0]["asks"][0]
     assert row["state"] == "answered" and row["ws_name"] == "Design"
     [reply] = row["replies"]
-    assert reply["by"] == "helper" and reply["more"] is True
+    assert reply["by"] == "workspace" and reply["more"] is True
     assert reply["text"].splitlines() == ["Keep the date visible", "line 2", "line 3"]
     # their answer, even on the stop question id, never decides the stop
     core(ws, "answer", order, stop_q, "Send back", "--by", "agent:Design")
@@ -196,7 +202,10 @@ def test_replies_are_cleaned_untrusted_text_and_never_the_stop_answer(ws, run):
         ),
     )
     replies = pageapi.order(ws, order)["stops"][0]["asks"][0]["replies"]
-    assert [(r["by"], r["text"]) for r in replies] == [("helper", reply["text"]), ("person", "Maybe bigger")]
+    assert [(r["by"], r["text"]) for r in replies] == [
+        ("workspace", reply["text"]),
+        ("person", "Maybe bigger"),
+    ]
 
 
 def test_answering_the_stop_closes_its_ask(ws, run):

@@ -873,7 +873,11 @@ def _peer_items(
             item["state"] = {"label": "Not sent yet", "tone": "warn"}
         elif (got.get(e["id"]) or {}).get("state") == "declined":  # ORCH-2189: their person said no
             item["state"] = {"label": relay.DECLINED, "tone": "warn"}
-        elif (st := (got.get(e["id"]) or {}).get("state")) in (
+        elif (st := (got.get(e["id"]) or {}).get("state")) == "allowed" and (
+            asked := relayask.state_label(receipts["request"].get(e["id"]), name)
+        ):  # ORCH-6913: a task they said yes to: is a helper there at work yet?
+            item["state"] = {"label": plain(asked[0], 60), "tone": asked[1]}
+        elif st in (
             "allowed",
             "failed",
             "result",

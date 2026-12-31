@@ -295,11 +295,31 @@ def test_a_ticket_closed_before_any_helper_never_says_working(proj, run, rel):
     assert not any(r.get("accepted") for r in relay.pickups(proj))
 
 
-def test_do_it_wakes_the_automation_and_a_helpers_answer_or_another_card_does_not(proj, run, rel):
+REAL_RESUME = runs_live.resume_after_answer
+
+
+@pytest.fixture
+def full(monkeypatch):
+    """The answer takes effect, but no helper can start now: what is left goes to the automation
+    (ORCH-6913)."""
+
+    def start(*a, **k):
+        raise runs.Refused("every helper place is taken")
+
+    monkeypatch.setattr(runs_live, "resume_after_answer", REAL_RESUME)
+    monkeypatch.setattr(runs, "start", start)
+
+
+def test_a_helpers_answer_or_another_card_applies_and_wakes_nothing(proj, run, rel):
     t, q = _ask_us(proj, run, rel)
-    wake = runs.wake_path(proj)
     runs_live.pass_answer(proj, t["id"], {**q, "answer": "Do it"}, "agent:claude", wait=False)
     runs_live.pass_answer(proj, t["id"], {**q, "kind": "plain", "answer": "x"}, ME, wait=False)
+    assert not runs.wake_path(proj).exists()
+
+
+def test_do_it_wakes_the_automation_for_what_could_not_start(proj, run, rel, full):
+    t, q = _ask_us(proj, run, rel)
+    wake = runs.wake_path(proj)
     assert not wake.exists()
     said = ("--verdict", "ok", "--picked", "Do it", "--by", ME)
     code, _, err = run("review", "answer", t["id"], q["id"], *said)
@@ -307,7 +327,7 @@ def test_do_it_wakes_the_automation_and_a_helpers_answer_or_another_card_does_no
     assert wake.exists()
 
 
-def test_do_it_on_a_handed_over_task_wakes_the_automation_too(proj, run, rel):
+def test_do_it_on_a_handed_over_task_wakes_the_automation_too(proj, run, rel, full):
     """ORCH-6414: the task waited for the automation's next round, up to a minute after the person's Do it."""
     connect(run, rel)
     rel.inbox.append(msg(MID, "delegate", {"title": "Print the flyer", "text": "10 copies."}))
@@ -322,7 +342,17 @@ def test_do_it_on_a_handed_over_task_wakes_the_automation_too(proj, run, rel):
     assert wake.exists()
 
 
-def test_go_on_wakes_the_automation_too(proj, run, rel):
+def test_go_on_wakes_the_automation_too(proj, run, rel, full):
     t, q = _ask_us(proj, run, rel)
-    runs_live.pass_answer(proj, t["id"], {**q, "kind": "relay:loop", "answer": "Go on"}, ME, wait=False)
+    runs_live.resume_after_answer(proj, t["id"], {**q, "kind": "relay:loop", "answer": "Go on"}, ME)
     assert runs.wake_path(proj).exists()
+
+
+@pytest.mark.parametrize("kind", ["relay:request", "relay:allow", "relay:loop"])
+def test_the_answer_never_applies_in_the_callers_process(proj, run, rel, monkeypatch, kind):
+    """A phone's answer comes here under relay.lock, which applying it needs too (ORCH-6913)."""
+    t, q = _ask_us(proj, run, rel)
+    soon = []
+    monkeypatch.setattr(runs_live, "resume_soon", lambda *a: soon.append(a[1:]))
+    runs_live.pass_answer(proj, t["id"], {**q, "kind": kind, "answer": "Do it"}, ME)
+    assert soon == [(t["id"], q["id"], ME)]

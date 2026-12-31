@@ -3,6 +3,9 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-31 (ORCH-6913, owner yes to points 1 and 12 of the Friday proposals): **a person's Do it starts the helper at
+  once, also without Automation, and a workspace that is asked in a group is asked under Needs you.** Its person answers
+  there, no helper starts for it, and the workspace that asked no longer lists that question as its own.
 - 2026-12-31 (ORCH-6914, owner on ORCH-6907, points 13 to 15): **a group takes the files a single workspace takes, a
   push from a group is titled `<writer> in “<group>”`, and a group shows a workspace you know under your own name for
   it.** Your name for it stays on your side and is never sent; the push carries names, never a member's words.

@@ -2241,8 +2241,9 @@ def test_member_answer_with_a_secret_is_refused_and_a_clean_one_goes_to_the_host
         {"question_id": "q1", "text": "Which account?", "options": [], "question_kind": "info"},
         id=mid("q"),
     )
-    inbox(run, rel, q)
-    assert "untrusted data" in run("relay", "inbox")[1]
+    # ORCH-6913: it waits for the person on a ticket of its own, so no helper finds it in the inbox any more
+    assert "waits for your person" in inbox(run, rel, q)[0]["note"]
+    assert "Which account?" not in run("relay", "inbox")[1]
     # R5.2: a hit blocks the send and names the kind (not sent with the secret hidden), never the value
     code, out, err = run("relay", "group", "answer", q["id"], "The household one, password=hunter22222")
     assert code != 0 and "answer" in err and "hunter2" not in out + err

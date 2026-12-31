@@ -20,6 +20,13 @@ from orch import config, history, ownerpick, startnote
 from orch.errors import Refused
 
 
+def asked_elsewhere(q) -> bool:
+    """ORCH-6913: this question was put to another workspace (`asked_of`), so it does not wait for the
+    person here: not under Needs you, not in Review, not on the phones. They can still answer it on its
+    ticket."""
+    return isinstance(q, dict) and isinstance(q.get("asked_of"), dict)
+
+
 def open_questions(ticket: dict) -> list[str]:
     """Plain questions nobody answered yet (an add-on's own questions are its business). Ideas left for later
     (ORCH-2186, `left_from`) wait for the person without holding up the ticket."""
@@ -362,6 +369,7 @@ def ask(
     offer: str | None = None,
     reuse_answer: bool = False,
     previewed: bool = False,
+    asked_of: dict | None = None,
     instead_of: tuple[str, str, str] | None = None,
     request: dict | None = None,
     owner_only: bool = False,
@@ -377,6 +385,7 @@ def ask(
     previewed (ORCH-4792, only the CLI for --preview and --scope): the phone shows more than the question
     holds. It is asked anew each time (an open one of the same helper makes room) and marked, so its answer
     never stands for a later question.
+    asked_of (ORCH-6913, only the CLI's --for-workspace): {ws, name} of the workspace a person put it to.
     owner_only (ORCH-5363): only a person answers it, never the Reviewer, Away mode or a helper; written with
     the question itself, so there is no moment without it.
     instead_of (ORCH-4722, only mergecards.renew): (question id, its digest, why): that open question is taken
@@ -538,7 +547,7 @@ def ask(
                 raise Refused(QUESTION_CHANGED.format(qid=qid))
             if not history.asked_here(root, ticket, old):
                 raise Refused(QUESTION_CHANGED.format(qid=qid))
-            _settle_taken_back(ticket, old, why, by, None)
+            settle_taken_back(ticket, old, why, by, None)
         for old in ticket["questions"]:  # the same open question is not asked twice
             if (
                 old["answer"] is None
@@ -597,7 +606,7 @@ def ask(
                 )
                 own = own and (old.get("from_ticket") or ticket["id"]) == (from_ticket or ticket["id"])
                 if own and old["answer"] is None and _plain_question(old) and _same_words(old["text"], text):
-                    _settle_taken_back(ticket, old, ASKED_AGAIN, by, None)
+                    settle_taken_back(ticket, old, ASKED_AGAIN, by, None)
         if start_when is not None and expect_wait not in tickets.active_waits(ticket):
             # ORCH-5120: any of its waits (`orch wait --also`), not only the one shown as waiting_on
             raise Refused("The ticket no longer waits on that ticket: nothing to ask.")  # ORCH-4060, locked
@@ -635,6 +644,8 @@ def ask(
             q["facts"] = shown_facts
         if quoted:  # RULE A, as because (ORCH-2183)
             q["said"] = quoted
+        if asked_of:  # RULE A (ORCH-6913): another workspace answers it, so it is not on the person's list
+            q["asked_of"] = {"ws": str(asked_of["ws"]), "name": str(asked_of["name"])[:100]}
         if owner_only:  # RULE A
             q["owner_only"] = True
         if previewed:  # RULE A (ORCH-4792)
@@ -786,7 +797,7 @@ def _drop_step_questions(root: Path, ticket: dict, by: str) -> None:
     for q in ticket.get("questions") or []:
         cids = tickets.checks_of(q)
         if q.get("answer") is None and _plain_question(q) and cids and all(closed(c) for c in cids):
-            _settle_taken_back(ticket, q, STEP_FINISHED, by, None)
+            settle_taken_back(ticket, q, STEP_FINISHED, by, None)
             _release_wait(root, ticket["id"], ticket, q["id"])
 
 
@@ -1049,7 +1060,7 @@ def _refuse_owner_only(q: dict, person: bool) -> None:
         raise Refused(f"{q['id']} waits for the owner: only a person answers it.")
 
 
-def _settle_taken_back(ticket: dict, q: dict, reason: str, by: str, via: str | None) -> None:
+def settle_taken_back(ticket: dict, q: dict, reason: str, by: str, via: str | None) -> None:
     """The one place a question becomes taken back (the caller releases the wait or sets a new one)."""
     q["taken_back"] = {"at": tickets.now(), "by": by, "reason": reason}
     q["answer"], q["answered_by"], q["via"] = TAKEN_BACK + reason, by, via or tickets.env_via()
@@ -1096,7 +1107,7 @@ def take_back(
             expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
         ):
             raise Refused(QUESTION_CHANGED.format(qid=qid))
-        _settle_taken_back(ticket, q, reason, by, via)
+        settle_taken_back(ticket, q, reason, by, via)
         _release_wait(root, tid, ticket, qid)
         return q
 
@@ -1125,7 +1136,7 @@ def end_manager_question(root: Path, tid: str, qid: str, reason: str, by: str) -
         q = next((x for x in ticket["questions"] if ours(x)), None)
         if q is None:
             return tickets.NO_WRITE
-        _settle_taken_back(ticket, q, reason, by, None)
+        settle_taken_back(ticket, q, reason, by, None)
         return True
 
     closed_ok = lambda ticket: any(ours(q) for q in ticket.get("questions") or [])  # noqa: E731

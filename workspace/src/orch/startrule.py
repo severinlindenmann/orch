@@ -38,6 +38,10 @@ CLEAN = "clean"  # the Gatekeeper found all of it clean, or it is the person's o
 DAY = "day"  # today's limit of the space is not used up
 LINE = "line"  # nothing holds the ticket back and there is room (dispatcher.why_not and its target)
 
+# the questions orch asks for another workspace: the person's answer starts the helper at once (ORCH-6913).
+# The last one (groupquestions.py) starts none, its answer goes out
+ORCH_ASKED = ("relay:request", "relay:allow", "relay:loop", "relay:question")
+
 ONLY_NOTE = "a guess or a helper only adds the note"
 
 

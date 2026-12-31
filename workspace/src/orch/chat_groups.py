@@ -33,7 +33,7 @@ import time
 import zlib
 from pathlib import Path
 
-from orch import group_authors, group_files, history, net, phone_view, startnote, tickets
+from orch import group_authors, group_files, group_view, history, net, phone_view, startnote, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -4210,9 +4210,11 @@ def leave(root: Path, host: str, gid: str) -> dict:
     return {"group": gid, "host": host, "left": True}
 
 
-def answer(root: Path, message_id: str, text: str) -> dict:
-    """Member: answer an information question of a group (existing `answer`). R5.2: an answer with a secret
-    is refused (the person is told the kind), not sent with the secret hidden; redact stays a second net."""
+def answer(root: Path, message_id: str, text: str, mid: str | None = None, person: bool = False) -> dict:
+    """Member: answer an information question of a group (existing `answer`). person: its person wrote it on
+    the question's ticket (groupquestions.py), so the group's page here shows it as theirs. R5.2: an answer
+    with a secret is refused (the person is told the kind), not sent with the secret hidden; redact stays a
+    second net."""
     from orch import relay, secretscan
 
     secretscan.refuse_if_secret_in(root, {"answer": text}, "answer")
@@ -4235,8 +4237,16 @@ def answer(root: Path, message_id: str, text: str) -> dict:
         }
         if not body["answer"].strip():
             raise Refused("An answer needs text.")
-        msg = relay._message(root, q["from"], "answer", body, q.get("ticket"), message_id)
+        msg = relay._message(root, q["from"], "answer", body, q.get("ticket"), message_id, mid)
         _own_sent(j, msg)  # an applied answer is fanned out with a seq of its own
+        mine = {"id": msg["id"], "seq": None, "type": "answer", "at": tickets.now(), "by": me}
+        mine |= {
+            "shown": _own_name(root, st) or me,
+            "authority": False,
+            "text": body["answer"],
+            "you": person,
+        }
+        j["log"] = [*j["log"], mine][-LOG_KEEP:]  # the host sends us only its number, never the words again
         return msg
 
 
@@ -4321,73 +4331,4 @@ def share_member(
         return msg
 
 
-# ---- lists (CLI and dashboard) ------------------------------------------------------------------------
-
-
-def connectable(root: Path, g: dict) -> list[dict]:
-    """Connected workspaces (text both ways) that are not in the group: who the host may still add."""
-    from orch import relay
-
-    held = set(_active(g, True))
-    out = []
-    for w in relay._read_dir(root).get("workspaces", []):
-        cs, af = w.get("can_send") or {}, w.get("accepts_from") or {}
-        if w.get("id") not in held and cs.get("text") and af.get("text"):
-            out.append({"ws": w["id"], "name": _line(w.get("name") or w["id"], 60)})
-    return out
-
-
-def view(root: Path) -> dict:
-    """Read-only data for the dashboard and `orch relay group list --json`: hosted and joined groups."""
-    st = _load(root)
-    hosted = []
-    for g in st["hosted"].values():
-        hosted.append(
-            {
-                "id": g["id"],
-                "ticket": g["ticket"],
-                "title": g["title"],
-                "seq": g["seq"],
-                "closed": g["closed"],
-                "members": [
-                    {
-                        "ws": ws,
-                        "name": m.get("name"),
-                        "look": m.get("look"),
-                        "joined_at": m.get("joined_at"),
-                        "left_at": m.get("left_at"),
-                        "reason": m.get("reason"),
-                        "removed_by": m.get("removed_by"),
-                        "seen": g["seen"].get(ws),
-                        "host": ws == g["host"],
-                        "added_by": m.get("added_by") if ws != g["host"] else None,
-                        # chat groups version 1 when the member never reported one ("older orch")
-                        "orch_version": m.get("orch_version"),
-                        "chat_groups": None if ws == g["host"] else m.get("chat_groups", 1),
-                    }
-                    for ws, m in g["members"].items()
-                ],
-                "tasks": [{"delegate": d, **{k: v for k, v in r.items()}} for d, r in g["tasks"].items()],
-                "connectable": connectable(root, g),
-                "not_picked_up": _not_picked(root, g),
-            }
-        )
-    joined = []
-    known = group_authors.known_names(root)
-    for j in st["joined"].values():
-        joined.append(
-            {
-                "host": j["host"],
-                "id": j["id"],
-                "ticket": j.get("ticket"),
-                "title": j["title"],
-                "members": group_authors.shown_members(known, j["members"]),
-                "closed": j["closed"],
-                "left": j["left"],
-                "card": j.get("card"),
-                "chat_before": group_authors.shown_before(known, j),
-                "seq_max": j.get("seq_max", 0),
-                "log": [group_authors.shown_line(known, j, x) for x in j["log"][-50:]],
-            }
-        )
-    return {"hosted": hosted, "joined": joined}
+view = group_view.view  # the lists moved there; the CLI and the dashboard call it here
