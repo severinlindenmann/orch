@@ -694,46 +694,6 @@ def human_waiting(root: Path, tid: str) -> list[dict]:
     return out
 
 
-PHONE_NEW_SECONDS = 24 * 3600  # automation starts a new phone ticket within a day (phone_tickets)
-
-
-def phone_waiting(root: Path, tid: str) -> bool:
-    """ORCH-6910: a message the person sent from their phone in the last day waits for a helper here: an
-    unread text, an answer no helper had yet, or the new ticket their message made that no helper has worked.
-    Such a start takes no new place (runs_live.phone_room) and is first in line when it must wait."""
-    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError, AttributeError):
-        since = time.time() - PHONE_NEW_SECONDS
-
-        def fresh(at) -> bool:
-            return (_ts(at) or 0) > since
-
-        texted = {
-            i["id"]
-            for i in _pending_read(root, tid)
-            if i.get("via") == "phone" and not i.get("delivered_at") and fresh(i.get("at"))
-        }
-        if texted and any(i["id"] in texted for i in human_waiting(root, tid)):
-            return True
-        t = tickets.load(root, tid)
-        worked = [r for r in t.get("runs") or [] if isinstance(r, dict)]
-        for q in t.get("questions") or []:
-            at = q.get("answered_at")
-            person = str(q.get("answered_by") or "").startswith("human:")
-            if person and q.get("via") == "phone" and q.get("answer") is not None and fresh(at):
-                # given here (not only synced in), and that person and phone may still start work
-                if not history.answer_proven(root, t, q) or not people.answer_still_ok(
-                    root, tid, q.get("id"), q["answered_by"], "start", via="phone"
-                ):
-                    continue
-                # a helper that was there at or after the answer has had it
-                if all(r.get("ended") and _ts(r["ended"]) < _ts(at) for r in worked):
-                    return True
-        relay = (t.get("ext") or {}).get("relay") or {}
-        new = relay.get("origin") == "phone" and not worked and read(root, tid) is None
-        return new and fresh(t.get("created_at"))
-    return False
-
-
 def _ts(t) -> float | None:
     try:
         return _parse(str(t))

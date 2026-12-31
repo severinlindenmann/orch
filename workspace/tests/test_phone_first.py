@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from orch import config, history, people, runs, runs_live, tickets
+from orch import config, history, people, phone_first, runs, runs_live, tickets
 
 AUTO = runs_live.AUTOMATION_BY
 PHONE = "ph_abcdefghij"
@@ -50,20 +50,20 @@ def calm(monkeypatch):
 
 @pytest.mark.parametrize("make", [_new_phone_ticket, _phone_text])
 def test_a_phone_message_is_waiting(proj, run, make):
-    assert runs.phone_waiting(proj, make(proj, run))
+    assert phone_first.waiting(proj, make(proj, run))
 
 
 def test_other_work_is_not_a_phone_message(proj, run):
     tid = _ticket(run)
-    assert not runs.phone_waiting(proj, tid)
+    assert not phone_first.waiting(proj, tid)
     runs.pending_add(proj, tid, "human:t", "message", "from the computer", "dashboard")
-    assert not runs.phone_waiting(proj, tid)
+    assert not phone_first.waiting(proj, tid)
 
 
 def test_a_phone_ticket_is_first_only_until_its_first_helper(proj, run):
     tid = _new_phone_ticket(proj, run)
     runs.claim(proj, tid, AUTO, "claude", "live", pid=os.getpid())
-    assert not runs.phone_waiting(proj, tid)
+    assert not phone_first.waiting(proj, tid)
 
 
 def test_phone_starts_are_first_in_line(proj, run, calm):
@@ -96,7 +96,7 @@ def test_a_phone_start_stops_at_a_few_over_the_limit(proj, run, calm, monkeypatc
     runs_live._queue_for_slot(proj, phone, AUTO, "go")
     started = []
     monkeypatch.setattr(runs, "start", lambda root, tid, by, **kw: started.append(tid) or {"run": "r"})
-    assert not runs_live.phone_room(proj)
+    assert not phone_first.room(proj)
     runs_live.start_waiting(proj)
     assert started == []
 
@@ -141,7 +141,7 @@ def test_start_goes_over_the_limit_for_a_phone_message(proj, run, calm, monkeypa
 def test_an_ended_first_helper_stays_ended(proj, run):
     tid = _new_phone_ticket(proj, run)
     _worked(proj, tid)
-    assert runs.read(proj, tid) is None and not runs.phone_waiting(proj, tid)
+    assert runs.read(proj, tid) is None and not phone_first.waiting(proj, tid)
 
 
 def _answered(proj, run, via):
@@ -152,22 +152,22 @@ def _answered(proj, run, via):
 
 
 def test_an_answer_from_the_phone_counts_and_one_from_the_computer_does_not(proj, run):
-    assert runs.phone_waiting(proj, _answered(proj, run, "phone"))
-    assert not runs.phone_waiting(proj, _answered(proj, run, "cli"))
+    assert phone_first.waiting(proj, _answered(proj, run, "phone"))
+    assert not phone_first.waiting(proj, _answered(proj, run, "cli"))
 
 
 def test_an_answer_a_helper_already_had_does_not_count(proj, run):
     tid = _answered(proj, run, "phone")
     _worked(proj, tid)
-    assert not runs.phone_waiting(proj, tid)
+    assert not phone_first.waiting(proj, tid)
 
 
 @pytest.mark.parametrize("make", [_new_phone_ticket, _phone_text, lambda p, r: _answered(p, r, "phone")])
 def test_an_old_phone_message_is_no_longer_urgent(proj, run, monkeypatch, make):
     tid = make(proj, run)
-    later = time.time() + runs.PHONE_NEW_SECONDS + 60
-    monkeypatch.setattr(runs.time, "time", lambda: later)
-    assert not runs.phone_waiting(proj, tid)
+    later = time.time() + phone_first.NEW_SECONDS + 60
+    monkeypatch.setattr(phone_first.time, "time", lambda: later)
+    assert not phone_first.waiting(proj, tid)
 
 
 def test_a_place_in_line_that_is_no_longer_urgent_goes_back(proj, run, calm):
@@ -189,7 +189,7 @@ def test_a_one_step_phone_start_waits_on_a_busy_computer(proj, run, calm, monkey
 
 
 def test_the_ceiling_is_looked_at_again_when_the_place_is_taken(proj, run, calm, monkeypatch):
-    monkeypatch.setattr(runs_live, "phone_room", lambda root: False)
+    monkeypatch.setattr(phone_first, "room", lambda root: False)
     tid = _new_phone_ticket(proj, run)
     queued = []
     with (
@@ -213,4 +213,4 @@ def test_a_managed_start_is_still_checked_when_it_takes_an_extra_place(proj, run
 def test_an_answer_orch_cannot_stand_behind_does_not_count(proj, run, monkeypatch, module, check):
     tid = _answered(proj, run, "phone")
     monkeypatch.setattr(module, check, lambda *a, **k: False)
-    assert not runs.phone_waiting(proj, tid)
+    assert not phone_first.waiting(proj, tid)

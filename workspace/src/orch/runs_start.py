@@ -29,6 +29,7 @@ from orch import (
     holders,
     launchenv,
     people,
+    phone_first,
     procs,
     sandbox,
     sessionmode,
@@ -567,7 +568,7 @@ def start(
     over_limit = over_limit or tickets.is_general(root, tid)
     # ORCH-6910: asked before anything is claimed: a claim ends "no helper has worked it yet"
     # It takes no new place; an add-on's wait (Usage, Monitor) still holds it, unlike over_limit.
-    phone = not _prepare and not over_limit and runs.phone_waiting(root, tid) and runs_live.phone_room(root)
+    phone = not _prepare and not over_limit and phone_first.waiting(root, tid) and phone_first.room(root)
     # ORCH-1161: the Start work tick, at the moment of starting (ORCH-6253: under every path's own question)
     may = startrule.ask("start", None, sender=lambda: people.start_allowed(root, tid, by))
     if not may:
