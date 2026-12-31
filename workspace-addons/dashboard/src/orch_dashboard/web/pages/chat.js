@@ -761,13 +761,14 @@ function chatThread(g) {
   const readOnly = snapshot || !!(g?.done || g?.closed || g?.readOnly), last = messages[messages.length - 1];
   const lastMine = messages.reduce((found, m, i) => m.by === 'you' ? i : found, -1);
   const since = Date.now() - Date.parse(last?.at);
-  const waiting = !g && !state?.chat?.running && last?.by === 'you' && since >= 0 && since < 600000;
+  const halted = !g && chatStopped(last);
+  const waiting = !g && !halted && !state?.chat?.running && last?.by === 'you' && since >= 0 && since < 600000;
   const stopped = !g && array(state?.services).some(x => x && x.running === false);
   const stalled = !readOnly && waiting && since >= CHAT_STALL_MS; // no helper picked the message up: never "writing" for ever
   const writing = !g && !readOnly && !stopped && !stalled && (state?.chat?.running || waiting) && last?.by === 'you';
   const thinking = readOnly || !g ? [] : array(g.thinking).filter(n => typeof n === 'string');
   // what happened to your last message, said once under it
-  const said = g || lastMine !== messages.length - 1 || readOnly ? null : writing ? chatState('', 'Your helper is writing…')
+  const said = g || lastMine !== messages.length - 1 || readOnly ? null : halted ? chatState('stopped', 'Stopped. Write a message to go on.') : writing ? chatState('', 'Your helper is writing…')
     : stopped && waiting ? chatState('saved', 'Saved. Your helper reads it when it starts.')
     : stalled ? chatStalled(last) || chatState('saved', 'Your helper has not answered yet. It may be busy or still starting.') : null;
   const failed = g || readOnly ? [] : chatUi.failed.filter(f => f.chat === chatOpenOne());
@@ -797,6 +798,10 @@ function chatThread(g) {
       thinking.map(w => chatThinking(w)), g ? null : chatThreadEnd(g)),
     readOnly ? snapshot ? chatText('p', 'chat-readonly', 'This is a shared copy.') : null : chatComposer(g));
 }
+// ORCH-6911: you stopped the answer to this message (state.chat.stopped_at); nothing works on it any more.
+const chatStopped = last => last?.by === 'you' && !state?.chat?.running && Date.parse(state?.chat?.stopped_at || '') >= Date.parse(last.at);
+// The box of this chat shows Stop in place of Send: the helper writes the answer to your last message now.
+let chatWriting = id => id === 'chat' && !snapshot && !!state?.chat?.running && !!state.chat.ticket && chatConversation().at(-1)?.by === 'you';
 const chatHelperBlocked = () => window.DashHelpers?.helperStartReason?.(state?.logins) || '';
 const chatHelperNever = () => (window.DashHelpers?.needItems?.(state?.logins) || []).some(i => i.helper && i.chosen && window.DashHelpers.needNever?.(i));
 // The message box (option A): the master's composer in its box layout, the same in every chat. Built once per chat
@@ -836,12 +841,14 @@ function mountChatBoxes(main) {
       label:host.dataset.label, placeholder:host.dataset.label, maxLength:Number(host.dataset.max) || 2000, attachLabel:'Attach',
       emptyError:attach ? 'Write something or add a file.' : 'Write something first.', dropLabel:'Drop to add to your message', sendingText:'', optimistic:true,
       draftKey:id === 'chat' ? '' : 'chat:' + id, draft:chatUi.drafts[id] || '', onDraft:v => { chatUi.drafts[id] = v; }, sendAttrs:{'data-key':'send'}, fieldAttrs:{'data-thread':id},
+      onStop:id === 'chat' ? () => window.boxStop(state?.chat?.ticket) : null,
       lead:chatBoxLead(id), onSend:message => chatBoxSend(id, message)});
     chatBoxMounted(id, composer, host);
     if (host.dataset.blocked === 'yes') host.querySelector('[type=submit]')?.setAttribute('disabled', '');
     // ORCH-4587: speak instead of typing (livevoice.js); the words land in this box to check before Send
     const voice = host.dataset.blocked !== 'yes' && typeof window.voiceBox === 'function' ? window.voiceBox(host) : null;
-    mounts.set(host, {chatBox:true, update() { voice?.refresh(); }, destroy() { voice?.destroy(); composer.destroy?.(); }});
+    composer.writing?.(chatWriting(id));
+    mounts.set(host, {chatBox:true, update() { voice?.refresh(); composer.writing?.(chatWriting(id)); }, destroy() { voice?.destroy(); composer.destroy?.(); }});
   });
 }
 // The box hands its words and files to the one send of the open chat (helper, ticket, workspace or group).

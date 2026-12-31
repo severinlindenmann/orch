@@ -90,6 +90,20 @@ test('the line under your message: writing, saved while the helper is not runnin
   c.state.chat.messages = [{id:'m1', by:'you', text:'hi', at}]; c.state.chat.running = true;
   assert.match(JSON.stringify(c.chatThread(null)), /Your helper is writing…/);
 });
+test('ORCH-6911: a stopped answer says so and is not called writing; the box shows Stop only while your message is answered', () => {
+  const c = context(), at = new Date(Date.now() - 10000).toISOString();
+  Object.assign(c.state.chat, {ticket:'t_chat01', running:true, messages:[{id:'m1', by:'you', text:'hi', at}]});
+  assert.equal(vm.runInContext("chatWriting('chat')", c), true);
+  assert.equal(vm.runInContext("chatWriting('ws_other')", c), false);
+  Object.assign(c.state.chat, {running:false, stopped_at:new Date(Date.now() - 2000).toISOString()});
+  assert.equal(vm.runInContext("chatWriting('chat')", c), false);
+  assert.match(JSON.stringify(c.chatThread(null)), /Stopped\. Write a message to go on\./);
+  assert.doesNotMatch(JSON.stringify(c.chatThread(null)), /is writing/);
+  c.state.chat.messages.push({id:'m2', by:'you', text:'and now', at:new Date().toISOString()});
+  assert.match(JSON.stringify(c.chatThread(null)), /Your helper is writing…/, 'a newer message is on its way');
+  Object.assign(c.state.chat, {running:true, messages:[{id:'m1', by:'you', text:'hi', at}, {id:'m3', by:'helper', text:'hello', at}]});
+  assert.equal(vm.runInContext("chatWriting('chat')", c), false, 'the answer is there');
+});
 test('moved conversation renders its banner and header ticket link', () => {
   const c = context();
   c.state.chat.messages = [{id:'m', by:'you', text:'Fish', moved_to:{id:'t_fish',key:'FS-1',title:'Fish'}}];

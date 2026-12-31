@@ -200,6 +200,7 @@ function liveMsgComposer(sess, stopped = false) {
     emptyError:'Write something or add a file.', dropLabel:'Drop to add to ' + (sess.key || sess.title || 'this ticket'), sendingText:stopped ? 'Sending…' : '', optimistic:true,  // a stopped helper's chat shows no line on the way: the box says it
     draft:liveMsgDraft.get(sess.id) || '', onDraft:v => { if (window.oneDraft) window.oneDraft(sess.id, v, liveMsgBoxes.get(liveMsgKey(sess, stopped))?.composer?.field || null); else if (v) liveMsgDraft.set(sess.id, v); else liveMsgDraft.delete(sess.id); },
     fieldAttrs:{'data-live-msg-text':sess.id}, sendAttrs:{'data-key':'live-msg-send'},
+    onStop:stopped ? null : () => window.boxStop(sess.id),
     onSend:async message => {
       if (stopped) return window.liveStoppedSend(liveLayerSession(sess.id) || sess, message);  // ORCH-3272
       // a session without a ticket (Manager, empty or chat helper) keeps its files in its own hidden ticket's folder,
@@ -222,6 +223,11 @@ function liveMsgComposer(sess, stopped = false) {
   liveMsgBoxes.set(liveMsgKey(sess, stopped), kept);
   return kept;
 }
+// ORCH-6911: Stop in place of Send while the session's helper writes.
+function liveMsgStops() {
+  for (const [id, box] of liveMsgBoxes) if (!id.endsWith(':stopped')) box.composer?.writing?.(!!window.boxWriting?.(id));
+}
+if (typeof window === 'object') window.addEventListener?.('orch:live-sessions', liveMsgStops);
 // Files waiting in a ticket's box: they hold the panel as unsent words do (chatfollow.js).
 if (typeof window === 'object') window.liveMsgFiles = id => ['', 'stopped'].some(k => liveMsgBoxes.get(liveMsgKey({id}, !!k))?.composer?.files?.().length > 0);
 function liveMsgBox(sess, o = {}) {
@@ -230,6 +236,7 @@ function liveMsgBox(sess, o = {}) {
   const stopped = !!o.stopped && !!sess && !sess.kind && !sess.running;
   if (!sess || sess.kind === 'terminal' || (!sess.running && !stopped) || snapshot || !window.UI?.composer) return null;
   const g = liveGroupOf(liveGroups(), sess.id), {root} = liveMsgComposer(sess, stopped);
+  if (!stopped) liveMsgStops();
   if (stopped && window.liveContinueWord) {  // the button names the model the ticket runs on now
     const send = root.querySelector('[data-key="live-msg-send"]'), word = window.liveContinueWord(sess.id);
     if (send && !send.disabled && send.textContent !== word && !/…$/.test(send.textContent)) send.textContent = word;
