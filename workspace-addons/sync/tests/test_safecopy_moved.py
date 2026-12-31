@@ -135,3 +135,23 @@ def test_a_file_held_shut_waits_for_the_next_copy(work, monkeypatch, name):  # n
     doc = safecopy._open_day(safecopy.Box(code), safecopy._days(target)[-1])
     files = {rel.rpartition("/")[2]: size for rel, size, _ in doc["files"]}
     assert files[name] == 1 and files["offer äöü & more.txt"] == len(b"the offer, changed")
+
+
+def test_orch_6912_the_card_has_the_whole_line_that_gets_the_copy_back(work):  # noqa: F811
+    """On a new computer nothing is set up: the restore alone is refused there."""
+    root, _, folder = work
+    safecopy.turn_on(root, folder)
+    line = act.copy_card(root)["back"]
+    assert line.startswith("orch init --no-starter; orch addon add sync; orch sync copy restore ")
+    assert line.endswith(f"restore '{folder.resolve()}'")  # it has a space
+    safecopy.turn_off(root)
+    assert act.copy_card(root)["back"] is None
+
+
+def test_orch_6912_a_folder_name_never_becomes_a_command_of_that_line(monkeypatch):
+    assert safecopy.back_line("/mnt/a; rm x").endswith("restore '/mnt/a; rm x'")
+    assert safecopy.back_line("/mnt/a\nrm x") is None
+    monkeypatch.setattr(safecopy.os, "name", "nt")
+    assert safecopy.back_line("D:\\It's $(x)").endswith("restore 'D:\\It''s $(x)'")
+    for quote in "\u2018\u2019\u201a\u201b":
+        assert safecopy.back_line(f"D:\\a{quote}; x").endswith(f"restore 'D:\\a{quote}{quote}; x'")

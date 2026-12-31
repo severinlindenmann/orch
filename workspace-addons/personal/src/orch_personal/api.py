@@ -1670,6 +1670,24 @@ def notes_write(
     }
 
 
+IN_WORKSPACE = "This folder lies in the workspace. Everybody here can read these notes under Files."
+
+
+def folder_in_workspace(root: Path, folder: str) -> str | None:
+    """ "Studio / Notes" when this folder lies in the workspace, else None. Compared by the folders themselves: a Mac
+    and Windows also open one that is typed in other capitals."""
+    path = Path(os.path.expanduser(folder.strip())).resolve()
+    inner: list[str] = []
+    for p in (path, *path.parents):
+        with contextlib.suppress(OSError):
+            if os.path.samefile(p, root):
+                from . import mac as mac_mod
+
+                return " / ".join([mac_mod._ws_name(Path(root)), *reversed(inner)])
+        inner.append(p.name)
+    return None
+
+
 def set_folder(root: Path, who: Who, folder: str) -> dict:
     need_person(
         who,
