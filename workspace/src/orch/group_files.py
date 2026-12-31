@@ -76,3 +76,42 @@ def file_name(b: dict) -> str:
     from orch import phone_view, relay
 
     return relay.safe_name(phone_view.redact(str(b.get("name", "file"))))[:120] or "file"
+
+
+def _own(g: dict | None, oid) -> dict | None:
+    """What the group keeps about the file this workspace shared as message `oid`."""
+    files = [f for f in (g or {}).get("files", []) if f["origin_from"] == g["host"]]
+    return next((f for f in files if f["oid"] == oid), None)
+
+
+def is_own(g: dict | None, oid) -> bool:
+    return _own(g, oid) is not None
+
+
+def own_line(root: Path, g: dict, oid: str, path: Path, data: bytes, by: str, by_click: bool) -> None:
+    """The chat line of the workspace that shared a file with its whole group (ORCH-6929): it names the file
+    on the ticket, where the page opens it, and has the id of the group's message, so a phone shows both once.
+    The same file sent twice in a row is one line."""
+    from orch import chat_groups, history, relay, tickets
+
+    f, tid = _own(g, oid), g["ticket"]
+    if f is None:
+        return
+    try:
+        before = _own(g, history.last_chat_id(tickets.load(root, tid)))
+    except (Refused, OSError, ValueError):  # the file is with the group: never an error now
+        before = None
+    if before and (before["sha"], before["ttl"]) == (f["sha"], f["ttl"]):
+        return
+    if tool := tickets.agent_tool():  # an agent never shares as the person
+        by = "agent:" + str(tool)
+    elif by_click and not by.startswith("human:"):
+        by = "human:owner"
+    if path.resolve().parent == tickets.artifacts_path(root, tid).resolve():
+        saved = path.name
+    else:
+        saved, _ = relay._attach_request_file(root, tid, f["name"], data, by)
+    said = f["ttl"]
+    if saved:
+        said = saved if said in (f["name"], saved) else f"{said} ({saved})"
+    chat_groups._history(root, tid, by, f"Group file: {said}", chat=True, mid=oid)
