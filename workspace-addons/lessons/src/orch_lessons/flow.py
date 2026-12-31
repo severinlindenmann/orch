@@ -162,6 +162,7 @@ def send_refusals(root: Path) -> None:
             return
         from orch import cli_report, refusals
 
+        _share_saved(root)
         rows = refusals.due()
         if not rows:
             return
@@ -178,12 +179,37 @@ def send_refusals(root: Path) -> None:
                 more=refusals.typed_said(rows),
                 content=False,
             )
-            if res.get("share_error"):
-                raise Refused(res["share_error"])
         except Exception:
-            refusals.untold(rows)
+            refusals.untold(rows)  # nothing saved: told with a later lesson
             raise
-        journal.write(root, "refusal", store.now(), n=len(rows), ref=res["ref"])
+        # a report saved here but not sent is sent later, never made again (ORCH-6875)
+        kind = "unsent" if res.get("share_error") else "refusal"
+        journal.write(root, kind, store.now(), n=len(rows), ref=res["ref"])
+
+
+def _share_saved(root: Path) -> None:
+    """Refusal reports saved here whose sending failed: sent now, the one tried longest ago first, so one that
+    never goes out holds back no other. One the person deleted is not made again."""
+    log = journal.read(root)
+    sent = {e.get("ref") for e in log if e["k"] == "refusal"}
+    unsent: dict[str, int] = {}
+    for e in log:
+        if e["k"] == "unsent" and e.get("ref") not in sent:
+            unsent.pop(str(e.get("ref")), None)  # tried again: to the end of the line
+            unsent[str(e.get("ref"))] = e.get("n") or 0
+    if not unsent:
+        return
+    from orch import cli_report, diag_report, relay_problems
+
+    if not cli_report._relay_ready(root):
+        return
+    kept = [r for r in unsent if diag_report.is_kept(diag_report.reports_dir(root) / r)]
+    for ref in kept[:SEND_MAX]:
+        kind = "unsent"
+        with contextlib.suppress(Exception):
+            relay_problems.share(root, ref)
+            kind = "refusal"
+        journal.write(root, kind, store.now(), n=unsent[ref], ref=ref)
 
 
 def send_waiting(root: Path, lessons: list[dict]) -> int:
@@ -401,7 +427,8 @@ def week(root: Path, rows: list[dict], log: list[dict]) -> str:
     new = sum(r["at"] >= since and r["by"] != "agent:orch" for r in rows)  # a starter lesson is not new
     parts = [f"{new} new"] if new else []
     parts += [f"{kinds['again']} learned again"] if kinds["again"] else []
-    sent = kinds["sent"] + sum(e.get("n") or 0 for e in log if e["k"] == "refusal" and e["at"] >= since)
+    reports = {e.get("ref"): e.get("n") or 0 for e in log if e["k"] == "refusal" and e["at"] >= since}
+    sent = kinds["sent"] + sum(reports.values())  # two helpers may have sent the same one
     parts += [f"{refused} refused commands"] if (refused := _refused(root)) else []
     parts += [f"{sent} sent to orch"] if sent else []
     return f"Last 7 days: {', '.join(parts)}." if parts else ""

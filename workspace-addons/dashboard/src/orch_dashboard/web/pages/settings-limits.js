@@ -15,6 +15,7 @@ const SL = {
   // ORCH-4530 (owner pick A): one number for everything orch starts by itself, the budget start included
   'workspace.auto_max': {n:'Helpers working at once', say:'orch starts no more helpers on its own while this many work, yours counted too. Your own Start always goes.', o:[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]},
   'workspace.background_max': {n:'Background tasks', say:'How many small background tasks run at once. They wait while this computer is busy.', o:[1, 2, 3, 4, 6, 8, 12, 16]},
+  'workspace.helpers_priority': {n:'Helpers give way to other programs', say:'When the computer is full, this workspace’s helpers and all they start get the processor last. Counts for helpers that start from now on.', sw:['low', 'normal']},
   'workspace.live_idle_minutes': {n:'Close a quiet live session after', say:'Time without anything happening before a live session closes.', o:[10, 15, 30, 60, 120, 240, 480, 1440], w:slMinutes},
   // ORCH-5017: one name per setting, the same on Tickets > Queue (pages/queue.js) and in docs/wording.md
   'workflow.budget_cap_percent': {n:'Use of the weekly budget', say:'orch starts no new ticket by itself once this much of the week is used.', o:[50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100], w:v => 'up to ' + v + ' %'},
@@ -127,7 +128,7 @@ function settingsLimitsPage(settings) {
   return [settingsText('p', {className:'meta', 'data-key':'set-limits-who'}, 'Every cap in one place. A helper may lower these; only you raise them.'),
     namedSection('limits-helpers', 'Helpers', slHelpersCard(settings)),
     namedSection('limits-money', 'Money', slMoneyCard(settings)),
-    namedSection('limits-computer', 'This computer', slCard('limits', ['workspace.background_max', 'workspace.live_idle_minutes'].map(k => slLimitRow(settings, k))), slGithubCard(settings))];
+    namedSection('limits-computer', 'This computer', slCard('limits', ['workspace.background_max', 'workspace.helpers_priority', 'workspace.live_idle_minutes'].map(k => slLimitRow(settings, k))), slGithubCard(settings))];
 }
 
 // ---- Safety rules: what no helper may ever touch. Only a person changes these.

@@ -23,6 +23,7 @@ CHANGES = {
 }
 DID = {
     "hold_starts": "held new helper starts",
+    "lower": "slowed down programs",
     "stop": "stopped programs",
     "clean": "cleaned up",
     "ended": "ended by itself",
@@ -59,7 +60,7 @@ def to_record(root: Path, e: dict) -> dict | None:
             return None  # a try run, a skipped go or one that took nothing: the rule did not do it
         what = f"Rule \u201c{title}\u201d {DID[do]}"
         names = e.get("names")
-        if do == "stop" and isinstance(names, list) and names:
+        if do in ("lower", "stop") and isinstance(names, list) and names:
             what += ": " + ", ".join(str(n) for n in names[:3])
         return {"kind": "did", "by": BY, "what": what}
     return None

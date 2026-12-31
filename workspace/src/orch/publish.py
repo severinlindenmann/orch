@@ -1421,9 +1421,10 @@ def view(root: Path) -> dict:
         pinned = ("app", a["name"]) in marks
         # Copy link and Settings act on the app's name; the link itself (with its key) never enters the view.
         # Open is a page op too: no plain link in a row action (ORCH-2465); the page opens it with its key
+        # the first action is the row's button: Open for a running app, else Copy link
         acts = [{"label": "Copy link", "action": {"op": "app.copy", "args": {"name": a["name"]}}}]
         if a.get("status") == "running":
-            acts.append({"label": "Open", "action": {"op": "app.open", "args": {"name": a["name"]}}})
+            acts.insert(0, {"label": "Open", "action": {"op": "app.open", "args": {"name": a["name"]}}})
         acts += [
             {"label": "Settings", "action": {"op": "app.settings", "args": {"name": a["name"]}}},
             _pin_action("app", "name", a["name"], pinned),

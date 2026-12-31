@@ -71,6 +71,18 @@ The background watcher (`orch start`) then puts the ticket's open, ready pull re
 minute; you do not wait. Mark the pull request ready (not a draft) when it is done. Use it when the ticket or the
 person says to merge on green; leave it off when a person merges with a Merge card. Turn it off again with `off`.
 
+**A yes to a picture**
+
+A yes queues the pull request only when all of this is true: the card showed the built change as the pull request has
+it now (not a draft, mockup or plan from before the build), the card said what OK does (`--then "OK: the pull request
+goes into the merge queue"`), the person said OK without changes, and nothing else on the ticket is open. A new commit
+after the yes needs a new card. Then, as your last step: `queue add`, `orch wait <ticket> --on pr:<url>`, and end with
+`orch ticket summary` saying "in the merge queue" (`orch ticket status <ticket> done` would end the wait). Do not end
+with "you merge it".
+
+A pull request that waits for the person's Merge click (a Merge card, or a change to a CI workflow or action) is still
+added: the queue only checks it and the click stays theirs. Say that on the card instead.
+
 **3. Look at the line**
 
     orch pull-requests queue list

@@ -18,6 +18,10 @@
 # Getting the clone ready has limits of its own (ORCH-6848: a setup that hung held the only slot without end): every
 # create, start or remove gets WINVM_CLONE_MAX seconds (default 30 min), copy and setup together WINVM_SETUP_MAX
 # (default 3 h; slowest good one seen: 74 min). Past a limit: exit 78 too, and the clone is removed.
+# The same for what follows (ORCH-6899): stopping stuck tests and the pull get WINVM_CLONE_MAX, the smoke
+# WINVM_SMOKE_MAX (default 1 h; slowest seen: 2 min), the standard-user install WINVM_STANDARD_USER_MAX (default
+# 2 h; slowest seen: 13 min). A `winvm wait` that does not come back after WINVM_WAIT_CALL_MAX seconds (default 15
+# min; it asks for 9) is tried again like a dropped connection, then exit 78.
 set -euo pipefail
 COMMIT="${1:?commit}"; OUT="${2:-$PWD/winvm-out}"
 NAME="${WINVM_CLONE:-o1127}"; CPUS="${WINVM_CPUS:-4}"; MEM="${WINVM_MEM:-8G}"; PART="${WINVM_PART:-1/1}"
@@ -38,7 +42,7 @@ if ! "${slot[@]}" take --who "${WINVM_WHO:-run of ${COMMIT:0:10} ($(id -un))}" -
 fi
 export WINVM_SLOT_HELD="$NAME"  # the winvm client then takes no second turn for our own create
 
-CLONE_MAX="${WINVM_CLONE_MAX:-1800}"; SETUP_MAX="${WINVM_SETUP_MAX:-10800}"
+CLONE_MAX="${WINVM_CLONE_MAX:-1800}"; SETUP_MAX="${WINVM_SETUP_MAX:-10800}"; WAIT_MAX="${WINVM_WAIT_CALL_MAX:-900}"
 LATE="$OUT/step-timed-out"; rm -f "$LATE"
 limited() { local s="$1"; shift; python3 "$HERE/limit.py" "$s" "$LATE" "$@"; }
 # winvm ls has its own short limit and marker: a host that does not answer it must not hold the run either.
@@ -202,7 +206,8 @@ seen=-1; moved=1
 # wait again instead of counting the tests as failed and starting the smoke beside them (ORCH-1653).
 drops=0; maxdrops="${WINVM_SSH_DROPS:-10}"
 while :; do
-  winvm wait "$NAME" "$job" 540 > "$OUT/tests.log.part" 2>&1; trc=$?
+  rm -f "$LATE"
+  limited "$WAIT_MAX" winvm wait "$NAME" "$job" 540 > "$OUT/tests.log.part" 2>&1; trc=$?
   if [ $trc -ne 0 ]; then
     state="$(clone_state)"
     # Paused by the host guard (15 % free memory): the job goes on once the host has room; wait, it is no drop.
@@ -212,11 +217,14 @@ while :; do
     fi
     [ "$state" != stopped ] || { mv "$OUT/tests.log.part" "$OUT/tests.log"; guard_stopped tests; }
   fi
+  # The wait itself hung (its own 124 means "still running"): as good as a dropped connection.
+  [ ! -e "$LATE" ] || trc=255
   if [ $trc -eq 255 ] && [ $drops -lt "$maxdrops" ]; then
     drops=$((drops + 1)); echo "connection to $NAME dropped while waiting (drop $drops of $maxdrops): waiting again"
     sleep "${WINVM_DROP_PAUSE:-30}"; continue
   fi
   mv "$OUT/tests.log.part" "$OUT/tests.log"
+  in_time "waiting for the tests"
   [ $trc -eq 124 ] || break
   size="$(wc -c < "$OUT/tests.log" | tr -d ' ')"; [ "$size" -gt "$seen" ] && moved=1 || moved=0; seen=$size
   [ $((SECONDS - t)) -lt "$max" ] || { echo "tests still running after ${max}s: stopped" >> "$OUT/tests.log"; trc=124; break; }
@@ -227,21 +235,26 @@ if [ $trc -eq 124 ]; then
   [ $moved -eq 0 ] || HOST_RC=$HOST_SLOW host_full "the tests were still running after ${max}s (a slow host)"
   # Stuck: stop the tests in the clone, or the smoke runs beside them and finds orch in use (faf5d2f7, 18 Dec).
   echo "the tests stopped moving: stopping them in the clone" >> "$OUT/tests.log"
-  winvm ssh "$NAME" 'Get-Process python*, uv, pytest* -ErrorAction SilentlyContinue | Stop-Process -Force' \
+  limited "$CLONE_MAX" winvm ssh "$NAME" 'Get-Process python*, uv, pytest* -ErrorAction SilentlyContinue | Stop-Process -Force' \
     >> "$OUT/tests.log" 2>&1
+  in_time "stopping the stuck tests"
 fi
 set -e; stamp tests $t
-winvm pull "$NAME" C:/ci/junit.xml "$OUT/junit.xml" || true
+limited "$CLONE_MAX" winvm pull "$NAME" C:/ci/junit.xml "$OUT/junit.xml" || true
+in_time "pulling the results"
 
 src=0; urc=0
 if [ $SET = full ]; then
   t=$SECONDS; set +e
-  winvm run "$NAME" "$HERE/smoke.ps1" > "$OUT/smoke.log" 2>&1; src=$?
+  limited "${WINVM_SMOKE_MAX:-3600}" winvm run "$NAME" "$HERE/smoke.ps1" > "$OUT/smoke.log" 2>&1; src=$?
+  in_time "the smoke"
   [ $src -eq 0 ] || guard_stopped smoke
   set -e; stamp smoke $t
   
   t=$SECONDS; set +e
-  winvm run "$NAME" "$HERE/standard-user.ps1" "$COMMIT" > "$OUT/standard-user.log" 2>&1; urc=$?
+  limited "${WINVM_STANDARD_USER_MAX:-7200}" winvm run "$NAME" "$HERE/standard-user.ps1" "$COMMIT" \
+    > "$OUT/standard-user.log" 2>&1; urc=$?
+  in_time "the standard-user install"
   [ $urc -eq 0 ] || guard_stopped standard-user
   set -e; stamp standard-user $t
 fi

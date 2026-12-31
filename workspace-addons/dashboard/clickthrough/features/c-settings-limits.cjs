@@ -70,6 +70,18 @@ module.exports = {
     must(!(await checked('set-switch-workflow.dispatcher')), 'Start tickets by themselves did not go back off');
     must(!(await k('set-idle-workflow.dispatcher').count()), 'the notice stays after the switch is off');
 
+    // Helpers give way to other programs (ORCH-6863): off by default, only a person switches it
+    must(!(await checked('set-switch-workspace.helpers_priority')), 'Helpers give way to other programs is not off by default');
+    await act('setting.set', () => k('set-switch-workspace.helpers_priority').click());
+    await reload();
+    must(await checked('set-switch-workspace.helpers_priority'), 'Helpers give way to other programs did not stay on');
+    refused = false;
+    try { orch('config', 'set', 'workspace.helpers_priority', '--', 'normal'); } catch { refused = true; }
+    must(refused, 'a helper could take its own workspace back to normal priority');
+    await act('setting.set', () => k('set-switch-workspace.helpers_priority').click());
+    await reload();
+    must(!(await checked('set-switch-workspace.helpers_priority')), 'Helpers give way to other programs did not go back off');
+
     // Safety rules (ORCH-4899): one closed line For software projects holds both rules; a reload closes it again
     const unfold = async () => {
       await k('settings-safety-software').waitFor();

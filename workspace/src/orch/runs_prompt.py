@@ -547,7 +547,17 @@ def fresh_prompt(ticket: dict, items: list[dict], root: Path, agent: str | None 
     out[2:2] = (
         _ios_builds_plan(root) + copies_plan(root, tid) + _sandbox_plan(root, tid)
     )  # after "read the skill"
+    _add_space(root, ticket, out)
     return "\n\n".join(out)[:12000]
+
+
+def _add_space(root: Path, ticket: dict, out: list[str]) -> None:
+    """Issue 7511: the space's name, goal and notes, near the front (the end is what gets cut)."""
+    from orch import spacebrief
+
+    part = spacebrief.text(root, ticket, out)
+    if part:
+        out.insert(2 if ticket.get("note") else 1, part)
 
 
 def copies_plan(root: Path, tid: str) -> list[str]:
@@ -628,6 +638,7 @@ def prepare_prompt(ticket: dict, items: list[dict], root: Path) -> str:
     if items:
         out.append("New since the ticket was saved:\n" + _items_text(items, root, tid))
     out[1:1] = _launcher_plan()
+    _add_space(root, ticket, out)
     return "\n\n".join(out)[:12000]
 
 
@@ -723,11 +734,17 @@ def resume_prompt(ticket: dict, items: list[dict], since: str | None, agent: str
     if not parts and not prepared:
         parts.append(f"Continue orch ticket {tid}{_title_text(ticket)}")
     planned = startnote.plan_ticket(root, ticket)
-    parts[:0] = _plan_first_plan(planned) + prepared
+    first = _plan_first_plan(planned) + prepared
+    parts[:0] = first
     parts.extend(_done_when_plan(planned) + _launcher_plan() + holders.family_plan(root, ticket))
     parts.extend(_ios_builds_plan(root) + copies_plan(root, tid) + _sandbox_plan(root, tid))
     # what add-ons add is short and said once only (a lesson asked for): a long input is cut before it
     added = "".join("\n\n" + text for text in tickettext.lines(root, tid, again=True))
+    from orch import spacebrief
+
+    space = spacebrief.news(root, ticket, agent, [*parts, added])  # only what changed since it was told
+    if space:
+        parts.insert(len(first), space)
     return "\n\n".join(parts)[: max(0, 12000 - len(added))] + added
 
 

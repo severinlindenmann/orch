@@ -1490,9 +1490,9 @@
     "good": [
      "A helper's rule for its own run acts at once and is written on its ticket; a wider rule only tries until you turn it on.",
      "Only programs helpers started are ever stopped, unless you allow one rule wider.",
-     "orch pause stops every stop and clean.",
-     "Other computers you add (SSH or a Windows VM) are only read; rules there only warn.",
-     "One that gives no answer for 3 minutes has its own line on Home, and Health says how many answer."
+     "A slowed program goes on running and gets the processor when others leave some. Full speed again gives it back. For a whole workspace: Settings, Limits, Helpers give way to other programs.",
+     "orch pause stops every stop, slow down and clean.",
+     "Other computers you add (SSH or a Windows VM) are only read; rules there only warn. One that gives no answer for 3 minutes has its own line on Home, and Health says how many answer."
     ],
     "icon": "chart",
     "id": "monitor",
@@ -1518,6 +1518,10 @@
        {
         "if": "Programs a helper left behind",
         "then": "A card on Home: Stop them"
+       },
+       {
+        "if": "The processor is full for 5 minutes",
+        "then": "A card on Home: Slow down the busiest helper programs (on a Mac)"
        }
       ],
       "decision": true,
@@ -2157,8 +2161,8 @@
     "id": "open",
     "name": "Pull request",
     "not_when": "A text, a plan, research, a question, or a cause is only to be found. A request too vague to know that code changes.",
-    "say": "The change goes in as a pull request. You merge it.",
-    "tell": "Deliver the change as a pull request linked on this ticket. Do not merge it: the person merges.",
+    "say": "The change goes in as a pull request. You merge it, or your yes to a picture of the finished change does.",
+    "tell": "Open a PR, link it. The person merges, unless your card of the built change said OK queues it, they said OK, no commit came after and nothing else is open: then `orch pull-requests queue add URL --ticket ID`, `orch wait ID --on pr:URL`, end with `orch ticket summary` (not status done).",
     "when": "Code, an app or a website of this workspace is to be fixed, built or changed.",
     "words": [
      "pull request",

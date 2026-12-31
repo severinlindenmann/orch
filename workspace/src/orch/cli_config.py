@@ -48,6 +48,7 @@ KEYS = (
     "workspace.tags",
     "workspace.protected_machines",
     "workspace.ios_builds",
+    "workspace.helpers_priority",
     "workspace.tool_mcp",
     "workspace.account_connectors",
     "workspace.personal_skills",
@@ -523,6 +524,7 @@ def _config_rest(args, root: Path) -> None:
             "workspace.tags": lambda: config.workspace_tags(root),
             "workspace.protected_machines": lambda: config.protected_machines(root),
             "workspace.ios_builds": lambda: config.ios_builds(root),
+            "workspace.helpers_priority": lambda: config.helpers_priority(root),
             "workspace.tool_mcp": lambda: mcplist.tool_mcp(root),
             "workspace.account_connectors": lambda: mcplist.account_connectors(root),
             "workspace.personal_skills": lambda: ownskills.value(root),
@@ -1171,6 +1173,15 @@ def _config_rest(args, root: Path) -> None:
             "build on this computer."
             if v == "ci"
             else "Saved: helpers may build and test the iOS app on this computer."
+        )
+        _out(args, {args.key: v}, text)
+    elif args.sub == "set" and args.key == "workspace.helpers_priority":
+        v = config.set_helpers_priority(root, args.value)
+        text = (
+            "Saved: this workspace's helpers give way to other programs when the computer is full. "
+            "It counts for helpers that start from now on."
+            if v == "low"
+            else "Saved: helpers that start from now on run at normal priority."
         )
         _out(args, {args.key: v}, text)
     elif args.sub == "set" and args.key == "workspace.tool_mcp":
