@@ -7,10 +7,12 @@ key in what is written into a group. The numbering, the state and the sends stay
 
 from __future__ import annotations
 
+import contextlib
 from datetime import datetime
 from pathlib import Path
 
-from orch import msgsig, msgtrust, phone_view
+from orch import msgsig, msgtrust, phone_view, relay
+from orch.errors import LockBusy, Refused
 
 REFUSED_TOLD_S = 3600  # the group hears at most once an hour that something of one member is not taken here
 
@@ -86,29 +88,38 @@ def not_passed_on(gw: dict, names: list[str]) -> dict:
     }
 
 
-def refused_notice(m: dict, code: str) -> dict | None:
+def refused_notice(m: dict, code: str, kept: dict | None = None) -> dict | None:
     """What is kept of a group copy the host sent (its own envelope checked out) but whose author could not be
-    checked (msgtrust): a line of our own words with the copy's id and number, so the later lines do not wait
-    behind it (ORCH-6736). Nothing the message carried is in it, and it names no origin: the member's message
-    still counts as new when it comes again. `refused` is ours alone (check_incoming
-    takes it off every message that comes in)."""
+    checked (msgtrust), or that cannot be read: a line of our own words with the copy's id and number, so the
+    later lines do not wait behind it (ORCH-6736). Nothing the message carried is in it, and it names no
+    origin: the member's message still counts as new when it comes again. `refused` is ours alone
+    (check_incoming takes it off every message that comes in).
+    kept: the group as we know it. A line that cannot be read says nothing but its number (ORCH-6807)."""
     from orch import chat_groups
 
     if not chat_groups.is_group_message(m):
         return None
+    unread = code == msgtrust.UNREADABLE
     gw, o = m["body"]["group"], m["body"].get("origin")
-    frm = o.get("from") if isinstance(o, dict) else None
+    if unread:
+        if kept is None:
+            return None
+        gw = {**chat_groups._wire_joined(kept), "seq": gw.get("seq")}
+    frm = gw["host"] if unread else o.get("from") if isinstance(o, dict) else None
     names = {x["ws"]: chat_groups._line(x.get("name") or x["ws"], 60) for x in gw["members"]}
     if m["from"] != gw["host"] or not chat_groups._opt(chat_groups.WS_RE, frm):
         return None
     who, host = names.get(frm, frm), names.get(gw["host"], gw["host"])
     what = "a file" if m["type"] == "file" else "a message"
-    why = (
-        f"{host} passed it on without what shows that it is from {who}. {host} needs an orch update, then "
-        f"{who} can send it again."
-        if code == msgtrust.NO_ENVELOPE
-        else f"It could not be shown that it is from {who}. {who} can send it again."
-    )
+    if unread:
+        why = relay.NOT_READABLE
+    elif code == msgtrust.NO_ENVELOPE:
+        why = (
+            f"{host} passed it on without what shows that it is from {who}. {host} needs an orch update, "
+            f"then {who} can send it again."
+        )
+    else:
+        why = f"It could not be shown that it is from {who}. {who} can send it again."
     body = {
         "text": f"{what.capitalize()} from {who} was not taken here. {why}",
         "group": gw,
@@ -116,8 +127,10 @@ def refused_notice(m: dict, code: str) -> dict | None:
         "via": "helper",
         "update": {"kind": "note"},
     }
-    kept = {k: m[k] for k in ("schema", "id", "from", "to", "created_at", "ticket") if k in m}
-    note = {**kept, "type": "text", "body": body}
+    note = {k: m[k] for k in ("schema", "id", "from", "to", "created_at", "ticket") if k in m}
+    if unread:
+        note["ticket"] = gw["id"].removeprefix("grp_")
+    note |= {"type": "text", "body": body}
     # the rules are for what is kept: news the copy should not carry must not hold the later lines back
     if chat_groups.message_errors(note):
         return None
@@ -125,9 +138,78 @@ def refused_notice(m: dict, code: str) -> dict | None:
     return {**note, "refused": told}
 
 
+def notice_for(root: Path, m: dict, v: msgtrust.Verdict) -> dict | None:
+    """The line of ours for a refused group copy, on arrival and when a held one is refused later. Never
+    fails the pull or the refresh. One that cannot be read leaves only the group and its number: the words
+    come when it is its turn (`put_aside`), the group may still be on its way in the same pull."""
+    from orch import chat_groups
+
+    if v.kind != "refused" or not v.group_copy:
+        return None
+    try:
+        with contextlib.suppress(KeyError, TypeError, ValueError, AttributeError):
+            if v.code != msgtrust.UNREADABLE and (notice := refused_notice(m, v.code)):
+                return notice
+        gw = m["body"]["group"]
+        gid = chat_groups._opt(chat_groups.GID_RE, gw.get("id"))
+        if not gid or gw.get("host") != m["from"] or not chat_groups.valid_seq(gw.get("seq")):
+            return None
+        body = {"group": {"id": gid, "host": m["from"], "seq": gw["seq"]}}
+        kept = {k: m[k] for k in ("schema", "id", "from", "to", "created_at") if k in m}
+        return {**kept, "type": "text", "body": body, "refused": {"unreadable": True}}
+    except (Refused, OSError, KeyError, TypeError, ValueError, AttributeError) as e:
+        relay.log_send_failure(root, "the note that a group message was not taken", e)
+        return None
+
+
+def put_aside(root: Path, m: dict) -> bool:
+    """A line of the host that cannot be read, or that the group rules refused: our own line takes its number.
+    Only a number that is still open: a line taken before (a copy sent twice) leaves no second one. False: it
+    has no place in a group we are in."""
+    from orch import chat_groups
+
+    try:
+        gw = m["body"]["group"]
+        j = chat_groups._load(root)["joined"].get(f"{m['from']}/{gw.get('id')}")
+        seq = gw.get("seq")
+        if j is None or j["left"] or j["closed"] or not chat_groups.valid_seq(seq):
+            return False
+        if str(seq) in (j.get("buf") or {}) or seq < (j.get("next_seq") or seq):
+            return True
+        notice = refused_notice(m, msgtrust.UNREADABLE, j)
+        if notice is None:
+            return False
+        chat_groups.receive(root, notice)
+        return True
+    except LockBusy:
+        raise  # not handled yet: the next pull takes the message again
+    except (Refused, OSError, KeyError, TypeError, ValueError, AttributeError) as e:
+        relay.log_send_failure(root, "the note that a group message was not taken", e)
+        return False
+
+
+def apply_line(st: dict, j: dict, m: dict, me: str, **how) -> dict:
+    """`chat_groups._member_apply`, whole or not at all. When the line cannot be read, our own takes its
+    place: it never breaks the message that filled the gap before it, nor holds back the ones after it
+    (ORCH-6807)."""
+    from orch import chat_groups
+
+    before = dict(j)  # _member_apply replaces values of `j`, it changes none in place before it can fail
+    try:
+        return chat_groups._member_apply(st, j, m, me, **how)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        j.clear()
+        j.update(before)
+        note = refused_notice(m, msgtrust.UNREADABLE, j)
+        if note is None:
+            return chat_groups._drop(st, m, "it could not be read")
+        return chat_groups._member_apply(st, j, note, me, **how)
+
+
 def tell_refused(root: Path, st: dict, m: dict) -> None:
     """The group hears it too, so the writer and the host know. Bounded per writer: two workspaces never
-    answer each other's notes without end."""
+    answer each other's notes without end. The host makes the member list, so every writer that is not a
+    workspace we know counts as one: invented ones do not each bring a note (ORCH-6807)."""
     from orch import chat_groups
 
     gw, r = m["body"]["group"], m["refused"]
@@ -135,9 +217,10 @@ def tell_refused(root: Path, st: dict, m: dict) -> None:
     if j is None or j["left"] or j["closed"]:
         return
     now, told = chat_groups._now_epoch(), j.setdefault("refused_told", {})
-    if now - float(told.get(r["from"], 0)) < REFUSED_TOLD_S:
+    writer = r["from"] if chat_groups._entry(root, r["from"]) else "unknown"
+    if now - float(told.get(writer, 0)) < REFUSED_TOLD_S:
         return
-    told[r["from"]] = now
+    told[writer] = now
     me = chat_groups._me(root)
     body = {
         "text": f"{chat_groups._own_name(root, st) or me} {r['text']}"[: chat_groups.TEXT_MAX],
