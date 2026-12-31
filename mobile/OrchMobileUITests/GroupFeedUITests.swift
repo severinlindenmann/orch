@@ -9,9 +9,13 @@ final class GroupFeedUITests: XCTestCase {
 
     @MainActor private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
     @MainActor private func snap(_ app: XCUIApplication, _ name: String) throws {
-        guard let out = ProcessInfo.processInfo.environment["ORCH_DRAFT_SHOTS"], FileManager.default.fileExists(atPath: out) else { return }
         sleep(1)
-        try app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: out).appendingPathComponent("group-feed-\(name).png"))
+        let shot = app.screenshot()
+        let kept = XCTAttachment(screenshot: shot)   // in the result bundle too: a run of named tests writes no phone-shots
+        kept.name = "group-feed-\(name)"; kept.lifetime = .keepAlways
+        add(kept)
+        guard let out = ProcessInfo.processInfo.environment["ORCH_DRAFT_SHOTS"], FileManager.default.fileExists(atPath: out) else { return }
+        try shot.pngRepresentation.write(to: URL(fileURLWithPath: out).appendingPathComponent("group-feed-\(name).png"))
     }
     @MainActor private func openGroup(_ size: String?, _ name: String) throws -> XCUIApplication {
         let app = XCUIApplication()
@@ -38,8 +42,10 @@ final class GroupFeedUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "I will pay it on Friday")).firstMatch.exists)
         XCTAssertGreaterThan(app.staticTexts.matching(NSPredicate(format: "label == %@", "Home")).count, 0, "who wrote it")
         // the room opens at the open question (ORCH-6785); the file is further down, at the newest lines
-        let jump = app.buttons["jump-latest"]
-        if jump.waitToTap(timeout: 5) { jump.tap(); XCTAssertTrue(jump.waitForNonExistence(timeout: Self.slow)) }
+        // by element(): with an unread count the button's own id is "jump-latest-jump-latest" (ORCH-6821)
+        let jump = element(app, "jump-latest")
+        XCTAssertTrue(jump.waitForExistence(timeout: Self.slow), "opened above the newest lines")
+        jump.tap(); XCTAssertTrue(jump.waitForNonExistence(timeout: Self.slow))
         try snap(app, "normal-room")
         let file = app.buttons.matching(NSPredicate(format: "label == %@", "Open Car tax letter")).allElementsBoundByIndex.last
         let picture = try XCTUnwrap(file, "the file of a line")
@@ -67,6 +73,17 @@ final class GroupFeedUITests: XCTestCase {
         XCTAssertTrue(once.waitForExistence(timeout: Self.slow), "the room opens at the open question, with its answers")
         XCTAssertTrue(app.buttons["Always"].exists); XCTAssertTrue(app.buttons["No"].exists)
         try snap(app, name + "-permission-card")
+        // ORCH-6821: the button exists also when the room stayed at the newest lines; at the normal size it must be on screen
+        if size == nil {
+            let onScreen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: once)
+            XCTAssertEqual(XCTWaiter.wait(for: [onScreen], timeout: Self.slow), .completed, "the room opens at the open question")
+        } else {
+            // the question is read first, then one button under the other, so no word breaks
+            XCTAssertTrue(app.staticTexts["Bank: let Finance give tasks?"].firstMatch.isHittable, "the room opens at the question")
+            XCTAssertLessThanOrEqual(once.frame.maxY, app.buttons["Always"].frame.minY)
+            XCTAssertLessThanOrEqual(app.buttons["Always"].frame.maxY, app.buttons["No"].frame.minY)
+        }
+        XCTAssertGreaterThanOrEqual(once.frame.height, 44, "the whole button takes a tap, not only its words")
         app.revealWhole(once); once.tap()
         XCTAssertTrue(app.staticTexts["You allowed Bank once"].firstMatch.waitForExistence(timeout: Self.slow))
         XCTAssertFalse(once.exists)
