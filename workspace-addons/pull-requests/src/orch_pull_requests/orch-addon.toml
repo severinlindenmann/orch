@@ -123,4 +123,4 @@ when = "Code, an app or a website of this workspace is to be fixed, built or cha
 not_when = "A text, a plan, research, a question, or a cause is only to be found. A request too vague to know that code changes."
 examples = ["The login page is blank on Safari, please fix", "Füge auf der Einstellungsseite einen Dunkelmodus hinzu"]
 words = ["pull request", "open a pr"]
-tell = "Open a pull request, link it. The person merges it, unless your card showing the built change said OK queues it, they said OK and nothing else is open: then `orch pull-requests queue add URL --ticket ID`, `orch wait ID --on pr:URL`, end with `orch ticket summary` (not status done)."
+tell = "Open a PR, link it. The person merges, unless your card of the built change said OK queues it, they said OK, no commit came after and nothing else is open: then `orch pull-requests queue add URL --ticket ID`, `orch wait ID --on pr:URL`, end with `orch ticket summary` (not status done)."
