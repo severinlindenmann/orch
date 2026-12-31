@@ -996,7 +996,10 @@ class Door:
         try:
             connection.orch = (ticket, await self.browser())
         except Exception as e:  # noqa: BLE001 - the reason goes to the client, the door stays up
-            return say(HTTPStatus.SERVICE_UNAVAILABLE, f"{e}\n")
+            if what != "version":
+                return say(HTTPStatus.SERVICE_UNAVAILABLE, f"{e}\n")
+            # Playwright drops the body of this request's refusal and shows only "503" (ORCH-6820). It prints
+            # the one of the connection itself: send it there, where the browser is tried again.
         if what == "version":
             url = f"ws://127.0.0.1:{self.port}/devtools/browser/{key}"
             return say(

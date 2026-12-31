@@ -207,6 +207,14 @@ def ticket_release(ticket: dict) -> dict | None:
         return None
 
 
+def unreadable(ticket: dict) -> bool:
+    """True while GitHub holds this computer back (its limit) and the ticket links pull requests: a
+    ticket_release of None then means "cannot be asked now", not "released" (ORCH-6835)."""
+    from orch import ghlook
+
+    return ghlook.held() is not None and not _local() and bool(ticket_prs(ticket, source_repo()))
+
+
 def tickets_arrived(root: Path | None, messages: list[str]) -> list[str]:
     """Lines 'ORCH-36 Suggest button': the tickets here whose pull requests these commits merged."""
     if root is None:

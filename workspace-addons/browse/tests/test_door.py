@@ -436,3 +436,27 @@ async def test_a_tab_is_filmed_while_its_picture_is_taken_and_the_helper_never_h
             (None, "Target.detachFromTarget"),
         ]
         assert a.events == []
+
+
+def test_the_browser_tools_hear_why_the_browser_cannot_start():
+    """Playwright drops the body of the first request's 503 and shows only the number (ORCH-6820): the reason
+    goes with the connection itself, whose refusal it prints. A real Playwright, no browser."""
+    from playwright.async_api import Error, async_playwright
+
+    why = "This Linux does not let the browser protect itself. Run: sudo apparmor_parser -r x"
+
+    async def browser():
+        raise RuntimeError(why)
+
+    async def main():
+        door = g.Door({"k1": "t_one"}.get, browser)
+        await door.listen(0)
+        try:
+            async with async_playwright() as p:
+                with pytest.raises(Error) as e:
+                    await p.chromium.connect_over_cdp(f"http://127.0.0.1:{door.port}/k1", timeout=20_000)
+            assert why in str(e.value)
+        finally:
+            await door.stop()
+
+    asyncio.run(main())

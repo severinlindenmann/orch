@@ -120,6 +120,25 @@ def _wait_gone(pid, wait_s: float = 30) -> None:
         _alive(pid)
 
 
+@pytest.fixture(autouse=True)
+def _machine_not_asked(monkeypatch):
+    """`setup` and the setup check start the computer's browser where Linux blocks its sandbox (GitHub's Ubuntu, not a
+    Mac), and only when the core is loaded, which another test may have done: no test depends on that (ORCH-6820)."""
+    from orch_browse import cli
+
+    real = cli._blocked
+    monkeypatch.setattr(cli, "_blocked", lambda: None)
+    return real
+
+
+@pytest.fixture
+def asks_the_machine(_machine_not_asked, monkeypatch):
+    """The real question again, for a test that fakes the computer's answer itself."""
+    from orch_browse import cli
+
+    monkeypatch.setattr(cli, "_blocked", _machine_not_asked)
+
+
 CORE = Path(__file__).resolve().parents[3] / "workspace" / "src"
 
 
