@@ -50,8 +50,8 @@
   (dispatcher.why_not), one a person stopped, or one that stopped more than CONTINUE_WITHIN ago.
 
 - ORCH-6868: a run that a restart of the computer cut (restartcut) goes on by itself, whatever was continued
-  before, also on a repeat and on a ticket with no tasks yet. The helper is told to look at what it already did
-  before it repeats anything outside. Cut again within CONTINUE_WITHIN with no task finished: a person's.
+  before, also on a repeat and on a ticket with no tasks yet. The helper is told to look at what it already
+  did before it repeats anything outside. Cut again within CONTINUE_WITHIN with no task finished: a person's.
 
 Every action is a line in the ticket's history. Nothing else happens while automation is paused
 (`orch pause`). The pass runs by itself while the dispatcher is on (ownpasses), or from a repeating script.
@@ -260,15 +260,15 @@ def _finished(t: dict) -> int:
 
 
 CUT_TEXT = (
-    "The computer restarted and cut your work on {}. First look at what you already did (the ticket, your files, "
-    "git), then go on where you stopped. Never send, post, pay or publish anything a second time: check first "
-    "whether it already went out."
+    "The computer restarted and cut your work on {}. First look at what you already did (the ticket, your "
+    "files, git), then go on where you stopped. Never send, post, pay or publish anything a second time: "
+    "check first whether it already went out."
 )
 
 
 def restart_cut(root: Path, t: dict, state: dict, now: float) -> dict | None:
-    """ORCH-6868: the run a restart of the computer cut on this ticket (restartcut.find) when it still has its own
-    automatic Continue, else None. Each cut run has one. The next one within CONTINUE_WITHIN has none unless a
+    """ORCH-6868: the run a restart of the computer cut on this ticket (restartcut.find) when it still has its
+    own automatic Continue, else None. Each cut run has one. The next one within CONTINUE_WITHIN has none unless a
     task was finished since, so work that brings the computer down is not started again and again."""
     try:
         cut = restartcut.find(root, t["id"], now)

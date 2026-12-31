@@ -1,5 +1,5 @@
-"""ORCH-6868: a helper run that a restart of the computer cut goes on by itself, also on a repeat and on a ticket
-whose tasks were not written yet; never twice for one run, never one a person stopped."""
+"""ORCH-6868: a helper run that a restart of the computer cut goes on by itself, also on a repeat and on a
+ticket whose tasks were not written yet; never twice for one run, never one a person stopped."""
 
 import json
 import os

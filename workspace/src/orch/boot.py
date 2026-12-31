@@ -1,7 +1,8 @@
 """When this computer last started (ORCH-6868). macOS and Linux; None on Windows, where nothing asks yet.
 
-`boot_id` names one start of the computer: compare it to know whether the computer restarted since. `boot_time`
-is the moment, to tell what happened before it; a corrected clock may move it a little, so it never names a start."""
+`boot_id` names one start of the computer: compare it to know whether the computer restarted since.
+`boot_time` is the moment, to tell what happened before it; a corrected clock may move it a little, so it never
+names a start."""
 
 from __future__ import annotations
 

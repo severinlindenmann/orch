@@ -1,11 +1,11 @@
 """Which helper runs a restart of the computer cut (ORCH-6868). The helper watcher (tend.py) continues them.
 
 Two traces are left:
-- the computer went down hard: the run's claim record is still there, its processes are gone and it began before
-  the computer started;
-- the computer shut down in order: the helper was ended by a signal nobody asked orch for, and its wrapper gave
-  the claim back. It leaves `.orch/run/cut/<ticket>.json` {run, mode, at} first (note). The file counts only once
-  the computer has started again after it, and goes when the next run on the ticket begins.
+- the computer went down hard: the run's claim record is still there, its processes are gone and it began
+  before the computer started;
+- the computer shut down in order: the helper was ended by a signal nobody asked orch for, and its wrapper
+  gave the claim back. It leaves `.orch/run/cut/<ticket>.json` {run, mode, at} first (note). The file counts
+  only once the computer has started again after it, and goes when the next run on the ticket begins.
 
 Nothing is cut where the time of the last start cannot be told (Windows)."""
 
@@ -27,8 +27,8 @@ def _path(root: Path, tid: str) -> Path:
 
 
 def note(root: Path, rec: dict) -> None:
-    """This run ends on a signal: the computer may be shutting down. Never raises. Not for a run orch or a person
-    stopped, nor for Prepare, which fails quietly."""
+    """This run ends on a signal: the computer may be shutting down. Never raises. Not for a run orch or a
+    person stopped, nor for Prepare, which fails quietly."""
     if rec.get("stop_requested") or rec.get("prepare"):
         return
     row = {"run": rec["run"], "mode": rec.get("mode"), "at": time.time()}
@@ -43,7 +43,7 @@ def forget(root: Path, tid: str) -> None:
 
 def find(root: Path, tid: str, now: float | None = None) -> dict | None:
     """{"run", "mode", "at"} of the run the last restart cut on this ticket less than WITHIN ago, else None.
-    `at`: when the run was last heard of, from its own record (the ticket's own time moves with every write)."""
+    `at`: when the run was last heard of, from its own record (the ticket's time moves with every write)."""
     now = time.time() if now is None else now
     rec = runs.read(root, tid)
     if rec:
