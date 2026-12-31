@@ -766,7 +766,9 @@ def test_settings_wording_and_one_notification_builder():
     assert "'Workflow'" not in js  # a plain word for the heading
     assert "AGENTS.md has the orch entry" not in js.split("settings-share")[1][:400]
     motion = (KITDIR / "motion.js").read_text()
-    assert "window.UI?.toast?.(" in motion and "createElement('div');item" not in motion  # one builder: UI.notify (ORCH-6881)
+    assert (
+        "window.UI?.toast?.(" in motion and "createElement('div');item" not in motion
+    )  # one builder: UI.notify (ORCH-6881)
     assert ".mm-hours" not in (WEBDIR / "style.css").read_text(
         encoding="utf-8"
     )  # Mobile mode and its hours are gone (ORCH-2833)
