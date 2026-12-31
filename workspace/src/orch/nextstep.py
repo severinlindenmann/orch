@@ -1022,6 +1022,7 @@ HINTS = {
     ),
     "space new": _space_new_lead,
     "space lead": _space_lead,
+    "space folder": "write what this space's helpers must know into that folder",
     "space reports": _space_reports,
     "space list": lambda d, a: (
         "open one: orch space show <space>"

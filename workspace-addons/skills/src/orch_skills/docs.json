@@ -10,7 +10,7 @@
     {
      "who": "orch",
      "text": "Lists what helpers get: skills, instructions, connected services and logins",
-     "detail": "From four places: comes with orch, this workspace, shared by the admin, or this computer. Names and short texts only, never a key."
+     "detail": "Comes with orch, this workspace, a space, shared by the admin, or this computer. A space's skill goes to that space's helpers only. Never a key."
     },
     {
      "who": "you",
