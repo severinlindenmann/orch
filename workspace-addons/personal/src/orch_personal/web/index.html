@@ -49,10 +49,17 @@
 </dialog>
 <dialog id="folder-dialog" class="dialog" aria-labelledby="folder-title">
 <h2 id="folder-title">Choose the folder with your notes</h2>
+<div class="stack" id="folder-form">
 <p class="muted">A folder of .md notes, for example your Obsidian vault. Choosing it lets Personal show you its notes; helpers read none of them until you attach one to a ticket. Your notes are not changed; helpers may only add new ones in “From helpers”.</p>
 <label class="stack-sm"><span>Folder</span><input class="input" id="folder-path" autocomplete="off" placeholder="/Users/you/Documents/Notes"></label>
 <p class="note" id="folder-error" role="alert" hidden></p>
 <div class="actions"><button class="btn ghost" type="button" id="folder-cancel">Cancel</button><button class="btn primary" type="button" id="folder-ok">Use this folder</button></div>
+</div>
+<div class="stack" id="folder-inside" role="group" aria-labelledby="folder-inside-where" aria-describedby="folder-inside-text" hidden>
+<strong id="folder-inside-where"></strong>
+<p class="warn" id="folder-inside-text"></p>
+<div class="actions"><button class="btn ghost" type="button" id="folder-anyway">Use it anyway</button><button class="btn primary" type="button" id="folder-another">Choose another folder</button></div>
+</div>
 </dialog>
 <dialog id="delete-dialog" class="dialog" aria-labelledby="delete-title">
 <h2 id="delete-title">Delete this meeting from Personal?</h2>

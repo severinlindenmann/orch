@@ -91,7 +91,7 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
                                   copy.json {folder, since, place}, copy-state.json, copy-index.json: the encrypted copy (crypto.md
                                   §5); its recovery code is in .orch/secrets/sync-copy.json
                                   (run/copy-restoring.json is there only while a restore has not ended: what it put in place, so it can
-                                  be done again); answers.lock: held for the moment an answer is saved
+                                  be done again; run/copy-missing.json: the files it went on without); answers.lock: held for the moment an answer is saved
     resident/                     ORCH-4725: the workspace's one permanent process (orch.resident), which answers the commands
                                   the long-running add-ons ask again and again: run.lock (held as long as it lives, one per
                                   workspace), resident.json {pid, started} (used only while that process started then) and
