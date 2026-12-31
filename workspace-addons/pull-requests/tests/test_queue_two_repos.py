@@ -16,7 +16,7 @@ def _line(ws, waited: float):
     """#1 of acme/app in line ahead of #7 of acme/kit; the runner's clock is `waited` seconds after both."""
     store.add(ws, url(1), None, "agent:t", login="bot")
     store.add(ws, OTHER, None, "agent:t", login="bot")
-    added = datetime.fromisoformat(store.read(ws)[1]["added"].replace("Z", "+00:00")).timestamp()
+    added = datetime.fromisoformat(store.read(ws)[1]["added"]).timestamp()
     gh = FakeGitHub({1: {}, 7: {}})
     r, _ = make(ws, gh, FakeGit())
     r.clock = lambda: added + waited

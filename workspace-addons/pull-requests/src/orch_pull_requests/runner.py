@@ -780,7 +780,12 @@ class Runner:
         # then what a person said Merge on (ORCH-6107), also past ordinary ones that came back to the front
         rows = sorted(rows, key=lambda r: 0 if self.is_fix(r) else 1 if r.get("clicked") else 2)
         if late is not None:  # its turn: after fixes and Merge clicks, ahead of the rest
-            rows = sorted(rows, key=lambda r: 0 if self.is_fix(r) else 1 if r.get("clicked") else 2 if r["repo"] == late else 3)
+            rows = sorted(
+                rows,
+                key=lambda r: (
+                    0 if self.is_fix(r) else 1 if r.get("clicked") else 2 if r["repo"] == late else 3
+                ),
+            )
         release = any(self.is_release_fix(r) for r in rows)  # a fix for a release: first, and alone
         if release:
             rows = sorted(rows, key=lambda r: not self.is_release_fix(r))
@@ -892,7 +897,7 @@ class Runner:
         since: dict[str, float] = {}
         for r in rows:
             try:
-                added = datetime.fromisoformat(str(r.get("added")).replace("Z", "+00:00")).timestamp()
+                added = datetime.fromisoformat(str(r.get("added"))).timestamp()
             except ValueError:
                 continue
             since[r["repo"]] = min(added, since.get(r["repo"], added))
