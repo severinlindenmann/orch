@@ -157,9 +157,10 @@ def blocked_sandbox(folder, monkeypatch):
     return why
 
 
-def test_a_blocked_sandbox_is_said_with_what_to_do(ws, folder, capsys, monkeypatch):
+def test_a_blocked_sandbox_is_said_with_what_to_do(ws, folder, core, capsys, monkeypatch):
     why = blocked_sandbox(folder, monkeypatch)
     assert "sandbox is blocked" in why and "orch browse locked on" in why
+    assert "Chromium package" not in why  # on Ubuntu that is a snap, which the browser refuses
     monkeypatch.setattr(shared, "locked", lambda _root: False)
     for what in ("start", "status"):
         assert cli.main(["real", what]) == 0
@@ -167,12 +168,71 @@ def test_a_blocked_sandbox_is_said_with_what_to_do(ws, folder, capsys, monkeypat
         assert why in out and "ready" not in out and ".." not in out
 
 
-def test_a_page_on_a_blocked_sandbox_says_why_and_no_number(ws, folder, monkeypatch):
+def test_the_admin_fix_is_named_for_the_browser_that_did_not_start(folder, core, monkeypatch):
+    from orch import procs
+
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    monkeypatch.setattr(procs, "_in_container", lambda: False)
+    monkeypatch.setattr(procs, "_user_home", lambda: "/home/v")
+    monkeypatch.setattr(procs.os.path, "realpath", lambda p: p)
+    (folder / "browser.log").write_text(BLOCKED)
+    program = "/home/v/.cache/ms-playwright/chromium-1/chrome-linux/chrome"
+    why = realbrowser.Browser._why(folder / "browser.log", program)
+    assert "sudo apparmor_parser -r" in why and "orch browse locked on" in why
+
+
+@pytest.mark.parametrize(("body", "stopped"), [(f"echo '{BLOCKED}' >&2; exit 1", True), ("exit 0", False)])
+def test_the_probe_starts_the_browser_only_where_it_is_restricted(tmp_path, core, monkeypatch, body, stopped):
+    from orch import procs
+
+    browser, ran = tmp_path / "chrome", tmp_path / "ran"
+    browser.write_text(f"#!/bin/sh\ntouch '{ran}'\n{body}\n")
+    browser.chmod(0o755)
+    monkeypatch.setattr(realbrowser, "PROBE_SECONDS", 30)  # a loaded machine
+    monkeypatch.setattr(procs, "userns_restricted", lambda: False)
+    assert realbrowser.sandbox_blocked(str(browser)) is None and not ran.exists()
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    assert bool(realbrowser.sandbox_blocked(str(browser))) is stopped and ran.exists()
+
+
+def test_a_result_without_error_output_is_no_reason(core, monkeypatch):
+    from orch import procs
+
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    for r in (types.SimpleNamespace(returncode=0), types.SimpleNamespace(returncode=1, stderr=None)):
+        monkeypatch.setattr(realbrowser.subprocess, "run", lambda *_a, _r=r, **_k: _r)
+        assert realbrowser.sandbox_blocked("/c") is None
+
+
+def test_the_health_check_says_the_browser_cannot_start(core, asks_the_machine, monkeypatch):
+    from orch import procs
+
+    monkeypatch.setattr(cli, "_downloaded", lambda: True)
+    monkeypatch.setattr(realbrowser, "supported", lambda: True)
+    monkeypatch.setattr(realbrowser, "find_browser", lambda: "/c")
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    monkeypatch.setattr(realbrowser, "sandbox_blocked", lambda _p: "It is blocked.\nsudo x\n")
+    row = cli._setup_row()
+    assert row["ok"] is False and "sandbox" in row["fact"] and "orch browse setup" in row["next"]
+    from orch import setupcheck
+
+    assert setupcheck._words(row["fact"]) and setupcheck._words(row["next"])  # else the page drops it
+    monkeypatch.setattr(cli, "_person_refusal", lambda: None)
+    monkeypatch.setattr(cli, "_real_missing", lambda: False)
+    monkeypatch.setattr(cli.subprocess, "run", lambda *_a, **_k: types.SimpleNamespace(returncode=0))
+    code, out = cli._setup([])
+    assert code == 0 and "sudo x" in out and "ready" not in out
+    monkeypatch.setattr(realbrowser, "sandbox_blocked", lambda _p: None)
+    assert cli._setup_row() == {"ok": True, "fact": "Its program is downloaded.", "next": None}
+
+
+def test_a_page_on_a_blocked_sandbox_says_why_and_no_number(ws, folder, core, monkeypatch):
     import playwright.sync_api as pw
 
     from orch_browse import use
 
     why = blocked_sandbox(folder, monkeypatch)
+    monkeypatch.setattr(shared, "home", lambda _root: folder)  # made without the core, used with it
 
     class Refuses:
         chromium = property(lambda self: self)

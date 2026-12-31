@@ -703,6 +703,22 @@ def _signins(root: Path, rest: list[str], as_json: bool) -> tuple[int, str]:
     return 0, "\n".join(sites) if sites else "No sign-in kept."
 
 
+def _blocked() -> str | None:
+    """Why the shared browser cannot start on this Linux, with the admin fix (ORCH-6820); None when it can."""
+    from . import realbrowser
+
+    if not realbrowser.supported():
+        return None
+    try:
+        from orch import procs
+
+        if not procs.userns_restricted():
+            return None  # before the browser is looked for, which takes a second
+        return realbrowser.sandbox_blocked(realbrowser.find_browser())
+    except (ImportError, realbrowser.NoBrowser):
+        return None
+
+
 def _setup(rest: list[str]) -> tuple[int, str]:
     if rest[:1] == ["--check"]:  # read-only: what orch checks after an update
         return (0, "The browser is downloaded.") if _downloaded() else (2, NOT_DOWNLOADED)
@@ -716,12 +732,24 @@ def _setup(rest: list[str]) -> tuple[int, str]:
         r = subprocess.run(
             [sys.executable, "-P", "-m", "playwright", "install", "--no-shell", "chromium"], check=False
         )
-    return (0, "The browser is ready.") if r.returncode == 0 else (2, "The browser download did not finish.")
+    if r.returncode != 0:
+        return 2, "The browser download did not finish."
+    if why := _blocked():
+        return 0, f"The browser is downloaded. {why}"
+    return 0, "The browser is ready."
 
 
 def _setup_row() -> dict:
     """This add-on's row in `orch doctor workspace` (ORCH-4729). Read only."""
     ok = _downloaded()
+    if ok and _blocked():
+        fact = "Its program is downloaded, but this Linux blocks its sandbox, so it cannot start."
+        # a row holds one short line (setupcheck._words), the admin command is longer: setup prints it
+        return {
+            "ok": False,
+            "fact": fact,
+            "next": "Run: orch browse setup. It prints the one-time admin fix.",
+        }
     fact = "Its program is downloaded." if ok else "Its program is not downloaded yet."
     return {"ok": ok, "fact": fact, "next": None if ok else "Run: orch browse setup"}
 
