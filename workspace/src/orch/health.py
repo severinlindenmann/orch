@@ -462,10 +462,14 @@ def run_one(root: Path, r: dict) -> tuple[bool | None, str | None, bool]:
         return works, ends, True
     if any(not shutil.which(b) for b in r.get("requires") or ()):
         return None, None, False
-    binary = shutil.which(r["command"][0])
+    if r.get("helper"):  # a helper tool: where a run and orch init find it, also outside the PATH (ORCH-6851)
+        binary = adapters.find_binary(r["command"][0])
+        more = {"env": adapters.with_binary_dir(dict(os.environ), [binary])} if binary else {}
+    else:
+        binary, more = shutil.which(r["command"][0]), {}
     if not binary:
         return None, None, False
-    works, ends = ask(binary, r)
+    works, ends = ask(binary, r, **more)
     return works, ends, True
 
 
@@ -507,7 +511,7 @@ def overview(
                     }
                 )
             continue
-        if r["helper"] and not shutil.which(r["command"][0]):
+        if r["helper"] and not adapters.find_binary(r["command"][0]):
             continue
         works, ends_at, _ = run_one(root, r)
         now_state = state(works, ends_at, now)
