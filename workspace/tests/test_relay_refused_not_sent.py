@@ -245,3 +245,28 @@ def test_a_waiting_message_another_send_removes_meanwhile_does_not_stop_the_send
     newer = relay.send_text(root, PEER, "newer")
     assert newer["sent"] is True and relay.outbox_list(root) == []
     assert [m["body"]["text"] for m in rel.sent] == ["newer"]
+
+
+def test_a_message_another_send_removes_during_a_failed_check_is_not_marked_not_sent(paired, monkeypatch):
+    """ORCH-6818: the other command sent it, then our check could not run: it was recorded "Not sent"."""
+    root = paired
+    real_post = relay._post_message
+
+    def down(r, raw):
+        e = Refused("x")
+        e.status = 503
+        raise e
+
+    monkeypatch.setattr(relay, "_post_message", down)
+    older = relay.send_text(root, PEER, "older")
+    monkeypatch.setattr(relay, "_post_message", real_post)
+
+    def gone_then_unchecked(r, data, *args):
+        (root / ".orch" / "outbox" / f"{older['id']}.json").unlink()
+        e = Refused("The check could not run. Try again.")
+        e.unchecked = True
+        raise e
+
+    monkeypatch.setattr(relay, "scan_outgoing", gone_then_unchecked)
+    res = relay.resend_outbox(root)
+    assert res["failed"] == [] and relay.not_sent(root) == {}
