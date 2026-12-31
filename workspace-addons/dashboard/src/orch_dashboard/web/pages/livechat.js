@@ -1128,7 +1128,7 @@ function liveChatFill(box) {
       if (d.open) opened.add(k); else opened.delete(k);
     }, true);
   }
-  const place = fresh ? liveChatPlaces.get(id) : liveChatPlace(box);
+  const place = fresh ? liveChatPlaces.get(liveChatPlaceKey(box)) : liveChatPlace(box);
   const lastSame = was && was.length === sigs.length && sigs.length > 1 && was.slice(0, -1).every((x, i) => x === sigs[i]);
   if (added) for (const r of rows.slice(was.length - 1)) box.append(liveChatRowNamed(r, id));
   // only the newest row changed (the helper is at work: one more step): that row alone is drawn again
@@ -1150,7 +1150,13 @@ function liveChatFill(box) {
 // ORCH-6874: a person who scrolled up keeps the row they read where it is, also when older rows come in above it (the
 // history loads after the ticket's own lines) or the whole pane is drawn again (a status change): the rows from the top
 // of what they see on, and how far each is from the top of the box. null: nobody scrolled up.
-const liveChatPlaces = new Map();  // ticket id -> its chat's place, only while its pane is drawn again
+const liveChatPlaces = new Map();  // liveChatPlaceKey -> a chat's place, only while its pane is drawn again
+let liveChatPlacesIn = null;       // what is drawn again: the panel, a Space's panes
+// a Space can show the same helper in two panes: each keeps its own place
+function liveChatPlaceKey(box) {
+  const id = box.dataset.liveChat;
+  return !liveChatPlacesIn?.contains(box) ? '' : [...liveChatPlacesIn.querySelectorAll('[data-live-chat]')].filter(b => b.dataset.liveChat === id).indexOf(box) + ' ' + id;
+}
 function liveChatRowNamed(r, id) {
   const el = liveChatRow(r, id);
   if (el && r.w !== 'day') el.liveRow = [r.w, r.at, String(r.text || '').slice(0, 80)].join('\u0001');
@@ -1180,12 +1186,13 @@ function liveChatPlaceBack(box, place) {
 // command of Run here goes to it by itself (liveHereAt).
 function liveChatPlacesKeep(host) {
   liveChatPlaces.clear();
+  liveChatPlacesIn = host;
   for (const box of host.querySelectorAll('[data-live-chat]')) {
-    const id = box.dataset.liveChat, place = liveHereAt.has(id) ? null : liveChatPlace(box);
-    if (place) liveChatPlaces.set(id, place);
+    const place = liveHereAt.has(box.dataset.liveChat) ? null : liveChatPlace(box);
+    if (place) liveChatPlaces.set(liveChatPlaceKey(box), place);
   }
 }
-function liveChatPlacesDone() { liveChatPlaces.clear(); }
+function liveChatPlacesDone() { liveChatPlaces.clear(); liveChatPlacesIn = null; }
 // ORCH-5303: Run here opens a session, so the panel is drawn again with a new chat box, and a new box starts at its end:
 // the plain line above the terminal went out of view when messages follow the command. After Run here a chat goes to its
 // end only as far as that line stays in view, while the command waits or runs, or until the person scrolls by hand.

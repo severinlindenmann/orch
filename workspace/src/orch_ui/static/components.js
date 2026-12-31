@@ -172,8 +172,9 @@ const watch=()=>{if(!ro)return;for(const n of [box,...box.children])if(!watched.
 if(!stayMoves&&typeof MutationObserver==='function'&&document.documentElement){stayMoves=new MutationObserver(list=>{for(const b of stayBoxes)b._stay.moved(list);staySoon()});stayMoves.observe(document.documentElement,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['hidden','open','class']})}
 /* the page took this box, or one around it, out or in, or hid or showed it: its place may be gone with no scroll of the person's */
 const moved=list=>{if(!lost)lost=list.some(m=>m.type==='attributes'?m.target.contains(box):m.type==='childList'&&[...m.removedNodes,...m.addedNodes].some(n=>n.contains(box)))};
-/* the page wrote the box anew under a person reading further up: their place, where it is now */
-const hold=t=>{s.follow=s.past=false;box.scrollTop=t;s.top=box.scrollTop;note();paint()};
+/* the page wrote the box anew under a person reading further up: their place, where it is now (at its end, or all of it in
+   sight: it follows again) */
+const hold=t=>{s.past=false;if(Math.abs(box.scrollTop-t)>=1)box.scrollTop=t;s.top=box.scrollTop;const e=end();s.follow=e!=null&&s.top>=e-8;note();paint()};
 box._stay={moved,hold,put:()=>{watch();put()},latest,paint,byHand,get following(){return s.follow}};
 stayBoxes.add(box);box._stay.put();return box._stay};
 function init(){menus();$$('details.menu-layer').forEach(layer);$$('input.switch').forEach(n=>n.setAttribute('role','switch'));$$('[role=tablist]').forEach(g=>$$('[role=tab]',g).forEach(b=>b.tabIndex=b.getAttribute('aria-selected')==='true'?0:-1))}
