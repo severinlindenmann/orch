@@ -98,7 +98,7 @@ def login_actor(user) -> str:
     return personid.login_actor(user)
 
 
-def plain_signs(text: str) -> str:
+def look_alikes(text: str) -> str:
     """< and > as look-alikes: the dashboard page takes neither (addon-view.schema.json). ORCH-6861: helpers write
     placeholders and arrows, so they are swapped, not refused. Placeholders go first, so `<id>=5` keeps its `=`."""
     text = re.sub(r"<([^\W\d_][^<>=]*)(?<!-)>", "\u2039\\1\u203a", text)
@@ -120,7 +120,7 @@ def clean_text(text: str) -> str:
         raise Refused("A lesson is one plain line, with no line breaks. Shorten it and try again.")
     if not text:
         raise Refused('Say what the lesson is: orch lessons add "<one line>"')
-    text = plain_signs(text)
+    text = look_alikes(text)
     if len(text) > MAX_TEXT:
         raise Refused(
             f"A lesson is at most {MAX_TEXT} characters (this one has {len(text)}). "

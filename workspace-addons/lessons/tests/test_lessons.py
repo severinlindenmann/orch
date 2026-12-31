@@ -75,7 +75,7 @@ def test_text_rules(cli):
     assert code == 2
 
 
-def test_angle_signs_are_saved_as_look_alikes(cli, ws, monkeypatch):
+def test_angle_brackets_are_saved_as_look_alikes(cli, ws, monkeypatch):
     """ORCH-6861: helpers write placeholders and arrows; the page takes no < or >, so they are swapped, not refused."""
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "dashboard" / "src"))
     from orch_dashboard.views import check_view
@@ -97,7 +97,7 @@ def test_the_length_limit_counts_the_saved_text(cli):
     assert code == 0
 
 
-def test_a_stored_key_with_angle_signs_is_still_refused(cli, stored_keys):
+def test_a_stored_key_with_angle_brackets_is_still_refused(cli, stored_keys):
     stored_keys["shop"] = "zq81<plain>looking->value-4471"
     code, out = jrun(cli, "add", "Use zq81<plain>looking->value-4471 for the shop.")
     assert code == 2 and "stored keys" in out["error"]
