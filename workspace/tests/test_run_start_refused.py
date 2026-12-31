@@ -85,6 +85,8 @@ def test_an_agent_s_refused_start_is_written_as_that_agent(proj, new_ticket, mon
     monkeypatch.setattr(runs, "plan", _refuse)
     before = tickets.load(proj, tid)
     with pytest.raises(Refused, match="batch launcher"):
-        runs_live.start_live(proj, tid, "agent:claude", "claude", fresh=False, take_over=False, busy_text=None)
+        runs_live.start_live(
+            proj, tid, "agent:claude", "claude", fresh=False, take_over=False, busy_text=None
+        )
     _as_it_was(proj, tid, before)
     assert tickets.load(proj, tid)["history"][-1]["by"] == "agent:claude"
