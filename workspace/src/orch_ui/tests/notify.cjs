@@ -169,7 +169,7 @@ for (const [width, height] of SIZES) {
       await look(page, 'chat-box-' + h);
     }
     await page.locator('.ui-toast-x').click();
-    await page.waitForFunction(() => !document.querySelector('.ui-toast') && !document.querySelector('.chat-log').style.paddingBottom);
+    await page.waitForFunction(() => !document.querySelector('.ui-toast') && getComputedStyle(document.querySelector('.chat-log')).paddingBottom === '0px');
   });
 
   test(`${width}: in a dialog it stands above the buttons, and moves to the page when the dialog closes`, T, async t => {
@@ -200,6 +200,64 @@ for (const [width, height] of SIZES) {
     assert.equal(await page.evaluate(() => document.activeElement.id), 'top-1');
   });
 }
+
+// ORCH-6881, found by the review of the first build.
+const desk = async t => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'no-preference' }); t.after(() => ctx.close());
+  const page = await ctx.newPage(); page.setDefaultTimeout(4000);
+  await page.addInitScript(() => {   // what a screen reader is told
+    window.told = []; const make = Element.prototype.attachShadow;
+    Element.prototype.attachShadow = function (o) { const root = make.call(this, o); new MutationObserver(l => { for (const m of l) for (const n of m.addedNodes) if (n.tagName === 'P') window.told.push(m.target.getAttribute('aria-live') + ' ' + n.textContent); }).observe(root, { childList: true, subtree: true }); return root; };
+  });
+  await page.goto(base); return page;
+};
+const box = (page, text) => page.locator('.ui-toast', { hasText: text });
+
+test('two failures with a button stay two, and a double click acts once', { timeout: 30000 }, async t => {
+  const page = await desk(t);
+  await page.evaluate(() => { window.ran = []; for (const n of ['a', 'b']) { const f = () => window.ran.push(n); f.label = 'Send again'; UI.toast('Could not send your answer.', f, 'error'); } });
+  assert.equal(await page.locator('.ui-toast').count(), 2);
+  await page.getByRole('button', { name: 'Send again' }).first().dblclick();
+  await page.waitForFunction(() => document.querySelectorAll('.ui-toast').length === 1);
+  assert.deepEqual(await page.evaluate(() => window.ran), ['a']);
+});
+
+test('Show more keeps its message although newer ones wait; the waiting ones say so, also at the top', { timeout: 30000 }, async t => {
+  for (const top of [false, true]) {
+    const page = await desk(t);
+    if (top) await page.evaluate(() => { document.body.dataset.liveLayer = 'right'; });
+    await page.evaluate(l => { UI.toast('First ' + l, null, 'error', { name: l }); }, LONG);
+    await box(page, 'First').hover();
+    await page.evaluate(() => { for (const x of ['Two', 'Three', 'Four', 'Five']) UI.toast(x, null, 'error'); });
+    assert.equal(await page.locator('.ui-toast').count(), 1, 'new ones wait while one is read');
+    await page.getByRole('button', { name: 'Show 4 more' }).waitFor();
+    await box(page, 'First').getByRole('button', { name: 'Show more' }).click();
+    assert.equal(await box(page, 'First').getByRole('button', { name: 'Show less' }).count(), 1);
+  }
+});
+
+test('a message moved away under the pointer, or left by keyboard, lets the others go on', { timeout: 30000 }, async t => {
+  const page = await desk(t);
+  await page.evaluate(() => { const d = document.createElement('dialog'); d.className = 'dialog'; d.innerHTML = '<h2>A</h2>'; document.body.append(d); d.showModal(); UI.toast('In the dialog', null, 'error'); });
+  await box(page, 'In the dialog').hover();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.getElementById('ui-toasts').parentElement === document.body);
+  await page.evaluate(() => UI.toast('Next', null, 'error')); await box(page, 'Next').waitFor();
+  await box(page, 'Next').locator('.ui-toast-x').focus(); await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+  await page.evaluate(() => UI.toast('Later', null, 'error'));
+  assert.equal(await box(page, 'Later').count(), 0);
+  await page.focus('#top-1'); await box(page, 'Later').waitFor();
+});
+
+test('a screen reader hears each message once, a job at its start and its end', { timeout: 30000 }, async t => {
+  const page = await desk(t);
+  await page.evaluate(() => { UI.toast('Saved', null, 'ok'); UI.toast('It broke', null, 'error'); for (const n of [1, 2, 3]) UI.notify({ key: 'j', kind: 'working', title: 'Uploading ' + n + ' of 3' }); });
+  await page.waitForTimeout(200);
+  await box(page, 'Saved').locator('.ui-toast-x').click();
+  await page.evaluate(() => { UI.notify({ key: 'j', kind: 'done', title: 'Uploaded' }); });
+  await page.waitForTimeout(400);
+  assert.deepEqual((await page.evaluate(() => window.told)).sort(), ['assertive Error: It broke', 'polite Done: Saved', 'polite Done: Uploaded', 'polite Working: Uploading 1 of 3']);
+});
 
 test('time: a done message leaves by itself, one with Undo later, a warning stays; reading one stops the clock', { timeout: 30000 }, async t => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } }); t.after(() => ctx.close());

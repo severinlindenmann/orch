@@ -64,7 +64,7 @@ dialog.ui-closing::backdrop{animation:ui-fade var(--ui-exit) reverse forwards}
 .ui-toast-bar{position:absolute;inset:auto 0 0;height:3px;border-radius:0 0 var(--radius-card) var(--radius-card);background:var(--surface-3);overflow:hidden}
 .ui-toast-bar>span{display:block;height:100%;background:var(--brand);transition:width var(--dur-base) var(--ease-move)}
 /* "Show 3 more" and Clear all; the opened list scrolls under it */
-.ui-toast-more{position:sticky;top:0;z-index:1;align-self:flex-end;display:flex;justify-content:space-between;border:1px solid var(--border);border-radius:99px;background:var(--surface)}
+.ui-toast-more{position:sticky;top:0;bottom:0;z-index:1;align-self:flex-end;display:flex;justify-content:space-between;border:1px solid var(--border);border-radius:99px;background:var(--surface)}
 .ui-toast-more:has([aria-expanded=true]){align-self:stretch;border-color:var(--border-strong);border-radius:var(--radius)}
 /* in a dialog: part of it, right above its buttons, and both stay in view while the dialog scrolls */
 #ui-toasts[data-in-dialog]{position:sticky;inset:auto;bottom:var(--row,0px)!important;z-index:2;width:auto;margin:var(--s3) 0 0}
@@ -75,6 +75,8 @@ dialog #ui-toasts[data-in-dialog]:not(:empty)+.actions{position:sticky;bottom:0;
    and its side menu grow with it), so its last control scrolls clear above the toast; above the page when the toast
    sits at the top */
 body[data-toast-room=bottom] .shell-body>.page::after{content:"";flex:none;display:block;height:var(--toast-room,0px)}
+/* a chat scrolls its newest answer clear of the messages over its box (ORCH-6881) */
+body[data-chat-room] .chat-log{padding-bottom:var(--chat-room,0px)}
 body[data-toast-room=top] .shell-body>.page{margin-top:var(--toast-room,0px)}
 .ui-calendar{width:360px}
 /* ORCH-185: a small calendar, not the 480 px dialog width (dialog.dialog is more specific than the line above) */

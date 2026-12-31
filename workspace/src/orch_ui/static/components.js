@@ -32,25 +32,28 @@ UI.notifyText=o=>{let title=String(o.title??''),detail=String(o.detail??''),name
  return {title,detail,log,name,full}};
 const undoLike=it=>it.act?.label==='Undo'||it.extra;
 const stays=it=>it.kind!=='done'&&it.kind!=='info'||(!!it.act&&!undoLike(it));
-const read=it=>it.open||it.hover||(it.box.contains(document.activeElement)&&document.activeElement.matches(':focus-visible'));
+const read=it=>it.open||(it.hover&&it.box.matches(':hover'))||(it.box.contains(document.activeElement)&&document.activeElement.matches(':focus-visible'));
 const reading=()=>T.items.some(it=>it.shown&&!it.leaving&&read(it));
 const weight=it=>it.kind==='error'?(it.seen?2.5:3):it.kind==='warning'?2:it.kind==='working'?1:0;
 
-function toastHost(){let host=$('#ui-toasts');if(!host){host=mk('div','ui-toasts');host.id='ui-toasts';host.setAttribute('role','group');host.setAttribute('aria-label','Notifications');
-  host.setAttribute('aria-live','polite');host.setAttribute('aria-relevant','additions')}return host}
+function toastHost(){let host=$('#ui-toasts');if(!host){host=mk('div','ui-toasts');host.id='ui-toasts';host.setAttribute('role','group');host.setAttribute('aria-label','Notifications');}return host}
+/* two hidden lines for a screen reader, always there: each message is said once, with its kind; a job at its start and its end.
+   In a closed shadow root: the words are not twice in the page. */
+function say(it){const p=mk('p','',KIND[it.kind][1]+': '+[it.t.title,it.t.detail].filter(Boolean).join('. ').slice(0,300)),line=T.lines[it.kind==='error'?1:0];setTimeout(()=>line.append(p),50);setTimeout(()=>p.remove(),5000)}
+function sayer(){let n=$('#ui-toast-say');if(!n){n=mk('div','sr-only');n.id='ui-toast-say';const root=n.attachShadow({mode:'closed'});T.lines=['polite','assertive'].map(v=>{const l=mk('div');l.setAttribute('aria-live',v);root.append(l);return l})}return n}
 /* the open dialog the person is in, above its buttons; else the page */
 UI.toastHome=()=>{const host=$('#ui-toasts')||toastHost(),d=UI.overlay?.top(),row=d?[...d.querySelectorAll(':scope>.actions,:scope>form>.actions,:scope>footer,:scope>form>footer')].pop():null;
  const home=row?row.parentElement:d||document.body;
- if(host.parentElement!==home||(row&&host.nextElementSibling!==row))home.insertBefore(host,row);host.toggleAttribute('data-in-dialog',!!d);return host};
+ if(host.parentElement!==home||(row&&host.nextElementSibling!==row))home.insertBefore(host,row);const n=sayer();if(n.parentElement!==home)home.insertBefore(n,host);host.toggleAttribute('data-in-dialog',!!d);return host};
 
 UI.notify=o=>{o=typeof o==='string'?{title:o}:o||{};const kind=KIND[o.kind]?o.kind:'info',act=(o.actions||[])[0]||null,key=o.key==null?null:String(o.key),t=UI.notifyText(o);
  if(key&&T.muted.has(key)){if(kind==='working')return null;T.muted.delete(key)}   // a job closed by hand stays away until it ends
- let it=T.items.find(i=>!i.leaving&&(key?i.key===key:!i.key&&!i.extra&&act?.label!=='Undo'&&i.act?.label!=='Undo'&&i.kind===kind&&i.t.full===t.full&&i.act?.label===act?.label));
+ let it=T.items.find(i=>!i.leaving&&(key?i.key===key:!i.key&&!i.extra&&!act&&!i.act&&i.kind===kind&&i.t.full===t.full));
  const same=!!it&&!key,job=!!it&&it.kind==='working'&&kind==='working';
  if(!it){it={id:++T.seq,count:0,open:false};build(it);T.items.push(it);if(!reading())T.want=null}
  Object.assign(it,{kind,act,key,t,progress:o.progress??null,count:same?it.count+1:1,at:++T.seq});
  if(!same&&!job){it.seen=false;it.open=false;it.cut=false}
- it.left=undoLike(it)?10000:6000;UI.toastHome();draw();tick();return it.box};
+ it.left=undoLike(it)?10000:6000;UI.toastHome();if(!job)say(it);draw();tick();return it.box};
 /* more: {name, detail}. name = the words in the message that somebody typed (a long one is shortened in its middle) */
 UI.toast=(message,undo,kind,more)=>UI.notify({...more,kind:kind==='ok'?'done':kind==='warn'?'warning':kind||'info',title:message,actions:undo?[{label:undo.label||'Undo',run:undo}]:[]});
 
@@ -62,7 +65,7 @@ function build(it){const b=it.box=mk('div','ui-toast'),r=it.r={ic:mk('span','ui-
  r.text.onclick=()=>{if(it.small)front(it)};
  b.onpointerenter=()=>{it.hover=true};
  b.onpointerleave=()=>{it.hover=false;it.seen=true;release()};
- b.onfocusin=()=>{it.seen=true};b.onfocusout=()=>release();
+ b.addEventListener('focusin',()=>{it.seen=true});b.addEventListener('focusout',()=>release());
  b.remove=()=>drop(it,false);
  b.endAction=()=>{it.act=null;draw()};                        // its Undo is over, the message may stay
  /* a button made by the page (Undo with its own steps, Start helper) */
@@ -72,6 +75,7 @@ function front(it,key){T.want=it;T.bypass=true;draw();if(key)it.r.x.focus()}
 function drop(it,byHand){if(it.leaving)return;const had=it.box.contains(document.activeElement);it.leaving=true;it.open=false;if(byHand&&it.kind==='working'&&it.key)T.muted.add(it.key);
  if(had){const i=T.vis.indexOf(it),next=T.vis.slice(i+1).concat(T.vis.slice(0,Math.max(i,0)).reverse()).find(n=>!n.leaving&&n.shown);
   if(next)next.r.x.focus({preventScroll:true});else if(T.back?.isConnected)T.back.focus({preventScroll:true})}
+ it.box.inert=true;                                           // a second click while it fades does nothing
  const end=()=>{T.items=T.items.filter(n=>n!==it);Element.prototype.remove.call(it.box);draw()};
  const a=it.box.isConnected&&!calm()&&move(it.box,{opacity:[1,0],transform:['none','translateY(4px)']},'exit','exit');
  if(!a)return end();a.onfinish=a.oncancel=()=>{if(T.items.includes(it))end()};UI.toastPlace()}
@@ -79,8 +83,7 @@ function drop(it,byHand){if(it.leaving)return;const had=it.box.contains(document
 function paint(it,small){const {box,r,t}=it;it.small=small;if(small)it.open=false;
  box.className='ui-toast'+(it.kind==='error'?' error':'');box.dataset.kind=it.kind;box.toggleAttribute('data-small',small);box.toggleAttribute('data-open',it.open);
  if(it.drawn!==it.kind){const [ic,word]=KIND[it.kind];r.ic.innerHTML=ic?window.icon?.(ic,20)||'':'<span class="spinner"></span>';r.ic.setAttribute('aria-label',word);
-  if(it.kind==='error')box.setAttribute('role','alert');else box.removeAttribute('role');
-  if(it.drawn){const n=mk('p','ui-toast-title');r.title.replaceWith(n);r.title=n;if(!calm())move(r.ic,{opacity:[0,1],transform:['scale(.6)','none']},'settle','enter')}   // a new line, so a screen reader says how the job ended
+  if(it.drawn&&!calm())move(r.ic,{opacity:[0,1],transform:['scale(.6)','none']},'settle','enter');
   it.drawn=it.kind}
  /* opened, a long typed text goes under the first line, so the buttons and the x stay while it scrolls */
  const long=it.open&&t.name.length>160&&t.title.includes(t.name),title=long?t.title.endsWith(t.name)?t.title.slice(0,-t.name.length).trim():t.title.replace(t.name,()=>'…'):t.title,detail=long?t.name+(t.detail?'\n'+t.detail:''):t.detail;
@@ -116,21 +119,24 @@ function choose(){const live=T.items.filter(i=>!i.leaving);if(live.length<4)T.al
  const hold=!T.bypass&&reading();let vis;                       // someone is reading one: nothing moves, new ones wait
  if(hold)vis=T.vis.filter(i=>live.includes(i));
  else if(T.all)vis=live;
- else{const newest=live.reduce((a,b)=>!a||b.at>a.at?b:a,null);vis=newest?[newest,...live.filter(i=>i!==newest).sort((a,b)=>weight(b)-weight(a)||b.at-a.at).slice(0,2)]:[]}
+ else{const newest=live.reduce((a,b)=>!a||b.at>a.at?b:a,null),first=[...new Set([T.bypass&&live.includes(T.want)?T.want:newest,newest])].filter(Boolean);   // the one just opened always stays
+  vis=[...first,...live.filter(i=>!first.includes(i)).sort((a,b)=>weight(b)-weight(a)||b.at-a.at)].slice(0,3)}
  vis=[...vis].sort((a,b)=>a.id-b.id);
+ T.held=hold;
  const lead=(hold&&vis.includes(T.front)&&T.front)||(vis.includes(T.want)&&T.want)||vis.find(i=>i.open)||[...vis].sort((a,b)=>weight(b)-weight(a)||b.at-a.at)[0]||null;
  return {live,vis,lead,hold}}
-function listRow(host,p){let row=$('.ui-toast-more',host);const rest=p.live.length-p.vis.length;if(p.hold&&T.top)return;
- if(!rest&&!T.all){row?.remove();return}
+function listRow(host,p){let row=$('.ui-toast-more',host);const rest=p.live.length-p.vis.length;
+ if(!rest&&!T.all){row?.remove();return null}
  if(!row){row=mk('div','ui-toast-more');row.list=mk('button','btn ghost sm');const all=mk('button','btn ghost sm','Clear all');row.append(row.list,all);
   row.list.onclick=()=>{T.all=!T.all;T.bypass=true;draw()};all.onclick=()=>{for(const i of [...T.items])if(i.kind!=='error'||i.seen)drop(i,true)}}   // an error nobody has read stays
- row.list.textContent=T.all?'Show fewer':'Show '+rest+' more';row.list.setAttribute('aria-expanded',String(T.all));if(host.firstChild!==row)host.prepend(row)}
+ row.list.textContent=T.all?'Show fewer':'Show '+rest+' more';row.list.setAttribute('aria-expanded',String(T.all));
+ if(T.top){if(host.lastChild!==row)host.append(row);return row}if(host.firstChild!==row)host.prepend(row);return null}   // a pile at the top: the row comes last, so nothing moves under the pointer
 function draw(){const host=toastHost(),was=new Map(T.items.filter(i=>i.box.isConnected).map(i=>[i,i.box.getBoundingClientRect().top]));
  const p=choose();T.bypass=false;T.vis=p.vis;T.front=p.lead;
  for(const it of p.live){it.shown=p.vis.includes(it);if(!it.shown){it.open=false;if(it.box.isConnected)Element.prototype.remove.call(it.box);continue}
   paint(it,it!==p.lead&&!p.vis.some(o=>o!==it&&o.t.title===it.t.title))}        // two with the same first line both show their second
- let at=null;for(const it of [...T.items].sort((a,b)=>b.id-a.id)){if(!it.shown&&!it.leaving)continue;if(it.box.parentElement!==host||it.box.nextElementSibling!==at)host.insertBefore(it.box,at);at=it.box}
- listRow(host,p);for(const it of p.vis)if(!it.small&&!it.open)measure(it);
+ let at=listRow(host,p);for(const it of [...T.items].sort((a,b)=>b.id-a.id)){if(!it.shown&&!it.leaving)continue;if(it.box.parentElement!==host||it.box.nextElementSibling!==at)host.insertBefore(it.box,at);at=it.box}
+ for(const it of p.vis)if(!it.small&&!it.open)measure(it);
  UI.toastPlace(true);
  for(const it of p.vis){const y=was.get(it);if(y===undefined)move(it.box,calm()?{opacity:[0,1]}:{opacity:[0,1],transform:['translateY('+(T.top?-8:8)+'px)','none']},'settle','enter');
   else if(!calm()){const d=y-it.box.getBoundingClientRect().top;if(Math.abs(d)>1)move(it.box,{transform:['translateY('+d+'px)','none']},'settle','move')}}}
@@ -139,7 +145,7 @@ function tick(){if(T.timer)return;T.last=Date.now();T.timer=setInterval(()=>{con
   if(!T.items.length){clearInterval(T.timer);T.timer=0;T.ro?.disconnect();T.ro=null;return}
   if(!$('#ui-toasts')){UI.toastHome();draw()}                   // the dialog it stood in was taken out of the page
   const sig=$$('[data-toast-clear]').map(n=>{const r=n.getBoundingClientRect();return r.top+','+r.height}).join();if(sig!==T.sig){T.sig=sig;UI.toastPlace()}
-  if(document.hidden||reading())return;
+  if(document.hidden||reading())return;if(T.held)draw();
   for(const it of [...T.items])if(!it.leaving&&!stays(it)&&(it.left-=gone)<=0)drop(it,false)},250)}
 
 const toastRoom=(at,px)=>{const b=document.body;if(!b)return;if(at){b.dataset.toastRoom=at;b.style.setProperty('--toast-room',px+'px')}else if(b.dataset.toastRoom!==undefined){delete b.dataset.toastRoom;b.style.removeProperty('--toast-room')}};
@@ -150,7 +156,7 @@ function fit(host,cap,jump){const it=T.items.find(i=>i.open&&i.shown),body=it?.r
  host.style.maxHeight=cap+'px';host.toggleAttribute('data-scroll',true);
  const f=T.front?.box,row=$('.ui-toast-more',host)?.offsetHeight||0;if(!jump||!f){host.scrollTop=at;return}
  const top=f.offsetTop-row-8;host.scrollTop=T.front.open||f.offsetHeight+16>=cap-row?top:Math.max(0,Math.min(top,f.offsetTop+f.offsetHeight+8-cap))}
-UI.toastPlace=jump=>{const host=$('#ui-toasts');if(!host)return toastRoom();host.style.bottom='';const logRoom=px=>{const log=$('.chat-log');if(!log?.style)return;const end=log.scrollHeight-log.scrollTop-log.clientHeight<48;log.style.paddingBottom=px?px+'px':'';if(px&&end)log.scrollTop=log.scrollHeight};
+UI.toastPlace=jump=>{const host=$('#ui-toasts');if(!host)return toastRoom();host.style.bottom='';const logRoom=px=>{const log=$('.chat-log'),end=log&&log.scrollHeight-log.scrollTop-log.clientHeight<48,b=document.body;if(px){b.dataset.chatRoom='';b.style.setProperty('--chat-room',px+'px')}else if(b?.dataset.chatRoom!==undefined){delete b.dataset.chatRoom;b.style.removeProperty('--chat-room')}if(px&&end)log.scrollTop=log.scrollHeight};
  const vh=document.documentElement.clientHeight||innerHeight,vv=window.visualViewport,kb=vv?Math.max(0,innerHeight-vv.height-vv.offsetTop):0,keys=kb>40&&!(vv.scale>1.05)?kb:0,most=Math.round((vh-keys)*.4);
  if(host.parentElement!==document.body||!host.firstChild){if(host.firstChild){fit(host,most,jump);const row=host.nextElementSibling;host.style.setProperty('--row',(row?.offsetHeight||0)+'px')}logRoom(0);return toastRoom()}
  fit(host,most,jump);let own=host.getBoundingClientRect();if(!own.height)return toastRoom();const keep=!!host.querySelector('.ui-toast:is(.error,[data-kind=warning],[data-kind=working])');
@@ -165,7 +171,7 @@ if(typeof addEventListener==='function'){addEventListener('resize',()=>{if(T.ite
  addEventListener('keydown',e=>{const it=T.items.find(i=>!i.leaving&&i.box.contains(e.target));if(!it)return;
   if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();drop(it,true)}else if((e.key==='Enter'||e.key===' ')&&it.small&&e.target===it.r.text){e.preventDefault();front(it,true)}},true);
  addEventListener('focusin',e=>{if(!e.target?.closest?.('#ui-toasts'))T.back=e.target})}
-document.addEventListener?.('DOMContentLoaded',()=>{if(!$('#ui-toasts'))document.body.append(toastHost())});   // there before the first message, so a screen reader hears it
+document.addEventListener?.('DOMContentLoaded',()=>{UI.toastHome()});   // there before the first message, so a screen reader hears it
 /* An action that draws its row again (or removes it) leaves the keyboard on nothing: the next Tab starts at the top. handBack
    gives it to the first of these that is there and on; a person who went on to something else keeps their place (ORCH-6733). */
 UI.handBack=(...to)=>{const at=document.activeElement;if(at&&at!==document.body&&at.isConnected&&!at.disabled)return false;const n=to.find(x=>x?.isConnected&&!x.disabled&&x.getClientRects().length);if(!n)return false;n.focus({preventScroll:true});/* only a person at the keyboard is taken to it; the page never jumps for the mouse */if(n.matches(':focus-visible'))n.scrollIntoView({block:'nearest'});return true};

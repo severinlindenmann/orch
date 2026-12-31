@@ -1451,7 +1451,7 @@ function liveLayerInert(on) {
   const dock = document.getElementById('live-dock');
   for (const el of document.querySelectorAll('body > *, .shell > *, .shell-body > *')) {  // .shell > *: the side menu too (ORCH-1360)
     if (on) {
-      if (el.inert || (dock && el.contains(dock)) || el.matches('script, dialog, [aria-live], [role=status], [role=alert]')) continue;
+      if (el.inert || (dock && el.contains(dock)) || el.matches('script, dialog, #ui-toasts, #ui-toast-say, [aria-live], [role=status], [role=alert]')) continue;
       el.inert = true;
       el.dataset.liveInert = '';
     } else if (el.hasAttribute('data-live-inert')) {
