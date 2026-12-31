@@ -25,7 +25,7 @@ import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import history, net, procs, sandbox, statefile
+from orch import errors, history, net, procs, sandbox, startnote, statefile
 from orch import home as orch_home
 
 from . import paths, repo
@@ -45,6 +45,7 @@ KEY = "sync-copy.json"  # in .orch/secrets/: {id, code, seen}
 # own-lines: which history lines this computer's person wrote (orch.history), so they read the same after a restore
 TOPS = ("tickets", "spaces", "evidence", "chat", "run/own-lines")
 COUNTER = "ticket-counter.json"
+LISTED = re.compile(r"tickets/t_[^/]*\.json")  # what orch.tickets.list_all reads: more than paths.TICKET
 PART = 8 * 1024 * 1024  # a file is read and encrypted in parts of this size, never whole
 ICLOUD = "Library/Mobile Documents/com~apple~CloudDocs"
 _USER = os.environ.get("USER") or "-"
@@ -533,8 +534,9 @@ def _whole(size, ids, have):
     )
 
 
-def _send(box, target, path, have):
-    """Encrypt what the folder does not have yet of one file: (mark for the index, size, parts), None if gone."""
+def _send(box, target, path, have, seen=None):
+    """Encrypt what the folder does not have yet of one file: (mark for the index, size, parts), None if gone.
+    seen: a list that gets the bytes as they were copied."""
     try:
         flags = (
             os.O_RDONLY
@@ -551,6 +553,8 @@ def _send(box, target, path, have):
             return None
         ids, size = [], 0
         while data := f.read(PART):
+            if seen is not None:
+                seen.append(data)
             name = box.name(data)
             if have.get(name) != len(data) + OVERHEAD:
                 _put(_part(target, name), box.lock(data, name))
@@ -597,6 +601,12 @@ def _tidy(box, target, have):
         _part(target, name).unlink(missing_ok=True)
 
 
+NO_NOTES = (
+    "The copy was made, but orch's own notes in its home folder cannot be read. The copy does not say which "
+    "answers orch refused."
+)
+
+
 def _copy(root, now, stop):
     s, rec = settings(root), _key(root)
     if not s:
@@ -622,6 +632,12 @@ def _copy(root, now, stop):
     index = _read(root, INDEX, max_bytes=256 * 1024 * 1024)
     known = index["files"] if index.get("id") == rec["id"] and isinstance(index.get("files"), dict) else {}
     files, marks, left_out = [], {}, []
+    # what orch refused or holds for the person, noted outside this folder, told of the very bytes that are copied
+    rows, notes, unread = [], {}, False
+    try:
+        noting = startnote.any_notes(root)
+    except errors.Refused:
+        noting, unread = False, True
     for rel, path in _files(root, left_out):
         if stop():
             raise Stopped
@@ -630,11 +646,12 @@ def _copy(root, now, stop):
         except FileNotFoundError:
             continue  # removed while we look
         old = known.get(rel)
-        if old and old[0] == mark and _whole(mark[0], old[1], have):
+        seen = [] if noting and LISTED.fullmatch(rel) else None
+        if seen is None and old and old[0] == mark and _whole(mark[0], old[1], have):
             size, ids = mark[0], old[1]
         else:
             try:
-                sent = _send(box, target, path, have)
+                sent = _send(box, target, path, have, seen)
             except PermissionError as e:
                 # Windows: a program may hold its lock or temp file closed to every reader. Name it and go on
                 if e.filename is not None and str(e.filename) != str(path):
@@ -646,14 +663,25 @@ def _copy(root, now, stop):
             if not sent:
                 continue
             mark, size, ids = sent
+        if seen is not None:
+            try:
+                row, notes[path.stem] = startnote.for_copy(root, path.stem, b"".join(seen))
+                rows += [row] if row else []
+            except Exception:  # noqa: BLE001 - a helper writes this file: an odd one never stops the daily copy
+                unread = True
         files.append([rel, size, ids])
         marks[rel] = [mark, ids]
+    try:
+        notes = None if unread else startnote.merges_for_copy(root, rows if noting else None, notes)
+    except errors.Refused:
+        notes = None  # said by run and by a restore; the tickets are copied all the same
     doc = {
         "schema": SCHEMA,
         "made_at": _iso(now),
         "workspace": Path(root).resolve().name,
         "synced": history.sync_enabled(Path(root)),
         "files": files,
+        "notes": notes,
     }
     name = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H%M%SZ") + ".orchcopy"
     _put(
@@ -664,6 +692,7 @@ def _copy(root, now, stop):
     return {
         "files": len(files),
         "bytes": sum(f[1] for f in files),
+        "last_error": NO_NOTES if notes is None else None,
         "left_out": len(left_out),
         "left_out_names": [paths.shown(Path(rel).name) for rel in left_out[:NAMED]],
     }
@@ -690,7 +719,7 @@ def run(root, now=None, stop=lambda: False):
             if isinstance(e, OSError):  # said in the same plain words in a terminal
                 raise repo.Refused(why["last_error"]) from e
             raise
-        _save(root, STATE, {**result, "last_ok": _iso(now), "last_try": _iso(now), "last_error": None})
+        _save(root, STATE, {**result, "last_ok": _iso(now), "last_try": _iso(now)})
     return status(root)
 
 
@@ -772,7 +801,8 @@ NOT_EMPTY = (
 # Turning it on takes in what stands in the files, also an answer a helper wrote there, so the person reads them first
 SANDBOX_ON = (
     "The helper sandbox is on here. Turn it off ({}) and restore. Then read the "
-    "restored answers, a helper may have written one, and turn on again what you turned off: from then on they all count. "
+    "restored answers, a helper may have written one, and turn on again what you turned off: from then on they count, "
+    "except those orch refused before. "
     "Nothing was changed."
 )
 
@@ -996,6 +1026,12 @@ def _restore(root, folder, code, day):
         unused = _unused_here(base, before, _as_restored(root, chats))
         if unused is None:
             raise repo.Refused("A ticket was made or changed here meanwhile. " + NOT_EMPTY)
+        try:  # before any ticket is here: what orch refused where the copy was made never counts for a moment
+            startnote.from_copy(root, doc.get("notes"))
+        except (errors.Refused, OSError) as e:
+            raise repo.Refused(
+                f"orch can't write down what the copy says it refused: {e} Nothing was restored."
+            ) from None
         placed = {rel: list(digests) for rel, digests in before.items()}
         for rel, tmp in ready:
             placed[rel] = list(dict.fromkeys([*placed.get(rel, []), _digest(tmp)]))
@@ -1059,6 +1095,7 @@ def _restore(root, folder, code, day):
         "kept": kept,
         "renamed": renamed,
         "synced": synced,
+        "no_notes": "notes" in doc and doc["notes"] is None,
         "starter_removed": starter_removed,
         "code": _old_code(root, moved),
     }
