@@ -1331,3 +1331,29 @@ def test_a_text_that_is_no_group_line_carries_no_group_field(proj):
     m = _group_copy(text="Hi")
     m["body"].pop("group")
     assert "by" not in (onesend.to_person(proj, m).get("body") or {})
+
+
+GROUP_FEED = json.loads((_C / "vectors" / "group-feed-v1.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize(
+    "case", [c for c in GROUP_FEED if "v1" in c], ids=[c["name"] for c in GROUP_FEED if "v1" in c]
+)
+def test_a_groups_line_on_the_feed_is_the_contracts_example(proj, case):
+    """ORCH-6756: web app and phone app replay `item`, so it must be what this workspace really sends."""
+    assert onesend.to_person(proj, case["v1"]) == case["item"]
+
+
+GROUP_ASKS = json.loads((_C / "vectors" / "group-feed-v1.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", GROUP_ASKS["questions"], ids=[c["name"] for c in GROUP_ASKS["questions"]])
+def test_a_members_allow_question_names_its_group_on_the_feed(proj, case):
+    """ORCH-6785: without group_ref the phone's group card had no buttons since 2 December."""
+    from orch import chat_groups
+
+    item = onesend.to_person(proj, case["v1"])
+    assert item == case["item"]
+    shown = {**item["body"], "options": [o["label"] for o in item["request"]["options"]]}
+    group = {"host": GROUP_ASKS["host"], "id": GROUP_ASKS["group"]}
+    assert chat_groups.card_kind(shown, group, item["from"], GROUP_ASKS["members"]) == case["expect"]

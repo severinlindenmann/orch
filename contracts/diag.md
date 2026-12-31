@@ -111,6 +111,7 @@ the watchdog is on and nothing runs it. Nothing runs while `orch pause` is on. S
 | `term.open` | one line per opened terminal screen (`GET /api/term/stream`): `state` (`screen`: the first screen went out; `none`, `oneshot`, `notmux`: why there is none; `ended`: the session ended before its first screen; `busy`: too many pages watch; `gone`: the page left first), `find_ms` (finding the session), `ms` (until that answer went out); `ticket` is the event field. `lvl` `debug` for a screen within 2 s, else `info` |
 | `ticket.op_applied` | `actor`, `op`, `status_from`, `status_to`, `revision_from`, `revision_to`, `written` |
 | `ticket.op_refused` | `actor`, `op`, `guard` (`closed_ticket`, `conflict`, or the refusal's class), `status`, `expected_revision`, `actual_revision` |
+| `services.start_failed` | `addon`, `kept` (its earlier program still runs and stays listed), `why` (the add-on's error line, key values hidden, then cut at 300) |
 | `relay.send_failed` | `what`, `reason` (the exception class), `why` (its message, cut at 300, key values hidden) |
 | `run.live_submit` | `what` (a live run's input hand-over step; `ticket` and `run` are the event fields) |
 | `copies.clean` | `line` (one step of the clean-up of separate copies) |

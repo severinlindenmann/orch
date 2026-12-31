@@ -399,13 +399,13 @@ def test_a_helper_starts_no_chat_while_the_manager_is_off(room, monkeypatch, off
     if off:
         managerservice.switch(room, False, ME)
     tid = tickets.ensure_manager(room, ME)
-    manager.before_start(room, tid)  # a person may
+    manager.before_start(room, tid, ME)  # a person may
     monkeypatch.setenv("ORCH_RUN", "r_1")
     if off:
         with pytest.raises(Refused, match="only a person starts its chat"):
             runs.start(room, tid, "agent:unknown")
     else:
-        manager.before_start(room, tid)
+        manager.before_start(room, tid, ME)
 
 
 def test_a_start_asks_the_switch_again_when_it_begins(room, waits, monkeypatch):

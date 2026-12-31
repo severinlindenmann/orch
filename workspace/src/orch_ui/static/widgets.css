@@ -1899,6 +1899,8 @@ body:has(.swipe-scrim) .ui-toasts{top:max(16px,env(safe-area-inset-top));bottom:
 .glance strong{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .glance .when{flex:none;min-width:var(--s7);font-variant-numeric:tabular-nums}
 .glance .side{flex:none;margin-left:auto}
+/* a name on the right (who wrote a mail) can be long: it is cut too, and the words keep the larger part (ORCH-6751) */
+.glance .side.truncate{flex:0 1 auto;min-width:0;max-width:40%}
 /* a how-to line (a part not set up or stopped) wraps instead of being cut (ORCH-2526) */
 .glance.wraps strong{white-space:normal}
 /* a [[link]] between notes, shown as a quiet brand-coloured link */

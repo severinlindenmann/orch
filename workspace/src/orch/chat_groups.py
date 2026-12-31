@@ -2476,7 +2476,7 @@ def say(
         if tool := tickets.agent_tool():  # an agent never posts as the person, whatever via says
             who = "agent:" + str(tool)
         else:
-            who = by if via != tickets.PERSON_VIA else "human:owner"
+            who = by if via != tickets.PERSON_VIA or by.startswith("human:") else "human:owner"
         item = None
         if me in named:  # the person named this workspace's own helper (a helper never names itself)
             item = _wake_host_helper(root, g, who, text)
@@ -3003,7 +3003,7 @@ def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
         origin_id=m["id"],
         origin_from=frm,
         at=m.get("created_at") or tickets.now(),
-        via=tickets.PERSON_VIA if b.get("via") == tickets.PERSON_VIA else "helper",
+        via=group_authors.passed_via(m),
         update=update,
         task=task,
         # the member's own envelope rides along unchanged: every other member checks the author's own
@@ -3196,40 +3196,6 @@ def note_answer_for_person(root: Path, asked: dict, m: dict) -> None:
             if any(str(h.get("text", "")).startswith(head) for h in history.lines(root, t)):
                 return
             tickets.add_history(t, who, f"{head}only the person answers this question): {text}", "relay")
-
-        tickets.apply_op(root, asked["ticket"], add, by=who)
-
-
-def note_answer_refused(root: Path, asked: dict, m: dict, why: str) -> None:
-    """A member's answer to our question was refused. A real, current member within its rate limit, for a
-    still open question: one line in the ticket's history (once per question and sender). Anybody else (not a
-    member, closed group, over the rate limit, unknown question): the debug log only, never the ticket."""
-    from orch import diag
-
-    frm = str(m.get("from"))
-    short = clean_untrusted(why.removeprefix("not applied: "), 200)
-    with contextlib.suppress(Refused, OSError, KeyError, TypeError, ValueError):
-        g = _load(root)["hosted"].get(asked.get("group"))
-        ok = g is not None and not g["closed"] and frm in _active(g)
-        if ok:  # the member rate limit comes before any ticket write
-            ok = _host_ctx(g)["host_state"]["last_minute"].get(frm, {}).get("msgs", 0) < RATE["msgs_per_min"]
-        q = next(
-            (x for x in tickets.load(root, asked["ticket"])["questions"] if x["id"] == asked["question_id"]),
-            None,
-        )
-        if not ok or q is None or q.get("answer") is not None:
-            diag.log("relay.group_answer_refused", "warn", root=root, frm=frm, why=short)
-            return
-        who = "agent:relay"
-        line = f"Answer from {_line(frm, 60)} to {_line(str(asked['question_id']), 20)} not applied: {short}"
-
-        def add(t):
-            q2 = next((x for x in t["questions"] if x["id"] == asked["question_id"]), None)
-            if q2 is None or q2.get("answer") is not None:  # answered meanwhile: nothing to say
-                return
-            if any(h.get("text") == line for h in history.lines(root, t)):  # once per question and sender
-                return
-            tickets.add_history(t, who, line, "relay")
 
         tickets.apply_op(root, asked["ticket"], add, by=who)
 
@@ -3505,7 +3471,7 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
     if seq is None:
         # targeted (delegate, question, card) and the host's note for us alone are fine; a group-wide
         # message without seq changes no state
-        return _member_apply(st, j, m, me, late=not (targeted(m) or host_note(m)))
+        return group_authors.apply_line(st, j, m, me, late=not (targeted(m) or host_note(m)))
     # group-wide: the stateful checks (closed, left, card) run in seq order (G12)
     if j.get("next_seq") is None:
         j["next_seq"] = (
@@ -3518,11 +3484,11 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
     if seq < nxt and seq in j.get("own_guess", []):  # rule 2 took this seq for ours: it came after all
         j["own_guess"] = [x for x in j["own_guess"] if x != seq]
         o = b.get("origin") if isinstance(b.get("origin"), dict) else {}
-        return _member_apply(st, j, m, me, late=True, guessed=o.get("from") != me)
+        return group_authors.apply_line(st, j, m, me, late=True, guessed=o.get("from") != me)
     if seq < nxt:  # late: shown, but it changes no state
-        return _member_apply(st, j, m, me, late=True)
+        return group_authors.apply_line(st, j, m, me, late=True)
     if seq - (nxt - 1) > SEQ_JUMP:  # a huge forward jump: one gap skip, no buffer and no per-seq expansion
-        res = _member_apply(st, j, m, me)
+        res = group_authors.apply_line(st, j, m, me)
         j["next_seq"] = seq + 1
         j["gap_skips"] = j.get("gap_skips", 0) + 1
         for k in [k for k in buf if int(k) <= seq]:
@@ -3544,7 +3510,7 @@ def _member_receive(root: Path, st: dict, m: dict) -> dict:
             }
         buf[str(seq)] = entry  # the buffer is full: stop waiting, show the gap, go on from the oldest we hold
         return _skip_gap(st, j, me, current=m["id"])
-    res = _member_apply(st, j, m, me)
+    res = group_authors.apply_line(st, j, m, me)
     j["next_seq"] = seq + 1
     _drain(st, j, me)
     return res
@@ -3566,7 +3532,7 @@ def _drain(st: dict, j: dict, me: str) -> None:
     buf = j.setdefault("buf", {})
     while True:
         if str(j["next_seq"]) in buf:
-            _member_apply(st, j, buf.pop(str(j["next_seq"]))["m"], me)
+            group_authors.apply_line(st, j, buf.pop(str(j["next_seq"]))["m"], me)
         elif j["next_seq"] in j.get("own_seqs", []):
             # our own message: the host never sends it back, so there is nothing to wait for
             j["seq_max"] = max(j["seq_max"], j["next_seq"])
@@ -3654,7 +3620,7 @@ def _skip_gap(st: dict, j: dict, me: str, current: str | None = None) -> dict:
         "applied": None,
     }
     first = buf.pop(str(low))["m"]
-    r = _member_apply(st, j, first, me)
+    r = group_authors.apply_line(st, j, first, me)
     if first["id"] == current:
         res = r
     j["next_seq"] = low + 1
@@ -3790,11 +3756,12 @@ def _member_apply(st: dict, j: dict, m: dict, me: str, late: bool = False, guess
     if typ == "delegate":
         j["tasks"].setdefault(m["id"], {"ticket": None, "status": None})
         return {"pass": True}  # the normal allow rules decide whether it becomes a ticket
+    upd = b.get("update") if isinstance(b.get("update"), dict) else {}
     waits = typ in ("question",) or (
         typ == "text"
         and not ev
         and not item.get("task")
-        and (b.get("update") or {}).get("kind") not in ("ack", "working", "note")
+        and upd.get("kind") not in ("ack", "working", "note")
     )
     if typ == "text":
         waits = waits and me in named  # @: only the named helper is asked; no one named = all stay quiet

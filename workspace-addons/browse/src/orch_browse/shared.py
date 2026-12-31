@@ -501,7 +501,7 @@ class Server:
                 await self.forget(asked["site"])
             return {"ok": True, "sites": await self.signed_in()}
         except (Refused, Refuse, realbrowser.NoBrowser) as e:
-            return {"ok": False, "why": str(e)[:300]}
+            return {"ok": False, "why": str(e)[:1000]}
         except Exception as e:  # noqa: BLE001 - the person hears that it did not work, never a half answer
             print(f"{time.strftime('%FT%T')} signed-in sites: {type(e).__name__}: {e}", flush=True)
             what = (
@@ -988,8 +988,12 @@ def command(root: Path, rest: list[str], ticket, run: str, as_json: bool) -> tup
             return 0, LOCKED
         if not st["running"]:
             return 0, "The workspace's browser does not run." + (
-                f" Last time: {st['why']}." if st.get("why") else ""
+                f" Last time: {st['why'].rstrip('.')}." if st.get("why") else ""
             )
+        if st["browser"] != "open" and st.get(
+            "why"
+        ):  # ready, and yet it can't open a page: say what stops it
+            return 0, f"The workspace's browser is closed. Last time: {st['why'].rstrip('.')}."
         out = f"The workspace's browser is ready ({st['browser']})."
         if st.get("headless"):
             out += (

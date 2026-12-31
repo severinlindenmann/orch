@@ -334,7 +334,7 @@ def down_reason(root: Path, rec: dict, st: drivers.Status | None, held: object =
     counted as failing once per pass (ORCH-3659). `held`: orch stopped it because its folder was gone and nothing
     started it since; "sign_in": it could not start because nobody was signed in. systemd and Windows never say `loaded`, so without this the job counted as failing once its
     folder was back."""
-    if st is None or st.running:
+    if st is None or st.running or st.unknown:
         return None
     gone = missing_folder(root, rec)
     if gone:
@@ -345,6 +345,8 @@ def down_reason(root: Path, rec: dict, st: drivers.Status | None, held: object =
         return {"why": "not_loaded", "text": MISSED_TEXT if held == "sign_in" else NOT_LOADED_TEXT}
     return None
 
+
+UNKNOWN_TEXT = "Not checked: this computer's service manager did not answer"
 
 ASK = object()  # health(owner=ASK): look up who listens on the port now (lsof, ps)
 
@@ -377,6 +379,8 @@ def health(
     port = rec.get("port")
     how = "answers on its address" if port else "process alive"
     alive = bool(st and st.running)
+    if st and st.unknown:
+        return {"ok": False, "unknown": True, "how": how, "text": UNKNOWN_TEXT}
     if not wanted and not alive:
         return {"ok": False, "how": how, "text": "Stopped, so not checked"}
     if down and not alive:
@@ -497,11 +501,18 @@ def row_extra(root: Path, rec: dict, st: drivers.Status | None) -> dict:
     owner = _owner_seen(rec, st, w, stale or age is None)
     h = health(rec, st, wanted, just_started(root, rec["id"]), w.get("ended") is True, down, owner)
     taken = (
-        _held(rec, w) if wanted and not down and not stale and not h["ok"] and not h.get("starting") else None
+        _held(rec, w)
+        if wanted
+        and not down
+        and not stale
+        and not h["ok"]
+        and not h.get("starting")
+        and not h.get("unknown")
+        else None
     )
     if taken:
         h = _taken_health(h, taken)
-    failing = w["failing"] and wanted and not down
+    failing = w["failing"] and wanted and not down and not (st and st.unknown)
     n = len([t for t in w["events"] if t > clock() - WINDOW]) if failing and not stale else 0
     if n and not h["ok"]:
         h["text"] += f": it failed {_times(n)} in the last 10 minutes"
@@ -860,6 +871,14 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
     did = _act_on_answer(root, drv, rec, spec, w, base)
 
     st = drv.status(spec)
+    if st.unknown:  # nothing is known: change no count, no question, no record
+        return {
+            "id": sid,
+            "name": rec["name"],
+            "health": health(rec, st),
+            "failing": w["failing"],
+            "did": did,
+        }
     wanted = wanted_running(root, sid, st)
     runs = _runs(drv, spec)
     ended = wanted and _ended_cleanly(drv, spec, st, runs, w.get("runs"))

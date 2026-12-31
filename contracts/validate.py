@@ -6,7 +6,7 @@ chat-groups.schema.json and the host rules in cg_rules), and the transcription A
 against transcription-api.schema.json, the relay's reading of each answer, the result-key HKDF). Every examples/<kind>/ folder needs at least one valid-* and one invalid-* file.
 
 Run: uv run --python ">=3.11" --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py [<kind> ...]
-With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone, reach, phone-find, mcp-shared) only those draft-02 checks run.
+With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone, reach, phone-find, group-feed, mcp-shared) only those draft-02 checks run.
 """
 import base64
 import hashlib
@@ -1850,6 +1850,19 @@ def kind_inbox_phone():
             _expect(f"inbox-phone relay {c['name']} request", ok, c.get("error") != "invalid")
 
 
+def kind_group_feed():
+    """A group's lines on the one feed (ORCH-6756, vectors/group-feed-v1.json): what the host writes and what the
+    person's devices get, against the schemas, and the copy names the same message."""
+    vm, v2 = _w("message"), _w("message-v2")
+    for c in _vec("group-feed-v1.json")["cases"]:
+        _expect(f"group-feed item {c['name']}", _msgs(v2, c["item"]), [])
+        if "v1" in c:
+            _expect(f"group-feed v1 {c['name']}", _msgs(vm, c["v1"]), [])
+            _expect(f"group-feed id {c['name']}", (c["item"]["id"], c["item"]["to"]), (c["v1"]["id"], "person"))
+    for c in _vec("group-feed-v1.json")["questions"]:  # ORCH-6785; which of them get buttons: test_onesend.py and the phone
+        _expect(f"group-feed question {c['name']}", _msgs(v2, c["item"]) + _msgs(vm, c["v1"]), [])
+
+
 def kind_phone_find():
     """Find a ticket (ORCH-5923, vectors/phone-find-v1.json): every phone request, the body the relay stores for it and
     every answer against the schemas."""
@@ -3158,6 +3171,7 @@ KINDS = {
     "sorted-phone": kind_sorted_phone,
     "inbox-phone": kind_inbox_phone,
     "phone-find": kind_phone_find,
+    "group-feed": kind_group_feed,
     "phone-discard": kind_phone_discard,
     "message-standard": kind_message_standard,
     "relay-partners": kind_relay_partners,

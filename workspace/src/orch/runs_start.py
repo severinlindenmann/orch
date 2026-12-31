@@ -558,7 +558,7 @@ def start(
     if tickets.is_manager(root, tid):  # ORCH-4696: every way its chat starts is under the day's limit
         from orch import manager
 
-        manager.before_start(root, tid, agent)
+        manager.before_start(root, tid, by, agent)
     over_limit = over_limit or tickets.is_general(root, tid)
     # ORCH-1161: the Start work tick, at the moment of starting (ORCH-6253: under every path's own question)
     may = startrule.ask("start", None, sender=lambda: people.start_allowed(root, tid, by))
@@ -805,6 +805,7 @@ def start(
     # ORCH-2502: a start no person made waits in line at orch's own limit, on a busy computer, or right
     # behind another such start (runs_live.auto_hold); looked at and claimed by one process at a time
     with runs_live.auto_place(root, tid, by, in_line, skip=passes or free):
+        before = tickets.load(root, tid)
         rec, copy_notes = runs.claim_routed(
             root,
             tid,
@@ -892,8 +893,8 @@ def start(
                 **procs.background_popen_kwargs(),
             )
         runs.set_process(root, tid, rec["run"], proc.pid, log=log_rel)
-    except BaseException:
-        runs.release(root, tid, rec["run"])
+    except BaseException as e:
+        runs.drop_refused_start(root, tid, rec["run"], by, name, before, e)
         raise
     note_model()
     brake.count_start(root, tid, by)

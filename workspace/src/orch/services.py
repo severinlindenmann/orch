@@ -19,7 +19,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import adapters, addons, detach, launchenv, procs, skills, startguard
+from orch import adapters, addons, detach, diag, launchenv, procs, skills, startguard
 from orch.errors import Refused
 
 _local = threading.local()  # lock depth per thread: reentrant inside one thread only
@@ -633,8 +633,22 @@ def _start(
         if row["running"] and (not_working := problems(root, name, row.get("pid"))):
             row["problems"] = not_working
         rows.append(row)
+        old = next((e for e in before if e["workspace"] == str(root) and e["addon"] == name), None)
+        if "error" in res:
+            # ORCH-6837: the start failed, but the program it had may still run: its record stays
+            kept = old is not None and pid_alive(old["pid"])
+            if kept:
+                entries.append(old)
+            said = str(res["error"])  # uncut: the log hides key values first, then cuts
+            diag.log(
+                "services.start_failed",
+                "warn",
+                root=root,
+                addon=name,
+                kept=kept,
+                why=_printable(said, len(said)),
+            )
         if row["running"] and isinstance(row.get("pid"), int):
-            old = next((e for e in before if e["workspace"] == str(root) and e["addon"] == name), None)
             same = bool(old and old.get("pid") == row["pid"])
             files = old.get("files") if same and old else _files_digest(m)  # recorded when it started
             if same and _older_files(m, row["pid"], files):

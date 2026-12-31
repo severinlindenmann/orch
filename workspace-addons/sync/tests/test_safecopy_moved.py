@@ -1,11 +1,12 @@
 """The encrypted copy when it cannot go on: after the workspace folder was duplicated, or moved without its keys (.orch/secrets)."""
 
+import os
 import shutil
 import time
 
 import pytest
 from orch import home as orch_home
-from test_safecopy import DAY, NOW, empty, made, work  # noqa: F401 - fixtures
+from test_safecopy import DAY, NOW, T, empty, made, work  # noqa: F401 - fixtures
 
 from orch_sync import act, cli, needs, repo, safecopy
 
@@ -100,3 +101,37 @@ def test_a_file_name_never_reaches_the_terminal_raw(work):  # noqa: F811
     path = work[0].resolve() / ".orch/tickets/a\x1b[2Jb\nc.json"
     said = safecopy._why(PermissionError(13, "Permission denied", str(path)), work[0])
     assert "read a file of this workspace" in said and said.isprintable()
+
+
+@pytest.mark.parametrize("name", ["Preise.xlsx", "~$Preise.xlsx"])
+def test_a_file_held_shut_waits_for_the_next_copy(work, monkeypatch, name):  # noqa: F811
+    # ORCH-6783: one file another program holds shut stopped the whole copy
+    root = work[0]
+    target, code = made(work)
+    artifacts = root / f".orch/tickets/{T}/artifacts"
+    (artifacts / name).write_bytes(b"x")
+    (artifacts / "new.txt").write_bytes(b"new work")
+    (artifacts / "offer äöü & more.txt").write_bytes(b"the offer, changed")
+    real = os.open
+    shut = {name, "offer äöü & more.txt"}
+
+    def held(path, *args, **kwargs):
+        if os.path.basename(str(path)) in shut:
+            raise PermissionError(13, "in use", str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(safecopy.os, "open", held)
+    s = safecopy.run(root, NOW + DAY)
+    assert s["held"] == 2 and set(s["held_names"]) == shut and s["last_error"] is None
+    line = cli.copy_line(s)
+    assert name in line and "Close" in line
+    doc = safecopy._open_day(safecopy.Box(code), safecopy._days(target)[-1])
+    files = {rel.rpartition("/")[2]: size for rel, size, _ in doc["files"]}
+    assert files["new.txt"] == 8 and name not in files
+    assert files["offer äöü & more.txt"] == len(b"the offer")  # the copy of before stays
+    monkeypatch.setattr(safecopy.os, "open", real)
+    s = safecopy.run(root, NOW + 2 * DAY)
+    assert s["held"] == 0
+    doc = safecopy._open_day(safecopy.Box(code), safecopy._days(target)[-1])
+    files = {rel.rpartition("/")[2]: size for rel, size, _ in doc["files"]}
+    assert files[name] == 1 and files["offer äöü & more.txt"] == len(b"the offer, changed")

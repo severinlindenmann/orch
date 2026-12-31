@@ -85,8 +85,7 @@ struct GroupRoomView: View {
                         }
                         // The newest open approval card wins over the newest message: the card lands just above the composer.
                         .task(id: key) {
-                            let answered = Set(model.answers.keys).union(model.pendingAnswers.keys).union(model.queuedAnswers.keys)
-                            let card = GroupRoomRules.openRowID(group, questions: model.questions, answered: answered)
+                            let card = GroupRoomRules.openRowID(group, questions: model.groupQuestions(group), answered: model.groupQuestionsDone)
                             if let card {
                                 // A row in the middle, unlike the bottom edge, is not held: the first jump goes by guessed
                                 // row heights and can miss the card by a screen, the second (below) by the real ones.
@@ -201,9 +200,11 @@ struct GroupRoomView: View {
                 if !text.isEmpty { pill(text, external: group.isExternal(event.ws ?? "")) }
             }
         }
-        if !message.quiet && !message.text.isEmpty && message.event == nil {
-            let mine = isMine(message.sender)
-            if !mine && (previous?.sender != message.sender || previous?.event != nil || previous?.quiet == true) {
+        let mine = isMine(message.sender)
+        if message.showsLine {
+            // a file has its writer above it as a text has; one of the person's own from another device says which
+            let named = !mine || !message.showsText
+            if named && (previous?.sender != message.sender || previous?.event != nil || previous?.showsLine != true) {
                 HStack(spacing: 6) {
                     switch message.sender {
                     case .host(let ws), .member(let ws), .person(let ws):
@@ -214,6 +215,8 @@ struct GroupRoomView: View {
                     }
                 }
             }
+        }
+        if message.showsText {
             MessageBubble(item: ConvItem(id: message.id, at: message.at, side: mine ? .me : .them,
                                          text: message.text, label: phoneLabel(message.sender)),
                           conversationId: .topic(workspace: key.host, ticket: group.ticket ?? ""),
@@ -221,7 +224,7 @@ struct GroupRoomView: View {
                           quotedText: nil, onRetry: nil, onDiscard: nil, onOpenArtifact: { viewer = MessageLinks.sharedPage($0) }, hugsContent: true)
         }
         if let task = message.task, GroupRoomRules.showsTaskCard(message, group: group) { GroupTaskView(task: group.tasks[task.delegate] ?? task, group: group) }
-        ForEach(message.ticketView?.attachments.filter { message.sharedFiles.contains($0.blobId ?? "") } ?? []) { attachment in
+        ForEach(message.files) { attachment in
             let open = { viewer = ArtifactItem(attachment, in: .topic(workspace: key.host, ticket: group.ticket ?? "")) }
             if AttachmentTile.opensItself(attachment) {
                 // The picture is its own button: a failed one tries again on a tap.
@@ -363,20 +366,8 @@ struct GroupApprovalView: View {
                 (group.isExternal(result.ws ?? "") ? Text(text).italic().foregroundColor(Theme.muted) : Text(text)).themeFont(15)
             } else if !group.closed, !late, let id = event.questionMessage, let answer = model.pendingAnswers[id],
                       let question = model.questions.first(where: { $0.id == id }) {
-                let sending = model.sendingAnswers.contains(id)
                 Text(question.message.body.text).themeFont(17, .semibold)
-                HStack(spacing: 8) {
-                    Text(Self.pendingText(answer, sending: sending)).themeFont(13).foregroundStyle(Theme.muted)
-                        .accessibilityIdentifier("group-approval-pending")
-                    Spacer(minLength: 0)
-                    if !sending {
-                        Button { model.undoAnswer(question) } label: {
-                            Text("Undo").themeFont(15, .medium).foregroundStyle(Theme.brand)
-                                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                        }.accessibilityLabel("Undo \(Self.approvalLabel(answer) ?? answer)").accessibilityIdentifier("group-undo")
-                            .accessibilityFocused($undoFocused)
-                    }
-                }
+                chosen(answer, sending: model.sendingAnswers.contains(id)) { model.undoAnswer(question) }
             } else if let id = event.questionMessage, let queued = model.queuedAnswers[id], model.answers[id] == nil {
                 if let question = model.questions.first(where: { $0.id == id }) { Text(question.message.body.text).themeFont(17, .semibold) }
                 Text(Self.queuedText(queued)).themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("group-approval-queued")
@@ -388,13 +379,21 @@ struct GroupApprovalView: View {
                 default: group.memberText(event.ws ?? "", prefix: "You answered \u{201C}\(answer)\u{201D} to ", suffix: "").themeFont(15)
                 }
             } else {
-                switch GroupStore.approvalCard(for: event, in: group, questions: model.questions, late: late) {
+                switch GroupStore.approvalCard(for: event, in: group, questions: model.groupQuestions(group), late: late) {
                 case .buttons(let question):
                     Text(question.message.body.text).themeFont(17, .semibold)
-                    if let answer = model.answers[question.id] { Text(answer).themeFont(13).foregroundStyle(Theme.muted) }
+                    // one of the feed (ORCH-6785): the same card with the feed's own state and answer
+                    let request = model.v2.requests[question.id]
+                    if let request, !request.isOpen { Text(V2Words.label(request) ?? "Answered").themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("group-question-state") }
+                    else if let option = model.v2Chosen[question.id]?.option { chosen(option.label, sending: false) { model.undoRequest(question.id) } }
+                    else if let id = model.v2Pending[question.id] { chosen(request?.options.first { $0.id == id }?.label ?? id, sending: true) {} }
+                    else if let answer = model.answers[question.id] { Text(answer).themeFont(13).foregroundStyle(Theme.muted) }
                     else if let queued = model.queuedAnswers[question.id] { Text(Self.queuedText(queued)).themeFont(13).foregroundStyle(Theme.muted) }
                     else if !group.closed {
                         if case .failed(let clientId)? = model.answerStatus(question) { NotSentRetryLine(clientId: clientId) }
+                        if let request, let failed = model.v2Failed[request.id], let option = request.options.first(where: { $0.id == failed }) {
+                            NotSentRetryLine { await model.answerRequest(request, option: option) }
+                        }
                         // Only options with a known meaning get a button (an unknown one must not read "No" and send itself).
                         let options = question.message.body.options.enumerated().compactMap { index, option in
                             Self.approvalLabel(option).map { ApprovalOption(id: "\(index)-\(option)", option: option, label: $0) }
@@ -428,8 +427,28 @@ struct GroupApprovalView: View {
             .accessibilityIdentifier("group-approval")
     }
 
+    /// The chosen answer with Undo, then while it is sent.
+    private func chosen(_ answer: String, sending: Bool, undo: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Text(Self.pendingText(answer, sending: sending)).themeFont(13).foregroundStyle(Theme.muted)
+                .accessibilityIdentifier("group-approval-pending")
+            Spacer(minLength: 0)
+            if !sending {
+                Button(action: undo) {
+                    Text("Undo").themeFont(15, .medium).foregroundStyle(Theme.brand)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }.accessibilityLabel("Undo \(Self.approvalLabel(answer) ?? answer)").accessibilityIdentifier("group-undo")
+                    .accessibilityFocused($undoFocused)
+            }
+        }
+    }
+
     private func choose(_ question: Question, _ option: String) {
-        model.chooseAnswer(question, option)
+        if let request = model.v2.requests[question.id] {
+            guard let picked = request.options.first(where: { $0.label == option }) else { return }
+            model.chooseRequest(request, option: picked)
+            guard model.v2Chosen[request.id] != nil else { return }   // refused: the app said why
+        } else { model.chooseAnswer(question, option) }
         AccessibilityNotification.Announcement(Self.chosenAnnouncement(option)).post()
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(150))

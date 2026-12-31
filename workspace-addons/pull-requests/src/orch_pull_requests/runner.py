@@ -47,7 +47,9 @@ branch, in line order:
 - a change to CI or to the queue itself (settings.alone_paths) runs alone in its own group: its green run is the
   proof before it counts. One a person merges (a Merge card, or a change to a CI workflow or action GitHub holds for
   the code owner) is only checked: on green its head gets the mark and the person merges it with the Merge card,
-  made on its ticket also when the ticket is Done (it opens again as Waiting). When a person already answered
+  made on its ticket also when the ticket is Done (it opens again as Waiting). Such a round merges nothing, so
+  the next group is built and checked beside it, on the base branch itself, and merges without waiting for it
+  (ORCH-6768); not beside one whose Merge the person already answered, which the queue merges itself. When a person already answered
   Merge on its card for that very commit (their own pull request, whose review GitHub never takes from its
   author, ORCH-1118), the queue approves that commit with its own login and merges the pull request itself. A lone one takes a scheduled turn,
   at most one round in three (LONE_EVERY), so the groups behind it go on meanwhile (ORCH-1377). When its turn
@@ -59,6 +61,8 @@ branch, in line order:
   its ticket says so. The one-round-in-three rule holds it back once at most. When its own queue group was green on
   that very commit and the base branch changed none of its files since it took the base in (the merge_alone rule),
   the queue approves and merges it without a second round; else it runs once more on top of the base.
+- a Merge click while a group is checked (ORCH-6770, click.py): when it changes files that group changes too, it
+  does not merge at once (the green group could not merge any more): the queue takes the click, and it goes next.
 - a pull request from a fork is never put on a branch of the repository: it leaves the queue, a person merges it.
 - fixes go first (`--first`, or a red-run ticket of the release keeper, ORCH-1023), on a green base branch too:
   a red release waits for its fix, so the fix must not wait behind the whole line.
@@ -126,6 +130,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from orch.ghmerge import changed_paths, files_cut, owner_change
@@ -163,6 +168,8 @@ BLOCK_RETRY_SECS = 3600  # a blocked queue tries one group again after this (ORC
 RED_KEEP_SECS = 6 * 3600  # two red groups further apart than this are not two in a row (ORCH-4929)
 FIX_FIRST = "a fix added with --first runs first; checked again after it"
 LONE_EVERY = 3  # a pull request that runs alone takes at most one round in this many while groups wait
+REPO_WAIT_SECS = 30 * 60  # another repository's pull requests wait this long at most for a round (ORCH-6843)
+REPO_AGAIN_SECS = 5 * 60  # nothing of it could be taken in its round: it is due again after this
 LONE_TURN = "runs alone: waits for its turn (at most one round in three), the groups behind it go on"
 CLICK_TURN = "a person said Merge: it runs alone, right after the group that is checked now"
 BY = "agent:merge-queue"
@@ -241,11 +248,15 @@ class Lead:
     # the next group is built on the base branch, beside this one, not on top of it (ORCH-5336)
     beside: bool = False
     on: str = ""  # beside: the base branch commit that next group was built on
+    # the group before only checks and never merges: the next one does not wait for it (ORCH-6768)
+    card_only: bool = False
     settled: bool = False  # its wait ended with a verdict (a wait that broke says nothing about a merge)
 
     def failed(self) -> str | None:
         """For the follower's waiter: a reason to stop once the group before it ended without a merge. Beside
         it, the other way round: a reason once this group merged, as the base branch moved under the follower."""
+        if self.card_only:
+            return None
         if self.beside:
             if not self.done.is_set():
                 return None
@@ -342,6 +353,8 @@ class Runner:
         # rounds since a lone pull request's group was opened (due at the start); a lone one that left before
         # that used no turn (ORCH-5215)
         self._since_lone = LONE_EVERY - 1
+        self._repo_tried: dict[str, float] = {}  # repository -> when a round last looked at it (ORCH-6843)
+        self._said_late: str | None = None  # the line about a waiting repository, said once
         self._rest: list[list[dict]] = []  # the parts of a red group that run after the ones run now
         self._resume: list[list[list[dict]]] = []  # what a stopped runner left of a split (recover)
         self._said_none: str | None = None  # the last "No group ..." line (say_no_group)
@@ -737,7 +750,18 @@ class Runner:
         rows = self.held_back(
             [r for r in mine if not r.get("card_head") and float(r.get("not_before") or 0) <= now]
         )
+        if follow is not None:  # its group is being checked right now
+            self._repo_tried[follow.repo] = now
+        late = self.repo_overdue(rows)
         if follow is not None:
+            # stacking on would keep it out for good; a fix or a Merge click of this repository still goes on top
+            urgent = any(r["repo"] == follow.repo and (self.is_fix(r) or r.get("clicked")) for r in rows)
+            if late is not None and late != follow.repo and not urgent:
+                line = f"No group on top of {follow.url}: {late} has waited for its turn."
+                if line != self._said_late:
+                    self._said_late = line
+                    self.log(line)
+                return []
             rows = [r for r in rows if r["repo"] == follow.repo]
         if not rows:
             return [] if mine else None
@@ -755,10 +779,18 @@ class Runner:
         # before a fix in the file, and the fix's own repository and base are the ones that count
         # then what a person said Merge on (ORCH-6107), also past ordinary ones that came back to the front
         rows = sorted(rows, key=lambda r: 0 if self.is_fix(r) else 1 if r.get("clicked") else 2)
+        if late is not None:  # its turn: after fixes and Merge clicks, ahead of the rest
+            rows = sorted(
+                rows,
+                key=lambda r: (
+                    0 if self.is_fix(r) else 1 if r.get("clicked") else 2 if r["repo"] == late else 3
+                ),
+            )
         release = any(self.is_release_fix(r) for r in rows)  # a fix for a release: first, and alone
         if release:
             rows = sorted(rows, key=lambda r: not self.is_release_fix(r))
         repo, base, batch, unseen, answered = rows[0]["repo"], None, [], [], False
+        self._repo_tried[repo] = now  # also when nothing of it can be taken: the others are not held up
         held = None  # a lone pull request whose turn has not come (ORCH-1377)
         guess = str(rows[0].get("base") or "")  # the base seen at add time; checked again below
         red = self.red_base(repo, guess)
@@ -852,9 +884,28 @@ class Runner:
         for r, line in unseen:  # no answer from GitHub at all: an outage, which uses up no tries
             self.retry([r], line, count=answered)
         got = store.claim(self.root, batch)
+        if not got and follow is None:  # still waiting (its checks run, GitHub silent): soon due again
+            self._repo_tried[repo] = now - REPO_WAIT_SECS + REPO_AGAIN_SECS
         if got and self.is_fix(got[0]):
             self._fix_alone = False
         return got
+
+    def repo_overdue(self, rows: list[dict]) -> str | None:
+        """The repository that has had no round for REPO_WAIT_SECS while its pull requests waited, the longest
+        first; None when none has, or only one repository waits. A round takes one repository, and groups are
+        stacked only on their own, so a busy one would otherwise keep the others out (ORCH-6843)."""
+        since: dict[str, float] = {}
+        for r in rows:
+            try:
+                added = datetime.fromisoformat(str(r.get("added"))).timestamp()
+            except ValueError:
+                continue
+            since[r["repo"]] = min(added, since.get(r["repo"], added))
+        if len({r["repo"] for r in rows}) < 2:
+            return None
+        since = {repo: max(t, self._repo_tried.get(repo, t)) for repo, t in since.items()}
+        late = [(t, repo) for repo, t in since.items() if self.clock() - t >= REPO_WAIT_SECS]
+        return min(late)[1] if late else None
 
     def github_only(self, r: dict, v: dict, paths) -> bool:
         """Can only GitHub check this pull request (group_check = local)? It changes one of those paths, or the
@@ -2009,7 +2060,8 @@ class Runner:
         for e in inside:  # from here a helper's push to it waits (store.held_branches)
             e["built"] = True
             why = "in the group being checked"
-            store.set_state(self.root, e["url"], RUNNING, why, held=e.get("branch"))
+            only = bool(e.get("proof"))  # a round that merges nothing (click.merging_groups)
+            store.set_state(self.root, e["url"], RUNNING, why, held=e.get("branch"), only_checked=only)
         built = self.clock()
         mode = self.group_check(inside)
         label = self.owner_label(repo, inside)  # "" or the owner-approved label a member carries (ORCH-1363)
@@ -2080,7 +2132,7 @@ class Runner:
         for e in inside:
             store.set_state(self.root, e["url"], RUNNING, f"in the group {url}", group=url)
         if proof:
-            return self._proof(repo, base, url, inside[0])
+            return self._proof(repo, base, url, branch, inside[0])
         if self._ahead is not None:
             for e in inside:
                 how = "beside" if self._ahead.beside else "on top of"
@@ -2444,15 +2496,15 @@ class Runner:
         again, so the next group is checked beside it, not on top of it (ORCH-5336)."""
         return any(e.get("red") for e in inside)
 
-    def follow(self, lead: Lead) -> None:
+    def follow(self, lead: Lead) -> bool:
         """Build the next group on top of the running one (beside it when it is a part of a red group) and
-        check it at the same time."""
+        check it at the same time. True when a group ran."""
         # it ended already: the next round starts from the base branch
         if lead.done.is_set() or self.paused():
-            return
+            return False
         batch = self.next_batch(follow=lead)
         if not batch:
-            return
+            return False
         how = "beside" if lead.beside else "on top of"
         self.log(f"Next group {how} {lead.url}: " + ", ".join(f"#{e['number']}" for e in batch))
         self._since_lone += 1  # a round of its own for the lone ones' turn
@@ -2464,9 +2516,12 @@ class Runner:
             self.retry(left, f"the merge queue hit an error ({e.__class__.__name__}: {str(e)[:120]})")
         finally:
             self._ahead = None
+        return True
 
     def _after_lead(self, lead: Lead) -> str | None:
         """Right before the merge of a group on top of another: that one must have ended merged."""
+        if lead.card_only:
+            return self.base_moved(lead)
         left = LEAD_WAIT_SECS
         while not lead.done.wait(min(left, LEAD_STEP_SECS)):
             if why := self.paused():  # a pause has no limit: keep_green holds the green result and asks again
@@ -2529,21 +2584,57 @@ class Runner:
             finally:
                 self.tidy()
 
-    def _proof(self, repo: str, base: str, url: str, e: dict) -> list[dict]:
+    def _proof(self, repo: str, base: str, url: str, branch: str, e: dict) -> list[dict]:
         """A pull request a person merges (a Merge card, or a CI workflow change GitHub holds for the code owner),
         checked once in its own group on top of the base branch and never merged by the queue. On green its head
         gets the queue's mark (so the develop rule lets the person's merge in) and the Merge card is made when
         the ticket has none. Red: returned (still running) for the caller, like any red group."""
-        with self.watching(url, base, [e]):
-            o = self.waiter(url, None, merge=False)
+        o, beside = self._proof_wait(repo, base, url, branch, e)
         if o.status == "stopped":
             self.cancel_rest(repo, url)
         try:
-            return self._proved(repo, base, url, e, o)
+            return self._proved(repo, base, url, e, o, beside)
         finally:  # never merged here: its branch goes, after the mark and the merge the person waits for
             self.tidy()
 
-    def _proved(self, repo: str, base: str, url: str, e: dict, o) -> list[dict]:
+    def _proof_wait(self, repo: str, base: str, url: str, branch: str, e: dict):
+        """(the ended checks of a proof group, the Lead the next group ran beside, or None). This round merges
+        nothing, so the next group is built and checked beside it meanwhile (ORCH-6768)."""
+        lead = None
+        answered = e.get("clicked") == e["head"]  # the queue merges that one itself: nothing moves under it
+        if not answered and settings.overlap(self.root) and not self.red_base(repo, base):
+            lead = Lead(repo, base, url, "", threading.Event(), beside=True, card_only=True)
+        got: list = []
+
+        def wait() -> None:
+            try:
+                with self.watching(url, base, [e]):
+                    got.append(self.waiter(url, None, merge=False))
+            except Exception as x:  # noqa: BLE001 - told to the caller as trouble, never as green
+                got.append(_Trouble(url, x))
+            finally:
+                if lead is not None:
+                    lead.done.set()
+
+        self._live.add(branch)  # the group on the side must not tidy this branch away
+        try:
+            if lead is None:
+                wait()
+            else:
+                t = threading.Thread(target=wait, name=f"merge-queue {url}", daemon=True)
+                t.start()
+                try:  # nothing ready yet: looked again while the check runs; one group beside it
+                    while not self.follow(lead) and not lead.done.wait(LEAD_STEP_SECS):
+                        pass
+                except Exception as x:  # noqa: BLE001 - the check's verdict counts whatever happens on the side
+                    self.log(f"No group beside {url} ({x.__class__.__name__}: {str(x)[:120]}).")
+                finally:
+                    t.join()
+        finally:
+            self._live.discard(branch)
+        return got[0], lead
+
+    def _proved(self, repo: str, base: str, url: str, e: dict, o, beside: Lead | None) -> list[dict]:
         """What the ended checks of a proof group mean (_proof)."""
         unknown = bool(getattr(getattr(o, "verdict", None), "unknown", False))
         if o.ok and o.status == "checks passed":
@@ -2558,7 +2649,9 @@ class Runner:
             line = f"{e['url']} was checked green in its own queue group {url} on top of {base}; "
             said = (approved_merges(self.root) or {}).get(pr_key(e["url"]))
             if said and said["head"] == e["head"]:  # the person said Merge on this commit (ORCH-1118)
-                got = self.merge_said(e, said, line)
+                # said while the round ran, and the group beside it moved the base: looked at again, not merged
+                moved = beside is not None and beside.on and self.base_moved(beside)
+                got = Later(f"{base} moved while it was checked") if moved else self.merge_said(e, said, line)
                 if isinstance(
                     got, Later
                 ):  # no fault of the pull request: no try used, like NO_ROOM; the proof stays
@@ -2602,7 +2695,10 @@ class Runner:
         if why:
             return Later(why)
         body = f"{said['by']} said Merge on the orch Merge card {card}; the merge queue checked it green."
-        why = approve(u, e["head"], body)
+        # GitHub never takes a review from the author: the queue's own pull request goes on the review the person's
+        # click added (ORCH-6770). GitHub's rules still decide the merge
+        own = settings.same_login(e.get("author") or "", self.me)
+        why = "" if own else approve(u, e["head"], body)
         if why:
             return OUT, line + f"GitHub did not take the queue's review ({why}); {NOT_OWNER}", "owner merges"
         why = merge(u, e["head"])
@@ -3051,6 +3147,7 @@ def _taken(r: dict, v: dict, b: str, proof: bool, lone: str) -> dict:
     r.update(
         base=b, head=v["headRefOid"], fork=bool(v.get("isCrossRepository")),
         title=str(v.get("title") or "")[:200], closes=_closes(r["repo"], v), proof=proof, lone=lone,
+        author=str((v.get("author") or {}).get("login") or ""),
     )  # fmt: skip
     return r
 

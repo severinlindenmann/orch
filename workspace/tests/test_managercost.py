@@ -213,6 +213,86 @@ def test_the_open_chat_ends_at_the_limit_and_stays_without_one(on, costs, monkey
     assert managercost.hold(on)["stopped"] == ["its chat"] and stopped == [mid]
 
 
+def test_a_persons_start_opens_the_chat_past_the_limit_and_it_stays(on, costs, monkeypatch):
+    """ORCH-6797, the owner: "my Start always opens it"."""
+    mid = tickets.ensure_manager(on, ME)
+    managercost.set_limit(on, 5, ME)
+    manager.before_start(on, mid, ME)
+    costs[mid] = 9.0
+    stopped = []
+    helper_on(monkeypatch, lambda root, tid: tid not in stopped)
+    monkeypatch.setattr(runs_live, "stop", lambda root, tid, **kw: stopped.append(tid) or True)
+    assert managercost.hold(on)["stopped"] == ["its chat"]  # open while the limit was reached: it ends
+    stopped.clear()
+    assert managercost.today(on)["state"] == "full"
+    manager.before_start(on, mid, ME)  # the person starts it again
+    managercost.hold(on)
+    assert stopped == []  # and the once-a-minute look leaves it
+
+
+@pytest.mark.parametrize("later", ["next day", "another limit"])
+def test_a_start_past_the_limit_covers_only_that_day_and_limit(on, costs, monkeypatch, later):
+    mid = tickets.ensure_manager(on, ME)
+    managercost.set_limit(on, 5, ME)
+    managercost.follow(on, mid, managercost.CHAT)
+    costs[mid] = 9.0
+    manager.before_start(on, mid, ME)
+    stopped = []
+    helper_on(monkeypatch, lambda root, tid: tid not in stopped)
+    monkeypatch.setattr(runs_live, "stop", lambda root, tid, **kw: stopped.append(tid) or True)
+    managercost.hold(on)
+    assert stopped == []
+    if later == "next day":  # it is still open, and today's limit is used up too
+        monkeypatch.setattr(tickets, "local_day", lambda at=None: "2099-01-01")
+        assert managercost.today(on)["state"] != "full"  # the new day starts from what it had cost
+        costs[mid] = 18.0
+    else:
+        managercost.set_limit(on, 3, ME)
+    assert managercost.hold(on)["stopped"] == ["its chat"] and stopped == [mid]
+
+
+def test_only_a_person_sends_work_to_the_chat_past_the_limit(on, costs, monkeypatch):
+    mid = tickets.ensure_manager(on, ME)
+    managercost.set_limit(on, 5, ME)
+    managercost.follow(on, mid, managercost.CHAT)
+    costs[mid] = 9.0
+    with pytest.raises(Refused, match="limit"):
+        runs_live.send(on, mid, "agent:claude", "do more")
+    assert runs.undelivered(on, mid) == []
+    assert runs_live.send(on, mid, ME, "what is up?")["queued"]
+
+
+def test_start_on_the_open_chat_past_the_limit_keeps_it(on, costs, monkeypatch):
+    mid = tickets.ensure_manager(on, ME)
+    managercost.set_limit(on, 5, ME)
+    managercost.follow(on, mid, managercost.CHAT)
+    costs[mid] = 9.0
+    stopped = []
+    helper_on(monkeypatch, lambda root, tid: tid not in stopped)
+    monkeypatch.setattr(runs_live, "stop", lambda root, tid, **kw: stopped.append(tid) or True)
+    assert manager.start(on, ME)["started"] is False  # already open, before the once-a-minute look
+    managercost.hold(on)
+    assert stopped == []
+
+
+@pytest.mark.parametrize("by,helper", [("orch:manager", False), ("human:t", True)])
+def test_no_one_else_starts_the_chat_past_the_limit(on, costs, monkeypatch, by, helper):
+    mid = tickets.ensure_manager(on, ME)
+    managercost.set_limit(on, 5, ME)
+    managercost.follow(on, mid, managercost.CHAT)
+    costs[mid] = 9.0
+    monkeypatch.setattr(tickets, "acting_by_helper", lambda: helper)
+    with pytest.raises(Refused, match="limit"):
+        manager.before_start(on, mid, by)
+
+
+def test_a_cost_file_nobody_can_read_does_not_stop_a_persons_start(on):
+    mid = tickets.ensure_manager(on, ME)
+    managercost.set_limit(on, 5, ME)
+    managercost._path().write_text("{")
+    manager.before_start(on, mid, ME)
+
+
 def test_a_cost_nobody_can_read_is_said(on, costs, monkeypatch):
     monkeypatch.setattr(managercost, "countable", lambda root, agent=None: False)
     managercost.set_limit(on, 5, ME)
@@ -355,15 +435,15 @@ def test_a_helper_starts_the_chat_only_with_room_under_the_limit(on, costs, monk
     helper = {"on": True}
     monkeypatch.setattr(tickets, "acting_by_helper", lambda: helper["on"])
     with pytest.raises(Refused, match="Only a person"):
-        manager.before_start(on, mid)
+        manager.before_start(on, mid, ME)
     helper["on"] = False
     managercost.set_limit(on, 5, ME)
     helper["on"] = True
     with pytest.raises(Refused, match="Only a person"):
-        manager.before_start(on, mid, "blind")  # the tool it would run on, not the usual one
-    manager.before_start(on, mid)
+        manager.before_start(on, mid, ME, "blind")  # the tool it would run on, not the usual one
+    manager.before_start(on, mid, ME)
     managercost.reserve(on, "low", 3.0)
     with pytest.raises(Refused, match="Only a person"):
-        manager.before_start(on, mid)
+        manager.before_start(on, mid, ME)
     monkeypatch.setattr(tickets, "acting_by_helper", lambda: False)
-    manager.before_start(on, mid)
+    manager.before_start(on, mid, ME)

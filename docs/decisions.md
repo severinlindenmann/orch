@@ -749,3 +749,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   Undo, as on Home**; no plain question sends at once there any more. Pulse takes who is working, idle or waiting from
   the same record as Live, never from the age of the last line.
 - 2026-12-30 (ORCH-6743, owner): **the Chat on a ticket shows keys, tokens and whole links as the helper wrote them**, no more [hidden] (replaces ORCH-2352). What leaves the computer by relay, sync or publish is checked as before.
+- 2026-12-30 (ORCH-6770, manager): **a Merge click never throws away a merge queue group that is being checked.** When both
+  change the same files, the queue takes the click and merges that pull request right after the group; the ticket says
+  so. Any other click merges at once, as before. What is merged was still checked together.

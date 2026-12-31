@@ -607,6 +607,11 @@ def main(argv: list[str] | None = None) -> int:
         "--first", action="store_true",
         help="it fixes the red base branch: ahead of the line, alone, also while the base branch is red",
     )  # fmt: skip
+    a.add_argument(
+        "--on-click", metavar="COMMIT",
+        help="a person's Merge click on this commit: put it in line only when merging it now would throw away "
+        "a group being checked (orch asks this itself before the click merges)",
+    )  # fmt: skip
     a.add_argument("--wait", action="store_true", help="wait until it is merged or left the queue")
     a.add_argument("--max-wait", type=float, default=240, help="minutes (with --wait)")
     a.add_argument("--json", action="store_true")
@@ -642,7 +647,8 @@ def main(argv: list[str] | None = None) -> int:
     gt.add_argument("--hours", type=float, help="only the last so many hours (default: everything written)")
     gt.add_argument("--json", action="store_true")
     rm = q.add_parser(
-        "remove", help="take a pull request out of the queue (one being checked ends its group)"
+        "remove",
+        help="take a pull request out (one being checked cancels its group; to add work, wait for the verdict)",
     )
     rm.add_argument("url")
     q.add_parser(
@@ -811,8 +817,9 @@ def main(argv: list[str] | None = None) -> int:
                 if row.get("leave"):
                     print(
                         f"Noted: {args.url} is being checked with its group. The group ends within about a minute, "
-                        "it leaves the merge queue, and the others are checked again. If the group merges at this "
-                        "very moment, it is merged with it."
+                        "it leaves the merge queue, and the others are checked again from the start. If the group "
+                        "merges at this very moment, it is merged with it. To add work, push and add it again; next "
+                        "time wait for the verdict, so no group is cancelled."
                     )
                     return 0
                 print(f"Taken out of the merge queue: {args.url}")
@@ -822,6 +829,18 @@ def main(argv: list[str] | None = None) -> int:
 
         url = store.canonical(args.url)
         ticket = _ticket(root, args.ticket)
+        if args.on_click:
+            from . import click
+
+            line = click.take(root, _github(), url, ticket, _actor(), args.on_click, runner_alive(root))
+            if line:
+                start_runner(root)  # it may have ended in the meantime: one in line never waits for nobody
+            print(
+                json.dumps({"taken": bool(line), "line": line})
+                if args.json
+                else line or "Not taken: merge it now."
+            )
+            return 0
         old = store.find(store.read(root), url)
         person = _person_merges(root, _github(), url, old) or args.check_only or _had_card(root, url)
         seen = {} if old and old.get("state") not in FINISHED else admit(root, _github(), url)

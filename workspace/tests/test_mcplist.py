@@ -597,6 +597,52 @@ def test_a_waiting_server_shows_its_blocked_tools(proj, run):
     assert e["state"] == "needs-ok" and e["blocked_tools"] == ["create_file", "files.delete"]
 
 
+# ------------------------------------------------------------------- sign-in scopes (ORCH-4563)
+
+READ = "https://www.googleapis.com/auth/drive.readonly"
+
+
+@pytest.mark.parametrize(
+    "bad", [READ, [], ["a b"], ["a,b"], ['a"'], ["a\\b"], [""], [1], None, ["é"], ["x"] * 51]
+)
+def test_an_odd_scope_list_hands_over_nothing(proj, bad):
+    """An empty or odd list must never end in a sign-in that asks for everything."""
+    _admin(proj, {"drive": {"url": "https://drive.example/mcp", "scopes": bad}})
+    e = _by(proj)[("drive", "admin")]
+    assert e["state"] == "waits" and "scopes" in e["why"]
+    assert mcplist.handed(proj) == {}
+
+
+def test_a_program_has_no_scopes(proj, run, person):
+    _admin(proj, {"files": {"command": ["uvx", "files-mcp"], "scopes": ["read"]}})
+    assert _by(proj)[("files", "admin")]["state"] == "waits"
+    assert run("mcp", "add", "notes", "--scope", "read", "--", "uvx", "notes-mcp")[0] == 2
+
+
+def test_changed_scopes_need_a_new_ok(proj, person):
+    url = "https://drive.example/mcp"
+    _ws(proj, {"drive": {"url": url, "scopes": [READ]}})
+    mcplist.approve(proj, "drive")
+    assert mcplist.handed(proj)["drive"] == {"url": url, "scopes": [READ]}
+    _ws(proj, {"drive": {"url": url}})
+    assert _by(proj)[("drive", "workspace")]["state"] == "needs-ok"
+
+
+def test_cli_scope_is_kept_on_a_change_and_cleared_only_when_asked(proj, run, person):
+    url = ("--url", "https://drive.example/mcp")
+    code, out, err = run("mcp", "add", "drive", *url, "--scope", f"{READ}, a.read", "--scope", "b.read")
+    assert code == 0, err
+    said = f"Sign-in asks only for: {READ}, a.read, b.read"
+    assert said in out and said in run("mcp", "list")[1]
+    code, out, _ = run("mcp", "add", "drive", *url, "--block", "mv")
+    assert code == 0 and said in out and "Blocked tools: mv" in out
+    assert mcplist.handed(proj)["drive"]["scopes"] == [READ, "a.read", "b.read"]
+    assert run("mcp", "add", "drive", *url, "--scope", ",")[0] == 2
+    assert run("mcp", "add", "drive", *url, "--scope", "a b")[0] == 2
+    code, out, _ = run("mcp", "add", "drive", *url, "--scope-default")
+    assert code == 0 and "Sign-in asks" not in out and "scopes" not in mcplist.handed(proj)["drive"]
+
+
 # ------------------------------------------------------------- off here, for every tool (ORCH-5364)
 
 

@@ -12,7 +12,9 @@ Every merge into develop goes through the merge queue: it checks pull requests o
 (several together on one group branch), the checks run once, and all of them are merged together on green. One alone
 whose own checks are green is merged directly when develop changed none of its files; otherwise it runs as a group of
 one. Its own checks still running: it waits in line and holds up nobody; red: the queue runs them again once, then
-it leaves naming the failed check and test (only cancelled: it keeps waiting instead). A red group is split by what failed (the pull requests that change the
+it leaves naming the failed check and test (only cancelled: it keeps waiting instead). With pull requests of two
+repositories in line, one that has had no round for 30 minutes gets the next one: no more groups are stacked on the
+other's until then. A red group is split by what failed (the pull requests that change the
 failing test or what it imports are checked first; else in halves) and tried again, so the good ones still get
 merged. No
 merge by hand, no merge ahead of the queue. No AI call: a program does the waiting and merging.
@@ -52,7 +54,8 @@ finding waits with it ("contains commits of #n"): get #n through, or take its co
 Your pull request changes CI (`.github/`) or the merge queue itself: add it the same way. It runs alone in its own
 queue group and counts only once that run is green. A change to a CI workflow file (`.github/workflows/`) or
 an action the workflows run (`.github/actions/`) is only checked by the queue: on green the queue makes the owner's
-Merge card on your ticket and the owner merges it. Do not make that card yourself first. When the owner wrote the pull request, GitHub does not take their own review:
+Merge card on your ticket and the owner merges it. Do not make that card yourself first. While
+such a check runs, one group of the next ready pull requests is checked and merged beside it. When the owner wrote the pull request, GitHub does not take their own review:
 their Merge on the card stands, and you add the pull request to the queue again (without `--first`): it goes next in
 line by itself. The queue approves that very commit with its own login and merges it, without a second round when
 develop changed none of its files since its green round.
@@ -77,7 +80,8 @@ person says to merge on green; leave it off when a person merges with a Merge ca
     orch pull-requests queue remove <pull request url>
 
 Also works while it is being checked: its group ends within about a minute and the others are checked again without it.
-Do not push to a pull request being checked: a helper's `git push` to its branch is refused while the group runs (take it out first). A new commit that still gets there ends the group only when it brings changes of a person: one that only takes in the base branch, or comes from the helpers' account (the set login), waits its turn and the group goes on with the commit it is checking.
+Taking one out of a running group cancels that whole group's checks, so do it only when it must not merge as it is, never to add more work: wait for the verdict, then put the new work in a new pull request (or push, when it left the queue unmerged).
+Do not push to a pull request being checked: a helper's `git push` to its branch is refused while the group runs: wait for the verdict. A new commit that still gets there ends the group only when it brings changes of a person: one that only takes in the base branch, or comes from the helpers' account (the set login), waits its turn and the group goes on with the commit it is checking.
 
 **6. See the checks** (no waiting, no GitHub call of your own)
 
@@ -130,6 +134,8 @@ groups (goal under 6).
 - A pull request a person merges with a Merge card is only checked by the queue (alone, then marked); a Merge
   card made while it waits takes it out. One whose card a person answered Merge on that very commit (their own
   pull request) is approved and merged by the queue after its green run.
+- A Merge click while a group is being checked: when both change the same files, the click waits for the group and the
+  queue merges that pull request right after it (the ticket says so). Do not merge it another way, and do not ask again.
 - New commits on a pull request with an open Merge card: orch renews the card saying only that version's own
   checks ran and adds it to the queue for the full check; the card says "checked green in its own queue group"
   only after that. No full check running: `queue add` takes it while the card is open, and only checks it.

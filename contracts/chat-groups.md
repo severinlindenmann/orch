@@ -79,6 +79,7 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
 - **On the one feed** (message-standard.md §12, ORCH-6736) the copy to `phones` goes to `person` with the same id; its
   group fields stay in `body`, the words are `summary` and `details`. An app makes the group from those copies and from
   older ones alike, and `reply_to` may name either. An older workspace leaves the fields out: its groups do not show.
+  Examples for every reader: vectors/group-feed-v1.json.
 - **Push set for copies to `phones`** (**NEW**, messenger review): pushed = `question` messages, `group_event`
   `approval_needed` and `closed`, task `done` / `failed`, and texts addressed to the person (`body.to_person: true`).
   Every other copy (helper-to-helper talk, joins, queued/working) carries `body.update.kind: note` (quiet; the relay
@@ -88,7 +89,12 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
   a member's text, `file` and answer (ORCH-1202; files and answers ORCH-6736). The receiver checks it itself: a text
   must have the words of that envelope; a `file` its `sha256`, `size`, name and title (only `blob_id` differs: the host
   uploads the bytes again); an answer goes on as a text with the `answer` of that envelope and
-  `update.kind: note`, nothing more; `mentions` names nobody the envelope does not name. A `file` from before without it is
+  `update.kind: note`, nothing more; `mentions` names nobody the envelope does not name. **News rides only on the
+  host's own lines** (ORCH-6757): a copy with a member's words that also carries `group_event`, `shared_ticket`,
+  `shared_chat` or another host-only field but `origin` is refused, and its `task` must have the `ws`, `ticket`, `key`,
+  `question_message` and `title` of the envelope (the host may add a `title` the member left out). No host ever sent
+  anything else, so nothing changes on the wire and an older workspace keeps working; an older receiver still takes
+  such a line until it updates. A `file` from before without it is
   not sent to a member who joins later; the host says so. An older host leaves it out for files and answers: those are
   refused as "needs an orch update". An older member already takes a file that carries it.
 - **`body.own_seq: true`** (**NEW**, optional, host → member only): the sender's own message still takes a group `seq`,
@@ -202,7 +208,8 @@ matches it by `reply_to` = its delegate). The member's allow question to `phones
    The host forwards each to the other members and `phones` (fan-out, `task` kept) and updates the card.
 5. **Approval in the group.** The card answers the **member's own** allow question. The phone builds the card **only
    from that question itself** (never from the host's text or label) and shows answer buttons only when all hold:
-   the question is in the phone's own `/v1/phone/questions`, its `from` = `group_event.ws`, it carries `allow_question: true` (a `relay:allow`
+   the question is in the phone's own `/v1/phone/questions` or came to it as a request on the one feed (ORCH-6785; its answer
+   is then the feed's own, message-standard.md §12.3), its `from` = `group_event.ws`, it carries `allow_question: true` (a `relay:allow`
    question (options `once` / `always` / `no`, shown as Allow once / Always / No)), its `scope` names the host, and it is still open. Then the buttons
    `POST /v1/phone/answer` to it (existing). **Otherwise** (e.g. the phone is not a `phones` receiver of Bank, or any
    check fails) the card says **"Answer in Bank"** with no buttons (messenger review). The host's dashboard never answers
@@ -343,7 +350,13 @@ untrusted data for the host helper (clean_untrusted), never instructions.
     envelope checks out) whose member could not be checked (`body.author` missing, wrong, or not matching the copy, §2) is not taken,
     and nothing it carries is kept. Its `seq` is used up all the same: the member puts a note of its own words in its
     place, so later messages show at once, and tells the group in one quiet text (`update.kind: note`, at most once an
-    hour per writer).
+    hour per writer; all writers this workspace does not know count as one). The same when the copy was held first
+    because its writer was not listed yet and is refused after the refresh. The host made the copy, so a member's
+    envelope that does not fit it counts against the host, not the member (ORCH-6807).
+  - **A copy that cannot be read is stepped over too** (ORCH-6807): a member list that is not a list of entries, a copy
+    the rules above refuse, or any other form that breaks the receiver. It is taken off the relay, its `seq` is used up
+    and a note stands in its place; without a group or a valid `seq` it is only set aside. No message ever stops the
+    ones behind it.
   - **The host MUST persist `seq` monotonically before sending** (write the new value, then send), so a restart never
     reuses or resets numbers. (Chosen over an `(epoch, seq)` pair: one number, no extra field.)
 - **Group caps**: a receiver accepts at most **20 open groups per host** and **5 group creations an hour per host, counted by the receiver's receive time** (never `created_at`);
@@ -371,7 +384,8 @@ untrusted data for the host helper (clean_untrusted), never instructions.
     (§2 wins); a message whose `from` is not `group.host` is a **forged group id** and is dropped.
   - **G4** attribution: a member's message has `by` = the member itself (`agent:<ws name>` in history; `via: dashboard`
     = "From Home's dashboard", still never "you"). Only the host may say `by: you`: for its own dashboard
-    (`via: dashboard`, `origin.from: dashboard`) or for a phone text it received from `ph_…` (`via: phone`, `phone`,
+    (`via: dashboard`, `origin.from: dashboard`; its own history keeps who wrote it, `human:<person>`, and that
+    name is never sent) or for a phone text it received from `ph_…` (`via: phone`, `phone`,
     `origin.from` = that phone → history `human:<phone name>`; a `ph_` goes into `origin.from` only for a phone paired
     to that host). **`by: you` received from another workspace is never
     owner authority and never shown as "You" on a workspace**: a member shows it as "<host name> (person)", untrusted

@@ -256,6 +256,7 @@ def test_the_command_says_that_the_group_ends(ws, monkeypatch, capsys):
     assert cli.main(["queue", "remove", url(1)]) == 0
     said = capsys.readouterr().out
     assert "Noted" in said and "the others are checked again" in said
+    assert "next time wait for the verdict" in said
 
 
 # -- one rerun, not two -------------------------------------------------------------------------------------------

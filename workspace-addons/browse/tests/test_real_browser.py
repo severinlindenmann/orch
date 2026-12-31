@@ -136,6 +136,136 @@ def test_the_browser_never_starts_the_way_sites_refuse(tmp_path, monkeypatch):
     assert "ANTHROPIC_API_KEY" not in env and env["LC_ALL"] == "C" and env["DISPLAY"] == ":5"
 
 
+def test_a_site_without_https_is_not_stopped_by_a_warning_nobody_can_answer(tmp_path):
+    """The mode as Chromium turns it on by itself; the real thing: test_a_site_with_only_http_opens."""
+    args = realbrowser.Browser(tmp_path).args("chromium", 4567, 9)
+    assert [a for a in args if a.startswith("--disable-features=")] == [
+        "--disable-features=HttpsFirstBalancedModeAutoEnable"
+    ]
+
+
+BLOCKED = "FATAL:zygote_host_impl_linux.cc No usable sandbox! If you are running on Ubuntu 23.10+"
+
+
+def blocked_sandbox(folder, monkeypatch):
+    """The looked-after browser on a Linux that blocks its sandbox: nothing starts, the reason is in the state."""
+    (folder / "browser.log").write_text(BLOCKED)
+    why = realbrowser.Browser._why(folder / "browser.log")
+    st = {"running": True, "pid": 1, "browser": "closed", "why": why}
+    monkeypatch.setattr(shared, "ensure", lambda _root: 4242)
+    monkeypatch.setattr(shared, "status", lambda _root: st)
+    return why
+
+
+def test_a_blocked_sandbox_is_said_with_what_to_do(ws, folder, core, capsys, monkeypatch):
+    why = blocked_sandbox(folder, monkeypatch)
+    assert "sandbox is blocked" in why and "orch browse locked on" in why
+    assert "Chromium package" not in why  # on Ubuntu that is a snap, which the browser refuses
+    monkeypatch.setattr(shared, "locked", lambda _root: False)
+    for what in ("start", "status"):
+        assert cli.main(["real", what]) == 0
+        out = capsys.readouterr().out
+        assert why in out and "ready" not in out and ".." not in out
+
+
+def test_the_admin_fix_is_named_for_the_browser_that_did_not_start(folder, core, monkeypatch):
+    from orch import procs
+
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    monkeypatch.setattr(procs, "_in_container", lambda: False)
+    monkeypatch.setattr(procs, "_user_home", lambda: "/home/v")
+    monkeypatch.setattr(procs.os.path, "realpath", lambda p: p)
+    (folder / "browser.log").write_text(BLOCKED)
+    program = "/home/v/.cache/ms-playwright/chromium-1/chrome-linux/chrome"
+    why = realbrowser.Browser._why(folder / "browser.log", program)
+    assert "sudo apparmor_parser -r" in why and "orch browse locked on" in why
+
+
+@pytest.mark.parametrize(("body", "stopped"), [(f"echo '{BLOCKED}' >&2; exit 1", True), ("exit 0", False)])
+def test_the_probe_starts_the_browser_only_where_it_is_restricted(tmp_path, core, monkeypatch, body, stopped):
+    from orch import procs
+
+    browser, ran = tmp_path / "chrome", tmp_path / "ran"
+    browser.write_text(f"#!/bin/sh\ntouch '{ran}'\n{body}\n")
+    browser.chmod(0o755)
+    monkeypatch.setattr(realbrowser, "PROBE_SECONDS", 30)  # a loaded machine
+    monkeypatch.setattr(procs, "userns_restricted", lambda: False)
+    assert realbrowser.sandbox_blocked(str(browser)) is None and not ran.exists()
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    assert bool(realbrowser.sandbox_blocked(str(browser))) is stopped and ran.exists()
+
+
+def test_a_result_without_error_output_is_no_reason(core, monkeypatch):
+    from orch import procs
+
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    for r in (types.SimpleNamespace(returncode=0), types.SimpleNamespace(returncode=1, stderr=None)):
+        monkeypatch.setattr(realbrowser.subprocess, "run", lambda *_a, _r=r, **_k: _r)
+        assert realbrowser.sandbox_blocked("/c") is None
+
+
+def test_the_health_check_says_the_browser_cannot_start(core, asks_the_machine, monkeypatch):
+    from orch import procs
+
+    monkeypatch.setattr(cli, "_downloaded", lambda: True)
+    monkeypatch.setattr(realbrowser, "supported", lambda: True)
+    monkeypatch.setattr(realbrowser, "find_browser", lambda: "/c")
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    monkeypatch.setattr(realbrowser, "sandbox_blocked", lambda _p: "It is blocked.\nsudo x\n")
+    row = cli._setup_row()
+    assert row["ok"] is False and "sandbox" in row["fact"] and "orch browse setup" in row["next"]
+    from orch import setupcheck
+
+    assert setupcheck._words(row["fact"]) and setupcheck._words(row["next"])  # else the page drops it
+    monkeypatch.setattr(cli, "_person_refusal", lambda: None)
+    monkeypatch.setattr(cli, "_real_missing", lambda: False)
+    monkeypatch.setattr(cli.subprocess, "run", lambda *_a, **_k: types.SimpleNamespace(returncode=0))
+    code, out = cli._setup([])
+    assert code == 0 and "sudo x" in out and "ready" not in out
+    monkeypatch.setattr(realbrowser, "sandbox_blocked", lambda _p: None)
+    assert cli._setup_row() == {"ok": True, "fact": "Its program is downloaded.", "next": None}
+
+
+def test_a_page_on_a_blocked_sandbox_says_why_and_no_number(ws, folder, core, monkeypatch):
+    import playwright.sync_api as pw
+
+    from orch_browse import use
+
+    why = blocked_sandbox(folder, monkeypatch)
+    monkeypatch.setattr(shared, "home", lambda _root: folder)  # made without the core, used with it
+
+    class Refuses:
+        chromium = property(lambda self: self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def connect_over_cdp(self, *_a, **_k):
+            raise pw.Error(
+                "BrowserType.connect_over_cdp: Unexpected status 503 when connecting to http://127.0.0.1"
+            )
+
+    monkeypatch.setattr(pw, "sync_playwright", Refuses)
+    assert use.command(ws, A, "open", ["https://example.com"]) == (2, why)
+
+
+def test_the_browsers_error_page_does_not_count_as_opened(folder):
+    from orch_browse import use
+
+    page = types.SimpleNamespace(url="chrome-error://chromewebdata/", goto=lambda *_a, **_k: None)
+    tab = types.SimpleNamespace(
+        page=page,
+        context=types.SimpleNamespace(pages=[page]),
+        settle=lambda _b: None,
+        look=lambda: "Page:  ()",
+    )
+    with pytest.raises(use.Stop, match="did not open"):
+        use._step(tab, folder, "open", ["http://plain.example.com"])
+
+
 def test_ubuntus_snap_is_not_taken(tmp_path, monkeypatch):
     monkeypatch.setattr(realbrowser, "mac", lambda: False)
     script = tmp_path / "chromium-browser"
@@ -370,3 +500,29 @@ def test_only_one_process_looks_after_it_and_it_closes_when_nobody_uses_it(up, s
             up.folder
         )  # the door stays: the next use opens it again
         assert p.chromium.connect_over_cdp(e).contexts[0].new_page().goto(site + "/").ok
+
+
+@real
+def test_a_site_with_only_http_opens(tmp_path):
+    """neverssl.com and the like: https is refused, http answers. A proxy plays the site, no internet."""
+
+    class Proxy(_Site):
+        def do_CONNECT(self):
+            self.send_response(502)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            self.close_connection = True
+
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    b = realbrowser.Browser(tmp_path / "b")
+    try:
+        b.start(s.server_address[1], tmp_path / "log")
+        with _pw() as p:
+            page = p.chromium.connect_over_cdp(b.ws_url).contexts[0].new_page()
+            page.goto("http://plain.example.com/", wait_until="domcontentloaded", timeout=20_000)
+            assert page.title() == "t" and page.url == "http://plain.example.com/"
+    finally:
+        b.stop()
+        s.shutdown()
+        s.server_close()

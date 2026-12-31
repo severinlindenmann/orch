@@ -538,7 +538,7 @@ def count(root: Path, places: bool = False, spare: bool = False) -> int:
         if places and copy_places.holds_none(root, ticket):
             continue
         if _is_multi(v["paths"]):  # one copy folder, however many projects it holds
-            n += Path(v["paths"][0]["path"]).parent.is_dir()
+            n += any(Path(e["path"]).is_dir() for e in v["paths"])  # an empty folder takes none
         else:
             n += sum(Path(e["path"]).is_dir() for e in v["paths"])
     return n
@@ -873,6 +873,8 @@ def _add_copy(
     takes back what this call made. `start`: the commit a new branch starts at instead of `head` (a branch
     that is there already stays as it is)."""
     branch = f"orch/{ticket}"
+    if not os.path.lexists(dest) and _git_has_worktree(top, dest, branch):
+        _git(["worktree", "remove", "--force", str(dest)], top)  # ORCH-6825: git's note of a gone copy
     rc, _, _ = _git(
         ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], top, read_only=True, filters=False
     )

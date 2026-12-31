@@ -19,6 +19,15 @@ merges, so sync holds a changed block until a person allows it.
   is not allowed, when changes were requested or a required review is missing, when GitHub does not say which
   login gh uses, or when that login is not the set `login`. `--wait`: exit 0 = merged, 1 = left the queue (the
   last line says why), 2 = refused.
+- `orch pull-requests queue add <url> [--ticket ID] --on-click <commit> [--json]` (ORCH-6770): the core asks this right before
+  a person's Merge click on a card merges that commit. While a group that merges on green is being checked and the click
+  would change files that group changes too (the waiter's own rule, `prwait.overlap`), the green group could no longer
+  merge: the click is taken, `{"taken": true, "line": "..."}`. The pull request is in line as `check_only`, so only the
+  click written on its ticket merges it: it goes next, at once when the base branch changed none of its files since its
+  own green group, else after one more check on top of the base. `{"taken": false, "line": ""}` in every other case, also in
+  doubt (no runner, `orch pause`, a blocked queue, another commit, a refusal of `queue add`, no answer from GitHub): the
+  click merges at once. A merge pressed on GitHub itself, or Merge on Home for a pull request without a card
+  (`orch ref merge`), does not ask. The queue gives no review on a pull request of its own login; the person's click did.
 - `orch pull-requests queue list [--json]`: `{"entries": [...], "running": bool, "blocked": [...], "waits": [...]}` (`blocked`: the
   blocks of `blocked.json` that hold groups back now, of repositories with entries in line; the text list ends with
   one line per block naming the check). `waits` (ORCH-4929) is the one answer to why each unfinished entry waits, the

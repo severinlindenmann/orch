@@ -38,6 +38,9 @@ INDEX = (
 )
 LOCK = "run/sync/copy.lock"
 ASKED = "run/sync/copy-asked"  # there = the person pressed Copy now; the next copy takes it away
+# there = a restore did not end: what it has put in place (digests). Not in run/sync: a file there means "synced"
+RESTORING = "run/copy-restoring.json"
+RESTORE_TMP = ".tmp-restore-"  # a restore's own folder in .orch, readable: never left behind
 KEY = "sync-copy.json"  # in .orch/secrets/: {id, code, seen}
 # own-lines: which history lines this computer's person wrote (orch.history), so they read the same after a restore
 TOPS = ("tickets", "spaces", "evidence", "chat", "run/own-lines")
@@ -415,7 +418,19 @@ def status(root):
         "on": bool(s),
         "folder": s["folder"] if s else None,
         "since": s.get("since") if s else None,
-        **{k: state.get(k) for k in ("last_ok", "last_try", "files", "bytes", "left_out", "left_out_names")},
+        **{
+            k: state.get(k)
+            for k in (
+                "last_ok",
+                "last_try",
+                "files",
+                "bytes",
+                "left_out",
+                "left_out_names",
+                "held",
+                "held_names",
+            )
+        },
         "last_error": error or state.get("last_error"),
         # the same without a command
         "problem": problem or error or state.get("problem") or state.get("last_error"),
@@ -547,7 +562,13 @@ def _send(box, target, path, have):
         if not stat.S_ISREG(info.st_mode):
             return None
         ids, size = [], 0
-        while data := f.read(PART):
+        while True:
+            try:
+                data = f.read(PART)
+            except PermissionError as e:  # Windows: a locked range; said without a file name
+                raise PermissionError(e.errno, e.strerror, str(path)) from e
+            if not data:
+                break
             name = box.name(data)
             if have.get(name) != len(data) + OVERHEAD:
                 _put(_part(target, name), box.lock(data, name))
@@ -618,7 +639,7 @@ def _copy(root, now, stop):
     box, have = Box(rec["code"]), _have(target)
     index = _read(root, INDEX, max_bytes=256 * 1024 * 1024)
     known = index["files"] if index.get("id") == rec["id"] and isinstance(index.get("files"), dict) else {}
-    files, marks, left_out = [], {}, []
+    files, marks, left_out, held = [], {}, [], []
     for rel, path in _files(root, left_out):
         if stop():
             raise Stopped
@@ -634,12 +655,17 @@ def _copy(root, now, stop):
                 sent = _send(box, target, path, have)
             except PermissionError as e:
                 # Windows: a program may hold its lock or temp file closed to every reader. Name it and go on
-                if e.filename is not None and str(e.filename) != str(path):
+                if e.filename is None or str(e.filename) != str(path):
                     raise
-                if not rel.lower().endswith((".lock", ".tmp")):
-                    raise
-                left_out.append(rel)
-                continue
+                if rel.lower().endswith((".lock", ".tmp")):
+                    left_out.append(rel)
+                    continue
+                # ORCH-6783: one file another program holds shut never stops the copy. It waits for the
+                # next one; meanwhile the version copied before stays in this day's copy
+                held.append(rel)
+                if not (old and _whole(old[0][0], old[1], have)):
+                    continue
+                sent = old[0], old[0][0], old[1]
             if not sent:
                 continue
             mark, size, ids = sent
@@ -663,6 +689,8 @@ def _copy(root, now, stop):
         "bytes": sum(f[1] for f in files),
         "left_out": len(left_out),
         "left_out_names": [paths.shown(Path(rel).name) for rel in left_out[:NAMED]],
+        "held": len(held),
+        "held_names": [paths.shown(Path(rel).name) for rel in held[:NAMED]],
     }
 
 
@@ -672,6 +700,7 @@ def run(root, now=None, stop=lambda: False):
     repo.local_dir(root)
     busy = "The encrypted copy is already being made."
     with statefile.locked(repo.safe(root, LOCK), wait=0.5, busy=busy, error=repo.Refused):
+        _sweep_restores(repo.safe(root, ""))
         before, was_asked = _read(root, STATE), asked(root)
         repo.safe(root, ASKED).unlink(missing_ok=True)
         try:
@@ -785,9 +814,12 @@ def _empty_folder(base, ticket):
     return not any(p.is_file() or repo.is_link(p) for p in (base / "tickets" / ticket.stem).rglob("*"))
 
 
-def _chat_words(base):
-    """Someone wrote in the Chat here (a day of its record has a message)."""
+def _chat_words(base, known=()):
+    """Someone wrote in the Chat here (a day of its record has a message). `known`: days an unfinished restore put
+    here, with nothing added since."""
     for p in sorted(base.glob("chat/*.json")):
+        if f"chat/{p.name}" in known:
+            continue
         try:
             if repo.is_link(p) or statefile.read_json(p).get("messages"):
                 return True
@@ -809,7 +841,7 @@ def _slot(t):
     return kind, tickets.session_number(t) if kind in tickets.SESSION_KINDS else 1
 
 
-def _unused(base, path):
+def _unused(base, path, known=()):
     """What this ticket is when nobody used it: STARTER for the starter task `orch init` added, its slot for a
     hidden ticket orch made when a terminal, the Chat or the Manager was opened (ORCH-5415). None: it is
     someone's and stays."""
@@ -831,7 +863,7 @@ def _unused(base, path):
         return None
     if slot:
         # a hidden ticket holds a conversation, never work: it is the person's once it has words in it
-        mine = steps or said or (slot[0] == "general" and _chat_words(base))
+        mine = steps or said or (slot[0] == "general" and _chat_words(base, known))
         return None if mine else slot
     untouched = (
         t.get("title") == init.STARTER_TITLE
@@ -844,10 +876,11 @@ def _unused(base, path):
     return STARTER if untouched else None
 
 
-def _unused_here(base):
+def _unused_here(base, before=(), known=()):
     """{ticket file: what it is} when every ticket here is one nobody used ({} in an empty workspace): at most
-    the starter task, and hidden tickets without words. None: a ticket here is someone's."""
-    out = {p: _unused(base, p) for p in _tickets_here(base)}
+    the starter task, and hidden tickets without words. None: a ticket here is someone's. The tickets a restore
+    that did not end put here (`before`) do not count: they came from the copy, and one changed since is kept."""
+    out = {p: _unused(base, p, known) for p in _tickets_here(base) if f"tickets/{p.name}" not in before}
     if None in out.values() or list(out.values()).count(STARTER) > 1:
         return None
     return out
@@ -887,14 +920,67 @@ def _old_code(root, moved):
     return max(sorted(set(codes)), key=codes.count) if codes else None
 
 
+def _digest(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def _sweep_restores(base):
+    """The folders of restores that were ended in the middle: the whole copy, readable. The caller holds LOCK, so
+    no restore is using one."""
+    for old in base.glob(RESTORE_TMP + "*"):
+        if old.is_dir() and not repo.is_link(old):
+            shutil.rmtree(old, ignore_errors=True)
+
+
+def _unfinished(root):
+    """{file: its digests}: what a restore that was ended in the middle may have put in place here ({}: none)."""
+    files = _read(root, RESTORING, max_bytes=256 * 1024 * 1024).get("files")
+    if not isinstance(files, dict):
+        return {}
+    return {
+        rel: [d for d in digests if isinstance(d, str)]
+        for rel, digests in files.items()
+        if isinstance(rel, str) and _good_path(rel) and isinstance(digests, list)
+    }
+
+
+def _as_restored(root, before):
+    """The files of `before` that are here just as that restore put them: nobody's work is in them."""
+    out = set()
+    for rel, digests in before.items():
+        try:
+            p = repo.safe(root, rel)
+            if not repo.is_link(p) and p.is_file() and _digest(p) in digests:
+                out.add(rel)
+        except (OSError, repo.Refused):
+            continue
+    return out
+
+
 def restore(root, folder, code, day=None):
     """Bring a copy back into a workspace that has no tickets. The unused starter task of `orch init` and hidden
     tickets without words (a terminal, the Chat or the Manager was opened) do not count: they make way for the
     copy's own, so there is one Chat and one Manager after it. Everything is read and checked in a folder of its
-    own first; only then the files move to their places."""
+    own first; only then the files move to their places. A restore that was ended in the middle can be done again
+    (ORCH-6751): what it had put in place does not count either."""
     root = Path(root)
+    repo.make_folder(root, repo.safe(root, LOCK).parent)
+    busy = "The encrypted copy is in use right now. Try again in a moment."
+    try:
+        with statefile.locked(repo.safe(root, LOCK), wait=0.5, busy=busy, error=repo.Refused):
+            _sweep_restores(repo.safe(root, ""))
+            return _restore(root, folder, code, day)
+    finally:  # an empty folder here would make the workspace read as synced (history.sync_run_used)
+        with contextlib.suppress(OSError):
+            repo.safe(root, LOCK).parent.rmdir()
+
+
+def _restore(root, folder, code, day):
     base = repo.safe(root, "")
-    if _unused_here(base) is None:
+    before = _unfinished(root)
+    chats = {rel: digests for rel, digests in before.items() if rel.startswith("chat/")}
+    if _unused_here(base, before, _as_restored(root, chats)) is None:
         raise repo.Refused(NOT_EMPTY)
     if sandbox.any_on(root):
         raise repo.Refused(SANDBOX_ON.format(", then ".join(sandbox.off_commands(root))))
@@ -913,12 +999,12 @@ def restore(root, folder, code, day=None):
     missing = sum(not _whole(size, ids, have) for _, size, ids in doc["files"])
     if missing:
         raise repo.Refused(
-            f"{missing} files of this copy are not here yet. Let the cloud drive finish downloading, then try again. "
-            "Nothing was changed."
+            f"{missing} file{' of this copy is' if missing == 1 else 's of this copy are'} not here yet. Let the "
+            "cloud drive finish downloading, then try again. Nothing was changed."
         )
     failed, kept, moved, renamed = [], [], [], []
     taken = set()  # the names this restore used, as other systems compare them
-    stage = Path(tempfile.mkdtemp(dir=base, prefix=".tmp-restore-"))
+    stage = Path(tempfile.mkdtemp(dir=base, prefix=RESTORE_TMP))
     try:
         ready = []
         for n, (rel, size, ids) in enumerate(doc["files"]):
@@ -932,9 +1018,22 @@ def restore(root, folder, code, day=None):
                 failed.append(rel)
         # the tickets themselves last: a ticket never shows up before its files
         ready.sort(key=lambda r: (r[0] == COUNTER, bool(paths.TICKET.fullmatch(r[0]))))
-        unused = _unused_here(base)
+        unused = _unused_here(base, before, _as_restored(root, chats))
         if unused is None:
             raise repo.Refused("A ticket was made or changed here meanwhile. " + NOT_EMPTY)
+        placed = {rel: list(digests) for rel, digests in before.items()}
+        for rel, tmp in ready:
+            placed[rel] = list(dict.fromkeys([*placed.get(rel, []), _digest(tmp)]))
+        _save(
+            root, RESTORING, {"files": placed}
+        )  # before the first file moves: from here on it can be done again
+        same, bad = _as_restored(root, before), set(failed)
+        for rel in same:  # what the unfinished one left makes way for this one
+            ticket = "/".join(rel.split("/")[:2]) + ".json"
+            # but not a file this copy can't give again, nor one of a ticket somebody worked on since: that one stays
+            if rel in bad or (rel != ticket and ticket not in same and repo.safe(root, ticket).exists()):
+                continue
+            repo.safe(root, rel).unlink(missing_ok=True)
         synced = doc.get("synced") is not False
         if synced:
             # before any restored ticket is here: another computer's lines never turn into this person's own
@@ -964,12 +1063,17 @@ def restore(root, folder, code, day=None):
                         place = repo.safe(root, paths.beside(rel, f" ({n})"))
                         n += 1
                     renamed.append([rel, place.name])
+                    placed[place.relative_to(base).as_posix()] = placed[rel]
+                    _save(root, RESTORING, {"files": placed})
                 place.parent.mkdir(parents=True, exist_ok=True)
                 procs.replace(tmp, place)
                 moved.append(rel)
                 taken.add(_fold(rel.rpartition("/")[0] + "/" + place.name))
             except (OSError, repo.Refused):
                 failed.append(rel)
+        repo.safe(root, RESTORING).unlink(
+            missing_ok=True
+        )  # it ended: from now on these are the person's files
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return {

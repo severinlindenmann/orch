@@ -1190,6 +1190,20 @@ def claim_routed(root: Path, tid: str, by: str, agent: str, mode: str, **kw) -> 
     return rec, notes
 
 
+def drop_refused_start(
+    root: Path, tid: str, run: str, by: str, agent: str, before: dict, e: BaseException
+) -> None:
+    """A start that failed after its claim: no claim stays and the ticket is where it was (ORCH-6783)."""
+    release(root, tid, run)
+    with contextlib.suppress(Exception):  # the first error is the one the person reads
+        try:
+            label = adapters.load(agent, root)["label"]
+        except Refused:
+            label = agent
+        why = str(e) if isinstance(e, Refused) else "the start failed"
+        tickets.start_refused(root, tid, by, before, label, why, lambda: read(root, tid) is not None)
+
+
 def set_process(root: Path, tid: str, run: str, pid: int, **fields) -> bool:
     with locked(root, tid):
         rec = read(root, tid)
@@ -1255,6 +1269,10 @@ def _end_locked(
 def _say_ended(root: Path, tid: str, rec: dict, state: str = "stopped") -> None:
     """The second half of an end, after the run lock is released: the record gets its last line (`state`:
     done, failed or stopped), and whoever listens hears it once."""
+    with contextlib.suppress(Exception):  # ORCH-6766: a Mac keeps what a stopped or crashed run left behind
+        from orch import sandbox_procs
+
+        sandbox_procs.sweep(rec["run"])
     from orch import record_hook
 
     record_hook.run_end(root, {**rec, "ticket": tid}, state)
