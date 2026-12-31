@@ -37,7 +37,9 @@ const REASON = 'The old files carry a time of day; DATE would lose it.';
   const view = (t, status, more) => ({ title: t.title, status, running: status === 'active', done: 0, total: 0, checklist: [], history_tail: [], attachments: [], ...more });
 
   const browser = await headless.launch(chromium, {});
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.65' } })).newPage();
+  // the page's clock stands near noon, so what was finished minutes ago is "today" also when this runs over midnight
+  const east = 12 - new Date().getUTCHours(), timezoneId = east ? `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}` : 'Etc/UTC';
+  const page = await (await browser.newContext({ timezoneId, viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.65' } })).newPage();
   const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
   // the result: a small chart, drawn here
   await page.setContent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="white"/><rect x="80" y="160" width="100" height="200" fill="teal"/><rect x="270" y="80" width="100" height="280" fill="teal"/><rect x="460" y="220" width="100" height="140" fill="teal"/></svg>');
