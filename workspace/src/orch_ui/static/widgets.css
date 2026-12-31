@@ -3192,6 +3192,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .flow-value{font-size:var(--fs-4);line-height:var(--s5);font-weight:600;font-variant-numeric:tabular-nums}
 .flow-stage.t-warn .flow-value{color:var(--warning)}.flow-stage.t-bad .flow-value{color:var(--danger)}.flow-stage.t-good .flow-value{color:var(--success)}
 .flow-text{font-size:var(--fs-1);line-height:var(--s4);color:var(--text-faint)}
+.flow-stage>.btn{justify-self:start}
 .flow-items{display:flex;flex-wrap:wrap;gap:var(--s1)}
 .flow-chip{min-height:var(--s5);font-family:var(--font-mono);text-decoration:none}
 a.flow-chip:hover{border-color:var(--border-strong);text-decoration:underline}

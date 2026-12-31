@@ -482,7 +482,19 @@ def _flow_item_ok(it):
 
 
 def _flow_stage_ok(s):
-    keys = ("label", "value", "text", "tone", "active", "items", "more", "progress", "bars", "bars_label")
+    keys = (
+        "label",
+        "value",
+        "text",
+        "tone",
+        "active",
+        "button",
+        "items",
+        "more",
+        "progress",
+        "bars",
+        "bars_label",
+    )
     return (
         _keys_only(s, keys)
         and _display(s, "label", 30)
@@ -490,6 +502,7 @@ def _flow_stage_ok(s):
         and _opt_text(s, "text")
         and _opt(s, "tone", _tone)
         and _opt(s, "active", lambda v: isinstance(v, bool))
+        and _opt(s, "button", _row_button)
         and _opt(s, "items", lambda v: isinstance(v, list) and len(v) <= 30 and all(map(_flow_item_ok, v)))
         and _opt(s, "more", _int)
         and _opt(
