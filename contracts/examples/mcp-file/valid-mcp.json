@@ -24,6 +24,10 @@
    "blocked_tools": [
     "delete_contact",
     "files.create"
+   ],
+   "scopes": [
+    "crm.readonly",
+    "https://auth.crm.example/contacts.readonly"
    ]
   }
  },
