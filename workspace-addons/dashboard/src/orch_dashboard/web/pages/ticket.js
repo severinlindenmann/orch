@@ -4043,7 +4043,9 @@ function mountQuestion(host, q, context = {}) {
   // ORCH-6599: the Start of a Factory order as a short list of facts, Start filled; Home's one-line row stays as it is
   const facts = q.kind === 'factory:start' && context.compact !== true ? window.DashHelpers.factoryStartFacts?.(clean(q.title)) : null;
   const start = facts ? {facts, title:facts.title, options:array(q.options).map(o => ({...o, primary:o.text === 'Start'}))} : {};
-  const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text), ...start}, {
+  // ORCH-6916: Send back at a Factory stop asks what should change (Needs you rows do not say the kind, the ticket does)
+  const stop = (q.kind || raw?.kind) === 'factory:stop' ? {options:window.DashHelpers.factoryStopOptions(q.options)} : {};
+  const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text), ...start, ...stop}, {
     plain:context.plain === true,
     compact:context.compact === true,
     fill:context.fill === true,

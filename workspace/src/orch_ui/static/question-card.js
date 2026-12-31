@@ -84,7 +84,7 @@
       try { if (words.trim() && !secret) drafts.setItem(draftAt, words); else drafts.removeItem(draftAt); } catch (_) { /* Optional storage. */ }
     };
     const kept = () => { try { return (question.tiles !== true && drafts.getItem(draftAt)) || ''; } catch (_) { return ''; } };
-    let draft = compact ? '' : kept();
+    let draft = compact ? '' : kept(), asked = '';
     /* ORCH-3400: the helper's reason for its suggested answer (`orch ask --because`), one quiet line under the
        suggested choice, as Live shows it; never under a choice that is not the suggested one. */
     const because = typeof question.because === 'string' ? question.because.trim().slice(0, 300) : '';
@@ -109,8 +109,41 @@
          change.text opens the answer for editing (Change, a small button under the tiles). */
       const tiles = question.tiles === true;
       const options = make('div', plain || tiles ? 'answer-options' : 'qoptions');
+      /* option.ask (ORCH-6916, Send back at a Factory stop): {label, prefix}. The choice opens one field first; it may
+         stay empty. What goes out is the choice itself, or prefix + the words. Undo brings the words back. */
+      const asks = [];
+      const askForm = (option, opener) => {
+        const form = make('form', 'qeditor card pad');
+        form.id = title.id + '-ask' + (asks.length + 1);
+        form.hidden = !asked;
+        const label = make('label', '', option.ask.label), input = make('input', 'input'), send = make('button', 'btn primary', option.text);
+        input.id = form.id + '-words';
+        input.type = 'text';
+        input.maxLength = 380;
+        input.autocomplete = 'off';
+        input.value = asked;
+        input.addEventListener('input', () => { asked = input.value; });
+        label.htmlFor = input.id;
+        send.type = 'submit';
+        const row = make('div', 'row');
+        row.append(send);
+        form.append(label, input, row);
+        form.addEventListener('submit', event => {
+          event.preventDefault();
+          const words = input.value.trim();
+          choose(words ? option.ask.prefix + words : option.text);
+        });
+        opener.setAttribute('aria-controls', form.id);
+        opener.setAttribute('aria-expanded', String(!form.hidden));
+        opener.addEventListener('click', () => {
+          form.hidden = !form.hidden;
+          opener.setAttribute('aria-expanded', String(!form.hidden));
+          if (!form.hidden) input.focus();
+        });
+        asks.push(form);
+      };
       [...(question.options || [])].sort((a, b) => Number(!!b.suggested) - Number(!!a.suggested)).forEach(option => {
-        const pick = () => choose(option.text, {immediate: question.oneTap === true && question.kind == null});
+        const pick = () => { if (!option.ask) choose(option.text, {immediate: question.oneTap === true && question.kind == null}); };
         if (tiles) {
           const tile = button('', 'answer-option' + (option.primary ? ' suggested' : ''), pick);
           const words = make('span', '');
@@ -127,11 +160,13 @@
           if (option.suggested) words.append(make('span', 'badge', 'Suggested'));
           tile.append(words);
           if (option.suggested && because) tile.append(make('small', 'answer-why', because));
+          if (option.ask) askForm(option, tile);
           options.append(tile);
           return;
         }
         const node = button('', 'btn qoption' + (option.primary ? ' primary' : option.suggested ? ' suggested' : ''), pick);
         node.append(make('span', '', option.text));
+        if (option.ask) askForm(option, node);
         const row = make('span', 'qopt');
         row.append(node);
         if (option.suggested) row.append(make('span', 'suggested-label', 'Suggested'));
@@ -191,9 +226,9 @@
         return;
       }
       const quiet = make('div', 'row answer-more');
-      if (plain) controls.append(options, other, editor, err);  // under the tiles, as on Home
-      else if (question.facts) { quiet.append(other); controls.append(options, quiet, editor, err); }  // the quiet ways under the answers
-      else { options.append(other); controls.append(options, editor, err); }
+      if (plain) controls.append(options, ...asks, other, editor, err);  // under the tiles, as on Home
+      else if (question.facts) { quiet.append(other); controls.append(options, ...asks, quiet, editor, err); }  // the quiet ways under the answers
+      else { options.append(other); controls.append(options, ...asks, editor, err); }
       /* opts.discard (ORCH-3069): a question that no longer matters (answered another way, done elsewhere) is
          settled in one click without an answer; the helper is told. The host removes the card on success. */
       if (typeof opts.discard === 'function' && !tiles) {
