@@ -733,3 +733,17 @@ test('ORCH-6475: a served page is a link only on the workspace\'s own computer (
   assert.deepEqual(rowsFor('http://localhost:8787'), [{kind:'preview', href:'http://127.0.0.1:8790/thank-you'}]);
   assert.deepEqual(rowsFor('https://orch.example.org'), [{kind:'preview', href:'', name:'127.0.0.1:8790/thank-you', meta:'Runs on the workspace\'s computer'}]);
 });
+
+test('two people of this workspace in one chat: You, and the other one by name, never an id (ORCH-6737)', () => {
+  const H = require(path.join(web, 'helpers.js')), lea = 'human:pw.p_0123456789ab';
+  const t = {id:'t_1', status:'active', history:[
+    {at:'2026-12-30T16:27:00Z', by:lea, text:'Group: From Lea', chat_message:true},
+    {at:'2026-12-30T16:28:00Z', by:'human:pr_abcdefghij', text:'Group: From Anna', chat_message:true},
+    {at:'2026-12-30T16:29:00Z', by:'human:pw.p_ffffffffffff', text:'Group: From one without a name', chat_message:true}]};
+  const names = me => plain(C.liveChatModel(t, me)).filter(r => r.w === 'y').map(r => r.who);
+  H.setPersonNames({'pw.p_0123456789ab':'Lea', pr_abcdefghij:'Anna'});
+  try {
+    assert.deepEqual(names('human:pr_abcdefghij'), ['Lea', '', 'Someone']);  // '' is drawn as You
+    assert.deepEqual(names(lea), ['', 'Anna', 'Someone']);
+  } finally { H.setPersonNames({}); }
+});

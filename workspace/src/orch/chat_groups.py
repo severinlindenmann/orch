@@ -2476,7 +2476,7 @@ def say(
         if tool := tickets.agent_tool():  # an agent never posts as the person, whatever via says
             who = "agent:" + str(tool)
         else:
-            who = by if via != tickets.PERSON_VIA else "human:owner"
+            who = by if via != tickets.PERSON_VIA or by.startswith("human:") else "human:owner"
         item = None
         if me in named:  # the person named this workspace's own helper (a helper never names itself)
             item = _wake_host_helper(root, g, who, text)

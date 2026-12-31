@@ -10,7 +10,7 @@ import sys
 import pytest
 from test_addons import install, make_addon, uv_calls  # noqa: F401  (fixture)
 
-from orch import addons, cli_status, services, skills
+from orch import addons, cli_status, diag, hider, services, skills
 
 NO_WIN_LINKS = pytest.mark.skipif(os.name == "nt", reason="file symlinks need admin rights on Windows")
 
@@ -21,7 +21,8 @@ f = Path(os.environ["ORCH_ROOT"], "svc.txt")
 cmd = sys.argv[1]
 if cmd == "start":
     if Path(os.environ["ORCH_ROOT"], "fail.txt").exists():
-        print("Refused: port is busy\x1b]0;evil\x07", file=sys.stderr)
+        said = Path(os.environ["ORCH_ROOT"], "fail.txt").read_text(encoding="utf-8")
+        print("Refused: " + (said if len(said) > 1 else "port is busy\x1b]0;evil\x07"), file=sys.stderr)
         sys.exit(2)
     f.write_text("on", encoding="utf-8")
     pref = os.environ.get("ORCH_PREFERRED_PORT", "-")
@@ -224,6 +225,42 @@ def test_its_own_start_never_lists_what_does_not_run_or_waits_for_another_start(
 
     monkeypatch.setattr(services, "locked", busy)
     assert run("hello", "start")[0] == 0  # it runs: a busy list never turns the start into a failure
+
+
+def test_a_failed_start_keeps_the_record_of_a_program_that_still_runs(svc, proj, run):
+    """ORCH-6837: a start call that fails must not drop a live program from the list, else status and the
+    health checks call it not running."""
+    run("start")
+    before = json.loads(services.running_path().read_text(encoding="utf-8"))
+    (proj / "fail.txt").write_text("x", encoding="utf-8")
+    code, _, err = run("start")
+    assert code == 2 and "hello did not start" in err
+    assert json.loads(services.running_path().read_text(encoding="utf-8")) == before
+    assert [a["addon"] for w in services.status() for a in w["addons"]] == ["hello"]
+    logged = [e for e in diag.read_events(proj) if e["ev"] == "services.start_failed"]
+    assert [e["kv"] for e in logged] == [{"addon": "hello", "kept": True, "why": "port is busy]0;evil"}]
+
+
+def test_a_failed_start_drops_the_record_of_a_program_that_is_gone(svc, proj, run):
+    run("start")
+    entries = json.loads(services.running_path().read_text(encoding="utf-8"))
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    entries[0]["pid"] = gone.pid
+    services.running_path().write_text(json.dumps(entries), encoding="utf-8")
+    (proj / "fail.txt").write_text("x", encoding="utf-8")
+    assert run("start")[0] == 2
+    assert services.status() == []
+
+
+def test_a_failed_start_hides_a_key_before_the_error_is_cut(svc, proj, run):
+    """ORCH-6837: cut first, a key across the terminal's 200-character cut would be logged in part."""
+    key = "k-" + "9f3a7c1e" * 5
+    (proj / "fail.txt").write_text("x" * 180 + key, encoding="utf-8")
+    with hider.use_hider(hider.Hider({"api": key})):
+        run("start")
+    (logged,) = [e for e in diag.read_events(proj) if e["ev"] == "services.start_failed"]
+    assert key[:12] not in logged["kv"]["why"] and "[hidden: api]" in logged["kv"]["why"]
 
 
 def test_start_outside_a_workspace_is_refused(proj, run, tmp_path, monkeypatch):
