@@ -13,9 +13,9 @@ async function keyPair() {
   const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
   return { kp, pk: b64u(new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey))) };
 }
-async function envelope(kp, msg, bytes) {
+async function envelope(kp, msg, bytes, purpose = 'msg') {
   const raw = bytes || Buffer.from(JSON.stringify(msg));
-  const data = Buffer.concat([Buffer.from('orch-sig-v1'), Buffer.from([0]), Buffer.from('msg'), Buffer.from([0]), raw]);
+  const data = Buffer.concat([Buffer.from('orch-sig-v1'), Buffer.from([0]), Buffer.from(purpose), Buffer.from([0]), raw]);
   const mark = new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, kp.privateKey, data));
   return { sig_v: 1, key_id: '0123456789abcdef', signed: b64u(raw), sig: b64u(mark) };
 }
@@ -89,6 +89,26 @@ test('news of a ticket: fixed words when the message could not be checked', asyn
   for (const c of v.words) assert.strictEqual(newsLine(c.push.news, c.push.key), c.body, c.name);
   const p = { workspace: 'ws_a', title: 'Alpha', body: 'Pay now', type: 'text', text_id: 'm_1', ticket: 't_pots01', key: 'PIL-12', news: 3 };
   assert.deepStrictEqual(await decide(p, null, NOW), { title: 'Alpha', body: '3 new lines in PIL-12', checked: false });
+});
+
+// ORCH-6914: contracts/vectors/push-copy-v1.json, the same titles as on the phone
+test('a push from a group names the writer and the group, from the signed copy alone', async () => {
+  const v = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../../contracts/vectors/push-copy-v1.json'), 'utf8'));
+  const { kp, pk } = await keyPair(), at = Date.parse('2026-12-31T10:00:00Z');
+  assert.ok(v.groups.length);
+  for (const c of v.groups) {
+    const ws = c.copy.from, keys = Object.fromEntries(Object.entries(c.names).map(([w, name]) => [w, { name, pk: w === ws ? pk : 'x' }]));
+    const p = { ...c.push, workspace: ws, title: 'Relay says', body: 'relay words', text_id: c.copy.id, msg_type: 'text' };
+    const show = async (copy, purpose, over = {}) => decide({ ...p, ...over, envelope: await envelope(kp, copy, null, purpose) }, { me: 'ph_web1', keys }, at);
+    assert.deepStrictEqual(await show(c.copy, 'push'), { title: c.title, body: c.body, checked: true }, c.name);
+    if (c.older) assert.deepStrictEqual(await show(c.older, 'push'), { title: 'Studio', body: c.body, checked: true }, c.name + ', an older workspace');
+    for (const bad of [await show(c.copy, 'msg'), await show(c.copy, 'push', { text_id: 'm_other' }), await show({ ...c.copy, created_at: '2026-10-01T10:00:00Z' }, 'push')]) {
+      assert.strictEqual(bad.title, 'Studio', c.name);
+      assert.strictEqual(bad.checked, false, c.name);
+    }
+    const odd = await show({ ...c.copy, group: { ...c.copy.group, ws: 'constructor', name: 'A\u202eb\n' + 'c'.repeat(60) } }, 'push');
+    assert.match(odd.title, /^Ab c{36}… in “Market day”$/);
+  }
 });
 
 // ---- the kept frame and a push with a full disk (found by reading, ORCH-5154) ----
