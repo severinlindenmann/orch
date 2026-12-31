@@ -209,6 +209,24 @@ def env_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", name).upper()
 
 
+def _only_hands_the_key(profile: dict, name: str, var: str) -> bool:
+    """The form keep_for_ticket makes: the key `name` in `var` (or its file path there) and no own command."""
+    kept = {sect: profile[sect] for sect in ("env", "files") if profile.get(sect)}
+    return kept in ({"env": {var: name}}, {"files": {var: name}}) and not profile.get("run")
+
+
+def _with_ticket(root, profiles: dict, name: str, tid: str) -> dict:
+    """`profile ticket-add`: the profile `name`, limited to tickets, for one more of them. A kept key goes
+    the keep_for_ticket way. A profile set up by hand only gets the ticket: its keys, its command and its
+    switches stay as the person set them."""
+    profile = profiles[name]
+    if "tickets" not in profile:
+        raise Refused(f"Refused: the profile {name} is not limited to tickets, so there is nothing to add.")
+    if _only_hands_the_key(profile, name, env_name(name)):
+        return _kept_profile(profiles, name, env_name(name), tid, _key_type(root, name))
+    return {**profile, "tickets": list(dict.fromkeys([*profile["tickets"], tid]))}
+
+
 def _kept_profile(profiles: dict, name: str, var: str, tid: str, type_: str | None) -> dict:
     """The profile `name` widened to `tid`, or Refused when that name is taken by a profile for other uses.
     A key file comes as a file path in the variable (`files`, #6083), every other key as its value (`env`)."""
@@ -217,12 +235,7 @@ def _kept_profile(profiles: dict, name: str, var: str, tid: str, type_: str | No
     profile = profiles.get(name)
     if profile is None:
         return {**hand, "allow_get": False, "agents_may_env": True, "tickets": [tid]}
-    kept = {sect: profile[sect] for sect in ("env", "files") if profile.get(sect)}
-    if (
-        "tickets" not in profile
-        or kept not in ({"env": {var: name}}, {"files": {var: name}})
-        or profile.get("run")
-    ):
+    if "tickets" not in profile or not _only_hands_the_key(profile, name, var):
         raise Refused(
             f"Refused: there is already a profile named {name} for other uses. Choose another name."
         )
@@ -371,11 +384,9 @@ def _change_profile(root, args, who):
                     raise Refused(f"Refused: the profile {name} is not kept for {args.ticket}.")
                 kept.remove(tid)  # an empty list: no helper may use it (never back to every helper)
                 extra = {"ticket": tid}
-            elif (
-                action == "ticket-add"
-            ):  # a person keeps a kept key for one more ticket (Undo of Remove, ORCH-3022)
+            elif action == "ticket-add":  # a person only: one more ticket (also Undo of Remove, ORCH-3022)
                 tid = _ticket_id(root, args.ticket)
-                profiles[name] = _kept_profile(profiles, name, env_name(name), tid, _key_type(root, name))
+                profiles[name] = _with_ticket(root, profiles, name, tid)
                 extra = {"ticket": tid}
             else:
                 flag = "allow_get" if action.startswith("get") else "agents_may_env"

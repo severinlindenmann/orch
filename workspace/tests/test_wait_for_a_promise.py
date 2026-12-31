@@ -31,8 +31,9 @@ def _answered(proj, by="human:me", answer="I will send you a photo"):
 def test_after_a_persons_answer_the_refusal_names_the_question_that_waits_for_it(proj, run):
     tid = _answered(proj)
     said = _refusal(proj, tid)
-    named = re.search(r"If your person promised to send you something: (orch ask .*?) \(it stays", said)
+    named = re.search(r"Only if your person promised to send you something: (orch ask .*?) \(it stays", said)
     assert named, said
+    assert said.startswith("Waiting needs something to wait on")  # the reason first, the advice after it
     code, _, err = run(*shlex.split(named.group(1))[1:], "--by", "agent:helper")
     assert code == 0, err
     t = tickets.load(proj, tid)
