@@ -31,6 +31,12 @@ NOT_STATE = frozenset({"logs", "pending", "own-lines"})
 REST_FACTOR = 16
 QUIET_FACTOR = 24
 QUIET_LOOKS = 3
+# ORCH-6800: nobody acted on a page for a while (Revisions.idle): looks at QUIET_FACTOR, each at every file because
+# helpers write all the time, were the biggest part of what an untouched page cost. It then looks at every file only when
+# a folder moved, and rests IDLE_FACTOR times a full look, at most IDLE_MOST seconds (somebody may watch Review without
+# a click: a new question shows after the next look). Somebody coming back ends the rest (look_again).
+IDLE_FACTOR = 80
+IDLE_MOST = 5.0
 # ORCH-5790: orch writes a file by putting a new one in the old one's place, which moves the folder's own time. A quiet
 # watcher therefore looks at the few folders each time, and at every file only when a folder moved or FULL_FACTOR times
 # a full look has passed (at most FULL_MOST seconds): that finds a file somebody changed in place, by hand.
@@ -68,7 +74,7 @@ class Revisions:
         # when the new copy is ready (told at the change itself, every page asked while the copy was old)
         self.on_change = None
         # set by the state cache too: True when nobody acted on a page for a while (ORCH-3671). The watcher then
-        # rests QUIET_FACTOR times a look even while files change: helpers at work change some file every few
+        # rests IDLE_FACTOR times a look even while files change: helpers at work change some file every few
         # seconds, and looks at REST_FACTOR alone were a tenth of a processor for a tab nobody used.
         self.idle = None
         # set by the state cache: the tickets with a card on Review, and what to call when some of them changed
@@ -213,6 +219,11 @@ class Revisions:
             if self.resting:
                 self.condition.notify_all()
 
+    def look_again(self):
+        """Somebody is back on a page nobody used: the watcher's long rest ends now."""
+        with self.condition:
+            self.condition.notify_all()
+
     def _unwatched(self):
         """Nobody asked for a while (with the lock held). Only with a state cache: without one the streams
         themselves carry every change, and nothing ever asks."""
@@ -299,6 +310,7 @@ class Revisions:
 
     def watch(self):
         quiet = 0  # looks in a row that found nothing new
+        idle = False
         mark, full, took = None, 0.0, 0.0  # the folders before the last full look, when it began, its seconds
         while True:
             began = time.monotonic()
@@ -306,7 +318,8 @@ class Revisions:
             now = (
                 self._folders_mark()
             )  # before the look at the files: a write during it moves a folder after this
-            if quiet >= QUIET_LOOKS and now == mark and began - full < min(FULL_MOST, FULL_FACTOR * took):
+            calm = idle or quiet >= QUIET_LOOKS
+            if calm and now == mark and began - full < min(FULL_MOST, FULL_FACTOR * took):
                 rev, files = self.seen, self.ticket_files
             else:
                 rev = self.fingerprint(files)  # the folder walk happens outside the lock; it only publishes
@@ -337,7 +350,9 @@ class Revisions:
             idle = False
             with contextlib.suppress(Exception):
                 idle = bool(self.idle and self.idle())
-            rest = max(0.25, (QUIET_FACTOR if quiet >= QUIET_LOOKS or idle else REST_FACTOR) * took)
+            rest = max(0.25, (QUIET_FACTOR if quiet >= QUIET_LOOKS else REST_FACTOR) * took)
+            if idle:
+                rest = max(rest, min(IDLE_MOST, IDLE_FACTOR * took))
             self._pause(rest)
             with self.condition:
                 # nobody asks: no look and no build until the next request (touch) or a newly opened page (join)

@@ -501,7 +501,8 @@ def test_a_long_burst_saved_up_while_clicking_is_not_spent_on_a_page_that_sits_o
 def test_the_watcher_looks_less_often_while_nobody_acts_even_when_files_change(tmp_path, monkeypatch):
     """ORCH-3671: helpers change some file every few seconds, so a look rarely finds nothing new and the watcher
     stayed at REST_FACTOR: a tenth of a processor for a tab nobody used. While the state cache says nobody acted
-    on a page (idle), every rest is QUIET_FACTOR times the look before it."""
+    on a page (idle), every rest is IDLE_FACTOR times the look before it (ORCH-6800: 24 times was still 6 of the 17%
+    of a core an untouched page took)."""
 
     class Slow(Counted):
         def __init__(self, root):
@@ -527,11 +528,59 @@ def test_the_watcher_looks_less_often_while_nobody_acts_even_when_files_change(t
         assert _until(lambda: len(rev.looks) >= 4, 60)
         for i in (1, 2):
             gap = rev.looks[i + 1] - rev.looks[i]
-            assert gap >= events.QUIET_FACTOR * rev.took[i], (
+            assert gap >= min(events.IDLE_MOST, events.IDLE_FACTOR * rev.took[i]), (
                 f"look {gap:.2f} s after one of {rev.took[i]:.3f} s"
             )
     finally:
         rev.leave()
+        rev.close()
+
+
+def test_an_untouched_page_reads_every_file_only_when_a_folder_moved(tmp_path, monkeypatch):
+    """ORCH-6800: helpers write all the time, so there were never QUIET_LOOKS quiet looks in a row and every look went
+    through every file. While nobody acts, a look at the few folders decides."""
+    monkeypatch.setattr(events, "ATTENTION", 60)
+    monkeypatch.setattr(events, "IDLE_FACTOR", 0)
+    monkeypatch.setattr(events, "QUIET_LOOKS", 10**6)  # never quiet: only the idle state may skip a full look
+    monkeypatch.setattr(events, "FULL_FACTOR", 10**9)
+    rev = Counted(_ws(tmp_path))
+    rev.changes = []
+    rev.on_change = rev.changes.append
+    rev.idle = lambda: True
+    assert rev.join()
+    try:
+        assert _until(lambda: len(rev.looks) >= 2)
+        time.sleep(0.3)
+        n = len(rev.looks)
+        time.sleep(1.0)
+        assert len(rev.looks) == n, "no folder moved: no look at every file"
+        (rev.root / ".orch" / "tickets" / "t_cccccc.json").write_text("{}")
+        assert _until(lambda: rev.changes == ["t_cccccc"], 3), "a new file is found all the same"
+    finally:
+        rev.leave()
+        rev.close()
+
+
+def test_somebody_coming_back_ends_the_watchers_long_rest(tmp_path, monkeypatch):
+    """ORCH-6800: the watcher rests up to IDLE_MOST while nobody acts; a person who comes back does not wait for it."""
+    monkeypatch.setattr(events, "IDLE_FACTOR", 1e9)
+    monkeypatch.setattr(events, "IDLE_MOST", 60.0)
+    monkeypatch.setattr(state_cache, "load_state", lambda *a, **kw: {"tickets": [], "rev": "r"})
+    rev = Counted(_ws(tmp_path))
+    cache = state_cache.StateCache(rev.root, None, rev)
+    cache.clicked = time.monotonic() - state_cache.IDLE_AFTER - 1
+    assert cache.idle() and rev.join()
+    try:
+        assert _until(lambda: len(rev.looks) >= 2), "the join's look and the watcher's first"
+        time.sleep(0.6)
+        n = len(rev.looks)
+        time.sleep(0.6)
+        assert len(rev.looks) == n, "it rests"
+        cache.active()
+        assert _until(lambda: len(rev.looks) > n, 3), "and looks at once when somebody is back"
+    finally:
+        rev.leave()
+        cache.close()
         rev.close()
 
 
