@@ -262,3 +262,91 @@ def test_orchs_own_program_is_known_by_its_name_or_its_python():
     assert afterupdate.runs_orch({"command": [str(Path(sys.prefix) / "bin" / "python"), "-m", "x"]})
     assert not afterupdate.runs_orch({"command": ["/usr/bin/env", "orch"]})
     assert not afterupdate.runs_orch({"command": ["python3"]})
+
+
+# ---------------------------------------------------------------- after a restart of the computer (ORCH-6868)
+
+
+@pytest.fixture
+def boot(code, monkeypatch):
+    now = {"id": "boot-1"}
+    monkeypatch.setattr(store, "boot_id", lambda: now["id"])
+    monkeypatch.setattr(store, "boot_time", lambda: 1)
+    return now
+
+
+def test_after_a_restart_a_running_service_starts_again_once(cli, ws, fake, boot):
+    _add(cli, "web")  # started by hand: "starts by itself" is off
+    assert afterupdate.run(ws, first=True) == []
+    _down(fake, "web")
+    boot["id"] = "boot-2"
+    assert afterupdate.run(ws, first=True) == ["web: started again after the computer restarted."]
+    assert fake.calls == [("start", "web")] and _state(ws, "web")["boot"] == "boot-2"
+    _down(fake, "web")  # it goes down later in the same start of the computer: not this rule's business
+    assert afterupdate.run(ws, first=True) == [] and afterupdate.run(ws) == [] and fake.calls == []
+
+
+def test_after_a_restart_a_service_the_computer_started_itself_is_left_alone(cli, ws, fake, boot):
+    _add(cli, "web")
+    fake.calls.clear()
+    boot["id"] = "boot-2"
+    assert afterupdate.run(ws, first=True) == [] and fake.calls == []
+    assert _state(ws, "web")["boot"] == "boot-2"
+
+
+def test_after_a_restart_stopped_and_down_services_stay_down(cli, ws, fake, boot):
+    for sid in ("stopped", "down"):
+        _add(cli, sid)
+    assert jrun(cli, "stop", "stopped")[0] == 0
+    fake.entries["down"]["running"] = False
+    fake.not_loaded.add("down")
+    assert jrun(cli, "check")[0] == 0  # seen as not loaded before the restart
+    fake.calls.clear()
+    boot["id"] = "boot-2"
+    assert afterupdate.run(ws, first=True) == [] and afterupdate.run(ws) == [] and fake.calls == []
+
+
+def test_a_check_during_the_shutdown_does_not_count_as_down(cli, ws, fake, boot, monkeypatch):
+    from orch_services import watch
+
+    now = {"t": 1_800_000_000.0}
+    monkeypatch.setattr(watch, "clock", lambda: now["t"])
+    _add(cli, "web")
+    assert jrun(cli, "check")[0] == 0
+    now["t"] += 60
+    _down(fake, "web")
+    assert jrun(cli, "check")[0] == 0  # the computer shuts down: already gone
+    boot["id"] = "boot-2"
+    assert afterupdate.run(ws, first=True) == ["web: started again after the computer restarted."]
+
+
+def test_a_start_that_fails_after_a_restart_is_tried_again(cli, ws, fake, boot):
+    _add(cli, "web")
+    _down(fake, "web")
+    fake.start_dies = True
+    boot["id"] = "boot-2"
+    (line,) = afterupdate.run(ws, first=True)
+    assert "could not start it after the computer restarted" in line and "tries again in a minute" in line
+    fake.start_dies = False
+    assert afterupdate.run(ws) == ["web: started again after the computer restarted."]
+    assert "restarted" not in _state(ws, "web") and afterupdate.run(ws) == []
+
+
+def test_the_service_tool_is_not_ready_in_the_first_round(cli, ws, fake, boot, monkeypatch):
+    """Right after the restart it may not answer, and a check may come first: the next round still starts it."""
+    from orch_services import watch
+
+    now = {"t": 1_800_000_000.0}
+    monkeypatch.setattr(watch, "clock", lambda: now["t"])
+    _add(cli, "web")
+    assert jrun(cli, "check")[0] == 0
+    _down(fake, "web")
+    boot["id"] = "boot-2"
+    now["t"] += 7200  # the computer was off for two hours
+    real = fake.status
+    monkeypatch.setattr(fake, "status", lambda spec: (_ for _ in ()).throw(OSError("not ready")))
+    (line,) = afterupdate.run(ws, first=True)
+    assert "could not look at it" in line
+    monkeypatch.setattr(fake, "status", real)
+    assert jrun(cli, "check")[0] == 0
+    assert afterupdate.run(ws) == ["web: started again after the computer restarted."]

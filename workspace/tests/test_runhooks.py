@@ -77,6 +77,7 @@ def test_lifecycle_and_held_delivery(proj, monkeypatch):
     monkeypatch.setattr(runs_live, "_hold_reason", lambda *a: None)
     typed = []
     monkeypatch.setattr(runs_live, "_type_line", lambda *a: typed.append(a) or True)
+    monkeypatch.setattr(runs_live, "_pane_text", lambda *a: "")  # no tmux on the Windows runner
     item = runs.pending_add(proj, tid, "human:test", "message", "Queued input")
     hold = lambda **info: False  # noqa: E731
     runhooks.register("before_paste", hold)

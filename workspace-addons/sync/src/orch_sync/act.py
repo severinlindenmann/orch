@@ -412,6 +412,7 @@ def copy_card(root):
     )
     # its name was kept when it was chosen: looking at every disk on each status read could hang on a dead one
     c["place"] = ((safecopy.settings(root) or {}).get("place") or c["folder"]) if c["on"] else None
+    c["back"] = safecopy.back_line(c["folder"]) if c["on"] else None
     return c
 
 

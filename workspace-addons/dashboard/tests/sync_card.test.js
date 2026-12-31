@@ -749,6 +749,20 @@ test('encrypted copy: choose a folder (none picked for you), Turn on, the code i
   assert.match(text(byKey(card(), 'copy-code')), /You said you wrote it down/);
 });
 
+test('ORCH-6912: the encrypted copy says how to get it back on a new computer, below the code', () => {
+  const back = "orch init --no-starter; orch addon add sync; orch sync copy restore '/Users/mia/Cloud'";
+  const {c, ui} = context();
+  const card = copy => { ui.card = {...BASE, copy}; return byKey(c.syncCard(ON), 'settings-copy'); };
+  const shown = card({...ON_COPY, back});
+  assert.match(text(shown), /Recovery code.*Get it back on a new computer Install orch, open an empty folder, run this line and type the recovery code\..*Not in the copy/);
+  const row = byKey(shown, 'copy-back');
+  assert.equal(text(byKey(row, 'copy-back-line')), back);
+  assert.equal(all(row, n => n.tag === 'button')[0].attrs['data-copy-text'], back);
+  // no copy to get back yet, or an older Backup that does not say the line: nothing half
+  assert.equal(byKey(card({...ON_COPY, back, last_ok:null}), 'copy-back'), undefined);
+  assert.equal(byKey(card(ON_COPY), 'copy-back'), undefined);
+});
+
 test('encrypted copy: a typed folder that is refused says why and keeps what was typed', async () => {
   const {c, ui} = context({answers:{'copy-places':{places:[], example:'/Users/mia/Documents/Copies'}}});
   ui.card = {...BASE, copy:OFF_COPY};

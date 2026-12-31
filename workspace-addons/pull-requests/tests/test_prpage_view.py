@@ -7,7 +7,7 @@ import jsonschema
 import pytest
 from prpage_util import REPO, FakeGitHub, add_ticket, calls, gql_pr
 
-from orch_pull_requests import poll, view
+from orch_pull_requests import picture, poll, view
 from orch_pull_requests import prread as gh
 
 SCHEMA = json.loads((REPO / "contracts" / "addon-view.schema.json").read_text(encoding="utf-8"))
@@ -361,10 +361,14 @@ def test_a_queue_that_does_not_run_says_so_once_someone_waited(prws):
 
     _queue(prws, 1)
     rows = store.read(prws)
-    late = _t(rows[0]["added"]) + view.START_GRACE + 5
+    late = _t(rows[0]["added"]) + picture.START_GRACE + 5
     v = valid(view.build(prws, running=True, queue_alive=False, now=late))
     check = v["blocks"][0]["stages"][0]
-    assert check["tone"] == "warn" and check["text"] == view.STOPPED
+    assert check["tone"] == "warn" and check["text"] == "The merge queue has stopped."
+    assert check["button"] == {
+        "label": "Start it again",
+        "action": {"op": "addon.act", "args": {"verb": "start-queue", "target": "q_runner"}},
+    }
 
 
 def test_a_queue_that_died_while_it_checked_a_group_says_so(prws):
@@ -377,11 +381,12 @@ def test_a_queue_that_died_while_it_checked_a_group_says_so(prws):
     late = _t(store.read(prws)[0]["taken"]) + 100 * 60
     v = valid(view.build(prws, running=True, queue_alive=False, now=late))
     check = v["blocks"][0]["stages"][0]
-    assert check["tone"] == "warn" and check["text"] == view.STOPPED
+    assert check["tone"] == "warn" and check["button"]["label"] == "Start it again"
     assert "progress" not in check and "active" not in check  # nothing is checked now: no bar, no live edge
     # the same group with a runner alive is checked as before
     v = valid(view.build(prws, running=True, queue_alive=True, now=late))
     check = v["blocks"][0]["stages"][0]
+    assert "button" not in check
     assert "tone" not in check and check["text"] == "checks running 1 h 40 min" and check["active"] is True
 
 

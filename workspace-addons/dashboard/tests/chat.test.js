@@ -228,6 +228,15 @@ test('the list: Chat with New chat, your helper pinned on top with its dot, then
   assert.ok(text.indexOf('Groups') < text.indexOf('Finished groups'));
   assert.doesNotMatch(text, /This workspace|Other workspaces|Earlier/);
 });
+test('two members of a group who write right after each other each stand under their own name (ORCH-6914)', () => {
+  const c = context();
+  const at = s => '2026-11-01T10:00:' + s + 'Z';
+  c.state.groups = {hosted:[], joined:[{id:'g1', title:'Market day', members:[{ws:'ws_a', name:'Studio'}, {ws:'ws_b', name:'Müller print'}],
+    log:[{id:'x1', shown:'Studio', text:'Who brings lamps?', at:at('01')}, {id:'x2', shown:'Müller print', text:'We do', at:at('02')}, {id:'x3', shown:'Müller print', text:'Four', at:at('03')}]}]};
+  const heads = nodes(c.chatThread(vm.runInContext('chatGroups()[0]', c)), n => n.attrs?.className === 'thread-line-head').map(n => n.textContent);
+  assert.equal(heads.length, 2);
+  assert.match(heads[1], /^Müller print/);
+});
 test('the status line under Your helper: ready, working on a ticket, not running with Start helper, stopped with a fix', () => {
   const c = context();
   const line = () => nodes(c.chatHeader(null), n => n.attrs?.['data-key'] === 'helper-status')[0];

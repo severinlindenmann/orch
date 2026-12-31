@@ -102,11 +102,13 @@ function scDraw(host, d) {
       onResize:z => { const M = scRead(sid), avg = z.reduce((a, v) => a + v, 0) / (z.length || 1); M.sizes = M.sizes.map((v, i) => i < z.length ? z[i] : avg); scWrite(sid, M); host.dataset.sig = scSig(d, M); },
       onMove:n > 1 ? (from, to) => { const M = scRead(sid), [p] = M.panes.splice(from, 1); M.panes.splice(to, 0, p); scWrite(sid, M); scRedraw(sid); } : null});
     const open = [...host.querySelectorAll('.pane-pick[open]')].map(x => x.dataset.key);  // a picker the person opened stays open
+    if (typeof liveChatPlacesKeep === 'function') liveChatPlacesKeep(host);  // as the panel does (ORCH-6874)
     host.replaceChildren(split.el);
     for (const k of open) host.querySelector(`.pane-pick[data-key="${k}"]`)?.setAttribute('open', '');
   }
   scFit(host);
   scFill(host, d);
+  if (typeof liveChatPlacesDone === 'function') liveChatPlacesDone();
 }
 function scRedraw(sid) {
   const host = scUi.mounted.get(sid), d = spUi.data.get(sid);

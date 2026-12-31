@@ -169,7 +169,7 @@ def _status(root: Path) -> dict:
         if a["ended_ms"] is None
     ]
     rows = sorted(st["requests"].items(), key=lambda x: -x[1]["at_ms"])
-    keep = ("ticket", "customer", "command", "state", "reason", "at_ms")
+    keep = ("ticket", "customer", "command", "state", "reason", "exit", "at_ms")
     last = [
         {"id": i, **{k: r.get(k) for k in keep}, "key": _about(root, r["ticket"])["key"]}
         for i, r in [x for x in rows if x[1]["action"] == "reach.run"][:10]

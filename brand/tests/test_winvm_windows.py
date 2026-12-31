@@ -813,3 +813,22 @@ def test_a_hung_step_from_the_tests_on_ends_as_host_busy_and_frees_the_slot(tmp_
     assert calls[-1] == "rm o1127" and "clone o1127 removed" in r.stdout
     if hang == "wait":
         assert sum(c.startswith("wait ") for c in calls) == 2  # tried again once, as after a dropped connection
+
+
+def test_the_clone_stops_updating_itself_and_scanning_the_test_folders():
+    """A fresh clone of the aging golden image updated Edge and Defender during the run: 6 h instead of 70 min
+    (ORCH-6923). no-updates.ps1 runs before setup and turns that off."""
+    ps = (ROOT / "e2e" / "winvm" / "no-updates.ps1").read_text(encoding="utf-8")
+    code = "\n".join(line for line in ps.splitlines() if not line.lstrip().startswith("#"))
+    # Edge: its update services and scheduled tasks, not only Windows Update's
+    for words in ('"edgeupdate", "edgeupdatem"', '-TaskName "MicrosoftEdgeUpdate*"', "Stop-Process"):
+        assert words in code
+    # Windows Update service gets re-enabled by Windows: it also gets no server to ask
+    for words in ("UseWUServer", "WUServer", "DoNotConnectToWindowsUpdateInternetLocations"):
+        assert words in code
+    # Defender: the source, the venv (C:\ci) and the test temp files and uv cache (C:\Users) are not scanned
+    assert 'Add-MpPreference -ExclusionPath "C:\\ci", "C:\\Users"' in code
+    # best effort: a refused step never fails the run
+    assert code.rstrip().endswith("exit 0")
+    run = (ROOT / "e2e" / "winvm" / "run.sh").read_text(encoding="utf-8")
+    assert run.index("$HERE/no-updates.ps1") < run.index("$HERE/setup.ps1\" || prc")

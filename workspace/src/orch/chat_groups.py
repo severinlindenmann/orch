@@ -33,7 +33,7 @@ import time
 import zlib
 from pathlib import Path
 
-from orch import group_authors, history, net, phone_view, startnote, tickets
+from orch import group_authors, group_files, history, net, phone_view, startnote, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -102,6 +102,7 @@ TASK_KIND = {  # task.status -> body.update.kind of the member's report
     "failed": "failure",
     "denied": "failure",
 }
+OTHER_FILE = "application/octet-stream"  # share.mime of every other kind: its name says what it is
 FILE_TYPES = {
     "application/pdf",
     "image/png",
@@ -112,7 +113,6 @@ FILE_TYPES = {
     "text/markdown",
     "text/csv",
 }
-ONLY_THESE = "Only PDFs, pictures and text files can be shared"
 LOOKS_LIKE_SECRET = "This file looks like it holds a password, so it was not shared"
 UNCHECKED = "We couldn't check this file for passwords, so it was not shared"
 LINKED = "This file has a second name (a link), so it was not shared"
@@ -594,7 +594,7 @@ def is_group_message(m: dict) -> bool:
 
 
 def sniff(data: bytes, name: str = "") -> str | None:
-    """The type of the bytes themselves (not the name), None when it is not an allowed type."""
+    """The type of the bytes themselves (not the name), None when it is not one of FILE_TYPES."""
     if data[:5] == b"%PDF-":
         return "application/pdf"
     if data[:8] == b"\x89PNG\r\n\x1a\n":
@@ -1236,14 +1236,31 @@ def has_secret(data: bytes, mime: str, allow_unchecked: bool = False) -> bool:
     )
 
 
-def check_file(data: bytes, name: str, allow_unchecked: bool = False, host_side: bool = False) -> str:
-    """The mime of an allowed file, else Refused with the plain line. Unchecked when the file can't
-    be scanned; allow_unchecked is only for a person's click that saw the warning."""
+def check_file(
+    data: bytes, name: str, allow_unchecked: bool = False, host_side: bool = False, root: Path | None = None
+) -> str:
+    """The mime of a file that may go, else Refused with the plain line. A group takes the kinds a single
+    workspace takes (ORCH-6914): one that is not in FILE_TYPES is read by the same scan as there, also what is
+    packed inside it (xlsx, docx, zip). Unchecked when the file can't be scanned; allow_unchecked is only for
+    a person's click that saw the warning. `root`: also compare with the keys saved here, only for a file of
+    our own (an answer to another workspace would tell it whether it guessed one)."""
     if len(data) > FILE_MAX:
         raise Refused("The file is bigger than 25 MB, so it was not shared. Share a smaller file.")
     mime = sniff(data, name)
     if mime not in FILE_TYPES:
-        raise Refused(ONLY_THESE)
+        from orch import secretscan
+
+        if not allow_unchecked and group_files.locked(data):
+            raise Unchecked(UNCHECKED)
+        try:
+            secretscan.refuse_if_secret(data, "file", root, name=name, limit=group_files.UNPACK_MAX)
+        except secretscan.TooPacked:  # says nothing about a key: the sender may hear why
+            raise
+        except Refused:
+            if host_side:  # the reason goes to another workspace: never which kind of key, or where
+                raise Refused(LOOKS_LIKE_SECRET) from None
+            raise
+        return OTHER_FILE
     if has_secret(data, mime, allow_unchecked):
         raise Refused(LOOKS_LIKE_SECRET)
     if mime.startswith("image/") and not (allow_unchecked or host_side) and not phone_view._image_clean(data):
@@ -1253,18 +1270,18 @@ def check_file(data: bytes, name: str, allow_unchecked: bool = False, host_side:
     return mime
 
 
-def _checked(data: bytes, name: str, by_click: bool, confirm) -> str:
+def _checked(root: Path, data: bytes, name: str, by_click: bool, confirm) -> str:
     """check_file; when the content can't be read (Unchecked) and a person clicked, ask them inside the human
     confirmation (`confirm(question) -> bool`) and only then look the other way. Never for an agent."""
     try:
-        return check_file(data, name)
+        return check_file(data, name, root=root)
     except Unchecked as e:
         if not (by_click and confirm is not None):
             raise
         question = UNCHECKED_ASK_IMAGE if e.image else UNCHECKED_ASK
         if not confirm(question):
             raise
-        return check_file(data, name, allow_unchecked=True)
+        return check_file(data, name, allow_unchecked=True, root=root)
 
 
 # ---- state -----------------------------------------------------------------------------------------------
@@ -1621,7 +1638,7 @@ def refuse_task_of_other_chat(root: Path, tid: str) -> None:
     gt = r.get("group_task") if isinstance(r, dict) else None
     if isinstance(gt, dict) and "grp_" + t["id"] not in _load(root)["hosted"]:
         j = _load(root)["joined"].get(_jkey(gt.get("host"), gt.get("group")))
-        host = _host_name(j) if j else "the other workspace"
+        host = group_authors.known_names(root).get(j["host"], _host_name(j)) if j else "the other workspace"
         raise Refused(f"This task came from {host}'s chat. Only {host} adds or removes workspaces there.")
 
 
@@ -2645,9 +2662,9 @@ def share_file(
         raise Refused(
             "The file changed after you approved it. Nothing was sent. Ask again."
         )  # the proof's bytes
-    if not by_click and (sniff(data, path.name) or "").startswith("image/"):
+    if not by_click and group_files.is_picture(data, path.name):
         raise Refused("A person has to click to share a picture.")
-    mime = _checked(data, path.name, by_click, confirm)
+    mime = _checked(root, data, path.name, by_click, confirm)
     if by_click:
         tickets.require_human("Share this file with the group?", "sharing a file", by)
     group_authors.no_secret(root, {"name": path.name, "title": title or ""}, "file name")
@@ -2878,6 +2895,7 @@ def receive(root: Path, m: dict) -> dict | None:
         return None
     me = _me(root)
     g_wire = m["body"]["group"]
+    looked = group_files.look(root, m)  # before the lock: a scan can take minutes
     with _state(root) as st:
         if (done := st["processed"].get(_pkey(m))) is not None:
             if done.get("pass"):
@@ -2896,11 +2914,12 @@ def receive(root: Path, m: dict) -> dict | None:
             g = st["hosted"].get(gid)
             if g is None or m["from"] == me:
                 return _drop(st, m, "not a group this workspace hosts")
-            res = _host_receive(root, st, g, m)
+            res = _host_receive(root, st, g, m, looked)
         else:
             res = _member_receive(root, st, m)
             if m.get("refused") and not res.get("dropped"):
                 group_authors.tell_refused(root, st, m)
+            group_authors.own_note(root, st["joined"].get(_jkey(g_wire["host"], g_wire["id"])), m, res)
         if res.get("pass"):
             st["processed"][_pkey(m)] = {"pass": True}
         elif res.get("handled") and not res.get("dropped"):
@@ -2908,7 +2927,7 @@ def receive(root: Path, m: dict) -> dict | None:
         return res
 
 
-def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
+def _host_receive(root: Path, st: dict, g: dict, m: dict, looked: dict | None = None) -> dict:
     frm, b, typ = m["from"], m["body"], m["type"]
     errs = receive_errors(m, _host_ctx(g))
     if errs:
@@ -2953,7 +2972,7 @@ def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
     else:
         _picked_by(g, frm)  # anything it says after being named counts as picked up
     if typ == "file":
-        return _host_file(root, st, g, m, errors)
+        return _host_file(root, st, g, m, errors, looked)
     task = b.get("task") if isinstance(b.get("task"), dict) else None
     text = clean_untrusted(str(b.get("text", "")), TEXT_MAX)
     ev_extra: dict = {}
@@ -3069,8 +3088,9 @@ def _tell_busy(root: Path, g: dict, ws: str) -> None:
     )
 
 
-def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list) -> dict:
-    """A member's shared file: fetched, checked like our own, re-uploaded as the host's blob, fanned out."""
+def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list, looked: dict | None) -> dict:
+    """A member's shared file: fetched and checked like our own (`looked`, group_files.look), re-uploaded as
+    the host's blob, fanned out."""
     from orch import relay
 
     b, frm = m["body"], m["from"]
@@ -3080,24 +3100,22 @@ def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list) -> dict:
         return {"handled": True, "auto": False, "note": "group file already taken", "applied": g["ticket"]}
     if not isinstance(b.get("share"), dict):
         return _drop(st, m, "a group file needs body.share")
-    name = relay.safe_name(phone_view.redact(str(b.get("name", "file"))))[:120] or "file"
-    try:
-        raw = relay._fetch_blob(root, b.get("blob_id"), b.get("size"), b.get("sha256"))
-    except relay.Transient:
-        raise
+    name = group_files.file_name(b)
+    if looked is None:  # the group changed between the look and the lock: looked at again next time
+        raise relay.Transient("The group changed while the file was read. It is taken next time.")
+    raw = looked["raw"]
     if raw is None:
         return _drop(st, m, "the file could not be fetched")
-    try:
-        mime = check_file(raw, name, host_side=True)  # the member's person clicked; secrets are still refused
-    except Refused as e:
+    if why := looked.get("refused"):
         _send(
             root,
             frm,
             "text",
-            {"text": str(e), "group": _wire(g), "by": g["host"], "via": "helper", "update": {"kind": "note"}},
+            {"text": why, "group": _wire(g), "by": g["host"], "via": "helper", "update": {"kind": "note"}},
             g["ticket"],
         )
-        return _drop(st, m, str(e))
+        return _drop(st, m, why)
+    mime = looked["mime"]
     if g["bytes"] + len(raw) > GROUP_BYTES_MAX:
         return _drop(st, m, "the group reached its limit for shared files")
     blob = relay._api(root, "POST", "/v1/blobs", raw, 300)[1]
@@ -3680,7 +3698,8 @@ def _reduce(m: dict) -> dict:
         body["update"] = {k: v for k, v in body["update"].items() if k in ("kind", "title")}
     g = b["group"]
     body["group"] = {k: g[k] for k in ("id", "host", "title", "members", "seq") if k in g}
-    return {k: m[k] for k in ("id", "from", "to", "type", "created_at", "ticket") if k in m} | {"body": body}
+    keep = ("id", "from", "to", "type", "created_at", "ticket", "refused")  # refused: our own mark only
+    return {k: m[k] for k in keep if k in m} | {"body": body}
 
 
 def _member_apply(st: dict, j: dict, m: dict, me: str, late: bool = False, guessed: bool = False) -> dict:
@@ -3737,6 +3756,8 @@ def _member_apply(st: dict, j: dict, m: dict, me: str, late: bool = False, guess
         item["was_not_own"] = True  # rule 2 had taken this seq for one of our own messages
     if ev:
         item["event"] = _c_event(ev)
+    if names := group_authors.names_in_line(j, m, item):
+        item["names"] = names
     if isinstance(b.get("task"), dict):
         item["task"] = _c_task(b["task"])
     if typ == "file" and isinstance(b.get("share"), dict):
@@ -4239,7 +4260,7 @@ def say_member(
         if j is None or j["left"] or j["closed"]:
             raise Refused("That group is closed or not known here.")
         _refuse_helper(root, None)  # their group's ticket id is not one of ours: this run's ticket counts
-        named = resolve_mentions(mentions, [x for x in j["members"] if isinstance(x, dict)], writer=me)
+        named = resolve_mentions(mentions, group_authors.named_both_ways(root, j), writer=me)
         body = {"text": phone_view.redact(text)[:TEXT_MAX], "group": _wire_joined(j), "by": me, "via": via}
         if named:
             body["mentions"] = named
@@ -4278,7 +4299,7 @@ def share_member(
         raise Refused(
             "The file changed after you approved it. Nothing was sent. Ask again."
         )  # the proof's bytes
-    mime = _checked(data, path.name, True, confirm)
+    mime = _checked(root, data, path.name, True, confirm)
     group_authors.no_secret(root, {"name": path.name, "title": title or ""}, "file name")
     with _state(root) as st:
         j = st["joined"].get(_jkey(host, gid))
@@ -4362,6 +4383,7 @@ def view(root: Path) -> dict:
             }
         )
     joined = []
+    known = group_authors.known_names(root)
     for j in st["joined"].values():
         joined.append(
             {
@@ -4369,13 +4391,13 @@ def view(root: Path) -> dict:
                 "id": j["id"],
                 "ticket": j.get("ticket"),
                 "title": j["title"],
-                "members": j["members"],
+                "members": group_authors.shown_members(known, j["members"]),
                 "closed": j["closed"],
                 "left": j["left"],
                 "card": j.get("card"),
-                "chat_before": j.get("chat_before"),
+                "chat_before": group_authors.shown_before(known, j),
                 "seq_max": j.get("seq_max", 0),
-                "log": j["log"][-50:],
+                "log": [group_authors.shown_line(known, j, x) for x in j["log"][-50:]],
                 "asks": asks.get((j["host"], j["id"])),
             }
         )

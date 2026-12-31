@@ -54,7 +54,11 @@ no `ticket`) and its own History index by `day`; the workspace stays the source 
 - `members` = `[{ws, name, look?}]` (**NEW** from messenger review: name and look from the host's directory, so a phone
   not paired with Bank can still draw "Bank helper" and its badge), host included, **≤ 8**, each `ws` once. The person
   and their phones are always in every group and are not listed. Members copy the latest list they got from the host;
-  the host ignores lists from members. Receivers show the list as "per <host name>".
+  the host ignores lists from members. Receivers show the list as "per <host name>". **Shown names**
+  (ORCH-6914, replaces only how a name is shown): where the receiver knows a workspace (its own list), it shows its OWN
+  name for it everywhere in the group: on its lines, in the member list, in the group's news and in orch's own notes. A
+  workspace it does not know keeps the host's name. The own name is only shown: it is never put into a stored header or
+  into anything that is sent, and nobody's words are changed.
 - `seq` = **host only, group-wide messages only** (copies every member and the phones get): +1 each. **Targeted**
   messages for one member (`delegate`, `question`, `shared_ticket`) carry **no** `seq`. The host's own quiet
   note for one member alone (a `text` with `update.kind: note`, `by` = the host, no `origin`, no `to_person`, no
@@ -80,6 +84,8 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
   group fields stay in `body`, the words are `summary` and `details`. An app makes the group from those copies and from
   older ones alike, and `reply_to` may name either. An older workspace leaves the fields out: its groups do not show.
   Examples for every reader: vectors/group-feed-v1.json.
+- **Title of a push** (ORCH-6914): `<writer> in “<group title>”`, from names the host sealed in (msgsig.md "Who wrote in a
+  group"); no word of a message is added for it.
 - **Push set for copies to `phones`** (**NEW**, messenger review): pushed = `question` messages, `group_event`
   `approval_needed` and `closed`, task `done` / `failed`, and texts addressed to the person (`body.to_person: true`).
   Every other copy (helper-to-helper talk, joins, queued/working) carries `body.update.kind: note` (quiet; the relay
@@ -268,9 +274,16 @@ person clicks "Share with group" on an artifact. Nothing is shared automatically
 - `ticket_view` and `shared_files` never go to `ws_` receivers; the host ignores them from members. A removed member
   keeps the files it already fetched (the Members sheet says so).
 - **URL artifacts** (link, html, pr, commit) are shared as text in the message; no card in v1.
-- **Limits**: ≤ 25 MB per file (the phone limit), ≤ 10 files per message, types by checked bytes:
-  `application/pdf`, `image/png`, `image/jpeg`, `image/heic`, `image/webp`, `text/plain`, `text/markdown`, `text/csv`.
-  Anything else is refused with a plain line ("Only PDFs, pictures and text files can be shared").
+- **Limits**: ≤ 25 MB per file (the phone limit), ≤ 10 files per message. A group takes **the kinds of file a single
+  workspace takes** (ORCH-6914), so also spreadsheets, documents and zip files. `share.mime` by checked bytes:
+  `application/pdf`, `image/png`, `image/jpeg`, `image/heic`, `image/webp`, `text/plain`, `text/markdown`, `text/csv`,
+  else `application/octet-stream`. Such a file is read by the scan of a send to one workspace, also what is packed
+  inside it; a picture of any kind still needs a person's click. A zip or Office file with a password counts as one that can't be checked, as a
+  locked PDF. What a host answers a member about its file never says which key was found or where, and never compares
+  with the keys saved at the host. A zip or Office file that holds **more than 32 MB once unpacked** (each packed
+  file counts as at least 4 KB) is refused with a plain line, and the host reads a member's file before it takes
+  the group's lock: a small file that unpacks to a huge one never holds up the group. A host with an older orch refuses the other kinds
+  with a plain line ("Only PDFs, pictures and text files can be shared"); an older member takes them.
 - **These rules apply to every sender, host and members alike.**
 - **No secrets**: never files from `.orch/secrets/`, `.env*`, key or token files, the agent's config, checked on the
   real path (symlinks resolved). All text fields (`text`, `answer`, `summary`, `question`, `checklist`, `title`,
@@ -496,7 +509,7 @@ last-minute counts). `expect.group_text` = whether a phone text joins the group 
 | `valid-member-ack-task` | member status queued → working, delegate checked |
 | `valid-fanout-member-text` / `valid-fanout-phones-quiet` | host copies with fan-out ids (workspace and `phones`) |
 | `valid-member-answer`, `valid-info-question-to-member` | answers flow back; `question_kind: info` |
-| `valid-shared-ticket-to-member`, `valid-file-share-to-member`, `valid-phone-copy-with-file` | ticket card and artifacts |
+| `valid-shared-ticket-to-member`, `valid-file-share-to-member`, `valid-file-spreadsheet-to-member`, `valid-phone-copy-with-file` | ticket card and artifacts |
 | `valid-phone-text-optin-reply`, `valid-phone-text-no-optin-stays-private` | G8 (F13) |
 | `valid-same-id-other-host-is-a-separate-group`, `invalid-duplicate-origin-same-group-key` | G7: key `(host, id)`; duplicate on `(host, id, origin.id)` |
 | `valid-unknown-phone-shown-other-phone`, `valid-own-phone-shown-you`, `invalid-origin-phone-not-paired-to-host` | G4: "You" vs "Other phone"; host-paired `ph_` only |

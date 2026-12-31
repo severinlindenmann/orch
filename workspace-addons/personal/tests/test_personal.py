@@ -159,6 +159,16 @@ def test_folder_must_exist_and_not_be_orch(cli, ws, tmp_path):
     assert code == 2 and "workspace's own files" in d["error"]
 
 
+def test_orch_6912_the_command_says_that_the_folder_lies_in_the_workspace(cli, ws, vault):
+    inside = ws / "Notes"
+    inside.mkdir()
+    code, out, _ = cli("notes", "folder", str(inside))
+    assert code == 0 and "Everybody here can read these notes under Files." in out
+    assert jrun(cli, "notes", "folder", str(inside))[1]["in_workspace"] is True
+    code, out, _ = cli("notes", "folder", str(vault))
+    assert code == 0 and "Files" not in out
+
+
 def test_folder_gone_shows_on_home(cli, vault):
     setup_notes(cli, vault)
     vault.rename(vault.parent / "moved")
