@@ -176,6 +176,17 @@ def test_try_takes_a_refusal_in_plain_words(ws, run):
     assert code == 0 and "The printer is off." in out, out + err
 
 
+def test_try_takes_the_reason_of_a_card(ws, run):
+    """ORCH-6918: the card shows this sentence, so it is a good answer; a refusal without words is not."""
+    folder = _make(run, ws)
+    for said, code_, words in (("The printer is off.", 0, "as it should"), ("", 1, "Problem:")):
+        (folder / "main.py").write_text(
+            f"import json, sys\nprint(json.dumps({{'error': {said!r}}}))\nsys.exit(2)\n", "utf-8"
+        )
+        code, out, err = run("addon", "try", "printer", "card", "--json")
+        assert code == code_ and words in out, out + err
+
+
 @pytest.mark.parametrize("title", ['My "tool"', "C:\\new\\ink", 'Ink "\\" größe'])
 def test_new_keeps_a_title_with_quotes_and_backslashes(ws, title):
     base = addonown.scaffold(ws, "printer", title=title)

@@ -665,7 +665,9 @@ def try_run(root: Path, name: str, argv: list[str]) -> dict:
     ]
     plain = [x for x in argv if not x.startswith("t_")]
     is_page = argv[:1] == ["view"] and bool(m.get("dashboard"))
-    if plain in place_args or is_page:
+    if plain in place_args and r.returncode == 2 and _refused(r.stdout):
+        pass  # ORCH-6918: the card or panel shows this sentence
+    elif plain in place_args or is_page:
         out["view_ok"], problem = _view_check(r.stdout, plain in place_args, files)
         if problem:
             out["problem"] = problem
@@ -677,6 +679,14 @@ def try_run(root: Path, name: str, argv: list[str]) -> dict:
     if r.returncode not in (0, 2) and "problem" not in out:
         out["problem"] = f"it ended with exit {r.returncode}"
     return out
+
+
+def _refused(text: str) -> bool:
+    try:
+        v = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(v, dict) and isinstance(v.get("error"), str) and bool(v["error"].strip())
 
 
 PLACE_BLOCKS = ("stat", "list", "chart", "chips", "table", "headline", "meter", "board")
