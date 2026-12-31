@@ -1325,10 +1325,21 @@ def _challenge(args, root: Path) -> None:
         note = f"\n(model {b['model']}, {len(b['pictures'])} pictures; nothing was sent)"
         _out(args, shown | {"prompt": b["text"]}, b["text"] + note)
         return
+    if not args.dry_run and t.get("status") != "review":  # before the call: it costs money
+        raise ReviewError(
+            "refused",
+            f"{t.get('key') or t['id']} is not in Review, so its points could not be written on it. Nothing "
+            "was sent or paid. To only see the points, run it with --dry-run (that call is paid too).",
+        )
     res = challenger.challenge(root, t)
+    note = ""
     if not args.dry_run:
-        _guard(challenger.record, root, t["id"], res)
-    _out(args, res, res["line"] + ("" if args.dry_run else " (written on the ticket)"))
+        try:
+            challenger.record(root, t["id"], res)
+            note = " (written on the ticket)"
+        except Refused as ex:  # paid already: the person still sees the points
+            note = f" (not written on the ticket: {ex})"
+    _out(args, res, res["line"] + note)
 
 
 def dispatch(args, root: Path) -> bool:
