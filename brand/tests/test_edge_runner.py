@@ -291,6 +291,34 @@ def test_the_job_home_keeps_temp_files_off_the_memory_disk_and_caps_workers():
     assert 'cache="$h/.cache"' in home and "ci-cache" not in home and "real_home" not in home
 
 
+@pytest.mark.parametrize("gb,workers", [(4, "2"), (8, "4")])
+def test_a_small_machine_gets_two_test_workers_even_with_one_runner(tmp_path, gb, workers):
+    """ORCH-6860: one runner on 8 cores would start 4 workers, more than a 4 GB machine holds."""
+    home = (ROOT / ".github" / "actions" / "edge-job-home" / "action.yml").read_text()
+    part = home[home.index("n=$(cat /usr/local/orch-edge-runner/count"):home.index('echo "PYTEST_XDIST_AUTO_NUM_WORKERS')]
+    mem = tmp_path / "meminfo"
+    mem.write_text(f"MemTotal:       {gb * 1000 * 1000} kB\n")
+    script = "set -eu\nnproc() { echo 8; }\n" + part.replace("/proc/meminfo", str(mem)).replace(
+        "/usr/local/orch-edge-runner/count", str(tmp_path / "count")) + 'echo "$w"\n'
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, check=False)
+    assert r.returncode == 0 and r.stdout.strip() == workers, r.stderr
+
+
+@pytest.mark.parametrize("n,kb,out", [(1, 4016128, "1362M 1024M"), (1, 8100000, "4838M 1536M"), (3, 4016128, None)])
+def test_a_4_gb_machine_holds_one_runner_and_not_three(tmp_path, n, kb, out):
+    """ORCH-6860: orch edge was shrunk to 4 GB; one runner was refused too (its job services took 1.5 GB)."""
+    setup = (RUNNER / "setup.sh").read_text()
+    part = setup[setup.index("MEM_MB=$(awk"):setup.index("# a running job is never killed")]
+    mem = tmp_path / "meminfo"
+    mem.write_text(f"MemTotal:        {kb} kB\n")
+    script = f'set -euo pipefail\nN={n}\n' + part.replace("/proc/meminfo", str(mem)) + 'echo "$RUN_MAX $USER_MAX"\n'
+    r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30, check=False)
+    if out is None:
+        assert r.returncode == 1 and "use a lower ORCH_RUNNER_COUNT" in r.stderr
+    else:
+        assert r.returncode == 0 and r.stdout.strip() == out, r.stderr
+
+
 def test_no_workflow_names_the_edge_runner_itself():
     for f in WF.glob("*.yml"):
         for line in f.read_text().splitlines():
