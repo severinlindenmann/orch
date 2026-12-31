@@ -956,8 +956,9 @@ document.addEventListener('pointerover', event => {
 // Every notice goes through one scrub: no raw ids, actor names or UTC times reach a person.
 if (window.orch && !window.orch.__scrubbed) {
   const rawToast = window.orch.toast.bind(window.orch);
-  // One shared toast (kit/components.js): one at a time, Dismiss, paused while hovered or focused, errors stay.
-  window.orch.toast = (text, kind, undo) => window.UI?.toast ? window.UI.toast(window.DashHelpers.scrubText(text), undo, kind) : rawToast(window.DashHelpers.scrubText(text), kind);
+  // The one notification (kit/components.js, UI.notify). more: {name: the typed words inside the text, detail: a second line}
+  const scrubMore = m => m && Object.fromEntries(Object.entries(m).map(([k, v]) => [k, typeof v === 'string' ? window.DashHelpers.scrubText(v) : v]));
+  window.orch.toast = (text, kind, undo, more) => rawToast(window.DashHelpers.scrubText(text), kind, undo, scrubMore(more));
   window.orch.__scrubbed = true;
 }
 // One automatic retry for a change that raced with someone else (typically the agent that just finished):

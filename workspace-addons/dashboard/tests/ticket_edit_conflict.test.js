@@ -18,7 +18,7 @@ test('a conflict with a changed field keeps the typed value and offers Use mine'
   const r = run({ok:false, status:409, text:'x'}, {id:'t1', owner:'Claude', revision:7});
   await r.c.saveField({id:'t1', owner:'Sev', revision:5}, 'owner', 'Anna');
   assert.equal(r.toasts.length, 1);
-  assert.match(r.toasts[0][0], /Claude/); assert.match(r.toasts[0][0], /Anna/);
+  assert.match(r.toasts[0][0], /Claude/); assert.match(r.toasts[0][3].detail, /You typed .Anna/);
   assert.equal(r.toasts[0][2].label, 'Use mine');
   await r.toasts[0][2]();
   assert.deepEqual(JSON.parse(JSON.stringify(r.calls[1])), {ticket:'t1', owner:'Anna', if_revision:7});

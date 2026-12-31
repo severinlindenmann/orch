@@ -101,7 +101,8 @@ for (const s of SIZES) {
     assert.equal(r.at, s.at, `the page makes room for the toast at the ${s.at}`);
     assert.match(r.px, /^\d+px$/);
     // Dismiss gives the room back
-    await page.click('#ui-toasts .ui-toast button:text("Dismiss")');
+    await page.click('#ui-toasts .ui-toast-x', { timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector('.ui-toast'), null, { timeout: 5000 });
     assert.deepEqual(await room(page), { at: null, px: '' }, 'Dismiss gives the room back');
   });
 

@@ -14,8 +14,8 @@ function setup({shipped = true, kind = 'page', snapshot = false, statuses = {t_a
   const frameWindow = {postMessage:(m, o) => calls.posts.push([m, o])};
   const frame = {contentWindow:frameWindow};
   const tickets = Object.fromEntries(Object.entries(statuses).map(([id, status]) => [id, {id, status, ext:foreign.includes(id) ? {other:{}} : {factory:{}}}]));
-  // the master toast: its Dismiss button carries the word, no aria-label; Undo goes before it (toastAction, ORCH-2149)
-  const toast = {remove(){}, querySelector:() => null, querySelectorAll:() => [{textContent:'Dismiss', getAttribute:() => null, before:b => { calls.undo = b; }}]};
+  // the kit's notification takes a button of the page (toastAction, ORCH-2149, ORCH-6881)
+  const toast = {remove(){}, querySelector:() => null, addAction:b => { calls.undo = b; }};
   const ctx = {snapshot, location:{origin:ORIGIN}, array:v => Array.isArray(v) ? v : [], clean:v => String(v ?? ''),
     route:() => ({kind, id:'factory'}), addons:() => [{name:'factory', shipped}], ticketOf:id => tickets[id] || null,
     document:{querySelector:() => frame}, addEventListener(){}, mutation:0, accept(){},

@@ -1112,10 +1112,10 @@ function liveAskItem(box, id, q, i, started = false) {
       liveAskPending.set(slot, () => finish(false));
       liveLayerFill();
       if (had) { liveLayerWant = {id, until:Date.now() + 5000, ask:true}; liveLayerTake(); requestAnimationFrame(liveLayerTake); }
-      toast = window.orch?.toast?.('Answered: ' + text, 'ok', () => { finish(true); liveLayerFill(); });
+      toast = window.orch?.toast?.('Answered: ' + text, 'ok', () => { finish(true); liveLayerFill(); }, {name:text});
     });
     if (undone) return;
-    for (const b of toast?.isConnected ? toast.querySelectorAll('button') : []) if (b.textContent === 'Undo') b.remove();
+    toast?.endAction?.();  // sent: a late Undo would do nothing
     const r = q.lone ? await act('run.send', {ticket:id, text}) : await act('answer', {ticket:id, question:q.id, digest:q.digest, answer:text});
     if (r.ok && q.lone && typeof liveChatNote === 'function') liveChatNote(id, text);  // it shows in the chat at once
     if (r.ok && q.lone) liveAskSaid.set(id, q.text);  // answered: not shown again while the sessions answer still names it
@@ -1453,7 +1453,7 @@ function liveLayerInert(on) {
   const dock = document.getElementById('live-dock');
   for (const el of document.querySelectorAll('body > *, .shell > *, .shell-body > *')) {  // .shell > *: the side menu too (ORCH-1360)
     if (on) {
-      if (el.inert || (dock && el.contains(dock)) || el.matches('script, dialog, [aria-live], [role=status], [role=alert]')) continue;
+      if (el.inert || (dock && el.contains(dock)) || el.matches('script, dialog, #ui-toasts, #ui-toast-say, [aria-live], [role=status], [role=alert]')) continue;
       el.inert = true;
       el.dataset.liveInert = '';
     } else if (el.hasAttribute('data-live-inert')) {
