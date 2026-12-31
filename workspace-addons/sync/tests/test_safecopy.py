@@ -178,7 +178,7 @@ def test_the_next_day_adds_only_what_changed(work, monkeypatch):
     read = []
     real = safecopy._send
     monkeypatch.setattr(
-        safecopy, "_send", lambda b, t, path, h: read.append(path.name) or real(b, t, path, h)
+        safecopy, "_send", lambda b, t, path, *a: read.append(path.name) or real(b, t, path, *a)
     )
     (root / ".orch/chat/2026-12-21.json").write_bytes(b"new day")
     safecopy.run(root, NOW + DAY)
