@@ -40,6 +40,9 @@ LOCK = "run/sync/copy.lock"
 ASKED = "run/sync/copy-asked"  # there = the person pressed Copy now; the next copy takes it away
 # there = a restore did not end: what it has put in place (digests). Not in run/sync: a file there means "synced"
 RESTORING = "run/copy-restoring.json"
+# there = a restore went on without files the copy's folder did not have: {copy, day, files}, so that a second run
+# brings only those (ORCH-6912)
+MISSING = "run/copy-missing.json"
 RESTORE_TMP = ".tmp-restore-"  # a restore's own folder in .orch, readable: never left behind
 KEY = "sync-copy.json"  # in .orch/secrets/: {id, code, seen}
 # own-lines: which history lines this computer's person wrote (orch.history), so they read the same after a restore
@@ -120,6 +123,15 @@ def _duplicate(root):
         f"This folder is a copy of {old}, so it makes no encrypted copy: it would mix with the one of {old}."
     )
     return NotThere(text, text)
+
+
+class Missing(repo.Refused):
+    """Files of the copy are not in its folder: gone for good, or a cloud drive still downloads them; orch can't tell.
+    `names` says which. restore(rest=True) brings everything else."""
+
+    def __init__(self, names, rest=True):
+        self.names, self.rest = names, rest  # rest: is there anything else to bring back?
+        super().__init__(f"{missing_line(names)} {WAIT}")
 
 
 class Stopped(Exception):
@@ -753,6 +765,17 @@ def run(root, now=None, stop=lambda: False):
     return status(root)
 
 
+WAIT = "Nothing was changed. If a cloud drive is still downloading, let it finish, then try again."
+
+
+def missing_line(names):
+    """ "1 file of this copy is missing: Offer.pdf (WS-41)." """
+    from .cli import _first
+
+    n = len(names)
+    return f"{n} file{' of this copy is' if n == 1 else 's of this copy are'} missing{_first(names, n)}."
+
+
 def _in_workspace(root, filename):
     base = repo.safe(root, "")
     return bool({base, repo.wide(base, always=True)} & {*Path(filename).parents})
@@ -822,6 +845,7 @@ def _fetch(box, target, size, ids, out):
     return done == size
 
 
+WRONG_CODE = "The recovery code does not fit this copy, or the copy is damaged. Nothing was changed."
 NOT_EMPTY = (
     "This workspace already has tickets. Restore into a new, empty one: make a new folder, run "
     "orch init --no-starter there, turn on Backup, then restore."
@@ -993,25 +1017,180 @@ def _as_restored(root, before):
     return out
 
 
-def restore(root, folder, code, day=None):
+def _names(box, target, doc, gone):
+    """The missing files as a person knows them: the file's name and its ticket's number. The number stands in the
+    ticket's own file of the copy; that one may be missing itself."""
+    there = {rel: ids for rel, _, ids in doc["files"]}
+    keys = {}
+
+    def key(tid):
+        if tid not in keys:
+            keys[tid], rel = "", f"tickets/{tid}.json"
+            if rel in there and rel not in gone:
+                with contextlib.suppress(OSError, ValueError, AttributeError, TypeError):
+                    parts = (box.open(_part(target, i).read_bytes(), i) for i in there[rel])
+                    keys[tid] = str(json.loads(b"".join(parts)).get("key") or "")
+        return keys[tid]
+
+    out = []
+    for rel in gone:
+        top, _, rest = rel.partition("/")
+        name = rel.rpartition("/")[2]
+        if paths.TICKET.fullmatch(rel):
+            out.append(f"a ticket ({name})")
+        elif top == "tickets" and "/" in rest and (k := key(rest.partition("/")[0])):
+            out.append(f"{name} ({k})")
+        else:
+            out.append(name)
+    return out
+
+
+def _still_missing(root):
+    """What an earlier restore went on without: {copy, day, files: [path, ...]}, or None."""
+    rec = _read(root, MISSING, max_bytes=256 * 1024 * 1024)
+    files = rec.get("files")
+    if not isinstance(rec.get("copy"), str) or not isinstance(rec.get("day"), str) or not files:
+        return None
+    if not isinstance(files, list) or not all(isinstance(f, str) and _good_path(f) for f in files):
+        return None
+    return rec
+
+
+def _bring_missing(root, folder, code, day, rec):
+    """The second run after a restore without some files: only those that are in the copy's folder by now. Nothing
+    that is here is touched. None: this is another copy, or another day, than the one that was restored."""
+    base, target = repo.safe(root, ""), _find(folder)
+    if target.name != rec["copy"] or (day is not None and not rec["day"].startswith(day + "T")):
+        return None
+    path = target / "days" / rec["day"]
+    if not DAY.fullmatch(rec["day"]) or not path.is_file():
+        return None
+    if sandbox.any_on(root):
+        raise repo.Refused(SANDBOX_ON.format(", then ".join(sandbox.off_commands(root))))
+    box = Box(code)
+    doc = _open_day(box, path)
+    if doc is None:
+        raise repo.Refused(WRONG_CODE)
+    have, wanted = _have(target), set(rec["files"])
+    listed = [f for f in doc["files"] if f[0] in wanted]
+    gone = [rel for rel, size, ids in listed if not _whole(size, ids, have)]
+    if len(gone) == len(listed):
+        raise Missing(_names(box, target, doc, gone), rest=False)
+    failed, kept, moved = [], [], []
+    stage = Path(tempfile.mkdtemp(dir=base, prefix=RESTORE_TMP))
+    try:
+        ready = []
+        for n, (rel, size, ids) in enumerate(listed):
+            if rel in gone:
+                continue
+            tmp = stage / str(n)
+            try:
+                good = _fetch(box, target, size, ids, tmp)
+            except OSError:
+                good = False
+            ready.append((rel, tmp)) if good else failed.append(rel)
+        # a ticket last, as in a restore: it never shows up before its files
+        ready.sort(key=lambda r: bool(paths.TICKET.fullmatch(r[0])))
+        coming = {rel for rel, _ in ready} | set(gone) | set(failed)
+        # what orch refused in a ticket that comes only now: told before it is here, as in a restore. Only of these
+        # tickets: the notes of the others may be newer here
+        answers = (doc.get("notes") or {}).get("answers") or {}
+        new = [rel for rel, _ in ready if paths.TICKET.fullmatch(rel) and not repo.safe(root, rel).exists()]
+        tids = {Path(rel).stem for rel in new}
+        _tell_notes(root, {"answers": {t: a for t, a in answers.items() if t in tids}})
+        for rel, tmp in ready:
+            try:
+                place = repo.safe(root, rel)
+                if place.exists():
+                    # the same: a second run that was ended in the middle put it here
+                    if _digest(place) != _digest(tmp):
+                        kept.append(rel)
+                    continue
+                ticket = "/".join(rel.split("/")[:2]) + ".json"
+                of_ticket = ticket != rel and paths.TICKET.fullmatch(ticket) and ticket not in coming
+                if of_ticket and not repo.safe(root, ticket).exists():
+                    continue  # the person deleted this ticket since: its file stays away too
+                if paths.TICKET.fullmatch(rel) and not _room_for(root, tmp):
+                    kept.append(rel)
+                    continue
+                place.parent.mkdir(parents=True, exist_ok=True)
+                procs.replace(tmp, place)
+                moved.append(rel)
+            except (OSError, repo.Refused):
+                failed.append(rel)
+        _note_missing(root, rec["copy"], rec["day"], [*gone, *failed])
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return {
+        "made_at": doc["made_at"],
+        "files": len(moved),
+        "tickets": sum(bool(paths.TICKET.fullmatch(r)) for r in moved),
+        "failed": failed,
+        "kept": kept,
+        "missing": _names(box, target, doc, gone),
+        "no_notes": "notes" in doc and doc["notes"] is None,
+        "again": True,
+    }
+
+
+def _tell_notes(root, notes):
+    try:
+        startnote.from_copy(root, notes)
+    except (errors.Refused, OSError) as e:
+        raise repo.Refused(
+            f"orch can't write down what the copy says it refused: {e} Nothing was restored."
+        ) from None
+
+
+def _room_for(root, tmp):
+    """False: the ticket is a hidden one (the Chat, the Manager) and this workspace uses its own by now. One that
+    nobody used makes way, as in a restore."""
+    slot, base = _slot(statefile.read_json(tmp)), repo.safe(root, "")
+    if slot is None:
+        return True
+    for other in _tickets_here(base):
+        try:
+            same = _slot(statefile.read_json(other)) == slot
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+        if same:
+            if _unused(base, other) != slot:
+                return False
+            _remove(root, other)
+    return True
+
+
+def _note_missing(root, copy, day, files):
+    if files:
+        _save(root, MISSING, {"copy": copy, "day": day, "files": files})
+    else:
+        repo.safe(root, MISSING).unlink(missing_ok=True)
+
+
+def restore(root, folder, code, day=None, rest=False):
     """Bring a copy back into a workspace that has no tickets. The unused starter task of `orch init` and hidden
     tickets without words (a terminal, the Chat or the Manager was opened) do not count: they make way for the
     copy's own, so there is one Chat and one Manager after it. Everything is read and checked in a folder of its
     own first; only then the files move to their places. A restore that was ended in the middle can be done again
-    (ORCH-6751): what it had put in place does not count either."""
+    (ORCH-6751): what it had put in place does not count either.
+    Files that are not in the copy's folder: Missing names them; `rest` brings everything else, and the same command
+    later brings what is back by then (ORCH-6912)."""
     root = Path(root)
     repo.make_folder(root, repo.safe(root, LOCK).parent)
     busy = "The encrypted copy is in use right now. Try again in a moment."
     try:
         with statefile.locked(repo.safe(root, LOCK), wait=0.5, busy=busy, error=repo.Refused):
             _sweep_restores(repo.safe(root, ""))
-            return _restore(root, folder, code, day)
+            rec = None if _unfinished(root) else _still_missing(root)
+            if rec and (done := _bring_missing(root, folder, code, day, rec)):
+                return done
+            return _restore(root, folder, code, day, rest)
     finally:  # an empty folder here would make the workspace read as synced (history.sync_run_used)
         with contextlib.suppress(OSError):
             repo.safe(root, LOCK).parent.rmdir()
 
 
-def _restore(root, folder, code, day):
+def _restore(root, folder, code, day, rest):
     base = repo.safe(root, "")
     before = _unfinished(root)
     chats = {rel: digests for rel, digests in before.items() if rel.startswith("chat/")}
@@ -1027,22 +1206,20 @@ def _restore(root, folder, code, day):
         )
     doc = _open_day(box, days[-1])
     if doc is None:
-        raise repo.Refused(
-            "The recovery code does not fit this copy, or the copy is damaged. Nothing was changed."
-        )
+        raise repo.Refused(WRONG_CODE)
     have = _have(target)
-    missing = sum(not _whole(size, ids, have) for _, size, ids in doc["files"])
-    if missing:
-        raise repo.Refused(
-            f"{missing} file{' of this copy is' if missing == 1 else 's of this copy are'} not here yet. Let the "
-            "cloud drive finish downloading, then try again. Nothing was changed."
-        )
+    gone = [rel for rel, size, ids in doc["files"] if not _whole(size, ids, have)]
+    missing = _names(box, target, doc, gone)
+    if gone and (not rest or len(gone) == len(doc["files"])):
+        raise Missing(missing, rest=len(gone) < len(doc["files"]))
     failed, kept, moved, renamed = [], [], [], []
     taken = set()  # the names this restore used, as other systems compare them
     stage = Path(tempfile.mkdtemp(dir=base, prefix=RESTORE_TMP))
     try:
-        ready = []
+        ready, absent = [], set(gone)
         for n, (rel, size, ids) in enumerate(doc["files"]):
+            if rel in absent:
+                continue
             try:
                 good = _good_path(rel) and _fetch(box, target, size, ids, stage / str(n))
             except OSError:
@@ -1056,19 +1233,15 @@ def _restore(root, folder, code, day):
         unused = _unused_here(base, before, _as_restored(root, chats))
         if unused is None:
             raise repo.Refused("A ticket was made or changed here meanwhile. " + NOT_EMPTY)
-        try:  # before any ticket is here: what orch refused where the copy was made never counts for a moment
-            startnote.from_copy(root, doc.get("notes"))
-        except (errors.Refused, OSError) as e:
-            raise repo.Refused(
-                f"orch can't write down what the copy says it refused: {e} Nothing was restored."
-            ) from None
+        # before any ticket is here: what orch refused where the copy was made never counts for a moment
+        _tell_notes(root, doc.get("notes"))
         placed = {rel: list(digests) for rel, digests in before.items()}
         for rel, tmp in ready:
             placed[rel] = list(dict.fromkeys([*placed.get(rel, []), _digest(tmp)]))
         _save(
             root, RESTORING, {"files": placed}
         )  # before the first file moves: from here on it can be done again
-        same, bad = _as_restored(root, before), set(failed)
+        same, bad = _as_restored(root, before), {*failed, *gone}
         for rel in same:  # what the unfinished one left makes way for this one
             ticket = "/".join(rel.split("/")[:2]) + ".json"
             # but not a file this copy can't give again, nor one of a ticket somebody worked on since: that one stays
@@ -1112,6 +1285,7 @@ def _restore(root, folder, code, day):
                 taken.add(_fold(rel.rpartition("/")[0] + "/" + place.name))
             except (OSError, repo.Refused):
                 failed.append(rel)
+        _note_missing(root, target.name, days[-1].name, [rel for rel in gone if _good_path(rel)])
         repo.safe(root, RESTORING).unlink(
             missing_ok=True
         )  # it ended: from now on these are the person's files
@@ -1123,6 +1297,7 @@ def _restore(root, folder, code, day):
         "tickets": sum(bool(paths.TICKET.fullmatch(r)) for r in moved),
         "failed": failed,
         "kept": kept,
+        "missing": missing,
         "renamed": renamed,
         "synced": synced,
         "no_notes": "notes" in doc and doc["notes"] is None,
