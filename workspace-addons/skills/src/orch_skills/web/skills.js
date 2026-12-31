@@ -12,8 +12,8 @@
   const $ = id => document.getElementById(id);
   const embedded = window.parent !== window;
   const TABS = [['skills', 'Skills'], ['instructions', 'Instructions'], ['services', 'Connected services'], ['logins', 'Logins'], ['bin', 'Bin']];
-  const WHERE = {orch: 'Comes with orch', workspace: 'This workspace', admin: 'Shared by your admin', mine: 'Your computer'};
-  const RANK = {workspace: 0, admin: 1, mine: 2, orch: 3, account: 4};
+  const WHERE = {orch: 'Comes with orch', workspace: 'This workspace', admin: 'Shared by your admin', mine: 'Your computer', space: 'A space'};
+  const RANK = {workspace: 0, space: 1, admin: 2, mine: 3, orch: 4, account: 5};
   const FIELDS = [['version', 'Version'], ['owner', 'Owner'], ['status', 'State'], ['platforms', 'Runs on'], ['requires', 'Needs'],
     ['requires-logins', 'Needs logins'], ['review-by', 'Look again on'], ['replaced-by', 'Use instead'], ['tags', 'Tags']];
   const STATUS = {active: 'In use', draft: 'Draft', deprecated: 'Old', retired: 'Retired'};
