@@ -7,6 +7,9 @@ Two traces are left:
   gave the claim back. It leaves `.orch/run/cut/<ticket>.json` {run, mode, at} first (note). The file counts
   only once the computer has started again after it, and goes when the next run on the ticket begins.
 
+Both lie where a helper in the sandbox can write. While it is on, a run counts only when orch noted its start
+outside every helper's reach (startnote), with the time and the mode noted there.
+
 Nothing is cut where the time of the last start cannot be told (Windows)."""
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ import json
 import time
 from pathlib import Path
 
-from orch import boot, runs, tickets
+from orch import boot, runs, startnote, tickets
 
 WITHIN = 24 * 3600  # older work is a person's to pick up again
 
@@ -60,9 +63,15 @@ def find(root: Path, tid: str, now: float | None = None) -> dict | None:
         if not isinstance(rec, dict) or not isinstance(rec.get("run"), str):
             return None
         began = last = rec["at"] if isinstance(rec.get("at"), (int, float)) else None
+    mode = rec.get("mode")
+    if startnote.counts(root):
+        noted = startnote.started(root, tid, rec["run"])
+        if noted is None or not isinstance(noted.get("at"), (int, float)):
+            return None
+        began, mode = noted["at"], noted.get("mode")
     if began is None or last is None or not 0 <= now - last < WITHIN:
         return None
     up = boot.boot_time()  # asked last: a program is run for it on a Mac
     if up is None or began >= up:
         return None
-    return {"run": rec["run"], "mode": rec.get("mode"), "at": last}
+    return {"run": rec["run"], "mode": mode, "at": last}

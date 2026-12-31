@@ -219,6 +219,15 @@ def trusted(root: Path, tid: str, rec: dict | None) -> dict:
     return {k: v for k, v in rec.items() if k not in ("credit", "subscription", "start_opts")}
 
 
+def started(root: Path, tid: str, run: str | None) -> dict | None:
+    """{"at", "mode", ...} of this run as orch noted it when it began; None when orch noted no such run."""
+    try:
+        noted = _entry(root, tid).get("run")
+    except Refused:
+        return None
+    return noted if run and isinstance(noted, dict) and noted.get("run") == run else None
+
+
 def pressed(root: Path, tid: str, run: str, by: str) -> None:
     """A person pressed Start while this run works. From inside a helper it cannot be noted."""
     with contextlib.suppress(Refused, OSError):

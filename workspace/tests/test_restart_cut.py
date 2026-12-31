@@ -8,7 +8,7 @@ import time
 import pytest
 from test_gone_helper import _age, _dead_pid, _plant, _since, _started
 
-from orch import boot, dispatcher, restartcut, runs, runs_live, runs_start, tend, tickets
+from orch import boot, dispatcher, restartcut, runs, runs_live, runs_start, startnote, tend, tickets
 
 
 @pytest.fixture
@@ -132,6 +132,19 @@ def test_an_orderly_shutdown_leaves_a_note(proj, run, new_ticket, started, monke
     assert [t for t, _ in started] == [tid]
     runs.claim(proj, tid, "human:tester", "generic", "oneshot", pid=os.getpid())
     assert not note.exists()  # a new run began
+
+
+def test_in_the_sandbox_only_a_run_orch_noted_counts(proj, run, new_ticket, restarted, monkeypatch):
+    """A helper can write the record and the note of any ticket: neither starts one by itself."""
+    monkeypatch.setattr(startnote, "counts", lambda root: True)
+    forged = _cut(proj, run, new_ticket)
+    assert restartcut.find(proj, forged) is None
+    real = _cut(proj, run, new_ticket)
+    noted = {"run": "r_test1234", "at": time.time() - 600, "mode": "live"}
+    startnote._change(proj, real, run=noted)
+    assert restartcut.find(proj, real)["mode"] == "live"  # not the mode in the file
+    startnote._change(proj, real, run={**noted, "at": time.time() - 60})
+    assert restartcut.find(proj, real) is None  # it began after the restart, whatever the file says
 
 
 def test_a_stop_and_a_normal_end_leave_no_note(proj, run, new_ticket):
