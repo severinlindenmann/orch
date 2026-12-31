@@ -47,7 +47,9 @@ branch, in line order:
 - a change to CI or to the queue itself (settings.alone_paths) runs alone in its own group: its green run is the
   proof before it counts. One a person merges (a Merge card, or a change to a CI workflow or action GitHub holds for
   the code owner) is only checked: on green its head gets the mark and the person merges it with the Merge card,
-  made on its ticket also when the ticket is Done (it opens again as Waiting). When a person already answered
+  made on its ticket also when the ticket is Done (it opens again as Waiting). Such a round merges nothing, so
+  the next group is built and checked beside it, on the base branch itself, and merges without waiting for it
+  (ORCH-6768); not beside one whose Merge the person already answered, which the queue merges itself. When a person already answered
   Merge on its card for that very commit (their own pull request, whose review GitHub never takes from its
   author, ORCH-1118), the queue approves that commit with its own login and merges the pull request itself. A lone one takes a scheduled turn,
   at most one round in three (LONE_EVERY), so the groups behind it go on meanwhile (ORCH-1377). When its turn
@@ -241,11 +243,15 @@ class Lead:
     # the next group is built on the base branch, beside this one, not on top of it (ORCH-5336)
     beside: bool = False
     on: str = ""  # beside: the base branch commit that next group was built on
+    # the group before only checks and never merges: the next one does not wait for it (ORCH-6768)
+    card_only: bool = False
     settled: bool = False  # its wait ended with a verdict (a wait that broke says nothing about a merge)
 
     def failed(self) -> str | None:
         """For the follower's waiter: a reason to stop once the group before it ended without a merge. Beside
         it, the other way round: a reason once this group merged, as the base branch moved under the follower."""
+        if self.card_only:
+            return None
         if self.beside:
             if not self.done.is_set():
                 return None
@@ -2080,7 +2086,7 @@ class Runner:
         for e in inside:
             store.set_state(self.root, e["url"], RUNNING, f"in the group {url}", group=url)
         if proof:
-            return self._proof(repo, base, url, inside[0])
+            return self._proof(repo, base, url, branch, inside[0])
         if self._ahead is not None:
             for e in inside:
                 how = "beside" if self._ahead.beside else "on top of"
@@ -2444,15 +2450,15 @@ class Runner:
         again, so the next group is checked beside it, not on top of it (ORCH-5336)."""
         return any(e.get("red") for e in inside)
 
-    def follow(self, lead: Lead) -> None:
+    def follow(self, lead: Lead) -> bool:
         """Build the next group on top of the running one (beside it when it is a part of a red group) and
-        check it at the same time."""
+        check it at the same time. True when a group ran."""
         # it ended already: the next round starts from the base branch
         if lead.done.is_set() or self.paused():
-            return
+            return False
         batch = self.next_batch(follow=lead)
         if not batch:
-            return
+            return False
         how = "beside" if lead.beside else "on top of"
         self.log(f"Next group {how} {lead.url}: " + ", ".join(f"#{e['number']}" for e in batch))
         self._since_lone += 1  # a round of its own for the lone ones' turn
@@ -2464,9 +2470,12 @@ class Runner:
             self.retry(left, f"the merge queue hit an error ({e.__class__.__name__}: {str(e)[:120]})")
         finally:
             self._ahead = None
+        return True
 
     def _after_lead(self, lead: Lead) -> str | None:
         """Right before the merge of a group on top of another: that one must have ended merged."""
+        if lead.card_only:
+            return self.base_moved(lead)
         left = LEAD_WAIT_SECS
         while not lead.done.wait(min(left, LEAD_STEP_SECS)):
             if why := self.paused():  # a pause has no limit: keep_green holds the green result and asks again
@@ -2529,21 +2538,57 @@ class Runner:
             finally:
                 self.tidy()
 
-    def _proof(self, repo: str, base: str, url: str, e: dict) -> list[dict]:
+    def _proof(self, repo: str, base: str, url: str, branch: str, e: dict) -> list[dict]:
         """A pull request a person merges (a Merge card, or a CI workflow change GitHub holds for the code owner),
         checked once in its own group on top of the base branch and never merged by the queue. On green its head
         gets the queue's mark (so the develop rule lets the person's merge in) and the Merge card is made when
         the ticket has none. Red: returned (still running) for the caller, like any red group."""
-        with self.watching(url, base, [e]):
-            o = self.waiter(url, None, merge=False)
+        o, beside = self._proof_wait(repo, base, url, branch, e)
         if o.status == "stopped":
             self.cancel_rest(repo, url)
         try:
-            return self._proved(repo, base, url, e, o)
+            return self._proved(repo, base, url, e, o, beside)
         finally:  # never merged here: its branch goes, after the mark and the merge the person waits for
             self.tidy()
 
-    def _proved(self, repo: str, base: str, url: str, e: dict, o) -> list[dict]:
+    def _proof_wait(self, repo: str, base: str, url: str, branch: str, e: dict):
+        """(the ended checks of a proof group, the Lead the next group ran beside, or None). This round merges
+        nothing, so the next group is built and checked beside it meanwhile (ORCH-6768)."""
+        lead = None
+        answered = e.get("clicked") == e["head"]  # the queue merges that one itself: nothing moves under it
+        if not answered and settings.overlap(self.root) and not self.red_base(repo, base):
+            lead = Lead(repo, base, url, "", threading.Event(), beside=True, card_only=True)
+        got: list = []
+
+        def wait() -> None:
+            try:
+                with self.watching(url, base, [e]):
+                    got.append(self.waiter(url, None, merge=False))
+            except Exception as x:  # noqa: BLE001 - told to the caller as trouble, never as green
+                got.append(_Trouble(url, x))
+            finally:
+                if lead is not None:
+                    lead.done.set()
+
+        self._live.add(branch)  # the group on the side must not tidy this branch away
+        try:
+            if lead is None:
+                wait()
+            else:
+                t = threading.Thread(target=wait, name=f"merge-queue {url}", daemon=True)
+                t.start()
+                try:  # nothing ready yet: looked again while the check runs; one group beside it
+                    while not self.follow(lead) and not lead.done.wait(LEAD_STEP_SECS):
+                        pass
+                except Exception as x:  # noqa: BLE001 - the check's verdict counts whatever happens on the side
+                    self.log(f"No group beside {url} ({x.__class__.__name__}: {str(x)[:120]}).")
+                finally:
+                    t.join()
+        finally:
+            self._live.discard(branch)
+        return got[0], lead
+
+    def _proved(self, repo: str, base: str, url: str, e: dict, o, beside: Lead | None) -> list[dict]:
         """What the ended checks of a proof group mean (_proof)."""
         unknown = bool(getattr(getattr(o, "verdict", None), "unknown", False))
         if o.ok and o.status == "checks passed":
@@ -2558,7 +2603,9 @@ class Runner:
             line = f"{e['url']} was checked green in its own queue group {url} on top of {base}; "
             said = (approved_merges(self.root) or {}).get(pr_key(e["url"]))
             if said and said["head"] == e["head"]:  # the person said Merge on this commit (ORCH-1118)
-                got = self.merge_said(e, said, line)
+                # said while the round ran, and the group beside it moved the base: looked at again, not merged
+                moved = beside is not None and beside.on and self.base_moved(beside)
+                got = Later(f"{base} moved while it was checked") if moved else self.merge_said(e, said, line)
                 if isinstance(
                     got, Later
                 ):  # no fault of the pull request: no try used, like NO_ROOM; the proof stays
