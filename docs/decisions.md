@@ -760,3 +760,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   priority a normal user can give back from outside; Linux and Windows keep tell, suggest and stop. The undo never
   follows the rule's own number. `workspace.helpers_priority = low` (off by default, only a person) starts helper runs
   through the macOS utility clamp or Linux nice 10, never the band (ORCH-3615). One switch, not three levels.
+- 2026-12-31 (ORCH-6884, owner picked "own folder" on ORCH-6880): **a space has one normal folder, `spaces/<name>/`, with
+  its rules, skills and docs.** orch hands it to that space's helpers in the start text and links nothing into a tool's
+  skill folder; it uses only a folder it made and remembered. The space's rules win over the workspace's, never give a
+  permission; a workspace skill wins a name clash. It sorts, it does not lock.

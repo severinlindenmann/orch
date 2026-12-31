@@ -1336,7 +1336,12 @@ def release(
             return {"released": False, "pending": True}
         _end_locked(root, tid, rec, sessions=True, failed=failed)
     _say_ended(root, tid, rec, "failed" if failed else "stopped" if stopped else "done")
-    from orch import worktrees
+    from orch import spacefolder, worktrees
+
+    if spacefolder.of_ticket(root, tid):  # its helper may have changed the space's rules or skills
+        t = tickets.load(root, tid)
+        key = t.get("key") or tid
+        spacefolder.note_change(root, t["space"], f"when the helper on {key} ended")
 
     worktrees.on_run_ended(root, tid)  # B12: a closed ticket's copy goes once its last run is over
     return {"released": True, "pending": waiting}
@@ -2244,6 +2249,7 @@ from orch.runs_start import (  # noqa: E402, F401
     plan,
     refuse_if_held,
     set_process_fields,
+    space_access,
     start,
     start_prepare,
     store_access,

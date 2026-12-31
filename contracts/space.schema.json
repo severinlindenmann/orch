@@ -18,6 +18,8 @@
     "created_by": { "type": "string", "maxLength": 200 },
     "finished_at": { "$ref": "#/$defs/time", "description": "Optional. Set by orch space finish, removed by orch space reopen. The tickets keep their space." },
     "revision": { "type": "integer", "minimum": 1 },
+    "folder": { "type": "string", "pattern": "^spaces/[a-z0-9][a-z0-9-]{0,63}$", "description": "Optional (ORCH-6884). The space's own folder in the workspace: AGENTS.md (its rules), skills/<name>/SKILL.md, docs/. Made by orch space folder and kept through a rename; orch uses only the folder recorded here." },
+    "folder_off": { "type": "array", "items": { "type": "string" }, "description": "Optional. Skills of the space's folder that are switched off (Skills page)." },
     "todo_last": { "type": "integer", "minimum": 0, "description": "Optional. The last to-do number given, so a deleted to-do's id is never given again." },
     "todos": {
       "type": "array",
