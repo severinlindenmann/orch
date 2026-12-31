@@ -676,6 +676,11 @@
      "detail": "One line each, with files if needed: not everything needs a ticket."
     },
     {
+     "who": "helper",
+     "text": "Gets the space's own rules, skills and docs at its start, and no other space's",
+     "detail": "Files in a folder under spaces, made when first needed. These rules win over the workspace and never give a permission."
+    },
+    {
      "who": "you",
      "text": "You sort the work into Now, Next, Later and Ideas",
      "detail": "Move a row to another stage, before another row, or to another space."
@@ -786,7 +791,7 @@
     "cmds": [
      [
       "orch space new \"<name>\"",
-      "make a space"
+      "make a space; orch space folder: its own folder"
      ],
      [
       "orch space add \"<space>\" <ticket>",
@@ -817,7 +822,11 @@
      [
       ".orch/spaces/<id>/files/",
       "the files of its to-dos"
-     ]
+     ],
+   [
+    "spaces/the-space-name/",
+    "its rules (AGENTS.md), skills and docs"
+   ]
     ],
     "live": []
    }

@@ -202,6 +202,7 @@ def plan(
 
         spacebrief.remember(root, ticket, name, sid if resumed else new_session)
     argv = store_access(argv, name, root, runs.workdir_for(root, runs.read(root, tid), tid), tid)
+    argv = space_access(argv, name, root, runs.workdir_for(root, runs.read(root, tid), tid), tid)
     # ORCH-4405: the workspace's MCP server list (workspace + admin) goes to whichever tool runs
     from orch import mcplist
 
@@ -333,6 +334,26 @@ def store_access(
     except (OSError, ValueError):
         return argv
     return _add_dir(argv, sa["after"], real)
+
+
+def space_access(argv: list[str] | None, name: str, root: Path, work: Path, tid: str) -> list[str] | None:
+    """A run in a separate copy of the workspace reads its space's folder outside that copy: `--add-dir` of
+    that one folder for a built-in tool (issue 7511, step 2)."""
+    from orch import spacefolder
+
+    if not argv:
+        return argv
+    a = adapters.load(name, root)
+    after = (a.get("dir_args") or a.get("store_args") or {}).get("after")
+    if a["adapter"] not in adapters.builtin_names() or not after:
+        return argv
+    try:
+        if Path(work).resolve() == Path(root).resolve():
+            return argv
+    except OSError:
+        return argv
+    folder = spacefolder.of_ticket(root, tid)
+    return argv if folder is None else _add_dir(argv, after, folder)
 
 
 def _add_dir(argv: list[str], after: str, folder: Path) -> list[str]:

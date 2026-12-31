@@ -698,6 +698,11 @@ window.DOCS_SAMPLE = {
      "detail": "One line each, with files if needed: not everything needs a ticket."
     },
     {
+     "who": "helper",
+     "text": "Gets the space's own rules, skills and docs at its start, and no other space's",
+     "detail": "Files in a folder under spaces, made when first needed. These rules win over the workspace and never give a permission."
+    },
+    {
      "who": "you",
      "text": "You sort the work into Now, Next, Later and Ideas",
      "detail": "Move a row to another stage, before another row, or to another space."
@@ -808,7 +813,7 @@ window.DOCS_SAMPLE = {
     "cmds": [
      [
       "orch space new \"<name>\"",
-      "make a space"
+      "make a space; orch space folder: its own folder"
      ],
      [
       "orch space add \"<space>\" <ticket>",
@@ -839,6 +844,10 @@ window.DOCS_SAMPLE = {
      [
       ".orch/spaces/<id>/files/",
       "the files of its to-dos"
+     ],
+     [
+      "spaces/the-space-name/",
+      "its rules (AGENTS.md), skills and docs"
      ]
     ],
     "live": []
@@ -3246,7 +3255,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "orch",
      "text": "Lists what helpers get: skills, instructions, connected services and logins",
-     "detail": "From four places: comes with orch, this workspace, shared by the admin, or this computer. Names and short texts only, never a key."
+     "detail": "Comes with orch, this workspace, a space, shared by the admin, or this computer. A space's skill goes to that space's helpers only. Never a key."
     },
     {
      "who": "you",
