@@ -14,7 +14,8 @@ from orch import addons, counts_days, datalimits, hider, record, runs, tickets
 from orch.record import RecordWriter
 
 DAY = 86400
-OLD = (datetime.now(UTC) - timedelta(days=120)).replace(microsecond=0)
+# at noon: the minutes _at adds stay on one day, whenever the tests start
+OLD = (datetime.now(UTC) - timedelta(days=120)).replace(hour=12, minute=0, second=0, microsecond=0)
 
 
 def _at(minute, days=0):
