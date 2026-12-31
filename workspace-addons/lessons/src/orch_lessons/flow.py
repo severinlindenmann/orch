@@ -187,7 +187,8 @@ def send_refusals(root: Path) -> None:
 
 
 def send_waiting(root: Path, lessons: list[dict]) -> int:
-    """Lessons about orch that nobody was told of yet, each once. A failed one is tried with the next lesson."""
+    """Lessons about orch that nobody was told of yet, each once. A failed one is tried with the next lesson:
+    the report it already saved is shared then, never a second one made."""
     sent = 0
     with contextlib.suppress(Exception):  # a report never stops a lesson from being saved
         todo = [r for r in lessons if r.get("target") == "orch" and not r.get("sent")]
@@ -196,13 +197,28 @@ def send_waiting(root: Path, lessons: list[dict]) -> int:
         from orch import cli_report
 
         for r in reversed(todo[-SEND_MAX:]):
-            res = cli_report.report(root, "problem", f"Lesson about orch: {r['text']}", content=False)
-            if res.get("share_error"):
-                break
-            store.mark_sent(root, r["id"], res["ref"])  # on the lesson itself: the log turns over
+            ref = store.get(root, r["id"]).get("report")
+            if ref:
+                _share_saved(root, ref)
+            else:
+                res = cli_report.report(root, "problem", f"Lesson about orch: {r['text']}", content=False)
+                ref = res["ref"]
+                if res.get("share_error"):
+                    store.mark(root, r["id"], "report", ref)
+                    break
+            store.mark(root, r["id"], "sent", ref)  # on the lesson itself: the log turns over
             journal.write(root, "sent", store.now(), id=r["id"])
             sent += 1
     return sent
+
+
+def _share_saved(root: Path, ref: str) -> None:
+    """Share a report an earlier try saved; raises while that still fails. Nothing to do when the person
+    deleted it, or the relay is off now (the report stays here, where reports become tickets)."""
+    from orch import cli_report, diag_report, relay_problems
+
+    if diag_report.is_kept(diag_report.reports_dir(root) / ref) and cli_report._relay_ready(root):
+        relay_problems.share(root, ref)
 
 
 # --- what a ticket gets ------------------------------------------------

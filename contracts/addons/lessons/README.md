@@ -70,7 +70,8 @@ Words only, no AI call; nothing here asks, waits for or refuses the person.
   path of an existing `.md` file in the workspace, outside `.orch`. A target other than `orch` is a suggested change:
   **Use it** adds `- <text>` at the end of the file's `## Lessons` part (made when missing) and archives the lesson.
 - **orch**: reported once per lesson (`sent` = the report, on the lesson) through `orch report problem` without ticket content, only where reports already go
-  (the relay is connected, or `diag.report_tickets` is on). With the next lesson, repeated refusals are reported too
+  (the relay is connected, or `diag.report_tickets` is on). When sharing fails, the lesson keeps the saved report
+  (`report`) and the next lesson shares that same one; a deleted report is not made again. With the next lesson, repeated refusals are reported too
   (contracts/diag.md, `refusals`). The secret check runs first; it does not know names, so the skill says to leave them out.
 - **Asked for a lesson**: after a person's send-back with words (7 days) or the same refusal twice on a ticket, the next
   run's text asks for one, once each, and only if it would help on another ticket.

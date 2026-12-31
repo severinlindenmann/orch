@@ -451,12 +451,13 @@ def fixed(root: Path, lid: str, by: str) -> dict:
     return out
 
 
-def mark_sent(root: Path, lid: str, ref: str) -> None:
+def mark(root: Path, lid: str, key: str, ref: str) -> None:
+    """The report of a lesson about orch: `report` = saved here, `sent` = it went out."""
     with _locked(root):
         row = get(root, lid)
-        row["_meta"]["sent"] = ref
-        if "sent" not in row["_keys"]:
-            row["_keys"].append("sent")
+        row["_meta"][key] = ref
+        if key not in row["_keys"]:
+            row["_keys"].append(key)
         _atomic_write(_guard_dir(root) / f"{lid}.md", _render(row))
 
 

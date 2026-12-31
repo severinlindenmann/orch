@@ -302,6 +302,62 @@ def test_a_failed_report_never_stops_the_lesson(cli, monkeypatch):
     assert code == 0 and a["added"] is True and "Reported" not in a["next"]
 
 
+def failing_relay(monkeypatch):
+    """The relay is connected, but sharing a report fails while `down` holds True. Reports are real."""
+    from orch import cli_report, diag, relay_problems
+
+    down, tried = [True], []
+    monkeypatch.setattr(diag, "_hider", lambda root: str)  # a test workspace has no key store to hide from
+
+    def share(root, ref):
+        tried.append(ref)
+        if down[0]:
+            raise relay_problems.Refused("The relay is not reachable.")
+        return {"to": "x", "id": "p-1", "stayed": []}
+
+    monkeypatch.setattr(flow, "_may_report", lambda root: True)
+    monkeypatch.setattr(cli_report, "_relay_ready", lambda root: True)
+    monkeypatch.setattr(relay_problems, "share", share)
+    return down, tried
+
+
+def reports(root):
+    from orch import diag_report
+
+    return sorted(p.name for p in diag_report.reports_dir(root).glob("r-*"))
+
+
+def test_a_lesson_whose_sharing_fails_gets_one_report_shared_later(cli, ws, monkeypatch):
+    down, tried = failing_relay(monkeypatch)
+    _, a = jrun(cli, "add", "orch ask hides the reason of a refused card.", "--target", "orch")
+    assert "Reported" not in a["next"] and len(reports(ws)) == 1
+    jrun(cli, "add", "The coffee machine is on floor two.")
+    jrun(cli, "add", "The printer needs a restart on Mondays.")
+    [ref] = reports(ws)  # still the one report
+    assert tried == [ref] * 3 and "sent" not in store.get(ws, a["lesson"]["id"])
+    down[0] = False
+    jrun(cli, "add", "The door code changes every month.")
+    assert reports(ws) == [ref] and tried == [ref] * 4
+    assert store.get(ws, a["lesson"]["id"])["sent"] == ref
+    jrun(cli, "add", "The kitchen closes at six.")
+    assert len(tried) == 4  # told once
+    validator(LIST).validate(jrun(cli, "list")[1])
+
+
+def test_a_saved_report_that_is_gone_is_not_made_again(cli, ws, monkeypatch):
+    import shutil
+
+    from orch import diag_report
+
+    _, tried = failing_relay(monkeypatch)
+    _, a = jrun(cli, "add", "orch ask hides the reason of a refused card.", "--target", "orch")
+    [ref] = reports(ws)
+    shutil.rmtree(diag_report.reports_dir(ws) / ref)  # the person deleted it
+    jrun(cli, "add", "The coffee machine is on floor two.")
+    assert reports(ws) == [] and tried == [ref]
+    assert store.get(ws, a["lesson"]["id"])["sent"] == ref
+
+
 def test_the_same_refusal_twice_asks_once_for_a_lesson(cli, ws, monkeypatch):
     from orch import refusals
 
