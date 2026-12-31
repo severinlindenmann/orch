@@ -59,6 +59,8 @@ branch, in line order:
   its ticket says so. The one-round-in-three rule holds it back once at most. When its own queue group was green on
   that very commit and the base branch changed none of its files since it took the base in (the merge_alone rule),
   the queue approves and merges it without a second round; else it runs once more on top of the base.
+- a Merge click while a group is checked (ORCH-6770, click.py): when it changes files that group changes too, it
+  does not merge at once (the green group could not merge any more): the queue takes the click, and it goes next.
 - a pull request from a fork is never put on a branch of the repository: it leaves the queue, a person merges it.
 - fixes go first (`--first`, or a red-run ticket of the release keeper, ORCH-1023), on a green base branch too:
   a red release waits for its fix, so the fix must not wait behind the whole line.
@@ -2009,7 +2011,8 @@ class Runner:
         for e in inside:  # from here a helper's push to it waits (store.held_branches)
             e["built"] = True
             why = "in the group being checked"
-            store.set_state(self.root, e["url"], RUNNING, why, held=e.get("branch"))
+            only = bool(e.get("proof"))  # a round that merges nothing (click.merging_groups)
+            store.set_state(self.root, e["url"], RUNNING, why, held=e.get("branch"), only_checked=only)
         built = self.clock()
         mode = self.group_check(inside)
         label = self.owner_label(repo, inside)  # "" or the owner-approved label a member carries (ORCH-1363)
@@ -2602,7 +2605,10 @@ class Runner:
         if why:
             return Later(why)
         body = f"{said['by']} said Merge on the orch Merge card {card}; the merge queue checked it green."
-        why = approve(u, e["head"], body)
+        # GitHub never takes a review from the author: the queue's own pull request goes on the review the person's
+        # click added (ORCH-6770). GitHub's rules still decide the merge
+        own = settings.same_login(e.get("author") or "", self.me)
+        why = "" if own else approve(u, e["head"], body)
         if why:
             return OUT, line + f"GitHub did not take the queue's review ({why}); {NOT_OWNER}", "owner merges"
         why = merge(u, e["head"])
@@ -3051,6 +3057,7 @@ def _taken(r: dict, v: dict, b: str, proof: bool, lone: str) -> dict:
     r.update(
         base=b, head=v["headRefOid"], fork=bool(v.get("isCrossRepository")),
         title=str(v.get("title") or "")[:200], closes=_closes(r["repo"], v), proof=proof, lone=lone,
+        author=str((v.get("author") or {}).get("login") or ""),
     )  # fmt: skip
     return r
 

@@ -1134,6 +1134,7 @@ def merge(
     add_review: bool = False,
     excused: frozenset = frozenset(),
     retry_for: int | None = None,
+    wait_for=None,
 ) -> dict:
     """Merge the pull request at `url` as the person signed in to gh, only while its newest commit is still
     `head` (what the card showed). Returns {"login", "already"}: already is True when it was merged before (a
@@ -1145,11 +1146,13 @@ def merge(
     for RETRY_FOR seconds (retry_for: other seconds, a phone answer). A try that merged before its answer got
     lost then reads MERGED: already. Still no answer: GitHubUnreachable (the card stays open), never
     MergeFailed (that sends the card back). The same for BaseMoved, another merge in the same seconds
-    (ORCH-6718): each try reads the commit and its checks again, so only what the person saw is merged."""
+    (ORCH-6718): each try reads the commit and its checks again, so only what the person saw is merged.
+    wait_for() (ORCH-6770) is asked once everything here says yes, right before the merge: a line means the
+    merge queue took the click and merges this commit itself; nothing is merged here, `waits` is the line."""
     end, n = time.monotonic() + (RETRY_FOR if retry_for is None else retry_for), 0
     while True:
         try:
-            return _merge_once(url, head, add_review, excused)
+            return _merge_once(url, head, add_review, excused, wait_for)
         except (GitHubUnreachable, BaseMoved) as e:
             wait = RETRY_WAITS[min(n, len(RETRY_WAITS) - 1)]
             if time.monotonic() + wait > end:
@@ -1188,7 +1191,7 @@ def _policy_refused(done) -> bool:
     return done.returncode != 0 and "base branch policy prohibits" in f"{done.stderr}{done.stdout}"
 
 
-def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> dict:
+def _merge_once(url: str, head: str, add_review: bool, excused: frozenset, wait_for=None) -> dict:
     """One try of merge(); GitHubUnreachable when GitHub gave no answer at any step."""
     repo, num = _parts(url)
     if not isinstance(head, str) or not SHA.fullmatch(head):
@@ -1247,6 +1250,12 @@ def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> di
         review == "REVIEW_REQUIRED" or (review == "" and workflow_check(url, head, own=True) is not None)
     ):
         reviewed, refused = True, approve()
+    waits = wait_for() if wait_for is not None and not refused else ""
+    if waits and add_review and not reviewed and author.lower() != login.lower():
+        # GitHub may want it for any file CODEOWNERS names (ORCH-5187); the queue cannot add theirs
+        reviewed, refused = True, approve()
+    if waits and not refused:
+        return {"login": login, "already": False, "waits": waits}
     done, landed = merge_now()
     # ORCH-5187: the code owner's review can be wanted for any file CODEOWNERS names (#6947 changed only that
     # list), and only GitHub's refusal says so: the click's review is added then, and the merge tried again.
