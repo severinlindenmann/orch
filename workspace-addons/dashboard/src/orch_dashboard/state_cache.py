@@ -25,6 +25,7 @@ from .data import (
     addon_record,
     card_tickets,
     closed_cards,
+    load_counts,
     load_paused,
     load_state,
     patch_ticket,
@@ -679,6 +680,8 @@ class StateCache:
                 out["addon_record"] = record
                 mark = hashlib.sha1(repr(record).encode()).hexdigest()[:8]
                 out["rev"] = f"{out.get('rev', state.get('rev', ''))}-a{mark}"
+        if self.orch_bin is not None:
+            self._drop_stopped(state, out)
         if state.get("start_line"):  # why the line does not move changes with the load, not with a file
             line = self.parts.build(state).now(
                 "line_now", start_line, self.root, default=state["start_line"], place=False
@@ -687,6 +690,42 @@ class StateCache:
                 out["start_line"] = line
                 out["rev"] = f"{out.get('rev', '')}-l{hashlib.sha1(repr(line).encode()).hexdigest()[:8]}"
         return out, max(0.0, age)
+
+    def _drop_stopped(self, state: dict, out: dict):
+        """ORCH-6950: `orch start` starts this page before Monitor, so its first copy, also kept for the next
+        start, says Monitor is not running. A copy that says "stopped" is checked again as it is served, and what
+        runs by now is no longer called stopped. Never the other way round: a stop is for a build to say."""
+        stopped = [
+            r["addon"] for r in state.get("services") or [] if r.get("running") is False and not r.get("idle")
+        ]
+        if not stopped:
+            return
+        try:
+            from orch import services
+
+            up = services.up(self.root, stopped)
+        except Exception:  # noqa: BLE001 - the copy as it is; the next build says
+            return
+        if not up:
+            return
+        out["services"] = [{**r, "running": True} if r["addon"] in up else r for r in state["services"]]
+        if state.get("needs"):
+            gone = {f"core:down:{name}" for name in up}
+            out["needs"] = [n for n in state["needs"] if n.get("id") not in gone]
+        if state.get("counts"):
+            out["counts"] = load_counts(
+                state["tickets"],
+                state.get("runs") or {},
+                self.root,
+                out.get("needs"),
+                logins=state.get("logins"),
+                services=out["services"],
+                line=state.get("start_line"),
+                signins=state.get("signins"),
+            )
+        # part of the base revision (no "-"): a delta is then made against this copy, not the one that said stopped
+        base, dash, rest = str(out.get("rev", state.get("rev", ""))).partition("-")
+        out["rev"] = f"{base}.up.{'.'.join(sorted(up)).replace('-', '_')}{dash}{rest}"
 
     def _asked(self):
         """A request for the state: the watcher keeps looking for changes (it rests when nobody asks)."""

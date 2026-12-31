@@ -1137,3 +1137,14 @@ def test_a_consent_file_held_for_a_moment_costs_no_answer(svc, proj, monkeypatch
             with pytest.raises(addons.Refused, match="Nothing was changed"):
                 change(proj, "hello")
         assert p.read_bytes() == whole
+
+
+def test_up_names_only_what_runs_now(tmp_path, monkeypatch):
+    """ORCH-6950: listed here or a fresh heartbeat; another workspace's process does not count."""
+    root = tmp_path.resolve()
+    listed = [{"workspace": str(root), "addon": "monitor"}, {"workspace": "/elsewhere", "addon": "sync"}]
+    monkeypatch.setattr(services, "running", lambda strict=False: listed)
+    alive = root / ".orch" / "run" / "relay" / "alive"
+    alive.parent.mkdir(parents=True)
+    alive.touch()
+    assert services.up(root, ["monitor", "sync", "relay"]) == {"monitor", "relay"}
