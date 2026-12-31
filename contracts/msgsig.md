@@ -76,6 +76,8 @@ unsigned message from another workspace unless a person on that computer let the
 old peer's unsigned message is refused and counted on its contact as "needs an orch update", never as Not valid
 (the count ends when a signed message of it verifies or a person accepts its key, ORCH-5613);
 a workspace whose key was accepted and that sends unsigned is Not valid (the signature may have been stripped).
+Not valid always counts against the workspace that sent the message: a group copy that does not match what its
+member signed counts against the group's host, never against the member.
 Phones are let in unsigned by default for now (a phone has a key only after pairing again, and it cannot sign
 `orch.msg/2` yet); `orch relay contacts unsigned refuse` refuses them too.
 

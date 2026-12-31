@@ -1088,6 +1088,8 @@ def msg_group(e, f: Fan):
     said = [t for _, t in got["lines"]]
     check("Hello all" not in said and any("was not taken here" in str(t) for t in said), f"the changed line was taken: {got}")
     check(said.count("The line after it") == 1 and not got["waits"] and not got["left"], f"the refused line held the group back: {got}")
+    member = next(c for c in e.orchj(F, "relay", "contacts", "list")["items"] if c["id"] == f.ids[M])
+    check(member["state"] == "accepted" and not member["not_valid"], f"the owner's change counted against the member: {member}")
     return ("text, file and answer of one member reached the other in order, nothing refused; the file is on the owner's ticket; "
             "news the owner put on a member's line was refused and held nothing back")
 

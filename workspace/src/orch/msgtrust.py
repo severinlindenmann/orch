@@ -788,8 +788,9 @@ def _refuse(
         c["newer"] = int(c.get("newer", 0)) + 1
         c["last_newer"] = rec["at"]
         return Verdict("refused", code, m, who)
-    if code in NOT_VALID_CODES and _PEER.fullmatch(who):
-        c = _contact(st, who)
+    if code in NOT_VALID_CODES and _PEER.fullmatch(frm):
+        # always the sender: `peer` is the member a group's host passed on, and only the host could change that copy
+        c = _contact(st, frm)
         c["not_valid"] = int(c.get("not_valid", 0)) + 1
         c["last_bad"] = {"at": rec["at"], "code": code}
     return Verdict("refused", code, m, who)

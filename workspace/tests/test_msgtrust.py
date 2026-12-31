@@ -1505,6 +1505,28 @@ def test_a_host_cannot_drop_or_bend_the_members_fields(ws, person):
     )
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"group_event": {"kind": "member_left", "at": "2026-11-08T10:00:00Z", "ws": WS, "reason": "left"}},
+        {"text": "Draft is NOT ready"},
+        {"by": PEER},
+    ],
+    ids=lambda c: "-".join(c),
+)
+def test_a_copy_the_owner_changed_counts_against_the_owner_never_the_member(ws, person, change):
+    """The member signed its own words; only the group's owner could have changed the copy."""
+    accept(ws, PEER)
+    accept(ws, OTHER)
+    body = {**_host_copy(_author_env("Draft is ready"), "Draft is ready")["body"], **change}
+    body = {k: v for k, v in body.items() if v is not None}
+    v = msgtrust.check_incoming(ws, signed_msg(SEED_PEER, body=body, ticket="t_abc123"))
+    assert v.kind == "refused"
+    by_id = {c["id"]: c for c in msgtrust.contacts(ws)}
+    assert (by_id[OTHER]["state"], by_id[OTHER]["not_valid"]) == ("accepted", 0)
+    assert (by_id[PEER]["state"], by_id[PEER]["not_valid"]) == ("not_valid", 1)
+
+
 # ---------------------------------------------------------------- a phone's signed answer (ORCH-1204 c9)
 
 PHONE = "ph_iphone0001"
