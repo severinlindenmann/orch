@@ -259,13 +259,6 @@ def _finished(t: dict) -> int:
     return sum(1 for c in tasks if c.get("done") or c.get("wont_do"))
 
 
-CUT_TEXT = (
-    "The computer restarted and cut your work on {}. First look at what you already did (the ticket, your "
-    "files, git), then go on where you stopped. Never send, post, pay or publish anything a second time: "
-    "check first whether it already went out."
-)
-
-
 def restart_cut(root: Path, t: dict, state: dict, now: float) -> dict | None:
     """ORCH-6868: the run a restart of the computer cut on this ticket (restartcut.find) when it still has its
     own automatic Continue, else None. Each cut run has one. The next one within CONTINUE_WITHIN has none
@@ -274,6 +267,10 @@ def restart_cut(root: Path, t: dict, state: dict, now: float) -> dict | None:
         cut = restartcut.find(root, t["id"], now)
     except Exception:  # noqa: BLE001 - not known: the ticket follows the usual rules
         return None
+    if cut and cut["idle"] and not _open_steps(t):
+        return None  # its session only stood open after the work: nothing was cut
+    if cut and addons.schedule_off(t):
+        return None  # a person switched the repeat off meanwhile
     seen = state.get(f"cut:{t['id']}") if cut else None
     if isinstance(seen, dict):
         if seen.get("run") == cut["run"]:
@@ -294,6 +291,8 @@ def continues(root: Path, t: dict, state: dict, now: float) -> bool:
         if brake.paused(root) is not None:
             return False
         return t.get("status") == "active" or dispatcher.why_not(root, t, set(), cut=True) is None
+    if state.get(f"cut:{t['id']}") and restartcut.find(root, t["id"], now):
+        return False  # cut again, or that Continue did not work: a person's, not one more by the rule below
     seen = state.get(f"gone:{t['id']}")
     if isinstance(seen, dict):
         done = seen.get("done")
@@ -359,8 +358,6 @@ def _continue(root: Path, row: dict, state: dict, now: float) -> str:
         state[f"gone:{tid}"] = mark
     _write_state(root, state)  # before the start: a pass that dies here never starts it a second time
     try:
-        if cut:
-            runs.pending_add(root, tid, BY, "event", CUT_TEXT.format(row["key"]), VIA, starts=False)
         r = runs.start(root, tid, runs_live.AUTOMATION_BY, **kw)
         how = f"run {r['run']}"
     except runs.Busy:

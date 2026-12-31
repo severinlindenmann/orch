@@ -12,8 +12,8 @@ runs the old code). A service the person stopped is
 never started, nor one that was never set up on this computer (a copied, synced or cloned workspace), and an adopted
 one ("Manage with orch") is the person's own entry and left alone.
 
-The same after a restart of the computer (ORCH-6868, macOS and Linux): in the first round of a new start of the
-computer (`boot` in the state file is another one) a service that ran before it is started once, also with "starts by
+The same after a restart of the computer (ORCH-6868, macOS and Linux): in the first round that can in a new start
+of the computer (`boot` in the state file is another one) a service that ran before it is started once, also with "starts by
 itself" off. One that was down before the restart stays down."""
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ from .store import Refused
 
 TRIES = 5  # rounds, one a minute
 UP_WAIT = 5.0  # seconds a started service gets to show as running
-WAS_UP = 600  # seconds before the last check: seen alive then, a service ran until the restart
 
 
 def owe(root: Path, sid: str) -> None:
@@ -67,19 +66,17 @@ def _finished(drv, rec: dict, spec, st, w: dict) -> bool:
     )
 
 
-def _ran_until_restart(state: dict) -> bool:
-    """The last checks before the restart saw it alive. A few minutes of slack: a check while the computer shuts
-    down sees it stopped already. A service never checked, or checked by an older orch, ran unless it was down."""
+def _ran_until_restart(state: dict, boot: str) -> bool:
     w = watch._watch(state)
-    alive, checked = w.get("alive_at"), watch._stamp(w.get("checked_at"))
-    if not isinstance(alive, (int, float)) or checked is None:
-        return not w.get("down")
-    return checked - alive <= WAS_UP
+    seen = w.get("boot") if isinstance(w.get("boot"), dict) else {}
+    if seen.get("id") == boot:  # a check came first in this start of the computer: it kept what it found
+        return seen.get("ran") is not False
+    return watch.ran_until_last_check(w)
 
 
 def _one(root: Path, drv, rec: dict, wid: str, code: str | None, boot: str | None) -> str | None:
-    """`code`, `boot`: the installed code and this start of the computer in the first round of a check, None in
-    the later ones."""
+    """`code`: the installed code in the first round of a check, None in the later ones. `boot`: this start of the
+    computer."""
     from . import cli
 
     sid = rec["id"]
@@ -90,7 +87,7 @@ def _one(root: Path, drv, rec: dict, wid: str, code: str | None, boot: str | Non
     updated = bool(code and seen and seen != code)
     renew = runs_orch(rec) and (updated or bool(left and state.get("renew") is True))
     was = state.get("boot")
-    restarted = bool(boot and was and was != boot) and _ran_until_restart(state)
+    restarted = bool(boot and was and was != boot) and _ran_until_restart(state, boot)
     known = {**({"code": code} if code else {}), **({"boot": boot} if boot else {})}
     if not updated and not left and not restarted:
         if any(state.get(k) != v for k, v in known.items()):
@@ -145,8 +142,12 @@ def run(root: Path, first: bool = False) -> list[str]:
         recs, _bad = store.load_all(root)
         recs = [r for r in recs if r.get("adopted") is None]
         code = store.code_id() if first else None
-        boot = store.boot_id() if first else None
-        if not recs or not (code or boot or any(store.read_state(root, r["id"]).get("again") for r in recs)):
+        boot = store.boot_id()  # asked in every round: the service tool may not answer yet in the first one
+
+        def due(state: dict) -> bool:
+            return bool(state.get("again") or (boot and state.get("boot") != boot))
+
+        if not recs or not (code or any(due(store.read_state(root, r["id"])) for r in recs)):
             return []
         drv, wid = cli._driver(), cli._workspace_id(root)
     except Exception:  # noqa: BLE001 - no service tool here right now: the check says so itself

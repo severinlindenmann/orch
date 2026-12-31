@@ -603,6 +603,10 @@ def start(
         runs_live.MANAGER_BY,
     ):  # an explicit start (any caller) ends a person's stop hold
         runs_live.clear_held(root, tid)
+    if not _prepare:
+        from orch import restartcut
+
+        restartcut.tell(root, tid)  # ORCH-6868
     worktrees.schedule_sweep(root)  # B12: copies nobody needs, in a detached run; never waits, never raises
     from orch import health
 
@@ -1750,7 +1754,7 @@ def _wrap(
             and not rec.get("prepare") and not crashed and sandbox.may_go_on(root, tid)
             and not (rc == 127 and out.startswith(runs.NOT_STARTED))
         )  # fmt: skip
-        killed = rc < 0 or rc in crashstop.SIGNAL_CODES
+        killed = (rc < 0 or rc in crashstop.SIGNAL_CODES) and not flags.get("hung")
         over = runs.release(root, tid, run, keep_if_pending=drain, failed=why is not None, signalled=killed)
         if over["released"]:
             if key is not None and key["turns"]:  # what the run cost on its credit, or that it is unknown

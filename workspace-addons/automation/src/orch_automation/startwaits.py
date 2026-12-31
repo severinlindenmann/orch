@@ -150,14 +150,16 @@ def stopped(root: Path, tickets: list[dict], now: datetime) -> list[str]:
             continue
         tasks = [c for c in t.get("checklist") or [] if isinstance(c, dict)]
         left = any(not c.get("done") and not c.get("wont_do") for c in tasks)
-        if not left and not _restart_cut(root, t["id"]):
+        # with no task open, or Working with no helper on record (the computer shut down in order)
+        cut = (not left or t["status"] == "active") and _restart_cut(root, t["id"])
+        if not left and not cut:
             continue
         if any(isinstance(q, dict) and q.get("answer") is None for q in t.get("questions") or []):
             continue
         age = _age(t.get("updated_at"), now)
         if age is None or not STOPPED_AFTER <= age <= STOPPED_WITHIN:
             continue
-        if t["status"] == "active" and left and not _helper_dead(root, t["id"]):
+        if t["status"] == "active" and not cut and not _helper_dead(root, t["id"]):
             continue
         out.append(f"{t['id']}@{t.get('updated_at')}")
     return out

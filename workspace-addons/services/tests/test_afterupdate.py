@@ -330,3 +330,23 @@ def test_a_start_that_fails_after_a_restart_is_tried_again(cli, ws, fake, boot):
     fake.start_dies = False
     assert afterupdate.run(ws) == ["web: started again after the computer restarted."]
     assert "restarted" not in _state(ws, "web") and afterupdate.run(ws) == []
+
+
+def test_the_service_tool_is_not_ready_in_the_first_round(cli, ws, fake, boot, monkeypatch):
+    """Right after the restart it may not answer, and a check may come first: the next round still starts it."""
+    from orch_services import watch
+
+    now = {"t": 1_800_000_000.0}
+    monkeypatch.setattr(watch, "clock", lambda: now["t"])
+    _add(cli, "web")
+    assert jrun(cli, "check")[0] == 0
+    _down(fake, "web")
+    boot["id"] = "boot-2"
+    now["t"] += 7200  # the computer was off for two hours
+    real = fake.status
+    monkeypatch.setattr(fake, "status", lambda spec: (_ for _ in ()).throw(OSError("not ready")))
+    (line,) = afterupdate.run(ws, first=True)
+    assert "could not look at it" in line
+    monkeypatch.setattr(fake, "status", real)
+    assert jrun(cli, "check")[0] == 0
+    assert afterupdate.run(ws) == ["web: started again after the computer restarted."]

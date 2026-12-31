@@ -31,7 +31,7 @@ Schema: `service.schema.json` (one record). Example: `files/web-preview.json`.
   and port still match). `code` = the installed orch code at the last start or look, `again` = tries left to start it
   after an update and `renew` = it still runs the old code (ORCH-4727). `boot` = which start of
   the computer it was last started or looked at in, `restarted` = the tries left are for a restart of the computer;
-  in `watch`: `boot` (`{id, at}`: the quiet time runs from `at`) and `alive_at` (last check that saw it alive)
+  in `watch`: `boot` (`{id, at, ran?}`: the quiet time runs from `at`; `ran` = it ran until the restart) and `alive_at` (last check that saw it alive)
   (ORCH-6868). Fields are merged on every write
   (new file + rename). Never log text: names and counts only.
 

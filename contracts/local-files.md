@@ -198,8 +198,9 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
 - **A run a restart cut** (ORCH-6868, macOS and Linux): a helper run that began before the computer last started and
   never ended goes on by itself (`orch run tend`, also `--wakes`), once per run and within 24 hours, also on a repeat and
   on a ticket with no tasks yet. When the computer shuts down in order, the wrapper leaves
-  `.orch/run/cut/<ticket>.json` `{run, mode, at}`; it counts only after the next start of the computer and goes when the
-  next run on the ticket begins. Not after a person's Stop, with an open question or a wait, or cut again within 24
+  `.orch/run/cut/<ticket>.json` `{run, mode, at, idle}`; it counts only after the next start of the computer and goes when the
+  next run on the ticket begins. The next helper on the ticket, whoever starts it, is told to
+  look at what was already done before it repeats anything. Not after a person's Stop, with an open question or a wait, or cut again within 24
   hours with no task finished since. `tend.json` keeps `cut:<ticket>` `{run, done, at}`.
 - **orch's own passes** (ORCH-5761): while `workflow.dispatcher` is on, `orch run tend` runs by itself (every 5 minutes,
   within a minute for a new ticket that can start), and while a Reviewer switch is on, `orch review tend` does (every

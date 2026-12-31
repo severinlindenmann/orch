@@ -53,6 +53,7 @@ OPTIONS = ("Restart", "Stop", "Look into it")
 BY = "agent:services"
 QUESTION_KIND = "services:health"
 MAX_EVENTS = 20
+WAS_UP = 600  # seconds before the last check: seen alive then, a service ran until the computer restarted
 STALE = 300  # seconds: the regular check runs every minute; a last check older than this is out of date
 RECOVERED_SHOWN = 3600  # seconds the page says a failing service runs fine again
 AFFECTED_CHARS = 100  # the affected work in one alert sentence, so the count and the suggestion still fit
@@ -495,6 +496,15 @@ def _stamp_age(stamp: object) -> float | None:
     return None if t is None else clock() - t
 
 
+def ran_until_last_check(w: dict) -> bool:
+    """The last checks saw it alive. A few minutes of slack: a check while the computer shuts down sees it stopped
+    already. A service never checked, or checked by an older orch, ran unless it was down."""
+    alive, checked = w.get("alive_at"), _stamp(w.get("checked_at"))
+    if not isinstance(alive, (int, float)) or checked is None:
+        return not w.get("down")
+    return checked - alive <= WAS_UP
+
+
 def _just_booted(w: dict, now: float) -> bool:
     """The first WINDOW after the computer started. For a service watched before the restart it runs from the first
     check after it: the person may sign in, and orch start, long after the computer did. What was counted before
@@ -507,6 +517,7 @@ def _just_booted(w: dict, now: float) -> bool:
         known = bool(seen.get("id"))
         w["boot"] = {"id": boot, "at": now if known else store.boot_time() or 0}
         if known:
+            w["boot"]["ran"] = ran_until_last_check(w)  # for afterupdate.py, should it look only after this
             w.update(events=[], healthy_since=None)
             w["failing"] = bool(w["failing"] and w["question"] and w["question"].get("open"))
     at = w["boot"].get("at")
@@ -891,8 +902,8 @@ def check_one(root: Path, drv, rec: dict, spec) -> dict:
     state = read_state(root, sid)
     w = _watch(state)
     base = {"gen": _gen(state)}  # a start, stop or restart through orch after this read wins over this copy
+    booted = _just_booted(w, now)  # first: it looks at the last check before a restart
     w["checked_at"] = _iso(now)  # the page tells a fresh check from data that is out of date
-    booted = _just_booted(w, now)
     did = _act_on_answer(root, drv, rec, spec, w, base)
 
     st = drv.status(spec)

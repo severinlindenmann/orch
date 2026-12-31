@@ -6,6 +6,7 @@ never names a start."""
 
 from __future__ import annotations
 
+import contextlib
 import re
 import subprocess
 import sys
@@ -23,16 +24,19 @@ def _sysctl(name: str) -> str:
     ).stdout.strip()
 
 
+_id: str | None = None  # it cannot change while this process lives
+
+
 def boot_id() -> str | None:
     """The name of this start of the computer, or None when it cannot be told."""
-    try:
-        if sys.platform == "darwin":
-            return _sysctl("kern.bootsessionuuid") or None
-        if sys.platform.startswith("linux"):
-            return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip() or None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    return None
+    global _id
+    if _id is None:
+        with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+            if sys.platform == "darwin":
+                _id = _sysctl("kern.bootsessionuuid") or None
+            elif sys.platform.startswith("linux"):
+                _id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip() or None
+    return _id
 
 
 def boot_time() -> int | None:

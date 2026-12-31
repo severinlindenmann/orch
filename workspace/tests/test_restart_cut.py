@@ -55,17 +55,45 @@ def test_a_cut_run_goes_on_and_is_told_to_look_first(proj, run, new_ticket, star
         "Started again after the computer restarted"
     )
     assert started == [(tid, {"mode": "oneshot"})]
-    (text,) = _waiting(proj, tid)
-    assert "The computer restarted" in text and "a second time" in text
     _age(proj, tid, 120)
     state = tend.read_state(proj)
     assert tend.restart_cut(proj, tickets.load(proj, tid), state, time.time()) is None  # once per run
 
 
+def test_whoever_starts_it_the_helper_is_told_once(proj, run, new_ticket, restarted, monkeypatch):
+    """A repeat that is due, the dispatcher or a person may start it before the watcher does."""
+    tid = _cut(proj, run, new_ticket)
+    seen = []
+
+    def stop_here(*a, **k):
+        seen.append(_waiting(proj, tid))
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr("orch.health.soon", stop_here)
+    for _ in range(2):  # the first start did not work: the line still waits, no second one
+        with pytest.raises(RuntimeError):
+            runs.start(proj, tid, "human:tester")
+    (text,) = seen[1]
+    assert seen[0] == [text] and "The computer restarted" in text and "a second time" in text
+
+
+def test_a_session_that_only_stood_open_and_a_repeat_switched_off_stay(proj, run, new_ticket, restarted):
+    done = _cut(proj, run, new_ticket, tasks=0, mode="live", live={"state": "idle"})
+    now = time.time()
+    assert restartcut.find(proj, done)["idle"] is True
+    assert tend.restart_cut(proj, tickets.load(proj, done), {}, now) is None
+    open_ = _cut(proj, run, new_ticket, mode="live", live={"state": "idle"})
+    assert tend.restart_cut(proj, tickets.load(proj, open_), {}, now)
+    off = _cut(proj, run, new_ticket)
+    _plant(proj, off, ext={"automation": {"recurring": True, "cron": "0 6 * * 1", "paused": True}})
+    assert tend.restart_cut(proj, tickets.load(proj, off), {}, now) is None
+
+
 def test_a_run_killed_without_a_restart_follows_the_old_rule(proj, run, new_ticket, started):
     tid = _cut(proj, run, new_ticket)
     (row,) = _passes(proj, tid)
-    assert row["text"].startswith("Continued it once by itself") and _waiting(proj, tid) == []
+    assert row["text"].startswith("Continued it once by itself")
+    assert restartcut.tell(proj, tid) is False and _waiting(proj, tid) == []
 
 
 def test_a_ticket_without_tasks_and_a_repeat_go_on_too(proj, run, new_ticket, started, restarted):
@@ -94,6 +122,8 @@ def test_a_second_cut_soon_after_is_left_unless_a_task_was_finished(proj, run, n
     assert tend.restart_cut(proj, t, before, now) is None
     week = {f"cut:{tid}": {"run": "r_before", "done": 0, "at": _since(7 * 86400)}}
     assert tend.restart_cut(proj, t, week, now)["run"] == "r_test1234"
+    # and not by the older rule either: this work may be what brings the computer down
+    assert tend.continues(proj, t, before, now) is False and tend.continues(proj, t, week, now) is True
     t["checklist"][0]["done"] = True
     assert tend.restart_cut(proj, t, before, now)["run"] == "r_test1234"
 

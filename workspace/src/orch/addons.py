@@ -3460,6 +3460,14 @@ def scheduled_by_addon(ticket: dict) -> bool:
     )
 
 
+def schedule_off(ticket: dict) -> bool:
+    """An add-on's own schedule stands on this ticket and is switched off (`paused` beside it)."""
+    return any(
+        isinstance(v, dict) and (v.get("recurring") or v.get("cron")) and v.get("paused") is True
+        for v in (ticket.get("ext") or {}).values()
+    )
+
+
 def name_width(names) -> int:
     """Width of an add-on name column: at least 12, and always 2 spaces after the longest name."""
     return max([12, *(len(n) + 2 for n in names)])

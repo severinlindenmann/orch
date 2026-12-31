@@ -66,3 +66,6 @@ def test_core_is_asked_about_a_run_a_restart_cut(tmp_path, monkeypatch):
     asks = {**row, "id": "t_asks0001", "questions": [{"id": "q1", "answer": None}]}
     rows = [{**row, "id": "t_cut00001"}, {**row, "id": "t_plain001"}, asks]
     assert startwaits.stopped(tmp_path, rows, T(9)) == ["t_cut00001@2026-11-04T08:00:00Z"]
+    # an orderly shutdown: still Working with tasks open and no helper on record
+    tasks = [{**r, "checklist": [{"id": "c1", "text": "step"}]} for r in rows]
+    assert startwaits.stopped(tmp_path, tasks, T(9)) == ["t_cut00001@2026-11-04T08:00:00Z"]
