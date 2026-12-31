@@ -537,6 +537,7 @@ def rule_sentence(rule: dict[str, Any]) -> str:
             "load_per_core": f"processor load{place} is {above} {n * 100:g} %",
             "helpers": f"{more} {num} helpers run{place}",
             "swap_gb": f"{above} {num} GB of swap is in use{place}",
+            "file_events_gb": f"the macOS service that notes file changes holds {above} {num} GB of memory{place}",
             "down": f"{who} does not answer",
         }.get(metric, "")
     elif kind == "disk":

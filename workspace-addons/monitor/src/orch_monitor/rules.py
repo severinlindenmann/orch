@@ -92,6 +92,7 @@ METRICS = {
         "load_per_core": "load per processor core",
         "helpers": "helpers running",
         "swap_gb": "swap in use, GB",
+        "file_events_gb": "memory of the macOS service that notes file changes, GB (this computer, a Mac)",
         "down": "1 when the computer does not answer (other computers)",
     },
     "disk": {
@@ -533,6 +534,16 @@ BUILTIN = [
         {"metric": "load_per_core", "over": 1.5, "for": "5m", "clear": 1.0},
         {"do": "suggest", "offer": "lower"},
         note="Offers to give the busiest ticket's programs less processor; nothing is stopped (ORCH-6863).",
+    ),
+    # ORCH-6815: on 31 Dec fseventsd held 7.4 of 16 GB after 5.5 days, normal is under 20 MB. Only a restart (or the
+    # person's password) ends it, so Monitor tells and offers nothing.
+    _b(
+        "b-file-events",
+        "A macOS service uses too much memory",
+        {"computer": "this"},
+        {"metric": "file_events_gb", "over": 1, "for": "10m", "clear": 0.5},
+        {"do": "tell"},
+        note="fseventsd, the macOS service that notes file changes. Other systems have none, so it never fires there.",
     ),
     # Other computers (ORCH-3578, owner q13): the same numbers there; they warn only (production too).
     _b(
