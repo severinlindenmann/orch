@@ -481,7 +481,19 @@ def _flow_item_ok(it):
 
 
 def _flow_stage_ok(s):
-    keys = ("label", "value", "text", "tone", "active", "button", "items", "more", "progress", "bars", "bars_label")
+    keys = (
+        "label",
+        "value",
+        "text",
+        "tone",
+        "active",
+        "button",
+        "items",
+        "more",
+        "progress",
+        "bars",
+        "bars_label",
+    )
     return (
         _keys_only(s, keys)
         and _display(s, "label", 30)
