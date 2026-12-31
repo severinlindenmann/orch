@@ -154,6 +154,23 @@ def test_rules_too_long_to_quote_are_named_not_dropped(proj, two):
     assert f"read {folder / 'AGENTS.md'}" in part
 
 
+def test_linked_rules_are_not_quoted_and_not_named(proj, two):
+    (sp, folder), _ = two
+    outside = proj / "outside.md"
+    outside.write_text("RULE-OUTSIDE\n" * 9000, encoding="utf-8")
+    (folder / "AGENTS.md").unlink()
+    try:
+        (folder / "AGENTS.md").symlink_to(outside)
+    except OSError:
+        pytest.skip("no links here")
+    part = spacebrief.text(proj, _ticket(proj, sp["id"]))
+    assert "RULE-OUTSIDE" not in part and "AGENTS.md" not in part
+    for n in range(30):  # also when only the shortest text fits
+        _skill(folder, f"one-of-many-{n}", "Use for many things. " * 8)
+    part = spacebrief.text(proj, _ticket(proj, sp["id"]))
+    assert "Use only the skills" in part and "AGENTS.md" not in part
+
+
 def test_a_workspace_skill_that_is_off_takes_no_name(proj, two):
     (sp, folder), _ = two
     _write(proj / ".agents" / "skills" / "visa" / "SKILL.md", "---\nname: visa\ndescription: All.\n---\n")

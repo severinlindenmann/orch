@@ -59,6 +59,15 @@ def rules(folder: Path) -> str:
     return _read(folder / "AGENTS.md")
 
 
+def rules_too_long(folder: Path) -> bool:
+    """The rules are a real file, too big to be quoted. A link is never named to a helper either."""
+    p = folder / "AGENTS.md"
+    try:
+        return not harness.is_link(p) and p.is_file() and p.stat().st_size > FILE_MAX
+    except OSError:
+        return False
+
+
 def _skill_dirs(folder: Path) -> list[Path]:
     base = folder / "skills"
     if not _plain_dir(base):
