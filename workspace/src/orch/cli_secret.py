@@ -209,6 +209,27 @@ def env_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", name).upper()
 
 
+def _only_hands_the_key(profile: dict, name: str, var: str) -> bool:
+    """The form keep_for_ticket makes: the key `name` in `var` (or its file path there) and no own command."""
+    kept = {sect: profile[sect] for sect in ("env", "files") if profile.get(sect)}
+    return kept in ({"env": {var: name}}, {"files": {var: name}}) and not profile.get("run")
+
+
+def _with_ticket(root, profiles: dict, name: str, tid: str) -> dict:
+    """`profile ticket-add`: the profile `name`, limited to tickets, for one more of them. It only gets the
+    ticket: its keys, its command and its switches stay as the person set them (helper use that is off stays
+    off). The one repair: a key file kept as a plain variable, which every run refuses (#6083)."""
+    profile = profiles[name]
+    if "tickets" not in profile:
+        raise Refused(f"Refused: the profile {name} is not limited to tickets, so there is nothing to add.")
+    more = {**profile, "tickets": list(dict.fromkeys([*profile["tickets"], tid]))}
+    var = env_name(name)
+    if profile.get("env") and _only_hands_the_key(profile, name, var) and _key_type(root, name) == "key-file":
+        put_right = _kept_profile(profiles, name, var, tid, "key-file")
+        more = {**put_right, "agents_may_env": profile.get("agents_may_env") is True}
+    return more
+
+
 def _kept_profile(profiles: dict, name: str, var: str, tid: str, type_: str | None) -> dict:
     """The profile `name` widened to `tid`, or Refused when that name is taken by a profile for other uses.
     A key file comes as a file path in the variable (`files`, #6083), every other key as its value (`env`)."""
@@ -217,12 +238,7 @@ def _kept_profile(profiles: dict, name: str, var: str, tid: str, type_: str | No
     profile = profiles.get(name)
     if profile is None:
         return {**hand, "allow_get": False, "agents_may_env": True, "tickets": [tid]}
-    kept = {sect: profile[sect] for sect in ("env", "files") if profile.get(sect)}
-    if (
-        "tickets" not in profile
-        or kept not in ({"env": {var: name}}, {"files": {var: name}})
-        or profile.get("run")
-    ):
+    if "tickets" not in profile or not _only_hands_the_key(profile, name, var):
         raise Refused(
             f"Refused: there is already a profile named {name} for other uses. Choose another name."
         )
@@ -371,11 +387,9 @@ def _change_profile(root, args, who):
                     raise Refused(f"Refused: the profile {name} is not kept for {args.ticket}.")
                 kept.remove(tid)  # an empty list: no helper may use it (never back to every helper)
                 extra = {"ticket": tid}
-            elif (
-                action == "ticket-add"
-            ):  # a person keeps a kept key for one more ticket (Undo of Remove, ORCH-3022)
+            elif action == "ticket-add":  # a person only: one more ticket (also Undo of Remove, ORCH-3022)
                 tid = _ticket_id(root, args.ticket)
-                profiles[name] = _kept_profile(profiles, name, env_name(name), tid, _key_type(root, name))
+                profiles[name] = _with_ticket(root, profiles, name, tid)
                 extra = {"ticket": tid}
             else:
                 flag = "allow_get" if action.startswith("get") else "agents_may_env"
