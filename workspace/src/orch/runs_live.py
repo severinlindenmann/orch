@@ -52,7 +52,6 @@ from orch import (
     holders,
     modelpick,
     people,
-    phone_first,
     procs,
     runhooks,
     runs,
@@ -64,9 +63,9 @@ from orch import (
 from orch.errors import Refused
 from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits (Homebrew, /usr/local)
 from orch.lazy import lazy
-from orch.runs_cut import stop_not_allowed  # noqa: F401  (runs_live.stop_not_allowed, as before)
 
 confirmscreen = lazy("orch.confirmscreen")
+phone_first = lazy("orch.phone_first")  # ORCH-6910: loaded only when a start or the line asks
 
 CROWDED_AT = 5  # with no limit set: this many open sessions make idle ones on finished tickets close early
 IDLE_SECONDS = 60 * 60
@@ -3186,6 +3185,13 @@ def stop_closed(root: Path, tid: str, by: str | None) -> bool:
     except Exception:  # noqa: BLE001
         pass
     return False
+
+
+def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
+    """runs_cut.stop_not_allowed (ORCH-1162), loaded only when a person or a phone was cut."""
+    from orch import runs_cut
+
+    return runs_cut.stop_not_allowed(root, people_ids, phones)
 
 
 ENV_FILE_SECONDS = (
