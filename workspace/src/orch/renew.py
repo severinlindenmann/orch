@@ -37,7 +37,6 @@ import hmac
 import os
 import re
 import secrets
-import shutil
 import signal
 import stat
 import subprocess
@@ -345,7 +344,7 @@ def start(root: Path, name: str, by: str | None = None) -> dict:
     s = spec(root, name)
     if not s:
         raise Refused("orch cannot start this sign-in. Sign in again with the tool itself, then check again.")
-    found = shutil.which(s["binary"])
+    found = adapters.find_binary(s["binary"])  # also outside the PATH, as the check that asks for it
     if not found:
         raise Refused(f"{s['label']} is not installed on this computer.")
     if _real_tool_in_test(found):
@@ -613,7 +612,7 @@ def work(root: Path, name: str) -> int:
     if not _worker_allowed(root, name):
         raise Refused(PERSON_ONLY)
     s = spec(root, name)
-    binary = shutil.which(s["binary"]) if s else None
+    binary = adapters.find_binary(s["binary"]) if s else None
     started = _now()
     if not binary or _real_tool_in_test(binary):
         _write(root, name, {"state": "failed", "started_at": started, "beat_at": _now()})
@@ -626,6 +625,7 @@ def work(root: Path, name: str) -> int:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             cwd=Path(os.path.realpath(tempfile.gettempdir())),
+            env=adapters.with_binary_dir(dict(os.environ), [binary]),
             # the tool leads its OWN process group, its pid is kept in the state: a SIGTERM to the worker ends
             # the tool first (below), and when the worker was SIGKILLed the next start / status / close ends
             # the group (_reap), so no sign-in is left running
