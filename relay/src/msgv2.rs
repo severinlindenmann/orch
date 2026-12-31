@@ -1510,7 +1510,9 @@ pub fn push_group(m: &Value) -> Option<Value> {
             g["members"].as_array()?.iter().find(|x| x["ws"] == by)?,
         )
     };
-    Some(json!({"title": title.as_str()?, "ws": who["ws"].as_str()?, "name": who["name"].as_str()?}))
+    Some(
+        json!({"title": title.as_str()?, "ws": who["ws"].as_str()?, "name": who["name"].as_str()?}),
+    )
 }
 
 /// The message says nothing beyond its summary that a push may not carry (§4.6). An allowlist: the routing

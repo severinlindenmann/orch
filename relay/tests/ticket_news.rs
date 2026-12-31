@@ -306,7 +306,11 @@ async fn a_members_line_rings_with_the_signed_names() {
         json!({"sig_v": 1, "key_id": orch_relay::msgsig::key_id(k.verifying_key().as_bytes()),
             "signed": b64(&signed), "sig": b64(&sig.to_bytes())})
     };
-    for (said, rides) in [(Some("Archive"), true), (Some("Your bank"), false), (None, false)] {
+    for (said, rides) in [
+        (Some("Archive"), true),
+        (Some("Your bank"), false),
+        (None, false),
+    ] {
         let x = setup().await;
         let key = json!({"alg": "ed25519", "public_key": b64(k.verifying_key().as_bytes())});
         let (s, v) =
@@ -319,9 +323,12 @@ async fn a_members_line_rings_with_the_signed_names() {
         let mut m = snapshot(&x.ws, 2, "active", json!([a]));
         m["created_at"] = util::fmt_time(util::now()).into();
         let copy = said.map(|name| {
-            seal("push", &json!({"schema": "orch.push/1", "id": m["id"], "from": m["from"],
+            seal(
+                "push",
+                &json!({"schema": "orch.push/1", "id": m["id"], "from": m["from"],
                 "created_at": m["created_at"], "kind": "state",
-                "group": {"title": "Pots", "ws": "ws_archive001", "name": name}}))
+                "group": {"title": "Pots", "ws": "ws_archive001", "name": name}}),
+            )
         });
         m["envelope"] = seal("msg", &m);
         if let Some(c) = &copy {
@@ -333,7 +340,10 @@ async fn a_members_line_rings_with_the_signed_names() {
         assert_eq!(sent[0]["news"], 1);
         let want = if rides { copy.unwrap() } else { Value::Null };
         assert_eq!(sent[0]["envelope"], want, "{said:?}");
-        assert_eq!(sent[0]["aps"]["alert"]["title"], "Pilatus", "the relay's own title stays");
+        assert_eq!(
+            sent[0]["aps"]["alert"]["title"], "Pilatus",
+            "the relay's own title stays"
+        );
         assert!(!sent[0].to_string().contains("supplier"));
     }
 }
