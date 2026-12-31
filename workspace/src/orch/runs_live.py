@@ -913,6 +913,8 @@ def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False, phone: 
     phone (ORCH-6910): the start takes no new place, but looks at its own ceiling (phone_room) here."""
     if phone:
         with procs.file_lock(runs.run_dir(root) / "auto.lock") as got:
+            if by in MANAGED:
+                refuse_managed(root, tid, by)  # off or paused since the start was asked for
             if not (got and phone_room(root)):
                 why = "as many extra helpers as a phone message may start are at work"
                 queue(why)

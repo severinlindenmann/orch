@@ -198,3 +198,12 @@ def test_the_ceiling_is_looked_at_again_when_the_place_is_taken(proj, run, calm,
     ):
         pass
     assert queued
+
+
+def test_a_managed_start_is_still_checked_when_it_takes_an_extra_place(proj, run, calm, monkeypatch):
+    tid = _new_phone_ticket(proj, run)
+    seen = []
+    monkeypatch.setattr(runs_live, "refuse_managed", lambda root, t, by: seen.append(by))
+    with runs_live.auto_place(proj, tid, runs_live.MANAGER_BY, lambda why: None, phone=True):
+        pass
+    assert seen == [runs_live.MANAGER_BY]

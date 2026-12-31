@@ -718,7 +718,8 @@ def phone_waiting(root: Path, tid: str) -> bool:
         worked = [r for r in t.get("runs") or [] if isinstance(r, dict)]
         for q in t.get("questions") or []:
             at = q.get("answered_at")
-            if q.get("via") == "phone" and q.get("answer") is not None and fresh(at):
+            person = str(q.get("answered_by") or "").startswith("human:")
+            if person and q.get("via") == "phone" and q.get("answer") is not None and fresh(at):
                 # a helper that was there at or after the answer has had it
                 if all(r.get("ended") and _ts(r["ended"]) < _ts(at) for r in worked):
                     return True
