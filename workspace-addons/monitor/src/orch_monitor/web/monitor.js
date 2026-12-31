@@ -11,7 +11,7 @@
   const $ = id => document.getElementById(id);
   const embedded = window.parent !== window;
   const TONE = {near: 'is-near', full: 'is-full'};
-  const WHAT = {stop: 'Stopped', clean: 'Removed', on: 'Rule turned on', off: 'Rule turned off'};
+  const WHAT = {stop: 'Stopped', lower: 'Slowed down', raise: 'Full speed again', clean: 'Removed', on: 'Rule turned on', off: 'Rule turned off'};
   let model = null, busy = false, sel = null, seenAt = 0, span = 'hour';
   const SPANS = [['hour', 'Hour', 'Last hour'], ['day', 'Day', 'Last 24 hours'], ['month', 'Month', 'Last 30 days']];
 
@@ -175,7 +175,7 @@
   function helpersCard(hp, name) {
     const rows = hp.rows.map(r => h('div', {className: 'mon-ticket'},
       h('div', null, h('h3', {className: 'truncate'}, ticketLink(r.ticket, r.title)),
-        h('p', {className: 'meta', text: r.programs + (r.left_over ? ' · left over, its run ended' : '')})),
+        h('p', {className: 'meta', text: r.programs + (r.left_over ? ' · left over, its run ended' : '') + (r.note ? ' · ' + r.note : '')})),
       r.action ? button(r.action, 'btn outline sm') : h('span', {className: 'meta nowrap', text: r.since ? 'since ' + stamp(r.since) : ''}),
       h('div', {className: 'mon-bars'}, r.bars.map(meter))));
     if (!rows.length) rows.push(h('div', {className: 'mon-ticket'}, h('p', {className: 'muted', text: 'No helper works on ' + (name || 'this computer') + ' now.'})));

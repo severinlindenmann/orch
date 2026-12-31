@@ -1722,6 +1722,29 @@ def set_ios_builds(root: Path, value: str) -> str:
     return v
 
 
+HELPERS_PRIORITY = ("normal", "low")
+
+
+def helpers_priority(root: Path | None) -> str:
+    """[workspace] helpers_priority = "low": the helpers of this workspace, and all they start, get the
+    processor after other programs (orch.normalprio.step_back). "normal" (the default): like any program."""
+    if root is None:
+        return "normal"
+    try:
+        v = (read(root).get("workspace") or {}).get("helpers_priority")
+    except Refused:
+        return "normal"
+    return v if v in HELPERS_PRIORITY else "normal"
+
+
+def set_helpers_priority(root: Path, value: str) -> str:
+    v = (value or "").strip().lower()
+    if v not in HELPERS_PRIORITY:
+        raise Refused("Use low (this workspace's helpers give way to other programs) or normal.")
+    set_key(root, "workspace", "helpers_priority", v if v == "low" else None)
+    return v
+
+
 # ---- who set the workspace profile (name, description, tags)
 # Kept per machine in the orch home, keyed by the workspace's real path, like the look's `look_set_by`: an
 # agent that edits config.toml cannot fake "agent" to unlock a person's choice.

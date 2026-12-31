@@ -144,6 +144,7 @@ live_idle_minutes = 60      # default 60: a live session idle this long, or on a
 live_max = 4                # default: no line = no limit; 2 to 20 = that many helpers at once, the next waits in line (Settings > Limits > Never more than)
 auto_max = 3                # default 3 (1 to 20): helpers orch starts by itself at once; the next waits in line (below)
 background_max = 4          # default 4 (1 to 64): background tasks orch itself runs at once in this workspace (below)
+helpers_priority = "low"    # default no line = normal: with low, helpers and all they start give way to other programs (macOS utility clamp, Linux nice 10; starts from then on; only a person changes it, ORCH-6863)
 background_load = 1.5       # default 1.5: orch starts no background task while the 1-minute load per processor core is over this
 
 [agents.my-agent]

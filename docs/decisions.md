@@ -755,3 +755,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-30 (ORCH-6770, manager): **a Merge click never throws away a merge queue group that is being checked.** When both
   change the same files, the queue takes the click and merges that pull request right after the group; the ticket says
   so. Any other click merges at once, as before. What is merged was still checked together.
+- 2026-12-31 (ORCH-6863, asked by Management, owner's answers on the ticket): **slow a heavy program down before
+  stopping it, and let a workspace's helpers give way.** Monitor's `lower` uses the macOS background band, the only
+  priority a normal user can give back from outside; Linux and Windows keep tell, suggest and stop. The undo never
+  follows the rule's own number. `workspace.helpers_priority = low` (off by default, only a person) starts helper runs
+  through the macOS utility clamp or Linux nice 10, never the band (ORCH-3615). One switch, not three levels.

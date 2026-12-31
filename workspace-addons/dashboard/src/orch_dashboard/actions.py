@@ -980,6 +980,7 @@ SETTING_NUMBERS = {
 }
 SETTING_CHOICES = {
     "workspace.ios_builds": ("ci", "here"),
+    "workspace.helpers_priority": ("low", "normal"),
     "workflow.reviewer_answers": ("on", "off"),
     "workflow.reviewer_look": ("on", "off"),
     "workflow.decision_first": ("on", "off"),
