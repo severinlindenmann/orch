@@ -103,6 +103,18 @@ def _typed(folder):
     return f'"{folder}"' if os.name == "nt" else shlex.quote(str(folder))
 
 
+def back_line(folder):
+    """What a person runs in an empty folder of a new computer (ORCH-6912): one line, so nothing of it is taken as
+    the answer to a question of the step before. `;` works in every shell orch is installed from. On Windows that is
+    PowerShell, which reads a $ inside "...", so there the folder stands in '...'. None: a name no line can hold."""
+    if not str(folder).isprintable():
+        return None
+    # PowerShell takes the curly quotes for a ' too
+    windows = "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(folder)) + "'"
+    typed = windows if os.name == "nt" else shlex.quote(str(folder))
+    return f"orch init --no-starter; orch addon add sync; orch sync copy restore {typed}"
+
+
 def _no_key(folder):
     """On, but .orch/secrets did not come along: the workspace folder was moved without it."""
     return NotThere(
