@@ -199,7 +199,7 @@ function reachCheck(name) {
 
 // Before the first customer. The way to the customer's computer is the relay: without one, connecting it is the step.
 function reachFirst() {
-  const relay = array(state?.settings?.addons).some(a => a && a.name === 'relay' && a.active === true && a.detail?.connected === true);
+  const phone = addons().find(a => a.dashboard?.panel === 'phone'), relay = !!phone && relayInfo(phone).connected;  // as the Phone page
   const step = relay ? button('Add customer computer', 'outline sm', reachAdd)
     : h('a', {className:'btn outline sm', href:'#settings/phone', 'data-key':'reach-relay'}, 'Open Relay settings');
   if (relay) { step.dataset.key = 'reach-add'; step.disabled = settingsBusy.has('reach'); }

@@ -6,6 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-reach.js'), 'utf8');
+// the page's own reading of the relay connection (settings.js), not a copy of it
+const relayInfo = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8').match(/^function relayInfo[^]*?^}\n/m)[0];
 
 const OK = {customer:'Muster AG', joined:true, checked:true, answers:true, last_seen:'2026-12-28T10:00:00Z', ok_until:'2027-12-01', ok_counts:true, ok_from:'Petra Keller',
   ok_date:'2026-12-02', ok_name:'ok.pdf', ok_back_ms:null, addresses:['db.intern:5432'], computer:'werk-pc-2', switch:{on:true, since:'2026-12-22T08:00:00Z'}, code_a:null};
@@ -16,7 +18,8 @@ function page({customers = [], allowed = [], commands = [], away = null, on = tr
     settingsAskedJustNow:() => false, settingsTab:'computers', route:() => ({kind:'settings'}), render() {}, clearTimeout() {}, tickets:() => tickets, clean:s => String(s || ''), spareForm:(...a) => forms.push(a), settingsLoadFailed:(k, t) => t + ' Try again', settingsSend:async (...a) => { sent.push(a); return {ok:true}; }, setTimeout:() => 0, document:{visibilityState:'visible'}, age:() => 'just now',
     window:{orch:{toast() {}}, DashHelpers:{ticketKey:t => t.key}, UI:{stamp:(v, o) => (o ? 'day ' : 'time ') + v}}, state:{settings:{addons:[{name:'network-reach', active:on}, {name:'relay', active:true, detail:{connected:relay}}]}},
     fetch:async url => { asked.push(url); return {ok:!fail, json:async () => owner_only ? {owner_only} : {customers, allowed, commands, away}}; }});
-  vm.runInContext(src, ctx);
+  ctx.addons = () => [{name:'relay', dashboard:{panel:'phone'}}];
+  vm.runInContext(relayInfo + src, ctx);
   const text = n => n == null ? '' : Array.isArray(n) ? n.map(text).join(' ') : typeof n === 'object' ? text(n.kids) : String(n);
   const find = (n, key) => n == null || typeof n !== 'object' ? null : n.dataset?.key === key ? n : array(n).concat(array(n.kids)).map(k => find(k, key)).find(Boolean) || null;
   const array = v => Array.isArray(v) ? v : [];
