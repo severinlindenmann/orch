@@ -97,11 +97,16 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
   such a line until it updates. A `file` from before without it is
   not sent to a member who joins later; the host says so. An older host leaves it out for files and answers: those are
   refused as "needs an orch update". An older member already takes a file that carries it.
+  **A writer nobody accepted yet** (ORCH-6634) is let in from its first line when this workspace's admin lets it send
+  texts here (`accepts_from.text`, not another company's workspace) and the envelope is of the key the relay lists for
+  it: both read from the copy in the guarded orch home, never from `workspaces.json`. That is the rule of a direct first
+  message. A writer that is not linked with this workspace, a changed key and a contact taken back stay held.
 - **`body.own_seq: true`** (**NEW**, optional, host → member only): the sender's own message still takes a group `seq`,
   so the host sends the sending member (only a `ws_` member; never to `phones`, never for its own or a phone's text) a
   **stub**: a `text` to `to = origin.from` with the same `group` (+ `seq`), `origin`, `by`, the text, `update.kind:
   note` (quiet) and `id` = the fan-out id of (host, origin.id, that member). The member steps over that `seq` in its
-  order and never shows the stub (it sent the message itself). An older member that does not know the field keeps it as
+  order and never shows the stub's words (it sent the message itself): its page shows its own kept copy, as "You", at that
+  `seq` (ORCH-6634). An older member that does not know the field keeps it as
   an ordinary group text by itself (its own name, quiet) and stays in order. This holds because an older member checks
   incoming group messages only with its built-in rules (`receive_errors`), which ignore unknown body fields and do
   not reject `origin.from` = the receiver. It runs no JSON Schema on incoming messages. In the old

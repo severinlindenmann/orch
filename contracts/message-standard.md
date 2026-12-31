@@ -638,7 +638,8 @@ an earlier section says otherwise.
 - **One device feed** for phones and the browser app: `GET /v1/feed?after=&limit=` and the live stream
   `GET /v1/feed/live` (relay-api.md). A device sees the rows it is a target of, oldest first in store order, filtered
   by its workspace list as it is at read time, only rows stored since it was paired (`ms_feed`; for a
-  web app browser: since the first phone or browser of its person, relay-api.md "What a browser reads"). The cursor is the
+  web app browser: since the first phone or browser of its person, relay-api.md "What a browser reads") and every
+  request that was still open then, with its pictures (ORCH-6634): a new person sees what waits. The cursor is the
   relay's store position, never a time.
 - Workspaces keep `/v1/inbox` and ack, for items to them, their chats, and the state of items they own or are in.
 

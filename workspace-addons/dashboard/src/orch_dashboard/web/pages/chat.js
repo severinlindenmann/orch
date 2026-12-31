@@ -45,7 +45,7 @@ function chatHostedGroup(g) {
 }
 function chatJoinedGroup(g) {
   const members = chatGroupMembers(g.members), nameOf = ws => clean(members.find(m => m.ws === ws)?.name);
-  const messages = chatObjects(g.log).map(x => ({id:x.id, at:x.at, by:'ws', name:clean(x.shown), text:x.text || '',
+  const messages = chatObjects(g.log).map(x => ({id:x.id, at:x.at, by:x.mine === true ? 'you' : 'ws', name:x.mine === true ? 'You' : clean(x.shown), text:x.text || '',
     group_event:x.event ? {...x.event, name:x.event.name || nameOf(x.event.ws)} : null, task:x.task ? {...x.task, name:nameOf(x.task.ws) || 'Workspace'} : null,
     share:x.file ? {kind:'file', title:x.file.title || x.file.name, name:x.file.name} : null}));
   const last = messages.filter(m => m.text).pop(), card = g.card, times = chatTimes([...chatObjects(g.members).map(m => m.joined_at), ...messages.map(m => m.at)]);

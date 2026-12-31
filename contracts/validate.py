@@ -2473,11 +2473,15 @@ def ms_fanout_targets(c):
 
 def ms_feed(c):
     """§12.2: one device's feed = the stored rows it is a target of, in the relay's store order, after the cursor,
-    filtered by its list as it is now, only rows stored since it was paired. `next` is the cursor to send back."""
+    filtered by its list as it is now, only rows stored since it was paired and the questions still open then
+    (ORCH-6634). `next` is the cursor to send back."""
     dev = c["device"]
     rows = []
+    settled = {m["state"]["of"] for m in c["rows"][:dev.get("since", 1) - 1]
+               if m["kind"] == "state" and m["subtype"] == "item" and m["state"]["value"] != "open"}
     for n, m in enumerate(c["rows"], start=1):
-        if n <= c.get("after", 0) or n < dev.get("since", 1):
+        still_open = m["kind"] == "request" and m["id"] not in settled
+        if n <= c.get("after", 0) or (n < dev.get("since", 1) and not still_open):
             continue
         t = ms_fanout_targets({**c, "devices": [dev], "message": m})
         if not isinstance(t, str) and dev["id"] in t["feeds"]:

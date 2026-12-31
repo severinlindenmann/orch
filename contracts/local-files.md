@@ -45,6 +45,8 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
     publish.json                  {"url": "https://publish.severin.io", "workspace": "ws_…", "token": "orp_…"}
     relay.json                    {"url": "https://relay.severin.io", "workspace": "ws_…"}: no token; the token lives only in the
                                   relay record in the guarded orch home (human-proof.md, relay.connect)
+    relay-earlier.json            {"schema": "orch.relay-earlier/1", "links": [{url, workspace}]}: the ids this workspace had before
+                                  (at most 8), so what waited in the outbox goes out under the new link (relay_relink)
     allows.json                   {"given": [{token, peer, kind, key, mode, message_id, used}], "received": [{token, peer, kind, key}],
                                    "grants": [{id, sender, receiver, action, scope, created_by, created_at, expires_at?, taken_back_at?, taken_back_by?}]}
                                   (grants = the Always list, message-standard.md §5.5: `orch relay always`; a taken-back v1 permanent allow

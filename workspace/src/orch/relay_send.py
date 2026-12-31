@@ -494,6 +494,12 @@ def _flush_outbox(root: Path) -> tuple[dict, dict[str, Refused]]:
                     res["dropped"].append({"id": m["id"], "reason": why})
                     procs.unlink(p)
                     continue
+                from orch import relay_relink
+
+                if (fresh := relay_relink.remake(root, msg)) is not None:  # linked again (ORCH-6634)
+                    raw = json.dumps(fresh).encode("utf-8")
+                    _replace_outbox(p, raw)
+                    msg = fresh
                 # every field, as decoded (escapes, signed bytes)
                 relay.scan_outgoing(root, _for_scan(root, _scan_view(msg), msg.get("to")))
                 from orch import msgtrust

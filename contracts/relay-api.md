@@ -146,6 +146,8 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   text or file about an open ticket has had no answer from that workspace for 3 days.
   Once that workspace has written on the ticket (or the message replies to one of its messages), only a message with
   a question mark in its words is waited on: a closing thank-you never becomes a question (ORCH-5079).
+  A ticket that waits on a workspace that left this workspace's list more than 10 minutes ago asks at once, with "Go on
+  without <name>" and "Keep waiting" (ORCH-6634); a list without any workspace says nothing.
 
 ### Where a request stands (ORCH-6261)
 
@@ -1299,7 +1301,8 @@ relay sets it itself, with a per-process MAC). A bearer token of a `web` device 
 
 **What a browser reads (ORCH-4940).** A phone reads broadcasts stored since it paired, what was sent to it and its own
 texts. A web app browser reads what any phone or web app browser of the **same person** could read: broadcasts and
-feed rows since the first of them, texts sent to any of them, and the texts and files any of them sent. So signing out
+feed rows since the first of them, texts sent to any of them, and the texts and files any of them sent. Every device
+also reads, on `/v1/feed*`, the questions that were still open when it came (message-standard.md §12.2, ORCH-6634). So signing out
 and in again shows the same chats and tickets. This holds for `/v1/phone/messages`, `/items`, `/updates`, `/blobs/<id>`,
 `/speech/<id>`, the `reply_to` of `/v1/phone/send` and `/v1/feed*`. The workspace list is still the person's rights at
 read time: no right, nothing. In `/v1/phone/messages` a `from` that is a `ph_…` id is always the person's own device.

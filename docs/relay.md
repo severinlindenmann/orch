@@ -344,7 +344,12 @@ it asks. A new request past it waits in the Inbox when that workspace may give t
 
 Nobody answered yet? The request stays on the receiving side's Home and in Review until a person answers it. On the
 asking side, when the message was sent for a ticket that is still open, orch asks its person once after 3 days
-("No answer from ... What now?").
+("No answer from ... What now?"). When the ticket waits on a workspace the admin took away, it asks after 10 minutes: "... is
+no longer linked with this workspace, so no answer will come", with "Go on without ..." (ORCH-6634).
+
+Linked again by the admin (a new access key for the same relay)? What was still waiting to go out is sent under the new
+link, with the same words (ORCH-6634). Only a line for a group and a message written for another relay do not go: Chat
+shows them as Not sent, with the reason.
 
 Cards asked before this keep their words: Work on it = Do it; No, just answer them (and any typed words) = Answer
 only, so that answer also waits for Send. A phone's Discard from an older app still closes the question and tells

@@ -44,6 +44,7 @@ SEQ_JUMP = 1000  # a forward jump bigger than this is a gap skip, never expanded
 BUF_MAX = 50  # group messages kept per group while an earlier one is missing
 BUF_TIMEOUT_S = 600  # a quiet group: skip a gap after 10 minutes
 OWN_KEEP_S = 2 * BUF_TIMEOUT_S  # own sends remembered for rule 2, which runs only at the gap timeout
+SHOWN_LINES = 50  # the newest lines of a joined group our page shows
 STUB_HOSTS_KEEP = 64  # hosts known to send own_seq stubs (rule 2 is off for them)
 BUF_BYTES_MAX = 256 * 1024  # bytes of buffered (reduced) messages per group
 MAX_OPEN_GROUPS_PER_HOST = 20
@@ -3543,14 +3544,58 @@ def _drain(st: dict, j: dict, me: str) -> None:
         j["own_seqs"] = [x for x in j["own_seqs"] if x >= j["next_seq"]]
 
 
-def _own_sent(j: dict, msg: dict | None) -> None:
+def _own_sent(j: dict, msg: dict | None, show: bool = True) -> None:
     """Remember a group message we sent to the host (its id becomes the origin.id of the seq it takes), for
     rule 2 with a host that sends no `own_seq` stub. Kept 20 minutes at most (rule 2 runs only once a gap is
-    10 minutes old): a message the host refused is never numbered and must not linger."""
+    10 minutes old): a message the host refused is never numbered and must not linger. `show`: our page shows
+    it as our own line (not a note orch writes by itself)."""
     if isinstance(msg, dict) and isinstance(msg.get("id"), str):
+        if show:
+            _keep_mine(j, msg)
         now = _now_epoch()
         keep = [x for x in j.get("own", []) if now - x["at"] < OWN_KEEP_S][-(BUF_MAX - 1) :]
         j["own"] = [*keep, {"id": msg["id"], "at": now}]
+
+
+def _keep_mine(j: dict, msg: dict) -> None:
+    """ORCH-6634: our own line, kept as we sent it, so our page of the group shows it as "You". The host's
+    stub only gives it its number: its words are the host's and are never shown. Beside the log, not in it:
+    the log is what came in, and the order and the state are read from that."""
+    b = msg.get("body") if isinstance(msg.get("body"), dict) else {}
+    typ = msg.get("type")
+    item = {
+        "id": msg["id"],
+        "seq": None,
+        "type": typ,
+        "at": _opt(TIME_RE, msg.get("created_at")),
+        "by": msg.get("from"),
+        "shown": "You",
+        "mine": True,
+        "authority": False,
+        "text": clean_untrusted(str(b.get("answer" if typ == "answer" else "text") or ""), TEXT_MAX),
+    }
+    if isinstance(b.get("task"), dict):
+        item["task"] = _c_task(b["task"])
+    if typ == "file":
+        title = (b.get("share") or {}).get("title")
+        item["file"] = {**{k: b.get(k) for k in ("blob_id", "name", "size", "sha256")}, "title": title}
+    j["mine"] = [*(x for x in j.get("mine", []) if x["id"] != msg["id"]), item][-SHOWN_LINES:]
+
+
+def _with_mine(j: dict) -> list[dict]:
+    """The newest lines of the group for our page: what came in, with our own lines in their place. One the
+    host has not numbered yet stands by its time."""
+    out = list(j["log"])
+    for mine in j.get("mine", []):
+        at, seq = str(mine.get("at") or ""), mine.get("seq")
+
+        def later(x, at=at, seq=seq):
+            if isinstance(seq, int) and isinstance(x.get("seq"), int):
+                return x["seq"] > seq
+            return str(x.get("at") or "") > at
+
+        out.insert(next((i for i, x in enumerate(out) if later(x)), len(out)), mine)
+    return out[-SHOWN_LINES:]
 
 
 def _stub_host(st: dict, j: dict) -> bool:
@@ -3594,6 +3639,8 @@ def _own_seq(st: dict, j: dict, m: dict, me: str, seq: int) -> dict:
     if j["host"] not in st.setdefault("stub_hosts", []):
         st["stub_hosts"] = [*st["stub_hosts"], j["host"]][-STUB_HOSTS_KEEP:]
     j["own"] = [x for x in j.get("own", []) if x["id"] != o.get("id")]
+    if "mine" in j:
+        j["mine"] = [{**x, "seq": seq} if x["id"] == o.get("id") else x for x in j["mine"]]
     nxt = j["next_seq"]
     if seq >= nxt and seq - (nxt - 1) <= SEQ_JUMP:
         j["own_seqs"] = sorted({*j.get("own_seqs", []), seq})[:BUF_MAX]  # the nearest ones matter
@@ -4361,7 +4408,7 @@ def view(root: Path) -> dict:
                 "card": j.get("card"),
                 "chat_before": j.get("chat_before"),
                 "seq_max": j.get("seq_max", 0),
-                "log": j["log"][-50:],
+                "log": _with_mine(j),
             }
         )
     return {"hosted": hosted, "joined": joined}

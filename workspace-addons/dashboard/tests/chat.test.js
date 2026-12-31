@@ -228,6 +228,18 @@ test('the list: Chat with New chat, your helper pinned on top with its dot, then
   assert.ok(text.indexOf('Groups') < text.indexOf('Finished groups'));
   assert.doesNotMatch(text, /This workspace|Other workspaces|Earlier/);
 });
+// ORCH-6634
+test('a group another workspace leads shows our own lines as You', () => {
+  const c = context();
+  const g = c.chatJoinedGroup({id:'g1', host:'ws_a', title:'Launch', members:[{ws:'ws_a', name:'Sales', host:true}, {ws:'ws_me', name:'Studio'}], log:[
+    {id:'x', seq:1, by:'ws_a', shown:'Sales helper', text:'How many lamps?', at:'2026-11-01T10:00:00Z'},
+    {id:'y', seq:2, by:'ws_me', shown:'You', mine:true, text:'Three', at:'2026-11-01T10:01:00Z'},
+    {id:'z', seq:3, by:'ws_a', shown:'Sales helper', mine:'yes', text:'Thanks', at:'2026-11-01T10:02:00Z'}]});
+  assert.deepEqual(g.messages.map(m => [m.by, m.name]).join('|'), 'ws,Sales helper|you,You|ws,Sales helper');
+  const row = c.chatMessage(g.messages[1], g.messages[0], g, 1, true, 1);
+  assert.match(row.attrs.className, /chat-out/);
+  assert.match(row.textContent, /You.*Three/);
+});
 test('the status line under Your helper: ready, working on a ticket, not running with Start helper, stopped with a fix', () => {
   const c = context();
   const line = () => nodes(c.chatHeader(null), n => n.attrs?.['data-key'] === 'helper-status')[0];

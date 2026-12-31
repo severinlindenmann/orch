@@ -170,6 +170,9 @@ def connect(root: Path, url: str, workspace: str, token: str) -> tuple[dict, str
         who = net.connect_service(root, "relay", "orch-relay", url, workspace, token, "orn_")
         connected = True
         _away_path(root).unlink(missing_ok=True)  # what the last relay did not answer says nothing here
+        from orch import relay_relink
+
+        relay_relink.note(root, before)  # what still waits names the id from before (ORCH-6634)
     finally:
         if connected or net.read_json(secrets / "relay.json", None) != before:
             (secrets / "policy.json").unlink(missing_ok=True)
@@ -1261,12 +1264,13 @@ _PASSED_ON = re.compile(r"Passed on to (Chat|a ticket|[A-Z0-9]{2,4}-[1-9][0-9]{0
 def receipts(root: Path) -> dict:
     """{given: {<their message>: at}, got: {<our message>: {state, where, at}},
     asked: {<ticket>/<workspace>: {message, question, at}}, declined: {<their task>: at},
-    read: {<workspace>: {id, at, read_at}}} (ORCH-3017: read up to our message `id`, sent `at`)."""
+    read: {<workspace>: {id, at, read_at}}} (ORCH-3017: read up to our message `id`, sent `at`),
+    gone: {<workspace>: since when it is no longer linked with this one} (ORCH-6634, relay_gone)."""
     data = net.read_json(root.joinpath(".orch", *RECEIPTS), {})
     data = data if isinstance(data, dict) else {}
     return {
         k: data[k] if isinstance(data.get(k), dict) else {}
-        for k in ("given", "got", "asked", "declined", "read", "request")
+        for k in ("given", "got", "asked", "declined", "read", "request", "gone")
     }
 
 
@@ -1787,16 +1791,23 @@ def no_answer(root: Path) -> list[dict]:
 
 def ask_no_answer(root: Path) -> list[str]:
     """A missing answer becomes ONE question for the person on the ticket the message was about (instead of
-    a helper looking again and again), once per message. Returns the ticket ids asked on."""
+    a helper looking again and again), once per message. A ticket that waits on a workspace the admin took
+    away is asked about at once, in its own words (relay_gone). Returns the ticket ids asked on."""
+    from orch import relay_gone
+
     due = no_answer(root)
-    if not due:
+    if not due and not relay_gone.unlinked(root) and not receipts(root)["gone"]:
         return []
     asked_on = []
     with locked(root):
+        gone = relay_gone.mark(root)
+        first = relay_gone.waits_on(root, gone)
+        due = first + [e for e in due if e["id"] not in {x["id"] for x in first}]
         asked = receipts(root)["asked"]
         for e in due:
             key = f"{e['ticket']}/{e['to']}"
-            if (asked.get(key) or {}).get("message") == e["id"]:
+            before = asked.get(key) or {}
+            if before.get("message") == e["id"] and (e["to"] not in gone or before.get("gone")):
                 continue
             try:
                 t = tickets.load(root, e["ticket"])
@@ -1816,7 +1827,16 @@ def ask_no_answer(root: Path) -> list[str]:
                     # asked under it (their answer would tell the helper to take that question back); it gets
                     # its own question once that one is closed
                     continue
-                if qid is None:  # one such question per ticket at a time
+                if qid is not None and e["to"] in gone:
+                    continue  # the third day's question is still open: this one comes once it is answered
+                if qid is None and e["to"] in gone and e.get("to_name"):
+                    text, options, best = relay_gone.question(e)
+                    _, q = tickets.ask(
+                        root, e["ticket"], text, options, best, RECEIPT_BY, kind=NO_ANSWER_KIND
+                    )
+                    qid = q["id"]
+                    asked_on.append(e["ticket"])
+                elif qid is None:  # one such question per ticket at a time
                     who = _shown_name(root, e["to"], "the other workspace")
                     said = _line(e.get("preview") or "", 120)
                     got = receipt_label(receipts(root)["got"].get(e["id"]))
@@ -1840,6 +1860,8 @@ def ask_no_answer(root: Path) -> list[str]:
 
             def keep(data, key=key, e=e, qid=qid):
                 data["asked"][key] = {"message": e["id"], "question": qid, "at": tickets.now()}
+                if e["to"] in gone:
+                    data["asked"][key]["gone"] = True
 
             _receipts_edit(root, keep)
     return asked_on

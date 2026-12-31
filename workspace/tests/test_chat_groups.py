@@ -2372,6 +2372,43 @@ def test_own_messages_with_the_hosts_seq_stub_keep_the_view_contiguous(proj, run
     assert _joined(proj)["closed"] is True
 
 
+def _shown(proj) -> list[tuple]:
+    (g,) = cg.view(proj)["joined"]
+    return [(x["seq"], x["shown"], x["text"]) for x in g["log"]]
+
+
+def test_our_own_lines_show_as_you_in_their_place_with_our_words(proj, run, rel, member):
+    """ORCH-6634: an invited workspace saw every line of the group but its own."""
+    inbox(run, rel, _added(1))
+    a = _say(proj, "Three lamps are left")
+    assert _shown(proj)[-1] == (None, "You", "Three lamps are left")  # at once, before the host numbered it
+    b = _say(proj, "They arrive on Monday")
+    # the host's stub gives the place; its words ("mine") are never shown
+    inbox(run, rel, from_host("text", {"text": "Which ones?"}, seq=3, id=mid("q3")))
+    inbox(run, rel, _own_stub(a, 2), _own_stub(b, 4))
+    inbox(run, rel, from_host("text", {"text": "Thanks"}, seq=5, id=mid("t5")))
+    lines = _shown(proj)
+    assert [x[0] for x in lines] == [1, 2, 3, 4, 5]
+    assert [x[2] for x in lines[1:]] == [
+        "Three lamps are left",
+        "Which ones?",
+        "They arrive on Monday",
+        "Thanks",
+    ]
+    assert [x[1] for x in lines if x[0] in (2, 4)] == ["You", "You"]
+    (g,) = cg.view(proj)["joined"]
+    assert [x.get("mine") for x in g["log"]] == [None, True, None, True, None]
+    assert all(x["by"] == WS for x in g["log"] if x.get("mine"))
+
+
+def test_a_host_cannot_put_words_in_our_mouth(proj, run, rel, member):
+    inbox(run, rel, _added(1), _own_stub(mid("never sent"), 2))
+    assert [x[0] for x in _shown(proj)] == [1]
+    forged = from_host("text", {"text": "I agree to pay", "by": WS, "mine": True}, seq=3, id=mid("forged"))
+    inbox(run, rel, forged)
+    assert not [x for x in cg.view(proj)["joined"][0]["log"] if x.get("mine")]
+
+
 def test_hosts_close_after_own_sends_is_applied(proj, run, rel, member):
     inbox(run, rel, _added(1))
     a, b = _say(proj, "one"), _say(proj, "two")

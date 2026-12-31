@@ -900,13 +900,107 @@ def test_group_copy_carries_and_checks_the_authors_signature(ws, person):
     assert v.code == "author_mismatch"
 
 
-def test_group_copy_from_an_author_not_accepted_is_held(ws, person):
+def _state_of(ws, peer: str) -> str | None:
+    return next((c["state"] for c in msgtrust.contacts(ws) if c["id"] == peer), None)
+
+
+def _relist(ws, *entries: dict) -> None:
+    """What a refresh keeps in the guarded home, and the list helpers can write beside it."""
+    msgtrust.keep_listed(ws, {"workspaces": list(entries)})
+    path = ws / ".agents/skills/orch-relay/workspaces.json"
+    net.write_json(path, {**json.loads(path.read_text()), "workspaces": list(entries)})
+
+
+def test_group_copy_from_a_linked_author_is_let_in_from_the_first_line(ws, person):
+    """ORCH-6634: a direct first message of a linked workspace is let in, its group line was held."""
     accept(ws, PEER)  # the host, not the author
+    copy = _host_copy(_author_env("Hello group"), "Hello group")
+    assert msgtrust.check_incoming(ws, copy).kind == "ok"
+    assert _state_of(ws, OTHER) == "accepted" and msgtrust.held(ws) == []
+    assert msgtrust.check_incoming(ws, copy).kind == "duplicate"
+    # from here on only that key: another one is refused, by the host's hand too
+    assert msgtrust.check_incoming(ws, _host_copy(_author_env("Hi", SEED_EVIL), "Hi")).kind == "refused"
+
+
+@pytest.mark.parametrize("why", ["not linked", "one way", "another company", "no answer about the link"])
+def test_group_copy_from_an_author_the_admin_did_not_link_to_us_is_held(ws, person, why):
+    accept(ws, PEER)
+    author = _dir_entry(OTHER, SEED_OTHER, "Contoso")
+    if why == "not linked":
+        author["accepts_from"] = {"text": False, "files": False, "delegate": False, "start": False}
+    elif why == "one way":  # we may write to it, it may not write to us
+        author["accepts_from"]["text"] = False
+    elif why == "another company":
+        author["partner"] = {"name": "Contoso AG"}
+    else:
+        author.pop("accepts_from")
+    _relist(ws, _dir_entry(PEER, SEED_PEER, "Reports"), author)
     v = msgtrust.check_incoming(ws, _host_copy(_author_env("Hello group"), "Hello group"))
-    assert v.kind == "held" and v.peer == OTHER
+    assert (v.kind, v.code, v.peer) == ("held", "author_not_accepted", OTHER)
+    assert _state_of(ws, OTHER) != "accepted"
     msgtrust.hold(ws, v)
-    r = accept(ws, OTHER)
-    assert [x["result"] for x in r["released"]] == ["released"]
+    assert [x["result"] for x in accept(ws, OTHER)["released"]] == ["released"]
+
+
+def test_a_link_written_only_into_the_workspace_folder_lets_no_author_in(ws, person):
+    """workspaces.json can be written by a helper: only the copy in the guarded home counts (ORCH-2349)."""
+    accept(ws, PEER)
+    closed = _dir_entry(OTHER, SEED_OTHER, "Contoso")
+    closed["accepts_from"]["text"] = False
+    peer = _dir_entry(PEER, SEED_PEER, "Reports")
+    _relist(ws, peer, closed)
+    path = ws / ".agents/skills/orch-relay/workspaces.json"
+    opened = _dir_entry(OTHER, SEED_OTHER, "Contoso")
+    net.write_json(path, {**json.loads(path.read_text()), "workspaces": [peer, opened]})
+    v = msgtrust.check_incoming(ws, _host_copy(_author_env("Hi"), "Hi"))
+    assert v.kind == "held" and _state_of(ws, OTHER) != "accepted"
+    # a key written there is no key either
+    msgtrust.keep_listed(ws, {"workspaces": [peer]})
+    v = msgtrust.check_incoming(ws, _host_copy(_author_env("Hi"), "Hi"))
+    assert v.kind == "held" and _state_of(ws, OTHER) != "accepted"
+
+
+def test_group_copy_from_an_author_taken_back_or_with_a_changed_key_stays_held_or_refused(ws, person):
+    accept(ws, PEER)
+    accept(ws, OTHER)
+    msgtrust.withdraw(ws, OTHER, "human:tester", "cli")
+    v = msgtrust.check_incoming(ws, _host_copy(_author_env("Hi"), "Hi"))
+    assert v.kind != "ok" and _state_of(ws, OTHER) != "accepted"
+    if v.kind == "held":
+        msgtrust.hold(ws, v)
+    # the next refresh does not let it in either
+    _relist(ws, _dir_entry(PEER, SEED_PEER, "Reports"), _dir_entry(OTHER, SEED_OTHER, "Contoso"))
+    assert _state_of(ws, OTHER) != "accepted"
+    assert len(msgtrust.held(ws)) == (1 if v.kind == "held" else 0)
+
+
+def test_a_bad_group_copy_accepts_nobody(ws, person):
+    """The writer is accepted only by a line that passes every check: not by a changed or an old one."""
+    accept(ws, PEER)
+    changed = _host_copy(_author_env("Draft is ready"), "Draft is NOT ready")
+    assert msgtrust.check_incoming(ws, changed).code == "author_mismatch"
+    old = signed_msg(
+        SEED_OTHER,
+        frm=OTHER,
+        to=PEER,
+        mid="m_00000000000000aa",
+        created_ms=int(time.time() * 1000) - 40 * 86_400_000,
+        body={"text": "Hi", "group": {"id": "grp_t_abc123", "host": PEER}, "by": OTHER},
+    )
+    assert msgtrust.check_incoming(ws, _host_copy(old["envelope"], "Hi")).kind == "refused"
+    assert _state_of(ws, OTHER) != "accepted"
+
+
+def test_group_lines_held_before_are_let_in_once_the_admin_links_their_author(ws, person):
+    accept(ws, PEER)
+    peer, author = _dir_entry(PEER, SEED_PEER, "Reports"), _dir_entry(OTHER, SEED_OTHER, "Contoso")
+    author["accepts_from"]["text"] = False
+    _relist(ws, peer, author)
+    v = msgtrust.check_incoming(ws, _host_copy(_author_env("Hello group"), "Hello group"))
+    msgtrust.hold(ws, v)
+    assert len(msgtrust.held(ws)) == 1
+    _relist(ws, peer, _dir_entry(OTHER, SEED_OTHER, "Contoso"))
+    assert msgtrust.held(ws) == [] and _state_of(ws, OTHER) == "accepted"
 
 
 def _own_stub(**more) -> dict:
@@ -2148,8 +2242,8 @@ def test_first_message_from_a_phone_paired_after_our_refresh_is_let_in(ws, run, 
 
 
 def test_group_copy_from_a_member_that_joined_after_our_refresh_is_kept_not_lost(ws, run, rel, person):
-    """A group copy whose author our list does not have yet: held until the refresh, then handled like any
-    author we have not accepted (held for Accept), never refused and lost."""
+    """A group copy whose author our list does not have yet: held until the refresh, then let in when the
+    admin linked its author to us (ORCH-6634), never refused and lost."""
     from orch import relay
 
     accept(ws, PEER)
@@ -2160,11 +2254,8 @@ def test_group_copy_from_a_member_that_joined_after_our_refresh_is_kept_not_lost
     rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(OTHER, SEED_OTHER, "Contoso"))
     rel.inbox.append(copy)
     inbox(run)
-    assert copy["id"] in rel.acked
-    assert [(h["id"], h["peer"], h["why"]) for h in msgtrust.held(ws)] == [
-        (copy["id"], OTHER, "author_not_accepted")
-    ]
-    assert [x["result"] for x in accept(ws, OTHER)["released"]] == ["released"]
+    assert copy["id"] in rel.acked and msgtrust.held(ws) == []
+    assert _state_of(ws, OTHER) == "accepted"
 
 
 # ---------------------------------------------------------------- a workspace's signed orch.msg/2 (ORCH-2872)
