@@ -572,7 +572,9 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "On the drafts model a helper builds at least three different drafts, has each one challenged, and shows them side by side."
+    "On the drafts model a helper builds at least three different drafts, has each one challenged, and shows them side by side.",
+    "A running helper changes model in the same conversation, only for that conversation: your own default model stays.",
+    "If it does not go on within a few minutes, orch tells it again, and then starts it again."
    ],
    "related": [
     "new-ticket"
@@ -604,6 +606,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "orch",
      "text": "Fewer helpers than your limit, and the computer not too busy?",
+     "detail": "A message from your iPhone need not wait for the limit: up to 4 more may start, and it is first in line.",
      "decision": true,
      "branch": [
       {
@@ -2123,6 +2126,7 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
+    "On Mac and Linux a helper that a restart of the computer cut goes on by itself, once orch runs again.",
     "A script a helper adds runs only after you press Allow this script.",
     "Fix now changes only the lines shown on the card; a change to what the script runs waits for your Allow again."
    ],
@@ -3217,7 +3221,9 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "On Windows a job runs only while you are signed in at the computer."
+    "On Windows a job runs only while you are signed in at the computer.",
+    "On Mac and Linux a job that ran when the computer restarted is started again. One you stopped stays stopped.",
+    "In the first 10 minutes after the computer started, nothing is asked about a job that fails."
    ],
    "related": [],
    "tech": {

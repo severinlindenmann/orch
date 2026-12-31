@@ -39,6 +39,12 @@ module.exports = {
       await key('copy-last').filter({ hasText: 'Last good copy' }).waitFor();
       await shot('off-with-copy', key('sync-where-says-off'), [[1280, 900], [390, 844]]);
       must(await key('sync-where-says-off').textContent() === 'Only the encrypted copy is kept.', 'Off says no copy is kept while the encrypted copy is on');
+      // ORCH-6912: how to get it back on a new computer, with the whole line to copy
+      const back = key('copy-back');
+      must((await key('copy-back-line').textContent()).endsWith('orch sync copy restore ' + fs.realpathSync(folder)), 'the line does not name the folder');
+      await back.getByRole('button').click();
+      await page.getByText('Copied', { exact: true }).first().waitFor();
+      await shot('get-it-back', back, [[1280, 900], [1920, 1000], [390, 844]]);
       await key('copy-code-show').click();
       await key('copy-code-value').waitFor();
       await page.locator('dialog[open]').getByRole('button', { name: 'Done' }).click();

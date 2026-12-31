@@ -1,0 +1,59 @@
+{
+  "why": "ORCH-6914: a group takes the kinds of file a single workspace takes; mime application/octet-stream, the name says what it is.",
+  "message": {
+    "schema": "orch.msg/1",
+    "id": "m_fileshare0000001",
+    "from": "ws_fin0000001",
+    "to": "ws_ban0000001",
+    "type": "file",
+    "created_at": "2026-11-08T10:03:00Z",
+    "ticket": "t_fin14a",
+    "key": "FIN-14",
+    "body": {
+      "blob_id": "b_prices2027xlsx01",
+      "name": "Price list.xlsx",
+      "size": 24576,
+      "sha256": "b0d51c58c8b9c1f458fadf16c7d375630ef51da4df81915893b05c0fa4ed8bc6",
+      "text": "Price list",
+      "group": {
+        "id": "grp_t_fin14a",
+        "host": "ws_fin0000001",
+        "title": "Pay car tax 2027",
+        "members": [
+          {
+            "ws": "ws_fin0000001",
+            "name": "Finance",
+            "look": {
+              "icon": "bank",
+              "color": "teal"
+            }
+          },
+          {
+            "ws": "ws_hom0000001",
+            "name": "Home",
+            "look": {
+              "icon": "house",
+              "color": "amber"
+            }
+          },
+          {
+            "ws": "ws_ban0000001",
+            "name": "Bank",
+            "look": {
+              "icon": "wallet",
+              "color": "blue"
+            }
+          }
+        ],
+        "seq": 8
+      },
+      "by": "ws_fin0000001",
+      "via": "helper",
+      "share": {
+        "kind": "file",
+        "title": "Price list.xlsx",
+        "mime": "application/octet-stream"
+      }
+    }
+  }
+}

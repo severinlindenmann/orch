@@ -182,6 +182,17 @@ details, links or a ticket page may not go through Apple. So a workspace also si
 saved. The words are read from the message's own signed bytes after their signature checks out. The relay takes it out before its checks, never stores it, and puts it into the push as `envelope` only when
 the message itself may not ride and the signed object says exactly what the message says (compared as parsed JSON).
 The phone checks key, signature, `schema`, `id`, `from`, `kind` against the push and the age, as for a message.
+
+**Who wrote in a group** (ORCH-6914). To a relay that `serves` `push_group` the copy of a group's line (`body.group`,
+chat-groups.md) also has `group`: `{"title", "ws", "name"}` = `body.group.title`, `body.by` and that member's `name` in
+`body.group.members`. A device whose check passes titles the push `<name> in “<title>”`, with its OWN name for `ws`
+where it knows that workspace. A member's plain line is no push of its own but news of the ticket (relay-api.md, What
+rings), so a `state` `ticket` whose newest chat line has `member` (message.schema.json `history_tail`) gets a copy too:
+`{"schema", "id", "from", "created_at", "kind": "state", "group"}` with the page's `title` and the line's `member`,
+and never a `summary`: names only, no word of the line. The relay lets either ride only when `group` says exactly what
+the message says. Nobody else sees a change: an older relay does not serve the word and gets the copy as before; a
+newer relay takes a copy without `group`; an older phone or browser ignores `group` and refuses a copy of kind
+`state`, so it shows the workspace's name and the notice it showed before. vectors/push-copy-v1.json `groups`.
 Code: `msgtrust.push_copy`, `msgv2::add_push_copy`, `PushCheck.copyText`; tests: `relay/tests/push_copy.rs`,
 `workspace/tests/test_push_copy.py`, `mobile/OrchMobileTests/SignedPushAndListsTests.swift`.
 

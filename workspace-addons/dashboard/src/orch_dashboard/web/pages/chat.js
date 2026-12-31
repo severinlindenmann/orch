@@ -21,7 +21,6 @@ function chatDraftsKept() {
 let chatUi = {open:'chat', agentConversation:false, newConversation:false, day:null, listOpen:false, sheet:null, filter:'all', search:'', historySearch:'', menu:false,
   drafts:chatDraftsKept(), folds:new Set(), reader:null, sending:new Set(), outgoing:new Map(), pending:new Map(), files:new Set(), historyFocus:null, past:[], failed:[], outFiles:[]};
 let chatDays = {status:'idle', rows:[]}, chatArchive = new Map();
-const chatScroll = new WeakMap();
 const chatObjects = value => array(value).filter(v => v && typeof v === 'object');
 // Groups come from state.groups = {hosted:[...], joined:[...]} (the group list). A hosted group's talk is the
 // host ticket's history, its tasks are task cards; a joined group shows the log this workspace stored. Only the host can write.
@@ -588,7 +587,7 @@ function chatMessage(m, previous, g, index, readOnly, lastMine, after = null) {
   const sender = mine ? 'You' : clean(g ? m.name || (member.name ? member.name + ' helper' : 'Helper') : CHAT_HELPER);
   // Rows (option A): picture, name and time once; the next message by the same writer within five minutes joins it.
   const near = previous && Math.abs((Date.parse(m.at) || 0) - (Date.parse(previous.at) || 0)) < CHAT_GROUP_MS;
-  const grouped = previous && !previous.group_event && previous.by === m.by && near;
+  const grouped = previous && !previous.group_event && previous.by === m.by && (!g || previous.name === m.name) && near;
   const delivered = mine && index === lastMine && g?.delivered?.text ? chatState('', g.delivered.text) : null;
   return h('article', {className:'thread-line chat-message' + (mine ? ' chat-out' : '') + (grouped ? ' cont chat-grouped' : ''), 'data-key':key, 'data-message-id':m.id, tabindex:'-1'},
     mine ? chatAvatar('You') : chatAvatar(member, true),
@@ -769,7 +768,7 @@ function chatThread(g) {
     : stalled ? chatStalled(last) || chatState('saved', 'Your helper has not answered yet. It may be busy or still starting.') : null;
   const failed = g || readOnly ? [] : chatUi.failed.filter(f => f.chat === chatOpenOne());
   const pastDays = !g && !phoneOnly && !chatHelperChats() ? chatPastDays() : [];
-  const logKey = 'log-' + (g?.id || 'chat');
+  const logKey = 'log-' + (g?.id || chatOpenOne() || 'chat');  // each chat its own box: it opens at its newest line
   // W-045: nothing today and no earlier day open: "Show earlier messages" belongs to the welcome block
   const welcome = !g && !phoneOnly && !readOnly && !messages.length && !failed.length && !!state?.chat;
   const earlierInWelcome = welcome && !chatUi.past.some(d => pastDays.includes(d));
@@ -889,7 +888,6 @@ function chatPage() {
 function chatOnScroll(event) {
   const log = event.target;
   if (!log.matches?.('.chat-log')) return;
-  chatScroll.set(log, {near:log.scrollHeight - log.scrollTop - log.clientHeight < 80, stamp:chatLogStamp(log)});
   if (log.scrollTop < 40 && !chatGroup() && !chatDmId(chatUi.open) && !tcIdOpen()) chatOlder();
 }
 const tcIdOpen = () => /^t_[a-z0-9]{6,16}$/.test(String(chatUi.open || ''));
@@ -1065,13 +1063,10 @@ function chatKeydown(event) {
     else if (!event.shiftKey && event.target === last) { event.preventDefault(); first?.focus(); }
   }
 }
-// Observe committed DOM, not speculative render trees. Preserve readers' scroll position.
-function chatLogStamp(log) { return log.textContent; }
-// The welcome block is read from its top (on a phone it is taller than the log): never scroll it to the bottom.
+// Observe committed DOM, not speculative render trees. The log stays at its newest line (the kit's UI.stayAtEnd,
+// ORCH-6874). The welcome block is read from its top (on a phone it is taller than the log): never scroll it to the bottom.
 function chatFollowLog(log) {
-  const previous = chatScroll.get(log), stamp = chatLogStamp(log);
-  if (!previous || (previous.near && previous.stamp !== stamp)) log.scrollTop = log.scrollHeight;
-  chatScroll.set(log, {stamp, near:log.scrollHeight - log.scrollTop - log.clientHeight < 80});
+  window.UI?.stayAtEnd?.(log, {end:() => log.querySelector('.chat-welcome') ? null : log.scrollHeight - log.clientHeight});
 }
 // Follow a newly selected conversation only once; polling must preserve manual list scrolling.
 let chatSelectedRow = null;

@@ -48,7 +48,8 @@ const REACH_WHY = {
 };
 // [tone, word, why]. No answer is never a plain failure: the command may have run, so nothing here offers it again.
 function reachResult(r) {
-  if (r.state === 'done') return ['success', 'Done', ''];
+  // ORCH-6916: "done" is only that it ran to its end; its exit number says whether it went well
+  if (r.state === 'done') return r.exit ? ['danger', 'Failed', 'it ended with an error'] : ['success', 'Done', ''];
   if (r.state === 'open') return ['outline', 'Running', 'no answer yet'];
   if (r.state === 'no_answer') return ['warning', 'No answer', 'it is not known whether it ran'];
   if (r.state === 'unreadable') return ['warning', 'Not readable', 'it was answered, but the answer cannot be read here'];

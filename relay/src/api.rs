@@ -786,7 +786,8 @@ async fn post_message_v2(
             // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1).
             // Only a line the sender's devices show: a member's own line in a group chat goes to the host first
             // (fanout::reach) and is in no feed until the host sends it on.
-            let news = crate::news::kept(crate::news::note(&c, &m));
+            let mut news = crate::news::kept(crate::news::note(&c, &m));
+            name_the_news(&mut news, &m, copy.as_ref());
             match crate::msgv2::push_form(&m).filter(|_| crate::feed::on_devices_of(&c, &id, &me)) {
                 Some(mut q) => {
                     crate::msgv2::add_push_copy(&mut q, &m, copy.as_ref());
@@ -809,7 +810,8 @@ async fn post_message_v2(
                         store::note_phone_path(&c, &me, true); // ORCH-3183: v2, but not to `person`
                     }
                     // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
-                    let news = crate::news::kept(crate::news::note(&c, &m));
+                    let mut news = crate::news::kept(crate::news::note(&c, &m));
+                    name_the_news(&mut news, &m, copy.as_ref());
                     match crate::msgv2::push_form(&m) {
                         Some(mut q) => {
                             crate::msgv2::add_push_copy(&mut q, &m, copy.as_ref());
@@ -841,6 +843,16 @@ async fn post_message_v2(
     }
     push_news(&app, &news).await;
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
+}
+
+/// ORCH-6914: the news of a ticket whose newest line a member of its group wrote carry the workspace's own checked
+/// names (writer, group). Only a ticket page's: the copy of a message holds its words, which are never news.
+fn name_the_news(news: &mut [Value], m: &Value, copy: Option<&Value>) {
+    if m["kind"] == "state" {
+        for q in news {
+            crate::msgv2::add_push_copy(q, m, copy);
+        }
+    }
 }
 
 /// The helper's new lines in tickets whose news are on, one push per person (news.rs).

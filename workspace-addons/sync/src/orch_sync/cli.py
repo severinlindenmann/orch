@@ -191,25 +191,48 @@ def _copy(root, args):
         else:
             code = sys.stdin.readline()
         with _ends_cleanly():
-            r = safecopy.restore(root, args.folder, code, args.day)
+            try:
+                r = safecopy.restore(root, args.folder, code, args.day)
+            except safecopy.Missing as e:
+                if not e.rest or not _restore_the_rest(e.names):
+                    raise
+                r = safecopy.restore(root, args.folder, code, args.day, rest=True)
         text = f"Restored {_n(r['tickets'], 'ticket')}, {_n(r['files'], 'file')} in all, as of {local_when(r['made_at'])}."
+        if r["missing"]:
+            back = "the file is" if len(r["missing"]) == 1 else "the files are"
+            text += f" Missing{_first(r['missing'], len(r['missing']))}. Run it again when {back} back."
         if r["kept"]:
             one = len(r["kept"]) == 1
             text += f" {_n(len(r['kept']), 'file')} {'was' if one else 'were'} already here and {'stays as it is' if one else 'stay as they are'}."
         if r["failed"]:
             text += f" Damaged or not possible here{_first(r['failed'], len(r['failed']))}."
-        for old, new in r["renamed"]:
-            text += f" {plain(old)} is here as {plain(new)}: this computer reads its name as that of another file."
-        if r["starter_removed"]:
-            text += " The unused starter task made way for them."
         if r["no_notes"]:
             text += (
                 " This copy does not say which answers orch refused. Read the restored answers before you turn the "
                 "helper sandbox on: a helper may have written one."
             )
+        if r.get("again"):  # the files an earlier restore went on without
+            return r, f"{text}\nSee them: orch ticket list"
+        for old, new in r["renamed"]:
+            text += f" {plain(old)} is here as {plain(new)}: this computer reads its name as that of another file."
+        if r["starter_removed"]:
+            text += " The unused starter task made way for them."
         return r, f"{text}\n{set_again(root, r)}\nSee them: orch ticket list"
     result = safecopy.status(root)
     return result, copy_line(result)
+
+
+def _restore_the_rest(names):
+    """Names what is missing and asks. The question goes to stderr, so --json stays clean; no answer means no."""
+    from . import safecopy
+
+    print(
+        f"{safecopy.missing_line(names)}\nRestore everything else now? [y/N] ",
+        end="",
+        file=sys.stderr,
+        flush=True,
+    )
+    return sys.stdin.readline().strip().lower() in ("y", "yes")
 
 
 def _n(count, one):

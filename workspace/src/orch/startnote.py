@@ -219,6 +219,32 @@ def trusted(root: Path, tid: str, rec: dict | None) -> dict:
     return {k: v for k, v in rec.items() if k not in ("credit", "subscription", "start_opts")}
 
 
+def started(root: Path, tid: str, run: str | None) -> dict | None:
+    """{"at", "mode", ...} of this run as orch noted it when it began; None when orch noted no such run, or
+    noted that it ended (`ended`)."""
+    try:
+        noted = _entry(root, tid).get("run")
+    except Refused:
+        return None
+    if not run or not isinstance(noted, dict) or noted.get("run") != run or noted.get("ended"):
+        return None
+    return noted
+
+
+def ended(root: Path, tid: str, run: str | None = None) -> None:
+    """This run (None: whichever orch noted last for the ticket) ended or was stopped: a record a helper
+    writes later never makes it one that a restart cut."""
+
+    def mark(old: dict) -> dict:
+        noted = old.get("run")
+        mine = isinstance(noted, dict) and run in (None, noted.get("run"))
+        return {"run": {**noted, "ended": True}} if mine else {}
+
+    if counts(root):
+        with contextlib.suppress(Refused, OSError):
+            _change(root, tid, mark)
+
+
 def pressed(root: Path, tid: str, run: str, by: str) -> None:
     """A person pressed Start while this run works. From inside a helper it cannot be noted."""
     with contextlib.suppress(Refused, OSError):
