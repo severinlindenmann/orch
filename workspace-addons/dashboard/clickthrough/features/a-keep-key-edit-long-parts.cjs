@@ -15,7 +15,7 @@ module.exports = {
     await open('#new');
     let form = page.locator('.new-ticket-page');
     await form.getByPlaceholder(/What should the helper do/).fill(LONG);
-    await act('ticket.new', () => form.getByRole('button', { name: 'Save ticket' }).click(), { refused: true });
+    await act('ticket.new', () => form.getByRole('button', { name: 'Create ticket' }).click(), { refused: true });
     let offer = form.locator('.new-ticket-key');
     await offer.waitFor();
     must(/in its pasted text on line 41/.test(await offer.innerText()), 'the refusal names the pasted text: ' + await offer.innerText());
@@ -31,12 +31,13 @@ module.exports = {
     await open('#new');
     form = page.locator('.new-ticket-page');
     await form.getByPlaceholder(/What should the helper do/).fill('Shop webhook checks');
+    await form.locator('.new-ticket-fold > summary').click();  // ORCH-6421: under More
     await form.getByRole('button', { name: '＋ Split into parts' }).click();
     await form.getByRole('button', { name: '＋ Add another part' }).click();
     const parts = form.locator('.new-ticket-step');
     await parts.nth(0).locator('textarea').fill('Check the order list loads in under a second');
     await parts.nth(1).locator('textarea').fill(`Send one test order to https://stock.example.com/hook?token=${TOKEN}`);
-    await act('ticket.new', () => form.getByRole('button', { name: 'Save ticket' }).click(), { refused: true });
+    await act('ticket.new', () => form.getByRole('button', { name: 'Create ticket' }).click(), { refused: true });
     offer = parts.nth(1).locator('.new-ticket-key');
     await offer.waitFor();
     must(/^Part 2: /.test(await offer.innerText()), 'the offer names the part: ' + await offer.innerText());

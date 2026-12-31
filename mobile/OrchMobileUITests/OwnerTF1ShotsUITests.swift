@@ -11,7 +11,7 @@ final class OwnerTF1ShotsUITests: XCTestCase {
     }
     private func launch(_ extra: [String], size: String?) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-undoSeconds", "60"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-undoSeconds", "60"] + extra
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
         return app
@@ -39,7 +39,7 @@ final class OwnerTF1ShotsUITests: XCTestCase {
             app.terminate()
 
             app = launch(["-openChat", "ws_pilatus001", "-fakeLocation", "YES"], size: size)
-            let general = app.buttons["general-ws_pilatus001"]; XCTAssertTrue(general.waitForExistence(timeout: 20)); general.tap()
+            let general = app.buttons["general-ws_pilatus001"]; XCTAssertTrue(general.waitToTap(timeout: 20)); general.tap()
             let field = app.descendants(matching: .any)["composer-field"].firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 15))
             try shot(app, "chat-top\(suffix)")

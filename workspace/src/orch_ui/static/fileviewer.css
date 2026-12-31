@@ -33,13 +33,15 @@ dialog.fv>.ui-overlay-close{position:absolute;top:16px;right:24px;margin:0;z-ind
 .fv-frame{display:block;flex:1;width:100%;min-height:360px;border:0;background:#fff}
 .fv-image{flex:1;min-height:0;overflow:auto;display:grid;place-items:center;padding:16px}
 .fv-image.fit{grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
-.fv-image img{display:block;max-width:none}
+/* A picture without a background (a logo, a drawing) stands on paper: dark writing is read in the dark theme too. The
+   ground is the picture's own box, so a picture that has a background shows no border of it (ORCH-6583). */
+.fv-image img{display:block;max-width:none;background:var(--paper)}
 .fv-image.fit img{max-width:100%;max-height:100%;object-fit:contain}
 .fv-strip{display:flex;gap:8px}
 .fv-thumb{width:48px;height:36px;padding:0;border:1px solid var(--border);border-radius:6px;overflow:hidden;background:var(--bg);cursor:pointer}
 .fv-thumb.on{border-color:var(--brand);outline:2px solid var(--brand);outline-offset:1px}
-.file-type.has-thumb>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
-.fv-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.file-type.has-thumb>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:var(--paper)}
+.fv-thumb img{width:100%;height:100%;object-fit:cover;display:block;background:var(--paper)}
 .fv-tablewrap,.fv-sheet-body{flex:1;min-height:0;display:flex;flex-direction:column}
 .fv-sheet{flex:1;min-height:0;display:flex;flex-direction:column}
 .fv-tablebar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 24px;border-bottom:1px solid var(--border);flex-shrink:0;font-size:14px}
@@ -70,7 +72,7 @@ dialog.fv>.ui-overlay-close{position:absolute;top:16px;right:24px;margin:0;z-ind
 .fv-nb-pic{max-width:100%;border-radius:8px}
 .fv-nb-md{margin:0 0 16px}
 .fv-nb-n{margin:0;font-family:var(--font-mono);font-size:12px}
-.fv-md img{max-width:100%;border-radius:8px;display:block;margin:12px 0}
+.fv-md img{background:var(--paper);max-width:100%;border-radius:8px;display:block;margin:12px 0}
 .fv-md table{border-collapse:collapse;margin:0 0 16px}
 .fv-md th,.fv-md td{padding:8px 16px 8px 0;border-bottom:1px solid var(--border);text-align:left}
 .fv-md code,.fv-md pre{font-family:var(--font-mono);font-size:13px;background:var(--surface-2);border-radius:4px}
@@ -92,6 +94,7 @@ dialog.fv>.ui-overlay-close{position:absolute;top:16px;right:24px;margin:0;z-ind
 .fv-list td{padding:10px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
 .fv-list td.num{text-align:right;white-space:nowrap;color:var(--text-muted);padding-left:16px}
 .fv-fallback{flex:1;display:grid;place-content:center;justify-items:center;gap:8px;padding:48px 24px;text-align:center}
+.fv-frame>.fv-fallback{min-height:100%;box-sizing:border-box;background:var(--surface)}
 .fv-fb-title{margin:0;font-weight:600}
 .fv-fallback .meta{margin:0 0 8px}
 /* thumbnails (kit/fileviewer.js thumb()): a scaled first screen over the type icon */

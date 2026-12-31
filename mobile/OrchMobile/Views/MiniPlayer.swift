@@ -34,7 +34,7 @@ struct MiniPlayer: View {
                     .accessibilityElement(children: .contain).accessibilityIdentifier("mini-player")
                     .transition(reduceMotion ? .identity : .move(edge: .top))
             }
-        }.animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.speech.isActive)
+        }.animation(Motion.smooth(reduceMotion), value: model.speech.isActive)
     }
 
     private var isPlaying: Bool { if case .playing = model.speech.state { true } else { false } }

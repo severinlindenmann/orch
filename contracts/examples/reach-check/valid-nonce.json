@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "id": "rk_01JFZ8Q4T0V6W8X2Y4Z6A8B0CD",
+  "from": "ws_1a2b3c4d5e",
+  "to": "ph_2b4c6d8e0f",
+  "type": "reach_check",
+  "round": "kr_01JFZ8Q4T0V6W8X2Y4Z6A8B0CD",
+  "step": "nonce",
+  "value": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "created_ms": 1798192800000,
+  "expires_ms": 1798192920000
+}

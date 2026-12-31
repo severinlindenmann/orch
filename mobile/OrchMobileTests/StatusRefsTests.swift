@@ -8,7 +8,7 @@ final class StatusRefsTests: XCTestCase {
     func testTicketStatusWordsMapToPhoneGroups() {
         typealias S = Ticket.Status
         XCTAssertEqual(S(ticketStatus: "open"), .backlog); XCTAssertEqual(S(ticketStatus: "ready"), .backlog)
-        XCTAssertEqual(S(ticketStatus: "active"), .working); XCTAssertEqual(S(ticketStatus: "waiting"), .needsYou)
+        XCTAssertEqual(S(ticketStatus: "active"), .working); XCTAssertEqual(S(ticketStatus: "waiting"), .waiting)
         XCTAssertEqual(S(ticketStatus: "review"), .review)
         XCTAssertEqual(S(ticketStatus: "done"), .done); XCTAssertEqual(S(ticketStatus: "dropped"), .done)
         XCTAssertNil(S(ticketStatus: "doing")); XCTAssertNil(S(ticketStatus: "working")); XCTAssertNil(S(ticketStatus: nil))
@@ -22,7 +22,7 @@ final class StatusRefsTests: XCTestCase {
     func testTopicStatusFollowsTheTicketStatus() {
         func topic(_ s: String?, kind: String = "note") -> TopicStatus { TopicStatus(TicketBuilder.build(updates: [note(s, kind: kind)], questions: [], answers: [:])[0]) }
         XCTAssertEqual(topic("open"), .backlog); XCTAssertEqual(topic("ready"), .backlog)
-        XCTAssertEqual(topic("active"), .working); XCTAssertEqual(topic("waiting"), .waitingOnYou)
+        XCTAssertEqual(topic("active"), .working); XCTAssertEqual(topic("waiting"), .waiting)
         XCTAssertEqual(topic("review"), .review); XCTAssertEqual(topic("done"), .done)
         XCTAssertEqual(topic("dropped"), .dropped, "dropped is not shown as plain Done")
         XCTAssertEqual(topic(nil), .working, "an old snapshot without a status keeps working")
@@ -33,19 +33,19 @@ final class StatusRefsTests: XCTestCase {
         XCTAssertEqual(topic(nil, kind: "failure"), .didntWork, "old snapshot: the kind decides")
         // E2: a result update on a ticket that is still open must not list it under Done
         XCTAssertEqual(topic("open", kind: "result"), .backlog); XCTAssertEqual(topic("active", kind: "result"), .working)
-        XCTAssertEqual(topic("waiting", kind: "result"), .waitingOnYou)
+        XCTAssertEqual(topic("waiting", kind: "result"), .waiting)
     }
 
     func testChipWordsAndLabels() {
         XCTAssertEqual(TopicStatus.working.chip, "Helper is working"); XCTAssertEqual(TopicStatus.waitingOnYou.chip, "Needs your OK")
         XCTAssertEqual(TopicStatus.review.chip, "Ready for review"); XCTAssertEqual(TopicStatus.done.chip, "Done")
-        XCTAssertEqual(TopicStatus.allCases.map(\.label), ["Working", "Needs your OK", "Ready for review", "Paused", "Not started", "Done", "Dropped", "Stopped", "Didn't work"])
+        XCTAssertEqual(TopicStatus.allCases.map(\.label), ["Working", "Needs your OK", "Ready for review", "Waiting", "Paused", "Not started", "Done", "Dropped", "Stopped", "Didn't work"])
     }
 
-    func testGroupingOrderOfTicketsIsNeedsYouReviewWorkingBacklogDone() {
-        let ups = [note("done", t: "t_5"), note("open", t: "t_4"), note("active", t: "t_3"), note("review", t: "t_2"), note("waiting", t: "t_1")]
-        let t = TicketBuilder.build(updates: ups, questions: [], answers: [:])
-        XCTAssertEqual(t.map(\.status), [.needsYou, .review, .working, .backlog, .done])
+    func testGroupingOrderOfTicketsIsNeedsYouReviewWorkingWaitingBacklogDone() {
+        let ups = [note("done", t: "t_5"), note("open", t: "t_4"), note("active", t: "t_3"), note("review", t: "t_2"), note("waiting", t: "t_1"), note("waiting", t: "t_0")]
+        let t = TicketBuilder.build(updates: ups, questions: [], answers: [:], asking: ["ws_a|t_1"])
+        XCTAssertEqual(t.map(\.status), [.needsYou, .review, .working, .waiting, .backlog, .done])
     }
 
     func testOnlyDoneAutoArchivesAndDeleteNeedsAFinishedChat() {
@@ -55,9 +55,9 @@ final class StatusRefsTests: XCTestCase {
             XCTAssertEqual(a.isArchived(key: "k", status: s, lastAt: old, muted: false), s == .done, "\(s)")
         }
         XCTAssertFalse(a.isArchived(key: "g", status: nil, lastAt: old, muted: false))
-        for s in [TopicStatus.working, .waitingOnYou, .review, .backlog] { XCTAssertFalse(ArchiveStore.canDelete(s), "\(s)") }
+        for s in [TopicStatus.working, .waitingOnYou, .waiting, .review, .backlog] { XCTAssertFalse(ArchiveStore.canDelete(s), "\(s)") }
         for s in [TopicStatus.done, .stopped, .didntWork] { XCTAssertTrue(ArchiveStore.canDelete(s), "\(s)") }
-        XCTAssertTrue(ArchiveStore.canDelete(nil))
+        XCTAssertFalse(ArchiveStore.canDelete(nil), "General is always there")
     }
 
     // MARK: references
@@ -110,6 +110,6 @@ final class StatusRefsTests: XCTestCase {
         guard case .link(_, let prTitle, _, _) = rows[4] else { return XCTFail("add-on link") }
         XCTAssertEqual(prTitle, "Add CSV export")
         let unknown = RefRow.rows([TicketRef(rawKind: "ticket", ticket: "t_zzzzzz")], lookup: { _ in nil }, attachments: { _, _ in nil })
-        XCTAssertEqual(unknown, [.ticket(id: "ref0", label: "Another topic", known: false)])
+        XCTAssertEqual(unknown, [.ticket(id: "ref0", label: "Another ticket", known: false)])
     }
 }

@@ -17,6 +17,11 @@ def codes(path, data):
     return sorted((f.code, f.rule) for f in scan_blob(path, data))
 
 
+def test_a_relay_connect_code_is_found():  # ORCH-4461
+    data = b"code: orcc_" + b"A1b2C3d4E5f6G7h8I9j0K"
+    assert [f.rule for f in scan_blob("tickets/t_abc123/artifacts/a.txt", data)] == ["orcc-code"]
+
+
 def test_clean_ticket_and_text_artifact_pass():
     assert (
         scan_blob("tickets/t_abc123.json", json.dumps({"title": "Invoice", "token_count": 3}).encode()) == []
@@ -32,6 +37,11 @@ def test_clean_ticket_and_text_artifact_pass():
         (b"-----BEGIN OPENSSH PRIVATE KEY-----\nabc", "private-key"),
         (b"-----BEGIN PRIVATE KEY-----", "private-key"),
         (b"ghp_" + b"a" * 36, "github-token"),
+        # a GitHub App's token since 2 Oct 2026: ghs_, the app's number, a JWT
+        (
+            b"ghs_" + b"1234567_eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJnaXRodWIifQ." + b"Ab3-dE6_" * 40,
+            "github-token",
+        ),
         (b"github_pat_" + b"a" * 40, "github-token"),
         (b"sk-" + b"a1" * 15, "api-key"),
         (b"AKIA" + b"ABCDEFGHIJKLMNOP", "aws-key"),

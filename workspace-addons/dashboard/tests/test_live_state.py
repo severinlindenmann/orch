@@ -7,6 +7,8 @@ import urllib.error
 import urllib.request
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from orch_dashboard import data
 
 
@@ -200,45 +202,18 @@ def test_review_answered_is_capped_newest_first(monkeypatch):
     assert len(got) == data.ANSWERED_MAX and got[0]["id"] == "q1"
 
 
-def test_index_rows_are_kept_until_a_ticket_file_changes(tmp_path, monkeypatch):
-    """The ticket page, a key lookup and a click each asked the index for every row (a quarter second at 10,000
-    tickets); the rows are kept while no ticket file changed."""
-    import os
-    import sys
-    import types
-
-    reads = []
-
-    def rows(root, include_hidden=False):
-        reads.append(1)
-        return [
-            {"id": f.stem, "status": json.loads(f.read_text())["status"]}
-            for f in sorted((root / ".orch" / "tickets").glob("t_*.json"))
-        ]
-
-    mod = types.ModuleType("orch.ticketindex")
-    mod.rows = rows
-    monkeypatch.setitem(sys.modules, "orch.ticketindex", mod)
-    import orch
-
-    # `from orch import ticketindex` takes the package attribute once the real module was imported (another
-    # import on the way in does that), not sys.modules
-    monkeypatch.setattr(orch, "ticketindex", mod, raising=False)
-    monkeypatch.setattr(data, "_ROWS", {})
+def test_index_rows_come_from_the_core_and_are_the_callers_own(tmp_path):
+    """The core's index keeps the rows and opens only what changed (ORCH-5741); no second copy is kept here."""
+    pytest.importorskip("orch.ticketindex")
     _write(tmp_path, "t_aaaaaa", "open", 0)
     first = data._index_rows(tmp_path)
-    assert data._index_rows(tmp_path) == first and len(reads) == 1
-    data._index_rows(tmp_path)[0]["status"] = "changed by a caller"  # a caller's list is its own copy
-    assert data._index_rows(tmp_path) == first and first[0]["status"] == "open" and len(reads) == 1
-    _write(tmp_path, "t_bbbbbb", "open", 0)  # a new ticket
-    assert [r["id"] for r in data._index_rows(tmp_path)] == ["t_aaaaaa", "t_bbbbbb"] and len(reads) == 2
+    data._index_rows(tmp_path)[0]["status"] = "changed by a caller"
+    assert data._index_rows(tmp_path) == first and first[0]["status"] == "open"
+    _write(tmp_path, "t_bbbbbb", "open", 0)
+    assert {r["id"] for r in data._index_rows(tmp_path)} == {"t_aaaaaa", "t_bbbbbb"}
     p = tmp_path / ".orch" / "tickets" / "t_aaaaaa.json"
-    t = json.loads(p.read_text())
-    t["status"] = "done"
-    p.write_text(json.dumps(t))
-    st = p.stat()
-    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
-    assert data._index_rows(tmp_path)[0]["status"] == "done" and len(reads) == 3
+    p.write_text(json.dumps({**json.loads(p.read_text()), "status": "done"}))
+    assert {r["id"]: r["status"] for r in data._index_rows(tmp_path)}["t_aaaaaa"] == "done"
 
 
 def test_index_rows_are_not_kept_while_a_ticket_file_could_not_be_opened(tmp_path, monkeypatch):
@@ -259,7 +234,6 @@ def test_index_rows_are_not_kept_while_a_ticket_file_could_not_be_opened(tmp_pat
     import orch
 
     monkeypatch.setattr(orch, "ticketindex", mod, raising=False)
-    monkeypatch.setattr(data, "_ROWS", {})
     _write(tmp_path, "t_aaaaaa", "open", 0)
     assert data._index_rows(tmp_path) == []
     held.clear()  # free again; the file did not change

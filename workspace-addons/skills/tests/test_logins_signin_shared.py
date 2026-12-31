@@ -114,6 +114,26 @@ def test_one_click_on_a_shared_key_makes_its_profile_and_the_skill_that_needs_it
     assert [i["name"] for i in data["logins"]].count("acme-db") == 1  # the profile row, no key row any more
 
 
+def test_a_skill_finds_its_key_under_a_profile_of_another_name(ws, profiles, monkeypatch):
+    """The one click names the profile after the key in its own form (google-sa.json -> google-sa-json): the skill
+    that needs google-sa.json is fine then, and a key only a profile names is still not stored."""
+    from conftest import _skill
+    from orch import cli_secret, inventory, keystore
+
+    folder = ws / ".agents/skills/sheets"
+    _skill(folder, "sheets", "Read the finance sheets for reports.", {"requires-logins": "google-sa.json"})
+    stored = inventory.keys(ws)
+    key = {"name": "google-sa.json", "type": "key-file", "source": "admin"}
+    monkeypatch.setattr(inventory, "keys", lambda root: [*stored, key])
+    problems = lambda: _item(model.build(ws), "skills", "sheets")["problems"]
+    assert problems() == ["Helpers cannot use the login google-sa.json yet"]
+    prof = cli_secret.helper_profile("google-sa.json", "key-file", ["sheets"])
+    keystore.read_profiles(ws)[cli_secret.helper_profile_name("google-sa.json")] = prof
+    assert problems() == []
+    monkeypatch.setattr(inventory, "keys", lambda root: stored)  # the admin took the key back
+    assert problems() == ["Needs the login google-sa.json, which is not stored here"]
+
+
 def test_a_helper_cannot_make_a_key_usable(ws, profiles, monkeypatch):
     from orch import cli_secret
 

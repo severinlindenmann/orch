@@ -26,7 +26,8 @@ def _watcher_here(monkeypatch):
     test_the_watcher_is_a_detached_isolated_process checks the real spawn."""
     import threading
 
-    def here(root, tid, job, line, seal):
+    def here(root, tid, job, line, seal, known):
+        known(os.getpid())
         threading.Thread(target=localrun._watch, args=(root, tid, job, line, seal), daemon=True).start()
         return os.getpid()
 
@@ -321,7 +322,7 @@ def _wait_end(proj, tid, job, seconds=15):
         if r["state"] != "running":
             return r
         time.sleep(0.1)
-    raise AssertionError("the command did not end")
+    raise AssertionError(f"the command did not end: {localrun._read(localrun.jobs_dir(proj, tid) / job)}")
 
 
 @POSIX
@@ -345,6 +346,45 @@ def test_exit_code_and_escape_codes(proj, new_ticket):
     r = localrun.start(proj, tid, ME, "printf '\\033[31mred\\033[0m\\n'; exit 3", person=True)
     done = _wait_end(proj, tid, r["id"])
     assert done["exit"] == 3 and done["lines"] == ["red"]
+
+
+@POSIX
+def test_a_command_that_ends_while_orch_still_starts_it_keeps_its_end(proj, new_ticket, monkeypatch):
+    """ORCH-6657: on a busy computer the start wrote the job file back after a short command had ended:
+    it stayed "running", its exit code lost. Here each write of the start waits for that end (at most 1 s)."""
+    import threading
+
+    tid, write, me = new_ticket(), localrun._write, threading.current_thread()
+
+    def slow(d, rec):
+        end = time.monotonic() + 1
+        while threading.current_thread() is me and (d / "job.json").exists() and time.monotonic() < end:
+            if localrun._read(d)["state"] != "running":
+                break
+            time.sleep(0.02)
+        write(d, rec)
+
+    monkeypatch.setattr(localrun, "_write", slow)
+    r = localrun.start(proj, tid, ME, "echo hi; exit 3", person=True)
+    done = _wait_end(proj, tid, r["id"])
+    assert (done["state"], done["exit"], done["lines"]) == ("done", 3, ["hi"])
+
+
+def test_a_command_that_ends_while_it_is_looked_at_keeps_its_end(proj, new_ticket, monkeypatch):
+    """ORCH-6657: the page reads "running", the command ends, its watcher is gone: not a lost one."""
+    tid = new_ticket()
+    d = localrun.jobs_dir(proj, tid) / "j_abcdefghij"
+    d.mkdir(parents=True)
+    rec = {"id": "j_abcdefghij", "command": "x", "state": "running", "t0": time.time() - 60, "by": ME}
+    localrun._write(d, rec)
+
+    def ends_now(r):
+        localrun._write(d, {**rec, "state": "done", "exit": 0})
+        return False
+
+    monkeypatch.setattr(localrun, "_alive", ends_now)
+    assert localrun.show(proj, tid, "j_abcdefghij")["state"] == "done"
+    assert localrun._read(d)["exit"] == 0
 
 
 @POSIX
@@ -524,7 +564,11 @@ def test_the_watcher_is_a_detached_isolated_process(proj, monkeypatch):
         stdin.close = lambda: None
 
     monkeypatch.setattr(localrun.subprocess, "Popen", lambda argv, **kw: seen.update(argv=argv, kw=kw) or P())
-    assert REAL_SPAWN(proj, "t_abcdef", "j_abcdefghij", "echo hi", "s" * 64) == 4242
+    known = []
+    pid = REAL_SPAWN(
+        proj, "t_abcdef", "j_abcdefghij", "echo hi", "s" * 64, lambda p: known.append((p, P.stdin.getvalue()))
+    )
+    assert pid == 4242 and known == [(4242, b"")]  # the process id is noted before the line is handed over
     assert seen["argv"][1:5] == ["-I", "-P", "-m", "orch.localrun"]
     assert seen["argv"][5:] == [str(proj), "t_abcdef", "j_abcdefghij"]  # the line is not on the command line
     assert P.stdin.getvalue() == b"s" * 64 + b"\necho hi"  # seal, line: stdin, not the file

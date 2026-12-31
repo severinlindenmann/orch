@@ -26,14 +26,14 @@ const LIVEBAR_NEW = [
   {kind:'empty', title:'Empty helper', say:'Start a helper', what:'A helper with no ticket and no task yet'},
   {kind:'chat', title:'Chat helper', say:'Start a chat', what:'Ask anything, no ticket'},
   {kind:'terminal', title:'Plain terminal', say:'Open a terminal', what:'An empty terminal in this workspace'},
-  {kind:'manager', title:'Manager', say:'Start the manager', what:'Looks after all helpers'},
+  {kind:'manager', title:'Manager', say:'Start the manager', what:'Talk to it about your tickets and helpers'},
 ];
 // ORCH-3738 (UX audit 10 Dec, finding 7): a start is one menu, never four equal buttons, and each row says what it
 // costs. The plain terminal is a shell on this computer: it is offered only where the owner let people type into it
 // (Settings > People, "Let me type into the plain terminal"); without that it could only be watched.
 const LIVEBAR_PAID = 'uses paid helper time';
 function liveBarNewKinds(settings) {
-  return LIVEBAR_NEW.filter(n => n.kind !== 'terminal' || settings?.terminal_typing_on === true);
+  return LIVEBAR_NEW.filter(n => n.kind !== 'terminal' || (settings?.terminal_typing_on === true && (typeof window !== 'object' || window.orchLogin?.may?.('session.new', {kind:'terminal'}) !== false)));
 }
 const liveBarNewCost = kind => kind === 'terminal' ? 'no helper time' : LIVEBAR_PAID;
 
@@ -80,7 +80,7 @@ const liveBarModel = typeof liveBarRows === 'function' ? liveBarRows : require('
 function liveTicketSession(t, run, helperState) {
   if (!t || !t.id || t.status === 'dropped' || !run) return null;
   const hs = helperState(run, t);
-  if (hs) return {s:hs.state === 'you' ? 'wait' : hs.state === 'idle' ? 'idle' : 'run'};  // ORCH-2347: on hold is a running session (Watch), never In line
+  if (hs) return {s:hs.state === 'you' ? 'wait' : hs.state === 'idle' ? 'idle' : 'run'};  // ORCH-2347: a waiting helper is a running session (Watch), never In line
   return run.hold ? {s:'queue'} : null;
 }
 // The word on a ticket's session button (draft D feature 3, "the button on every ticket"): Answer when it needs you, Watch while its helper works, Open
@@ -183,7 +183,10 @@ if (typeof module === 'object' && module.exports) {
     }
     function rows(a, all) {
       const q = bar.q.trim().toLowerCase();
-      const hit = o => !q || (o.key + ' ' + o.title + ' ' + o.name).toLowerCase().includes(q);
+      // a group row is found by any of its helpers too, as on the wall (liveGroupMatch)
+      const gs = groups(), inGroup = typeof liveGroupMatch === 'function' ? liveGroupMatch : null;
+      const hit = o => !q || (o.key + ' ' + o.title + ' ' + o.name).toLowerCase().includes(q)
+        || (!!o.group && !!inGroup && gs.some(g => g && g.id === o.group && inGroup(g, q)));
       const out = [];
       for (const x of liveBarGroups(all, needTotal())) {
         const list = x.rows.filter(hit), rest = x.g === 'wait' && !q ? waitRest(x) : null;
@@ -383,7 +386,8 @@ if (typeof module === 'object' && module.exports) {
     // the wall's Start menu (pages/livewall.js) is drawn again when the pick changes
     const wallPaint = () => { if (typeof liveWallRepaint === 'function') liveWallRepaint(); };
     window.LiveNew = {start: startNew, kinds: LIVEBAR_NEW, startMenu: wallStart, signedOut: liveSignedOut,
-      signIn: () => signInLine('wall-sign-in')};  // ORCH-3732: the wall shows it under its Start, without opening the menu
+      signIn: () => signInLine('wall-sign-in'),  // ORCH-3732: the wall shows it under its Start, without opening the menu
+      signInFor: signInLine};  // ORCH-6547: the Manager page, under its head
     function place() {
       const el = bar.el; if (!el) return;
       const tab = document.getElementById('tabbar');
@@ -577,6 +581,7 @@ if (typeof module === 'object' && module.exports) {
       // The buttons at the right end (the layer's Open and Place): fn returns nodes, called on every repaint.
       end(fn) { bar.end = typeof fn === 'function' ? fn : null; paint(true); },
       repaint() { paint(true); },
+      startNew,  // ORCH-4697: Talk to it on the Manager page is the same start
       model: liveBarModel,
       // ORCH-3733: the phone tab of the live page (app.js paintTabbar), null while there is no bar. here: the shown page.
       tab(here) {

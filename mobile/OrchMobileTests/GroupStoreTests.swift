@@ -520,7 +520,7 @@ final class GroupStoreTests: XCTestCase {
         let body = TextBody(text: "outgoing", group: GroupInfo(id: "grp_t_fin14a", host: finance, title: "Tax", members: members),
                             by: "you", echoOf: "sent")
         let roundTrip = try JSONCoding.decoder.decode(TextBody.self, from: JSONCoding.encoder.encode(body))
-        XCTAssertEqual(roundTrip, TextBody(text: "outgoing"), "The phone never encodes group fields")
+        XCTAssertEqual(roundTrip, body, "the saved copy of a message keeps its group fields (the phone sends a SendRequest, never a TextBody)")
     }
     private func vectorObject(_ name: String) throws -> [String: Any] {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

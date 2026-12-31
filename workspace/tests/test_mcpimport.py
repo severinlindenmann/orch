@@ -107,13 +107,32 @@ def test_a_move_gives_the_ok_moves_the_key_and_leaves_the_tools_file(proj, perso
     assert _row(proj, "docs")["there"] == "orch"
 
 
+@pytest.mark.parametrize("name", ["CODEX_HOME", "CODEX_API_KEY"])
+def test_a_codex_setting_in_the_terminal_leaves_a_person_a_person(proj, person, monkeypatch, capsys, name):
+    """ORCH-5286: `orch mcp ok` and `orch mcp import` refused the person who typed them."""
+    _claude({"docs": {"url": "https://d.example/mcp"}})
+    (proj / ".orch").mkdir(exist_ok=True)
+    (proj / ".orch" / "mcp.json").write_text(
+        json.dumps({"schema": "orch.mcp/1", "servers": {"drive": {"url": "https://drive.example/mcp"}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(name, str(proj.parent / "codex-settings"))
+    monkeypatch.setenv("CODEX_THREAD_ID", "x")  # a command Codex itself runs
+    assert cli.main(["mcp", "ok", "drive"]) == 2 and cli.main(["mcp", "import", "docs"]) == 2
+    assert capsys.readouterr().err.count("Only a person") == 2 and mcplist.handed(proj) == {}
+    monkeypatch.delenv("CODEX_THREAD_ID")
+    assert cli.main(["mcp", "ok", "drive"]) == 0 and cli.main(["mcp", "import", "docs"]) == 0
+    assert set(mcplist.handed(proj)) == {"drive", "docs"}
+
+
 def test_a_programs_key_goes_over_as_its_variable(proj, person):
     _codex(f'[mcp_servers.weather]\ncommand = "uvx"\nargs = ["weather-mcp"]\nstartup_timeout_sec = 20\n'
            f'[mcp_servers.weather.env]\nWEATHER_API_KEY = "{KEY}"\n')  # fmt: skip
     got = mcpimport.move(proj, ["weather"])
     assert got[0]["key"] == "moved" and got[0]["dropped"] == ["startup_timeout_sec"]
     assert _listed(proj) == {"weather": {"command": ["uvx", "weather-mcp"]}}
-    assert mcpsignin.helper_env(proj) == {"WEATHER_API_KEY": KEY}
+    rec = mcpsignin.read(proj, "weather")
+    assert (rec["env"], rec["access_token"]) == ("WEATHER_API_KEY", KEY)
     assert KEY not in json.dumps(got)
 
 
@@ -147,6 +166,20 @@ def test_a_sign_in_orch_has_is_not_replaced(proj, person):
     assert mcpimport.move(proj, ["docs"])[0]["key"] == "kept"
     assert mcpsignin.read(proj, "docs")["access_token"] == "newer-token-in-orch-1"
     assert _listed(proj)["docs"]["label"] == "Our docs"
+
+
+def test_a_sign_in_left_of_a_removed_server_does_not_stop_the_key(proj, person):
+    """ORCH-4847: a server new on the list starts signed out, so the tool's key moves."""
+    _claude({"docs": {"url": "https://d.example/mcp", "headers": {"Authorization": f"Bearer {KEY}"}}})
+    mcplist.add(proj, "docs", url="https://d.example/mcp")
+    mcplist.approve(proj, "docs")
+    mcpsignin.save_token(proj, "docs", "left-by-an-older-orch-1")
+    doc = _listed(proj)
+    doc.pop("docs")
+    left = json.dumps({"schema": "orch.mcp/1", "servers": doc})
+    (proj / ".orch" / "mcp.json").write_text(left, encoding="utf-8")
+    assert mcpimport.move(proj, ["docs"])[0]["key"] == "moved"
+    assert mcpsignin.read(proj, "docs")["access_token"] == KEY
 
 
 def test_a_list_entry_with_separate_arguments_is_the_same_server(proj, person):
@@ -403,3 +436,91 @@ def test_moving_a_server_in_again_keeps_its_blocked_tools(proj, person):
     assert cli.main(["mcp", "import", "drive"]) == 0
     assert _listed(proj)["drive"]["blocked_tools"] == ["create_file"]
     assert mcplist.handed(proj)["drive"]["blocked_tools"] == ["create_file"]
+
+
+def test_moving_a_server_in_again_keeps_its_scopes(proj, person):
+    """ORCH-4563: its sign-in never asks for more because the tool's own entry is moved in again."""
+    mcplist.add(proj, "drive", url="https://d.example/mcp", scope=["drive.readonly"])
+    _claude({"drive": {"url": "https://d.example/mcp"}})
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    assert mcplist.handed(proj)["drive"]["scopes"] == ["drive.readonly"]
+
+
+def test_scopes_named_in_the_tool_move_too(proj, person, capsys):
+    """ORCH-4563: a sign-in here never asks for more than the tool's own did."""
+    _claude({"drive": {"url": "https://d.example/mcp", "scopes": ["drive.readonly"]}})
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    assert "Sign-in asks only for: drive.readonly" in capsys.readouterr().out
+    assert mcplist.handed(proj)["drive"]["scopes"] == ["drive.readonly"]
+
+
+def test_tools_turned_off_in_the_tool_move_as_blocked_tools(proj, person, capsys):
+    """ORCH-5410: a tool's `disabled_tools` of exact names is the limit orch keeps as blocked_tools."""
+    _codex(
+        '[mcp_servers.drive]\nurl = "https://d.example/mcp"\ndisabled_tools = ["create_file", "files.delete"]'
+    )
+    row = mcpimport.public(_row(proj, "drive"))
+    assert row["state"] == "can" and row["why"] is None
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    assert "Blocked tools: create_file, files.delete" in capsys.readouterr().out
+    assert _listed(proj)["drive"] == {
+        "url": "https://d.example/mcp",
+        "blocked_tools": ["create_file", "files.delete"],
+    }
+    assert mcplist.handed(proj)["drive"]["blocked_tools"] == ["create_file", "files.delete"]
+    assert mcpimport.public(_row(proj, "drive"))["state"] == "there"
+
+
+@pytest.mark.parametrize(
+    "off", [["delete_*"], ["a b"], "create_file", [1], [f"t{i}" for i in range(mcplist.MAX_BLOCKED + 1)]]
+)
+def test_turned_off_tools_orch_cannot_keep_are_still_refused(proj, person, off):
+    """A pattern or an odd list is not a list of exact names: moved without it, helpers would get more."""
+    _claude({"drive": {"url": "https://d.example/mcp", "disabled_tools": off}})
+    row = mcpimport.public(_row(proj, "drive"))
+    assert row["state"] == "cannot" and "exact tool names" in row["why"]
+    assert cli.main(["mcp", "import", "drive"]) != 0 and "drive" not in mcplist.workspace_servers(proj)
+
+
+def test_a_move_adds_the_tools_turned_off_to_the_ones_blocked_here(proj, person):
+    """Neither side's limit is lost: the list a person set here and the one in the tool's entry."""
+    mcplist.add(proj, "drive", url="https://d.example/mcp", block=["create_file"])
+    _claude({"drive": {"url": "https://d.example/mcp", "disabled_tools": ["mv", "create_file"]}})
+    assert mcpimport.public(_row(proj, "drive"))["state"] == "there"
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    assert _listed(proj)["drive"]["blocked_tools"] == ["create_file", "mv"]
+
+
+def test_one_server_with_other_turned_off_tools_in_two_tools_is_asked_which(proj, person):
+    _claude({"drive": {"url": "https://d.example/mcp", "disabled_tools": ["mv"]}})
+    _codex('[mcp_servers.drive]\nurl = "https://d.example/mcp"\n')
+    with pytest.raises(Refused, match="set up differently in more than one tool"):
+        mcpimport.move(proj, ["drive"])
+    mcpimport.move(proj, ["drive"], tool="claude")
+    assert _listed(proj)["drive"]["blocked_tools"] == ["mv"]
+
+
+def test_a_list_changed_since_the_ok_is_asked_again(proj, person, capsys):
+    """A helper takes the blocked tools out of the file: moving the server in again does not OK that."""
+    entry = {"url": "https://d.example/mcp"}
+    _claude({"drive": entry})
+    mcplist.add(proj, "drive", **entry, block=["create_file"])
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    mcplist.put(proj, "drive", entry)
+    capsys.readouterr()
+    assert cli.main(["mcp", "import", "drive"]) == 0
+    text = capsys.readouterr().out
+    assert "not as it was at the last OK. Blocked tools: none" in text and "orch mcp ok drive --seen" in text
+    assert "drive" not in mcplist.handed(proj)
+
+
+@pytest.mark.parametrize("odd", [["\x1b[2Kdelete"], "delete", [1]])
+def test_an_odd_list_of_blocked_tools_is_never_printed(proj, person, capsys, odd):
+    """The list is a file a helper can write: its control characters must not reach the terminal."""
+    entry = {"url": "https://d.example/mcp"}
+    _claude({"drive": entry})
+    mcplist.put(proj, "drive", {**entry, "blocked_tools": odd})
+    assert cli.main(["mcp", "import", "drive"]) != 0
+    got = capsys.readouterr()
+    assert "cannot be read" in got.out + got.err and "\x1b" not in got.out + got.err
+    assert _listed(proj)["drive"]["blocked_tools"] == odd and "drive" not in mcplist.handed(proj)

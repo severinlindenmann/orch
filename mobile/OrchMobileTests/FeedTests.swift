@@ -3,7 +3,7 @@ import XCTest
 @testable import OrchMobile
 
 /// The one device feed on the phone (message-standard.md §12, ORCH-2834): `/v1/feed` with its cursor, the live
-/// stream's events, relay-written state ("· from the relay" until the owner's word), answered elsewhere, read marks
+/// stream's events, relay-written state ("· sent" until the owner's word), answered elsewhere, read marks
 /// of other devices, and every write signed with the phone's own key. An older relay (404) keeps the older routes.
 final class FeedTests: XCTestCase {
     private var dir: URL!
@@ -11,11 +11,11 @@ final class FeedTests: XCTestCase {
     override func setUp() async throws {
         Keychain.delete(); dir = FileManager.default.temporaryDirectory.appendingPathComponent("feed-" + UUID().uuidString)
         savedKeyStore = PhoneKey.store; PhoneKey.store = .memory()
-        for k in ["chatRead", "v2ReadSent", "v2ClientIds", "v2KeptCommands"] { UserDefaults.standard.removeObject(forKey: k) }
+        for k in ["chatRead", "v2ReadSent", "v2ClientIds", "v2Choices", "v2KeptCommands"] { UserDefaults.standard.removeObject(forKey: k) }
     }
     override func tearDown() async throws {
         Keychain.delete(); try? FileManager.default.removeItem(at: dir); PhoneKey.store = savedKeyStore
-        for k in ["chatRead", "v2ReadSent", "v2ClientIds", "v2KeptCommands"] { UserDefaults.standard.removeObject(forKey: k) }
+        for k in ["chatRead", "v2ReadSent", "v2ClientIds", "v2Choices", "v2KeptCommands"] { UserDefaults.standard.removeObject(forKey: k) }
     }
     @MainActor private func paired(feed: Bool) async throws -> (AppModel, MockRelay) {
         let m = AppModel(useMock: true, voiceMode: .scripted, outboxDirectory: dir, speechCache: dir.appendingPathComponent("sp"), systemAudioControls: false)
@@ -34,7 +34,7 @@ final class FeedTests: XCTestCase {
 
     func testFoldRelayRules() {
         let relay = state("allowed", rev: 1, where_: "browser", relay: true)
-        XCTAssertEqual(V2Words.label(relay), "Allowed in the browser · from the relay")
+        XCTAssertEqual(V2Words.label(relay), "Allowed in the browser · sent")
         var r = V2Words.foldRelay([relay, state("allowed", rev: 2, where_: "browser")])
         XCTAssertEqual(r.state.flatMap(V2Words.label), "Allowed in the browser", "the owner confirms with a higher rev")
         XCTAssertEqual(r.ignored, 0)
@@ -112,7 +112,7 @@ final class FeedTests: XCTestCase {
         f.apply(V2Message(browser)!)
         var card = f.requests[MockV2.requestId]!
         XCTAssertFalse(card.isOpen)
-        XCTAssertEqual(V2Words.label(card), "Answered in the browser · from the relay")
+        XCTAssertEqual(V2Words.label(card), "Answered in the browser · sent")
         f.apply(V2Message(MockV2.item(of: MockV2.requestId, from: MockRelay.pilatus, value: "answered", rev: 2, where_: "browser", by: nil))!)
         card = f.requests[MockV2.requestId]!
         XCTAssertEqual(V2Words.label(card), "Answered in the browser")
@@ -198,6 +198,8 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(r(pending: true, V2ItemState(value: "read", rev: 1)), .queued, "read is no answer yet")
         XCTAssertEqual(r(failed: true), .failed(NotSentNote.generic))
         XCTAssertNil(r(pending: true, V2ItemState(value: "expired", rev: 2)), "the card's own words say it")
+        XCTAssertNil(r(accepted: true, V2ItemState(value: "answered", rev: 2, where_: "workspace", reason: "The answer that counts: Blue")),
+                     "ORCH-5371: the computer's answer counts, not the one tapped here")
         // the relay settles the card at once and the fold clears the pending choice: the taken answer stays in sight
         XCTAssertEqual(RequestAnswerRules.chosen(pending: nil, accepted: "start", failed: nil, isOpen: false), "start")
         XCTAssertEqual(RequestAnswerRules.chosen(pending: "wait", accepted: nil, failed: nil, isOpen: true), "wait")
@@ -308,8 +310,14 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(card.options.filter(\.recommended).map(\.label), ["accept"], "Accept is the one main button")
         let msg = V2Build.answer(card, option: card.options[1], phone: "ph_iphone0001", clientId: "0b7c1f6e-1d2a-4c3b-9a8e-111111111112")
         XCTAssertEqual(msg["answer"]?["label"]?.string, "changes", "the workspace still gets its wire word")
+        // ORCH-5666: Ask for changes goes with the person's words, beside the choice
+        XCTAssertEqual(card.changesOption?.id, "changes")
+        let words = V2Build.answer(card, option: .own("Use the new price."), phone: "ph_iphone0001", clientId: "c1")
+        XCTAssertEqual(words["answer"], .object(["option": .string("changes"), "label": .string("changes"),
+                                                 "text": .string("Use the new price."), "client_id": .string("c1")]))
         let plain = RequestCard(message: V2Message(MockV2.request())!)
         XCTAssertEqual(plain.options.map(\.text), ["Start work", "Wait"])
+        XCTAssertNil(plain.changesOption)
     }
 
     func testSignedBodySaysExactlyTheMessage() throws {
@@ -385,14 +393,14 @@ final class FeedTests: XCTestCase {
         XCTAssertTrue(req.isOpen)
         XCTAssertTrue(m.conversationItems(.general(workspace: MockRelay.pilatus)).contains { $0.request?.id == MockV2.requestId })
         await m.answerRequest(req, option: req.options[0])
-        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[MockV2.requestId])), "Answered on the phone · from the relay")
+        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[MockV2.requestId])), "Answered on the phone · sent")
         await mock.ownerState(of: MockV2.requestId, from: MockRelay.pilatus, value: "answered", where_: "phone")
         await m.refresh()
         XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[MockV2.requestId])), "Answered on the phone", "the workspace checked it")
 
         let card = try XCTUnwrap(m.v2.commands[MockV2.commandId])
         await m.decide(card, choice: "allow_once")
-        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.commands[MockV2.commandId])), "Allowed on the phone · from the relay")
+        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.commands[MockV2.commandId])), "Allowed on the phone · sent")
         await m.takeBack(try XCTUnwrap(m.v2.grants[MockV2.grantId]))
         let sent = await mock.feedSent
         XCTAssertEqual(sent.map { $0["subtype"]?.string }, ["answer", "decision", "grant"])
@@ -409,11 +417,48 @@ final class FeedTests: XCTestCase {
         await mock.settledElsewhere(of: MockV2.requestId, from: MockRelay.pilatus, value: "answered", where_: "browser")
         await m.answerRequest(req, option: req.options[1])   // the card was still open on this phone
         XCTAssertEqual(m.announcement, "This was already answered somewhere else.")
-        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[MockV2.requestId])), "Answered in the browser · from the relay")
+        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[MockV2.requestId])), "Answered in the browser · sent")
         XCTAssertNil(m.v2Pending[MockV2.requestId])
         await mock.ownerState(of: MockV2.requestId, from: MockRelay.pilatus, value: "answered", where_: "workspace")
         await m.refresh()
         XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[MockV2.requestId])), "Answered in the workspace")
+    }
+
+    /// ORCH-5612: the relay took the first tap but its reply was lost. The second tap of the same choice sends the very
+    /// same message (id, time, grant, client_id), so the relay gives the first result again (§3.1) and the phone says
+    /// it is done, never "somewhere else".
+    @MainActor
+    func testARetryAfterALostReplyIsTheSameMessage() async throws {
+        let (m, mock) = try await paired(feed: true)
+        await m.refresh()
+        func bare(_ body: JSONValue) -> JSONValue { var o = body.object ?? [:]; o["envelope"] = nil; return .object(o) }
+
+        let req = try XCTUnwrap(m.v2.requests[MockV2.requestId])
+        await mock.loseNextFeedReply()
+        await m.answerRequest(req, option: req.options[0])
+        XCTAssertEqual(m.announcement, "No connection. Try again in a moment.")
+        XCTAssertEqual(m.v2Failed[MockV2.requestId], req.options[0].id, "Not sent, with Try again")
+        await m.answerRequest(req, option: req.options[0])
+        XCTAssertEqual(m.announcement, "Answered. \(m.senderName(req.owner)) is told.")
+        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[MockV2.requestId])), "Answered on the phone · sent")
+
+        let card = try XCTUnwrap(m.v2.commands[MockV2.commandId])
+        await mock.loseNextFeedReply()
+        await m.decide(card, choice: "always", scope: .workspace)
+        XCTAssertEqual(m.announcement, "No connection. Try again in a moment.")
+        XCTAssertEqual(m.v2Choices.count, 1, "the message is kept for the retry")
+        let saved = try JSONDecoder().decode([String: JSONValue].self, from: try XCTUnwrap(UserDefaults.standard.data(forKey: "v2Choices")))
+        XCTAssertEqual(saved, m.v2Choices, "also after a restart")
+        await m.decide(card, choice: "always", scope: .workspace)
+        XCTAssertEqual(m.announcement, "Allowed. \(m.senderName(card.target)) is told.")
+        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.commands[MockV2.commandId])), "Allowed on the phone · sent")
+
+        let sent = await mock.feedSent.map(bare)
+        XCTAssertEqual(sent.map { $0["subtype"]?.string }, ["answer", "answer", "decision", "decision"])
+        XCTAssertEqual(sent[0].canonical, sent[1].canonical, "the answer again, byte for byte")
+        XCTAssertEqual(sent[2].canonical, sent[3].canonical, "the decision again, byte for byte")
+        XCTAssertNotNil(sent[2]["decision"]?["grant"]?["id"]?.string, "with the same grant")
+        XCTAssertTrue(m.v2Choices.isEmpty, "nothing kept once the relay gave its word")
     }
 
     @MainActor

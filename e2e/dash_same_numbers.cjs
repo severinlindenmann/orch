@@ -4,6 +4,7 @@
 // It is a test of agreement, not of one definition: when a page changes how it counts, every page must change with it.
 //   - the needs-you number: top bar line, menu button, side-menu Review badge, phone bottom-bar badge, Home title,
 //     Home "Needs you" card, Home line (questions + results + work that stopped, #2385), Review line, Tickets pill, Tickets lanes (Needs you + Check, plus work that stopped, which stays in its lane);
+//     and the workspace switcher at both widths (ORCH-5469);
 //   - the ticket count: Home "All N tickets", Tickets list header, Tickets lane counts;
 //   - for the same ticket: the status word and the due date on Home, Tickets and the ticket page.
 // ORCH-476 adds the number against the ROWS it stands for, with the counts made by the real core (orch/counts.py):
@@ -12,7 +13,7 @@
 //   - Helpers (Home): the summary equals the rows, a ticket marked Working with no process has no row, and the
 //     step of a helper equals the core's step (a won't-do task counts) and the ticket page's tasks;
 //   - the ticket page: its progress line equals its task rows, and a task that will not be done says "Won't do";
-//   - Insights (its own server, the core's Stuck count): never "All good" beside "Blocked now" above 0.
+//   - the Work part of Usage (its own server, the core's Stuck count): "Blocked now" lists as many as it says.
 // The state is the shared fake workspace of the dashboard tests (state-chat-settings.json) with Review cards added.
 // Real dashboard web files in Chromium (own browser, mock keychain), every request answered in memory.
 // usage: [PW_DIR=..] [SHOTS_DIR=..] node --test e2e/dash_same_numbers.cjs
@@ -67,7 +68,7 @@ function makeState() {
   const failed = s.tickets.find(t => t.key === 'PIL-81');
   Object.assign(failed, {status: 'waiting', waiting_on: {kind: 'external', ref: 'Not logged in', start: true}, questions: []});
   // #2385: a step whose check failed twice in a row (stuck.py helper:failing): a row of Home's Needs you, so the core's
-  // number counts it too (Focus, Insights and `orch counts` said less than Home while something was stuck)
+  // number counts it too (Focus, Usage and `orch counts` said less than Home while something was stuck)
   const failing = s.tickets.find(t => t.key === 'PIL-55');
   const run = at => ({type: 'command', ref: 'make check', exit: 1, at});
   failing.checklist = [{id: 'c1', text: 'Check the backups', evidence: [run('2026-11-13T08:00:00Z'), run('2026-11-13T08:05:00Z')]}];
@@ -78,7 +79,14 @@ function makeState() {
   // the Tickets page put it under Needs you while Home and Review (the core) left it out
   const later = s.tickets.find(t => ['ready', 'open'].includes(t.status) && !['PIL-2', 'PIL-80', 'PIL-81', 'PIL-55'].includes(t.key) && !(t.questions || []).some(q => q.answer == null));
   Object.assign(later, {status: 'waiting', waiting_on: {kind: 'time', until: '2999-01-01T09:00:00Z'}, questions: [{id: 'q1', text: 'Which menu later?', options: ['A', 'B']}]});
+  // ORCH-5633: a ticket in Backlog is parked too: its open question is in no Needs you number, filter, lane or word
+  const used = ['PIL-2', 'PIL-80', 'PIL-81', 'PIL-55', later.key];
+  const backlog = s.tickets.find(t => ['ready', 'open'].includes(t.status) && !used.includes(t.key) && !(t.questions || []).some(q => q.answer == null));
+  Object.assign(backlog, {status: 'open', waiting_on: null, questions: [{id: 'q1', text: 'Which menu some day?', options: ['A', 'B']}]});
+  s.backlogAsk = backlog.key;
   s.counts = coreCounts(s.tickets, s.runs, s.needs);
+  // ORCH-5469: the switcher's list with an old number for this workspace: the page must say Home's
+  s.look = {icon: null, color: null, workspaces: [{name: 'Pilatus', here: true, needs: 1, url: 'http://127.0.0.1:8788/'}]};
   return s;
 }
 
@@ -128,6 +136,13 @@ function chrome() {
     sideBadge: text('.sidebar a[href="#review"] .count'),
     tabBadge: text('#tabbar [data-tab="review"] .count, #tabbar [data-tab="review"] .badge'),
   };
+}
+
+// ORCH-5469: "2 need you" in the open workspace switcher (the workspace box; on a phone it is under More)
+async function switcherNumber(page, phone) {
+  if (phone) await page.click('#tabbar [data-tab="more"]');
+  await page.click('.workspace');
+  return int(await page.locator('[data-testid="ws-item"][aria-current="true"] .sw-needs').innerText({timeout: 5000}));
 }
 
 test('same numbers: every page shows the same count, date and state for the same thing', {timeout: 300_000}, async () => {
@@ -181,6 +196,8 @@ test('same numbers: every page shows the same count, date and state for the same
     noise('top bar', homeChrome.topBar);
     noise('menu button', /\d/.test(homeChrome.menuButton) ? homeChrome.menuButton : '');
     note('needs you', 'side menu Review badge', int(homeChrome.sideBadge));
+    note('needs you', 'orch counts, home', state.counts.home.count);
+    note('needs you', 'workspace switcher', await switcherNumber(page, false));
     note('tickets', 'Home "All N tickets"', int(home.all));
 
     // ---- Review
@@ -207,27 +224,22 @@ test('same numbers: every page shows the same count, date and state for the same
 
     // ---- Tickets
     await visit('#tickets');
+    // ORCH-4985: Waiting shows one folded line per reason; opened, as a person does, every row is read
+    for (let i = 0; i < 12 && await page.locator('main .part-toggle[aria-expanded=false]').count(); i++) await page.locator('main .part-toggle[aria-expanded=false]').first().click();
     const tickets = await page.evaluate(() => {
       const main = document.querySelector('main'), t = main.innerText;
+      // a group's head reads "⌄ ◉ Being built 2 · a few words": its name and its number (ORCH-4985; a chip of the row of
+      // views above the table has a number too, so the heads are read, never the page's lines)
       const lanes = {};
-      for (const g of main.querySelectorAll('table tbody, [data-lane], .lane')) {
-        const label = (g.innerText || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 4).join(' | ');
-        void label;
-      }
-      // a lane header reads "<icon> Name" then its number on the next line
-      const lines = t.split('\n').map(x => x.trim()).filter(Boolean);
-      for (let i = 0; i < lines.length - 1; i++) {
-        const m = /^[^\w]*\s*(Needs you|Review|Working|Waiting|Backlog|Done|Stuck)$/.exec(lines[i]);
-        if (m && /^\d+$/.test(lines[i + 1]) && !(m[1] in lanes)) lanes[m[1]] = Number(lines[i + 1]);
-      }
+      const headOf = r => { const b = r.querySelector('.group-toggle'); return b && /^\W*(.+?)\s+(\d+)(?:\s*·|\s*$)/.exec((b.innerText || '').replace(/\s+/g, ' ').trim()); };
       const rows = {};                                  // key -> {lane, due}: the lane a row sits in and its Due cell
       let lane = '';
       for (const r of main.querySelectorAll('tr')) {
         // the pick checkbox cell (ORCH-2034) holds no text: read the cells after it
         const cells = [...r.children].filter(c => !c.classList.contains('pick-cell')).map(c => (c.innerText || '').trim());
         const key = /(?:^|\n)\s*([A-Z]+-\d+)\b/.exec(cells[0] || '');
-        const head = /^[^\w]*\s*(Needs you|Review|Working|Waiting|Backlog|Done|Stuck)\b/.exec((r.innerText || '').trim());
-        if (head && !key) { lane = head[1]; continue; }
+        const head = headOf(r);
+        if (head) { lane = head[1]; lanes[lane] = Number(head[2]); continue; }
         if (key) rows[key[1]] = {lane, due: cells[1] || ''};
       }
       return {
@@ -239,7 +251,7 @@ test('same numbers: every page shows the same count, date and state for the same
     const ticketsChrome = await page.evaluate(chrome);
     await page.screenshot({path: path.join(OUT, 'tickets.png')});
     noise('Tickets header', tickets.pill);
-    // #2385: work that stopped stays in its own lane (Working): it is counted beside the lanes, like Review's extra rows
+    // #2385: work that stopped stays in its own lane (Being built): it is counted beside the lanes, like Review's extra rows
     const stoppedRows = state.needs.filter(n => n.source === 'core' && /^(helper|reviewer):/.test(n.kind || '')).length;
     note('needs you', 'Tickets lanes (Needs you + Review) + work that stopped', (tickets.lanes['Needs you'] || 0) + (tickets.lanes.Review || 0) + stoppedRows);
     noise('top bar (on Tickets)', ticketsChrome.topBar);
@@ -290,25 +302,25 @@ test('same numbers: every page shows the same count, date and state for the same
     const phoneChrome = await pp.evaluate(chrome);
     await pp.screenshot({path: path.join(OUT, 'phone-home.png')});
     note('needs you', 'phone bottom bar Review badge', int(phoneChrome.tabBadge));
+    note('needs you', 'workspace switcher on a phone', await switcherNumber(pp, true));
     noise('phone menu button', /\d/.test(phoneChrome.menuButton) ? phoneChrome.menuButton : '');
     await phone.close();
 
-    // ---- ORCH-476: Insights on its own fixture server; "Blocked now" is the core's Stuck count (one stuck ticket)
+    // ---- ORCH-476: Usage on its own fixture server; "Blocked now" is the core's Stuck count (one stuck ticket)
     const {start: startFixture} = require('./focus_insights_shots.cjs');
-    const ins = await startFixture('workspace-addons/insights', 'e2e/focus_insights/insights_server.py', 'insights-same');
-    let insights;
+    const ins = await startFixture('workspace-addons/usage', 'e2e/focus_insights/usage_server.py', 'usage-same');
+    let work;
     try {
       const ic = await browser.newContext({viewport: {width: 1280, height: 900}});
       const ip = await ic.newPage();
-      ip.on('pageerror', e => errors.push('insights: ' + String(e).slice(0, 160)));
-      await ip.goto(ins.base + '/');
-      await ip.waitForFunction(() => /Blocked now/.test(document.getElementById('team-stats')?.innerText || '') && !document.getElementById('health')?.hidden, null, {timeout: 30_000});
-      insights = await ip.evaluate(() => {
-        const tile = [...document.querySelectorAll('#team-stats > *')].find(e => /Blocked now/.test(e.innerText));
-        return {stuck: tile ? Number((/(\d+)/.exec(tile.innerText.replace('Blocked now', '')) || [])[1]) : null,
-          health: document.getElementById('health').innerText.trim(), cards: document.querySelectorAll('#needs > *').length};
+      ip.on('pageerror', e => errors.push('usage: ' + String(e).slice(0, 160)));
+      await ip.goto(ins.base + '/#work');
+      await ip.waitForFunction(() => /Blocked now/.test(document.getElementById('week')?.innerText || ''), null, {timeout: 30_000});
+      work = await ip.evaluate(() => {
+        const head = [...document.querySelectorAll('#week .list-row.is-head')].find(e => /Blocked now/.test(e.innerText));
+        return {stuck: Number((/(\d+)/.exec(head.innerText.replace('Blocked now', '')) || [])[1] || 0), rows: document.querySelectorAll('#week .badge.attn').length};
       });
-      await ip.screenshot({path: path.join(OUT, 'insights.png')});
+      await ip.screenshot({path: path.join(OUT, 'usage-work.png')});
       await ic.close();
     } finally { ins.stop(); }
 
@@ -328,11 +340,12 @@ test('same numbers: every page shows the same count, date and state for the same
     const stopped = state.needs.filter(n => n.source === 'core' && /^(helper|reviewer):/.test(n.kind || '')).length;  // #2385
     const open = state.review.cards.length + stopped + state.tickets.filter(t => t.status === 'waiting' && t.waiting_on?.start === true && !(t.questions || []).some(q => q.answer == null)).length;
     if (needs.value !== open) problems.push(`needs you: the pages show ${needs.value}, the workspace has ${open} open questions, results and stopped work`);
-    if (state.counts.needs_you.stopped !== stopped) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${stopped}`);
+    const halted = state.needs.filter(n => n.source === 'core' && /^helper:/.test(n.kind || '')).length;  // ORCH-5711: a result the Reviewer left is a result
+    if (state.counts.needs_you.stopped !== halted) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${halted}`);
 
     // the same ticket: Tickets lane = ticket page state word; Tickets Due = ticket page Due
-    // Working lane: the ticket page says 'Working' while a helper runs, 'In progress' when none does (ORCH-415, owner approved)
-    const LANE_WORD = {'Needs you': ['Needs you'], Review: ['Review'], Working: ['Working', 'In progress']};
+    // Being built lane: the ticket page says 'Working' while a helper runs, 'In progress' when none does (ORCH-415, owner approved)
+    const LANE_WORD = {'Needs you': ['Needs you'], Review: ['Review'], 'Being built': ['Working', 'In progress']};
     for (const [key, row] of Object.entries(tickets.rows)) {
       const tp = ticketPage[key];
       if (!tp) continue;
@@ -341,6 +354,8 @@ test('same numbers: every page shows the same count, date and state for the same
       if (!(NONE.test(row.due) && NONE.test(tp.due)) && row.due !== tp.due) problems.push(`${key}: Tickets shows due "${row.due}", the ticket page shows "${tp.due}"`);
     }
     for (const key of Object.keys(SAMPLE)) if (!tickets.rows[key]) problems.push(`${key}: not in the Tickets list`);
+    // ORCH-5633: the Backlog ticket with an open question sits in Backlog, as the core leaves it out of the number
+    if (tickets.rows[state.backlogAsk]?.lane !== 'Backlog') problems.push(`${state.backlogAsk}: in Backlog with an open question, Tickets puts it under "${tickets.rows[state.backlogAsk]?.lane}"`);
     // ORCH-476: the number against the rows it stands for
     if (home.unweighed) problems.push(`Home: ${home.unweighed} blocked rows (or the Review line) say nothing about the number`);
     if (home.asked) problems.push(`Home: ${home.asked} answer tiles or Needs you rows past three; Home shows three rows and one link to Review (ORCH-3902)`);
@@ -360,9 +375,8 @@ test('same numbers: every page shows the same count, date and state for the same
     if (byWord('Done') !== prog.done || byWord("Won't do") !== prog.wont_do || byWord('Working') !== prog.doing) problems.push(`ticket page PIL-2: task rows ${JSON.stringify(tasksPage.words)} do not match its progress "${tasksPage.line}"`);
     if (tasksPage.skipped) problems.push('ticket page PIL-2: says "skipped"; the word is "Won\'t do"');
     if (pil80.status !== 'active' || state.counts.tickets[pil80.id].helper !== null) problems.push('PIL-80: the core gives a ticket with no process a helper');
-    if (insights.stuck !== 1) problems.push(`Insights: "Blocked now" says ${insights.stuck}, the core counts 1 stuck ticket`);
-    if (insights.stuck && /All good/.test(insights.health)) problems.push(`Insights: "${insights.health}" beside "Blocked now ${insights.stuck}"`);
-    else if (insights.stuck && int(insights.health) < insights.stuck) problems.push(`Insights: "${insights.health}" counts fewer than the ${insights.stuck} stuck`);
+    if (work.stuck !== 1) problems.push(`Usage: "Blocked now" says ${work.stuck}, the core counts 1 stuck ticket`);
+    if (work.rows !== work.stuck) problems.push(`Usage: "Blocked now ${work.stuck}" lists ${work.rows}`);
     assert.deepEqual(errors, [], 'page errors');
     assert.deepEqual(problems, [], 'screenshots in ' + OUT);
     return;

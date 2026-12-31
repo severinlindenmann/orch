@@ -16,6 +16,8 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+from orch import procs, runfiles
+
 from .data import run_orch
 
 TID = re.compile(r"t_[a-z0-9]{6,16}")
@@ -101,6 +103,7 @@ def listing(root: Path, orch_bin: str | None, tid: str) -> dict:
         else None,
         "running": sc.get("running") is True,
         "script": sc.get("script") is True,
+        "asks": sc.get("asks") is True,  # its open question holds the next run (ORCH-6729)
     }
     return {"available": True, "runs": runs, "totals": totals, "schedule": schedule}
 
@@ -140,7 +143,10 @@ def note_open(root: Path, tid: str, kind: str, name: str) -> bool:
             files.pop(next(iter(files)))
         data = {"since": data.get("since") if isinstance(data.get("since"), str) else now, "files": files}
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".file-opens-")
-        with os.fdopen(fd, "w") as f:
-            json.dump(data, f)
-        os.replace(tmp, p)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f)
+            procs.replace(tmp, p)  # Windows: waits out a reader holding the file
+        finally:  # a replace that still fails must not leave the temp file behind (ORCH-5596)
+            runfiles.remove(Path(tmp))
     return True

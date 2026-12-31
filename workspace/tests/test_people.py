@@ -105,14 +105,14 @@ def test_helper_environment_is_refused(proj, monkeypatch):
         lambda: people.set_rights(proj, "Sev", ["write"]),
         lambda: people.remove(proj, "Sev"),
     ):
-        with pytest.raises(Refused, match="owner at this computer"):
+        with pytest.raises(Refused, match="Only the owner can change the people list"):
             call()
     assert len(people.load(proj)["people"]) == 1
 
 
 def test_turn_on_from_a_helper_is_refused(proj, monkeypatch):
     monkeypatch.setenv("ORCH_AGENT", "claude")
-    with pytest.raises(Refused, match="owner at this computer"):
+    with pytest.raises(Refused, match="Only the owner can change the people list"):
         people.turn_on(proj, "Me")
     assert people.state(proj) == "off"
 
@@ -247,7 +247,7 @@ def _every_action(proj, lea, by=None):
 def _refused_everywhere(proj, lea, by=None):
     before = people.path(proj).read_text(encoding="utf-8")
     for name, call in _every_action(proj, lea, by).items():
-        with pytest.raises(Refused, match="owner at this computer"):
+        with pytest.raises(Refused, match="Only the owner can change the people list"):
             call()
         assert people.path(proj).read_text(encoding="utf-8") == before, name
 
@@ -304,10 +304,10 @@ def test_a_cut_phone_is_not_tied_again_by_a_non_owner(proj, monkeypatch):
     people.cut(proj, PHONE)
     for env, by in ((people.BROWSER_ENV, "human:Lea"), ("ORCH_AGENT", None)):
         monkeypatch.setenv(env, "x")
-        with pytest.raises(Refused, match="owner at this computer"):
+        with pytest.raises(Refused, match="Only the owner can change the people list"):
             people.tie(proj, PHONE, lea["id"], by=by)
         monkeypatch.delenv(env)
-    with pytest.raises(Refused, match="owner at this computer"):
+    with pytest.raises(Refused, match="Only the owner can change the people list"):
         people.tie(proj, PHONE, lea["id"], by="human:" + lea["id"])
     assert people._device(people.load(proj), PHONE)["cut_at"]
     people.tie(proj, PHONE, lea["id"])  # the owner at this computer may
@@ -316,10 +316,10 @@ def test_a_cut_phone_is_not_tied_again_by_a_non_owner(proj, monkeypatch):
 
 def test_turn_on_is_refused_for_a_browser_a_phone_or_a_person_id(proj, monkeypatch):
     for by in ("human:pr_abcdefghij", "human:" + PHONE):
-        with pytest.raises(Refused, match="owner at this computer"):
+        with pytest.raises(Refused, match="Only the owner can change the people list"):
             people.turn_on(proj, "Me", by=by)
     monkeypatch.setenv(people.BROWSER_ENV, "Lea")
-    with pytest.raises(Refused, match="owner at this computer"):
+    with pytest.raises(Refused, match="Only the owner can change the people list"):
         people.turn_on(proj, "Me", by="human:Lea")
     assert people.state(proj) == "off"
 
@@ -330,7 +330,7 @@ def test_cli_passes_who_acts(proj, run, monkeypatch):
     code, out, _ = run("people", "add", "Lea", "--json", "--by", "human:Sev")
     lea = json.loads(out)["person"]["id"]
     code, out, err = run("people", "rights", "Lea", "write,decide,start", "--by", "human:" + lea)
-    assert code == 2 and "owner at this computer" in (out + err)
+    assert code == 2 and "Only the owner can change the people list" in (out + err)
     monkeypatch.setenv(people.BROWSER_ENV, "Lea")
     for argv in (
         ("people", "rights", "Lea", "write,decide,start", "--by", "human:Lea"),
@@ -338,7 +338,7 @@ def test_cli_passes_who_acts(proj, run, monkeypatch):
         ("people", "remove", "Lea", "--by", "human:Lea"),
     ):
         code, out, err = run(*argv)
-        assert code == 2 and "owner at this computer" in (out + err), argv
+        assert code == 2 and "Only the owner can change the people list" in (out + err), argv
     monkeypatch.delenv(people.BROWSER_ENV)
     assert people.find(people.load(proj), lea)["rights"] == ["write"]
     assert run("people", "rights", "Lea", "write,decide", "--by", "human:Sev")[0] == 0

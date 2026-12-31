@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 // Published pages for the artifact viewer (contracts/crypto.md section 1, publish-api.md "Public routes"). A published file lives
-// at https://<host>/f/<id>#k=<key>; the server only has the encrypted blob (OPF1). The phone fetches the blob, decrypts it here and
+// at https://<host>/f/<id>#k=<key>; the server only has the encrypted blob (OPF2, or OPF1 from before). The phone fetches the blob, decrypts it here and
 // shows the result with the network blocked. Logic only: no views, no relay credentials (the blob route is public).
 
 /// `https://<host>/f/<id>#k=<43 chars base64url>`.
@@ -45,7 +45,7 @@ enum Base64URL {
     }
 }
 
-/// What came out of an OPF1 blob.
+/// What came out of an encrypted blob.
 struct PublishedFile: Equatable, Sendable {
     var name: String
     var type: String
@@ -87,6 +87,44 @@ enum OPF1 {
         var note = (obj["note"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(280)) }
         if note?.isEmpty == true { note = nil }
         return PublishedFile(name: name, type: type, note: note, bytes: Data(plain[(p + 4 + n)...]))
+    }
+}
+
+/// The format in pieces of 1 MB (crypto.md "Blob format v2", ORCH-5321): the link's key opens an inner key, that one the
+/// header and every piece. Any failure is `.broken`.
+enum OPF2 {
+    static let magic = Data("OPF2".utf8)
+    private static let piece = 1_048_576
+
+    static func open(_ input: Data, key: Data) throws -> PublishedFile {
+        let blob = input.startIndex == 0 ? input : Data(input)
+        guard blob.count >= 68, blob.prefix(4) == magic, key.count == 32 else { throw PublishError.broken }
+        do {
+            let inner = SymmetricKey(data: try unlock(blob[16..<64], iv: blob[4..<16], aad: magic, key: SymmetricKey(data: key)))
+            let h = Int(blob[64]) << 24 | Int(blob[65]) << 16 | Int(blob[66]) << 8 | Int(blob[67])
+            guard h >= 17, h <= 65_552, blob.count >= 68 + h else { throw PublishError.broken }
+            let at = 68 + h
+            let head = try unlock(blob[68..<at], iv: count(0), aad: blob[0..<68], key: inner)
+            guard let obj = try JSONSerialization.jsonObject(with: head) as? [String: Any],
+                  let name = obj["name"] as? String, let type = obj["type"] as? String, let size = obj["size"] as? Int,
+                  size >= 0, size <= blob.count else { throw PublishError.broken }
+            let n = (size + piece - 1) / piece
+            guard blob.count == at + size + 16 * n else { throw PublishError.broken }
+            let bind = Data(SHA256.hash(data: blob[0..<at]))
+            var bytes = Data(capacity: size)
+            for i in 0..<n {
+                let from = at + i * (piece + 16)
+                bytes.append(try unlock(blob[from..<min(from + piece + 16, blob.count)], iv: count(UInt32(i + 1)), aad: bind, key: inner))
+            }
+            let note = (obj["note"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(280)) }
+            return PublishedFile(name: name, type: type, note: note, bytes: bytes)
+        } catch { throw PublishError.broken }
+    }
+    private static func count(_ k: UInt32) -> Data { Data(count: 8) + withUnsafeBytes(of: k.bigEndian) { Data($0) } }
+    private static func unlock(_ locked: Data, iv: Data, aad: Data, key: SymmetricKey) throws -> Data {
+        guard locked.count >= 16 else { throw PublishError.broken }
+        let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: locked.dropLast(16), tag: locked.suffix(16))
+        return try AES.GCM.open(box, using: key, authenticating: aad)
     }
 }
 
@@ -140,16 +178,16 @@ enum PublishContent: Equatable, Sendable {
 }
 
 /// Fetches the encrypted blob (public route, no credentials) and opens it. The download is capped like the server's limit
-/// (100 MiB of file + 64 KiB header + 36 bytes): a longer answer is refused up front or cut off while it streams.
+/// (100 MiB of file + 64 KiB header + what the locking adds): a longer answer is refused up front or cut off while it streams.
 struct PublishFetcher: Sendable {
     var session: URLSession = .shared
-    static let maxBlobBytes = 100 * 1_048_576 + 65_536 + 36
+    static let maxBlobBytes = 100 * (1_048_576 + 16) + 65_536 + 84
     var maxBytes = PublishFetcher.maxBlobBytes
 
     func load(_ link: PublishLink) async throws -> PublishContent {
         var req = URLRequest(url: link.blobURL); req.timeoutInterval = 30
         let data = try await CappedDownload(maxBytes: maxBytes).run(req, configuration: session.configuration)
-        return try PublishContent.from(try OPF1.open(data, key: link.key))
+        return try PublishContent.from(try data.prefix(4) == OPF2.magic ? OPF2.open(data, key: link.key) : OPF1.open(data, key: link.key))
     }
 }
 

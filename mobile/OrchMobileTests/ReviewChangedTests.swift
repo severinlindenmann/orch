@@ -23,17 +23,7 @@ final class ReviewChangedTests: XCTestCase {
         XCTAssertEqual(stack.first?.id, q.id)
     }
 
-    func testAnOlderResultDoesNotCloseAFreshAnswer() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rc" + UUID().uuidString.prefix(6))
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let box = Outbox(directory: dir, phone: "ph_iphone0001")
-        let q = MockReviewStack.questions[0]
-        let v = ReviewVerdict(verdict: .ok, digest: q.message.body.digest!)
-        var item = try box.enqueueAnswer(question: q, answer: "Send it", verdict: v)
-        let old = PhoneMessage(message: TextMessage(id: "m_old", from: q.message.from, to: "ph_iphone0001", type: "text", createdAt: "2020-01-01T00:00:00Z", ticket: nil,
-                                                    body: TextBody(text: "x", reviewResult: ReviewResult(result: "changed")), replyTo: q.id), workspaceName: "P")
-        item = box.items[0]
-        box.reconcile(with: [old])
-        XCTAssertEqual(box.items.count, 1, "an older result must not close it")
-    }
+    // "An older result does not close a fresh answer" is in PhoneReadBugs2Tests
+    // (testAnOlderResultDoesNotCloseAStoredAnswerAndANewerOneDoes): the copy that stood here reconciled an answer the
+    // relay had never stored, which `reconcile` never looks at, so it passed whatever the rule did.
 }

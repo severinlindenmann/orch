@@ -157,7 +157,7 @@ def _row_text(a: dict, titles: dict) -> str:
     """The rule's title and only what it adds: rule titles already say what happens ('... new helpers wait')."""
     if a.get("try") or a.get("skipped") or a.get("do") == "stop":
         return page._action_text(a, titles)
-    title = titles.get(a.get("rule")) or a.get("rule")
+    title = titles.get(a.get("rule")) or a.get("title") or page.RULE_GONE
     tail = f" ({a['other']})" if a.get("other") else ""  # only another computer's name, never an internal id
     if a.get("do") == "clean":
         freed = a.get("freed_gb") or a.get("gb")
@@ -170,8 +170,8 @@ def _row_text(a: dict, titles: dict) -> str:
 def actions_list(actions: list[dict], titles: dict) -> dict:
     items = []
     for a in actions:
-        if a.get("do") not in DID or not a.get("rule"):
-            continue
+        if a.get("do") not in DID or not a.get("rule") or a.get("intent"):
+            continue  # intent: the line written before acting, the result follows
         at = a.get("at") or ""
         when = None
         try:

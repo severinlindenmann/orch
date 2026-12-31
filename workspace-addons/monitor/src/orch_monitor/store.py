@@ -69,6 +69,10 @@ def state(root: Path) -> dict:
     for k in ("rules", "owned", "proposals", "actions", "pending_stops"):
         if not isinstance(s.get(k), dict if k != "actions" else list):
             s[k] = {} if k != "actions" else []
+    # a key the loop reads when it is there (a file fixed by hand, R1.3): the wrong shape counts as not there
+    for k, shape in (("episodes", dict), ("alerts", dict), ("holds", dict), ("machine_stops", list)):
+        if k in s and not isinstance(s[k], shape):
+            del s[k]
     return s
 
 
@@ -129,7 +133,7 @@ def save_now(root: Path, doc: dict) -> None:
 def touch_alive(root: Path) -> None:
     """ORCH-3906: the core counts the Monitor as running while .orch/run/monitor/alive is fresh, also a loop that
     `orch start` did not register (started by hand)."""
-    from . import runfiles
+    from orch import runfiles
 
     with contextlib.suppress(OSError, RuntimeError):
         p = runfiles.run_dir(Path(root), "monitor") / "alive"
@@ -155,8 +159,8 @@ def _append_capped(p: Path, row: dict, keep: int) -> None:
     line = json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n"
     with open(p, "a", encoding="utf-8") as f:
         f.write(line)
-    try:
-        lines = p.read_text(encoding="utf-8").splitlines()
+    try:  # errors=replace: one damaged byte (a line cut by a crash) never stops the look
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return
     if len(lines) > keep * 1.2:  # compact only now and then: one rewrite per ~20% growth
@@ -185,7 +189,7 @@ def series(root: Path, span_s: int = 86400, tier: str | None = None) -> list[dic
     try:
         if p.is_symlink():
             return []
-        with open(p, encoding="utf-8") as f:
+        with open(p, encoding="utf-8", errors="replace") as f:  # a damaged byte costs its line, not the page
             for line in f:
                 with contextlib.suppress(ValueError):
                     r = json.loads(line)
@@ -235,7 +239,8 @@ def hide(value):
 
 
 def actions(root: Path, limit: int = 100, rule: str | None = None, ticket: str | None = None) -> list[dict]:
-    """The newest audit entries first."""
+    """The newest audit entries first. An entry of a rule carries the rule's name when any line says it, also after
+    the rule is gone (ORCH-6729: removing it writes its name)."""
     b = base(root)
     rows: list[dict] = []
     for name in ("actions.1.jsonl", "actions.jsonl"):
@@ -243,13 +248,17 @@ def actions(root: Path, limit: int = 100, rule: str | None = None, ticket: str |
         try:
             if p.is_symlink():
                 continue
-            for line in p.read_text(encoding="utf-8").splitlines():
+            for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
                 with contextlib.suppress(ValueError):
                     r = json.loads(line)
                     if isinstance(r, dict):
                         rows.append(r)
         except OSError:
             continue
+    names = {str(r.get("rule")): r["title"] for r in rows if isinstance(r.get("title"), str) and r["title"]}
+    for r in rows:
+        if str(r.get("rule")) in names:
+            r.setdefault("title", names[str(r.get("rule"))])
     if rule:
         rows = [r for r in rows if r.get("rule") == rule]
     if ticket:

@@ -6,7 +6,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from orch import harness
+from orch import harness, rulelog
 
 
 def git(proj, *args, check=True):
@@ -82,3 +82,17 @@ def test_the_check_template_init_writes_stays_out_of_git_but_added_checks_do_not
     harness.protect_local(tmp_path, [])
     assert git(tmp_path, "check-ignore", "-q", ".orch/checks/_template.json", check=False).returncode == 0
     assert git(tmp_path, "check-ignore", "-q", ".orch/checks/databricks.json", check=False).returncode == 1
+
+
+def test_spaces_and_the_rule_log_stay_out_of_the_teams_git(proj, run):
+    """ORCH-5384: `orch share status` says these stay on this computer; git status showed them."""
+    repo(proj)
+    assert run("init", "--json")[0] == 0
+    before = git(proj, "status", "--porcelain", "-uall").stdout
+    assert run("space", "new", "Trade fair")[0] == 0
+    assert rulelog.record(proj, "ask", "Money", "human:sam", before="asks", after="does not ask")
+    assert (
+        list((proj / ".orch" / "spaces").glob("s_*.json")) and (proj / ".orch/rule-changes.jsonl").is_file()
+    )
+    after = git(proj, "status", "--porcelain", "-uall").stdout
+    assert after == before and ".orch" not in after

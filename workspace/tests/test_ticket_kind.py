@@ -182,9 +182,67 @@ def test_the_second_look_leaves_a_kind_the_workspace_does_not_accept(proj, run, 
     assert lookreview.triage(t, [facts], res, 0) is None
 
 
+def _show_draft(proj, tid):
+    def op(t):
+        t["questions"].append({"id": "q1", "text": "Which look?", "options": [], "answer": None,
+                               "asked_at": tickets.now(),
+                               "card": {"kind": "draft", "title": "Look"}})  # fmt: skip
+
+    tickets.apply_op(proj, tid, op, by="agent:claude")
+
+
+def test_a_helper_takes_its_own_wrong_draft_back(proj, run, new_ticket):  # ORCH-4726
+    tid = new_ticket("write the report")
+    assert run("ticket", "kind", tid, "draft", "--by", "agent:claude")[0] == 0
+    code, out, err = run("ticket", "kind", tid, "other", "--by", "agent:claude")
+    assert code == 0, out + err
+    t = tickets.load(proj, tid)
+    assert tickets.kind(t) == "other" and any("(was: Draft or design)" in h["text"] for h in t["history"])
+    tickets.set_kind(proj, tid, "draft", "human:tester")  # a person's draft stays theirs
+    assert run("ticket", "kind", tid, "other", "--by", "agent:claude")[0] == 2
+
+
+def test_a_draft_card_taken_back_still_keeps_the_kind(proj, run, new_ticket):  # ORCH-4726
+    tid = new_ticket("new look")
+    assert run("ticket", "kind", tid, "draft", "--by", "agent:claude")[0] == 0
+    _show_draft(proj, tid)
+    tickets.apply_op(
+        proj, tid, lambda t: t["questions"][0].update(taken_back={"at": tickets.now(), "why": "x"}), by="orch"
+    )
+    assert run("ticket", "kind", tid, "bug", "--by", "agent:claude")[0] == 2
+
+
+def _ask_kind(proj, tid, text="Change the kind to Small bug?"):
+    q = tickets.ask(proj, tid, text, ["yes", "no"], "yes", "agent:claude")
+    return (q[1] if isinstance(q, tuple) else q)["id"]
+
+
+def test_a_persons_yes_changes_the_kind_at_once(proj, new_ticket):  # ORCH-4726
+    tid = new_ticket("new look")
+    tickets.set_kind(proj, tid, "draft", "human:tester")
+    qid = _ask_kind(proj, tid)
+    tickets.answer(proj, tid, qid, "yes", "human:tester", "dashboard")
+    t = tickets.load(proj, tid)
+    assert tickets.kind(t) == "small_bug" and tickets.kind_by_person(t)
+
+
+@pytest.mark.parametrize("case", ["no", "helper", "other words", "changed since"])
+def test_nothing_else_changes_the_kind(proj, new_ticket, case):
+    tid = new_ticket("new look")
+    tickets.set_kind(proj, tid, "draft", "human:tester")
+    qid = _ask_kind(proj, tid, *(["Should this be a small bug?"] if case == "other words" else []))
+    if case == "changed since":
+        tickets.set_kind(proj, tid, "feature", "human:tester")
+    who = "agent:claude" if case == "helper" else "human:tester"
+    via = "cli" if case == "helper" else "dashboard"
+    tickets.answer(proj, tid, qid, "no" if case == "no" else "yes", who, via)
+    assert tickets.kind(tickets.load(proj, tid)) == ("feature" if case == "changed since" else "draft")
+
+
 def test_a_helper_cannot_pose_as_a_person_or_turn_a_draft_into_a_bug(proj, run, new_ticket, monkeypatch):
     tid = new_ticket("new look")
     assert run("ticket", "kind", tid, "draft", "--by", "agent:claude")[0] == 0
+    _show_draft(proj, tid)
     code, out, err = run("ticket", "kind", tid, "small_bug", "--by", "agent:claude")
     assert code == 2 and "Only a person moves a ticket out of Draft or design" in out + err
     other = new_ticket("fix login")

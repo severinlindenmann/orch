@@ -11,7 +11,7 @@ final class R8V3ShotsUITests: XCTestCase {
     }
     private func launch(_ extra: [String], paired: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock"] + (paired ? ["-seedPaired", "YES"] : []) + ["-undoSeconds", "60"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats"] + (paired ? ["-seedPaired", "YES"] : []) + ["-undoSeconds", "60"] + extra
         app.launch()
         return app
     }
@@ -42,7 +42,7 @@ final class R8V3ShotsUITests: XCTestCase {
         let app = launch(["-mockChatDays", "YES", "-open", "general:ws_pilatus001"])
         XCTAssertTrue(el(app, "composer-field").waitForExistence(timeout: 15))
         try shot(app, "chat-today")
-        let h = el(app, "chat-history"); XCTAssertTrue(h.waitForExistence(timeout: 5)); h.tap()
+        let h = el(app, "chat-history"); XCTAssertTrue(h.waitToTap(timeout: 5)); h.tap()
         sleep(1)
         try shot(app, "chat-history")
     }

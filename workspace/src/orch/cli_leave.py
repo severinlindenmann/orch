@@ -7,6 +7,7 @@ person's orch home, newest first, and keeps the person's data (tickets, settings
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -42,6 +43,14 @@ def add_parsers(sub, common) -> None:
     p.add_argument("--no-cleanup", action="store_true", help="checks only")
     p.add_argument("--simulate", help=argparse.SUPPRESS)  # tests: a JSON file of probe results
     dsub.add_parser("soon", parents=[common], help="start a pass in the background when one is due")
+    p = dsub.add_parser(
+        "watchdog", parents=[common], help="look for failures now: one ticket and a helper for what is wrong"
+    )
+    p.add_argument("--dry-run", action="store_true", help="only say what it sees; no ticket, no helper")
+    p.add_argument("--crashed", action="append", default=[], help=argparse.SUPPRESS)  # the caller's own parts
+    dsub.add_parser(
+        "workspace", parents=[common], help="the setup check: is this workspace ready for helpers (read-only)"
+    )
     p = dsub.add_parser("setup", parents=[common], help="turn the scheduled checks on here from a JSON file")
     p.add_argument("file", nargs="?", help="the setup (JSON); without it: show the one in use")
     p.add_argument("--off", action="store_true", help="turn the scheduled checks off on this computer")
@@ -49,6 +58,16 @@ def add_parsers(sub, common) -> None:
         "clean", parents=[common], help="list (or with --apply remove) finished copies and old test folders"
     )
     p.add_argument("--apply", action="store_true")
+    p = dsub.add_parser(
+        "data",
+        parents=[common],
+        help="how big orch's own data is here, and its limits (--clean: apply them now)",
+    )
+    p.add_argument(
+        "--clean", action="store_true", help="remove old run logs and other data past its limit now"
+    )
+    p.add_argument("--dry-run", action="store_true", help="with --clean: only say what would go")
+    p.add_argument("--due", action="store_true", help=argparse.SUPPRESS)  # only when today's pass is not done
     p = dsub.add_parser("remove-temp", parents=[common], help="delete temp folders your own mktemp made")
     p.add_argument("paths", nargs="+")
     p = dsub.add_parser(
@@ -116,6 +135,16 @@ def _launcher_row() -> dict:
     )
 
 
+def settings_checks(root: Path) -> list[dict]:
+    """One problem row when .orch/config.toml cannot be read, else one per value orch does not use."""
+    from orch import settingsfile
+
+    bad = settingsfile.problem(root)
+    if bad:
+        return [_row("settings file", False, bad["text"], bad["fix"])]
+    return [_row(f"setting {v['key']}", False, v["text"], v["fix"]) for v in settingsfile.ignored(root)]
+
+
 def install_checks(root: Path) -> list[dict]:
     rows = [_launcher_row()]
     if (root / ".git").exists():
@@ -148,6 +177,8 @@ def install_checks(root: Path) -> list[dict]:
         rows.append(_row("this folder", False, "orch is not set up in this folder.", "Run: orch init"))
         return rows
     rows.append(_row("this folder", True, "orch is set up in this folder."))
+    if bad := addons.consent_problem(root):  # add-ons read as off, and nothing else says why (ORCH-5696)
+        rows.append(_row("add-on record", False, bad["text"], bad["fix"]))
     linked = _skill_linked(root, ".agents/skills", "orch")
     rows.append(
         _row(
@@ -157,7 +188,14 @@ def install_checks(root: Path) -> list[dict]:
             "Run: orch init",
         )
     )
-    agents = skills.detected_agents(root)
+    rows += settings_checks(root)
+    bad = addons.list_problem(root)
+    if bad:  # every add-on reads as off then, and nothing else says why (ORCH-5552)
+        rows.append(_row("add-on list", False, bad["text"], bad["fix"]))
+    try:
+        agents = skills.detected_agents(root)
+    except (Refused, OSError):  # the settings file cannot be read (its own row): the other checks still run
+        agents = skills.detected_agents(None)
     if linked:  # ORCH-3309: every skill that is on reaches every agent kind, the workspace's own too
         try:
             missing = skills.missing_links(root, agents)
@@ -199,7 +237,7 @@ def install_checks(root: Path) -> list[dict]:
                 "Run: orch init",
             )
         )
-    from orch import runs_live
+    from orch import runs_live, termserver
 
     if os.name != "nt" and runs_live.live_view_on(root):  # ORCH-2482: Focus is on, so tmux is needed
         ok = runs_live.tmux_bin() is not None
@@ -213,6 +251,17 @@ def install_checks(root: Path) -> list[dict]:
                 f"Install it ({runs_live.tmux_how()}), then run orch doctor again.",
             )
         )
+    if os.name != "nt" and runs_live.tmux_bin():  # ORCH-5231: tmux was updated under a running server
+        for ok, fact in termserver.doctor(root):
+            rows.append(
+                _row(
+                    "terminal server",
+                    ok,
+                    fact,
+                    "New helpers start in a fresh one by themselves. The old one ends with the last helper "
+                    "or terminal in it: let them finish, or stop them and press Continue.",
+                )
+            )
     return rows
 
 
@@ -241,7 +290,7 @@ def _uv_fails(uv: str) -> str | None:
     return None if r.returncode == 0 else f"exit {r.returncode}"
 
 
-LOCK_OLD_S = 60  # a ticket write holds its lock for milliseconds; tickets._locked waits 5 s at most
+LOCK_OLD_S = 60  # a ticket write holds its lock for milliseconds; tickets.locked waits 5 s at most
 
 
 def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
@@ -270,7 +319,8 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
             ok = False
         if not ok:
             bad.append(p.name)
-    for p in sorted(d.glob(".lock-*")):
+    runs_dir = root / ".orch" / "run" / "tickets"  # the locks of the helper runs (runs.locked, ORCH-5111)
+    for p in [*sorted(d.glob(".lock-*")), *sorted(runs_dir.glob("*.lock"))]:
         if p.name.count(".") > 1:  # .lock-<id>.<random>: a waiter breaking a stale lock right now
             continue
         try:
@@ -278,7 +328,7 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
         except OSError:
             continue
         if age > LOCK_OLD_S:
-            old.append((p.name, int(age // 60)))
+            old.append((p.relative_to(root).as_posix(), int(age // 60)))
     rows = []
     if bad:
         names = ", ".join(bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
@@ -300,11 +350,38 @@ def ticket_file_checks(root: Path, now: float | None = None) -> list[dict]:
             _row(
                 "ticket locks",
                 False,
-                f"The lock file .orch/tickets/{name}{more} is {mins} min old: an orch command stopped"
+                f"The lock file {name}{more} is {mins} min old: an orch command stopped"
                 " half way, so a ticket may stay busy.",
-                f"If no orch command is running, delete .orch/tickets/{name}{more and ' and the others'}.",
+                f"If no orch command is running, delete {name}{more and ' and the others'}.",
             )
         )
+    return rows
+
+
+def helper_checks(root: Path) -> list[dict]:
+    """The person's own helpers whose program is gone: none of them can start (ORCH-5111)."""
+    from orch import config
+
+    rows = []
+    try:
+        names = sorted(config.agent_entries(root))
+    except (Refused, OSError, ValueError):
+        return []
+    for name in names:
+        try:
+            a = adapters.load(name, root)
+            gone = next((p for m in ("oneshot", "live") if (p := adapters.missing_program(a, m, root))), None)
+        except Refused:
+            continue
+        if gone:
+            rows.append(
+                _row(
+                    f"helper {name}",
+                    False,
+                    f"The helper {name} cannot start: its program was not found ({gone}).",
+                    "Put the program back, or choose another helper: orch config set workspace.agent <name>.",
+                )
+            )
     return rows
 
 
@@ -324,7 +401,7 @@ def addon_checks(root: Path) -> list[dict]:
         err = (
             "its package is not installed"
             if m is None
-            else _import_fails(root, m["run"], addons.python_of(m), addons.addon_env(m, dict(os.environ)))
+            else _import_fails(root, addons.load_check(m), addons.addon_env(m, dict(os.environ)))
         )
         if err:
             rows.append(
@@ -332,7 +409,9 @@ def addon_checks(root: Path) -> list[dict]:
                     f"add-on {name}",
                     False,
                     f"The add-on {name} is on here but cannot be loaded ({err}).",
-                    f"Run: orch addon add {name} (it installs it again).",
+                    f"Fix .orch/own-addons/{name}/main.py, then turn it on again: orch addon add {name}"
+                    if (m or {}).get("script")
+                    else f"Run: orch addon add {name} (it installs it again).",
                 )
             )
             continue
@@ -352,7 +431,8 @@ def addon_checks(root: Path) -> list[dict]:
 
 def background_checks(root: Path) -> list[dict]:
     """ORCH-3403: an add-on turned on here whose background part is not running (the dashboard after its
-    process was stopped): its work does not happen and its page is gone. One the person turned off is fine."""
+    process was stopped): its work does not happen and its page is gone. One the person turned off is fine.
+    ORCH-4446: also what a running one could not open at its start (the port for other computers)."""
     try:
         rows = services.workspace_rows(root)
     except Exception:  # noqa: BLE001  a list that cannot be read says nothing about the add-ons
@@ -363,18 +443,30 @@ def background_checks(root: Path) -> list[dict]:
             False,
             f"The add-on {r['addon']} is on here, but its background part is not running, so its work does"
             " not happen.",
-            "Run: orch start",
+            "Run: orch start (if it does not start, report it: orch report problem "
+            f'"{r["addon"]} does not start", or turn it off here: orch addon remove {r["addon"]}).',
         )
         for r in rows
         if not r.get("running") and not r.get("idle")
+    ] + [
+        _row(f"start of {r['addon']}", False, p["fact"], p["next"] or "Run: orch start")
+        for r in rows
+        if r.get("running")
+        for p in services.problems(root, r["addon"], r.get("pid"))
     ]
 
 
 def login_checks(root: Path) -> list[dict]:
     """ORCH-3403: a helper login (or another check of `orch logins`) that stopped working, from the same saved
-    result dashboard Home shows. Doctor runs no tool here; `orch logins` checks again."""
+    result dashboard Home shows. Only the chosen helper's login is asked again, when it is saved as signed out
+    or was never asked: doctor says "sign in, then run orch doctor again", so the second run must see it."""
     from orch import health, phone_alerts
 
+    try:
+        if chosen := adapters.chosen(root):
+            health.ask_again(root, chosen)
+    except Exception:  # noqa: BLE001  no usable helper chosen: the saved result is all there is
+        pass
     try:
         items = phone_alerts.known(root, (health.last(root) or {}).get("items") or [])
     except Exception:  # noqa: BLE001  no guarded home or no saved result: nothing to say
@@ -384,19 +476,32 @@ def login_checks(root: Path) -> list[dict]:
         st, kind = it.get("state"), it.get("kind") or "login"
         if st not in ("renew", "unreachable") or (st == "unreachable" and kind == "connection"):
             continue
+        if it.get("helper") and not it.get("chosen"):
+            continue  # ORCH-4891: as dashboard Home, only the helper chosen here; nobody misses the others
         label = it.get("label") or it.get("name")
+        named = label if str(label).lower().endswith(f" {kind}") else f"{label} {kind}"
         if st == "renew" and health.never_signed_in(it):  # ORCH-4159: it never worked here, nothing "stopped"
             fact = f"{label} is not signed in yet, so helpers on it cannot start."
             if it.get("chosen"):
                 fact += " No new work starts until you sign in."
         elif st == "renew":
-            fact = f"The {label} {kind} no longer works, so helpers on it stop."
+            fact = f"The {named} no longer works, so helpers on it stop."
             if it.get("chosen"):
                 fact += " No new work starts until it is renewed."
         else:
-            fact = f"The {label} {kind} did not answer, so orch cannot tell whether it works."
+            fact = f"The {named} did not answer, so orch cannot tell whether it works."
         rows.append(_row(f"login {it.get('name')}", False, fact, _login_fix(root, it)))
     return rows
+
+
+def _page_on(root: Path) -> bool:
+    """The page people sign in to is turned on in this workspace (as nextstep and orch login ask)."""
+    from orch import pagelaunch
+
+    try:
+        return pagelaunch.LAUNCH_SERVERS[0] in addons.active(root)
+    except (Refused, OSError, ValueError):
+        return False
 
 
 def _login_fix(root: Path, it: dict) -> str:
@@ -409,8 +514,11 @@ def _login_fix(root: Path, it: dict) -> str:
     if health.sign_in_ok(it.get("sign_in")):
         return f"Open a terminal and run: {it['sign_in']}"
     sp = renew.spec(root, it["name"]) if it.get("helper") else None
+    if sp and not _page_on(root):  # ORCH-5353: no dashboard here, so no button to press: the terminal only
+        return f"Open a terminal and run: {shlex.join(sp['argv'])}"
     if sp:
-        return f"Press Renew on dashboard Home, or open a terminal and run: {shlex.join(sp['argv'])}"
+        button = "Sign in" if health.never_signed_in(it) else "Renew"  # the button's own words (renew.js)
+        return f"Press {button} on dashboard Home, or open a terminal and run: {shlex.join(sp['argv'])}"
     if it.get("key"):
         return f"Replace the key {it['key']} on dashboard Home."
     return "Renew it, then run: orch logins"
@@ -454,11 +562,12 @@ def gateway_checks(root: Path) -> list[dict]:
     return rows
 
 
-def _import_fails(root: Path, module: str, python: str | None = None, env: dict | None = None) -> str | None:
-    """Import the add-on's package the way orch starts it (own process, -P), or None when it loads."""
+def _import_fails(root: Path, cmd: list[str], env: dict | None = None) -> str | None:
+    """Load the add-on's code the way orch starts it (own process; addons.load_check), or None when it
+    loads."""
     try:
         r = subprocess.run(
-            [python or sys.executable, "-P", "-c", f"import {module}"],
+            cmd,
             cwd=root,
             env=env,  # an add-on from a link: only the cleaned environment (ORCH-4320)
             capture_output=True,
@@ -503,6 +612,20 @@ def _orch_home_row(root: Path) -> dict | None:
     return None
 
 
+def background_folder(root: Path) -> bool:
+    """Whether background services run from this folder, so where it lies matters."""
+    try:
+        return "services" in addons.active(root)
+    except (Refused, OSError, ValueError):
+        return False
+
+
+def folder_row(root: Path) -> dict | None:
+    from orch import macfolders
+
+    return macfolders.doctor_row(root, background_folder(root))
+
+
 def doctor(root: Path) -> dict:
     if not root.is_dir():
         raise Refused(f"{root} cannot be read. Open a terminal in your project folder and try again.")
@@ -512,6 +635,7 @@ def doctor(root: Path) -> dict:
         rows.append(home_row)
     if (root / ".orch").is_dir():
         rows += ticket_file_checks(root)
+        rows += helper_checks(root)
         load = addon_checks(root)
         said = {r["name"].split(" ")[-1] for r in load}  # one row per add-on: a load or port row says more
         rows += load + [r for r in background_checks(root) if r["name"].split(" ")[-1] not in said]
@@ -543,15 +667,21 @@ def doctor(root: Path) -> dict:
     late = doctorpass.overdue_row(root)  # once, after the run checks (it sat inside their loop: ORCH-104)
     if late:
         rows.append(late)
-    if (root / ".orch").is_dir():
-        rows.append(_row("background work", True, procs.power_words(root)))  # ORCH-2407: the limits, in words
-    from orch import macfolders
+    from orch import watchdog
 
-    try:
-        services_on = "services" in addons.active(root)
-    except (Refused, OSError, ValueError):
-        services_on = False
-    mac = macfolders.doctor_row(root, services_on)  # report r-1119-1255-ws-6: launchd jobs die in Documents
+    looked = watchdog.doctor_row(root)  # ORCH-4655: on, but nothing runs it
+    if looked:
+        rows.append(looked)
+    if (root / ".orch").is_dir():
+        from orch import init as init_mod
+
+        # what orch init no longer prints (ORCH-4900); its label column becomes "Label: fact"
+        try:
+            rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
+        except (Refused, OSError):
+            pass  # they come from the settings file, which has its own problem row (ORCH-5110)
+        rows.append(_row("background work", True, procs.power_words(root)))  # ORCH-2407: the limits, in words
+    mac = folder_row(root)  # report r-1119-1255-ws-6: launchd jobs die in Documents
     if mac:
         rows.append(mac)
     if (root / ".orch").is_dir():
@@ -617,8 +747,14 @@ def _home_keys(root: Path) -> list[str]:
     except Refused:
         return []
     done = []
+    from orch import sandbox_procs
+    from orch.workspace_move import FOLDER_KEYED
+
+    with contextlib.suppress(OSError):  # ORCH-6766: the sandbox's setting goes with them
+        sandbox_procs.sweep()
+
     key = config._perm_key(root)
-    for fn in ("permissions.json", "copies.json"):
+    for fn in FOLDER_KEYED:
         if adapters._drop_json_key(home / fn, [], key):
             done.append(fn)
     ports = home / "ports.json"
@@ -730,6 +866,13 @@ def uninstall(root: Path) -> dict:
     # first: what an add-on keeps running on this computer outside this folder (a service's scheduled task,
     # launchd job or systemd unit). Its program can run from orch's own tool folder, which `uv tool uninstall`
     # then cannot remove (ORCH-3664), so a failure here refuses the uninstall before anything else changed.
+    # an add-on that was turned off before is never run, so it cannot be asked: what it said it leaves on this
+    # computer when it was turned off is named here, with the one way to take it away (ORCH-5502)
+    for name, left in addons.left_behind(root).items():
+        raise Refused(
+            f"The {name} add-on is turned off here, but {', '.join(left)} is still on this computer."
+            f" Turn it on again: orch addon add {name}, then run orch uninstall again."
+        )
     for name in reversed(list(addons.listed(root))):
         said = addons.leave(root, name)
         if said:
@@ -749,6 +892,10 @@ def uninstall(root: Path) -> dict:
                 removed.append(f"Stopped the background process of {row['addon']}")
     except (Refused, OSError):
         pass
+    from orch import autostart
+
+    if autostart.remove(root):  # orch start --install-service (Linux)
+        removed.append("The service that started orch here after a restart")
     for name in reversed(list(addons.listed(root))):
         addons.remove(root, name)
         removed.append(f"Add-on {name}")
@@ -845,14 +992,16 @@ def _uninstall_text(root: Path, res: dict) -> str:
     return "\n".join(out)
 
 
-def _pass_text(res: dict) -> str:
+def _pass_text(res: dict, dry_run: bool = False) -> str:
     out = [*res["cleaned"]]
     for o in res["opened"]:
         out.append(f"opened {o['ticket']}: {o['title']}" if o["ticket"] else f"would open: {o['title']}")
     if res["hold"]:
         out.append(f"automatic helper starts {res['hold']} (disk {res['disk_free_gb']} GB free)")
+    count = f"{len(res['opened'])} ticket(s)"
+    tickets_part = f"{count} would open" if dry_run else f"{count} opened"
     out.append(
-        f"{len(res['problems'])} problem(s), {len(res['opened'])} ticket(s) opened, "
+        f"{len(res['problems'])} problem(s), {tickets_part}, "
         f"{len(res['kept'])} already open; disk {res['disk_free_gb']} GB free"
     )
     return "\n".join(out)
@@ -867,12 +1016,28 @@ def _doctor_sub(args, root: Path) -> None:
         if args.simulate:
             sim = json.loads(Path(args.simulate).read_text(encoding="utf-8"))
         res = doctorpass.run_pass(root, sim=sim, apply=not args.dry_run, cleanup=not args.no_cleanup)
-        _out(args, res, _pass_text(res))
+        _out(args, res, _pass_text(res, args.dry_run))
     elif cmd == "soon":
+        from orch import toolhold
+
+        toolhold.release(root, look=True)  # ORCH-4729: once a minute, only while a start waits for the tool
+        from orch import datalimits
+
+        datalimits.soon(root)  # ORCH-5937: once a day
         started = doctorpass.soon(root)
         _out(
             args, {"started": started}, "A pass started in the background." if started else "No pass is due."
         )
+    elif cmd == "watchdog":
+        from orch import watchdog
+
+        res = watchdog.run_pass(root, crashed=args.crashed, dry_run=args.dry_run)
+        _out(args, res, watchdog.text(root, res))
+    elif cmd == "workspace":
+        from orch import setupcheck
+
+        res = setupcheck.check(root)
+        _out(args, res, setupcheck.text(res))
     elif cmd == "setup":
         if args.off or args.file:  # what orch checks and cleans by itself here: a person's choice
             from orch import tickets
@@ -914,6 +1079,23 @@ def _doctor_sub(args, root: Path) -> None:
             )
         lines = doctorpass.clean(cfg, apply=args.apply)
         _out(args, {"cleaned": lines, "applied": args.apply}, "\n".join(lines) or "Nothing to clean up.")
+    elif cmd == "data":
+        from orch import datalimits
+
+        if args.dry_run:
+            res = datalimits.dry_run(root)
+            _out(args, res, datalimits.dry_run_text(res))
+            return
+        if args.clean:
+            if args.due:  # the background pass: everything else on the computer goes first
+                from orch import hostslots
+
+                hostslots.lower_priority()
+            res = datalimits.clean(root, only_due=args.due)
+            _out(args, res or {"busy": True}, datalimits.clean_text(res))
+            return
+        res = datalimits.show(root)
+        _out(args, res, datalimits.text(res))
     elif cmd == "remove-temp":
         res = doctorpass.remove_temp(root, args.paths)
         _out(

@@ -10,7 +10,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from orch import home as orch_home
-from orch import safegit
+from orch import safegit, statefile
+from orch.errors import Refused as CoreRefused
 
 from . import problems
 from .paths import NEVER_SYNCED
@@ -97,6 +98,9 @@ OPTIONS = (
     # file of mixed line endings failed every pass. Sync keeps the exact bytes.
     "core.autocrlf=false",
     "core.safecrlf=false",
+    # ORCH-6557: a name goes in as the disk has it (git on a Mac writes ü of two characters as one, and then does not
+    # find the file again)
+    "core.precomposeunicode=false",
 )
 # safegit empties core.sshCommand (it never talks to a network); an EMPTY sshCommand would be run as a shell
 # command, so sync's network calls name git's own default, `ssh` from the sanitized PATH. GIT_SSH_COMMAND, if
@@ -171,20 +175,55 @@ def is_link(path):
     )
 
 
+WIDE = 240  # Windows: a folder's path ends at 248 characters, a file's at 260
+
+
+def wide(path, always=False):
+    """Windows opens a path of 260 characters or more only behind its long-path prefix. Other systems: as it is."""
+    text = str(path)
+    if os.name != "nt" or text.startswith("\\\\?\\") or not (always or len(text) >= WIDE):
+        return path
+    text = os.path.abspath(text)
+    return Path("\\\\?\\UNC" + text[1:] if text.startswith("\\\\") else "\\\\?\\" + text)
+
+
+def files_below(root, relative):
+    """(path from .orch, Path) of every file below a folder of .orch; links to folders are not followed."""
+    base = wide(safe(root, ""), always=True)
+    safe(root, relative)
+    for parent, dirs, names in os.walk(base / relative, followlinks=False):
+        dirs[:] = [d for d in dirs if not (Path(parent) / d).is_symlink()]
+        for name in names:
+            p = Path(parent) / name
+            yield p.relative_to(base).as_posix(), p
+
+
 def safe(root, relative):
     """Reject links in every component before local reads/writes."""
     p = Path(root).absolute()
     for part in Path(".orch", relative).parts:
         p /= part
-        if is_link(p):
+        if is_link(wide(p)):
             raise Refused("Sync paths must not be links")
-    return p
+    return wide(p)
 
 
 def local_dir(root):
-    p = safe(root, "run/sync")
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return make_folder(root, safe(root, "run/sync"))
+
+
+def make_folder(root, folder):
+    """A folder below .orch, never .orch itself (statefile.make_folder): the workspace may have been moved."""
+    if wide(folder, always=True) == folder:  # behind the long-path prefix (Windows): the workspace too
+        root = wide(Path(root).absolute(), always=True)
+    try:
+        return statefile.make_folder(root, folder)
+    except CoreRefused as e:
+        raise Refused(str(e)) from None
+
+
+def is_there(root):
+    return (Path(root) / ".orch").is_dir()
 
 
 def _bounded(cmd, env, timeout, max_output):
@@ -482,7 +521,7 @@ def ensure(root):
     # interruption never leaves a markerless .git (which would read as a user's repo needing adoption).
     scratch = safe(root, "run/tmp-init")
     _clear(scratch)
-    scratch.mkdir(parents=True)
+    make_folder(root, scratch)
     git(root, "init", "-b", "orch-state", "--template=", str(scratch))
     built = scratch / ".git"
     (built / "info").mkdir(exist_ok=True)

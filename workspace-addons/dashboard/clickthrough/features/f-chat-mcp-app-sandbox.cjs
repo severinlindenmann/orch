@@ -93,6 +93,10 @@ module.exports = {
   name: 'MCP app in Chat: runs locked in from the real server and cannot reach out',
   covers: ['page:chat', 'mcp-app.call'],
   async run({ page, workspace, open, act, must, orchAsPerson, blockedOk }) {
+    // the call log may hold calls of the click-through before on this server (run.cjs leaves logs alone): read from here on
+    const callLog = path.join(workspace, '.orch', 'local', 'mcp-calls.jsonl');
+    const logged = () => (fs.existsSync(callLog) ? fs.readFileSync(callLog, 'utf8') : '');
+    const before = logged().length;
     orchAsPerson('mcp', 'add', 'weather', '--', 'weather-server');
     const store = path.join(workspace, '.orch', 'local', 'mcp-apps');
     fs.mkdirSync(store, { recursive: true });
@@ -103,6 +107,10 @@ module.exports = {
     };
     const id = keep('weather', { csp: { connectDomains: [API] } }, { refresh: { title: 'Refresh', read_only: true }, book: { title: 'Book a trip', read_only: false } });
     const other = keep('other', {}, {});
+    // the answer it stands on, with the person's yes: the calls of an app need both
+    const tid = 't_sandbox1', aid = '0'.repeat(20) + '-' + 'a'.repeat(8), kept = path.join(workspace, '.orch', 'local', 'mcp-answers', tid);
+    fs.mkdirSync(kept, { recursive: true });
+    fs.writeFileSync(path.join(kept, aid + '.json'), JSON.stringify({ at: '2026-12-24T10:00:00Z', server: 'weather', tool: 'forecast', app: id, choice: 'once' }));
     await open('#chat');
     // every address outside this dashboard is answered here, and written down
     const base = new URL(page.url()).origin, out = [];
@@ -110,15 +118,15 @@ module.exports = {
       out.push(r.request().url());
       return r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{"ok":1}' });
     });
-    await page.evaluate(([a, b]) => {
+    await page.evaluate(([a, b, ticket, answer]) => {
       const box = i => { const d = document.createElement('div'); d.id = i; document.body.append(d); return d; };
       window.ct = { links: [], suggested: [], tools: [], yes: false };
       const hooks = { ctx: () => ({ theme: 'light' }), server: caServerCall, suggest: t => ct.suggested.push(t),
         confirmLink: async l => { ct.links.push(l.shown); return false; }, confirmTool: async t => { ct.tools.push(t.title); return ct.yes; } };
       const result = text => ({ content: [{ type: 'text', text }] });
-      ct.a = caMount(box('ct-app'), { id: a, server: 'weather', tool: 'forecast', input: { city: 'Bern' }, result: result('Bern 3°C') }, hooks);
+      ct.a = caMount(box('ct-app'), { id: a, ticket, answer, server: 'weather', tool: 'forecast', input: { city: 'Bern' }, result: result('Bern 3°C') }, hooks);
       ct.b = caMount(box('ct-other'), { id: b, server: 'other', tool: 'x', result: result('Other') }, hooks);
-    }, [id, other]);
+    }, [id, other, tid, aid]);
     await page.frameLocator('#ct-app iframe').locator('#t').filter({ hasText: 'Bern 3°C' }).waitFor({ timeout: 15000 });
     await page.frameLocator('#ct-other iframe').locator('#t').filter({ hasText: 'Other' }).waitFor({ timeout: 15000 });
     const height = (box, px) => page.waitForFunction(([b, h]) => document.querySelector(b + ' iframe').style.height === h, [box, px], { timeout: 5000 });
@@ -227,11 +235,11 @@ module.exports = {
     r = await tool(62, 'book');
     must(r.startsWith('yes: ') && r.includes('weather book'), 'after the yes the tool answered ' + r);
     must(await page.evaluate(() => ct.tools.join()) === 'Book a trip,Book a trip', 'the person was not asked each time');
-    const lines = fs.readFileSync(path.join(workspace, '.orch', 'local', 'mcp-calls.jsonl'), 'utf8');
-    const log = lines.trim().split('\n').map(l => JSON.parse(l)).map(l => `${l.server} ${l.tool} ${l.outcome}`);
+    const lines = logged().slice(before), calls = lines.split('\n').filter(Boolean).map(l => JSON.parse(l));
+    const log = calls.map(l => `${l.server} ${l.tool} ${l.outcome}`);
     must(log.join() === 'weather refresh sent,weather refresh ok,weather book asked,weather book asked,weather book sent,weather book ok', 'the call log says ' + log.join());
     must(!lines.includes('Bern'), 'the call log holds what the app sent');
-    const yes = lines.trim().split('\n').map(l => JSON.parse(l)).map(l => /^human:./.test(l.yes_by || '') ? 'yes' : '-');
+    const yes = calls.map(l => /^human:./.test(l.yes_by || '') ? 'yes' : '-');
     must(yes.join() === '-,-,-,-,yes,yes', 'the call log does not name who said yes: ' + lines);
 
     // ---- a second app moves only its own frame; the app's own address is no page of its own

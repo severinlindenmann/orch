@@ -8,11 +8,80 @@ import Observation
 enum SpokenText {
     static let maxChars = 900
 
+    /// A word that holds a link, a view token (`token=`) or a file key (`#k=`): read as "link", whole. A link may sit
+    /// anywhere in the word (in brackets or quotes, glued to a word, any scheme, any case); the marks are dropped
+    /// before the check, so `https:*//…` is a link too (relay `speech.rs` holds_link, ORCH-3693). A view token or
+    /// file key with no link around it, in any spelling, counts as well (`holdsSecretMark`, ORCH-5472): on the word
+    /// as written and as it would be spoken (without `#`).
+    static func holdsLink(_ word: Substring.UnicodeScalarView) -> Bool {
+        var written = String.UnicodeScalarView()
+        for u in word where u != "*" && u != "`" { written.append(u) }
+        // byte by byte like the relay: `String.contains` compares whole characters, so an accent mark after `/` hid the link
+        let raw = Array(String(written).utf8)
+        let bytes = raw.map(lower)
+        let hash = UInt8(ascii: "#")
+        return has("://", bytes.filter { $0 != hash }) || has("token=", bytes)
+            || holdsSecretMark(raw) || holdsSecretMark(raw.filter { $0 != hash })
+    }
+
+    private static func lower(_ b: UInt8) -> UInt8 { (65...90).contains(b) ? b + 32 : b }
+    private static func has(_ mark: String, _ bytes: [UInt8]) -> Bool { Data(bytes).range(of: Data(mark.utf8)) != nil }
+
+    /// An app view token (`apv_`) or a file key (`#k=`) in any spelling: any ASCII case, any `%XX` escape decoded
+    /// again and again (`%2523k%253D`, `%61pv_`). Still changing after 8 rounds of decoding counts as a mark. The
+    /// same check as the relay's `phone.rs` holds_secret_mark, which keeps these out of a push.
+    static func holdsSecretMark(_ bytes: [UInt8]) -> Bool {
+        var t = bytes
+        for _ in 0..<9 {
+            let low = t.map(lower)
+            if has("#k=", low) || has("apv_", low) { return true }
+            let u = percentDecoded(t)
+            if u == t { return false }
+            t = u
+        }
+        return true
+    }
+
+    /// `b` with every `%XX` (two hex digits) written as its byte, one round.
+    private static func percentDecoded(_ b: [UInt8]) -> [UInt8] {
+        func hex(_ c: UInt8) -> UInt8? {
+            switch c {
+            case 48...57: return c - 48
+            case 65...70: return c - 55
+            case 97...102: return c - 87
+            default: return nil
+            }
+        }
+        var out: [UInt8] = []
+        out.reserveCapacity(b.count)
+        var i = 0
+        while i < b.count {
+            if b[i] == UInt8(ascii: "%"), i + 2 < b.count, let h = hex(b[i + 1]), let l = hex(b[i + 2]) {
+                out.append(h * 16 + l)
+                i += 3
+                continue
+            }
+            out.append(b[i])
+            i += 1
+        }
+        return out
+    }
+
+    /// Links become "link", the markdown marks go, runs of whitespace become one space.
+    static func clean(_ text: String) -> String {
+        var words: [String] = []
+        for w in text.unicodeScalars.split(whereSeparator: { $0.properties.isWhitespace }) {
+            if holdsLink(w) { words.append("link"); continue }
+            var plain = String.UnicodeScalarView()
+            for u in w where u != "*" && u != "`" && u != "#" { plain.append(u) }
+            if !plain.isEmpty { words.append(String(plain)) }
+        }
+        return words.joined(separator: " ")
+    }
+
     static func make(text: String, summary: String? = nil) -> String {
-        var s = (summary?.isEmpty == false ? summary! : text)
-        s = s.replacingOccurrences(of: "https?://\\S+", with: "link", options: .regularExpression)
-        s.removeAll { "*`#".contains($0) }
-        s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        let raw = summary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? summary! : text
+        let s = clean(raw)
         let chars = Array(s)
         guard chars.count > maxChars else { return s }
         let head = Array(chars.prefix(maxChars + 1))                   // one more, so a space right after the 900th character counts
@@ -111,6 +180,8 @@ final class SpeechPlayer {
     private(set) var current: SpeechClip?
     /// Set when the relay refused with a reason a person should know ("Read-aloud budget used up. Using the phone's voice.").
     private(set) var notice: String?
+    /// The message whose audio could not be had or played: its bubble says so until Play is tapped again (ORCH-6572).
+    private(set) var failedId: String?
     /// 0...1 position in the current clip (updated while it plays; 0 for the phone's own voice).
     private(set) var progress: Double = 0
     private var progressTask: Task<Void, Never>?
@@ -187,6 +258,7 @@ final class SpeechPlayer {
     private func start(_ clip: SpeechClip) {
         generation += 1; let gen = generation
         state = .loading(clip.messageId); usingPhoneVoice = false
+        if failedId == clip.messageId { failedId = nil }
         job = Task { [weak self] in
             guard let self else { return }
             do {
@@ -256,7 +328,7 @@ final class SpeechPlayer {
     }
 
     private func fallBack(_ clip: SpeechClip, because error: Error, _ gen: Int) {
-        guard Self.shouldUsePhoneVoice(error) else { state = .idle; current = nil; queue = []; return }
+        guard Self.shouldUsePhoneVoice(error) else { failedId = clip.messageId; state = .idle; current = nil; queue = []; return }
         notice = Self.notice(for: error); usingPhoneVoice = true
         AudioSession.playback()
         state = .playing(clip.messageId)

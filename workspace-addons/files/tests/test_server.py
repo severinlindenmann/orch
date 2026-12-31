@@ -5,10 +5,20 @@ import urllib.request
 
 import pytest
 
-from orch_files import preview, server, state
+from orch_files import index, preview, server, state
 
 # An answer takes milliseconds; a starved CI machine once took over 5 s for one (ORCH-4765). Only a hang gets here.
 WAIT = 60
+
+
+@pytest.fixture(autouse=True)
+def _vouch_key(monkeypatch):
+    """The workspace's private vouch key, without a real key folder (its own tests: test_vouched_for in core)."""
+    from orch import pagesession
+
+    monkeypatch.setattr(
+        pagesession, "vouch_key", lambda root, create=False: "workspace-vouch-key-" + "k" * 30
+    )
 
 
 @pytest.fixture
@@ -21,11 +31,26 @@ def srv(built):
     s.server_close()
 
 
-def get(s, path, headers=None):
+def vouch(s, act=True):
+    """What the dashboard sends for a signed-in person who may act (or, act=False, who only reads)."""
+    from orch import pagesession
+
+    root = s.indexer.root
+    key = pagesession.vouch_key(root)
+    if act:
+        return {pagesession.VOUCH_HEADER: key}
+    return {pagesession.READ_VOUCH_HEADER: pagesession.read_vouch_key(root)}
+
+
+def get(s, path, headers=None, signed_in=True):
     port = s.server_address[1]
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}{path}",
-        headers={"Host": f"127.0.0.1:{port}", **(headers or {})},
+        headers={
+            "Host": f"127.0.0.1:{port}",
+            **(vouch(s, act=False) if signed_in else {}),
+            **(headers or {}),
+        },
     )
     try:
         with urllib.request.urlopen(req, timeout=WAIT) as r:
@@ -34,13 +59,14 @@ def get(s, path, headers=None):
         return e.code, dict(e.headers), e.read()
 
 
-def post(s, body, headers=None):
+def post(s, body, headers=None, who=None):
     port = s.server_address[1]
     data = json.dumps(body).encode()
     h = {
         "Content-Type": "application/json",
         "Origin": f"http://127.0.0.1:{port}",
         "Sec-Fetch-Site": "same-origin",
+        **(vouch(s) if who is None else who),
         **(headers or {}),
     }
     req = urllib.request.Request(f"http://127.0.0.1:{port}/api/act", data=data, headers=h, method="POST")
@@ -114,10 +140,26 @@ def test_previews_per_kind(srv):
     pic = pv("Marketing/photo.png")
     assert pic["type"] == "picture" and pic["src"].startswith("api/file?p=")
     page = pv("Sales/page.html")
-    assert page["type"] == "page" and page["src"]
+    # its text, not its address: this page is sandboxed, so a file only this site may frame stays an empty box
+    assert page["type"] == "page" and page["html"].startswith("<") and "src" not in page
     env = pv("prod.env")
     assert env["private"] and "text" not in env and env["download"] is None
     assert get(srv, "/api/preview?p=nope.md")[0] == 404
+    (
+        srv.indexer.root / "Finance" / "summary.md"
+    ).unlink()  # deleted; the list is read again later (ORCH-6751)
+    gone = pv("Finance/summary.md")
+    assert gone["state"] == "gone" and "download" not in gone and "href" not in gone
+
+
+def test_a_table_saved_by_a_windows_excel_is_a_table_with_its_letters(built):
+    """ORCH-6583: "Jürg;95" in Windows letters was shown as an unknown file."""
+    (built / "Finance/umsatz.csv").write_bytes("Name;Betrag\r\nJürg;95\r\n".encode("cp1252"))
+    (built / "Finance/broken.csv").write_bytes(b"\x00\x01\xfc")
+    index.refresh(built)
+    item = preview.build(built, "Finance/umsatz.csv")
+    assert (item["type"], item["text"]) == ("table", "Name;Betrag\r\nJürg;95\r\n")
+    assert preview.build(built, "Finance/broken.csv")["type"] == "file"
 
 
 def test_preview_cache_and_cap(built):
@@ -141,6 +183,40 @@ def test_files_are_served_sandboxed_and_private_ones_never(srv):
     assert get(srv, "/api/file?p=prod.env")[0] == 404
     assert get(srv, "/api/file?p=node_modules%2Fpkg%2Findex.js")[0] == 404  # not in the index
     assert get(srv, "/api/file?p=..%2F..%2Fetc%2Fpasswd")[0] == 404
+
+
+def test_reads_need_the_dashboards_word_on_this_computer_too(srv):
+    """ORCH-4975: a program on this computer sets Host and Sec-Fetch-Site freely; only the vouch opens /api/."""
+    paths = (
+        "status",
+        "tree",
+        "folder?p=Finance",
+        "tickets",
+        "ticket-files?ids=t_abc123",
+        "search?q=a",
+        "recent",
+    )
+    paths += ("new", "starred", "preview?p=notes.md", "file?p=notes.md")
+    for p in paths:
+        code, _h, body = get(srv, "/api/" + p, signed_in=False)
+        assert code == 403 and body.startswith(b"Sign in to "), p
+        assert get(srv, "/api/" + p, {"X-Orch-Reader": "guess", "X-Orch-Person": "guess"})[0] == 403, p
+        assert get(srv, "/api/" + p)[0] == 200, p
+        assert get(srv, "/api/" + p, vouch(srv), signed_in=False)[0] == 200, p
+    for p in ("/", "/web/files.js", "/kit/tokens.css"):
+        assert get(srv, p, signed_in=False)[0] == 200, p
+
+
+def test_a_click_needs_the_word_of_someone_who_may_act(srv, built):
+    body = {"op": "show_ignored", "args": {"on": True}}
+    reader = vouch(srv, act=False)
+    assert post(srv, body, who={})[0] == 403
+    assert post(srv, body, who=reader)[0] == 403
+    assert (
+        post(srv, body, who={"X-Orch-Person": reader["X-Orch-Reader"]})[0] == 403
+    )  # a reader's word never acts
+    assert state.load(built)["show_ignored"] is False
+    assert post(srv, body)[0] == 200
 
 
 def test_fence_refuses_other_sites(srv):
@@ -373,3 +449,19 @@ def test_a_star_that_cannot_be_saved_answers(srv, built, monkeypatch):
     monkeypatch.setattr(state, "_save", full)
     code, text = post(srv, {"op": "star", "args": {"path": "notes.md"}})
     assert code == 500 and "could not be saved" in text
+
+
+def test_stop_of_a_crashed_page_says_it_was_not_running(tmp_path):
+    """ORCH-5249: the recorded process is gone (crash, restart of the computer); stop said 'not verified'."""
+    import subprocess
+    import sys
+
+    from orch_files import service
+
+    (tmp_path / ".orch").mkdir()
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    rec = {"pid": p.pid, "port": 8430, "nonce": "a" * 32, "started": "gone"}
+    service.runfiles.write_json(service._dir(tmp_path) / "server.json", rec)
+    assert service.stop(tmp_path) == "not running"
+    assert not (service._dir(tmp_path) / "server.json").exists()

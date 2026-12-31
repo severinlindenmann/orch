@@ -128,6 +128,19 @@ async function askCardsInPanes(page) {
           }
         }
       }
+      // ORCH-6731: the message box and Send are whole too, and the message box covers no button of the card
+      if (ids.includes(name) && card) {
+        const pb = p.querySelector('.live-pb[data-live-body]'), box = (pb || p).getBoundingClientRect(), under = p.querySelector('.live-msg');
+        const parts = [under?.querySelector('textarea'), under?.querySelector('[type=submit]'), ...card.querySelectorAll('.live-ask-opts .btn')].filter(Boolean);
+        if (parts.length < 3) out.push(name + ': the message box, Send or the answer buttons are missing');
+        for (const el of parts) {
+          const r = el.getBoundingClientRect(), what = el.matches('textarea') ? 'the message box' : `"${el.textContent.trim()}"`;
+          const floor = under && !under.contains(el) ? under.getBoundingClientRect().top : box.bottom;
+          if (r.width < (el.matches('textarea') ? 90 : 24) || r.height < 24 || r.top < box.top - 1 || r.bottom > floor + 1 || r.left < box.left - 1 || r.right > box.right + 1) {
+            out.push(`${name}: ${what} is not whole (${Math.round(r.width)} px wide, ${Math.round(r.top - box.top)} to ${Math.round(r.bottom - box.top)} px, room ${Math.round(floor - box.top)} of ${Math.round(box.height)} px)`);
+          }
+        }
+      }
       // ORCH-1616: the suggested answer looks the same in every pane; ORCH-1643: only with the helper's reason under
       // the question (draft D), otherwise no answer is highlighted
       if (ids.includes(name) && card) {
@@ -257,6 +270,8 @@ let barEnded = new Set();
 // Step 5 (ORCH-701): the tickets that wait carry their open question while barAsk is on, so the layer can answer it;
 // a ticket in barAnswered has its question answered.
 let barAsk = false;
+// ORCH-5492: 'Let me type into the plain terminal' is on in the state the page reads (off is the default)
+let barTyping = false;
 let barAnswered = new Set();
 // ORCH-1643: ORCH-238 and ORCH-214 suggest an answer with a reason (highlighted, the reason under the question);
 // ORCH-201 suggests nothing (no answer highlighted)
@@ -275,6 +290,7 @@ async function liveBarState(page, tweak = null) {
   barPrefs = { pins: { t_bar228: true }, names: {} };
   barEnded = new Set();
   barAsk = false;
+  barTyping = false;
   barAnswered = new Set();
   const live = { name: 'focus', label: 'Focus', icon: 'target', active: true, removable: true, shipped: false,
     description: 'A live page for one ticket.', page: { path: '/', label: 'Open Focus', live_session: true },
@@ -312,6 +328,7 @@ async function liveBarState(page, tweak = null) {
     st.addons = [...(st.addons || []).filter(a => a.name !== live.name), live];
     st.settings = { ...(st.settings || {}), 
       addons: [...((st.settings || {}).addons || []).filter(a => a.name !== live.name), live] };
+    if (barTyping) st.settings.terminal_typing_on = true;
     if (tweak) tweak(st);
     if (Array.isArray(st.tickets) && st.workspace) barState = st;  // a full state, not the poll's "unchanged"
     route.fulfill({ response: res, json: st });
@@ -541,7 +558,8 @@ async function chatView(page, dash) {
   await page.waitForFunction(c => /Step 1 done/.test(document.querySelector(c)?.textContent || ''), chat, { timeout: 10000 });
   const readRows = () => page.$$eval(`${chat} > *`, els => els.map(el => (el.dataset.w || 'e') + ' ' + el.textContent.replace(/\s+/g, ' ').trim())).catch(() => []);
   // ORCH-2204: the stand-in has no conversation orch can read, so the chat is the ticket's summary and says so on top
-  const want = [/^e Summary from the ticket\s*Open terminal$/, /^e ✓ The helper started/, /^e ✓ Step 1 done: Files can be dropped on a ticket/, /^h Helper · .*Uploading works/,
+  const want = [/^e Summary from the ticket\s*Open terminal$/, /^e 19 Nov 2026$/,  // a day line when the chat began before today (ORCH-4701)
+    /^e ✓ The helper started/, /^e ✓ Step 1 done: Files can be dropped on a ticket/, /^h Helper · .*Uploading works/,
     // ORCH-3274: an answered question shrinks to one line in the chat (who answered, the answer, the time, the question)
     /^e ✓ (Demo|You) answered: Below · .*above or below the files\?$/];
   // ORCH-2396: the chat draws itself again when the state arrives; read once right then it was empty (CI 46079433360,
@@ -549,7 +567,7 @@ async function chatView(page, dash) {
   const asWanted = rows => rows.length === want.length && want.every((re, i) => re.test(rows[i]));
   let rows = await readRows();
   for (const end = Date.now() + 10000; !asWanted(rows) && Date.now() < end;) { await page.waitForTimeout(100); rows = await readRows(); }
-  if (!asWanted(rows)) throw new Error('the chat reads:\n' + rows.join('\n'));
+  if (!asWanted(rows)) throw new Error('the chat reads: ' + rows.join(' || '));
   if (await page.isVisible(`${pane} [data-live-lines]`)) throw new Error('Chat also shows the last lines');
   await openTerminalStaysOnTop(page, chat);
   // ORCH-697: the step's pull request is a result widget inside its message; a click opens it big
@@ -1158,8 +1176,13 @@ async function staysOpen(page, dash, width) {
   // ORCH-1616 (owner): the Review badge, the Review heading and what the page lists are one number
   const nums = await page.evaluate(() => {
     const badge = document.querySelector('.sidebar a[href="#review"] .count, #tabbar [data-tab="review"] .count, .tabbar a[href="#review"] .count');
-    const line = /(\d+) things? (?:needs?|waits?)/.exec(  // ORCH-2316 (R2 A): "N things need you."
-      document.querySelector('main [data-key="heading"]')?.innerText || '');
+    const head = document.querySelector('main [data-key="heading"]');
+    // ORCH-5059: "3 answers get work moving again. The other 2 can wait." (or "One other can wait."), with "1 result to look at." between: they add up
+    const moving = head ? /(\d+) answers? gets? work moving again\.(?: (\d+) results? to look at\.)?(?: (One) other can wait\.| The other (\d+) can wait\.)?/.exec(head.innerText || '') : null;
+    const line = moving ? [null, Number(moving[1]) + Number(moving[2] || 0) + (moving[3] ? 1 : Number(moving[4] || 0))]
+      : head ? /(\d+) things? (?:needs?|waits?)/.exec(head.innerText || '')  // ORCH-2316 (R2 A): "N things need you."
+      // ORCH-4905: on a phone the number stands in the row above the card ("2 of 4 need you", "1 needs you", "2 of 4" beside Undo)
+      : /(\d+)(?: needs? you)?$/.exec((document.querySelector('.review-bar-list .meta')?.textContent || '').trim());
     const extra = document.querySelectorAll('[data-key="review-extra"] .card-row').length;
     const cards = Number(document.querySelector('[data-review-queue]')?.dataset.reviewTotal || 0);  // O-05: every waiting card, not only the five rows shown
     return { badge: Number(badge?.textContent || 0), line: line ? Number(line[1]) : 0, listed: extra + cards };
@@ -1361,8 +1384,8 @@ async function terminalView(page, dash, width) {
 }
 
 // Step 10: the layer in every place, kept across a page change and a reload.
-// ORCH-1643: a layer never placed opens on the right on a desktop under 1600 px, at the bottom at 1920 and on a phone
-const firstPlace = width => (width > 720 && width < 1600 ? 'right' : 'bottom');
+// ORCH-4701 (the chat comes along beside the page): a layer never placed opens on the right on a desktop, at the bottom on a phone
+const firstPlace = width => (width > 720 ? 'right' : 'bottom');
 // Moves an open layer from the right to the bottom with a pane's place menu (steps that check the bottom split).
 async function toBottom(page) {
   if (!(await page.$('#live-dock[data-mode="right"]'))) return;
@@ -1392,14 +1415,23 @@ async function layer(page, dash, width) {
   await page.keyboard.press('Escape');
   if (await page.$eval('[data-key="live-pane"] .live-ph', el => /\bt_[A-Za-z0-9]+/.test(el.textContent))) throw new Error('the pane shows the raw ticket id');
   if (!await page.$eval('[data-key="live-pane"] .key', el => el.textContent.trim() === 'ORCH-238')) throw new Error('the pane does not show the ticket key');
-  // the page changes, the layer stays (the same element, never painted again)
-  await page.$eval('[data-key="live-panel"]', el => { el.dataset.kept = '1'; });
-  for (const hash of ['#tickets', '#review', '#home']) {
-    await page.evaluate(h => { location.hash = h; }, hash);
-    await mainHasText(page);
-  }
-  if (!await page.$('[data-key="live-panel"][data-kept="1"]')) throw new Error('the layer did not stay open when the page changed');
+  // the page changes, the layer stays. A lone chat on the right follows the page (ORCH-4701: Review shows its card's chat
+  // and the line above it), so there it must stay open in its place; at the bottom it is the same element, never painted again
+  const pages = async after => {
+    for (const hash of ['#tickets', '#review', '#home']) {
+      await page.evaluate(h => { location.hash = h; }, hash);
+      await mainHasText(page);
+      await after(hash);
+    }
+  };
+  if (!phone) await pages(async hash => { if (!await page.$(panel('right'))) throw new Error(`the layer on the right did not stay open on ${hash}`); });
   await toBottom(page);  // the places below start from the bottom
+  await page.waitForTimeout(600);  // the move has ended; the next paint draws the pane header for its new width
+  await page.evaluate(() => window.LiveSessions.refresh());
+  await page.evaluate(() => { location.hash = '#tickets'; });
+  await mainHasText(page);
+  await page.$eval('[data-key="live-panel"]', el => { el.dataset.kept = '1'; });
+  await pages(async hash => { if (!await page.$('[data-key="live-panel"][data-kept="1"]')) throw new Error(`the layer did not stay open when the page changed (${hash})`); });
   // place: right (a phone has no right; it stays at the bottom)
   await page.click('[data-key="live-place"]');
   await page.waitForSelector('[data-key="live-place-menu"]');
@@ -1748,6 +1780,22 @@ async function split(page, dash, width) {
   } else {
     // Split right three times: two, three, then four panes next to each other; the fourth is the most
     const last = () => panes().then(l => l[l.length - 1].key);
+    // ORCH-5492: Split offers a new Plain terminal only where the bar's New does: with 'Let me type into the plain
+    // terminal' off (the default) it has Chat with... and Terminal only; turned on, Plain terminal is there too
+    const plainRow = async () => {
+      await openSplit(page, inPane(await last(), 'live-split-right'));
+      await page.waitForSelector('[data-key="live-split-menu"] [data-key="live-split-term"]', { timeout: 5000 });
+      const has = !!(await page.$('[data-key="live-split-menu"] [data-key="live-split-plain"]'));
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('[data-key="live-split-menu"]', { state: 'detached', timeout: 5000 });
+      return has;
+    };
+    if (await plainRow()) throw new Error('Split offers a Plain terminal while typing into it is turned off');
+    barTyping = true;
+    await page.reload();  // the page reads the setting from the start
+    await mainHasText(page);
+    await page.waitForSelector('#live-dock .live-pane', { timeout: 10000 });
+    if (!(await plainRow())) throw new Error('Split offers no Plain terminal while typing into it is turned on');
     await addBeside(inPane(await last(), 'live-split-right'));
     list = await count(2);
     if (!sideBySide(list)) throw new Error('two panes do not sit next to each other');
@@ -1770,6 +1818,10 @@ async function split(page, dash, width) {
     await page.waitForSelector('[data-key="live-split-menu"]', { state: 'detached', timeout: 5000 });
     await controls();
     await askCardsInPanes(page);
+    // the smallest panes: four in a part of the window, about 200 px each (ORCH-6731)
+    await page.$eval('#live-dock .live-panel', el => { el.style.width = '820px'; });
+    await askCardsInPanes(page);
+    await page.$eval('#live-dock .live-panel', el => { el.style.width = ''; });
   }
   // the split stays while the page changes (the same element, never painted again)
   await page.$eval('[data-key="live-panel"]', el => { el.dataset.kept = '1'; });
@@ -2017,7 +2069,7 @@ async function noTicket(page, dash, width) {
   const first = await menu();
   const words = first.map(x => x[1]).join(' | ');
   for (const [kind, title] of NO_TICKET) if (!first.some(x => x[0] === kind && x[1].startsWith(title))) throw new Error(`the New menu has no ${title}: ${words}`);
-  if (!/A helper with no ticket and no task yet/.test(words) || !/Looks after all helpers/.test(words)) throw new Error(`the New menu does not say what each one does: ${words}`);
+  if (!/A helper with no ticket and no task yet/.test(words) || !/Talk to it about your tickets and helpers/.test(words)) throw new Error(`the New menu does not say what each one does: ${words}`);
   await page.keyboard.press('Escape');
   await page.waitForSelector('#live-bar [data-key="lbar-new-menu"]', { state: 'detached', timeout: 5000 });
   // start each one from the menu: it opens in the layer and is pinned by itself
@@ -2136,6 +2188,13 @@ async function focusButton(page, dash, width) {
   // hand here) and Esc steps the layer back to the bar
   await openFromTicket('ORCH-190');
   const waitPane = `#live-dock .live-pane[data-session="${id('ORCH-190')}"]`;
+  if (!phone) {
+    // ORCH-4701: a question shows once per page: beside its own ticket page the pane points to the card there; on
+    // another page the pane asks it
+    await page.waitForSelector(`${waitPane} [data-live-ask] [data-key="one-answer-on-card"]`, { timeout: 5000 });
+    await page.evaluate(() => { location.hash = '#home'; });
+    await mainHasText(page);
+  }
   await page.waitForSelector(`${waitPane} [data-live-ask] [data-key="live-ask-option-0"]`, { timeout: 5000 });
   await page.focus(`${waitPane} [data-key="live-ask-option-0"]`);
   await page.keyboard.press('Enter');
@@ -2192,6 +2251,10 @@ async function focusButton(page, dash, width) {
   const start = `${head} [data-key="ticket-open-layer"]`;
   await page.waitForSelector(start, { timeout: 5000 });
   if ((await page.textContent(start)).trim() !== 'Open in Focus') throw new Error('the ⋯ menu of a ticket with no helper has no Open in Focus');
+  // Open in Focus is in the bar, not in the menu: on a phone Pin (ORCH-6227) puts Actions on a second row and its open
+  // menu lies over the bar, so the menu is closed first, as a person does
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(`${head} [data-key="ticket-menu-${id('ORCH-192')}"]:not([open])`, { timeout: 5000 });
   await page.click(start);
   await page.waitForSelector(`#live-dock .live-pane[data-session="${id('ORCH-192')}"]`, { timeout: 5000 });
   // the picture: the working ticket's page with its session open, as in draft D
@@ -2763,6 +2826,33 @@ async function ended(page, dash) {
 // and a pane closes (one session at a time on a phone), the layer goes back to the bar, a tile is pinned, and a tile
 // opens again for the picture. Step 23: each change moves, only transform and opacity, at most 240 ms, layout shift at
 // most 0.1. Step 24 (reduced motion): nothing moves, every change is still there at once, the last lines still update.
+// "At once" counts the pictures the page draws between the click and the change, not milliseconds of the test's clock
+// (ORCH-6540): a busy computer draws each picture later, and 400 ms then ran out with the change already there. A
+// change that waits for a timer or a move is still late: 6 pictures are 100 ms on a free computer. Every change of the
+// tour is in the first picture, also with the browser slowed down 12 times.
+const AT_ONCE_FRAMES = 6;
+/** In the page: counts drawn pictures and notes how many there were from the last click or key until `sel` is there. */
+async function atOnceWatch(page) {
+  await page.evaluate(() => {
+    if (window.__once) return;
+    const once = window.__once = { frame: 0, from: 0, sel: null, took: null };
+    for (const type of ['click', 'keydown']) window.addEventListener(type, () => { once.from = once.frame; once.took = null; }, true);
+    const tick = () => {
+      once.frame += 1;
+      if (once.sel && once.took === null && document.querySelector(once.sel)) once.took = once.frame - once.from;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+/** Does `act` and waits for `sel`; throws when the change came later than at once. Returns the pictures it took. */
+async function atOnce(page, sel, act) {
+  await page.evaluate(s => { Object.assign(window.__once, { sel: s, took: null, from: window.__once.frame }); }, sel);
+  await act();
+  const took = await page.waitForFunction(() => window.__once.took, null, { timeout: 5000 }).then(h => h.jsonValue());
+  if (took > AT_ONCE_FRAMES) throw new Error(`the change comes ${took} pictures after the click, not at once (at most ${AT_ONCE_FRAMES})`);
+  return took;
+}
 const MOTION_OK = new Set(['transform', 'opacity', 'transformOrigin', 'offset', 'computedOffset', 'easing', 'composite']);
 async function motionWatch(page) {
   await page.evaluate(() => {
@@ -2799,9 +2889,9 @@ async function motionQuiet(page) {
 }
 async function motionTour(page, dash, width, reduce) {
   const phone = width <= 720, moved = [];
-  const step = async (label, act, want) => {
+  const step = async (label, act, want, shows) => {
     const at = await motionNow(page);
-    await act().catch(async e => {
+    await (reduce && shows ? atOnce(page, shows, act) : act()).catch(async e => {
       const dock = await page.evaluate(() => { const d = document.getElementById('live-dock'); return d ? `the layer is ${d.dataset.mode}, ${d.querySelectorAll('.live-pane').length} panes` : 'no layer'; }).catch(() => '');
       throw new Error(`${label}: ${e.message.split('\n')[0]} (${dock})`);
     });
@@ -2843,30 +2933,31 @@ async function motionTour(page, dash, width, reduce) {
   await page.waitForSelector('#live-dock[data-mode="bar"]', { timeout: 10000 });
   await motionWatch(page);
   if (reduce) {
+    await atOnceWatch(page);
     const peek = `${tileOf('t_bar232')} [data-wall-peek]`, n = await page.textContent(peek);
     await page.waitForFunction(([sel, was]) => (document.querySelector(sel)?.textContent || '') !== was, [peek, n], { timeout: 10000 })
       .catch(() => { throw new Error('with reduced motion the last lines on the tile stop updating'); });
   }
-  // the timing of each step: a change with reduced motion is there at once (no waiting for a move)
-  const quick = reduce ? 400 : 5000;
+  // the last argument of a step is what shows its change: with reduced motion it is there at once (atOnce)
+  const opened = id => `#live-dock:is([data-mode="bottom"], [data-mode="right"]) ${pane(id)}`;
   await step('zoom a tile into the layer', async () => {
     await page.click(`${tileOf('t_bar232')} [data-wall-open]`);
-    await page.waitForSelector(`#live-dock:is([data-mode="bottom"], [data-mode="right"]) ${pane('t_bar232')}`, { timeout: quick });
-  }, 'live-pane');
+    await page.waitForSelector(opened('t_bar232'), { timeout: 5000 });
+  }, 'live-pane', opened('t_bar232'));
   await step('full screen', async () => {
     await full('t_bar232');
-    await page.waitForSelector(`#live-dock[data-mode="full"] ${pane('t_bar232')}`, { timeout: quick });
-  }, 'live-panel');
+    await page.waitForSelector(`#live-dock[data-mode="full"] ${pane('t_bar232')}`, { timeout: 5000 });
+  }, 'live-panel', `#live-dock[data-mode="full"] ${pane('t_bar232')}`);
   await step('leave full screen', async () => {
     await page.keyboard.press('Escape');
-    await page.waitForSelector(`#live-dock:is([data-mode="bottom"], [data-mode="right"]) ${pane('t_bar232')}`, { timeout: quick });
-  }, 'live-panel');
+    await page.waitForSelector(opened('t_bar232'), { timeout: 5000 });
+  }, 'live-panel', opened('t_bar232'));
   if (phone) {
     // one session at a time: Open beside takes the pane, the new one grows out of its tile
     await step('open another session from the wall', async () => {
       await page.click(`${tileOf('t_bar235')} [data-wall-beside]`);
-      await page.waitForSelector('#live-dock ' + pane('t_bar235'), { timeout: quick });
-    }, 'live-pane');
+      await page.waitForSelector('#live-dock ' + pane('t_bar235'), { timeout: 5000 });
+    }, 'live-pane', '#live-dock ' + pane('t_bar235'));
   } else {
     await step('add a pane beside', async () => {
       await page.click(`${tileOf('t_bar235')} [data-wall-beside]`);
@@ -2876,8 +2967,8 @@ async function motionTour(page, dash, width, reduce) {
       await page.click(`${tileOf('t_bar240')} [data-wall-beside]`);
       // up to four panes show at once, whatever the room (ORCH-2200), at the bottom and on the right alike
       await count(3);
-      await page.waitForSelector('#live-dock ' + pane('t_bar240'), { timeout: quick });
-    }, 'live-pane');
+      await page.waitForSelector('#live-dock ' + pane('t_bar240'), { timeout: 5000 });
+    }, 'live-pane', '#live-dock ' + pane('t_bar240'));
     await step('close a pane', async () => {
       await page.click(inPane('t_bar240', 'live-close'));
       await count(2);
@@ -2886,18 +2977,18 @@ async function motionTour(page, dash, width, reduce) {
   await step('back to the bar', async () => {
     await page.focus(`#live-dock .live-pane [data-key="live-close"]`);
     await page.keyboard.press('Escape');
-    await page.waitForSelector('#live-dock[data-mode="bar"]', { timeout: quick });
-  }, 'live-panel');
+    await page.waitForSelector('#live-dock[data-mode="bar"]', { timeout: 5000 });
+  }, 'live-panel', '#live-dock[data-mode="bar"]');
   if (await page.$('#live-dock .live-panel:not([data-leaving])')) throw new Error('the panel is still there after it closed');
   await step('pin a session', async () => {
     await page.click(`${tileOf('t_bar235')} [data-wall-pin]`);
-    await page.waitForSelector(`[data-band="pin"] [data-tile="t_bar235"]`, { timeout: quick });
-  }, 'wall-tile');
+    await page.waitForSelector(`[data-band="pin"] [data-tile="t_bar235"]`, { timeout: 5000 });
+  }, 'wall-tile', '[data-band="pin"] [data-tile="t_bar235"]');
   // the picture: the session open in the layer again, after the move ended
   await step('zoom again for the picture', async () => {
     await page.click(`${tileOf('t_bar232')} [data-wall-open]`);
-    await page.waitForSelector(`#live-dock:is([data-mode="bottom"], [data-mode="right"]) ${pane('t_bar232')}`, { timeout: quick });
-  }, 'live-pane');
+    await page.waitForSelector(opened('t_bar232'), { timeout: 5000 });
+  }, 'live-pane', opened('t_bar232'));
   await motionQuiet(page);
   if (!reduce) {
     const long = moved.filter(m => m.ms > 240);
@@ -3118,6 +3209,7 @@ const STEPS = [
     do: ['In the layer press Split right, pick Chat with... and a session; do it three times.', 'Change to Tickets, Review and Home.', 'On one pane use pin, Where Focus sits (More), Bar only and close.'],
     see: ['Two, three, then four panes sit next to each other with a thin divider between them; panes keep the order they were opened in.', 'Every pane has Full screen, Split right, Split down, Pin, Close and More; under 720 px Split and Pin are in More.',
       'With four panes Split is not greyed: its menu says four is the most and to close one first.',
+      "Split offers a new Plain terminal only where 'Let me type into the plain terminal' is turned on in Settings.",
       'The split stays while the page changes.', 'Closing a pane gives its room to the others.',
       'On a phone one session shows at a time and there is no split and no pin in the header.',
       'A waiting question shows its orange card with answer buttons in every pane; the header is one row of icon buttons beside the title.'],
@@ -3389,4 +3481,4 @@ const STEPS = [
   },
 ];
 
-module.exports = { STEPS, AREAS, SIZES, WIDGETS, noSideways, mainHasText, liveBarState, barIsOneRow, liveFocus, toastCovers };
+module.exports = { STEPS, AREAS, SIZES, WIDGETS, noSideways, mainHasText, liveBarState, barIsOneRow, liveFocus, toastCovers, atOnceWatch, atOnce };

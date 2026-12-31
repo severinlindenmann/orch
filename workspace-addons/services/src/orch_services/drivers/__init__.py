@@ -6,6 +6,7 @@ The home folder for its files is `Path.home()` (tests point HOME at a temp folde
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -21,6 +22,10 @@ class Unavailable(Refused):
 
     def __init__(self, reason: str):
         super().__init__(NO_TOOL.format(reason))
+
+
+class NoAnswer(Refused):
+    """The platform tool hung: nothing is known, which is not the same as stopped."""
 
 
 @dataclass
@@ -39,6 +44,9 @@ class Spec:
     # entry and never writes, moves or renames it.
     external: str | None = None
     external_path: Path | None = None
+    closes_itself: bool = (
+        False  # a stop tells only its main program, which ends the ones it started (ORCH-4534)
+    )
 
 
 @dataclass
@@ -50,6 +58,10 @@ class Status:
     # False: the computer's service tool does not have the job loaded at all (launchd), so nothing will start it
     # again by itself; None: the platform cannot say. A job that is not loaded is stopped, not failing (ORCH-3659).
     loaded: bool | None = None
+    # Windows: not running, and it cannot run now because the person is not signed in at the computer (ORCH-6669)
+    signed_out: bool = False
+    # the computer's service tool could not be asked: `running=False` then says nothing
+    unknown: bool = False
 
 
 class Driver:
@@ -106,6 +118,20 @@ class Driver:
         return None
 
 
+def _env_for(argv: list[str]) -> dict | None:
+    """A shell without XDG_RUNTIME_DIR (a card's terminal, cron, sudo -u) still reaches the person's own service
+    manager: fill it in for `--user` calls. None: the environment as it is."""
+    if "--user" not in argv or os.environ.get("XDG_RUNTIME_DIR"):
+        return None
+    try:
+        from orch.userbus import user_bus_env
+    except ImportError:  # an older core: the environment as it is
+        return None
+
+    found = user_bus_env()
+    return {**found, **os.environ, "XDG_RUNTIME_DIR": found["XDG_RUNTIME_DIR"]} if found else None
+
+
 def run_tool(argv: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(
@@ -115,13 +141,14 @@ def run_tool(argv: list[str], timeout: int = 60) -> subprocess.CompletedProcess:
             text=True,
             errors="replace",  # Windows tools print in the console code page: never fail on one letter
             timeout=timeout,
+            env=_env_for(argv),
             stdin=subprocess.DEVNULL,
             creationflags=0x08000000 if sys.platform == "win32" else 0,  # CREATE_NO_WINDOW: no console flash
         )
     except FileNotFoundError:
         raise Unavailable(f"{Path(argv[0]).name} is missing") from None
     except subprocess.TimeoutExpired:
-        raise Refused(
+        raise NoAnswer(
             f"{Path(argv[0]).name} did not answer within {timeout} seconds. Try again in a moment."
         ) from None
 

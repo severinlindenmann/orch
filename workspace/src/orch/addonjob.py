@@ -20,7 +20,6 @@ import os
 import re
 import secrets
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -30,7 +29,7 @@ from orch.errors import Refused
 FILE = "addon-job.json"
 LOCK = "addon-job.lock"
 KEEP = 600  # seconds a finished or failed result is kept
-HARD_STOP = 1800  # seconds: a run still going after 30 minutes counts as failed
+HARD_STOP = 2700  # seconds: a run still going after 45 minutes counts as failed
 RESTART_GRACE = 120  # seconds a restart may take after the command itself ended
 ENV = "ORCH_ADDON_JOB"  # the job id launch() hands to the command it starts
 LIVE = ("running", "restarting")
@@ -38,6 +37,9 @@ DONE = ("finished", "failed")
 STEP_STATES = ("waiting", "running", "done", "failed", "skipped")
 
 BUSY = "orch is already adding add-ons. You can add more when this is done."
+BUSY_ELSEWHERE = (
+    "orch is already adding add-ons in the workspace {}. You can add more here when that is done."
+)
 UPDATING = "orch is being updated. You can add add-ons when this is done."
 STOPPED_UNCHANGED = "The add-on install stopped unexpectedly. Nothing was changed."
 STOPPED_CHANGED = "It stopped unexpectedly. Check the add-on list."
@@ -172,7 +174,9 @@ def _new(root: Path, names: list[str], pid: int) -> dict:
     }
 
 
-_PATHISH = re.compile(r"(?:[A-Za-z]:)?(?:[\\/][^\s\\/]+){2,}[\\/]?")
+# A folder name may hold single spaces (C:\Users\Max Muster\...) as long as the path goes on after it; the
+# last part ends at the first space, so the words after a path stay in the sentence.
+_PATHISH = re.compile(r"(?:[A-Za-z]:)?(?:[\\/](?:[^\s\\/]+(?: [^\s\\/]+)+(?=[\\/])|[^\s\\/]+)){2,}[\\/]?")
 
 
 def plain_reason(e: BaseException | str) -> str:
@@ -261,6 +265,14 @@ def _current(now: float | None = None) -> dict | None:
     return job
 
 
+def _busy(job: dict, root: Path) -> str:
+    """ORCH-6418: one add at a time on this computer: when it runs in another workspace, say which one."""
+    there = str(job.get("workspace") or "")
+    if not there or there == str(Path(root).resolve()):
+        return BUSY
+    return BUSY_ELSEWHERE.format(Path(there).name)
+
+
 def _shown(job: dict, root: Path | None) -> dict:
     out = {k: v for k, v in job.items() if k not in ("registry", "finish_offset", "at")}
     if root is not None:
@@ -296,7 +308,7 @@ def _update_running() -> bool:
 def launch(root: Path, names, orch_bin: str, env: dict) -> dict:
     """Start `orch addon add <names> --yes --job` detached in `root` and return the job at once. Refused
     while a job is live or orch updates. The job file exists before this returns."""
-    from orch import addons, pagelaunch, pagesession
+    from orch import addons, pagelaunch, pagesession, procs
 
     names = list(dict.fromkeys(names or []))
     if not names or any(not isinstance(n, str) or not addons.NAME_RE.fullmatch(n) for n in names):
@@ -305,7 +317,7 @@ def launch(root: Path, names, orch_bin: str, env: dict) -> dict:
     with _locked():
         cur = _current()
         if cur and cur.get("state") in LIVE:
-            raise Refused(BUSY)
+            raise Refused(_busy(cur, root))
         if _update_running():
             raise Refused(UPDATING)
         job = _new(root, names, 0)
@@ -315,19 +327,15 @@ def launch(root: Path, names, orch_bin: str, env: dict) -> dict:
             fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         except (Refused, OSError):
             fd = None
-        kw: dict = {"start_new_session": True}
-        if sys.platform == "win32":
-            kw = {"creationflags": 0x00000008 | 0x00000200}  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
         child = {**pagesession.child_env(env, orch_bin), ENV: job["id"]}
         try:
             p = _popen(
                 [*pagesession.argv0(orch_bin), "addon", "add", *job["names"], "--yes", "--job"],
                 cwd=str(root),
                 env=child,
-                stdin=subprocess.DEVNULL,
                 stdout=fd if fd is not None else subprocess.DEVNULL,
                 stderr=subprocess.STDOUT if fd is not None else subprocess.DEVNULL,
-                **kw,
+                **procs.background_popen_kwargs(),
             )
         except OSError:
             with contextlib.suppress(OSError):
@@ -362,7 +370,7 @@ def attach(root: Path, names) -> dict:
             _CURRENT["id"] = want
             return cur
         if cur and cur.get("state") in LIVE:
-            raise Refused(BUSY)
+            raise Refused(_busy(cur, root))
         if _update_running():
             raise Refused(UPDATING)
         job = _new(root, list(names), os.getpid())

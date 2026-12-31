@@ -8,12 +8,16 @@ struct Waveform: View {
     var levels: [Double]
     var progress: Double? = nil
     var tint: Color = Theme.borderStrong
+    /// While playing the fill glides from one reading of the clock to the next; else it is where it is.
+    var playing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(levels: [Double], progress: Double? = nil, tint: Color = Theme.borderStrong) {
         self.levels = levels; self.progress = progress; self.tint = tint
     }
 
-    init(seed: String, progress: Double? = nil, tint: Color = Theme.borderStrong) {
+    init(seed: String, progress: Double? = nil, tint: Color = Theme.borderStrong, playing: Bool = false) {
+        self.playing = playing
         var state = seed.utf8.reduce(UInt64(5381)) { ($0 &* 33) &+ UInt64($1) }
         self.levels = (0..<28).map { _ in
             state = state &* 6364136223846793005 &+ 1442695040888963407
@@ -24,15 +28,23 @@ struct Waveform: View {
 
     var body: some View {
         GeometryReader { proxy in
-            HStack(spacing: max(1, (proxy.size.width - 84) / 27)) {
-                ForEach(0..<28, id: \.self) { index in
-                    let level = levels.isEmpty ? 0.2 : levels[min(levels.count - 1, index * levels.count / 28)]
-                    RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous)
-                        .fill(Double(index) / 28 < (progress ?? 0) ? Theme.brand : tint)
-                        .frame(width: min(3, proxy.size.width / 55), height: max(4, 28 * min(1, max(0, level))))
+            bars(tint, in: proxy.size)
+                .overlay(alignment: .leading) {
+                    bars(Theme.brand, in: proxy.size).mask(alignment: .leading) {
+                        Rectangle().frame(width: proxy.size.width * min(1, max(0, progress ?? 0)))
+                            .animation(playing && !reduceMotion ? .linear(duration: 0.1) : nil, value: progress)
+                    }
                 }
-            }.frame(width: proxy.size.width, height: proxy.size.height)
         }.frame(height: 32).accessibilityHidden(true)
+    }
+    private func bars(_ color: Color, in size: CGSize) -> some View {
+        HStack(spacing: max(1, (size.width - 84) / 27)) {
+            ForEach(0..<28, id: \.self) { index in
+                let level = levels.isEmpty ? 0.2 : levels[min(levels.count - 1, index * levels.count / 28)]
+                RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous).fill(color)
+                    .frame(width: min(3, size.width / 55), height: max(4, 28 * min(1, max(0, level))))
+            }
+        }.frame(width: size.width, height: size.height)
     }
 }
 
@@ -225,17 +237,27 @@ enum VoicePlayState: Equatable {
     }
 }
 
-struct OwnVoiceBubble: View {
+struct OwnVoiceBubble: View, Equatable {
     let item: ConvItem
     let conversationLanguage: String
     let onRetry: () -> Void
     let onDiscard: () -> Void
     var onReply: (() -> Void)? = nil
     var waitNote: String? = nil
+    var readOnly = false
+    /// The day the time stamp is written for, as in `MessageBubble`.
+    var day = Date.distantPast
     @Environment(AppModel.self) private var model
+    @Environment(\.underDayHeading) private var underDayHeading
     @State private var player = NotePlayer()
     @State private var loadFailed = false
     @State private var reload = 0
+
+    /// The closures do the same for the same message, so they are left out (ORCH-4238).
+    nonisolated static func == (a: OwnVoiceBubble, b: OwnVoiceBubble) -> Bool {
+        a.item == b.item && a.conversationLanguage == b.conversationLanguage && a.waitNote == b.waitNote
+            && a.readOnly == b.readOnly && a.day == b.day
+    }
 
     private var duration: Double {
         item.attachments.first(where: { $0.kind == .voice })?.duration
@@ -246,14 +268,15 @@ struct OwnVoiceBubble: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let _ = PerfCount.add(.bubbleBody)
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Button {
                     if loadFailed { reload += 1 }
                     else if player.isPlaying { player.pause() } else { player.play(model: model) }
                 } label: {
                     Image(systemName: playState.symbol)
-                        .themeFont(16).frame(width: 44, height: 44)
+                        .themeFont(16).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
                         .foregroundStyle(Theme.onBrand).background(Theme.brand, in: Circle())
                         .opacity(playState == .loading ? 0.45 : 1)   // still loading: looks waiting, not tappable
                 }.disabled(playState == .loading)
@@ -299,7 +322,7 @@ struct OwnVoiceBubble: View {
             .onDisappear { player.stop() }
             .accessibilityAction(named: "Reply") { onReply?() }
             .accessibilityActions {
-                if case .failed? = item.receipt { Button("Retry") { onRetry() }; Button("Discard") { onDiscard() } }
+                if case .failed? = item.receipt { Button("Try again") { onRetry() }; Button("Discard") { onDiscard() } }
             }
     }
 
@@ -309,11 +332,11 @@ struct OwnVoiceBubble: View {
         }
     }
     private var receipt: some View {
-        ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), note: waitNote, onRetry: onRetry, onDiscard: onDiscard)
+        ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.bubbleTime(item.at, underDayHeading: underDayHeading), note: waitNote, onRetry: onRetry, onDiscard: onDiscard, word: item.receiptWord)
     }
     private var scrubber: some View {
         GeometryReader { proxy in
-            Waveform(seed: item.id, progress: player.progress).frame(height: 44)
+            Waveform(seed: item.id, progress: player.progress, playing: player.isPlaying).frame(height: 44)
                 .waveformScrub(width: proxy.size.width) { player.seek(to: $0) }
         }.frame(height: 44).accessibilityElement(children: .ignore)
             .accessibilityLabel("Voice message position").accessibilityValue("\(Int(player.progress * 100)) percent")
@@ -337,14 +360,22 @@ struct OwnVoiceBubble: View {
     }
 }
 
-struct AgentMemoBubble: View {
+struct AgentMemoBubble: View, Equatable {
     let item: ConvItem
     let conversationId: ConversationID
     let workspaceName: String
     var onReply: (() -> Void)? = nil
+    var readOnly = false
+    var day = Date.distantPast
+    /// Whether it can be answered follows from `readOnly` and the item, so the closure is left out (ORCH-4238).
+    nonisolated static func == (a: AgentMemoBubble, b: AgentMemoBubble) -> Bool {
+        a.item == b.item && a.conversationId == b.conversationId && a.workspaceName == b.workspaceName
+            && a.day == b.day && a.readOnly == b.readOnly
+    }
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.underDayHeading) private var underDayHeading
     @State private var showText = false
     @State private var timingDate = Date()
     @State private var elapsed: Double = 0
@@ -352,7 +383,8 @@ struct AgentMemoBubble: View {
     private var current: Bool { model.speech.current?.messageId == item.id }
     private var playing: Bool { model.speech.state == .playing(item.id) }
     private var listened: Bool { model.speech.isListened(item.id) }
-    private var playState: VoicePlayState { .agent(model.speech.state, id: item.id, listened: listened) }
+    private var failed: Bool { model.speech.failedId == item.id }
+    private var playState: VoicePlayState { failed ? .failed : .agent(model.speech.state, id: item.id, listened: listened) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -362,7 +394,7 @@ struct AgentMemoBubble: View {
                         Group {
                             if model.speech.state == .loading(item.id) { ProgressView().tint(Theme.onBrand) }
                             else { Image(systemName: playState.symbol) }
-                        }.themeFont(16).frame(width: 44, height: 44)
+                        }.themeFont(16).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
                             .foregroundStyle(listened ? Theme.brand : Theme.onBrand)
                             .background(listened ? Theme.surface3 : Theme.brand, in: Circle())
                     }.disabled(!item.canPlay || playState == .loading)
@@ -370,7 +402,7 @@ struct AgentMemoBubble: View {
                         .accessibilityLabel(playState.label(duration: duration))
                         .accessibilityValue(playState.value).accessibilityHint(workspaceName)
                     GeometryReader { proxy in
-                        Waveform(seed: item.id, progress: current ? model.speech.progress : 0).frame(height: 44)
+                        Waveform(seed: item.id, progress: current ? model.speech.progress : 0, playing: playing).frame(height: 44)
                             .waveformScrub(width: proxy.size.width) { if current { model.speech.seek(to: $0) } }
                     }.frame(height: 44).accessibilityElement(children: .ignore)
                         .accessibilityLabel("Voice message position")
@@ -396,20 +428,23 @@ struct AgentMemoBubble: View {
                 }.themeFont(13).padding(.leading, 52)
                 HStack {
                     Button {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showText.toggle() }
+                        withAnimation(Motion.smooth(reduceMotion)) { showText.toggle() }
                     } label: {
                         Text(showText ? "Hide text" : "Show text").themeFont(13).foregroundStyle(Theme.muted)
                             .frame(minHeight: 44).contentShape(Rectangle())
                     }.accessibilityIdentifier("memo-show-text")
                         .accessibilityValue(showText ? "Expanded" : "Collapsed")
                     Spacer(minLength: 8)
-                    Text(ChatBuilder.timeText(item.at)).themeFont(13).foregroundStyle(Theme.muted)
+                    Text(ChatBuilder.bubbleTime(item.at, underDayHeading: underDayHeading)).themeFont(13).foregroundStyle(Theme.muted)
                 }
                 if showText {
                     Text(item.text).themeFont(17).textSelection(.enabled).accessibilityIdentifier("voice-transcript")
                 }
             }.padding(.vertical, 11).padding(.horizontal, 13)
                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous))
+            if failed {
+                Text("Audio not available, try again").themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("voice-failed")
+            }
             if current, let notice = model.speech.notice {
                 Text(notice).themeFont(13).foregroundStyle(Theme.muted)
             }

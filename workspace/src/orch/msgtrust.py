@@ -59,6 +59,10 @@ NOT_LISTED = "not_listed"
 # a validly signed message from a newer orch with a field this one does not know (ORCH-3713): refused, but
 # this side is old, nothing was forged; counted as such, never as Not valid
 NEWER_FORMAT = "newer_format"
+NO_ENVELOPE = "missing_signature"  # the message carries no envelope of its author
+# a sender we know wrote it, but its form breaks the check (ORCH-6807): put aside, never counted as Not valid
+UNREADABLE = "unreadable"
+_BAD_FORM = (KeyError, TypeError, ValueError, AttributeError, RecursionError)
 REFUSED_KEEP = 100
 # Made by the relay itself, never signed: a closed list (relay-api.md). None of them is an allow, a person's
 # answer, a start or a trust change (test_msgtrust.py checks each).
@@ -164,7 +168,9 @@ def _load(root: Path) -> dict:
     if not isinstance(st, dict) or st.get("schema") != SCHEMA:
         raise Refused("The list of accepted workspaces is damaged. Fix: orch doctor")
     for k, v in _empty().items():
-        st.setdefault(k, v)
+        # one of ours in the wrong shape is never taken for a fault of the message that is checked
+        if type(st.setdefault(k, v)) is not type(v):
+            raise Refused("The list of accepted workspaces is damaged. Fix: orch doctor")
     return st
 
 
@@ -193,6 +199,7 @@ def _contact(st: dict, peer: str) -> dict:
 REFUSED_WORDS = {
     "missing_signature": "unsigned: the sender needs an orch update",
     NEWER_FORMAT: "from a newer orch: update orch on this computer",
+    UNREADABLE: "not in a form orch can read",
 }
 
 # The shipped default (ORCH-2764). tests/conftest.py turns it off for the older tests that hand over unsigned
@@ -291,11 +298,11 @@ def _listed_key(root: Path, peer: str) -> bytes | None:
     return raw if data.get("schema") == LISTED_SCHEMA and msgsig.public_key_ok(raw) else None
 
 
-def keep_listed(root: Path, directory: dict) -> list[dict]:
+def keep_listed(root: Path, directory: dict, notes: list[dict] | None = None) -> list[dict]:
     """Called by `orch relay refresh` with the directory exactly as the relay answered it (not read back from
     the workspace folder): keep every listed signing key in the guarded home, replacing the last copy. Then
     the first-contact messages that waited for this (held as not_accepted) are checked again from the start.
-    Returns the release notes."""
+    Returns the release notes; `notes` gets them one by one, so the caller has them when a later one fails."""
     from orch import home as orch_home
 
     keys = {}
@@ -308,15 +315,15 @@ def keep_listed(root: Path, directory: dict) -> list[dict]:
     with orch_home._key_lock(d):
         rec = {"schema": LISTED_SCHEMA, "at": _iso(_now_ms()), "keys": keys}
         orch_home._write_private(d / LISTED, json.dumps(rec, sort_keys=True) + "\n")
-    notes = []
+    notes = [] if notes is None else notes
     waiting = held(root)
     for peer in sorted({x["peer"] for x in waiting if x["why"] == "not_accepted" and x["peer"] in keys}):
-        notes += release(root, peer, only="not_accepted")
+        release(root, peer, only="not_accepted", notes=notes)
     # the list is new now: every message that waited for it gets its answer (let in, held for a person, or
     # refused as a forgery), never a second wait (ORCH-2749)
     for peer in sorted({x["peer"] for x in waiting if x["why"] == NOT_LISTED and x["peer"]}):
-        for n in release(root, peer, only=NOT_LISTED):
-            notes.append(n)
+        start = len(notes)
+        for n in release(root, peer, only=NOT_LISTED, notes=notes)[start:]:
             if n["result"] == "refused":  # never silent (relay._pull logs the ones refused on arrival)
                 diag.log(
                     "relay.message_refused", "warn", root=root, id=n["id"], sender=peer, code=n.get("why")
@@ -536,6 +543,50 @@ def seal_v2(root: Path, msg: dict) -> dict:
     return {**msg, "envelope": env}
 
 
+PUSH_SCHEMA = "orch.push/1"
+
+
+def push_copy(root: Path, msg: dict) -> dict | None:
+    """The envelope over what a push may show of a sealed `orch.msg/2` message (ORCH-5809, contracts/msgsig.md
+    "Push copy"): the summary and an update's title, nothing else, for the purpose `push` so it can never pass
+    as a message. The words are read from the message's signed bytes, and only when this workspace's own key
+    made that envelope: a saved outbox file is never taken on its word. None otherwise, or when the message is
+    not one the relay pushes."""
+    from orch import signkey
+
+    try:
+        pub = signkey.public_key(root)
+        if pub is None:
+            return None
+        e = msgsig.read_envelope(msg.get("envelope"))
+        if e.key_id != msgsig.key_id(pub) or not msgsig.verify_raw(
+            pub, msgsig.signature_input("msg", e.signed), e.sig
+        ):
+            return None
+        said = msgsig.read_strict_json(e.signed)
+        if said.get("schema") != V2_SCHEMA or said.get("kind") not in ("message", "request"):
+            return None
+        copy = {
+            "schema": PUSH_SCHEMA,
+            **{k: said.get(k) for k in ("id", "from", "created_at", "kind", "summary")},
+        }
+        body = said.get("body")
+        upd = body.get("update") if isinstance(body, dict) else None
+        if isinstance(upd, dict) and isinstance(upd.get("title"), str):
+            copy["update_title"] = upd["title"]
+        data = json.dumps(copy, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        msgsig.read_strict_json(data)
+        sig = signkey.sign_bytes(root, msgsig.signature_input("push", data))
+    except (Refused, ValueError, UnicodeEncodeError, msgsig.SigError):
+        return None  # no words on the phone, the message itself still goes
+    return {
+        "sig_v": 1,
+        "key_id": msgsig.key_id(pub),
+        "signed": msgsig.b64url(data),
+        "sig": msgsig.b64url(sig),
+    }
+
+
 # ---------------------------------------------------------------- receiving: the gate
 
 
@@ -546,6 +597,9 @@ class Verdict:
 
     def __init__(self, kind: str, code: str = "", message: dict | None = None, peer: str | None = None):
         self.kind, self.code, self.message, self.peer = kind, code, message, peer
+        self.group_copy = (
+            False  # refused, but the group's host did send it: only its author did not check out
+        )
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"Verdict({self.kind!r}, {self.code!r})"
@@ -675,17 +729,22 @@ def _check(root: Path, st: dict, m: dict, env, keys: dict[str, list[bytes]], now
     return s
 
 
+LATE = "expired"  # _try_hint: the listed key signed it, but its hour is over
+
+
 def _try_hint(root: Path, st: dict, m: dict, env, peer: str, now_ms: int, me: str) -> str | None:
-    """A key not accepted: does it verify with the key the relay lists for `peer`? Returns the held reason, or
-    None (then it is refused)."""
+    """A key not accepted: does it verify with the key the relay lists for `peer`? Returns the held reason,
+    LATE (then it is refused as expired), or None (then it is refused as an unknown key)."""
     hint = _hint_key(root, peer)
     if hint is None:
         return None
+    c = st["contacts"].get(peer) or {}
     try:
         _check(root, st, m, env, {peer: [hint]}, now_ms, me)
-    except msgsig.SigError:
-        return None
-    c = st["contacts"].get(peer) or {}
+    except msgsig.SigError as e:
+        # a first contact made with the listed key, only too late: refused as late like an accepted
+        # sender's, so the sender hears Not started (ORCH-5606); never for a changed key or a withdrawn one
+        return LATE if e.code == "expired" and not c.get("keys") and not c.get("withdrawn") else None
     if c.get("withdrawn"):
         return "withdrawn"
     # ORCH-2154 (owner): every key change reads Changed, like the phone. The workspace cannot tell a change
@@ -693,9 +752,23 @@ def _try_hint(root: Path, st: dict, m: dict, env, peer: str, now_ms: int, me: st
     return "changed" if c.get("keys") else "not_accepted"
 
 
-def _refuse(st: dict, m: dict, code: str, peer: str | None = None, newer: bool = False) -> Verdict:
+def _read_fine(st: dict, peer: str, *hints: str) -> None:
+    """ORCH-5613: the "needs an orch update" and "from a newer orch" hints end once they are no longer true:
+    a message of `peer` verified and was read (both sides are up to date), or a person accepted its key (it
+    has one, so it signs). The refusals themselves stay on the refused list."""
+    c = st["contacts"].get(peer)
+    for h in hints if c else ():
+        c.pop(h, None)
+        c.pop(f"last_{h}", None)
+
+
+def _refuse(
+    st: dict, m: dict, code: str, peer: str | None = None, newer: bool = False, host_old: bool = False
+) -> Verdict:
+    """`host_old`: a group's host, which is known, left the author's envelope out. Nobody forged anything and
+    the author did nothing wrong: the host needs the update (ORCH-6736)."""
     frm = str(m.get("from", ""))
-    who = peer or frm
+    who = frm if host_old else peer or frm
     if code == "bad_field" and newer:
         code = NEWER_FORMAT
     rec = {
@@ -707,7 +780,7 @@ def _refuse(st: dict, m: dict, code: str, peer: str | None = None, newer: bool =
     if peer and peer != frm:
         rec["author"] = peer
     st["refused"] = [*st.get("refused", []), rec][-REFUSED_KEEP:]
-    if code == "missing_signature" and _PEER.fullmatch(who) and not _accepted(st, who):
+    if code == "missing_signature" and _PEER.fullmatch(who) and (host_old or not _accepted(st, who)):
         # an old peer that does not sign yet (ORCH-2764): it needs an update, it forged nothing. A peer whose
         # key was accepted and that suddenly sends unsigned stays Not valid (the signature may be stripped).
         c = _contact(st, who)
@@ -721,8 +794,10 @@ def _refuse(st: dict, m: dict, code: str, peer: str | None = None, newer: bool =
         c["newer"] = int(c.get("newer", 0)) + 1
         c["last_newer"] = rec["at"]
         return Verdict("refused", code, m, who)
-    if code in NOT_VALID_CODES and _PEER.fullmatch(who):
-        c = _contact(st, who)
+    if code in NOT_VALID_CODES and _PEER.fullmatch(frm):
+        # a group's line that does not fit its writer's envelope: the owner signed that line, so it counts
+        # against the owner, never against the member it names (ORCH-6807)
+        c = _contact(st, frm)
         c["not_valid"] = int(c.get("not_valid", 0)) + 1
         c["last_bad"] = {"at": rec["at"], "code": code}
     return Verdict("refused", code, m, who)
@@ -745,6 +820,8 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
     # a copy cannot drop `origin` to dodge the author check
     if isinstance(by, str) and _WS.fullmatch(by) and by != host and (o is None or o.get("from") != by):
         return _refuse(st, m, "author_mismatch", by)
+    if "members" in g and not _members_readable(g["members"]):
+        return _refuse(st, m, UNREADABLE)
     if o is None:
         return None
     author = o.get("from")
@@ -752,9 +829,14 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
         return _refuse(st, m, "author_mismatch", author)
     if not isinstance(author, str) or not _WS.fullmatch(author) or author == host:
         return None  # the host's own words (its signature is the outer one) or a phone's (relay-made today)
+    if b.get("own_seq") is True and m.get("type") == "text" and chat_groups.valid_seq(g.get("seq")):
+        if author == own_id(root):
+            # the host's stub for our own message (chat-groups.md §2): only the number it took counts, its
+            # words are never shown (chat_groups._own_seq), so it needs no author signature (ORCH-6617)
+            return None
     env = b.get("author")
     if env is None:
-        return _refuse(st, m, "missing_signature", author)
+        return _refuse(st, m, "missing_signature", author, host_old=True)
     keys = _accepted(st, author)
     try:
         if not keys:
@@ -789,7 +871,20 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
     if st["seen"].get(akey, [0, m.get("id")])[1] != m.get("id"):
         return _refuse(st, m, "replayed", author)
     st["seen"][akey] = [s["created_ms"], m.get("id"), now_ms]
+    _read_fine(st, author, "unsigned", "newer")
     return None
+
+
+def from_person(m: dict) -> bool:
+    """Whether a checked message was signed as its sender's person's own words (`signed` is set only by
+    check_incoming)."""
+    return (m.get("signed") or {}).get("origin") == "person"
+
+
+def _members_readable(members) -> bool:
+    return isinstance(members, list) and all(
+        isinstance(x, dict) and isinstance(x.get("ws"), str) for x in members
+    )
 
 
 def _author_stale(s: dict, now_ms: int) -> str | None:
@@ -807,15 +902,31 @@ def _author_fields_match(s: dict, b: dict, chat_groups) -> bool:
     from orch import tickets
 
     sb = s.get("body") or {}
+    # news about members, the ticket card and the rest only the host says: it says them in its own name, never
+    # on a line a member signed (ORCH-6757)
+    if any(k in b for k in chat_groups.HOST_ONLY if k != "origin"):
+        return False
     if b.get("via") == tickets.PERSON_VIA and (
         sb.get("via") != tickets.PERSON_VIA or s["origin"] != "person"
     ):
         return False  # "written by the person" only when the member signed it as its person's own words
+    if s["type"] == "answer":  # passed on as a quiet text: the host marks it, nothing else is added
+        added = [k for k in ("task", "mentions") if b.get(k) is not None]
+        return not added and b.get("update") == {"kind": "note"}
+    named, signed = b.get("mentions"), sb.get("mentions")
+    if named is not None:  # the host may leave out who is gone, never name one more
+        if not isinstance(named, list) or not isinstance(signed, list) or any(x not in signed for x in named):
+            return False
     t, st_ = b.get("task"), sb.get("task")
     if t is not None:
         if not isinstance(t, dict) or not isinstance(st_, dict):
             return False
-        if any(t.get(k) != st_.get(k) for k in ("delegate", "status")):
+        # whose task it is and its ticket there are the member's too; only a title it left out is the host's
+        if any(
+            t.get(k) != st_.get(k) for k in ("delegate", "status", "ws", "ticket", "key", "question_message")
+        ):
+            return False
+        if st_.get("title") and t.get("title") != chat_groups._line(st_["title"], chat_groups.TITLE_MAX):
             return False
     u, su = b.get("update"), sb.get("update")
     if u is not None:
@@ -826,16 +937,37 @@ def _author_fields_match(s: dict, b: dict, chat_groups) -> bool:
     return True
 
 
+def _author_file_match(s: dict, b: dict, phone_view) -> bool:
+    """A member's file the host passes on: the very bytes, name and title the member signed. Only the blob is
+    another one (the host's own upload: a blob is open to its receivers only)."""
+    from orch import relay
+
+    sb, share = s.get("body") or {}, b.get("share")
+    try:
+        name = relay.safe_name(phone_view.redact(str(sb.get("name", "file"))))[:120] or "file"
+    except Refused:
+        return False
+    return (
+        _same_json([b.get("sha256"), b.get("size")], [sb.get("sha256"), sb.get("size")])
+        and isinstance(b.get("sha256"), str)
+        and b.get("name") == name
+        and isinstance(share, dict)
+        and share.get("title") == b.get("text")
+    )
+
+
 def _author_bound(s, m, host, author, g, o, chat_groups, phone_view) -> bool:
     sb = s.get("body") or {}
     sg = sb.get("group") if isinstance(sb.get("group"), dict) else {}
     members = {x.get("ws") for x in g.get("members", []) if isinstance(x, dict)}
-    shown = phone_view.redact(clean_untrusted(str(sb.get("text", "")), chat_groups.TEXT_MAX))[
-        : chat_groups.TEXT_MAX
-    ]
+    # a member's answer to a question of the group goes on as a text with the answer's words
+    answer = s["type"] == "answer" and m.get("type") == "text"
+    said = str(sb.get("answer" if answer else "text", ""))
+    shown = phone_view.redact(clean_untrusted(said, chat_groups.TEXT_MAX))[: chat_groups.TEXT_MAX]
     return (
         s["from"] == author
-        and s["type"] == m.get("type")
+        and (answer or s["type"] == m.get("type"))
+        and (s["type"] != "file" or _author_file_match(s, m.get("body") or {}, phone_view))
         and s["to"] == host
         and s["id"] == o.get("id")
         and sg.get("id") == g.get("id")
@@ -861,7 +993,7 @@ def _fanout_v2(root: Path, m: dict, env) -> str | None:
       checked here the same way and refused when it fails.
     - a `state` `item` the relay wrote itself (`relay: {settled}`, D1): the relay is its author, like
       RELAY_MADE_TYPES; no sender may write `relay` (the relay refuses it). About an item this workspace owns
-      it only shows "· from the relay" until this workspace's own state replaces it. About another
+      it only shows "· sent" until this workspace's own state replaces it. About another
       workspace's item (a copy the relay fans out to the chat's other workspaces, §12.1) nothing here uses
       it (onesend.note_relay_state); it is not that workspace's message, so it never counts against its
       contact as unsigned or Not valid (ORCH-2872).
@@ -918,13 +1050,41 @@ def _device_first_contact(root: Path, m: dict, env, now_ms: int) -> str | None:
         return "pinned"
 
 
-def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlisted: bool = False) -> Verdict:
-    """The receiver's whole decision for one message from the relay (see the module text).
+def check_incoming(
+    root: Path,
+    m: dict,
+    now_ms: int | None = None,
+    *,
+    hold_unlisted: bool = False,
+    relay_ms: int | None = None,
+) -> Verdict:
+    """The receiver's whole decision for one message from the relay (`_check_incoming`). A message whose form
+    breaks the check is refused as UNREADABLE: it never stops the ones behind it (ORCH-6807)."""
+    try:
+        return _check_incoming(root, m, now_ms, hold_unlisted=hold_unlisted, relay_ms=relay_ms)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise  # a damaged file on this computer, never the message
+    except _BAD_FORM as e:
+        diag.error("relay.message_unreadable", e, root=root, id=str(m.get("id")))
+        with _state(root) as st:
+            return _refuse(st, {k: v for k, v in m.items() if k != "refused"}, UNREADABLE)
+
+
+def _check_incoming(
+    root: Path, m: dict, now_ms: int | None, *, hold_unlisted: bool, relay_ms: int | None
+) -> Verdict:
+    """The decision itself (see the module text).
     hold_unlisted (the relay pull only): a message whose key our copy of the relay's list does not vouch for
     yet is held as `not_listed` instead of refused. The sender may have joined after our last refresh
     (ORCH-2749): the pull refreshes at once and the refresh checks it again from the start (`keep_listed`),
-    then it is let in or refused. Nothing in a not_listed message is verified, so nothing reads or runs it."""
+    then it is let in or refused. Nothing in a not_listed message is verified, so nothing reads or runs it.
+    relay_ms: the relay's own time when it handed the message over. A computer that just woke can be an hour
+    behind (ORCH-5840), so a message is judged by the later of the two clocks; everything written down here
+    keeps our own, so a wrong time from a relay never empties the replay list."""
     now_ms = _now_ms() if now_ms is None else now_ms
+    judged_ms = max(now_ms, relay_ms or 0)
+    # our own mark for a line we did not take (group_authors.refused_notice): never from outside, on no way in
+    m = {k: v for k, v in m.items() if k != "refused"}
     typ, frm = m.get("type"), str(m.get("from", ""))
     env = m.get("envelope")
     fan = _fanout_v2(root, m, env)
@@ -955,11 +1115,13 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
         if not _PEER.fullmatch(frm):
             return _refuse(st, m, "wrong_sender")
         try:
-            s = _check(root, st, m, env, {frm: _accepted(st, frm)}, now_ms, me)
+            s = _check(root, st, m, env, {frm: _accepted(st, frm)}, judged_ms, me)
         except msgsig.SigError as e:
             if e.code != "unknown_key":
                 return _refuse(st, m, e.code, newer=e.newer)
-            why = _try_hint(root, st, m, env, frm, now_ms, me)
+            why = _try_hint(root, st, m, env, frm, judged_ms, me)
+            if why == LATE:
+                return _refuse(st, m, "expired")
             if why is None and hold_unlisted:
                 return Verdict("held", NOT_LISTED, m, frm)
             if why is None:
@@ -980,7 +1142,7 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
             ]
             c["accepted_after_bad"] = int(c.get("not_valid", 0))
             try:
-                s = _check(root, st, m, env, {frm: [hint]}, now_ms, me)
+                s = _check(root, st, m, env, {frm: [hint]}, judged_ms, me)
             except msgsig.SigError as e2:  # pragma: no cover - verified a moment ago by _try_hint
                 return _refuse(st, m, e2.code)
         signed = msgsig.read_envelope(env).signed
@@ -992,7 +1154,9 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
             out.update({k: m[k] for k in ("via", "seq") if k in m})
         else:
             out = _from_signed(m, s, me)
-            out["created_at"] = _iso(s["created_ms"])
+            # a phone whose clock is ahead (ORCH-5840): its text stands at the time it came, not in the future
+            ahead = s["created_ms"] > judged_ms + msgsig.FUTURE_SKEW_MS
+            out["created_at"] = _iso(judged_ms if ahead else s["created_ms"])
             out["signed"] = {
                 "origin": s["origin"],
                 "created_ms": s["created_ms"],
@@ -1010,12 +1174,20 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
                 # the relay sent it again (a lost ack); "dropped": a held person action that is never run
                 return Verdict("duplicate", "dropped" if old[3:] == ["dropped"] else "seen", out, frm)
             return _refuse(st, m, "replayed")
-        ga = _group_author(root, st, m, now_ms, hold_unlisted)
+        try:
+            ga = _group_author(root, st, m, judged_ms, hold_unlisted)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise
+        except _BAD_FORM as e:  # the owner's envelope checked out: the line's number in the group counts
+            diag.error("relay.message_unreadable", e, root=root, id=str(m.get("id")))
+            ga = _refuse(st, m, UNREADABLE)
         if ga is not None:
+            ga.group_copy = ga.kind == "refused"
             return ga
         st["seen"][key] = [s["created_ms"], digest, now_ms]  # marked before anything acts
         cut = now_ms - SEEN_KEEP_MS
         st["seen"] = {k: v for k, v in st["seen"].items() if max(v[0], v[2]) >= cut}
+        _read_fine(st, frm, "unsigned", "newer")
         return Verdict("ok", "", out, frm)
 
 
@@ -1087,15 +1259,15 @@ def held(root: Path, peer: str | None = None) -> list[dict]:
     return sorted(out, key=lambda x: (x["at"], x["id"]))
 
 
-def release(root: Path, peer: str, only: str | None = None) -> list[dict]:
+def release(root: Path, peer: str, only: str | None = None, notes: list[dict] | None = None) -> list[dict]:
     """After Accept: every held message of `peer` is checked again from the start (signature, to, freshness,
     replay). The ones that pass are saved to .orch/inbox for the normal handling; a held person action (an
     allow or an answer) is dropped, never run by itself: the sender sends it again. Returns notes.
     only: just the ones held for this reason (a refresh settles first contacts, nothing a person must see)."""
+    from orch import group_authors, net
     from orch import home as orch_home
-    from orch import net
 
-    notes = []
+    notes = [] if notes is None else notes
     d = _held_dir(root)
     for x in held(root):
         f = d / f"{x['id']}.json"
@@ -1141,6 +1313,13 @@ def release(root: Path, peer: str, only: str | None = None) -> list[dict]:
         else:
             f.unlink(missing_ok=True)
             notes.append({"id": x["id"], "result": v.kind, "why": v.code})
+            notice = group_authors.notice_for(root, m, v)
+            dest = root / ".orch" / "inbox" / f"{x['id']}.json"
+            if notice is not None and not dest.exists():  # its number is used up, as on arrival (ORCH-6807)
+                net.write_json(dest, notice)
+                notes[-1]["notice"] = True
+            if only is not None and v.kind == "refused" and v.code == "expired":
+                notes[-1]["message"] = m  # the refresh tells its sender Not started (relay._after_release)
     return notes
 
 
@@ -1207,6 +1386,7 @@ def accept(
         c["keys"] = [{"pub": raw.hex(), "accepted_at": _iso(_now_ms()), "by": by, "via": via}]
         c.pop("withdrawn", None)
         c["accepted_after_bad"] = int(c.get("not_valid", 0))
+        _read_fine(st, peer, "unsigned")
         if own is not None:
             if own:
                 c["name"] = own
@@ -1395,12 +1575,17 @@ def without_kept_key(m: dict) -> tuple[dict, dict | None]:
         else:
             out.pop("ext", None)
     if isinstance(env, dict):
-        e = {k: v for k, v in env.items() if k != "signed"}
-        with contextlib.suppress(msgsig.SigError, TypeError, ValueError):
-            e["bytes_sha256"] = hashlib.sha256(msgsig.read_envelope(env).signed).hexdigest()
-        out["envelope"] = e
+        out["envelope"] = envelope_without_bytes(env)
     kk = top if top is not None else inner  # a verified message's ext is its signed one: the same
     return out, kk if isinstance(kk, dict) else {}
+
+
+def envelope_without_bytes(env: dict) -> dict:
+    """The envelope with no signed bytes, only their SHA-256: for a saved message a value was taken out of."""
+    e = {k: v for k, v in env.items() if k != "signed"}
+    with contextlib.suppress(msgsig.SigError, TypeError, ValueError):
+        e["bytes_sha256"] = hashlib.sha256(msgsig.read_envelope(env).signed).hexdigest()
+    return e
 
 
 def _inner_keep_key(env: dict):

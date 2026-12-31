@@ -1,0 +1,113 @@
+{
+ "about": "One message of each kind of address a helper sends (ORCH-5778). `links`: exactly the addresses a person can tap in that text, whole, in the iPhone app (MarkdownBlocks.inline); the relay web app (linkParts) does the same for https addresses only. A sender may shorten the first line of a text (message-standard.md 4.3) but never inside an address; the whole address is then in the details. All values are made up.",
+ "cases": [
+  {
+   "name": "bare address",
+   "text": "Online at https://example.com/offers/meier-2027.pdf - please check.",
+   "links": [
+    "https://example.com/offers/meier-2027.pdf"
+   ]
+  },
+  {
+   "name": "Markdown link",
+   "text": "See [the offer](https://example.com/offers/7) today.",
+   "links": [
+    "https://example.com/offers/7"
+   ]
+  },
+  {
+   "name": "address with a view token",
+   "text": "Your board: https://pub.example/a/board/?token=apv_TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+   "links": [
+    "https://pub.example/a/board/?token=apv_TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+   ]
+  },
+  {
+   "name": "shared page with its key",
+   "text": "The page is ready: https://pub.example/f/AbCdEf12#k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+   "links": [
+    "https://pub.example/f/AbCdEf12#k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+   ]
+  },
+  {
+   "name": "pull request address",
+   "text": "Merged: https://github.com/acme/shop/pull/3600.",
+   "links": [
+    "https://github.com/acme/shop/pull/3600"
+   ]
+  },
+  {
+   "name": "address with a place after #",
+   "text": "Open https://shop.example/#/orders/12 to see it.",
+   "links": [
+    "https://shop.example/#/orders/12"
+   ]
+  },
+  {
+   "name": "http address on the private network",
+   "text": "The test page: http://100.64.0.7:8080/report.html",
+   "links": [
+    "http://100.64.0.7:8080/report.html"
+   ]
+  },
+  {
+   "name": "address on this computer",
+   "text": "Running at http://localhost:5173/ now.",
+   "links": [
+    "http://localhost:5173/"
+   ]
+  },
+  {
+   "name": "two addresses in brackets",
+   "text": "(https://example.com/a) and <https://example.com/b>",
+   "links": [
+    "https://example.com/a",
+    "https://example.com/b"
+   ]
+  },
+  {
+   "name": "token address at the end of a long first line",
+   "text": "The new board for the spring campaign is ready and shows every shop, every week and every price in one place, please look at it when you have a minute and tell me what is missing there: https://pub.example/a/board/?token=apv_TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+   "links": [
+    "https://pub.example/a/board/?token=apv_TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT"
+   ]
+  },
+  {
+   "name": "shared page at the end of a long first line",
+   "text": "The new board for the spring campaign is ready and shows every shop, every week and every price in one place, please look at it when you have a minute and tell me what is missing there: https://pub.example/f/AbCdEf12#k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\n\nNothing else is open.",
+   "links": [
+    "https://pub.example/f/AbCdEf12#k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+   ]
+  },
+  {
+   "name": "cut address with an ellipsis",
+   "text": "The board: https://pub.example/a/board/?token=apv_TTTT…",
+   "links": []
+  },
+  {
+   "name": "kept address without its key",
+   "text": "page: https://pub.example/f/AbCdEf12#k=…",
+   "links": []
+  },
+  {
+   "name": "ticket key",
+   "text": "ORCH-123 is done.",
+   "links": []
+  },
+  {
+   "name": "pull request number",
+   "text": "PR 3600 is merged, #3601 waits.",
+   "links": []
+  },
+  {
+   "name": "file path",
+   "text": "Saved in reports/2027/spring.csv and notes.md.",
+   "links": []
+  },
+  {
+   "name": "other schemes",
+   "text": "orch://pair?code=x tel:+41440000000 javascript:alert(1) ftp://example.com/x",
+   "links": []
+  }
+ ]
+}

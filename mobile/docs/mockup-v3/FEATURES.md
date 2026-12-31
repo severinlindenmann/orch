@@ -14,7 +14,9 @@
 
 **Tab bar**: "Chats" (unread badge total) · "Settings".
 
-**Chats tab**: search "Search chats and messages" (sections WORKSPACES · CHATS · MESSAGES; empty "No match on this phone."). Chips "All", "Needs you", "Workspaces", "Tickets" ("N questions waiting"). Empty "Nothing needs you right now." / "Nothing here yet." Pull to refresh.
+**Tickets tab** (ORCH-5923): search "Search tickets" (On this phone; Older, from your computers). Before typing: Pinned, then Recent (20, newest change first) of all workspaces; a row is title and KEY · workspace · state; holding it pins or unpins, as does "Pin this ticket" on the info page. Empty "No tickets yet."
+
+**Chats tab**: search "Search chats and messages" (sections WORKSPACES · CHATS · MESSAGES; empty "No match on this phone."; since ORCH-5923 also "Older, from your computers"). Chips "All", "Needs you", "Workspaces", "Tickets" ("N questions waiting"). Empty "Nothing needs you right now." / "Nothing here yet." Pull to refresh.
 Workspace row: avatar, name, amber dot if open questions, time, last line, unread. Indented ticket rows: status dot (amber needs you / green working / grey done), KEY (PIL-12), title, unread, state line ("Waiting for your answer" / "Working on it" / "Done — …" / "Did not work — …" / "Stopped").
 No workspaces: "No chats yet" / "Pair a workspace to bring your work here." / "Pair a workspace". Loading skeleton rows. Floating "New chat" (pencil).
 
@@ -35,8 +37,9 @@ Shared error line "⚠︎ message" + "Try again". Signed out on 401: "This phone
 
 ## 2. Flows
 - Pairing: `orch://pair?relay=<url>&code=pc_<22>`; no manual code entry. Add another workspace: NOT in the app (admin assigns on the relay) → v3 adds it (an invitation link/QR per workspace).
-- Push: question (opens workspace chat at the question, pulsing border); text; relay pushes result/question/failure/stopped (title "KEY · title: first line"); never ack/working/note.
+- Push: question (opens workspace chat at the question, pulsing border); text; relay pushes result/question/failure/stopped (title "KEY · title: first line"); never ack/working/note. A question with two or three short options carries them as buttons, after Face ID; a tap on "Answered: …" takes it back for 8 s (ORCH-5927).
 - Answers: options only; free-text answers (empty options) exist in contract but not in UI.
+- Stop a working helper: "Working ›" top right in the chat, a sheet with Stop, then Continue; "Will stop when the computer is back." (ORCH-5928).
 - Voice: code exists (m4a, relay transcribe, on-device fallback), not in the UI. Errors: "Allow the microphone in Settings to dictate.", "Could not start the microphone.", "Too many recordings in a row. Wait a moment and try again.", "That recording is too long. Keep it under 2 minutes."
 - Theme dark only; Dynamic Type; 44 pt.
 
@@ -51,6 +54,7 @@ No phone upload route (/v1/blobs is workspace-only).
 Evidence types pr, commit, file, url, command, note (role result|check|support). Ticket links {type github|jira|teams|file|ticket, url, title} shown as "<type> · <host>".
 Published HTML: publish pages /f/<id>#k=<key> (encrypted, decrypts in the browser, sandboxed iframe preview) and /a/<name>/ apps. Today only plain links opened in the browser.
 Images (thumbnail only, no zoom/share), files (no preview).
+Built since (ORCH-5924, ORCH-5925): every picture and file of a ticket opens in the app; one still on the computer is fetched when its name is tapped.
 
 ## 5. Gaps today → v3 candidates
 Mic; free-text answers; add-on question kinds; status granularity; PR/commit cards; file/image/HTML preview in app; phone uploads; delivery receipts; reactions/reply; pagination; add workspace from the phone; per-workspace mute.

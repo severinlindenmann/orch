@@ -38,6 +38,22 @@ async fn phone_pair_once_workspaces_and_signout() {
     let pv: serde_json::Value = r.json().await.unwrap();
     assert_eq!(pv["workspaces"], json!([{"id": a.id, "name": "A"}]));
     assert_eq!(pair().await.unwrap().status(), 410, "one use only");
+    // a code the relay does not know: the sentence is about the code, not about a token (ORCH-4938)
+    let r = t
+        .http
+        .post(format!("{}/v1/phone/pair", t.base))
+        .json(&json!({"code": "pc_unknownunknownunknown0", "name": "My iPhone"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    let v: serde_json::Value = r.json().await.unwrap();
+    assert_eq!(v["error"], "unauthorized");
+    let line = v["message"].as_str().unwrap();
+    assert!(
+        line.contains("pairing code") && !line.contains("token"),
+        "{line}"
+    );
     let p = (
         pv["phone_id"].as_str().unwrap().to_string(),
         pv["token"].as_str().unwrap().to_string(),
@@ -402,7 +418,7 @@ async fn phone_reply_unpaired_workspace_or_phone_is_refused_plainly() {
     let (s, v) = ws_text(&t, &b, &p.0, "hi").await;
     assert_eq!(s, 403, "{v}");
     let msg = v["message"].as_str().unwrap();
-    assert!(msg.contains("Phones") && msg.contains("B"), "{msg}");
+    assert!(msg.contains("People") && msg.contains("B"), "{msg}");
     // B's "phones" message reaches no phone of A's
     ws_text(&t, &b, "phones", "b broadcast").await;
     let (_, m) = t.phone(&p, "GET", "/v1/phone/messages", None).await;
@@ -667,6 +683,111 @@ async fn phone_broadcast_history_starts_at_pairing_and_filters_in_sql() {
     assert!(m["next"].is_string());
 }
 
+async fn ticket_text(t: &T, ws: &Ws, mid: &str, extra: serde_json::Value) {
+    let mut m = json!({"schema": "orch.msg/1", "id": mid, "from": ws.id, "to": "phones", "type": "text",
+        "created_at": "2026-11-06T20:14:00Z", "body": {"text": mid}});
+    for (k, v) in extra.as_object().unwrap() {
+        m[k] = v.clone();
+    }
+    let (s, v) = t.call(ws, "POST", "/v1/messages", Some(m)).await;
+    assert_eq!(s, 201, "{v}");
+}
+
+#[tokio::test]
+async fn phone_messages_of_one_ticket() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
+    let p = t.pair_phone(&[&a]).await;
+    let phone_text = |text: &str, extra: serde_json::Value| {
+        let cid = format!("{:0>8}-7437-445a-9d9b-d89cfa9280b1", text.len()); // one per text
+        let mut body = json!({"to": a.id, "text": text, "client_id": cid});
+        for (k, v) in extra.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        let (t, p) = (&t, &p);
+        async move {
+            let (s, v) = t.phone(p, "POST", "/v1/phone/send", Some(body)).await;
+            assert!(s == 200 || s == 201, "{s} {v}");
+            v["id"].as_str().unwrap().to_string()
+        }
+    };
+    // the phone's text that began this ticket (no ticket on it), and a General text the ticket later answers
+    let first = phone_text("began the ticket", json!({})).await;
+    let general = phone_text("general", json!({"general": true})).await;
+    let _other = phone_text("another text", json!({})).await;
+    ticket_text(
+        &t,
+        &a,
+        "m_old0000000000001",
+        json!({"ticket": "t_old001", "reply_to": first}),
+    )
+    .await;
+    ticket_text(
+        &t,
+        &a,
+        "m_old0000000000002",
+        json!({"ticket": "t_old001", "reply_to": general}),
+    )
+    .await;
+    phone_text("mine", json!({"ticket": "t_old001"})).await;
+    for i in 0..3 {
+        ticket_text(
+            &t,
+            &a,
+            &format!("m_new000000000000{i}"),
+            json!({"ticket": "t_new001"}),
+        )
+        .await;
+    }
+    ticket_text(&t, &b, "m_bbb0000000000001", json!({"ticket": "t_old001"})).await;
+
+    let texts = |v: &serde_json::Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["message"]["body"]["text"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let path = format!("/v1/phone/messages?workspace={}&ticket=t_old001", a.id);
+    let (s, v) = t.phone(&p, "GET", &path, None).await;
+    assert_eq!((s, v["ticket"].as_str()), (200, Some("t_old001")));
+    assert_eq!(
+        texts(&v),
+        [
+            "mine",
+            "m_old0000000000002",
+            "m_old0000000000001",
+            "began the ticket"
+        ]
+    );
+    assert!(v["next"].is_null());
+    // paged by its own cursor
+    let (_, one) = t.phone(&p, "GET", &format!("{path}&limit=3"), None).await;
+    let next = one["next"].as_str().unwrap();
+    let (_, two) = t
+        .phone(&p, "GET", &format!("{path}&limit=3&after={next}"), None)
+        .await;
+    assert_eq!(texts(&two), ["began the ticket"]);
+    // a workspace that is not on the list, a ticket without its workspace, and the list without the filter
+    let (s, v) = t
+        .phone(
+            &p,
+            "GET",
+            &format!("/v1/phone/messages?workspace={}&ticket=t_old001", b.id),
+            None,
+        )
+        .await;
+    assert_eq!((s, texts(&v).len()), (200, 0));
+    let (s, _) = t
+        .phone(&p, "GET", "/v1/phone/messages?ticket=t_old001", None)
+        .await;
+    assert_eq!(s, 422);
+    let (_, all) = t.phone(&p, "GET", "/v1/phone/messages", None).await;
+    assert_eq!(texts(&all).len(), 9);
+    assert!(all.get("ticket").is_none());
+}
+
 #[tokio::test]
 async fn phone_message_queries_use_the_indexes() {
     let t = start().await;
@@ -716,6 +837,27 @@ async fn phone_message_queries_use_the_indexes() {
         }
         // any sort is of the (small) matched rows, never of the main table
     }
+    // one ticket's page reads by ticket, id and reply, never the whole table
+    let mut st = c
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            orch_relay::phone::TICKET_MESSAGES_SQL
+        ))
+        .unwrap();
+    let plan = st
+        .query_map(
+            rusqlite::params!["[]", i64::MAX, "ws_x", 0i64, 50i64, "t_x"],
+            |r| r.get::<_, String>(3),
+        )
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(plan.contains("INDEX msg_ticket"), "{plan}");
+    assert!(
+        !plan.contains("SCAN m") && !plan.contains("SCAN messages"),
+        "{plan}"
+    );
 }
 
 #[tokio::test]
@@ -824,9 +966,12 @@ async fn phone_updates_push_only_result_question_failure_stopped() {
         assert_eq!(sent.len(), 1, "quiet kinds did not use up the budget");
         assert_eq!(sent[0].2["aps"]["alert"]["body"], "Invoice export: Done.");
     }
-    // a plain text keeps today's rule (second push within 10 s is over the budget, still stored)
+    // a finished ticket never uses up the budget of a plain text (ORCH-5808); a second plain text within 10 s is
+    // over that budget: stored, not pushed
     assert_eq!(ws_text(&t, &a, &p.0, "hello").await.0, 201);
-    assert_eq!(t.push.sent.lock().unwrap().len(), 1);
+    assert_eq!(t.push.sent.lock().unwrap().len(), 2);
+    assert_eq!(ws_text(&t, &a, &p.0, "again").await.0, 201);
+    assert_eq!(t.push.sent.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -995,6 +1140,10 @@ async fn phone_updates_title_rule_is_enforced() {
 #[tokio::test]
 async fn phone_updates_scan_is_capped_per_request() {
     let t = start().await;
+    // more texts than a workspace may send in a minute (ORCH-4843)
+    t.app
+        .sends_per_minute
+        .store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
     let a = t.add_ws("A").await;
     let p = t.pair_phone(&[&a]).await;
     let (s, old) = upd(&t, &a, &p.0, "t_aaaaaa", "result", Some("Old"), "old").await;
@@ -1276,7 +1425,8 @@ async fn a_workspace_cannot_answer_a_proposal() {
     let ans = json!({"schema": "orch.msg/1", "id": mid(), "from": b.id, "to": a.id, "type": "answer", "reply_to": id,
         "created_at": "2026-11-09T10:00:00Z", "body": {"question_id": format!("proposal-{id}"), "answer": "make", "answered_by": "human:x"}});
     let (s, v) = t.call(&b, "POST", "/v1/messages", Some(ans)).await;
-    assert_eq!(s, 403, "{v}");
+    // B neither sent nor got it: as an unknown id (ORCH-4843)
+    assert_eq!(s, 404, "{v}");
 }
 
 #[tokio::test]

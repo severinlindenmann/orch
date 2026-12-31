@@ -36,11 +36,13 @@ def _helpers_now(n: int) -> str:
 def _not_started_why(root: Path, c: dict) -> str:
     """ORCH-2967: while the dispatcher is off, Ready tickets never start by themselves; say so next to the
     number, or "no helper running" beside 30 Ready tickets reads as broken."""
-    from orch import config, ticketindex
+    from orch import config, ownpasses, ticketindex
 
     try:
         if config.dispatcher_on(root):
-            return ""
+            if "workflow.dispatcher" not in ownpasses.not_here(root):
+                return ""
+            return f" ({ownpasses.missing(root)})"
         waiting = set(c.get("not_started") or [])
         ready = sum(
             1 for r in ticketindex.rows(root) if r.get("id") in waiting and r.get("status") == "ready"
@@ -50,7 +52,7 @@ def _not_started_why(root: Path, c: dict) -> str:
     if not ready:
         return ""
     return (
-        f" ({ready} in Ready; the dispatcher is off: tickets start only when someone starts them, "
+        f" ({ready} in To do; the dispatcher is off: tickets start only when someone starts them, "
         "or turn it on: orch config set workflow.dispatcher on)"
     )
 
@@ -85,6 +87,8 @@ def _line(r: dict, keys: dict[str, str]) -> str:
     if ans and r["ticket"]:
         opts = "  [" + " | ".join(ans.get("labels") or ans["options"]) + "]" if ans.get("options") else ""
         how = f'{pad}you answer: orch answer {who} {ans["question"]} "<your choice>"'
+        if ans.get("draft"):  # `orch answer` refuses a draft card: only a person picks it, on the review page
+            how = f"{pad}you pick this draft on the review page: orch review"
         return f"  {who:<10}  Question: {r['text']}{opts}{stale}\n{how}"
     extra = ""
     if ans and ans["options"]:
@@ -94,7 +98,9 @@ def _line(r: dict, keys: dict[str, str]) -> str:
     if r.get("kind") == "addon:not-running":
         # ORCH-2149: "core  factory: factory is not running" named the core for an add-on and the add-on twice
         return f"  {'add-on':<10}  {r['text']}{extra}{stale}"
-    return f"  {who:<10}  {r['title']}: {r['text']}{extra}{stale}"
+    # a text that begins with its title says it once ("web does not answer: web does not answer", ORCH-6674)
+    said = r["text"] if r["title"] and r["text"].startswith(r["title"]) else f"{r['title']}: {r['text']}"
+    return f"  {who:<10}  {said}{extra}{stale}"
 
 
 def _person_line(item: dict, t: dict) -> str:
@@ -175,7 +181,9 @@ def dispatch(args, root: Path) -> bool:
         print(
             json.dumps(c, indent=2, ensure_ascii=False)
             if args.json
-            else _counts_text(c, _not_started_why(root, c))
+            else "\n".join(
+                [_counts_text(c, _not_started_why(root, c)), *(b["text"] for b in c["broken_files"])]
+            )
         )
         return True
     if args.cmd != "needs":
@@ -214,4 +222,6 @@ def dispatch(args, root: Path) -> bool:
             print("\n".join([*(_line(r, keys) for r in rows), *(_person_line(i, t) for i, t in more)]))
         if rest:  # ORCH-2431: nothing is lost, one line says where the parked ones are
             print(f"{rest} parked, not listed here: orch needs --parked")
+        for b in tickets.broken_files(root):  # ORCH-5108: never left out silently
+            print(b["text"])
     return True

@@ -4,24 +4,47 @@ import argparse
 import json
 import os
 import re
+import shlex
 import stat
 import sys
 from pathlib import Path
 
 from orch import home as orch_home
 from orch import keystore, renew, secretrun, secretscan, term, tickets
-from orch.errors import Refused
+from orch.errors import Refused, SecretFound
 
 SUBCOMMANDS = ("env", "file", "exec", "list", "get", "add", "remove", "profile", "scan")
+# one line each for `orch secret --help` (ORCH-6741); the group itself stays out of `orch --help`
+HELP = {
+    "env": "run a command with a profile's keys as environment variables",
+    "file": "run a command with a profile's keys as files",
+    "exec": "run one of the fixed commands of a profile",
+    "list": "the keys of this workspace, never their values",
+    "get": "print one key of a profile, when the profile allows it",
+    "add": "keep a new key (a person only)",
+    "remove": "remove a key (a person only)",
+    "profile": "say which command gets which keys",
+    "scan": "look for keys in a text before you send it",
+}
+PROFILE_HELP = {
+    "set": "make or change a profile",
+    "get-enable": "let `orch secret get` print this profile's keys",
+    "get-disable": "stop `orch secret get` for this profile",
+    "agents-enable": "let helpers use this profile",
+    "agents-disable": "stop helpers from using this profile",
+    "remove": "remove a profile",
+    "ticket-remove": "take a ticket away from this profile",
+    "ticket-add": "let one more ticket use this profile",
+}
 
 
 def add_parsers(sub, common) -> None:
-    def parser(parent, name):
-        return parent.add_parser(name, parents=[common], help=argparse.SUPPRESS)
+    def parser(parent, name, help=argparse.SUPPRESS):  # noqa: A002
+        return parent.add_parser(name, parents=[common], help=help)
 
     commands = parser(sub, "secret").add_subparsers(dest="sub")
     for name in SUBCOMMANDS:
-        p = parser(commands, name)
+        p = parser(commands, name, HELP[name])
         if name in ("env", "file", "exec"):
             p.add_argument("profile")
             p.add_argument("rest", nargs=argparse.REMAINDER)
@@ -38,11 +61,8 @@ def add_parsers(sub, common) -> None:
                 p.add_argument("--ticket")  # person: keep it as a key for this ticket's helper (ORCH-3003)
         elif name == "profile":
             actions = p.add_subparsers(dest="profile_action", required=True)
-            for action in (
-                "set", "get-enable", "get-disable", "agents-enable", "agents-disable",
-                "remove", "ticket-remove", "ticket-add",
-            ):  # fmt: skip
-                q = parser(actions, action)
+            for action, said in PROFILE_HELP.items():
+                q = parser(actions, action, said)
                 q.add_argument("name")
                 if action in ("ticket-remove", "ticket-add"):
                     q.add_argument("ticket")
@@ -189,24 +209,40 @@ def env_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_]", "_", name).upper()
 
 
-def _kept_profile(profiles: dict, name: str, var: str, tid: str) -> dict:
-    """The profile `name` widened to `tid`, or Refused when that name is taken by a profile for other uses."""
+def _kept_profile(profiles: dict, name: str, var: str, tid: str, type_: str | None) -> dict:
+    """The profile `name` widened to `tid`, or Refused when that name is taken by a profile for other uses.
+    A key file comes as a file path in the variable (`files`, #6083), every other key as its value (`env`)."""
+    file = type_ == "key-file"
+    hand = {"files": {var: name}, "extra": [var]} if file else {"env": {var: name}}
     profile = profiles.get(name)
     if profile is None:
-        return {"env": {var: name}, "allow_get": False, "agents_may_env": True, "tickets": [tid]}
+        return {**hand, "allow_get": False, "agents_may_env": True, "tickets": [tid]}
+    kept = {sect: profile[sect] for sect in ("env", "files") if profile.get(sect)}
     if (
         "tickets" not in profile
-        or profile.get("env") != {var: name}
-        or profile.get("files")
+        or kept not in ({"env": {var: name}}, {"files": {var: name}})
         or profile.get("run")
     ):
         raise Refused(
             f"Refused: there is already a profile named {name} for other uses. Choose another name."
         )
-    return {**profile, "tickets": list(dict.fromkeys([*profile["tickets"], tid])), "agents_may_env": True}
+    rest = {k: v for k, v in profile.items() if k not in ("env", "files", "extra")}
+    return {
+        **rest,
+        **hand,  # the kind the key has now: a profile made for another kind is put right
+        "tickets": list(dict.fromkeys([*profile["tickets"], tid])),
+        "agents_may_env": True,
+    }
 
 
-def _keep_check(root, name: str, ticket: str) -> tuple[str, str]:
+def _key_type(root, name: str) -> str | None:
+    """The kind of the key helpers get under `name` (this workspace's, else the shared one)."""
+    return next(
+        (k["type"] for k in keystore.list_keys(root) if k["name"] == name and k["state"] != "shadowed"), None
+    )
+
+
+def _keep_check(root, name: str, ticket: str, type_: str | None) -> tuple[str, str]:
     """Every check of keep_for_ticket, writing nothing: (ticket id, variable) or Refused."""
     tid = _ticket_id(root, ticket)
     if not keystore.PROFILE_RE.match(name):
@@ -215,20 +251,22 @@ def _keep_check(root, name: str, ticket: str) -> tuple[str, str]:
             "(at most 32), such as teams-webhook."
         )
     var = env_name(name)
-    if keystore.env_denied(var, "env"):
+    if keystore.env_denied(var, "files" if type_ == "key-file" else "env"):
         raise Refused(f"Refused: {var} is a variable orch does not hand keys in. Choose another name.")
-    _kept_profile(keystore.read_profiles(root), name, var, tid)
+    _kept_profile(keystore.read_profiles(root), name, var, tid, type_)
     return tid, var
 
 
 def keep_for_ticket(root, name: str, ticket: str, who: str) -> dict:
     """Make or widen the profile `name` so the helper of `ticket` may use the key `name` in any command
-    (`orch secret env <name> -- <command>`, value in <NAME>): `tickets` holds the ticket, agents_may_env on.
-    A person's action only (the caller checked). Returns {"profile", "variable", "ticket"}."""
-    tid, var = _keep_check(root, name, ticket)
+    (`orch secret env <name> -- <command>`, value in <NAME>; a key file: `orch secret file`, its path in
+    <NAME>): `tickets` holds the ticket, agents_may_env on. A person's action only (the caller checked).
+    Returns {"profile", "variable", "ticket"}."""
+    type_ = _key_type(root, name)
+    tid, var = _keep_check(root, name, ticket, type_)
     with orch_home._key_lock(orch_home.key_dir(root)):
         profiles = keystore.read_profiles(root)
-        profiles[name] = _kept_profile(profiles, name, var, tid)
+        profiles[name] = _kept_profile(profiles, name, var, tid, type_)
         keystore.write_profiles(root, profiles)
     secretrun.record_change(root, "profile.ticket_add", name, who)
     return {"profile": name, "variable": var, "ticket": tid}
@@ -240,7 +278,7 @@ def keep_new_key(root, name: str, type_: str, value, ticket: str, who: str, *, f
     ticket, ORCH-3022) refuses a name a key already has instead of replacing that key. A person's action
     only."""
     with orch_home._key_lock(orch_home.key_dir(root)):
-        _keep_check(root, name, ticket)  # every check before the key is stored
+        _keep_check(root, name, ticket, type_)  # every check before the key is stored
         names = {k["name"] for k in keystore.list_keys(root) if k["source"] == "workspace"}
         if fresh and name in names:
             raise Refused(f"Refused: there is already a key named {name}. Choose another name.")
@@ -337,7 +375,7 @@ def _change_profile(root, args, who):
                 action == "ticket-add"
             ):  # a person keeps a kept key for one more ticket (Undo of Remove, ORCH-3022)
                 tid = _ticket_id(root, args.ticket)
-                profiles[name] = _kept_profile(profiles, name, env_name(name), tid)
+                profiles[name] = _kept_profile(profiles, name, env_name(name), tid, _key_type(root, name))
                 extra = {"ticket": tid}
             else:
                 flag = "allow_get" if action.startswith("get") else "agents_may_env"
@@ -360,14 +398,29 @@ def ticket_line(root, tid: str, name: str, kept: bool, who: str) -> None:
         pass
 
 
+def _typed_here(what: str, unseen: bool = False) -> None:
+    """At a terminal these commands wait for typed text: say so (ORCH-6531)."""
+    if term.is_terminal(sys.stdin):
+        end = "Ctrl-Z and Enter" if sys.platform == "win32" else "Ctrl-D"
+        quiet = " (it is not shown)" if unseen else ""
+        print(f"Paste {what} here{quiet}, then press Enter and {end}.", file=sys.stderr, flush=True)
+
+
 def _scan(args, root: Path) -> None:
     """`orch secret scan [file]`: a file or the text on stdin in, what looks like a secret out (kind and line,
     never the text)."""
     path = getattr(args, "file", None)
     if path is None:
+        _typed_here("the text")
         data = sys.stdin.buffer.read(secretscan.MAX_BYTES + 1)
     else:
-        if path.is_dir():  # before open: Windows answers a folder with PermissionError, not IsADirectoryError
+        try:
+            folder = path.is_dir()
+        except OSError:  # ORCH-5048: the text itself given as the file (too long for a name): never shown
+            raise Refused(
+                "That is not a file orch can read. Give a file, or pipe the text in: orch secret scan < file"
+            ) from None
+        if folder:  # before open: Windows answers a folder with PermissionError, not IsADirectoryError
             raise Refused(f"{path} is a folder. Give a file, or pipe the text in.")
         try:
             with path.open("rb") as f:
@@ -386,12 +439,16 @@ def _scan(args, root: Path) -> None:
     found: list[dict] = []
     inside = False
     scanned = None  # the text the hits are in, for where on the line (ORCH-3556)
-    for blob, labels in secretscan.passes(data):  # a PNG's proven pixel runs skip only the label rules
+    diff = secretscan.diff_text(data)  # read per file, as the security review's first look does (ORCH-5842)
+    if diff is not None:
+        found, scanned = secretscan.find_in_diff(diff, root, whole=True), diff
+    for blob, labels in secretscan.passes(data) if diff is None else ():
+        # a PNG's proven pixel runs skip only the label rules
         scanned = blob.decode("utf-8", "replace")
         found = secretscan.find(scanned, root, labels=labels)
         if found:
             break
-    if not found:
+    if not found and diff is None:
         # then the one scan of file bytes a relay send and a publish upload run (ORCH-3718, R4.3): packed
         # files (zip, docx, gzip, tar) inside too, every encoding. The plain read above stays first and
         # stricter: this command is how a helper checks a text before it goes anywhere.
@@ -410,7 +467,11 @@ def _scan(args, root: Path) -> None:
     text = secretscan.refusal(found, root, scanned)
     if inside and found[0]["kind"] != "keys-unreadable" and " on line " in text:
         text = text.replace(" on line ", " in a file inside it on line ", 1)
-    err = Refused(text)
+    # "could not compare with your saved keys" is no finding: the scan failed, and that counts
+    could_not = any(f["kind"] == "keys-unreadable" for f in found)
+    err = (Refused if could_not else SecretFound)(text)
+    if len(found) > 1 and path is not None and not getattr(args, "json", False):
+        err.hint = f"orch secret scan {shlex.quote(str(path))} --json"  # every place at once (ORCH-4719)
     err.extra = {"code": "refused", "found": found, **({"inside": True} if inside else {})}
     raise err
 
@@ -460,18 +521,20 @@ def dispatch(args, root: Path) -> bool:
             "ticket-remove",
         )  # fmt: skip  (ticket-add widens: a person only)
         if not lowering:  # a helper may switch access off, never overwrite or remove a key or widen a profile
-            renew.not_helper(who)
+            renew.not_helper(who, renew.KEY_PERSON_ONLY)
         extra: dict = {}
         if action == "add":
             if args.file is not None and args.type != "key-file":
                 raise Refused("Refused: --file is only for a key-file.")
-            if args.type == "key-file":
-                if args.file is not None:
-                    value = _file_bytes(args.file)
-                else:
-                    value = sys.stdin.buffer.read(keystore.FILE_MAX + 1)
+            if args.file is not None:
+                value = _file_bytes(args.file)
             else:
-                value = sys.stdin.read().removesuffix("\n").removesuffix("\r")
+                with term.hidden(sys.stdin) as unseen:  # off before the line that asks, so no letter shows
+                    _typed_here("the key", unseen)
+                    if args.type == "key-file":
+                        value = sys.stdin.buffer.read(keystore.FILE_MAX + 1)
+                    else:
+                        value = sys.stdin.read().removesuffix("\n").removesuffix("\r")
             if args.ticket is None:
                 keystore.add(root, args.name, args.type, value)
             else:
@@ -484,10 +547,11 @@ def dispatch(args, root: Path) -> bool:
             print(json.dumps({"ok": True, **extra}))
         else:
             if extra.get("variable"):
+                mode, what = ("file", "file's path") if args.type == "key-file" else ("env", "value")
                 print(
                     f"Done. Kept as a key for this ticket. Write [key {extra['profile']}] in the note; "
-                    f"its helper uses it with: orch secret env {extra['profile']} -- <command> "
-                    f"(the value is in "
+                    f"its helper uses it with: orch secret {mode} {extra['profile']} -- <command> "
+                    f"(the {what} is in "
                     f"${extra['variable']})."
                 )
             else:

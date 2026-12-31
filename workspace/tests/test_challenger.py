@@ -5,13 +5,16 @@ script."""
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from test_pictures import _art, menu
 
-from orch import challenger, tickets
+from orch import brake, challenger, runs, tickets
 
 AGENT = "agent:claude"
 PR = "https://github.com/acme/app/pull/4474"
@@ -130,6 +133,21 @@ def test_a_part_the_answer_leaves_out_is_not_seen():
     assert challenger.parse('{"parts": [{"part": "a", "verdict": "maybe"}]}', ["a"]) is None
 
 
+def test_a_left_out_part_never_gets_its_neighbours_verdict():
+    parts = ["A works", "B works", "C works"]
+    v = challenger.parse(_answer(("B works", "seen", "b"), ("C works", "seen", "c")), parts)
+    assert [p["verdict"] for p in v["parts"]] == ["not seen", "seen", "seen"]
+    # as many answers as parts, one in other words: still read by its place
+    v = challenger.parse(_answer(("the A thing", "seen", "a"), ("B works", "contradicted", "b"),
+                                 ("C works", "seen", "c")), parts)  # fmt: skip
+    assert [p["verdict"] for p in v["parts"]] == ["seen", "contradicted", "seen"]
+    # a part answered twice and one left out: the one left out is not seen
+    v = challenger.parse(
+        _answer(("B works", "seen", "b"), ("B works", "seen", "b"), ("C works", "seen", "c")), parts
+    )
+    assert v["parts"][0]["verdict"] == "not seen"
+
+
 def test_watch_mode_is_off_by_default_and_only_a_person_turns_it_on(proj, run):
     assert challenger.mode(proj) == "off"
     code, _out, err = run("config", "set", "workflow.evidence_challenger", "watch", "--by", "agent:claude")
@@ -201,12 +219,40 @@ def test_parse_skips_prose_that_looks_like_the_answer():
 
 def test_one_paid_call_per_ticket_at_a_time(proj, run, new_ticket, monkeypatch):
     spawned = []
-    monkeypatch.setattr(challenger.subprocess, "Popen", lambda *a, **k: spawned.append(a))
+    real = challenger.subprocess.Popen
+
+    def popen(cmd, *a, **k):  # count the challenger's own starts; `ps` for a lock owner runs for real
+        if "orch.challenger" not in cmd:
+            return real(cmd, *a, **k)
+        spawned.append(cmd)
+
+    monkeypatch.setattr(challenger.subprocess, "Popen", popen)
     assert run("config", "set", "workflow.evidence_challenger", "watch", "--by", "human:tester")[0] == 0
     tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
     assert challenger.start(proj, tid) is True
     assert challenger.start(proj, tid) is False  # a loop of moves to Review never spends twice
     assert len(spawned) == 1
+
+
+def test_a_paused_workspace_pays_for_no_check_and_says_so(proj, run, new_ticket, monkeypatch):
+    """`orch pause` stops all automation (R8.6), the paid call too; the ticket says so."""
+    spawned, real = [], subprocess.Popen
+
+    def popen(argv, *a, **k):  # only the paid call's process; the ps and git calls around it are real
+        return spawned.append(argv) if "orch.challenger" in argv else real(argv, *a, **k)
+
+    monkeypatch.setattr(challenger.subprocess, "Popen", popen)
+    assert run("config", "set", "workflow.evidence_challenger", "watch", "--by", "human:tester")[0] == 0
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    run("check", "done", tid, "c1", "--note", "counted", "--by", "human:tester")
+    tickets.set_status(proj, tid, "review", "human:tester")
+    brake.pause(proj, "human:tester")
+    assert challenger.start(proj, tid) is False and spawned == []
+    t = tickets.load(proj, tid)
+    assert t["challenge"]["state"] == "not checked" and "paused" in t["challenge"]["why"]
+    assert "Not checked by the evidence challenger: automation is paused" in t["history"][-1]["text"]
+    brake.resume(proj)
+    assert challenger.start(proj, tid) is True and len(spawned) == 1  # the pause left no cooldown behind
 
 
 def test_a_result_is_not_written_once_the_ticket_left_review(proj, run, new_ticket):
@@ -265,3 +311,59 @@ def test_an_open_pick_shows_no_draft(proj, run, new_ticket):
     tid = _ticket(proj, run, new_ticket, "Pick a menu", "One is picked")
     _pick_card(proj, tid, None)
     assert challenger.picked_drafts(proj, tickets.load(proj, tid)) == []
+
+
+def test_by_hand_a_ticket_not_in_review_is_refused_before_the_paid_call(proj, run, new_ticket, monkeypatch):
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    paid = []
+
+    def call(root, ticket):
+        paid.append(ticket["id"])
+        return {"at": "x", "state": "not checked", "why": "test", "line": "Not checked: test"}
+
+    monkeypatch.setattr(challenger, "challenge", call)
+    code, out, err = run("review", "challenge", tid)
+    assert code == 2 and paid == []
+    assert "not in Review" in (out + err) and "--dry-run" in (out + err)
+    assert run("review", "challenge", tid, "--dry-run")[0] == 0 and paid == [tid]  # only looks: any status
+
+
+def test_a_start_removes_old_cooldown_files_and_keeps_the_fresh_ones(proj, run, new_ticket, monkeypatch):
+    real = challenger.subprocess.Popen
+    monkeypatch.setattr(
+        challenger.subprocess,
+        "Popen",
+        lambda argv, *a, **k: None if "orch.challenger" in argv else real(argv, *a, **k),
+    )
+    assert run("config", "set", "workflow.evidence_challenger", "watch", "--by", "human:tester")[0] == 0
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    folder = runs.run_dir(proj)
+    folder.mkdir(parents=True, exist_ok=True)
+    old, fresh, other = (folder / n for n in ("challenger.t_old.lock", "challenger.t_new.lock", "own.lock"))
+    for f in (old, fresh, other):
+        f.write_text("1")
+    past = time.time() - challenger.LOCK_S - 60
+    os.utime(old, (past, past))
+    os.utime(other, (past, past))
+    assert challenger.start(proj, tid) is True
+    assert not old.exists() and fresh.exists() and other.exists()
+    assert (folder / f"challenger.{tid}.lock").exists()
+
+
+def test_points_already_paid_for_are_shown_when_the_ticket_left_review_meanwhile(
+    proj, run, new_ticket, monkeypatch
+):
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    run("check", "done", tid, "c1", "--note", "counted", "--by", "human:tester")
+    tickets.set_status(proj, tid, "review", "human:tester")
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+
+    def call(root, ticket):  # the person moves it on while the call runs
+        tickets.set_status(proj, tid, "active", "human:tester")
+        return {"at": "x", "state": "checked", "parts": [], "line": "1 of 1 seen"}
+
+    monkeypatch.setattr(challenger, "challenge", call)
+    code, out, _err = run("review", "challenge", tid)
+    assert code == 0 and "1 of 1 seen" in out and "not written on the ticket" in out
+    assert "challenge" not in tickets.load(proj, tid)

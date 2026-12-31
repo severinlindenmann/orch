@@ -19,8 +19,7 @@ step before the output is cut for showing:
                                   a file of a ticket's folder it wrote or added (never a file it only read)
 
 Only http(s) links count; a file only as a ticket folder path (the dashboard serves it through its own file
-pass, which checks the ticket and the folder again). Nothing is fetched, copied or stored: the dashboard
-hides secrets on every text before it leaves the computer (orch_dashboard.sessiontalk).
+pass, which checks the ticket and the folder again). Nothing is fetched, copied or stored.
 
 Reading: whole records only, from the newest MAX_BYTES of the file (a bigger file says "earlier talk not
 shown"), and a file read before is read only from where the last read stopped (the cache keeps the file's
@@ -333,7 +332,7 @@ def _step_chat(cid: str, name: str, inp: dict, at) -> dict:
 def _change(edits: list[tuple[str, str]]) -> str:
     """What an edit changed, for "See change" in the Chat's Files and links (ORCH-4589): per edit the old
     lines with "- " and the new ones with "+ ", a line "@@" between edits. Cut at white space like every
-    shown text (the dashboard hides secrets on the whole text before it cuts it again for showing)."""
+    shown text."""
     parts = []
     for old, new in edits:
         lines = ["- " + x for x in old.splitlines()] + ["+ " + x for x in new.splitlines()]
@@ -601,8 +600,7 @@ def _done(s: dict, out: str, failed: bool, exit_, at, image: bool) -> None:
 
 
 def cut_ws(text: str, n: int) -> str:
-    """`text` cut to about `n` characters at white space, never inside a word (a key split in two would no
-    longer look like a key to the scrub that runs later); "…" marks the cut."""
+    """`text` cut to about `n` characters at white space, never inside a word; "…" marks the cut."""
     if len(text) <= n:
         return text
     i = max(text.rfind(" ", 0, n), text.rfind("\n", 0, n), text.rfind("\t", 0, n))
@@ -724,8 +722,7 @@ def _test(out: str) -> dict | None:
 #             only); {"why"}: the output line that holds the manifest's `line` (any exit)
 #   (a review finding's "fixed": the file it names was edited after it, so likely fixed, not proven)
 # Each note also keeps "src": the whole command or output line its texts were taken from. The dashboard
-# hides secrets on that whole text and drops the note's texts when anything in it was hidden (a key next to
-# its label would no longer look like one once cut out), then leaves "src" out.
+# leaves "src" out.
 _REFUSED = re.compile(r"^\s*Refused:\s*(.+)$", re.M)
 _HOOK_NO = re.compile(
     r"(\S+ is a protected machine \(production\)[^\n]*|This would start [^\n]* on this computer\.[^\n]*)"

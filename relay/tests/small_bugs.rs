@@ -169,7 +169,7 @@ async fn the_purge_keeps_an_old_file_a_newer_message_names() {
         let c = t.app.db.lock().unwrap();
         c.execute("UPDATE blobs SET created_at=1 WHERE id=?1", [&blob])
             .unwrap();
-        orch_relay::store::purge(&c, t.dir.path(), orch_relay::util::now()).unwrap();
+        orch_relay::store::purge(&c, &t.app.key, t.dir.path(), orch_relay::util::now()).unwrap();
     }
     let n: i64 = t
         .app

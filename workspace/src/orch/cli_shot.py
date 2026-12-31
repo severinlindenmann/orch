@@ -5,6 +5,7 @@ window appears on the person's screen."""
 from __future__ import annotations
 
 import base64
+import contextlib
 import glob
 import json
 import os
@@ -18,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+from orch import procs
 from orch.errors import Refused
 
 # The two options that keep the macOS keychain (and its password window) out of it, plus a clean headless run.
@@ -79,13 +81,16 @@ def add_parsers(sub, common) -> None:
     x.add_argument("target", help="an address (http://...) or an HTML file")
     x.add_argument("--width", default=",".join(map(str, DEFAULT_WIDTHS)), metavar="W[,W...]")
     x.add_argument("--height", type=int, metavar="PX", help="default 800 (1080 at 1920, 844 under 500 wide)")
+    x.add_argument(
+        "--scale", default="1", metavar="N", help="picture pixels per page pixel, 1 to 4 (print pages)"
+    )
     x.add_argument("--out", default=".", metavar="FOLDER", help="folder for the pictures")
     x.add_argument("--name", default="shot", help="start of each file name")
     x.add_argument("--wait", type=int, default=8, metavar="SEC", help="longest wait for the page to settle")
     x.add_argument(
         "--page",
         metavar="NAME[=PART][,...]",
-        help="several pages of one site in one run, after the address's # (e.g. home,tickets,"
+        help="several pages of one site or HTML file in one run, after its # (e.g. home,tickets,"
         "ticket=ticket/DM1-2, or one Review card: review?card=<card id>); files are named "
         "<name>-<page>-<width>.png",
     )
@@ -119,6 +124,16 @@ def parse_widths(text: str) -> list[int]:
     if not w or any(not 200 <= n <= 4000 for n in w):
         raise Refused("Widths must be between 200 and 4000.")
     return w
+
+
+def parse_scale(text: str) -> float:
+    try:
+        n = float(text)
+    except ValueError:
+        n = 0.0
+    if not 1 <= n <= 4:  # also refuses "nan"
+        raise Refused("The scale must be a number from 1 to 4, like 2 or 3.125.")
+    return n
 
 
 def target_url(target: str) -> str:
@@ -195,7 +210,7 @@ class _Pipe:
             if not chunk:
                 if self.chunks is not None:
                     self.chunks.put(b"")  # stay at the end for the next read
-                raise EOFError
+                raise EOFError("the browser closed by itself")
             self.buf += chunk
         msg, self.buf = self.buf.split(b"\0", 1)
         m = json.loads(msg)
@@ -297,6 +312,7 @@ def page_url(url: str, part: str) -> str:
 
 
 STILL_LOADING = "the page was still loading"
+UNANSWERED = 5  # how often in a row a frame that cannot be asked is asked again
 # Busy in one frame (asked per frame by _busy below). Hidden panels do not affect the picture:
 # their checks may only start when opened (ORCH-2038).
 BUSY_JS = "[...document.querySelectorAll('[aria-busy=\"true\"]')].some(e => !e.closest('[hidden]'))"
@@ -309,18 +325,21 @@ def _frames(tree: dict) -> list[str]:
     return [i for i in ids if i]
 
 
-def _busy(pipe, session: str) -> bool:
+def _busy(pipe, session: str) -> bool | None:
     """Busy anywhere: the page or any iframe in it, at any depth (add-on pages run in an iframe and set
     aria-busy there, ORCH-2021). Each frame is asked through the protocol, never through contentDocument:
     add-on iframes are sandboxed without allow-same-origin and cannot be read from the page (ORCH-2115).
-    Frames in another process are their own attached sessions and are asked the same way."""
+    Frames in another process are their own attached sessions and are asked the same way.
+    None: no frame said it is busy, but one could not be asked (ORCH-6475)."""
     sessions = [session]
+    unknown = False
     for s in sessions:
         sessions += pipe.children.get(s, [])
         try:
             frames = _frames(pipe.call("Page.getFrameTree", session=s).get("frameTree") or {})
         except RuntimeError:
-            continue  # the frame went away meanwhile
+            unknown = True  # the frame went away meanwhile, or did not answer yet
+            continue
         for frame in frames:
             try:
                 ctx = pipe.call(
@@ -332,13 +351,14 @@ def _busy(pipe, session: str) -> bool:
                     session=s,
                 )
             except (RuntimeError, KeyError):
+                unknown = True
                 continue
             if (r.get("result") or {}).get("value"):
                 return True
-    return False
+    return None if unknown else False
 
 
-def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int) -> bytes:
+def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int, scale: float = 1) -> bytes:
     """One picture in a fresh tab. The viewport is set through the protocol, not the window: new
     headless Chrome never makes a window narrower than 500, so a 390 window was laid out 500 wide
     and cut at the right (ORCH-219)."""
@@ -348,7 +368,7 @@ def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int) -> bytes:
         pipe.call("Page.enable", session=s)
         pipe.call(
             "Emulation.setDeviceMetricsOverride",
-            {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False},
+            {"width": width, "height": height, "deviceScaleFactor": scale, "mobile": False},
             session=s,
         )
         pipe.call("Network.enable", session=s)
@@ -357,7 +377,9 @@ def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int) -> bytes:
             {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True},
             session=s,
         )
-        pipe.call("Page.navigate", {"url": url}, session=s)
+        failed = (pipe.call("Page.navigate", {"url": url}, session=s) or {}).get("errorText")
+        if failed and failed != "net::ERR_ABORTED":  # aborted: the page sent the browser on, or a download
+            raise RuntimeError(f"the page did not open: {failed.removeprefix('net::')}")
         # Wait for the load, then until the page has fetched nothing new for a moment (it renders
         # after its own requests), never longer than --wait in all.
         deadline = time.monotonic() + wait
@@ -365,9 +387,16 @@ def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int) -> bytes:
         pipe.settle(s, QUIET_SEC, deadline)
         # A page that says it is still loading (aria-busy) is waited for; still busy at the end of --wait:
         # no picture, never one of a loading shape (CI pictures on a slow runner, ORCH-312).
-        while _busy(pipe, s):
+        # A frame that could not be asked is asked again, at most UNANSWERED times in a row.
+        misses = 0
+        while (busy := _busy(pipe, s)) is not False:
             if time.monotonic() >= deadline:
-                raise TimeoutError(STILL_LOADING)
+                if busy:
+                    raise TimeoutError(STILL_LOADING)
+                break
+            misses = misses + 1 if busy is None else 0
+            if misses >= UNANSWERED:
+                break
             time.sleep(0.2)
             pipe.settle(s, QUIET_SEC, min(deadline, time.monotonic() + QUIET_SEC))
         shot = pipe.call("Page.captureScreenshot", {"format": "png"}, session=s, timeout=60)
@@ -428,17 +457,40 @@ def _launch(cmd: list[str]) -> tuple[subprocess.Popen, _Pipe]:
         os.dup2(a, 3)  # dup2 makes the new fd inherited by the browser
         os.dup2(b, 4)
 
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        preexec_fn=fds,
-        close_fds=False,  # os.pipe() fds are not inherited; dup2 makes only 3 and 4 inherited
-    )
+    log = _error_output(cmd)
+    with open(log, "wb") if log else contextlib.nullcontext(subprocess.DEVNULL) as said:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=said,
+            preexec_fn=fds,
+            close_fds=False,  # os.pipe() fds are not inherited; dup2 makes only 3 and 4 inherited
+        )
     os.close(to_browser_r)
     os.close(from_browser_w)
     return proc, _Pipe(to_browser_w, from_browser_r)
+
+
+def _error_output(cmd: list[str]) -> Path | None:
+    """Where this browser's error output is kept: in its own profile, removed with it."""
+    profile = next((a.partition("=")[2] for a in cmd if a.startswith("--user-data-dir=")), "")
+    return Path(profile, "orch-shot-errors.log") if os.path.isdir(profile) else None
+
+
+def _why_closed(cmd: list[str], proc: subprocess.Popen | None) -> str:
+    """The sentence for a browser that ended by itself over its blocked sandbox (ORCH-6820), else ""."""
+    log = _error_output(cmd)
+    if log is None:
+        return ""
+    if proc is not None:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)  # its last words are written by the time it is gone
+    try:
+        said = log.read_bytes()
+    except OSError:
+        return ""
+    return procs.browser_sandbox_message(cmd[0]) if procs.NO_SANDBOX_SAID.encode() in said else ""
 
 
 def shoot(
@@ -449,10 +501,9 @@ def shoot(
     height: int | None,
     wait: int,
     pages: list[tuple[str, str]] | None = None,
+    scale: float = 1,
 ) -> list[Path]:
     url = target_url(target)
-    if pages and not url.startswith(("http://", "https://")):
-        raise Refused("--page goes with an address (http://...), not a file.")
     browser = find_browser()
     out_dir.mkdir(parents=True, exist_ok=True)
     # One profile and one browser for the whole run (a sign-in link in the address is spent once; the
@@ -466,8 +517,10 @@ def shoot(
         proc, pipe = _launch(cmd)
         if pages and "#launch=" in url:  # sign in once; the cookie carries every page after it
             try:
-                capture(pipe, url, widths[0], _height(widths[0], height), wait)
-            except (TimeoutError, EOFError, RuntimeError, KeyError, ValueError) as e:
+                capture(pipe, url, widths[0], _height(widths[0], height), wait, scale)
+            except (TimeoutError, EOFError, OSError, RuntimeError, KeyError, ValueError) as e:
+                if why := _why_closed(cmd, proc):
+                    raise Refused(f"No picture was made. {why}") from None
                 raise Refused(f"The sign-in link did not open ({e}).") from None
         shown = _no_token(url)
         for pname, part in pages or [("", "")]:
@@ -481,7 +534,7 @@ def shoot(
                 where = page_url(shown, part) if pname else shown
                 try:
                     try:
-                        data = capture(pipe, page, w, _height(w, height), wait)
+                        data = capture(pipe, page, w, _height(w, height), wait, scale)
                     except (TimeoutError, EOFError, BrokenPipeError) as e:
                         # A loaded machine can leave a browser stuck (a call unanswered, CI, ORCH-796) or
                         # end it mid-picture (a Windows VM, ORCH-4176). A stuck browser stays stuck, so a
@@ -500,11 +553,15 @@ def shoot(
                             if not gone:
                                 raise
                             proc, pipe = _launch(cmd)
-                        data = capture(pipe, page, w, _height(w, height), wait)
+                        data = capture(pipe, page, w, _height(w, height), wait, scale)
                 except (TimeoutError, EOFError, OSError, RuntimeError, KeyError, ValueError) as e:
+                    if why := _why_closed(cmd, proc):
+                        raise Refused(f"No picture was made for {where} at {w} wide. {why}") from None
                     hint = ""
                     if str(e) == STILL_LOADING and "#launch=" not in url and url.startswith("http"):
                         hint = " If it waits for a sign-in, pass a link made in Settings > Sign-in."
+                    elif isinstance(e, (EOFError, BrokenPipeError)):
+                        hint = f" Open {browser} once yourself to see why, or install Google Chrome."
                     raise Refused(f"No picture was made for {where} at {w} wide ({e}).{hint}") from None
                 if not data:
                     raise Refused(f"No picture was made for {where} at {w} wide.")
@@ -577,6 +634,7 @@ def dispatch(args, root: Path) -> bool:
         args.height,
         args.wait,
         parse_pages(getattr(args, "page", None)),
+        parse_scale(args.scale),
     )
     if getattr(args, "json", False):
         print(json.dumps({"files": [str(f) for f in files]}))

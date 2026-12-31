@@ -128,6 +128,7 @@ class Home:
         self.orch("ticket", "summary", rep, "The October report is ready: sales up 8%, two new customers.")
         self.orch("ticket", "status", rep, "done")
         self.orchj("ticket", "new", "Book the meeting room for the quarterly review")
+        self.orch("doctor", "workspace")  # Settings, Your helper: the Setup check card (ORCH-4729)
         return lunch.get("key") or tid
 
     def start(self) -> str:

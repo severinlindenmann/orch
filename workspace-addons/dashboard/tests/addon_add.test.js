@@ -218,3 +218,43 @@ test('the page waits as long as the core (30 minutes), then stops', async () => 
   assert.equal(p.ctx.quiet(), false);  // the page asks the server again
   assert.equal(p.posts.length, 1);
 });
+
+// --- ORCH-6599: Turn on of one add-on asks about this one ---
+function drawn() {
+  const el = (tag, attrs, ...kids) => ({tag, attrs:attrs || {}, dataset:{key:attrs?.['data-key']}, kids:kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false), textContent:'',
+    set className(v) { this.attrs.className = v; }, listeners:{}, addEventListener(t, f) { this.listeners[t] = f; }, setAttribute() {}, focus() {}, contains: () => false,
+    querySelector(q) { return q === 'h2' ? this.title : null; }, replaceChildren(...k) { this.kids = k; }});
+  const d = el('dialog'); d.title = el('h2');
+  const p = page({answers:[], jobs:[null]});
+  Object.assign(p.ctx, {h:el, settingsText:el, capitalise: x => x, dialog: () => ({d}),
+    state:{settings:{addons:[], available:[{name:'services', label:'Services', description:'Keeps jobs running.', consent:'services 0.1\nKeeps jobs running.\nBackground: one process'}, {name:'usage', label:'Usage', description:'Accounts.', consent:'x'}]}, addons:[]}});
+  p.ctx.fetch = async () => ({ok:false});
+  const all = (n = d) => [n, ...(n.kids || []).filter(k => typeof k === 'object').flatMap(all)];
+  const text = (n = d) => all(n).flatMap(x => [x.textContent, ...(x.kids || []).filter(k => typeof k === 'string')]).filter(Boolean).join(' | ');
+  const key = k => all().find(x => x.dataset?.key === k);
+  return {p, text, key};
+}
+
+test('Turn on of one add-on asks about this one, with a link to the whole list', () => {
+  const {p, text, key} = drawn();
+  p.ctx.addonCatalog(undefined, 'services');
+  assert.match(text(), /Turn on Services\?/);
+  assert.match(text(), /Keeps jobs running\. \| Background: one process/);  // what it is, then what it does here
+  assert.doesNotMatch(text(), /Usage/);
+  assert.equal(key('addon-job-go').kids[0], 'Turn on Services');
+  assert.equal(key('addon-job-cancel').kids[0], 'Cancel');
+  key('addon-job-more').listeners.click();
+  assert.match(text(), /Add add-ons/);
+  assert.equal(key('catalog-pick-services').checked, true);
+  assert.equal(key('catalog-pick-usage').checked, false);
+  key('addon-job-go').listeners.click();  // from the list on, the window works as before
+  assert.match(text(), /Add Services\?/);
+  assert.equal(key('addon-job-back').kids[0], 'Back');
+});
+
+test('Add add-ons without a name still opens the list', () => {
+  const {p, text, key} = drawn();
+  p.ctx.addonCatalog(undefined, null);
+  assert.match(text(), /Pick everything you want/);
+  assert.equal(key('addon-job-more'), undefined);
+});

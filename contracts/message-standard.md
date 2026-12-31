@@ -172,6 +172,7 @@ read-aloud (`speak` reads the summary), chat-list previews. Each carries the cha
 | `open_chat` | command open a chat | `talk` | Allow once / Always / No |
 | `make_ticket` | command make a ticket (router: new request) | `delegate` | Allow once / Always / No |
 | `start_ticket` | command start a ticket (new or existing) | `start` | Allow once / Always / No |
+| `stop_ticket` | command stop the helper on a ticket (ORCH-5928) | only a phone or browser of the person | the person may start work there; no question, no Always |
 
 Each action is checked on its own (`ms_actions`, `ms_authorize`): a sender allowed to send text gains nothing by
 adding fields or changing `kind`. Unknown kinds, subtypes and actions are refused; an unknown subtype is never shown
@@ -236,6 +237,17 @@ the right for the action (a grant with the phone as sender); otherwise the works
 person the card with **Allow this phone** (once or always) instead of a dead end. Phone answers and decisions keep
 `client_id` and first-answer-wins.
 
+**stop_ticket** (ORCH-5928). A phone stops the helper it sees working. `ticket_view.run` (full and light) names the
+run: `{id, since, doing?}`; without it the phone offers no Stop. The command carries `command.ticket` (a ticket of the
+target), the ticket's own chat and `command.run` = that run id, all covered by `params_sha256`. It never has a card or
+an Always: the workspace runs it when that phone's person may start work there, else it ends `refused` with the reason.
+A workspace, a webhook or an Always can never send or give it. It stops exactly that run: when the run has ended or
+another one began, it ends `expired` and stops nothing, so one that waited while the computer was off cannot stop later
+work. States as §6.2: `allowed`, `started` ("Stopping"), `finished` ("Stopped", its `at` is the time shown), `failed`
+with the reason. What is done stays done; the next text on the ticket (the phone's **Continue** sends one) goes on.
+A workspace lists `stop_ticket` in `msg.actions` and sends `run` only to a relay whose `serves` has `stop_ticket`: an
+older relay, workspace or phone keeps working without the button.
+
 **How the workspace does it** (ORCH-2622, `workspace/src/orch/commands.py`): it takes `open_chat` (ORCH-2678),
 `make_ticket` and `start_ticket`. The execution record (§6.4) is written first; a live grant
 that covers the command lets it run, otherwise the person gets the card they know (Allow this task / Always allow
@@ -287,7 +299,9 @@ the helper, never a block.
 ### 6.1 The state kind
 Answering, reading, a helper moving on or a grant change in one place updates every other place: the workspace
 dashboard, every phone of the person, and other workspaces in the chat. These updates are `kind: state` messages; they
-have no summary, no details, no attachments and are never a bubble, never pushed, never unread.
+have no summary, no details, no attachments and are never a bubble, never pushed, never unread. (Helper lines that are
+new in a `ticket` state's `history_tail` can make the relay ring for the person who wrote in that ticket, with a count
+only: relay-api.md, What rings.)
 
 | subtype | Carries | Replaces |
 |---|---|---|
@@ -295,6 +309,7 @@ have no summary, no details, no attachments and are never a bubble, never pushed
 | `read` | `reader`, `read_up_to` (a chat `seq`) | phone read ticks, dm `read` |
 | `ticket` | `ticket_view` (full or `light` patch) and `rev` | `text` + `body.ticket_view` |
 | `grant` | the grant, new or taken back | the `allow` message and allows.json changes |
+| `found` | the tickets a phone's search found (`find` = the search's client_id, `hits`, `more`; ORCH-5923, relay-api.md Find a ticket) | new; only to `person` |
 
 ### 6.2 Item states and labels
 The item's owner (§6.5) is the one place that decides its state: it settles the item with compare-and-set and gives
@@ -308,7 +323,28 @@ each state event a `rev` that only grows. Every other place applies events in `r
 value wins at the owner; a later one is refused with `409 already_answered` (or `already_decided`) and where it was
 settled. After `allowed` only the run goes on (`started`, `finished`, `failed`), or it ends before the start
 (`expired`, `taken_back`). An answer counts only from a listed respondent signed in as themself, with an option of
-that request (own words only where `free_text` is on), while it is open and not expired (`ms_answer`). Views show:
+that request (own words only where `free_text` is on), while it is open and not expired (`ms_answer`).
+
+**Own words and Discard (ORCH-5780).** A workspace sets `request.free_text` on every plain question of a ticket
+(`question_id` `q<n>`); never on a review round, a proposal or a permission. Own words are `answer: {option: "other",
+text}` (an option whose own id is `other` is answered the same way, with its label as `text`). **Discard** closes such a
+question without an answer: the same own-words answer with the plain line `Discarded` as `text`, and `body: {discard:
+true}`. The relay treats it as any own-words answer, so nothing changes there and an older relay takes it too. The
+workspace takes the path of `orch answer <ticket> q3 --discard` and sends the item state `taken_back` with the reason
+"Discarded by the person". `body.discard` next to a listed option is ignored. A device offers Discard only where
+`free_text` is on, so an older workspace never gets one; an older device ignores `free_text` and shows the options as
+before. `body.because` (ORCH-6361) is why the helper suggests the recommended option,
+one line as in v1; a notification keeps its answer buttons next to it (an app from before it opens the question instead).
+`body.previews` (`{option label: attachment id}`) names the picture of an option, as in v1. `body.space`
+(`{id, name}`, ORCH-4228) is the Space the question's ticket is in, as in v1: the phone shows the question in that Space.
+
+**Words typed in the ticket's chat (ORCH-5780).** A text or voice message from a phone into a ticket's chat answers
+the ticket's one open plain question (with several open: only the one it replies to), as own words do. The workspace
+decides this, so nothing changes on the wire: it writes the answer and closes the card with `taken_back`, reason
+"Answered in the workspace". A text with a question mark, one written before the question went to the phones, one with
+a key or password, feedback on a file, an Add of a workspace, a card, and a person who may not decide leave the question open; the helper gets the text anyway.
+
+Views show:
 
 | value | Label |
 |---|---|
@@ -337,6 +373,12 @@ dashboard's forward, never back and never past the last line. The workspace list
 `msg: {versions: [1, 2], actions: [open_chat, make_ticket, start_ticket]}` (ORCH-2622, ORCH-2678: it reads `state`,
 these three commands and their decisions as v2; every other kind reaches it as v1). Phones and relays that answer `422` (they read only
 v1) get no mark for an hour; the newest one goes after that.
+
+The workspace counts every chat line of the ticket, the relay only the ones that went to the person's devices, so a mark
+can be further than the relay's last `seq` (ORCH-5919). On that `422` (§12.6) the workspace sends the last `seq` it gave
+in the chat instead (all of it is read); with none given there is nothing to mark. A refusal about one chat (`422` beyond
+the last `seq`, `404` unknown chat, `403` not in it) never holds up the marks of the others, and that mark is sent again
+only when it grew or a message of the chat that waited in the outbox went out.
 
 **Acting is reading (ORCH-3018).** When the person answers a question or writes a line in a chat (phone, dashboard,
 CLI), their mark moves up to that point: up to the question (its `asked_at`) or up to and with their own line, never
@@ -370,6 +412,8 @@ today) and the receivers check it again:
 | `read` | the person themself, from their phone or dashboard sign-in |
 | `grant` | the receiving workspace of the grant; a new grant only with the person's Always decision it came from (same person), a Take back only of a grant on record, by a person who may decide there, as that person's recorded Take back. **From a phone** (ORCH-2622): only a Take back request to that workspace (`taken_back_at` set, a grant the workspace told its phones about); the workspace takes it back itself when the phone is paired and its person may decide there, then sends its own `grant` state. A phone never gives an Always with a `grant` state |
 | `ticket` | the ticket's owner, as the receiver's own record of that ticket says (never the owner named in the message) |
+
+`found` is written by the workspace the phone asked, about its own tickets.
 
 State read from an older message (§7.4) passes the same writer check before any view or fold uses it.
 
@@ -447,6 +491,7 @@ phone + v1 workspace, group with both).
 | `text` + `update` result / failure / stopped / question | message result / update (`body.update` kept) |
 | `text` + `update` ack / working / note | message update (the Started receipt for a phone text stays an update with `reply_to`) |
 | `text` + `ticket_view` (full, light) | state ticket |
+| `text` + `group` (the host's copy of a group line, chat-groups.md) | message note / update; kept in `body`: `group`, `by`, `via`, `phone`, `origin`, `group_event`, `task`, `mentions`, `shared_files`, `echo_of`, and with a file its `ticket_view` (never a state then). Nothing else, never `author` (ORCH-6736) |
 | `text` + `taken_back` | state item taken_back / expired |
 | `text` + `proposal_result` | state item answered on the proposal (with `reason`), plus a message note "Ticket made: KEY" when made |
 | `text` + `review_result` | state item answered with `reason` |
@@ -458,9 +503,9 @@ phone + v1 workspace, group with both).
 | phone send | message note (or command when the phone starts a ticket) |
 | `file` | message file |
 | `question` (`q<n>`, review card, digest) | request question / pick (card kept in `body`) |
-| `question` review (`review-<n>`) | request review |
+| `question` review (`review-<n>`) | request review; to `person` its summary names the ticket ("Is this done? <title>", `summary_source: orch`) and its details are the ticket's one-line summary; the option labels stay `accept` / `changes` and a view says Accept / Ask for changes (ORCH-5816) |
 | `question` proposal make_ticket | request question from the General helper ("Make a ticket? Yes / No") |
-| `question` allow (group `allow_question`) | the command's card (no separate question) |
+| `question` allow (group `allow_question`) | request question with the options `once` / `always` / `no`; kept in `body`: `allow_question`, `scope` and `group_ref`, the group it is asked for (chat-groups.md §3, ORCH-6785) |
 | `answer` (workspace, phone, subscriber) | message answer (+ state item answered) |
 | `delegate` | command make_ticket |
 | `start` | command start_ticket |
@@ -588,10 +633,12 @@ an earlier section says otherwise.
   the item's sending workspace, and every member of its group chat. A `read` mark reaches the conversation: the
   workspace, its devices and subscribers (and the members of a group chat). The writer's own inbox is left out; a
   state the relay wrote (§12.3) also goes to the owner's inbox.
-- An Always (`state` `grant`) goes to devices and inboxes, never to subscribers.
+- An Always (`state` `grant`) goes to devices and inboxes, never to subscribers. The answer to a phone's search (`state`
+  `found`) goes to devices only.
 - **One device feed** for phones and the browser app: `GET /v1/feed?after=&limit=` and the live stream
   `GET /v1/feed/live` (relay-api.md). A device sees the rows it is a target of, oldest first in store order, filtered
-  by its workspace list as it is at read time, only rows stored since it was paired (`ms_feed`). The cursor is the
+  by its workspace list as it is at read time, only rows stored since it was paired (`ms_feed`; for a
+  web app browser: since the first phone or browser of its person, relay-api.md "What a browser reads"). The cursor is the
   relay's store position, never a time.
 - Workspaces keep `/v1/inbox` and ack, for items to them, their chats, and the state of items they own or are in.
 
@@ -625,7 +672,7 @@ decision from its inbox and checks the signature against the device key **it** a
 | Owner's check | It sends |
 |---|---|
 | Agrees | the same value as owner state, `rev` above every rev it saw, and acts (answer read, command run) |
-| Settled here first (dashboard answer, Take back, the helper moved on) | its own value, higher `rev`; it does not act |
+| Settled here first (dashboard answer, Take back, the helper moved on) | its own value, higher `rev`; it does not act. When another answer stands than the device's: `reason` "The answer that counts: …" (200 characters at most), so the device shows that one and no longer its own |
 | Key not accepted here, or the signature fails | `refused` (command) / `expired` (request), `where: orch`, reason "Could not check who answered" |
 | The person may not decide or answer here | the same, reason "The workspace did not accept it"; for an answer the people list refused, followed by why and who can change it (": this browser is not tied to a person yet; the owner ties it in Settings, People."), 200 characters at most |
 
@@ -643,7 +690,7 @@ snapshots and `grant` states. It sends each **once**, to `person` or the chat; t
 - The relay only moves a value forward (§6.2) and never over a settled value.
 - The owner moves forward, confirms the relay's value, or **overrides** it with another settled or run value. It
   never moves back to `open` or `read`.
-- Views add "· from the relay" to the label ("Allowed in the browser · from the relay") until the owner's event is
+- Views add "· sent" to the label ("Allowed in the browser · sent") until the owner's event is
   applied. Only the `relay` envelope field makes an event the relay's.
 
 ### 12.5 Device keys (D4)
@@ -699,6 +746,11 @@ The old event types (`type: text`, `question`, …, `subscriber-event.schema.jso
 - The subscriber's switches stay: Questions (requests and their state), Updates (updates, receipts, ticket state),
   Results (results, digests).
 - Signed with HMAC and summaries secret-scanned, as today.
+- Never a file key or an app view token (`ms_sub_text`, ORCH-5632): an item to `person` may carry whole links for
+  the own devices (crypto.md), also in its summary and in a ticket's title. In an event, every word (split at a
+  space) of the summary and of `ticket_view.title` / `status` that holds `#k=` or `apv_` (any case, `%XX` escapes
+  decoded up to 8 times, still changing then counts) is cut at its first `?`, `#` or `%`; when what is left is no
+  link (`://`) or still holds one, the word reads `link`. Any other text stays as it is.
 
 ### 12.8 Workspace: one send path, no Mobile mode (D3)
 
@@ -744,7 +796,7 @@ chat (its General chat, its ticket chats), so it numbers them itself; the relay 
 - **Which items:** `message`, `request` and `command` items to `person`. `state` (read marks, item state, ticket
   snapshots) takes no `seq`: it is no line of the chat.
 - **The number (`ms_next_seq`):** one sequence per chat, kept by the workspace: the last `seq` it gave in that chat
-  plus one. In a ticket chat it is never below the ticket's chat lines at send time (§6.3: `seq` n = the n-th line),
+  plus one. In a ticket chat it is never below the ticket's chat lines at send time, an item that is itself a new line counted (§6.3: `seq` n = the n-th line),
   so a dashboard mark in lines names a `seq` the relay knows. A retry sends the same bytes with the same `seq`.
 - **Outside the envelope bytes:** the envelope (msgsig.md) covers the item without `seq`; `seq` is added on top,
   like `via` and `relay` (§3.2). Every receiver already compares the envelope bytes with the item minus those fields.
@@ -779,10 +831,10 @@ chat (its General chat, its ticket chats), so it numbers them itself; the relay 
 | `ms_device_key`, `ms_device_write` | key only by pairing; every device write signed by its own key |
 | `ms_relay_settle` | first settled wins, `409`, retries, `rev`, the `relay` field |
 | `ms_owner_recheck` | the owner checks again, confirms or overrides with a higher `rev` |
-| `ms_fold_relay` | relay and owner state together, "from the relay" label |
+| `ms_fold_relay` | relay and owner state together, "sent" label |
 | `ms_reader`, `ms_read_marks` | one mark per (reader, chat), only grows, never past the last `seq` |
 | `ms_next_seq`, `ms_host_seq` | the host numbers its items to `person`, outside the envelope bytes; the relay keeps the number (§12.11) |
-| `ms_sub_event` | the reduced subscriber event |
+| `ms_sub_event`, `ms_sub_text` | the reduced subscriber event; its texts without a file key or view token |
 
 ## 13. `mac` messages (ORCH-4450)
 

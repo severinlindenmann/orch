@@ -13,19 +13,20 @@ const rect = (top, height, width = 1000) => ({top, bottom:top + height, left:0, 
 
 // host: the toast stack (bottom 24 px by its CSS, 50 px high unless a page rule moved it up); marks: rects of the
 // [data-toast-clear] elements.
-function place(marks, {hostTop = VH - 24 - 50, inDialog = false, error = false, room = null} = {}) {
+function place(marks, {hostTop = VH - 24 - 50, inDialog = false, error = false, room = null, wide = null} = {}) {
   const vars = {};
   const body = {dataset:{}, style:{setProperty:(k, v) => { vars[k] = v; }, removeProperty:k => { delete vars[k]; }}};
-  const host = {firstChild:{}, parentElement:inDialog ? {} : body, style:{bottom:''},
+  const host = {firstChild:{}, parentElement:inDialog ? {} : body, style:{bottom:''}, toggleAttribute(name, on) { this[name] = on; },
     querySelector:s => (s === '.ui-toast.error' && error ? {} : null),
     getBoundingClientRect() { const b = parseFloat(this.style.bottom); return b ? rect(VH - b - 50, 50, 400) : rect(hostTop, 50, 400); }};
-  const els = marks.map(r => ({getBoundingClientRect:() => r}));
-  const document = {body, documentElement:{clientHeight:VH}, addEventListener() {},
+  const els = marks.map(r => ({dataset:{toastClear:r.box ? 'box' : ''}, getBoundingClientRect:() => r}));
+  const document = {body, documentElement:{clientHeight:VH, clientWidth:1000}, addEventListener() {},
     querySelector:s => s === '#ui-toasts' ? host : null,
     querySelectorAll:s => s === '[data-toast-clear]' ? els : []};
   const c = {window:{}, document, navigator:{}, setTimeout, clearTimeout, innerHeight:VH};
   vm.createContext(c); vm.runInContext(KIT, c);
   c.window.UI.toastPlace();
+  if (wide) Object.assign(wide, {left:host.style.left, right:host.style.right, fit:host['data-fit']});
   if (room) Object.assign(room, {at:body.dataset.toastRoom || null, px:vars['--toast-room'] || null});
   return host.style.bottom;
 }
@@ -70,4 +71,22 @@ test('an error toast that stays gives the page room where it sits; a toast that 
   place([rect(VH - 44, 44)], {error:true, inDialog:true, room:r});
   assert.deepEqual(r, {at:null, px:null}, 'a toast inside an open dialog');
   assert.match(KIT, /x\.onclick=\(\)=>\{host\.replaceChildren\(\);UI\.toastPlace\(\)\}/, 'Dismiss gives the room back');
+});
+
+// ORCH-6586: in Chat a message lay on Send. The page's own message box ("box") is cleared however tall it is.
+test('above the message box of Chat: never on Send, as wide as the box', () => {
+  const box = (top, height) => ({top, bottom:top + height, left:260, right:960, width:700, height, box:true}), wide = {};
+  assert.equal(place([box(VH - 16 - 126, 126)], {wide}), 142 + 8 + 'px');
+  assert.deepEqual(wide, {left:'260px', right:'40px', fit:true});
+  assert.equal(place([box(VH - 16 - 300, 300)]), 316 + 8 + 'px', 'a long text or files make the box tall');
+  place([rect(VH - 44, 44)], {wide});
+  assert.deepEqual(wide, {left:'', right:'', fit:false}, 'above a bar it keeps its own width');
+  // a red line over the box (the helper is not signed in) stays readable: above both, still as wide as the box
+  assert.equal(place([rect(VH - 16 - 190, 190), box(VH - 16 - 126, 126)], {wide}), 206 + 8 + 'px');
+  assert.deepEqual(wide, {left:'260px', right:'40px', fit:true});
+  // at 1280x800 the two are 205 px high, more than a quarter of the screen: cleared all the same, as the page's own box
+  assert.equal(place([box(VH - 16 - VH / 4 - 5, VH / 4 + 5), box(VH - 16 - 126, 126)], {wide}), 16 + VH / 4 + 5 + 8 + 'px');
+  const chat = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/chat.js'), 'utf8');
+  assert.match(chat, /className:'chat-composer-area', 'data-toast-clear':banner \? 'box' : null/);
+  assert.match(chat, /className:'chat-box-host'[^]{0,300}'data-toast-clear':'box'/);
 });

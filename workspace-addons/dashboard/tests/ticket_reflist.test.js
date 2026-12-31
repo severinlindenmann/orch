@@ -6,13 +6,15 @@ const path = require('node:path');
 const vm = require('node:vm');
 const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.js'), 'utf8');
 const slice = (from, to) => src.slice(src.indexOf(from), src.indexOf(to));
-const code = [slice('const oneLine =', 'const linkType'), slice('const REF_ICONS', 'function refMark'), slice('function refModel', 'function refRow')].join('\n');
+const code = [slice('const safeHref =', 'const webLinks ='),slice('const oneLine =', '// add-ons that are on, have a refresh act'), slice('const REF_ICONS', 'const browserHost'), slice('const browserHost', 'function refRows')].join('\n');
 const h = (tag, attrs, ...children) => ({tag, attrs, children: children.flat(Infinity).filter(c => c != null)});
-const c = vm.createContext({array: v => Array.isArray(v) ? v : [], clean: v => v ?? '', statusWord: t => ({done: 'Done', active: 'Working'})[t.status] || 'To do',
+const c = vm.createContext({array: v => Array.isArray(v) ? v : [], clean: v => v ?? '', snapshot: false, iconEl: name => ({icon: name}), href: id => '#ticket/' + id, statusWord: t => ({done: 'Done', active: 'Working'})[t.status] || 'To do',
   ticketOf: id => ({t_30: {key: 'ORD-30', title: 'Relay retries too fast', status: 'done'}})[id], URL, h});
-vm.runInContext(code + '\nthis.api = {refKey, refGroup, refTone, refModel, sentence};', c);
-const {refKey, refGroup, refTone, refModel, sentence} = c.api;
-const view = (label, status, title) => ({label, type: label, status, title, icon: label.toLowerCase()});
+vm.runInContext(code + '\nthis.api = {refKey, refGroup, refTone, refModel, refRow, sentence};', c);
+const {refKey, refGroup, refTone, refModel, refRow, sentence} = c.api;
+const HOSTS = {GitHub: ['', 'github.com'], Jira: ['acme.', 'atlassian.net'], Figma: ['', 'figma.com']};
+// as the server sends it (data.add_link_views): the site's own name, whether it is a site orch knows, its real host
+const view = (label, status, title) => ({label, type: label, status, title, icon: label.toLowerCase(), shown_type: label, known: true, host_head: HOSTS[label][0], domain: HOSTS[label][1]});
 const issue = {kind: 'url', url: 'https://github.com/acme/billing/issues/812', view: view('GitHub', 'open', 'Export invoices as CSV')};
 const pr = {kind: 'url', url: 'https://github.com/acme/billing/pull/815', view: view('GitHub', 'in review', 'Invoice CSV export')};
 const jira = {kind: 'url', url: 'https://acme.atlassian.net/browse/BILL-207', view: view('Jira', null, 'Finance needs an export')};
@@ -51,8 +53,40 @@ test('the full text (tool, key, title, state) is one string for the tooltip and 
   assert.equal(sentence(null), '');
 });
 
+// #6853: a link titled "GitHub pull request" that goes to another site looked like any other until you hovered it.
+const row = link => refRow({refs: [link]}, link).children[0];
+const siteOf = link => row(link).children.find(x => x.attrs?.className === 'ref-site')?.children[0];
+const other = (url, title, more = {}) => ({kind: 'url', url, view: {label: 'Link', type: 'Link', icon: 'link', title, status: null, known: false, shown_type: 'Link', host_head: '', domain: new URL(url).hostname, ...more}});
+
+test('a row names the site it goes to, except on the own site of the tool', () => {
+  for (const link of [issue, pr, jira, figma, ticket]) assert.equal(siteOf(link), undefined);
+  const fake = other('https://github.com.evil.example/acme/pull/1', 'GitHub pull request', {label: 'GitHub PR', host_head: 'github.com.', domain: 'evil.example'});
+  assert.equal(siteOf(fake), 'evil.example');
+  // the tooltip and the screen reader get the whole host and never the borrowed name
+  assert.equal(row(fake).attrs['aria-label'], 'Link · #1 GitHub pull request · github.com.evil.example');
+  assert.equal(row(fake).attrs.title, row(fake).attrs['aria-label']);
+  assert.equal(siteOf(other('https://shop.example/a', 'Price list')), 'shop.example');
+});
+
+test('a link without a title already starts with its site: not said twice', () => {
+  assert.equal(siteOf(other('https://shop.example/a', 'shop.example/a')), undefined);
+  assert.equal(siteOf(other('https://shop.example/', 'shop.example')), undefined);
+  assert.equal(siteOf(other('http://10.0.0.5:8080/a', '10.0.0.5:8080/a')), undefined);
+  assert.equal(siteOf(other('https://shop.example/', 'shop.example.org/a')), 'shop.example');
+});
+
+test('an address the browser reads differently is a plain link with the site the browser goes to', () => {
+  const link = {kind: 'url', url: 'https://github.com\\@evil.example/a/b/pull/1', view: {...view('GitHub', 'merged', 'Fix'), host_head: '', domain: 'evil.example'}};
+  assert.equal(new URL(link.url).hostname, 'github.com');
+  assert.equal(siteOf(link), 'github.com');
+  assert.match(row(link).attrs.title, /^Link · /);
+  assert.deepEqual(row(link).children[0], {icon: 'link'});
+  const v6 = {kind: 'url', url: 'http://[::1]:8080/a', view: {...view('GitHub', null, 'Local'), icon: 'link', known: false, shown_type: 'Link', host_head: '', domain: '::1'}};
+  assert.equal(siteOf(v6), '::1');
+});
+
 test('the page builds rows with textContent-safe nodes only (no innerHTML of link text)', () => {
-  const block = slice('// ---- References as the master', 'function referenceRow');
+  const block = slice('// ---- References as the master', 'async function startLinkAdd');
   assert.doesNotMatch(block, /innerHTML|insertAdjacentHTML/);
   assert.match(block, /className:'ref-list'/);
   assert.match(block, /data-action':'link-add'/);

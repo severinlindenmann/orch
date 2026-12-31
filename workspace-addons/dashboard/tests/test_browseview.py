@@ -459,7 +459,7 @@ def test_the_page_reads_the_workspace_list_and_each_open_tickets_own(real_browse
     doc = json.loads(text)
     assert code == 200 and doc["on"] is True and doc["workspace"] == ["20min.ch", "sbb.ch"]
     # a site on both lists is the workspace's; a finished ticket's list is not shown
-    assert doc["tickets"] == [{"ticket": TID, "title": "T", "sites": ["docs.python.org"]}]
+    assert doc["tickets"] == [{"ticket": TID, "title": "T", "sites": ["docs.python.org"], "all": False}]
     assert get(server(Person(False)), "/api/browse/sites")[0] == 401
     assert get(port, "/api/browse/sites", {"Origin": "http://evil.example"})[0] == 403
 
@@ -532,13 +532,57 @@ def test_a_thousand_sites_save_and_read_back(real_browse, server, ws):
     assert len(paths.load_sites(ws, TID)) == 1000
 
 
-@pytest.mark.parametrize("path", ["/api/browse/sites", "/api/browse/open"])
+def test_all_sites_is_the_star_in_the_same_request(real_browse, server, ws):
+    """ORCH-6376: adding or removing "*" is the switch; the list is kept, and the change is one line in the rules log."""
+    paths, port = real_browse, server()
+    paths.save_workspace_sites(ws, ["sbb.ch"])
+    assert json.loads(get(port, "/api/browse/sites")[1])["all"] is False
+    code, text = _sites_post(port, add="*, *.20min.ch", check=True)
+    doc = json.loads(text)
+    assert code == 200 and doc["all"] is True and doc["new"] == ["20min.ch"] and doc["refused"] == []
+    assert paths.all_sites(ws) is None  # a check writes nothing
+    code, text = _sites_post(port, add=["*"])
+    assert code == 200 and json.loads(text)["saved"] is True
+    doc = json.loads(get(port, "/api/browse/sites")[1])
+    assert doc["all"] is True and doc["workspace"] == ["sbb.ch"]
+    assert _sites_post(port, remove=["*"])[0] == 200
+    assert _sites_post(port, remove=["*"])[0] == 200  # off already: nothing to do, no refusal
+    doc = json.loads(get(port, "/api/browse/sites")[1])
+    assert doc["all"] is False and doc["workspace"] == ["sbb.ch"]
+    assert _sites_post(port, scope="ticket", ticket=TID, add=["*"])[0] == 200
+    doc = json.loads(get(port, "/api/browse/sites")[1])
+    assert doc["all"] is False and doc["tickets"] == [{"ticket": TID, "title": "T", "sites": [], "all": True}]
+
+
+def test_with_all_sites_on_the_persons_own_browser_opens_any_site(real_browse, server, ws, monkeypatch):
+    import importlib
+
+    cli, opened = importlib.import_module("orch_browse.cli"), []
+    monkeypatch.setattr(cli, "_browser", lambda root, tid, cmd, rest: (opened.append(rest), (0, "ok"))[1])
+    port = server()
+    real_browse.save_sites(ws, TID, [], True)  # a ticket's own switch is not the person's
+    assert post(port, "/api/browse/open", {"address": "example.com"})[0] == 409
+    real_browse.save_workspace_sites(ws, [], True)
+    assert post(port, "/api/browse/open", {"address": "example.com"})[0] == 200
+    assert opened == [["https://example.com"]]
+    for inside in ("127.0.0.1", "localhost", "169.254.169.254", "*"):
+        assert post(port, "/api/browse/open", {"address": inside})[0] == 409
+    assert len(opened) == 1
+
+
+@pytest.mark.parametrize("path", ["/api/browse/sites", "/api/browse/open", "/api/browse/locked"])
 def test_only_a_persons_own_session_changes_sites_or_opens_a_browser(real_browse, server, ws, path):
-    body = (
-        {"scope": "workspace", "ticket": None, "add": "example.com", "remove": [], "check": False}
-        if path.endswith("sites")
-        else {"address": "example.com"}
-    )
+    body = {
+        "/api/browse/sites": {
+            "scope": "workspace",
+            "ticket": None,
+            "add": "example.com",
+            "remove": [],
+            "check": False,
+        },
+        "/api/browse/open": {"address": "example.com"},
+        "/api/browse/locked": {"on": True},
+    }[path]
     port = server()
     assert post(port, path, body, secret="wrong")[0] == 403
     assert post(port, path, body, origin="http://evil.example")[0] == 403
@@ -546,6 +590,45 @@ def test_only_a_persons_own_session_changes_sites_or_opens_a_browser(real_browse
     assert post(port, path, body, extra={"Content-Type": "text/plain"})[0] == 415
     assert path not in framepass.ALL_ROOT_PATHS  # no add-on page reaches it
     assert real_browse.load_workspace_sites(ws) == []
+    if path.endswith("sites"):  # nor "All sites" (ORCH-6376)
+        for kw in ({"secret": "wrong"}, {"origin": "http://evil.example"}):
+            assert post(port, path, {**body, "add": "*"}, **kw)[0] == 403
+        assert real_browse.all_sites(ws) is None
+
+
+def test_locked_mode_is_switched_through_the_one_command(real_browse, server, ws, monkeypatch):
+    import importlib
+    from types import ModuleType
+
+    package = importlib.import_module("orch_browse")
+    realbrowser = importlib.import_module("orch_browse.realbrowser")
+    state = {"on": False}
+    shared = ModuleType(
+        "orch_browse.shared"
+    )  # a stand-in: the real one needs websockets, not in this environment
+    shared.Refused = type("Refused", (Exception,), {})
+    shared.locked = lambda _root: state["on"]
+    shared.set_locked = lambda _root, on: state.update(on=on) or True
+    monkeypatch.setitem(sys.modules, "orch_browse.shared", shared)
+    monkeypatch.setattr(package, "shared", shared, raising=False)
+    ran = _sites_through_the_cli(monkeypatch, ws)
+    port = server()
+    monkeypatch.setattr(realbrowser, "supported", lambda: False)
+    assert json.loads(get(port, "/api/browse/sites")[1])["locked"] is None  # no shared browser: no switch
+    assert post(port, "/api/browse/locked", {"on": True})[0] == 404 and ran == []
+    monkeypatch.setattr(realbrowser, "supported", lambda: True)
+    assert json.loads(get(port, "/api/browse/sites")[1])["locked"] is False
+    assert post(port, "/api/browse/locked", {"on": "yes"})[0] == 400
+    code, text = post(port, "/api/browse/locked", {"on": True})
+    assert (code, json.loads(text)) == (200, {"locked": True})
+    assert ran[-1][-4:-1] == ["locked", "on", "--by"] and ran[-1][-1].startswith("human:")
+
+    def busy(_root, _on):
+        raise shared.Refused("The browser is still closing.")
+
+    monkeypatch.setattr(shared, "set_locked", busy)
+    code, text = post(port, "/api/browse/locked", {"on": True})
+    assert code == 409 and "has not ended yet" in text
 
 
 def test_open_a_browser_only_on_an_allowed_site(real_browse, server, ws, monkeypatch):
@@ -571,6 +654,12 @@ def test_open_a_browser_only_on_an_allowed_site(real_browse, server, ws, monkeyp
     assert opened == [(own, "open", ["https://www.20min.ch"])]
     code, text = post(port, "/api/browse/open", {"address": "https://20min.ch/zuerich"})
     assert code == 200 and opened[-1] == (own, "open", ["https://20min.ch/zuerich"])
+    # ORCH-5654: an address typed without https:// keeps its path and query (it used to open the front page)
+    code, text = post(port, "/api/browse/open", {"address": "20min.ch/docs/page?id=7"})
+    assert code == 200 and json.loads(text)["site"] == "20min.ch"
+    assert opened[-1] == (own, "open", ["https://20min.ch/docs/page?id=7"])
+    code, text = post(port, "/api/browse/open", {"address": " WWW.20min.ch?id=7#top "})
+    assert code == 200 and opened[-1] == (own, "open", ["https://www.20min.ch?id=7#top"])
     monkeypatch.setattr(
         cli,
         "_browser",
@@ -604,3 +693,57 @@ def test_the_persons_own_browser_is_its_own_run_that_no_ticket_can_be(
     cli = __import__("importlib").import_module("orch_browse.cli")
     with pytest.raises(cli.Refused):
         cli._ticket(ws, own)  # what every `orch browse ... --ticket` goes through
+
+
+# ---- ORCH-4537: the signed-in sites of the workspace's one browser ----
+def test_the_owner_reads_the_signed_in_sites(real_browse, server, ws, monkeypatch):
+    # the add-on's browser process needs its own libraries; here only what the dashboard asks of it
+    shared = types.SimpleNamespace(signed_in=lambda _r: ["example.com"])
+    part = browseview._part
+    monkeypatch.setattr(browseview, "_part", lambda name: shared if name == "shared" else part(name))
+    monkeypatch.setattr(browseview.sys, "platform", "linux")
+    port = server()
+    code, text = get(port, "/api/browse/signins")
+    assert code == 200 and json.loads(text) == {
+        "on": True,
+        "shared": True,
+        "locked": False,
+        "sites": ["example.com"],
+    }
+    with monkeypatch.context() as m:  # locked mode: that browser is off, its logins are kept (ORCH-4538)
+        m.setattr(browseview, "locked", lambda _r: True)
+        assert json.loads(get(port, "/api/browse/signins")[1])["locked"] is True
+    assert "/api/browse/signins" not in framepass.ALL_ROOT_PATHS  # no add-on page reads it
+    monkeypatch.setattr(browseview.sys, "platform", "win32")
+    assert json.loads(get(port, "/api/browse/signins")[1]) == {"on": True, "shared": False, "sites": []}
+
+
+def test_only_a_persons_own_session_forgets_a_sign_in(real_browse, server, ws, monkeypatch):
+    from orch_dashboard import actions
+
+    ran = []
+
+    def run(argv, **_kw):
+        ran.append(argv[argv.index("browse") :])
+        return types.SimpleNamespace(returncode=0, stdout='{"sites": ["b.example"]}\n', stderr="")
+
+    monkeypatch.setattr(actions, "_run", run)
+    port = server()
+    one = {"site": "a.example", "all": False}
+    assert post(port, "/api/browse/signins", one, secret="wrong")[0] == 403
+    assert post(port, "/api/browse/signins", one, origin="http://evil.example")[0] == 403
+    assert post(port, "/api/browse/signins", {**one, "extra": 1})[0] == 400
+    for odd in (
+        {"site": "", "all": False},
+        {"site": "a.example", "all": True},
+        {"site": "--all", "all": False},
+    ):
+        assert post(port, "/api/browse/signins", odd)[0] == 400, odd
+    assert ran == []
+    code, text = post(port, "/api/browse/signins", one)
+    assert code == 200 and json.loads(text) == {"sites": ["b.example"]}
+    assert post(port, "/api/browse/signins", {"site": "", "all": True})[0] == 200
+    assert ran == [
+        ["browse", "signins", "forget", "a.example", "--json"],
+        ["browse", "signins", "forget", "--all", "--json"],
+    ]

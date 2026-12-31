@@ -179,13 +179,9 @@ def test_a_member_of_a_red_group_is_never_merged_alone_on_its_light_checks(ws):
     assert states(ws) == {2: "merged", 3: "out"}
 
 
-def test_queue_remove_takes_out_a_member_waiting_for_its_part_of_a_split_but_not_one_being_checked(ws):
+def test_queue_remove_takes_out_a_member_waiting_for_its_part_of_a_split_at_once(ws):
     """ORCH-1377 (#2170 on 21 Nov had to be made a draft): a member of a red group that waits for its part may
-    leave with `queue remove`; one in the part being checked now may not."""
-    import pytest
-
-    from orch_pull_requests.store import Refused
-
+    leave with `queue remove` at once; one in the part being checked now is noted and leaves with its group."""
     for n in (1, 2, 3, 4):
         store.add(ws, url(n), None, "agent:t", login="bot")
     gh = FakeGitHub({n: {} for n in (1, 2, 3, 4)})
@@ -195,8 +191,8 @@ def test_queue_remove_takes_out_a_member_waiting_for_its_part_of_a_split_but_not
 
     def waiter(u, before_merge=None, merge=True):
         if u in gh.groups and gh.groups[u] == [1, 2]:  # the first part runs; [3, 4] waits for its turn
-            with pytest.raises(Refused):
-                store.remove(ws, url(1), "human:p")
+            store.remove(ws, url(1), "human:p")
+            assert states(ws)[1] == "running"
             seen["out"] = store.remove(ws, url(4), "human:p")
         return inner(u, before_merge, merge)
 

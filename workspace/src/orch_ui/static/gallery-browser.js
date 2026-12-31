@@ -16,6 +16,8 @@
     return c.toDataURL('image/jpeg', 0.6).split(',')[1];
   }
   const now = () => Date.now() / 1000;
+  // a browser under the person's control takes the focus: not while the samples are built, or Safari opens the page down here
+  const samples = document.getElementById('browser-live'); if (samples) samples.inert = true;
   const put = (id, setup) => { const host = document.getElementById(id); if (!host) return; const v = UI.browserView({label: 'The helper’s browser', onStop: async () => ({ok: true})}); host.append(v.el); setup(v); };
   const tabs = [{title: 'Opening hours · Café Linde', url: 'https://cafe-linde.example/hours', current: true}, {title: 'Menu', url: 'https://cafe-linde.example/menu'}];
   put('bview-live', v => { v.hello({generation: '0123456789abcdef'}); v.tabs(tabs); v.frame({jpeg: samplePicture('Opening hours'), w: 1280, h: 800, at: now()}); });
@@ -56,4 +58,33 @@
   peek('bpeek-asks', p => { p.hello({}); p.tabs(signin); p.frame({jpeg: samplePicture('Sign in'), w: 1280, h: 800, at: now()}); p.control({state: 'helper', asking: 'Please sign in to the supplier portal'}); });
   const beside = document.getElementById('bview-beside');
   if (beside) { const v = UI.browserView({label: 'The helper’s browser', onStop: async () => ({ok: true}), onHide() {}}); beside.append(v.el); v.hello({generation: '0123456789abcdef'}); v.tabs(site); v.frame({jpeg: samplePicture('Find a partner'), w: 1280, h: 800, at: now()}); }
+  // ORCH-4536: the whole shared browser, watch or control, on a stand-in connection and a drawn picture.
+  class RFB {
+    constructor(host, ch) { this.l = {}; ch.onmessage = () => { const c = document.createElement('canvas'); c.className = 'bview-canvas'; host.append(c); const i = new Image(); i.onload = () => { c.width = 1280; c.height = 800; c.getContext('2d').drawImage(i, 0, 0, 1280, 800); }; i.src = 'data:image/jpeg;base64,' + samplePicture('Sign in to the partner site'); this.l.connect(); }; }
+    addEventListener(type, fn) { this.l[type] = fn; }
+    sendKey() {} focus() {} disconnect() {}
+  }
+  const screen = (id, state, mode) => {
+    const host = document.getElementById(id);
+    if (!host || !UI.screenView) return;
+    const v = UI.screenView({label: 'The shared browser', onHide() {}, load: async () => ({RFB}), connect: (m, _move, on) => {
+      setTimeout(() => {
+        if (state === 'ended') { on.end({}); return; }
+        if (state === 'connecting') return;
+        on.data(new Uint8Array(1)); on.control({epoch: 1, ...(m === 'control' ? {state: 'person', mine: true} : state)});
+        if (m === 'control') delete v.el.dataset.full;  // the gallery shows it in place, not over the page
+      }, 0);
+      return {send() {}, close() {}, act: async () => { setTimeout(() => on.end({why: ''}), 0); return {ok: true}; }};
+    }});
+    host.append(v.el);
+    if (mode === 'control') setTimeout(() => [...v.el.querySelectorAll('.segmented .btn')].pop().click(), 60);
+  };
+  screen('sview-watch', {state: 'helper'});
+  screen('sview-you', {state: 'helper'}, 'control');
+  screen('sview-asks', {state: 'helper', asking: 'Please sign in to the partner site.'});
+  screen('sview-other', {state: 'person'});
+  screen('sview-paused', {state: 'paused'});
+  screen('sview-connecting', 'connecting');
+  screen('sview-ended', 'ended');
+  if (samples) samples.inert = false;
 })();

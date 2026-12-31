@@ -152,3 +152,22 @@ test('ORCH-3614: a page that names no real page draws the plain list without a p
     assert.equal(d.rows.length, 3);
   }
 });
+
+test('ORCH-5505: a shared copy that holds fewer pages says so and Next stops at the last page it holds', () => {
+  const held = (blocks, pagesHeld) => { const root = B.render(blocks, {self: 'lessons', pagesHeld}); return {pager: root.find('nav', 'blk-pager')[0], note: root.all().find(n => n.dataset.key === 'pages-held')}; };
+  let d = held(one(19, 30, 900, 50, 1500), 20);
+  assert.deepEqual(asks(d.pager), [['Previous page', '18', false], ['Next page', '20', false]]);
+  assert.equal(d.note.textContent, 'This shared copy holds pages 1 to 20 of 30.');
+  d = held(one(20, 30, 950, 50, 1500), 20);
+  assert.deepEqual(asks(d.pager), [['Previous page', '19', false], ['Next page', '21', true]], 'page 21 is not in the copy');
+  assert.equal(d.note.textContent, 'This shared copy holds pages 1 to 20 of 30.');
+  d = held(one(1, 3, 0, 50, 120), 1);   // a copy made before the later pages went along
+  assert.deepEqual(asks(d.pager), [['Previous page', '0', true], ['Next page', '2', true]]);
+  assert.equal(d.note.textContent, 'This shared copy holds page 1 of 3.');
+  d = held(one(2, 3, 50, 50, 120), 3);  // every page is there: nothing to say
+  assert.deepEqual(asks(d.pager), [['Previous page', '1', false], ['Next page', '3', false]]);
+  assert.equal(d.note, undefined);
+  d = held(one(1, 3, 0, 50, 120), undefined);  // the live dashboard asks the add-on: no limit, no note
+  assert.deepEqual(asks(d.pager), [['Previous page', '0', true], ['Next page', '2', false]]);
+  assert.equal(d.note, undefined);
+});

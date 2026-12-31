@@ -12,13 +12,13 @@ import os
 import sys
 from pathlib import Path
 
-from orch import jobs, record
+from orch import jobs, record, record_words
 from orch.errors import Refused
 
 WRITE = ("start", "step", "progress", "artifact", "metric", "table", "link", "log", "end")
 ALIASES = {"done": "end", "fail": "end", "result": "table"}  # done / fail = end ok / failed; result = a table
 READ = ("list", "show")
-SUBCOMMANDS = (*WRITE, *ALIASES, *READ, "run")
+SUBCOMMANDS = (*WRITE, *ALIASES, *READ)  # `run` is not built yet, so no list names it (ORCH-6599)
 
 
 def _number(text):
@@ -34,8 +34,23 @@ def _number(text):
 def add_parsers(sub, common) -> None:
     r = sub.add_parser("job", parents=[common], help=argparse.SUPPRESS).add_subparsers(dest="sub")
 
+    said = {
+        "start": "start a job: a long command whose progress the ticket shows",
+        "step": "name the step the job is in",
+        "progress": "how far the job is",
+        "artifact": "add a file the job made",
+        "metric": "add a number the job measured",
+        "table": "add a table",
+        "result": "add the result table",
+        "link": "add a link",
+        "log": "add a line to the job's log",
+        "end": "end the job",
+        "done": "end the job: it worked",
+        "fail": "end the job: it did not work",
+    }
+
     def add(name):
-        p = r.add_parser(name, parents=[common], help=argparse.SUPPRESS)
+        p = r.add_parser(name, parents=[common], help=said[name])
         p.add_argument("--job")
         p.add_argument(
             "--token",
@@ -81,10 +96,10 @@ def add_parsers(sub, common) -> None:
         p.add_argument("--summary")
         p.add_argument("--exit", dest="exit_code")
     r.add_parser("run", parents=[common], help=argparse.SUPPRESS).add_argument("rest", nargs="*")
-    p = r.add_parser("list", parents=[common], help=argparse.SUPPRESS)
+    p = r.add_parser("list", parents=[common], help="the jobs of a run or ticket")
     p.add_argument("--run")
     p.add_argument("--ticket")
-    p = r.add_parser("show", parents=[common], help=argparse.SUPPRESS)
+    p = r.add_parser("show", parents=[common], help="one job: its steps, numbers and log")
     p.add_argument("job_id", nargs="?")
     p.add_argument("--job")
 
@@ -164,18 +179,18 @@ def dispatch(args, root: Path) -> bool:
     if not sub:
         raise Refused("`orch job` needs a subcommand. Subcommands: " + ", ".join(SUBCOMMANDS) + ".")
     if sub == "run":
-        raise Refused("`orch job run` is not built yet.")
+        raise Refused("`orch job run` is not built yet.", hint='orch job start --title "<title>"')
     try:
         if sub in READ:
-            if not args.json:
-                raise jobs.JobError("invalid", "use --json.")
             if sub == "list":
-                _emit(jobs.list_jobs(root, run=args.run, ticket=args.ticket))
+                got = jobs.list_jobs(root, run=args.run, ticket=args.ticket)
+                _emit(got) if args.json else print(record_words.jobs(got["jobs"]))
             else:
                 job_id = args.job_id or args.job or os.environ.get("ORCH_JOB")
                 if not job_id:
                     raise jobs.JobError("no_job")
-                _emit(jobs.show_job(root, job_id))
+                got = jobs.show_job(root, job_id)
+                _emit(got) if args.json else print(record_words.job(got))
             return True
         if getattr(args, "table", None) == "-" and args.token == "-":
             raise Refused("Only one of --table and --token can come from stdin (-); give the other inline.")

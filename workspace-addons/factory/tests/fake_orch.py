@@ -244,6 +244,13 @@ elif args[:2] == ["run", "start"]:
         said = (root / "fail-run").read_text().strip()
         print(json.dumps({"error": said if len(said) > 1 else "No agent.", "code": "not_available"}))
         sys.exit(2)
+    if "--wait-signin" in args and (root / "signed-out").exists():  # like core: no run, the ticket waits
+        t = load(args[2])
+        t["status"] = "waiting"
+        t["waiting_on"] = {"kind": "external", "ref": "Waits for the sign-in", "signin": True}
+        save(t)
+        print(json.dumps({"ticket": args[2], "started": False, "signin": True}))
+        sys.exit(0)
     with (root / "runs.jsonl").open("a") as stream:
         stream.write(
             json.dumps({"ticket": args[2], "agent": flag("--agent") if "--agent" in args else None, "by": by})
@@ -260,11 +267,15 @@ elif args[:2] == ["run", "status"]:
     load(args[2])
     live = (root / "live-runs").read_text().split() if (root / "live-runs").exists() else []
     result = {"ticket": args[2], "running": args[2] in live}
+    if (root / "line-runs").exists() and args[2] in (root / "line-runs").read_text().split():
+        result["line"] = {"at": 1, "of": 1, "why": "a place is free now", "watched": True}
     states = json.loads((root / "live-state").read_text()) if (root / "live-state").exists() else {}
     if (
         args[2] in live and args[2] in states
     ):  # a live session and its state (starting, working, idle, attention)
         result["claim"] = {"mode": "live", "live": {"state": states[args[2]]}}
+    if (root / "sent-input").exists():  # your messages to the helper, oldest first
+        result["sent_input"] = [{"text": x} for x in json.loads((root / "sent-input").read_text())]
 # ---- #816 B: hand-over (relay delegate, group share/say/list, outbox, ticket status). Part A appends its own block. ----
 elif args[:2] == ["relay", "delegate"]:
     if (root / "fail-delegate").exists():

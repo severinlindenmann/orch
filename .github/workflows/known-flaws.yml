@@ -1,0 +1,26 @@
+name: known-flaws
+# Held package versions with a known flaw that a newer version fixes (ORCH-6325, scripts/known_flaws.py, no AI).
+# The ci nightly starts it on develop as "known-flaws (nightly)" (ci.yml job nightlies); also by hand. Never
+# required and on no pull request: a flaw published today must not stop other work. A red run makes the release
+# keeper open one ticket (releasekeeper.flaws_red).
+run-name: ${{ inputs.nightly && 'known-flaws (nightly)' || github.workflow }}
+on:
+  workflow_dispatch:
+    inputs:
+      nightly:
+        description: "the nightly, started by the ci nightly"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-uv
+      - name: Ask the OSV database about every held version
+        run: |
+          set -o pipefail
+          uv run --no-project --python 3.13 --with packaging python scripts/known_flaws.py | tee -a "$GITHUB_STEP_SUMMARY"

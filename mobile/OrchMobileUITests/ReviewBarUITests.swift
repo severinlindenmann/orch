@@ -5,7 +5,7 @@ final class ReviewBarUITests: XCTestCase {
 
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockReview", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockReview", "YES",
                                 "-openChat", "ws_pilatus001", "-openTicket", "t_reviewfish"]
         app.launch()
         return app
@@ -26,7 +26,7 @@ final class ReviewBarUITests: XCTestCase {
     }
     func testChangesFocusesAnswerComposer() {
         let app = launch()
-        XCTAssertTrue(app.buttons["review-changes"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["review-changes"].waitToTap(timeout: 20))
         app.buttons["review-changes"].tap()
         XCTAssertTrue(app.staticTexts["Changes:"].waitForExistence(timeout: 5))
         let field = element(app, "composer-field")
@@ -57,7 +57,7 @@ final class ReviewBarUITests: XCTestCase {
 
     func testReservedChangeNoteKeepsReviewOpen() {
         let app = launch()
-        XCTAssertTrue(app.buttons["review-changes"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["review-changes"].waitToTap(timeout: 20))
         app.buttons["review-changes"].tap()
         let field = element(app, "composer-field")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -70,7 +70,7 @@ final class ReviewBarUITests: XCTestCase {
 
     func testEmptyChangeNoteKeepsReviewOpen() {
         let app = launch()
-        XCTAssertTrue(app.buttons["review-changes"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["review-changes"].waitToTap(timeout: 20))
         app.buttons["review-changes"].tap()
         // An empty change note cannot be sent: there is no Send button while the field is empty.
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CLI smoke for CI (R1.6, R3.4): orch is already installed (install.sh / install.ps1) and on PATH.
 # Runs in a test folder (under .orch-test in the home) whose name has a space and an umlaut. bash on all three OSes (Git Bash on Windows).
-#   cli-smoke.sh <addon-name>      # the add-on to add and remove again (default: focus)
+#   cli-smoke.sh <addon-name>      # a built-in add-on to add and remove again (default: focus)
 set -eu
 ADDON="${1:-focus}"
 # Never the real ~/.orch-tool: orch's per-machine folder is a temp folder under the home, and strict mode makes any
@@ -21,7 +21,9 @@ step() { printf '\n=== %s\n' "$*"; }
 run_wait() {
   # the log is shared by all finishes: only a RESULT line beyond the count before this command is ours
   base="$(grep -c ' RESULT ' "$ORCH_HOME/finish.log" 2>/dev/null || true)"; base="${base:-0}"
-  out="$("$@" 2>&1)"; rc=$?; echo "$out"; [ $rc -eq 0 ] || return $rc
+  # `|| rc=$?`: with set -e a refused step would end the smoke before its reason is shown
+  rc=0; out="$("$@" 2>&1)" || rc=$?; echo "$out"
+  [ $rc -eq 0 ] || return $rc
   log="$(printf '%s\n' "$out" | sed -n 's/.*Log: \(.*\)$/\1/p' | tail -1)"
   [ -n "$log" ] || return 0
   command -v cygpath >/dev/null 2>&1 && log="$(cygpath -u "$log")"
@@ -102,7 +104,16 @@ run_wait orch addon add "$ADDON" --yes
 orch addon list
 step "addon remove $ADDON"
 run_wait orch addon remove "$ADDON"
-run_wait orch addon uninstall "$ADDON"
+# Built in: it can be turned off (above), its program stays (ORCH-5452)
+step "$ADDON is built in: uninstall is refused"
+if out="$(orch addon uninstall "$ADDON" 2>&1)"; then echo "$out"; echo "$ADDON was uninstalled"; exit 1; fi
+echo "$out"
+case "$out" in *"$ADDON is part of orch: you can turn it off, but not remove it."*) ;; *) exit 1 ;; esac
+# one orch ships and that is not built in (brand/tests/test_cli_smoke_addons.py checks both)
+step "an add-on from orch: add, remove, uninstall"
+run_wait orch addon add files --yes
+run_wait orch addon remove files
+run_wait orch addon uninstall files
 step "uninstall orch"
 uv tool uninstall orch-workspace
 hash -r

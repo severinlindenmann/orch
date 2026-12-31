@@ -41,3 +41,14 @@ test('RP1: a multi-line paste box, a note for the admin, the error shown inline,
   assert.match(src, /relayUi\.error = /);
   assert.ok(!/Phone link/.test(panel));
 });
+
+// ORCH-5547: the workspace moved to another computer: the old one said "Connected" with no way to connect again
+test('refused by the relay: the reason and the paste box, never "Connected"', () => {
+  const info = new Function('state', 'array', 'clean', src.slice(src.indexOf('function relayInfo('), src.indexOf('// Web app (ORCH-4190)')) + 'return relayInfo({name:"relay"});');
+  const of = detail => info({settings:{addons:[{name:'relay', active:true, detail}]}}, v => Array.isArray(v) ? v : [], v => String(v ?? '').trim());
+  assert.equal(of({connected:true}).refused, '');
+  const got = of({connected:false, refused:'The relay no longer accepts it.', workspaces:[{name:'Office', online:true}]});
+  assert.equal(got.connected, false);
+  assert.equal(got.refused, 'The relay no longer accepts it.');
+  assert.match(panel, /refused \? settingsText\('p', \{className:'meta', role:'status', 'data-key':'phone-relay-refused'\}/);
+});

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Print the versions file (<service>-latest.json) that orch-server-update reads: the newest version, its commit
-# and the SHA-256 of each Linux program. One "name": "value" per line; the reader takes nothing else.
+# and the SHA-256 of each Linux program, of the service file and of the update command itself (the update says when a
+# server has others; ORCH-5187). One "name": "value" per line; the reader takes nothing else.
 set -eu
 [ "$#" -eq 4 ] || { echo 'Usage: versions-file.sh <relay|publish> <VERSION> <commit> <folder with the .sha256 files>' >&2; exit 1; }
 SVC=$1; VERSION=$2; COMMIT=$3; DIR=$4
@@ -14,5 +15,12 @@ sum() {
 }
 X86=$(sum x86_64)
 ARM=$(sum aarch64)
-printf '{\n  "service": "%s",\n  "version": "%s",\n  "commit": "%s",\n  "sha256_x86_64": "%s",\n  "sha256_aarch64": "%s"\n}\n' \
-    "$SVC" "$VERSION" "$COMMIT" "$X86" "$ARM"
+DEPLOY=$(dirname "$0")/../../$SVC/deploy
+command -v sha256sum >/dev/null 2>&1 || sha256sum() { shasum -a 256 "$@"; }  # macOS, for the tests
+for f in "orch-$SVC.service" orch-server-update; do
+    [ -f "$DEPLOY/$f" ] || { echo "No $f in $SVC/deploy." >&2; exit 1; }
+done
+UNIT=$(sha256sum "$DEPLOY/orch-$SVC.service" | cut -d ' ' -f 1)
+UPDATE=$(sha256sum "$DEPLOY/orch-server-update" | cut -d ' ' -f 1)
+printf '{\n  "service": "%s",\n  "version": "%s",\n  "commit": "%s",\n  "sha256_x86_64": "%s",\n  "sha256_aarch64": "%s",\n  "sha256_service_file": "%s",\n  "sha256_update_command": "%s"\n}\n' \
+    "$SVC" "$VERSION" "$COMMIT" "$X86" "$ARM" "$UNIT" "$UPDATE"

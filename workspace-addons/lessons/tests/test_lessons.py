@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 from pathlib import Path
 
 from conftest import CONTRACTS, jrun, validator
@@ -51,7 +52,7 @@ def test_edit_rm_and_act(cli, ws):
     )
     assert "Second wording." in agents(ws) and "First lesson" not in agents(ws)
     code, r = jrun(cli, "rm", lid)
-    assert r["removed"] == lid
+    assert r["removed"] == lid and r["undo"] == {"verb": "restore", "target": lid}
     assert not extra(ws).exists() and "Second wording" not in agents(ws)
     code, err = jrun(cli, "rm", lid)
     assert code == 2 and "No lesson" in err["error"]
@@ -103,20 +104,17 @@ def test_cap_truncates_and_hints(cli, ws):
     for i in range(30):
         _, o = jrun(cli, "add", f"Lesson {i:02d} " + "ü" * 150)
         ids.append(o["lesson"]["id"])
-    assert "3 KB" in o["next"]
+    assert o["next"].startswith("Saved.")
     _, data = jrun(cli, "list")
     validator(LIST).validate(data)
-    assert data["shown"] < 30 and data["bytes"] > 3072
+    assert data["shown"] < 30 and data["bytes"] > store.CAP
     assert sum(1 for x in data["lessons"] if x["shown"]) == data["shown"]
-    assert len(extra(ws).read_bytes()) <= 3072
-    assert len(agents(ws).encode()) <= 3072 + 200
+    assert len(extra(ws).read_bytes()) <= store.CAP == 1024
+    assert len(agents(ws).encode()) <= store.CAP + 200
     # newest first: the last added is shown
     assert data["lessons"][0]["text"].startswith("Lesson 29")
     _code, view = jrun(cli, "view")
-    assert view["notice_tone"] == "warn"
-    # E2E r12 #22: the notice's one button says what it does and leads to the old lessons, not "← Add-ons"
-    assert view["notice"].startswith("The list is too long")
-    assert view["header"]["link"] == {"label": "Review old lessons", "to": "app:addon/lessons"}
+    assert "notice" not in view  # a long list is fine: a ticket gets the lessons that fit it
     validator(VIEW).validate(view)
 
 
@@ -177,7 +175,7 @@ def test_view_validates(cli, ws):
     # the source ticket is a real link in the opened row (the accordion ignores `link`); plain text only
     assert item["tickets"] == [{"id": "t_abc123", "key": "DM1-12", "title": "Fix the web tests"}]
     assert view["blocks"][0]["title"] != "Lessons"  # the page heading already says Lessons
-    assert view["header"]["link"]["to"] == "app:settings/addons"  # no dead end: the way back to the add-ons
+    assert "header" not in view  # ORCH-4802: Settings leads to the add-on list; no second head link
     assert item["actions"][0]["action"]["op"] == "addon.prompt"
     jrun(cli, "rm", a["lesson"]["id"])
     _, empty = jrun(cli, "view")
@@ -186,6 +184,22 @@ def test_view_validates(cli, ws):
     # D4 (owner, 26 Nov): the helper fills this page, so the empty page is the one sentence, with no step
     assert empty["blocks"][0]["empty"]["text"].endswith("Nothing to do for you.")
     assert "link" not in empty["blocks"][0]["empty"]
+
+
+def test_a_deleted_lesson_comes_back_as_it_was_with_the_undo_its_answer_names(cli, ws):
+    """ORCH-6585: Delete is one click on the page; its message has Undo."""
+    _, a = jrun(cli, "add", "Ask Lea before the shop opens.", "--by", "agent:claude")
+    lid = a["lesson"]["id"]
+    code, raw, _ = cli("act", "rm", "--by", "human:anna", "--json", "--", lid)
+    out = json.loads(raw)
+    assert code == 0 and out["next"].startswith("Lesson deleted. ") and store.load(ws)["lessons"] == []
+    assert "Ask Lea" not in agents(ws)  # no helper reads it
+    back = out["undo"]
+    code, raw, _ = cli("act", back["verb"], "--by", "human:anna", "--json", "--", back["target"])
+    assert code == 0 and json.loads(raw)["next"].startswith("Back in the list.")
+    row = store.load(ws)["lessons"][0]
+    assert (row["id"], row["text"], row["by"], row["at"]) == (lid, "Ask Lea before the shop opens.", "agent:claude", a["lesson"]["at"])  # fmt: skip
+    assert "Ask Lea" in agents(ws)
 
 
 def test_actor_defaults(cli, ws, monkeypatch):
@@ -326,3 +340,12 @@ def test_view_notices_unreadable_and_hidden(cli, ws):
     assert [(b["title"], len(b["items"])) for b in older["blocks"]] == [("Saved lessons", 2)]
     assert older["blocks"][0]["page"] == {"at": 2, "of": 2, "from": 50}
     assert [a["label"] for a in older["blocks"][0]["items"][0]["actions"]] == ["Edit", "Delete"]
+
+
+def test_a_refused_lesson_prints_the_command_that_works(cli, ws):
+    """ORCH-4719: on its own line, for the command line only; the text people see stays plain."""
+    for text in ("x" * 201, "a <b> c"):
+        code, out = jrun(cli, "add", text)
+        assert code == 2 and out["hint"].startswith("orch lessons add ") and "orch" not in out["error"]
+        code, out = jrun(cli, *shlex.split(out["hint"])[2:])
+        assert code == 0

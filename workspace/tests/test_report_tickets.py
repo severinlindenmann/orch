@@ -203,6 +203,43 @@ def test_a_merged_fix_joins_only_until_it_is_released(proj, run, monkeypatch, st
     assert made["ref"] in report_tickets.load_state(proj)["seen"]
 
 
+def test_a_report_waits_while_github_cannot_say_whether_a_fix_is_released(proj, run, monkeypatch):
+    from orch import ghlook, released, updateinfo
+
+    monkeypatch.setattr(addons, "repo", lambda: "https://github.com/o/r")
+    monkeypatch.setattr(updateinfo, "installed", lambda: {"sha": "a" * 40, "release": 1})
+    released.forget()
+    done = tickets.create(proj, "Blank newsletter list", "t", fields={"note": LONG})
+    run("ref", "add", done["id"], "https://github.com/o/r/pull/7")
+    tickets.set_status(proj, done["id"], "review", "t")
+    ghlook.note_refused(403, {"X-RateLimit-Remaining": "0"})  # GitHub's limit: no call is made
+    made = long_report(proj)
+    res = json.loads(run("diag", "tickets", "--json")[1])
+    assert res["opened"] == [] and res["joined"] == []
+    assert res["waiting"] == [{"ref": made["ref"], "key": done["key"]}]
+    assert made["ref"] not in report_tickets.load_state(proj)["seen"]
+    assert f"Report {made['ref']} waits" in run("diag", "tickets")[1]
+    # GitHub answers again: the next pass takes the report
+    monkeypatch.setattr(released, "ticket_release", lambda t: {"state": "merged"})
+    res = json.loads(run("diag", "tickets", "--json")[1])
+    assert res["waiting"] == [] and res["joined"][0]["ticket"] == done["id"]
+
+
+@pytest.mark.parametrize(
+    "title,ext",
+    [
+        ("Blank newsletter list", tickets.outside_ext()),  # retitled: only the outside mark is left
+        ("Investigate orch report r-1 (shared)", None),  # made before the mark: only the title says it
+    ],
+)
+def test_a_shared_report_ticket_never_takes_in_a_report(proj, run, title, ext):
+    other = tickets.create(proj, title, "t", fields={"note": LONG}, ext=ext)
+    made = long_report(proj)
+    res = json.loads(run("diag", "tickets", "--json")[1])
+    assert res["joined"] == [] and [r["ref"] for r in res["opened"]] == [made["ref"]]
+    assert res["opened"][0]["ticket"] != other["id"]
+
+
 def test_an_unrelated_or_short_report_opens_its_own_ticket(proj, run):
     tickets.create(proj, "Invoice export", "t", fields={"note": "the invoice export writes empty pdf files"})
     long_report(proj)

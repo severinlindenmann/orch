@@ -87,3 +87,12 @@ test('a problem without its own advice still says what to do and shows no button
   assert.match(text(row), /Ask a helper to investigate: it reads this report\./);
   assert.equal(key(row, 'report-needs-open').length, 0);
 });
+
+// ORCH-6531: the good news line said "Addon terminal env" and "Idle working no question"
+test('every check of orch diag has a plain name', () => {
+  const dir = path.join(__dirname, '../../../workspace/src/orch/diag_checks');
+  const names = fs.readdirSync(dir).filter(f => /^[a-z].*\.py$/.test(f)).map(f => f.slice(0, -3));
+  assert.ok(names.length > 10);
+  const without = names.filter(n => !new RegExp('\\b' + n + ":'").test(report.slice(report.indexOf('const REPORT_NAMES'), report.indexOf('const reportName '))));
+  assert.deepEqual(without, []);
+});

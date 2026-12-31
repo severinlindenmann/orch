@@ -149,6 +149,12 @@ struct ReviewCard: Codable, Equatable, Sendable {
     /// A run card's other answer: orch's own fixed words only (runcard.NO_LABELS).
     static let runNoLabels = ["Not now", "Leave it off for now", "Leave it as it is", "Skip it", "Do it later"]
     static let runOkLabel = "I ran it"
+    /// One name for the click that puts something live, as on the Review page and in the web app (review.js, rules.js
+    /// liveWord; ORCH-5400). Only the word that shows: the answer that is sent keeps the card's own label.
+    static func liveWord(_ word: String, link: Bool) -> String {
+        let w = word.lowercased()
+        return w == "merge" || (link && (w == "looks good" || w == "publish")) ? "Put it live" : word
+    }
     var kind: Kind
     var title: String
     var why: String? = nil

@@ -80,8 +80,18 @@ function cwSplit(text, mentions) {
   return parts.filter(p => p !== '');
 }
 
+// The picks that are still in the words. "@Anna" is not "@Ann" and "@ORCH-12" is not "@ORCH-1": a longer pick is
+// taken out first, and a digit right after the name makes it another one.
+function cwPicked(text, picks) {
+  return picks.filter(m => {
+    const longer = picks.map(p => p.label).filter(l => l !== m.label && l.startsWith(m.label)).sort((a, b) => b.length - a.length);
+    const rest = longer.reduce((t, l) => t.split('@' + l).join(' '), String(text || ''));
+    return rest.split('@' + m.label).slice(1).some(after => !/^\d/.test(after));
+  });
+}
+
 if (typeof module === 'object' && module.exports) {
-  module.exports = {cwDoes, cwDid, cwTrigger, cwOnText, cwMeterWords, cwMoney, cwChose, cwSplit, CW_MODELS, CW_NAMED};
+  module.exports = {cwPicked, cwDoes, cwDid, cwTrigger, cwOnText, cwMeterWords, cwMoney, cwChose, cwSplit, CW_MODELS, CW_NAMED};
 } else {
 // ---------------------------------------------------------------- the open chat's own state
 const cwChat = () => (typeof hcSelected === 'function' ? hcSelected() : 'new');
@@ -162,7 +172,9 @@ function cwInput() {
 }
 function cwOpen(kind, o = {}) {
   const fresh = !cwUi.pick || cwUi.pick.kind !== kind;
-  cwUi.pick = {kind, q:o.q || '', at:o.at ?? -1, search:!!o.search, from:o.from || cwUi.pick?.from || null, idx:fresh ? 0 : cwUi.pick.idx, items:cwUi.pick && !fresh ? cwUi.pick.items : [], groups:cwUi.pick && !fresh ? cwUi.pick.groups : null};
+  const was = fresh ? null : cwUi.pick, q = o.q || '';
+  // got: the words the items are the answer to (ORCH-4875)
+  cwUi.pick = {kind, q, got:was ? was.got : null, at:o.at ?? -1, search:!!o.search, from:o.from || cwUi.pick?.from || null, idx:was && was.q === q ? was.idx : 0, items:cwUi.pick && !fresh ? cwUi.pick.items : [], groups:cwUi.pick && !fresh ? cwUi.pick.groups : null};
   document.querySelectorAll('.chat-page details.menu[open]').forEach(d => { d.open = false; });
   cwDraw();
   cwFetch();
@@ -170,9 +182,11 @@ function cwOpen(kind, o = {}) {
 async function cwFetch() {
   const p = cwUi.pick, seq = ++cwUi.seq;
   if (!p) return;
+  const q = p.q;
+  p.enter = false;  // typing on takes a waiting Enter back
   let d = null;
   try {
-    const res = await fetch('/api/chat/pick?for=' + p.kind + '&q=' + encodeURIComponent(p.q), {cache:'no-store'});
+    const res = await fetch('/api/chat/pick?for=' + p.kind + '&q=' + encodeURIComponent(q), {cache:'no-store'});
     d = res.ok ? await res.json() : null;
   } catch { d = null; }
   if (seq !== cwUi.seq || cwUi.pick !== p) return;  // a newer search took its place
@@ -180,6 +194,9 @@ async function cwFetch() {
   p.failed = !d;
   p.items = p.groups.flatMap(g => array(g.items).map(it => ({...it, group:g.name})));
   p.idx = Math.min(p.idx, Math.max(0, p.items.length - 1));
+  p.got = q;
+  if (p.enter && p.items.length) { cwChoose(p.items[p.idx]); return; }
+  p.enter = false;
   cwDraw();
 }
 function cwDraw() {
@@ -233,6 +250,8 @@ function cwKeys(e) {
   const n = p.items.length;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); if (n) { p.idx = (p.idx + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; cwDraw(); } }
   else if (e.key === 'Enter' || e.key === 'Tab') {
+    // the list still shows the answer to an earlier letter: the pick is made when the one for these words is here
+    if (p.got !== p.q) { e.preventDefault(); e.stopPropagation(); p.enter = true; return; }
     if (!n) { cwClose(); return; }  // nothing to pick: Enter sends, Tab moves on
     e.preventDefault(); e.stopPropagation(); cwChoose(p.items[p.idx]);
   } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cwClose(true); }
@@ -257,7 +276,7 @@ function cwChoose(it) {
 function cwDrawMentions() {
   const els = cwUi.els, field = cwField();
   if (!els || !field) return;
-  cwUi.mentions = cwUi.mentions.filter(m => field.value.includes('@' + m.label));
+  cwUi.mentions = cwPicked(field.value, cwUi.mentions);
   els.ment.hidden = !cwUi.mentions.length;
   els.ment.replaceChildren(...cwUi.mentions.map(m => h('span', {className:'chat-ment-i'}, cwChip(m), chatText('span', 'meta', m.does || cwDoes(m)))));
 }
@@ -345,13 +364,14 @@ function cwMeter(meter) {
 }
 
 // ---------------------------------------------------------------- what goes out with the message
+hcPicks = text => cwPicked(text, cwUi.mentions).slice(0, 8);
+hcPutPicks = picks => picks.forEach(p => { if (!cwUi.mentions.some(m => m.kind === p.kind && m.id === p.id)) cwUi.mentions.push(p); });
 const cwSayWithoutWork = chatSayArgs;
 chatSayArgs = args => {
   const out = cwSayWithoutWork(args);
   if (!cwLive()) return out;
-  const field = cwField(), text = String(out.text || '');
-  const picked = cwUi.mentions.filter(m => text.includes('@' + m.label));
-  if (picked.length) out.mentions = picked.slice(0, 8).map(m => ({kind:m.kind, id:m.id}));
+  const picked = hcPicks(out.text);
+  if (picked.length) out.mentions = picked.map(m => ({kind:m.kind, id:m.id}));
   if (out.new) {
     const p = cwUi.pending;
     if (p.on) out.on = {kind:p.on.kind, id:p.on.id, anyway:!!p.on.anyway};

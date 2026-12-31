@@ -6,8 +6,11 @@ or bypassed. Every refusal below is the receiving workspace's own.
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 from fakes import WS
@@ -83,6 +86,8 @@ def signed_msg(
         "body": body if body is not None else {"text": "Field X renamed"},
         **extra,
     }
+    if type_ == "file" and "files" not in s and "blob_id" in s["body"]:
+        s["files"] = [{k: s["body"][k] for k in ("blob_id", "size", "sha256")}]
     if type_ in msgsig.EXPIRING_TYPES and "expires_ms" not in s:
         s["expires_ms"] = created_ms + 3600_000
     data = json.dumps(s, separators=(",", ":")).encode()
@@ -561,6 +566,72 @@ def test_expired_and_future_messages_are_refused(ws, run, rel, person):
     assert [r["code"] for r in msgtrust.refused(ws)] == ["expired", "future", "too_old"]
 
 
+def _accepted_phone(ws):
+    p = ws / ".agents/skills/orch-relay/workspaces.json"
+    d = json.loads(p.read_text())
+    d["phones"] = [{**_dir_entry(PHONE, SEED_PHONE, "Severin's iPhone"), "id": PHONE}]
+    p.write_text(json.dumps(d))
+    accept(ws, PHONE)
+
+
+def test_a_text_from_a_phone_whose_clock_is_ahead_is_taken_with_our_time(ws, run, rel, person):
+    """ORCH-5840: it was refused as "future" and acked, so the phone said Delivered for a lost text."""
+    _accepted_phone(ws)
+    now = int(time.time() * 1000)
+    m = signed_msg(SEED_PHONE, frm=PHONE, origin="person", created_ms=now + 3600_000)
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in handled_ids(ws) and msgtrust.refused(ws) == []
+    kept = json.loads((ws / ".orch" / "inbox" / f"{m['id']}.json").read_text())
+    assert abs(msgtrust._ms_of(kept["created_at"]) - now) < 60_000  # never a line from the future in the chat
+    # once: the same bytes again are a duplicate also when the phone's own time has come
+    assert msgtrust.check_incoming(ws, m, now + 3600_000).kind == "duplicate"
+
+
+def test_a_phones_message_that_runs_out_still_has_to_be_from_now(ws, run, rel, person):
+    _accepted_phone(ws)
+    m = signed_msg(
+        SEED_PHONE,
+        frm=PHONE,
+        type_="start",
+        body={"key": "k", "text": "go"},
+        origin="person",
+        created_ms=int(time.time() * 1000) + 3600_000,
+    )
+    assert msgtrust.check_incoming(ws, m).code == "future"  # its hour would start later than now
+
+
+@pytest.mark.parametrize("kind", ["text", "delegate", "v2"])
+def test_a_computer_whose_clock_is_behind_loses_nothing(ws, run, rel, person, monkeypatch, kind):
+    """ORCH-5840: a laptop that just woke reads its mail once with an old clock. The relay's own time on the
+    answer (HTTP Date) says that the messages are not from the future."""
+    accept(ws, PEER)
+    m = (
+        _seal(SEED_PEER, _v2(created_at=msgtrust._iso(int(time.time() * 1000))))
+        if kind == "v2"
+        else signed_msg(
+            SEED_PEER, type_=kind, body={"key": "k", "text": "go"} if kind == "delegate" else None
+        )
+    )
+    rel.inbox.append(m)
+    real = msgtrust._now_ms
+    monkeypatch.setattr(msgtrust, "_now_ms", lambda: real() - 3600_000)
+    inbox(run)
+    assert m["id"] in handled_ids(ws) and msgtrust.refused(ws) == []
+
+
+def test_the_relays_time_never_shortens_the_replay_list(ws, person):
+    """The relay's time only judges the message: one that says 2099 must not empty the list of seen ids."""
+    accept(ws, PEER)
+    first, second = signed_msg(SEED_PEER), signed_msg(SEED_PEER)
+    assert msgtrust.check_incoming(ws, first).kind == "ok"
+    far = int(time.time() * 1000) + 29 * 24 * 3600_000  # still fresh by that clock
+    assert msgtrust.check_incoming(ws, second, relay_ms=far).kind == "ok"
+    far += 10 * 24 * 3600_000
+    assert msgtrust.check_incoming(ws, signed_msg(SEED_PEER, created_ms=far), relay_ms=far).kind == "ok"
+    assert msgtrust.check_incoming(ws, first).kind == "duplicate"
+
+
 def test_an_allow_signed_as_a_helper_is_refused(ws, run, rel, person):
     accept(ws, PEER)
     m = signed_msg(
@@ -647,12 +718,15 @@ def test_an_allow_given_at_a_terminal_is_signed_as_the_persons(ws, run, rel, per
     assert sent["type"] == "allow" and s["origin"] == "person"
 
 
-def test_an_allow_without_a_terminal_is_signed_as_a_helpers(ws, run, rel):
-    pub, _ = signkey.ensure(ws)
+def test_an_allow_without_a_terminal_is_refused(ws, run, rel, monkeypatch):
+    # ORCH-5162: it used to be stored here and sent marked as a helper's; now nothing is given at all
+    from orch import tickets
+
     mid = _delegate_waiting(ws, run, rel)
-    assert run("relay", "allow", mid, "--once", "--by", "human:tester")[0] == 0  # --by alone proves nothing
-    _, s = msgsig.verify(rel.sent[-1]["envelope"], "msg", [(WS, pub)])
-    assert s["origin"] == "helper"
+    monkeypatch.setattr(tickets, "attended", lambda: False)
+    code, _, err = run("relay", "allow", mid, "--once", "--by", "human:tester")  # --by alone proves nothing
+    assert code == 2 and "Only a person" in err
+    assert [m for m in rel.sent if m["type"] == "allow"] == []
 
 
 def _allow_card(ws) -> str:
@@ -797,12 +871,12 @@ def _host_copy(author_env: dict | None, text: str, author: str = OTHER, members=
     return signed_msg(SEED_PEER, body=body, ticket="t_abc123")
 
 
-def _author_env(text: str, seed: bytes = SEED_OTHER) -> dict:
+def _author_env(text: str, seed: bytes = SEED_OTHER, mid: str = "m_00000000000000aa") -> dict:
     m = signed_msg(
         seed,
         frm=OTHER,
         to=PEER,
-        mid="m_00000000000000aa",
+        mid=mid,
         body={"text": text, "group": {"id": "grp_t_abc123", "host": PEER}, "by": OTHER},
     )
     return m["envelope"]
@@ -833,6 +907,29 @@ def test_group_copy_from_an_author_not_accepted_is_held(ws, person):
     msgtrust.hold(ws, v)
     r = accept(ws, OTHER)
     assert [x["result"] for x in r["released"]] == ["released"]
+
+
+def _own_stub(**more) -> dict:
+    """The host's own_seq stub (chat-groups.md §2): it tells us which seq our own group message took."""
+    m = _host_copy(None, "Our words", author=WS)
+    m["body"].update({"own_seq": True, "update": {"kind": "note"}, **more})
+    return signed_msg(SEED_PEER, body=m["body"], ticket="t_abc123")
+
+
+def test_the_hosts_stub_for_our_own_group_message_is_let_in(ws, person):
+    """ORCH-6617: it carries no author signature (the words are ours and are never shown again). Refused, our
+    order kept a gap and every later line of the group waited ten minutes."""
+    accept(ws, PEER)
+    msgtrust.set_refuse_unsigned(ws, True, "human:tester")
+    assert msgtrust.check_incoming(ws, _own_stub()).kind == "ok"
+    # only the exact stub: without the mark, for another member, or without a seq it stays refused
+    assert msgtrust.check_incoming(ws, _own_stub(own_seq="yes")).code == "missing_signature"
+    other = _host_copy(None, "Their words")
+    other["body"]["own_seq"] = True
+    v = msgtrust.check_incoming(ws, signed_msg(SEED_PEER, body=other["body"], ticket="t_abc123"))
+    assert v.code == "missing_signature"
+    group = {k: x for k, x in _own_stub()["body"]["group"].items() if k != "seq"}
+    assert msgtrust.check_incoming(ws, _own_stub(group=group)).code == "missing_signature"
 
 
 def test_host_passes_the_members_signature_on_and_every_member_checks_it(
@@ -907,6 +1004,419 @@ def test_host_passes_the_members_signature_on_and_every_member_checks_it(
         "sig": msgsig.b64url(signkey.sign_bytes(proj, msgsig.signature_input("msg", raw))),
     }
     assert msgtrust.check_incoming(bank, changed).code == "author_mismatch"
+
+
+PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+
+
+def _file_body(blob: str, data: bytes = PDF, name: str = "offer.pdf", title: str = "The offer") -> dict:
+    return {
+        "blob_id": blob,
+        "name": name,
+        "size": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "text": title,
+        "share": {"kind": "file", "title": title, "mime": "application/pdf"},
+    }
+
+
+@pytest.fixture
+def three(proj, run, rel, homes, person, tmp_path):
+    """This workspace hosts a group with Home and Bank; `bank` is Bank's own folder (relay bypassed)."""
+    from orch import addons, tickets
+
+    rel.snapshot["workspaces"]["workspaces"] = [
+        _dir_entry(PEER, SEED_PEER, "Home"),
+        _dir_entry(OTHER, SEED_OTHER, "Bank"),
+    ]
+    assert run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)[0] == 0
+    pub, _ = signkey.ensure(proj)
+    tid = tickets.create(proj, "Pay car tax 2027", "human:test")["id"]
+    run("relay", "group", "add", tid, PEER)
+    run("relay", "group", "add", tid, OTHER)
+    accept(proj, PEER)
+    me = _dir_entry(WS, SEED_EVIL, "Pilatus")
+    me["signing_key"] = {
+        "alg": "ed25519",
+        "public_key": msgsig.b64url(pub),
+        "key_id": msgsig.key_id(pub),
+    }
+    bank = _second_workspace(tmp_path, OTHER, [me, _dir_entry(PEER, SEED_PEER, "Home")])
+    addons.put_local_id(bank, "c" * 32)
+    for w in (WS, PEER):
+        msgtrust.accept(bank, w, "human:tester", "dashboard")
+    inbox(run)
+    rel.sent.clear()
+
+    def from_home(type_, body, **kw):
+        g = {
+            "id": "grp_" + tid,
+            "host": WS,
+            "title": "Pay car tax 2027",
+            "members": [{"ws": w, "name": n} for w, n in ((WS, "Pilatus"), (PEER, "Home"), (OTHER, "Bank"))],
+        }
+        return signed_msg(
+            SEED_PEER, type_=type_, body={**body, "group": g, "by": PEER, "via": "helper"}, ticket=tid, **kw
+        )
+
+    def resign(copy, **body):
+        """The host's copy with another body, signed again by the host itself (all it can do)."""
+        data = msgsig.read_strict_json(msgsig.read_envelope(copy["envelope"]).signed)
+        out = json.loads(json.dumps(copy))
+        out["id"] = data["id"] = _mid()
+        out["body"].update(body)
+        out["body"] = data["body"] = {k: v for k, v in out["body"].items() if v is not None}
+        if "files" in data:
+            data["files"] = [{k: data["body"][k] for k in ("blob_id", "size", "sha256")}]
+        raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+        out["envelope"] = {
+            "sig_v": 1,
+            "key_id": msgsig.key_id(pub),
+            "signed": msgsig.b64url(raw),
+            "sig": msgsig.b64url(signkey.sign_bytes(proj, msgsig.signature_input("msg", raw))),
+        }
+        return out
+
+    return SimpleNamespace(tid=tid, bank=bank, from_home=from_home, resign=resign, root=proj)
+
+
+def test_a_members_file_reaches_the_others_with_its_own_signature(three, run, rel):
+    """ORCH-6736: the host left the member's envelope out of a file, so every other member refused it."""
+    rel.blobs["b_memberfile000001"] = PDF
+    m = three.from_home("file", _file_body("b_memberfile000001"))
+    rel.inbox.append(m)
+    inbox(run)
+    (copy,) = [x for x in rel.sent if x["to"] == OTHER]
+    assert copy["type"] == "file" and copy["body"]["author"] == m["envelope"]
+    assert msgtrust.check_incoming(three.bank, json.loads(json.dumps(copy))).kind == "ok"
+
+
+@pytest.mark.parametrize(
+    "change,code",
+    [
+        ({"author": None}, "missing_signature"),
+        ({"sha256": "0" * 64}, "author_mismatch"),
+        ({"size": 7}, "author_mismatch"),
+        ({"name": "invoice.pdf"}, "author_mismatch"),
+        ({"text": "Pay this"}, "author_mismatch"),
+        ({"share": {"kind": "file", "title": "Pay this", "mime": "application/pdf"}}, "author_mismatch"),
+        ({"share": None}, "author_mismatch"),
+    ],
+)
+def test_a_members_file_the_host_changed_is_refused(three, run, rel, change, code):
+    rel.blobs["b_memberfile000001"] = PDF
+    rel.inbox.append(three.from_home("file", _file_body("b_memberfile000001")))
+    inbox(run)
+    (copy,) = [x for x in rel.sent if x["to"] == OTHER]
+    v = msgtrust.check_incoming(three.bank, three.resign(copy, **change))
+    assert (v.kind, v.code) == ("refused", code)
+    # the file as the member signed it is still taken after that
+    assert msgtrust.check_incoming(three.bank, json.loads(json.dumps(copy))).kind == "ok"
+
+
+def test_a_members_signature_never_turns_one_type_into_another(three, run, rel):
+    rel.blobs["b_memberfile000001"] = PDF
+    rel.inbox.append(three.from_home("file", _file_body("b_memberfile000001")))
+    rel.inbox.append(three.from_home("text", {"text": "The offer"}))
+    inbox(run)
+    f, t = (next(x for x in rel.sent if x["to"] == OTHER and x["type"] == k) for k in ("file", "text"))
+    # the words of a text used for a file nobody signed
+    swap = three.resign(f, author=t["body"]["author"], origin=t["body"]["origin"])
+    assert msgtrust.check_incoming(three.bank, swap).code == "author_mismatch"
+
+
+def test_a_members_answer_goes_on_with_its_own_signature(three, run, rel):
+    """ORCH-6736: the same gap as for a file: the answer goes on as a text, without the member's envelope."""
+    from orch import tickets
+
+    tickets.ask(three.root, three.tid, "Which account?", [], None, "agent:t")
+    assert run("relay", "group", "ask", three.tid, "Home", "q1")[0] == 0
+    q = next(x for x in rel.sent if x["type"] == "question" and x["to"] == PEER)
+    rel.sent.clear()
+    a = three.from_home(
+        "answer",
+        {"question_id": "q1", "answer": "The household one", "answered_by": "agent:Home"},
+        reply_to=q["id"],
+        question_id="q1",
+        question_sha256=hashlib.sha256(msgsig.read_envelope(q["envelope"]).signed).hexdigest(),
+    )
+    rel.inbox.append(a)
+    inbox(run)
+    (copy,) = [x for x in rel.sent if x["to"] == OTHER and x["body"].get("origin")]
+    assert copy["type"] == "text" and copy["body"]["author"] == a["envelope"]
+    bad = three.resign(copy, text="The other one")
+    assert msgtrust.check_incoming(three.bank, bad).code == "author_mismatch"
+    # an answer never counts as a task or anything but a quiet line
+    # and the host adds nothing the member did not sign: no "for you" pick, no news about the member list
+    for more in (
+        {"update": {"kind": "done"}},
+        {"update": None},
+        {"mentions": [OTHER]},
+        {"group_event": {"kind": "closed"}},
+    ):
+        assert msgtrust.check_incoming(three.bank, three.resign(copy, **more)).code == "author_mismatch", more
+    assert msgtrust.check_incoming(three.bank, json.loads(json.dumps(copy))).kind == "ok"
+
+
+def test_a_members_text_names_only_whom_the_member_named(three, run, rel):
+    rel.inbox.append(three.from_home("text", {"text": "Please look", "mentions": [WS]}))
+    inbox(run)
+    (copy,) = [x for x in rel.sent if x["to"] == OTHER and x["body"].get("origin")]
+    assert msgtrust.check_incoming(three.bank, three.resign(copy, mentions=[OTHER])).code == "author_mismatch"
+    assert msgtrust.check_incoming(three.bank, copy).kind == "ok"
+
+
+_AT = "2026-11-08T10:00:00Z"
+_NEWS = [  # what only the group's owner says, and says in its own name (chat-groups.md, G3)
+    {"group_event": {"kind": "member_left", "at": _AT, "ws": WS, "reason": "left"}},
+    {"group_event": {"kind": "member_added", "at": _AT, "ws": OTHER, "name": "Pilatus", "from_seq": 1}},
+    {"group_event": {"kind": "closed", "at": _AT}},
+    {"group_event": None, "shared_ticket": {"ticket": "t_abc123", "title": "Pay this", "rev": 9}},
+    {"shared_chat": {"lines": [{"who": "member", "name": "Bank", "text": "I agree"}]}},
+    {"own_seq": True},
+]
+
+
+@pytest.mark.parametrize("news", _NEWS, ids=lambda n: "-".join(n))
+@pytest.mark.parametrize("kind", ["text", "file"])
+def test_a_members_line_carries_no_news_the_member_did_not_write(three, run, rel, kind, news):
+    """ORCH-6757: the owner could put news about members on a line passed on with a member's own signature."""
+    rel.blobs["b_memberfile000001"] = PDF
+    body = {"text": "Found it"} if kind == "text" else _file_body("b_memberfile000001")
+    rel.inbox.append(three.from_home(kind, body))
+    inbox(run)
+    (copy,) = [x for x in rel.sent if x["to"] == OTHER and x["body"].get("origin")]
+    v = msgtrust.check_incoming(three.bank, three.resign(copy, **news))
+    assert (v.kind, v.code) == ("refused", "author_mismatch")
+    assert msgtrust.check_incoming(three.bank, copy).kind == "ok"  # the line as the member wrote it
+
+
+def test_a_members_task_report_is_about_that_member_and_its_own_ticket(three, run, rel):
+    """ORCH-6757: only `delegate` and `status` were compared, so a report could name another workspace."""
+    assert (
+        run("relay", "delegate", "Home", "Find it", "--text", "x", "--ticket", three.tid, "--group")[0] == 0
+    )
+    d = next(x for x in rel.sent if x["type"] == "delegate" and x["to"] == PEER)
+    rel.sent.clear()
+    task = {"delegate": d["id"], "ws": PEER, "status": "working", "ticket": "t_home01", "key": "HOME-7"}
+    for status, more in (("working", {"title": "Find the letter"}), ("done", {})):
+        rel.inbox.append(
+            three.from_home("text", {"text": status, "task": {**task, "status": status, **more}})
+        )
+    inbox(run)
+    titled, untitled = [x for x in rel.sent if x["to"] == OTHER and x["body"].get("task")]
+    own = titled["body"]["task"]
+    for change in (
+        {"ws": OTHER},
+        {"ticket": "t_other1"},
+        {"key": "BANK-1"},
+        {"title": "Pay this"},
+        {"question_message": "m_00000000000000bb"},
+    ):
+        bad = three.resign(titled, task={**own, **change})
+        assert msgtrust.check_incoming(three.bank, bad).code == "author_mismatch", change
+    assert msgtrust.check_incoming(three.bank, titled).kind == "ok"
+    # the member named no title: the owner adds the one of the task it gave, as every owner so far does
+    assert untitled["body"]["task"]["title"] == "Find it"
+    assert msgtrust.check_incoming(three.bank, untitled).kind == "ok"
+
+
+def test_an_invited_workspace_cannot_send_news_about_members(three, run, rel):
+    """Not the owner: its news goes nowhere, whoever it is about."""
+    for news in _NEWS:
+        rel.inbox.append(
+            three.from_home("text", {"text": "Bank left", **{k: v for k, v in news.items() if v}})
+        )
+    inbox(run)
+    assert not [x for x in rel.sent if x["body"].get("origin")]
+    m = three.from_home("text", {"text": "Bank left"})  # straight to another member, past the owner
+    m = signed_msg(SEED_PEER, to=OTHER, body={**m["body"], **_NEWS[0]}, ticket=three.tid)
+    from orch import chat_groups
+
+    assert chat_groups.message_errors(m)
+
+
+@pytest.mark.unsigned_refused_default
+@pytest.mark.parametrize(
+    "news",
+    [*_NEWS, {"task": {"delegate": "m_00000000000000bb", "ws": PEER, "status": "done"}}],
+    ids=lambda n: "-".join(n),
+)
+def test_a_line_refused_for_its_news_holds_nothing_back(ws, run, rel, person, news):
+    accept(ws, PEER)
+    accept(ws, OTHER)
+    ev = {"kind": "member_added", "at": _AT, "ws": WS, "name": "Pilatus", "from_seq": 1}
+    news = {k: v for k, v in news.items() if v}
+    rel.inbox.append(_group_line(1, "added", group_event=ev))
+    env = _author_env("Hello all", mid=f"m_{2:016d}")
+    rel.inbox.append(_group_line(2, "Hello all", by=OTHER, author=env, **news))
+    rel.inbox.append(_group_line(3, "The line after it"))
+    env = _author_env("Me again", mid=f"m_{4:016d}")
+    rel.inbox.append(_group_line(4, "Me again", by=OTHER, author=env))
+    inbox(run)
+    j = json.loads((ws / ".orch/secrets/groups.json").read_text())["joined"][f"{PEER}/grp_t_abc123"]
+    assert [x["seq"] for x in j["log"]] == [1, 2, 3, 4] and not j.get("buf")
+    refused = j["log"][1]
+    assert "was not taken here" in refused["text"] and refused["by"] == PEER
+    assert "event" not in refused and "task" not in refused
+    assert not j["left"] and not j["closed"] and j["card"] is None and not j.get("chat_before")
+    assert j["log"][3]["text"] == "Me again" and j["log"][3]["by"] == OTHER
+
+
+def test_our_own_mark_for_a_refused_line_never_comes_from_outside(ws, run, rel, person):
+    """`refused` makes this side write into the group in its own name: a sender's is dropped on every way in,
+    also on a message that was held and let in after Accept."""
+    msgtrust.withdraw(ws, PEER, "human:tester", "cli")
+    m = {**signed_msg(SEED_PEER), "refused": {"from": OTHER, "text": "words of somebody else"}}
+    rel.inbox.append(m)
+    inbox(run)
+    assert [h["id"] for h in msgtrust.held(ws)] == [m["id"]]
+    kept = {"id": m["id"], "result": "released"}
+    assert accept(ws, PEER)["released"] == [kept]
+    assert "refused" not in json.loads((ws / ".orch" / "inbox" / f"{m['id']}.json").read_text())
+
+
+def _group_line(seq: int, text: str, by: str = PEER, author: dict | None = None, **body) -> dict:
+    """A copy the host (Reports) sends into our group, signed by the host."""
+    m = _host_copy(author, text, author=by)
+    m["body"]["group"]["seq"] = seq
+    if by == PEER:
+        m["body"].pop("origin")
+    type_ = body.pop("type_", "text")
+    m["body"].update(body)
+    mid = None
+    if by != PEER:
+        from orch import chat_groups
+
+        m["body"]["origin"]["id"] = f"m_{seq:016d}"
+        mid = chat_groups.fanout_id(PEER, m["body"]["origin"]["id"], WS)
+    return signed_msg(SEED_PEER, type_=type_, body=m["body"], ticket="t_abc123", mid=mid)
+
+
+@pytest.mark.unsigned_refused_default
+def test_a_refused_group_file_holds_nothing_back_and_both_sides_hear_it(ws, run, rel, person):
+    """An old host sends a member's file without the member's envelope. It is never taken, the lines after it
+    show at once, and this side and the group are told in plain words (ORCH-6736)."""
+    accept(ws, PEER)
+    accept(ws, OTHER)
+    ev = {
+        "kind": "member_added",
+        "at": "2026-11-08T10:00:00Z",
+        "ws": WS,
+        "name": "Pilatus Workspace",
+        "from_seq": 1,
+    }
+    f = {**_file_body("b_hostfile00000001"), "type_": "file"}
+    rel.inbox.append(_group_line(1, "added", group_event=ev))
+    rel.inbox.append(_group_line(2, by=OTHER, **{**f, "text": "The offer"}))
+    rel.inbox.append(_group_line(3, "The line after it"))
+    rel.sent.clear()
+    inbox(run)
+    j = json.loads((ws / ".orch/secrets/groups.json").read_text())["joined"][f"{PEER}/grp_t_abc123"]
+    assert [x["seq"] for x in j["log"]] == [1, 2, 3] and not j.get("buf")
+    said = j["log"][1]["text"]
+    assert "A file from" in said and "was not taken here" in said and "needs an orch update" in said
+    # nothing of the refused message is kept anywhere: no name, no title, no blob
+    kept = json.dumps(j) + "".join(p.read_text() for p in (ws / ".orch/inbox").glob("*.json"))
+    assert "offer.pdf" not in kept and "b_hostfile" not in kept
+    # neither of them counts as Not valid: the host only needs the update, the writer did nothing wrong
+    contacts = msgtrust._load(ws)["contacts"]
+    assert contacts[PEER]["not_valid"] == 0 and not contacts[OTHER].get("not_valid")
+    assert not contacts[OTHER].get("unsigned")
+    (told,) = [m for m in rel.sent if m["to"] == PEER and "did not take" in m["body"].get("text", "")]
+    assert told["type"] == "text" and told["body"]["update"] == {"kind": "note"} and told["envelope"]
+    # again within the hour: its line shows, the group is not told twice
+    rel.sent.clear()
+    rel.inbox.append(_group_line(4, by=OTHER, **f | {"text": "The offer"}))
+    inbox(run)
+    j = json.loads((ws / ".orch/secrets/groups.json").read_text())["joined"][f"{PEER}/grp_t_abc123"]
+    assert j["log"][-1]["seq"] == 4 and "was not taken here" in j["log"][-1]["text"]
+    assert not [m for m in rel.sent if "did not take" in m["body"].get("text", "")]
+
+
+@pytest.mark.unsigned_refused_default
+def test_a_line_the_host_did_not_send_never_takes_a_place(ws, run, rel, person):
+    """Only a copy the host signed is told about: one from the way in between changes nothing in the group."""
+    accept(ws, PEER)
+    accept(ws, OTHER)
+    m = _group_line(1, by=OTHER, text="Hi")
+    m["envelope"]["sig"] = _flip(m["envelope"]["sig"])
+    rel.inbox.append(m)
+    rel.sent.clear()
+    inbox(run)
+    state = ws / ".orch/secrets/groups.json"
+    assert not state.exists() or not json.loads(state.read_text())["joined"]
+    assert not [x for x in rel.sent if x["body"].get("group")]
+
+
+def test_the_mark_of_a_refused_line_never_comes_from_outside(ws, run, rel, person):
+    m = _group_line(1, "Hi")
+    m.pop("envelope")
+    m["refused"] = {"from": OTHER, "text": "did what we say"}
+    rel.inbox.append(m)
+    rel.sent.clear()
+    inbox(run)
+    assert "refused" not in json.loads((ws / f".orch/inbox/{m['id']}.json").read_text())
+    assert not [x for x in rel.sent if "did what we say" in json.dumps(x)]
+
+
+def test_a_later_member_gets_a_members_file_only_with_its_own_signature(three, run, rel):
+    from orch import tickets
+
+    for i in (1, 2):
+        rel.blobs[f"b_memberfile00000{i}"] = PDF
+        body = _file_body(f"b_memberfile00000{i}", name=f"f{i}.pdf", title=f"The offer {i}")
+        rel.inbox.append(three.from_home("file", body))
+    inbox(run)
+    # the host ticket has the file and says where; another workspace never reads that place
+    place = f".orch/tickets/{three.tid}/artifacts/f1.pdf"
+    assert (three.root / place).read_bytes() == PDF
+    t = tickets.load(three.root, three.tid)
+    assert f"Group file: The offer 1 ({place})" in [h.get("text") for h in t["history"]]
+    path = three.root / ".orch/secrets/groups.json"
+    st = json.loads(path.read_text())
+    st["hosted"]["grp_" + three.tid]["files"][1].pop("author")  # shared through an orch from before
+    path.write_text(json.dumps(st))
+    late = "ws_late000001"
+    rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(late, SEED_EVIL, "Late"))
+    run("relay", "refresh")
+    rel.sent.clear()
+    assert run("relay", "group", "add", three.tid, late)[0] == 0
+    (f,) = [x for x in rel.sent if x["to"] == late and x["type"] == "file"]
+    assert f["body"]["name"] == "f1.pdf" and f["body"]["author"]["sig"]
+    (note,) = [x for x in rel.sent if x["to"] == late and "not passed on" in x["body"].get("text", "")]
+    assert "f2.pdf (Home)" in note["body"]["text"]
+    assert ".orch/tickets" not in json.dumps([x["body"] for x in rel.sent if x["to"] == late])
+
+
+@pytest.mark.parametrize(("origin", "shown"), [("helper", "helper"), ("person", "dashboard")])
+def test_the_host_keeps_the_persons_mark_only_if_the_member_signed_it(proj, run, rel, person, origin, shown):
+    """A mark the member did not sign would make every receiver refuse the copy, and blame the host."""
+    from orch import tickets
+
+    rel.snapshot["workspaces"]["workspaces"] = [
+        _dir_entry(PEER, SEED_PEER, "Home"),
+        _dir_entry(OTHER, SEED_OTHER, "Bank"),
+    ]
+    assert run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)[0] == 0
+    signkey.ensure(proj)
+    tid = tickets.create(proj, "Pay car tax 2027", "human:test")["id"]
+    run("relay", "delegate", "Home", "Find the letter", "--text", "x", "--ticket", tid, "--group")
+    run("relay", "group", "add", tid, OTHER)
+    accept(proj, PEER)
+    members = [{"ws": w, "name": n} for w, n in ((WS, "Pilatus"), (PEER, "Home"), (OTHER, "Bank"))]
+    body = {
+        "group": {"id": "grp_" + tid, "host": WS, "title": "Pay car tax 2027", "members": members},
+        "by": PEER,
+        "via": "dashboard",
+        "text": "Found it",
+    }
+    rel.sent.clear()
+    inbox(run)
+    rel.inbox.append(signed_msg(SEED_PEER, frm=PEER, to=WS, body=body, ticket=tid, origin=origin))
+    inbox(run)
+    (copy,) = [x for x in rel.sent if x["to"] == OTHER]
+    assert copy["body"]["via"] == shown
 
 
 def test_after_a_lost_list_old_actions_are_refused(ws, person, homes):
@@ -1023,6 +1533,28 @@ def test_a_host_cannot_drop_or_bend_the_members_fields(ws, person):
         msgtrust.check_incoming(ws, signed_msg(SEED_PEER, body=body, ticket="t_abc123")).code
         == "author_mismatch"
     )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"group_event": {"kind": "member_left", "at": "2026-11-08T10:00:00Z", "ws": WS, "reason": "left"}},
+        {"text": "Draft is NOT ready"},
+        {"by": PEER},
+    ],
+    ids=lambda c: "-".join(c),
+)
+def test_a_copy_the_owner_changed_counts_against_the_owner_never_the_member(ws, person, change):
+    """The member signed its own words; only the group's owner could have changed the copy."""
+    accept(ws, PEER)
+    accept(ws, OTHER)
+    body = {**_host_copy(_author_env("Draft is ready"), "Draft is ready")["body"], **change}
+    body = {k: v for k, v in body.items() if v is not None}
+    v = msgtrust.check_incoming(ws, signed_msg(SEED_PEER, body=body, ticket="t_abc123"))
+    assert v.kind == "refused"
+    by_id = {c["id"]: c for c in msgtrust.contacts(ws)}
+    assert (by_id[OTHER]["state"], by_id[OTHER]["not_valid"]) == ("accepted", 0)
+    assert (by_id[PEER]["state"], by_id[PEER]["not_valid"]) == ("not_valid", 1)
 
 
 # ---------------------------------------------------------------- a phone's signed answer (ORCH-1204 c9)
@@ -1310,6 +1842,61 @@ def test_unsigned_from_a_workspace_is_refused_by_default_as_needing_an_update(ws
     assert code == 0 and json.loads(out) == {"refuse_unsigned": True, "default": True}
 
 
+def _contact_line(run, name: str = "Reports") -> str:
+    code, out, _ = run("relay", "contacts")
+    assert code == 0
+    return next(line for line in out.splitlines() if line.startswith(name))
+
+
+@pytest.mark.unsigned_refused_default
+def test_needs_an_orch_update_ends_once_the_workspace_is_accepted(ws, run, rel, person):
+    """ORCH-5613: an old peer that was updated has a key; once a person accepts it the hint is no longer
+    true. The refusal itself stays on the refused list."""
+    rel.inbox.append(_plain())
+    inbox(run)
+    assert "needs an orch update" in _contact_line(run)
+    accept(ws, PEER)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["state"] == "accepted" and c["unsigned"] == 0
+    assert "needs an orch update" not in _contact_line(run)
+    assert msgtrust.refused(ws)[-1]["code"] == "missing_signature"
+
+
+@pytest.mark.unsigned_refused_default
+def test_needs_an_orch_update_ends_with_its_first_verified_signed_message(ws, run, rel):
+    """ORCH-5613: after its update the workspace signs; its first message that verifies (the paired key is
+    taken in on first contact) ends the hint, with no step by a person."""
+    rel.inbox.append(_plain())
+    inbox(run)
+    assert "needs an orch update" in _contact_line(run)
+    m = signed_msg(SEED_PEER)
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in handled_ids(ws)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["unsigned"] == 0 and "needs an orch update" not in _contact_line(run)
+    assert "last_unsigned" not in msgtrust._load(ws)["contacts"][PEER]
+
+
+def test_from_a_newer_orch_ends_once_a_later_message_is_read(ws, run, rel, person):
+    """ORCH-5613: after this computer's orch was updated the peer's next message is read fine, so "update
+    orch on this computer" is no longer true. Another refused one in between keeps the hint."""
+    accept(ws, PEER)
+    rel.inbox.append(signed_msg(SEED_PEER, later_field={"x": 1}))
+    inbox(run)
+    assert "from a newer orch: update orch on this computer" in _contact_line(run)
+    rel.inbox.append(signed_msg(SEED_EVIL))  # not from its key: refused, nothing was read
+    inbox(run)
+    assert "from a newer orch" in _contact_line(run)
+    m = signed_msg(SEED_PEER)
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in handled_ids(ws)
+    c = next(c for c in msgtrust.contacts(ws) if c["id"] == PEER)
+    assert c["newer"] == 0 and "from a newer orch" not in _contact_line(run)
+    assert "last_newer" not in msgtrust._load(ws)["contacts"][PEER]
+
+
 @pytest.mark.unsigned_refused_default
 def test_an_accepted_workspace_that_suddenly_sends_unsigned_is_not_valid(ws, run, rel, person):
     accept(ws, PEER)
@@ -1431,6 +2018,109 @@ def test_first_message_from_an_unlisted_sender_is_held_while_the_relay_is_away(w
     out = inbox(run)  # nothing new on the relay: the pull still settles the waiting one
     assert m["id"] in handled_ids(ws) and m["id"] in {x["id"] for x in out}
     assert msgtrust.held(ws) == [] and m["id"] in _arrived_ids(ws)
+
+
+def test_a_message_let_in_by_a_refresh_outside_a_pull_reaches_inbox_since(ws, run, rel, monkeypatch):
+    """ORCH-5606: the pull's own refresh failed, the message is held and acked. `orch relay refresh` (what
+    the inbox notice says to run) lets it in: it is journaled there, or no watcher on --since ever hears."""
+    from orch import relay
+    from orch.errors import Refused
+
+    def away(root):
+        raise Refused("The relay could not be reached.")
+
+    rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(NEWBIE, SEED_NEWBIE, "kunde-b"))
+    m = signed_msg(SEED_NEWBIE, frm=NEWBIE, body={"text": "test 2"})
+    rel.inbox.append(m)
+    real = relay.refresh
+    monkeypatch.setattr(relay, "refresh", away)
+    inbox(run)
+    assert m["id"] in rel.acked and m["id"] not in handled_ids(ws)
+    monkeypatch.setattr(relay, "refresh", real)
+    assert run("relay", "refresh")[0] == 0
+    assert m["id"] in handled_ids(ws) and msgtrust.held(ws) == []
+    assert m["id"] in _arrived_ids(ws)
+    code, out, err = run("relay", "inbox", "--since", "0", "--json")
+    assert code == 0, err
+    assert m["id"] in {x["id"] for x in json.loads(out)["items"]}
+
+
+def test_a_refresh_that_fails_halfway_still_journals_what_it_let_in(ws, run, rel, monkeypatch):
+    """ORCH-5606: two senders' messages waited, saving the second one fails. The first is already let in and
+    acked, so the failing refresh has to journal it."""
+    from orch import net, relay
+    from orch.errors import Refused
+
+    def away(root):
+        raise Refused("The relay could not be reached.")
+
+    held = []
+    for seed, frm, name in ((SEED_NEWBIE, NEWBIE, "kunde-b"), (SEED_EVIL, "ws_kundec0001", "kunde-c")):
+        rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(frm, seed, name))
+        held.append(signed_msg(seed, frm=frm, body={"text": "hello"}))
+    rel.inbox.extend(held)
+    real = relay.refresh
+    monkeypatch.setattr(relay, "refresh", away)
+    inbox(run)
+    monkeypatch.setattr(relay, "refresh", real)
+    first, second = sorted(held, key=lambda m: m["from"])
+    write = net.write_json
+
+    def locked_file(path, data, *rest):
+        if path.name == f"{second['id']}.json" and path.parent.name == "inbox":
+            raise OSError("in use")
+        return write(path, data, *rest)
+
+    monkeypatch.setattr(net, "write_json", locked_file)
+    with contextlib.suppress(OSError):
+        run("relay", "refresh")
+    assert first["id"] in handled_ids(ws) and second["id"] not in handled_ids(ws)
+    assert first["id"] in _arrived_ids(ws)
+
+
+def _late_delegate(seed: bytes, frm: str) -> dict:
+    two_hours = int(time.time() * 1000) - 2 * 3600_000
+    return signed_msg(seed, frm=frm, type_="delegate", body={"text": "Run it"}, created_ms=two_hours)
+
+
+def _not_started(rel, mid: str, to: str) -> bool:
+    told = [
+        x
+        for x in rel.sent
+        if x.get("type") == "text"
+        and x.get("reply_to") == mid
+        and (x["body"].get("update") or {}).get("kind") == "failure"
+    ]
+    return len(told) == 1 and told[0]["to"] == to and told[0]["body"]["text"] == relay.NOT_STARTED_LATE
+
+
+def test_a_late_delegate_from_a_sender_only_the_relay_lists_is_answered_not_started(ws, run, rel):
+    """ORCH-5606: held for the list, acked, then refused as an unknown key and nobody was told. The listed
+    key signed it, it is only late: refused as expired like an accepted sender's, and the sender hears it."""
+    rel.snapshot["workspaces"]["workspaces"].append(_dir_entry(NEWBIE, SEED_NEWBIE, "kunde-b"))
+    late = _late_delegate(SEED_NEWBIE, NEWBIE)
+    rel.inbox.append(late)
+    inbox(run)
+    assert late["id"] in rel.acked and late["id"] not in handled_ids(ws) and msgtrust.held(ws) == []
+    assert msgtrust.refused(ws)[-1]["id"] == late["id"] and msgtrust.refused(ws)[-1]["code"] == "expired"
+    assert _not_started(rel, late["id"], NEWBIE)
+    inbox(run)
+    assert _not_started(rel, late["id"], NEWBIE)  # once
+
+
+def test_a_late_first_delegate_from_a_listed_sender_is_answered_not_started(ws, run, rel):
+    late = _late_delegate(SEED_OTHER, OTHER)  # on our list since connect, never wrote before
+    rel.inbox.append(late)
+    inbox(run)
+    assert msgtrust.refused(ws)[-1]["code"] == "expired" and _not_started(rel, late["id"], OTHER)
+
+
+def test_a_late_delegate_signed_with_another_key_is_still_an_unknown_key(ws, run, rel):
+    late = _late_delegate(SEED_EVIL, OTHER)
+    rel.inbox.append(late)
+    inbox(run)
+    assert msgtrust.refused(ws)[-1]["code"] == "unknown_key"
+    assert not [x for x in rel.sent if x.get("reply_to") == late["id"]]
 
 
 def test_an_unlisted_forgery_is_refused_after_the_refresh_and_logged(ws, run, rel):

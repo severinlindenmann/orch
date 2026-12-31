@@ -12,6 +12,8 @@ arrives as `orch.msg/2`. This module is the thin part that is new; everything el
 - a phone's decision (`decide`) answers the same allow question a dashboard click answers.
 - out: `sync` tells the phones the state of each command (waiting, allowed, started, finished, failed, not
   allowed, no longer needed) and every Always given or taken back, as `state` messages.
+- Stop from a phone (`stop_run`, ORCH-5928): the run the phone names ends at once, without a card, for a
+  person who may start work here.
 - Take back from a phone (`phone_ends_always`): a paired phone whose person may decide here asks; this
   workspace keeps the grant and takes it back itself (grants.end_as).
 
@@ -31,7 +33,7 @@ import time
 from pathlib import Path
 
 from orch import net, tickets
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 
 SCHEMA_V2 = "orch.msg/2"
 TAKES = (
@@ -66,6 +68,10 @@ SEND_MAX = 20  # state messages per pull
 BACK_OFF = 3600  # seconds without a send after the relay said the phones do not read v2 yet
 BEHIND_MAX = 3  # passes a command state may meet a newer one on the relay (409) before the relay's stands
 TAKEN_BACK = "Always was taken back"
+PUT_ASIDE = "Put aside in the workspace"
+NO_TICKET = "Its ticket was closed before it could start"
+STOP = "stop_ticket"
+NOT_RUNNING = "The helper had already finished"
 NOT_ITS_CHAT = "That chat is not the chat of this ticket: send it from the ticket's own chat"
 _SENDER = re.compile(r"(ws_[a-z0-9]{10}|ph_[a-z0-9]{10})")
 
@@ -114,7 +120,7 @@ def params_sha(m: dict) -> str:
     """SHA-256 of the canonical JSON of what an Allow is bound to (§5.3, validate.py ms_params_sha)."""
     c = m["command"]
     p = {"subtype": m["subtype"], "target": c["target"], "chat": m["chat"]}
-    for k in ("title", "task", "ticket", "members", "limits"):
+    for k in ("title", "task", "ticket", "members", "limits", "run"):
         if k in c:
             p[k] = c[k]
     raw = json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -269,6 +275,87 @@ def receive(root: Path, m: dict) -> tuple[dict | None, str]:
     v1 = _v1(m, own)
     net.write_json(root / ".orch" / "inbox" / f"{mid}.json", v1)  # the allow path reads it from here
     return v1, ""
+
+
+def is_stop(m: dict) -> bool:
+    return is_command(m) and m.get("subtype") == STOP
+
+
+def stop_run(root: Path, m: dict) -> str:
+    """A phone's Stop (message-standard.md §5.7): ends exactly the run it names, when the phone's person may
+    start work here. Never a question, never an Always. The record says how it went and `sync` tells the
+    phones. Called outside relay.lock (ending a helper takes seconds). The same Stop again changes nothing:
+    its run is gone. Returns a plain note; bad input never raises."""
+    from orch import relay, runs, runs_live
+
+    own = _own(root)
+    cmd = m.get("command") if isinstance(m.get("command"), dict) else {}
+    frm, run = str(m.get("from", "")), str(cmd.get("run") or "")
+    if own is None or m.get("to") != own or cmd.get("target") != own:
+        return "a command for another workspace: not used"
+    if not relay.from_device(root, m):
+        return "a Stop that is not from a phone of this workspace: not used"
+    try:
+        sha = params_sha(m)
+    except (KeyError, TypeError, ValueError):
+        return "a command this workspace could not read"
+    if cmd.get("params_sha256") != sha or not run:
+        return "a command whose content does not fit its check: not used"
+    by, no = "orch", None
+    try:
+        by, _ = _phone(root, m, "start")
+    except Refused as e:
+        no = str(e)
+    tid = _own_open_ticket(root, own, cmd.get("ticket"))
+    with lock(root):
+        d = _load(root)
+        rec = d["runs"].get(_key(m))
+        if rec is not None and rec.get("sha") != sha:
+            return "the same command came again with other content: not used"
+        if rec is None:
+            rec = d["runs"][_key(m)] = {
+                "id": str(m["id"]),
+                "sender": frm,
+                "action": STOP,
+                "sha": sha,
+                "chat": m.get("chat"),
+                "ticket": tid,
+                "title": "Stop the helper",
+                "state": "received",
+                "rev": 0,
+                "told": 0,
+                "at": tickets.now(),
+            }
+        if rec["state"] == "received":
+            now = runs.read(root, tid) if tid else None
+            if no:
+                _move(rec, "refused", by="orch", where="orch", reason=no)
+            elif tid is None:
+                _move(rec, "expired", by="orch", where="orch", reason="That ticket is not open here")
+            elif not _chat_fits(root, rec):
+                _move(rec, "expired", by="orch", where="orch", reason=NOT_ITS_CHAT)
+            elif not now or now.get("run") != run:
+                _move(rec, "expired", by="orch", where="orch", reason=NOT_RUNNING)
+            else:
+                _move(rec, "allowed", by=by, where="phone")
+                _move(rec, "started")
+        go = rec["state"] == "started"
+        _save(root, d)
+    if not go:
+        return f"a Stop that is {WORDS[rec['state']]}"
+    # the helper first: a slow relay never holds the Stop back (the caller tells the phones after it)
+    try:
+        ended = runs_live.stop(root, tid, hold=True, run=run)
+    except Exception as e:  # noqa: BLE001 - the phone always hears how it ended
+        why = str(e)[:200] or "The helper could not be stopped"
+        note(root, m, "failed", by="orch", where="orch", reason=why)
+        return "the helper could not be stopped"
+    # not ended: it finished by itself between the two looks, so the phone's Stop came true all the same.
+    # A second reader of the same message finds the record moved: one line in the history.
+    if note(root, m, "finished", by=by, where="phone") and ended:
+        with contextlib.suppress(Refused, OSError, ValueError):
+            tickets.log(root, tid, "Stopped the helper from the phone", by)
+    return f"stopped the helper on {tid}"
 
 
 def _members(v, own: str) -> list[str]:
@@ -432,8 +519,11 @@ def start(root: Path, msg: dict) -> bool:
 
 
 def started(root: Path, msg: dict, tid: str | None) -> None:
-    """Remember the ticket the command became, so its end can be told (finished / failed)."""
+    """Remember the ticket the command became, so its end can be told (finished / failed). A start that
+    made no ticket (the ticket was closed meanwhile) has failed: nothing would ever end it (ORCH-5611)."""
     if not tid:
+        if not is_open_chat(root, msg):  # an open_chat tells its own reason (open_chat_done)
+            note(root, msg, "failed", by="orch", where="orch", reason=NO_TICKET)
         return
     with lock(root):
         d = _load(root)
@@ -475,7 +565,8 @@ def _phone(root: Path, m: dict, action: str = "allow"):
 def decide(root: Path, m: dict) -> str:
     """A phone's v2 decision on a waiting command: it answers the command's allow question as that phone's
     person (the same question a dashboard click answers; relay.apply_allow_answers then applies it with its
-    own checks). Returns a plain note; bad input never raises."""
+    own checks). Returns a plain note; bad input never raises. Only a busy ticket raises (LockBusy): the
+    caller leaves the message for its next pull."""
     from orch import onesend, people, relay
 
     dec = m.get("decision") if isinstance(m.get("decision"), dict) else {}
@@ -498,7 +589,7 @@ def decide(root: Path, m: dict) -> str:
                         "refused",
                         by="orch",
                         where="orch",
-                        reason=onesend.not_accepted(f"refused: {e}"),
+                        reason=onesend.not_accepted(f"refused: {e}", onesend._where_of(m)),
                     )
                     _save(root, d)
         return f"a decision that is not used: {e}"
@@ -545,6 +636,8 @@ def decide(root: Path, m: dict) -> str:
     try:
         with people.acting(who):
             tickets.answer(root, t["id"], q["id"], label, by, "phone")
+    except LockBusy:
+        raise  # the ticket is busy, not refused: the decision is not used up, the next pull applies it
     except Refused as e:
         _forget_scope(root, rec)  # the answer was not taken: its scope must not serve a later Always
         return f"a decision that could not be used: {relay.clean_untrusted(str(e), 200)}"
@@ -697,13 +790,29 @@ def grant_wire(g: dict, own: str) -> dict | None:
     return out
 
 
+def _closed_allow_tickets(root: Path) -> set[str]:
+    """The ids of the messages whose Allow ticket is closed (Done or Won't do). Its question is never
+    applied then (relay.apply_allow_answers), so a command still waiting on it waits for nothing."""
+    out: set[str] = set()
+    with contextlib.suppress(Refused, OSError, ValueError):
+        for t in tickets.list_all(root):
+            r = t.get("ext", {}).get("relay") if isinstance(t.get("ext"), dict) else None
+            if isinstance(r, dict) and r.get("allow_message") and t.get("status") in tickets.CLOSED:
+                out.add(str(r["allow_message"]))
+    return out
+
+
 def _settle(root: Path, d: dict) -> None:
     """What time and the tickets changed since the last look: a waiting command whose end passed is no longer
-    needed; a started one whose ticket reached Review or Done is finished, a dropped one failed."""
+    needed, and one whose Allow ticket the person closed without an answer is not allowed (ORCH-5611); a
+    started one whose ticket reached Review or Done is finished, a dropped one failed."""
     now = tickets.now()
+    closed = _closed_allow_tickets(root) if any(r.get("state") in OPEN for r in d["runs"].values()) else ()
     for rec in d["runs"].values():
         if rec.get("state") in OPEN and _late(rec, now):
             _move(rec, "expired", by="orch", where="orch", reason="It was not answered in time")
+        elif rec.get("state") in OPEN and rec.get("id") in closed:
+            _move(rec, "refused", where="workspace", reason=PUT_ASIDE)
         elif rec.get("state") == "started" and rec.get("ticket_here"):
             try:
                 status = tickets.load(root, rec["ticket_here"]).get("status")
@@ -898,23 +1007,26 @@ def options(root: Path, msg: dict) -> list[str]:
     return ["Allow this task", f"Always allow tasks from {who or 'this workspace'}{where}", "Decline"]
 
 
-def question_text(root: Path, msg: dict) -> str:
-    """The card's words: the exact action, who asks, the title and the full task (§5.3)."""
+def question_text(root: Path, msg: dict, tid: str) -> str:
+    """The card's words: the exact action, who asks, the title and the full task (§5.3). `tid`: the card's
+    ticket, which keeps a task too long for the card in full (ORCH-5278)."""
     from orch import relay
 
     b = msg.get("body", {})
     peer = peer_name(root, msg)
     rec = record(root, msg) or {}
     if rec.get("action") == "open_chat":
-        return _open_chat_text(root, msg, rec, peer)
+        return _open_chat_text(root, msg, rec, peer, tid)
     does = "start a ticket here" if msg.get("type") == "start" else "make a ticket here"
     if rec.get("ticket"):
         does = "start a ticket that is already here"
     title = relay._task_of(msg)
-    task = relay.clean_untrusted(str(b.get("text") or ""), 600)
+    task, whole = relay.short_words(root, tid, msg["id"], b.get("text"), 600, lines=True)
     text = f"{peer[:1].upper()}{peer[1:]} wants to {does}: {title}"
     if task and task != title:
         text += f'\n\nTask: "{task}"'
+    if whole:
+        text += f"\n\n({relay.shortened(whole)})"
     text += (
         "\n\nIf you allow it, a helper here works on it as a ticket, with this workspace's files and tools."
     )
@@ -950,7 +1062,7 @@ def _names(root: Path, ids: list[str]) -> str:
     return ", ".join(n or "a workspace" for n in names)
 
 
-def _open_chat_text(root: Path, msg: dict, rec: dict, peer: str) -> str:
+def _open_chat_text(root: Path, msg: dict, rec: dict, peer: str, tid: str) -> str:
     """The card of an open_chat: who asks, the exact change (a new chat here, or who joins which chat), the
     title and the full text (§5.3)."""
     from orch import relay
@@ -965,9 +1077,11 @@ def _open_chat_text(root: Path, msg: dict, rec: dict, peer: str) -> str:
         text = f"{peer[:1].upper()}{peer[1:]} wants to open a chat here: {title}"
         after = "If you allow it, a new chat starts here and a helper here answers in it"
         after += f", with {who} in it too." if who else "."
-    task = relay.clean_untrusted(str(b.get("text") or ""), 600)
+    task, whole = relay.short_words(root, tid, msg["id"], b.get("text"), 600, lines=True)
     if task and task != title:
         text += f'\n\nText: "{task}"'
+    if whole:
+        text += f"\n\n({relay.shortened(whole)})"
     return text + "\n\n" + after
 
 
@@ -1009,6 +1123,26 @@ def open_chat_done(root: Path, msg: dict, tid: str | None) -> None:
         note(root, msg, "finished", by="orch", where="orch")
 
 
+INTERRUPTED = "Interrupted"
+
+
+def _fail_interrupted(root: Path) -> None:
+    """An open_chat is started and ended in one step under relay.lock (relay.done). One still `started`
+    while nobody holds that lock was cut off after its start (a crash, a file that could not be written):
+    it becomes failed and is never run again by itself (message-standard.md §6.4, ORCH-5606)."""
+    from orch import relay
+
+    with relay.locked(root), lock(root):
+        d = _load(root)
+        moved = [
+            _move(r, "failed", by="orch", where="orch", reason=INTERRUPTED)
+            for r in d["runs"].values()
+            if r.get("action") == "open_chat" and r.get("state") == "started"
+        ]
+        if any(moved):
+            _save(root, d)
+
+
 def run_allowed(root: Path) -> list[str]:
     """An open_chat that is allowed (the person's Allow, or an Always) is done by orch at once: no helper
     has to pick it up. Returns the ids done. Called by every relay pull, outside relay.lock."""
@@ -1016,6 +1150,7 @@ def run_allowed(root: Path) -> list[str]:
 
     if not _path(root).exists() or _linked(root):
         return []
+    _fail_interrupted(root)
     with lock(root):
         d = _load(root)
         ids = [

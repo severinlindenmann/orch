@@ -4,6 +4,7 @@
 // The window: orch starts the sign-in and shows its link; a code the page shows is pasted once and goes straight to the
 // tool; a new key is typed hidden and goes to orch's key store. Nothing here is kept, logged or shown again.
 // Words: docs/wording.md (Renew, Replace, Needs renewing). Mockup: proposals/login-warning (3a-3e).
+'use strict';
 
 const RENEW_POLL_MS = 1500;
 const RENEW_AGAIN = 'That code was not taken. Copy the whole code from the sign-in page and paste it again.';
@@ -42,10 +43,10 @@ function renewDone(body, actions, item, answer, d) {
   done.focus();
 }
 
-function renewFailed(body, actions, text, retry) {
+function renewFailed(body, actions, text, retry, cancel) {
   body.replaceChildren(h('div', {className:'banner error', role:'alert'}, h('p', {className:'grow'}, text)));
   const again = button('Try again', 'primary', retry);
-  actions.replaceChildren(again);
+  actions.replaceChildren(cancel, again);
   again.focus();
 }
 
@@ -73,7 +74,8 @@ function renewLogin(item) {
     body.dataset.link = link;
     const open = h('a', {className:'btn primary', href:link, target:'_blank', rel:'noopener noreferrer'}, 'Open the sign-in page');
     open.addEventListener('click', () => { opened = true; showCode(link); });
-    const copy = button('Copy link', 'ghost', () => window.UI?.copy ? window.UI.copy(link) : null);
+    // a copied link is opened somewhere else (another browser or device): the code it shows is pasted here too
+    const copy = button('Copy link', 'ghost', () => { if (window.UI?.copy) window.UI.copy(link); opened = true; showCode(link); });
     body.replaceChildren(
       h('p', {className:'muted'}, `orch started the ${item.label} sign-in. Open the link and sign in with your account. orch never sees or keeps your password.`),
     );
@@ -115,7 +117,7 @@ function renewLogin(item) {
     if (a.state === 'done') { ended = true; renewDone(body, actions, item, a, d); return; }
     if (a.state === 'failed' || a.state === 'stopped' || a.state === 'none') {
       ended = true;
-      renewFailed(body, actions, 'The sign-in did not finish. Nothing was changed.', begin);
+      renewFailed(body, actions, 'The sign-in did not finish. Nothing was changed.', begin, cancel);
       return;
     }
     if (a.link) link = a.link;
@@ -129,7 +131,7 @@ function renewLogin(item) {
     showWaiting();
     const r = await renewCall('logins.renew', {name:item.name});
     if (!d.open) return;
-    if (!r.ok) { ended = true; renewFailed(body, actions, r.text, begin); return; }
+    if (!r.ok) { ended = true; renewFailed(body, actions, r.text, begin, cancel); return; }
     if (r.answer.state === 'link' && r.answer.link) showLink(r.answer.link);
     stop();
     timer = setTimeout(tick, RENEW_POLL_MS);
@@ -167,35 +169,35 @@ function renewKey(item) {
   input.focus();
 }
 
-// A workspace check file that waits for the person (#1549): what it runs, in full, then one Approve click. The click
+// A workspace check file that waits for the person (#1549): what it runs, in full, then one Allow click. The click
 // sends the content hash the person saw (`orch checks approve <name> --hash <h>`, the CLI's own path); a file that
 // changed since is refused and the window says so.
 function approveCheck(item) {
   const name = String(item.label || item.name);
-  const {d, actions} = dialog(`Approve the ${name} check?`, RENEW_DIALOG);
+  const {d, actions} = dialog(`Allow the ${name} check?`, RENEW_DIALOG);
   const cmd = window.UI?.commandCopy ? window.UI.commandCopy(item.runs, {lead:'orch runs this to see whether it works:', dataKey:'approve-runs-' + item.name})
     : h('p', {className:'meta'}, 'orch runs this to see whether it works: ' + item.runs);
   const body = h('div', {className:'stack'},
-    h('p', {className:'muted'}, item.approve === 'changed' ? 'This check changed since you last approved it.' : 'This check is new in this workspace.'),
+    h('p', {className:'muted'}, item.approve === 'changed' ? 'This check changed since you last allowed it.' : 'This check is new in this workspace.'),
     cmd,
     h('p', {className:'meta'}, 'From now on orch runs it by itself every so often. If the check file changes, it waits for you again.'));
-  const go = button('Approve', 'primary', async () => {
+  const go = button('Allow', 'primary', async () => {
     go.disabled = true;
     const r = await approveCall(item);
     if (!d.open) return;
     if (!r.ok) {
-      // the file changed since the page read it (or orch refused): nothing was approved; the row is read again so
-      // the next Approve shows what the file says now
+      // the file changed since the page read it (or orch refused): nothing was allowed; the row is read again so
+      // the next Allow shows what the file says now
       const changed = /changed since|content you looked at/i.test(r.text);
       body.replaceChildren(h('div', {className:'banner error', role:'alert'}, h('p', {className:'grow'},
-        changed ? 'The check changed after this page showed it. Nothing was approved. Open Approve again to see what it runs now.' : r.text)));
+        changed ? 'The check changed after this page showed it. Nothing was allowed. Open Allow again to see what it runs now.' : r.text)));
       const close = button('Close', 'primary', () => window.orch.close(d));
       actions.replaceChildren(close);
       close.focus();
       if (changed) approveCall(null);
       return;
     }
-    body.replaceChildren(h('div', {className:'banner success', role:'status'}, h('p', {className:'grow'}, `Approved. orch checks ${name} from now on.`)));
+    body.replaceChildren(h('div', {className:'banner success', role:'status'}, h('p', {className:'grow'}, `Allowed. orch checks ${name} from now on.`)));
     const done = button('Done', 'primary', () => window.orch.close(d));
     actions.replaceChildren(done);
     done.focus();
@@ -221,14 +223,23 @@ async function approveCall(item) {
   }
 }
 
-// The button for one row (state.logins.items): Approve for a check file that waits for the person. opts.quiet: the row works (a ghost button); opts.key: a stable key.
+// ORCH-6586: a person who may not renew gets one short sentence in the button's place: who can do it. null for the owner.
+function renewAsk(item, key) {
+  if (!item || !window.orchLogin?.may || window.orchLogin.may('logins.renew')) return null;
+  const what = window.DashHelpers?.needApprove?.(item) ? 'allow this check' : item.key ? 'replace the key' : window.DashHelpers?.needNever?.(item) ? 'sign in' : 'sign in again';
+  return h('p', {className:'meta', 'data-key':key ? key + '-ask' : null, 'data-ask-owner':''}, 'Ask the owner to ' + what + '.');
+}
+
+// The button for one row (state.logins.items): Allow for a check file that waits for the person. opts.quiet: the row works (a ghost button); opts.key: a stable key.
 function renewButton(item, opts = {}) {
   if (!item || typeof item.name !== 'string' || typeof snapshot !== 'undefined' && snapshot) return null;
+  const ask = opts.quiet || !(item.key || item.renew || window.DashHelpers?.needApprove?.(item)) ? null : renewAsk(item, opts.key);
+  if (ask) return ask;
   if (window.DashHelpers?.needApprove?.(item)) {
-    const ok = button('Approve', (opts.quiet ? 'ghost' : 'primary') + ' sm', () => approveCheck(item));
+    const ok = button('Allow', (opts.quiet ? 'ghost' : 'primary') + ' sm', () => approveCheck(item));
     ok.dataset.approve = item.name;
     if (opts.key) ok.dataset.key = opts.key;
-    ok.setAttribute('aria-label', `Approve the ${item.label} check`);
+    ok.setAttribute('aria-label', `Allow the ${item.label} check`);
     return ok;
   }
   const kind = item.key ? 'replace' : item.renew ? 'renew' : null;
@@ -248,7 +259,7 @@ function renewButton(item, opts = {}) {
 // page's one filled button. Usage (a framed add-on page) links to #sign-in, which opens the same window here.
 function signInAction(item, key, look = 'outline') {  // look: Home's Start here card fills it while it is the next step (ORCH-4898)
   if (!item || typeof snapshot !== 'undefined' && snapshot) return null;
-  const own = renewButton(item, {key, look});
+  const own = renewButton(item, {key, look}) || renewAsk(item, key);
   if (own) return own;
   // its own key (<key>-sign-in, as before): a row and its link never share one (s-home-blocked-first)
   const a = h('a', {className:'btn ' + look + ' sm', href:'#settings/helper', 'data-key':key ? key + '-sign-in' : null}, item.state === 'renew' ? 'Sign in' : 'See what to fix');

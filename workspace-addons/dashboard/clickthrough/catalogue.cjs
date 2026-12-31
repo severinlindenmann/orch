@@ -17,7 +17,7 @@ const WEB = path.join(SRC, 'web');
 const FEATURES = path.join(__dirname, 'features');
 
 // Router kinds that are not a page of their own: `page`, `addon` and `live` show an add-on's own page in a frame
-// (each add-on tests its page itself, e.g. e2e/focus_insights_smoke.cjs).
+// (each add-on tests its page itself, e.g. e2e/dash_usage_work.cjs).
 const ADDON_FRAMES = new Set(['page', 'addon', 'live']);
 
 const read = f => fs.readFileSync(f, 'utf8');
@@ -34,6 +34,7 @@ function serverOps() {
   }
   const acts = read(path.join(SRC, 'actions.py'));
   for (const m of acts.matchAll(/op == "([a-z][a-z0-9_.-]*)"/g)) ops.add(m[1]);
+  for (const m of acts.matchAll(/^OPS\["([a-z][a-z0-9_.-]*)"\]\s*=/gm)) ops.add(m[1]);
   for (const m of acts.matchAll(/op in \(([^)]*)\)/g)) for (const k of m[1].matchAll(/"([a-z][a-z0-9_.-]*)"/g)) ops.add(k[1]);
   const srv = read(path.join(SRC, 'server.py'));
   for (const m of srv.matchAll(/body\.get\("op"\) == "([a-z][a-z0-9_.-]*)"/g)) ops.add(m[1]);

@@ -47,11 +47,13 @@ def track(memory: dict, found: list, at: datetime) -> None:
     """Add what every subscription used since the last look to this hour's bucket (memory["today"]).
 
     A window that started again (a new reset time, or use that went down) counts its new use from 0. A first look
-    of an account only remembers where it stands."""
+    of an account only remembers where it stands. Each subscription's own use is kept beside the sum, under
+    "<key>|<window>", with the time it was first counted in "each" (ORCH-5930)."""
     today = memory.get("today") if isinstance(memory.get("today"), dict) else {}
     last = today.get("last") if isinstance(today.get("last"), dict) else {}
     hours = today.get("hours") if isinstance(today.get("hours"), dict) else {}
     since = today.get("since") if isinstance(today.get("since"), str) else switching._iso(at)
+    each = today.get("each") if isinstance(today.get("each"), dict) else {}
     bucket = hours.setdefault(_hour(at), {})
     for f in found or []:
         if getattr(f, "disabled", False):
@@ -61,6 +63,7 @@ def track(memory: dict, found: list, at: datetime) -> None:
                 continue
             k = f"{f.key}|{name}"
             before = last.get(k)
+            each.setdefault(k, switching._iso(at))
             pct = float(w.pct)
             if isinstance(before, list) and len(before) == 2 and isinstance(before[0], (int, float)):
                 if before[1] == w.resets_at and pct >= before[0]:
@@ -69,6 +72,7 @@ def track(memory: dict, found: list, at: datetime) -> None:
                     went = pct  # started again: what is used of the new window is all new
                 if went > 0:
                     bucket[name] = round(float(bucket.get(name, 0.0)) + went, 4)
+                    bucket[k] = round(float(bucket.get(k, 0.0)) + went, 4)
             last[k] = [pct, w.resets_at]
     cutoff = _hour(at - timedelta(hours=DAY_HOURS))
     hours = {h: v for h, v in hours.items() if isinstance(v, dict) and h > cutoff}
@@ -77,7 +81,24 @@ def track(memory: dict, found: list, at: datetime) -> None:
             since = switching._iso(at - timedelta(hours=DAY_HOURS))
     except ValueError:
         since = switching._iso(at)
-    memory["today"] = {"since": since, "last": last, "hours": hours}
+    memory["today"] = {"since": since, "last": last, "hours": hours, "each": each}
+
+
+def week_per_hour(memory: dict, key: str, at: datetime) -> float | None:
+    """Percent of its week this one subscription used per hour over the last day (ORCH-5930); None when it was
+    counted for under MIN_HOURS."""
+    today = memory.get("today") if isinstance(memory, dict) and isinstance(memory.get("today"), dict) else {}
+    k = f"{key}|week"
+    try:
+        span = (at - store.to_time(str((today.get("each") or {}).get(k)))).total_seconds() / 3600
+    except ValueError:
+        return None
+    span = min(span, DAY_HOURS)
+    if span < MIN_HOURS:
+        return None
+    cutoff = _hour(at - timedelta(hours=DAY_HOURS))
+    went = (v.get(k) for h, v in (today.get("hours") or {}).items() if h > cutoff and isinstance(v, dict))
+    return sum(float(x) for x in went if isinstance(x, (int, float))) / span
 
 
 @dataclass
@@ -495,7 +516,7 @@ def short_when(iso: str, at: datetime, tz: tzinfo | None) -> str:
 def words(r: dict, at: datetime, tz: tzinfo | None) -> str:
     """The pill on the page: how long the kind of work lasts."""
     if r["state"] == "unknown":
-        return "use not read yet"
+        return NOT_READ
     if r["state"] == "out":
         return f"waits until {short_when(r['back'], at, tz)}" if r.get("back") else "waits: no room left"
     if r["state"] in ("soon", "ok") and r.get("until"):
@@ -523,29 +544,38 @@ def change_lines(before: dict, after: dict, tz: tzinfo | None = None) -> list[st
         groups.setdefault((r["words"], o["words"]), []).append(r["word"])
     out = []
     for (now, was), names in groups.items():
-        if len(names) > 1:
-            now = _many(now)
-        who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-        out.append(f"{who} {now} instead of {_instead(was)}.")
+        out.append(_change_line(_and(names), len(names) > 1, now, was))
     return out
 
 
-def _many(w: str) -> str:
-    """'lasts until ...' -> 'last until ...' for two kinds or more."""
-    for one, many in (("lasts ", "last "), ("waits ", "wait ")):
-        if w.startswith(one):
-            return many + w[len(one) :]
+NOT_READ = "use not read yet"
+# the pill's words (words()) inside a sentence: (the pill's start, for one kind, for more, after "instead of")
+_IN_A_SENTENCE = (
+    ("lasts ", "lasts ", "last ", "lasting "),
+    ("waits: no room left", "waits with no room left", "wait with no room left", "waiting with no room left"),
+    ("waits ", "waits ", "wait ", "waiting "),
+    ("not used today", "is not used today", "are not used today", "not being used today"),
+)
+
+
+def _change_line(who: str, many: bool, now: str, was: str) -> str:
+    """'Lead lasts until Mon 14:00 instead of Tue 21:00.' or '... instead of lasting more than 7 days.'"""
+    if now == NOT_READ:
+        return f"How long {who} {'last' if many else 'lasts'} is not known yet."
+    said = f"{who} {_said(now, 2 if many else 1)}"
+    if was == NOT_READ:
+        return said + "."
+    for same in ("lasts until ", "waits until "):
+        if now.startswith(same) and was.startswith(same):
+            return f"{said} instead of {was.removeprefix(same)}."
+    return f"{said} instead of {_said(was, 3)}."
+
+
+def _said(w: str, form: int) -> str:
+    for row in _IN_A_SENTENCE:
+        if w.startswith(row[0]):
+            return row[form] + w[len(row[0]) :]
     return w
-
-
-def _instead(w: str) -> str:
-    """'lasts until Tue 21:00' -> 'Tue 21:00'; other words as they are."""
-    return w.removeprefix("lasts until ")
-
-
-def summary_line(fc: dict) -> str:
-    """One line for `orch usage list`: 'Lead lasts until Tue 21:00; Code not used today; ...'."""
-    return "; ".join(f"{r['word']} {r['words']}" for r in fc["kinds"])
 
 
 # ---------------------------------------------------------------- the warning (Home and phone)
@@ -557,7 +587,7 @@ def warn_hours(root: Path) -> float:
     try:
         import tomllib
 
-        v = tomllib.loads(p.read_text(encoding="utf-8")).get("usage", {}).get("warn_hours")
+        v = tomllib.loads(p.read_text(encoding="utf-8-sig")).get("usage", {}).get("warn_hours")
     except (OSError, ValueError, ImportError, AttributeError):
         return WARN_HOURS
     if isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= v <= 72:
@@ -605,7 +635,7 @@ def warning_text(fc: dict, kinds: list[str], tz: tzinfo | None) -> tuple[str, st
         by_time.setdefault(short_when(r["until"], at, tz), []).append(r["word"])
     if by_time:
         text += " " + "; ".join(f"{_and(n)}: until {w}" for w, n in by_time.items()) + "."
-    text += " Raise a limit, turn on another account or give the work more accounts in Usage."
+    text += " Raise a stop or limit, turn on another account or give the work more accounts in Usage."
     return title[:200], text[:500]
 
 

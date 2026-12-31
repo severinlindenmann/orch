@@ -9,15 +9,22 @@
 
 // --- the model (plain data, tested in tests/live_stopped.test.js) ---
 const LIVE_STOP_HINT = 'A message that starts with ! runs on this computer and does not start the helper.';
+const LIVE_BANG_EMPTY = 'Type a command after !';
 const LIVE_BANG_OK_KEY = 'orch.live.bang.ok';
 // The server's own line (actions.LOCAL_RUN_OWNER_ONLY): only the sign-in link's session runs "!" lines (ORCH-3279).
 const LIVE_BANG_OWNER_ONLY = 'Only the owner can run a "!" command, from their own sign-in (orch login). Ask the owner to run it.';
 const LIVE_MODEL_WORDS = {sonnet:'Sonnet', opus:'Opus', haiku:'Haiku', fable:'Fable'};
+// ORCH-6731: a helper worked on it (its run is on record; one that only prepared the ticket is no work) but kept no
+// conversation: after a reload its pane is still the stopped helper's chat, with its messages and commands.
+function liveStoppedRan(t) {
+  const prepared = Date.parse(t?.prepare?.at) || 0;
+  return (Array.isArray(t?.runs) ? t.runs : []).some(r => r && r.id && r.id !== t.prepare?.run && Date.parse(r.started) > prepared);
+}
 // The stopped pane, not the Start choice: a ticket's session with no helper running whose ticket kept a conversation
 // (or that this page saw working). A ticket that never had a helper keeps the Start choice.
 function liveStoppedShows(sess, t, sawRunning = false) {
   if (!sess || sess.kind || sess.running) return false;
-  return sawRunning || (Array.isArray(t?.sessions) && t.sessions.some(s => s && typeof s === 'object' && s.id));
+  return sawRunning || (Array.isArray(t?.sessions) && t.sessions.some(s => s && typeof s === 'object' && s.id)) || liveStoppedRan(t);
 }
 // The command of a "!" line, or null when the text is a normal message: "!" alone, "\!..." (sent as "!..."), several
 // lines (a pasted script is never run), or leading spaces before the "!" are allowed.
@@ -81,31 +88,42 @@ function liveJobText(lines) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {LIVE_STOP_HINT, LIVE_BANG_OWNER_ONLY, liveStoppedShows, liveBang, liveBangRefused, liveBangAsksFirst, liveStoppedText, liveStoppedLast, liveContinueLabel, liveJobRows, liveJobState, liveJobText};
+  module.exports = {LIVE_BANG_EMPTY, liveStoppedRan, LIVE_STOP_HINT, LIVE_BANG_OWNER_ONLY, liveStoppedShows, liveBang, liveBangRefused, liveBangAsksFirst, liveStoppedText, liveStoppedLast, liveContinueLabel, liveJobRows, liveJobState, liveJobText};
 } else {
   // --- the page ---
   const liveJobs = new Map();  // ticket id -> {at, jobs, busy}
   const liveJobsNext = new Map();  // ticket id -> the timer of its next read
   const ticketNow = id => (Array.isArray(state?.tickets) ? state.tickets : []).find(t => t.id === id) || null;
   window.liveStoppedPane = (sess, saw) => liveStoppedShows(sess, ticketNow(sess?.id), saw);
-  window.liveContinueWord = id => liveContinueLabel(ticketNow(id), state?.settings?.agents);
+  // a ticket that repeats by itself: the words wait for its next run, no helper starts now (ORCH-4701)
+  window.liveNextRun = id => { const t = ticketNow(id); return !!t?.repeat && !state?.runs?.[id]?.running; };
+  window.liveNextRunSend = (id, text) => act('log', {ticket:id, text:LIVE_NEXT_RUN + text});
+  window.liveContinueWord = id => window.liveNextRun(id) ? 'Send to next run' : liveContinueLabel(ticketNow(id), state?.settings?.agents);
   window.LIVE_STOP_HINT = LIVE_STOP_HINT;
-  // The ticket's commands, read again every second while one runs, else every few seconds.
+  // The ticket's commands, read again every second while one runs, else every few seconds; slowly once no helper works
+  // and nothing moved for a minute (livechat.js liveReadEvery, ORCH-4701).
+  const every = id => typeof liveReadEvery === 'function' ? liveReadEvery(id) : 4000;
   window.liveJobsLoad = function liveJobsLoad(id, now = false) {
     if (!/^t_[a-z0-9]{6,16}$/.test(String(id))) return;
     const hit = liveJobs.get(id), running = (hit?.jobs || []).some(j => j.state === 'running' || j.state === 'waiting');
-    if (hit && (hit.busy || (!now && Date.now() - hit.at < (running ? 1000 : 4000)))) return;
+    if (hit && (hit.busy || (!now && Date.now() - hit.at < (running ? 1000 : every(id))))) return;
     liveJobs.set(id, {at:Date.now(), jobs:hit?.jobs || [], busy:true});
     fetch('/api/jobs/' + encodeURIComponent(id), {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
       const jobs = Array.isArray(d?.jobs) ? d.jobs : hit?.jobs || [];
+      if (typeof liveReadNews === 'function') liveReadNews(id, hit?.jobs, jobs);
       liveJobs.set(id, {at:Date.now(), jobs, busy:false});
-      const boxes = [...document.querySelectorAll('#live-dock [data-live-chat]')].filter(b => b.dataset.liveChat === id && !b.hidden);
+      const boxes = [...document.querySelectorAll(LIVE_CHAT_PLACES + ' [data-live-chat]')].filter(b => b.dataset.liveChat === id && !b.hidden);
       boxes.forEach(b => { if (typeof liveChatFill === 'function') liveChatFill(b); });
       // while a command runs its lines come in every second, as long as its chat is on the page; otherwise every few
       // seconds, so a command a helper runs without asking (ORCH-3274) shows up too (one timer per ticket)
       clearTimeout(liveJobsNext.get(id));
       const busy = jobs.some(j => j && (j.state === 'running' || j.state === 'waiting'));
-      if (boxes.length) liveJobsNext.set(id, setTimeout(() => window.liveJobsLoad(id, busy), busy ? 1000 : 4000));
+      if (!boxes.length) return;
+      const again = () => liveJobsNext.set(id, setTimeout(() => {
+        if (!busy && Date.now() - (liveJobs.get(id)?.at || 0) < every(id)) return boxes.some(b => b.isConnected !== false) ? again() : undefined;  // not due yet: look again, ask nothing
+        window.liveJobsLoad(id, busy);
+      }, busy ? 1000 : 4000));
+      again();
     });
   };
   window.liveJobsFor = id => liveJobRows(liveJobs.get(id)?.jobs);
@@ -145,6 +163,7 @@ if (typeof module === 'object' && module.exports) {
   // Send in a stopped pane: a "!" line runs here; anything else continues the helper (files first, as Send does).
   window.liveStoppedSend = async function liveStoppedSend(sess, message) {
     const files = Array.isArray(message.files) ? message.files : [];
+    if (!files.length && String(message.text ?? '').trim() === '!') return {ok:false, text:LIVE_BANG_EMPTY};  // ORCH-6731
     const cmd = files.length ? null : liveBang(message.text);
     if (cmd !== null) {
       const refused = liveBangRefused(window.orchLogin);
@@ -164,6 +183,11 @@ if (typeof module === 'object' && module.exports) {
       if (!kept.ok) return kept;
       text = ticketTalkText(text, kept.names);
     }
+    if (window.liveNextRun(sess.id)) {
+      const kept = await window.liveNextRunSend(sess.id, text);
+      if (kept.ok) window.orch?.toast?.('Saved. It reads this when the next run starts.', 'ok');
+      return kept.ok ? {ok:true, text:''} : {ok:false, dropFiles:files.length > 0, text:kept.text || 'Not saved. Try again.'};
+    }
     const r = await act('run.continue', {ticket:sess.id, text, id:idFor(sess.id, text)}, {quiet:true});
     if (!r.ok) return {ok:false, dropFiles:files.length > 0, text:r.text || 'The helper did not start. Try again.'};
     sendIds.delete(sess.id + '\u0001' + text);
@@ -174,6 +198,41 @@ if (typeof module === 'object' && module.exports) {
     else window.orch?.toast?.(res?.state === 'queued' ? 'Your message waits. The helper starts with it when a helper place is free.' : 'The helper goes on with your message.', 'ok');
     if (typeof liveLayerFill === 'function') liveLayerFill();
     return {ok:true, text:''};
+  };
+  // ORCH-6731: Fresh start takes the words (and files) that wait in the stopped helper's box with it, as its Send says
+  // ("Start fresh with this message instead."): they go onto the ticket first, then the helper starts and reads them.
+  // A "!" line is for this computer, so it stays in the box. Returns the steps before the start, null = stop.
+  const freshBox = id => (typeof liveMsgBoxes === 'object' ? liveMsgBoxes.get(id + ':stopped')?.composer : null) || null;
+  const freshMaking = new Set(), freshMade = new Map();  // ticket id -> {sig, text}: files on the ticket already, their message not sent yet
+  window.liveFreshBefore = async function liveFreshBefore(id, ops) {
+    if (!freshOpen.has(id) || !ops.some(([op, a]) => op === 'run.start' && a.fresh)) return [];
+    if (freshMaking.has(id)) return null;  // a second press while the files go up
+    const words = String((typeof liveMsgDraft === 'object' && liveMsgDraft.get(id)) || '').trim();
+    let files = freshBox(id)?.files?.() || [];
+    if (!files.length && (!words || words === '!' || liveBang(words) !== null)) return [];
+    if (files.some(f => f.failed || f.progress < 100)) { window.orch?.toast?.('Wait for the files to finish uploading.', 'error'); return null; }
+    let text = liveStoppedText(words);
+    const sig = JSON.stringify([text, files.map(f => [f.name, f.size, String(f.url || '').length])]);
+    if (freshMade.get(id)?.sig === sig) return [['run.send', {ticket:id, text:freshMade.get(id).text}]];
+    // long words go whole as a file, as the box's own Send does
+    if (typeof TALK_TYPED_MAX === 'number' && text.length > TALK_TYPED_MAX) { files = [...files, window.UI.composerLongFile(text)]; text = ''; }
+    if (files.length) {
+      freshMaking.add(id);
+      try {
+        const kept = await ticketAttachFiles(id, files);
+        if (!kept.ok) { window.orch?.toast?.(kept.text || 'The files were not added, so no helper started. Try again.', 'error'); return null; }
+        text = ticketTalkText(text, kept.names);
+        freshMade.set(id, {sig, text});
+      } finally { freshMaking.delete(id); }
+    }
+    return [['run.send', {ticket:id, text}]];
+  };
+  // the message is on the ticket: the box is empty again
+  window.liveFreshSent = function liveFreshSent(id, text) {
+    freshMade.delete(id);
+    freshBox(id)?.clear?.();
+    if (window.oneDraft) window.oneDraft(id, ''); else if (typeof liveMsgDraft === 'object') liveMsgDraft.delete(id);
+    if (typeof liveChatNote === 'function') liveChatNote(id, text);
   };
   // Fresh start: today's Start choice, in place of the stopped pane until the helper runs or the pane closes.
   const freshOpen = new Map();  // ticket id -> its run was seen not running since Fresh start opened
@@ -190,11 +249,11 @@ if (typeof module === 'object' && module.exports) {
     return [[...freshOpen.keys()], (Array.isArray(panes) ? panes : []).map(k => liveStoppedShows({id:k}, ticketNow(k)))];
   };
   document.addEventListener('click', async e => {
-    const f = e.target.closest?.('#live-dock [data-live-fresh]');
+    const f = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-fresh]');
     if (f) { freshOpen.set(f.dataset.liveFresh, state?.runs?.[f.dataset.liveFresh]?.running !== true); if (typeof liveLayerPaint === 'function') liveLayerPaint(); else if (typeof liveLayerFill === 'function') liveLayerFill(); return; }
-    const back = e.target.closest?.('#live-dock [data-live-fresh-back]');
+    const back = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-fresh-back]');
     if (back) { freshOpen.delete(back.dataset.liveFreshBack); if (typeof liveLayerPaint === 'function') liveLayerPaint(); return; }
-    const b = e.target.closest?.('#live-dock [data-live-job-stop]');
+    const b = e.target.closest?.(LIVE_CHAT_PLACES + ' [data-live-job-stop]');
     if (!b || b.disabled) return;
     b.disabled = true;
     const r = await act('run.local.stop', {ticket:b.dataset.ticket, job:b.dataset.liveJobStop}, {quiet:true});

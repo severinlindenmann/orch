@@ -1,6 +1,6 @@
 'use strict';
 // Settings, add-on pages and add-on actions.
-let settingsTab = 'home', settingsAddon = null;
+let settingsTab = 'home', settingsAddon = null, settingsAtSafety = false;
 // D6 (26 Nov): where an add-on's settings were opened from ({hash, label}), so "Back to <add-on name>" returns there in one
 // hop. Opened from Settings › Add-ons (or a fresh load): Back goes to that list.
 let settingsBack = null;
@@ -49,47 +49,29 @@ const settingsText = (tag, attrs, value) => {
 };
 const addonOpen = new Set(), agentTests = Object.create(null);
 const short = text => { const first = String(text || '').split(/(?<=[.!?])\s/)[0]; return first.length > 70 ? first.slice(0, 67).replace(/\s+\S*$/, '') + '…' : first; };
-function addonSummary(addon) {
-  if (addon.name === 'dashboard') return 'This page';
-  const d = addon.detail;
-  if (!addon.active || !d) return short(addon.description);
-  if (!d.connected) return 'Not connected yet';
-  const n = array(d.workspaces).length;
-  return h('span', {className:'on-dot'}, 'Connected' + (n ? ' · ' + n + (n === 1 ? ' workspace' : ' workspaces') : ''));
-}
-function addonFacts(addon) {
-  const d = addon.detail, rows = [];
-  const row = (label, value) => h('div', {}, h('dt', {}, label), h('dd', {}, value));
-  rows.push(row('Address', [settingsText('span', {className:'mono'}, d.address), h('button', {type:'button', className:'ad-more', 'data-copy':d.address}, 'Copy')]));
-  rows.push(row('Status', h('span', {className:'on-dot'}, 'Connected')));
-  const ws = array(d.workspaces);
-  if (ws.length) rows.push(row('Can talk to', ws.map(w => h('span', {className:w.online ? 'on-dot' : 'off-dot'}, settingsText('span', {}, w.name), settingsText('span', {className:'meta'}, ' · ' + (w.online ? 'Reachable from your phone' : 'Not reachable from your phone'))))));
-  return h('dl', {}, rows);
-}
 const FULL_WARNING = 'Never asks: a helper can change or delete anything in this folder and run any command without asking.';
 const PERMISSION_CHOICES = [['ask', 'Asks first', 'Before it changes anything. Example: it asks before editing a file.'], ['auto', 'Asks for risky things', 'It works on its own and asks only when something is risky. Example: it asks before deleting.'], ['full', 'Never asks', 'It changes things without asking. Example: it deletes a file straight away. Only use this if you trust it.']];
-function permissionsCard(settings) {
-  const saved = PERMISSION_CHOICES.some(([value]) => value === settings.permissions) ? settings.permissions : 'auto';
-  const current = settingsPending.has('permissions') ? settingsPending.get('permissions') : saved;
-  const rows = PERMISSION_CHOICES.map(([value, label, hint]) => {
-    const radio = h('input', {type:'radio', name:'settings-permissions', value, 'data-key':'settings-permissions-' + value, 'data-settings-permissions':value, disabled:snapshot});
-    radio.checked = value === current;
-    return h('label', {className:'card-row agent-opt' + (value === current ? ' sel' : ''), 'data-key':'settings-permissions-row-' + value}, radio,
-      h('div', {className:'grow'}, settingsText('h3', {}, label), settingsText('p', {className:'meta'}, hint)));
-  });
-  return h('div', {className:'stack', 'data-key':'settings-permissions'}, h('h2', {className:'set-sub'}, 'What a helper may do', ' ', settingsSaving('permissions')),
-    h('div', {className:'card'}, h('div', {className:'permission-choices', role:'radiogroup', 'aria-label':'What a helper may do'}, rows),
-      current === 'full' ? h('p', {className:'card-row bad', role:'note'}, FULL_WARNING) : null));
-}
 // ORCH-3274: Allowed without asking (the words the owner picked, 6 Dec): the scripts a helper may run here without asking
 // (orch run allowed), each with when it was last used and Remove. Only the person adds one (after Run once, its line in
 // the chat) or removes one; GET /api/allowed reads the list for the sign-in link's session only.
-const allowedUi = {rows:null, loading:false, busy:new Set()};
+const allowedUi = {rows:null, ownerOnly:false, loading:false, failed:false, at:0, busy:new Set()};
+// A read of Settings that failed is asked again by itself at most once a minute (every answer draws the page, and every
+// drawing asks); Try again asks at once (ORCH-4856).
+const SETTINGS_ASK_MS = 60000;
+const settingsAskedJustNow = ui => Date.now() - ui.at < SETTINGS_ASK_MS;
+function settingsLoadFailed(key, text, again, busy = false) {
+  const b = button('Try again', 'outline sm', again);
+  b.dataset.key = key + '-retry';
+  b.disabled = busy;
+  return h('div', {className:'card-row', role:'alert', 'data-key':key + '-failed'}, settingsText('p', {className:'meta grow'}, text), b);
+}
 function allowedLoad(force = false) {
-  if (snapshot || typeof fetch !== 'function' || allowedUi.loading || (allowedUi.rows && !force)) return;
-  allowedUi.loading = true;
-  fetch('/api/allowed', {cache:'no-store'}).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(d => {
-    allowedUi.rows = Array.isArray(d?.allowed) ? d.allowed : [];
+  if (snapshot || typeof fetch !== 'function' || allowedUi.loading || (!force && (allowedUi.rows || settingsAskedJustNow(allowedUi)))) return;
+  allowedUi.loading = true; allowedUi.at = Date.now();
+  fetch('/api/allowed', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(d => {
+    allowedUi.failed = !Array.isArray(d?.allowed);
+    allowedUi.rows = allowedUi.failed ? null : d.allowed;  // not read: the page says so, never "None yet"
+    allowedUi.ownerOnly = d?.owner_only === true;
     allowedUi.loading = false;
     if (route().kind === 'settings') render();
   });
@@ -100,7 +82,9 @@ function allowedCard() {
   const rows = allowedUi.rows || [];
   const day = at => Number.isFinite(Date.parse(at || '')) ? new Date(at).toLocaleDateString('en-GB', {day:'numeric', month:'short'}) : '';
   const used = r => r.last_used ? 'Last used ' + (typeof age === 'function' ? age(r.last_used) : String(r.last_used).slice(0, 10)) : 'Not used yet';
-  const body = !allowedUi.rows ? [settingsText('p', {className:'card-row meta'}, 'Loading\u2026')]
+  const body = allowedUi.failed ? [settingsLoadFailed('settings-allowed', 'The list of allowed commands could not be loaded.', () => { allowedUi.failed = false; allowedLoad(true); render(); })]
+    : !allowedUi.rows ? [settingsText('p', {className:'card-row meta'}, 'Loading\u2026')]
+    : allowedUi.ownerOnly ? [settingsText('p', {className:'card-row meta', 'data-key':'settings-allowed-owner'}, 'Only the owner sees this list.')]
     : !rows.length ? [settingsText('p', {className:'card-row meta', 'data-key':'settings-allowed-empty'}, 'None yet. After you Run once a script from a helper\u2019s card, its line in the chat offers Allow without asking next time.')]
     : rows.map(r => h('div', {className:'card-row', 'data-key':'settings-allowed-' + r.id},
         h('div', {className:'grow'}, settingsText('code', {className:'run-code'}, String(r.command || '')), settingsText('p', {className:'meta'}, used(r) + (day(r.added) ? ' \u00b7 allowed on ' + day(r.added) : ''))),
@@ -123,81 +107,6 @@ if (typeof document === 'object' && typeof document.addEventListener === 'functi
 // What helpers need (ORCH-45, drawn and chosen on ORCH-43): every tool login, connection and key a helper needs here,
 // with whether it works, when it runs out and how many tickets it stops. The buttons are Home's (loginAction): Renew
 // from the renew step when it is there, else Check again / Try again. Never checked yet or nothing set: no card.
-// ---- Subscriptions (ORCH-4397, owner picked draft D): where each subscription stops taking new helpers, one row per
-// window (5 hours, week) and per model week the account switcher reports; a field saved when it is left, empty = no
-// stop, or for the 5 hours the default Usage then applies (r.default_stop, ORCH-4848), shown in the empty field.
-// The Usage add-on keeps the rule and its history (`orch usage act limit|stop`); without it nothing shows here.
-const settingsStopSaved = new Set();
-function stopResetWords(iso) {
-  const ms = iso ? new Date(iso) - Date.now() : NaN;
-  if (!(ms > 0)) return iso ? 'resets soon' : '';
-  if (ms < 864e5) { const m = Math.round(ms / 6e4), hh = Math.floor(m / 60); return 'resets in ' + (hh ? hh + ' h ' : '') + (m % 60) + ' min'; }
-  return 'resets ' + (window.UI?.stamp ? window.UI.stamp(iso) : iso);
-}
-function stopBar(used, stop) {
-  const u = typeof used === 'number' ? used : 0;
-  const bar = h('span', {className:'stop-bar' + (stop == null ? ' is-none' : u >= stop ? ' is-at' : u >= stop - 2 ? ' is-near' : ''), 'aria-hidden':'true'},
-    h('span', {className:'stop-bar-fill'}), h('span', {className:'stop-bar-line'}));
-  bar.style.setProperty('--used', String(Math.max(0, Math.min(100, u))));
-  if (stop != null) bar.style.setProperty('--stop', String(stop));
-  return bar;
-}
-const stopDefault = r => r.stop == null && r.default_stop != null;  // no stop of its own: the default one applies
-async function stopSave(a, r, input) {
-  const raw = input.value.trim(), v = raw === '' ? null : Math.round(Number(raw)), what = r.model || r.window;
-  if (v != null && !(v >= 1 && v <= 100)) { input.setAttribute('aria-invalid', 'true'); window.orch.toast('A stop is a percent from 1 to 100, or empty for ' + (r.default_stop != null ? 'the default, ' + r.default_stop + '%.' : 'no stop.'), 'error'); return; }
-  input.removeAttribute('aria-invalid');
-  if (v === r.stop || (v == null && r.stop == null)) return;
-  const key = 'stop-' + a.id + '-' + what;
-  const res = await settingsSend('addon.act', {addon:'usage', verb:r.model ? 'stop' : 'limit', target:a.id + ':' + what + ':' + (v == null ? 'none' : String(v))}, key);
-  if (!res.ok) { input.value = r.stop == null ? '' : String(r.stop); return; }
-  r.stop = v;
-  settingsStopSaved.add(key);
-  render();
-}
-function stopRow(a, r) {
-  const what = r.model || r.window, key = 'stop-' + a.id + '-' + what, used = typeof r.used === 'number' ? r.used : null;
-  const stop = stopDefault(r) ? r.default_stop : r.stop;
-  const name = r.model ? r.label : r.window === '5h' ? '5 hours' : 'Week';
-  const reset = stopResetWords(r.resets_at);
-  const input = h('input', {className:'input usage-num', type:'number', min:'1', max:'100', inputmode:'numeric', placeholder:r.default_stop != null ? String(r.default_stop) : 'No stop',
-    value:r.stop == null ? '' : String(r.stop), 'aria-label':a.label + ': stop at, percent of ' + (r.model ? name + ' helpers' : name) + (r.default_stop != null ? ', empty means the default, ' + r.default_stop + '%' : ''),
-    'data-key':'settings-' + key, disabled:snapshot || settingsBusy.has(key)});
-  input.addEventListener('input', () => { settingsStopSaved.delete(key); input.removeAttribute('aria-invalid'); });
-  input.addEventListener('change', () => stopSave(a, r, input));
-  return h('div', {className:'stop-row', 'data-key':'settings-stop-row'},
-    h('div', {className:'stop-row-l'}, h('strong', {}, name), h('span', {className:'meta'}, (r.model ? 'this week' + (reset ? ' · ' : '') : '') + reset)),
-    h('div', {className:'stop-row-m'}, stopBar(used, stop),
-      h('span', {className:'meta'}, used == null ? 'not read yet' : [h('strong', {}, Math.round(used) + '%'), ' used now']),
-      used != null && stop != null && used >= stop ? h('span', {className:'meta stop-past'}, (used > stop ? 'Past' : 'At') + ' its stop: helpers already working finish. New helpers go to the next one' + (stopDefault(r) ? ' that has room.' : '.')) : null),
-    h('div', {className:'stop-box'}, h('label', {className:'row'}, h('span', {}, 'Stop at'), input, h('span', {}, '%'), stopDefault(r) ? h('span', {className:'meta'}, 'default') : null),
-      settingsStopSaved.has(key) ? h('span', {className:'badge done stop-saved', role:'status'}, '✓ Saved') : null));
-}
-const STOP_STATE = {'in-use':['In use now', 'pill done'], full:['Full', 'pill needs'], limit:['At its stop', 'pill needs'], off:['Off', 'pill'], missing:['Not found', 'pill needs']};
-function subscriptionStops(settings) {
-  const d = settings?.usage_stops, list = array(d?.accounts);
-  const subs = list.filter(a => a.type === 'subscription' && array(a.rows).length);
-  if (!subs.length) return null;
-  const money = v => '$' + (Math.round((Number(v) || 0) * 100) / 100).toFixed(2);
-  const card = (a, i) => {
-    const st = STOP_STATE[a.state];
-    const head = h('header', {className:'card-h'}, list.length > 1 ? h('span', {className:'badge'}, String(i + 1)) : null, h('h3', {}, a.label),
-      h('span', {className:'meta'}, a.type === 'subscription' ? 'Subscription' : a.type === 'api-key' ? 'API credit' : 'Helper tool'), h('span', {className:'grow'}), st ? h('span', {className:st[1]}, st[0]) : null);
-    if (a.type === 'subscription') return h('section', {className:'card', 'aria-label':a.label, 'data-key':'settings-stops-' + a.id}, head, array(a.rows).map(r => stopRow(a, r)));
-    const lim = array(a.limits)[0];
-    return h('section', {className:'card', 'aria-label':a.label}, head, h('div', {className:'card-row'},
-      h('p', {className:'meta grow'}, (a.spent_month != null ? money(a.spent_month) + ' this month. ' : '') + 'Used when the subscriptions are at a stop' + (lim && lim.unit === '$' ? '. It stops at its limit of ' + money(lim.value) + ' a ' + String(lim.period).replace('5h', '5 hours') + '.' : '.')),
-      h('a', {className:'btn ghost sm', href:'#addon/usage'}, 'Open Usage')));
-  };
-  const models = [...new Set(subs.flatMap(a => array(a.rows).filter(r => r.model).map(r => r.label)))];
-  const byDefault = subs.flatMap(a => a.rows).find(r => r.default_stop != null);
-  return h('div', {className:'stack', id:'subscriptions', 'data-key':'settings-section-stops'},
-    h('h2', {className:'set-sub'}, 'Subscriptions'),
-    h('p', {className:'meta'}, 'A helper starts on the first one in your order that has room. Set where each one stops taking new helpers. ' + (byDefault ? 'An empty 5 hours field means the default, ' + byDefault.default_stop + '%. Any other empty field means no stop.' : 'Leave a field empty for no stop.') + ' It is saved when you leave the field.'),
-    models.length ? h('p', {className:'meta'}, models.join(' and ') + ' rows: only ' + models.join(' and ') + ' helpers stop there. Other models keep starting.') : null,
-    list.map(card),
-    h('p', {className:'meta'}, 'Which subscription each helper started on today, and why: ', h('a', {href:'#addon/usage'}, 'Usage')));
-}
 function helperNeedsCard() {
   const D = window.DashHelpers, items = D.needItems(snapshot ? null : state.logins);
   if (!items.length) return null;
@@ -215,22 +124,35 @@ function helperNeedsCard() {
     h('header', {className:'card-h row between'}, h('h3', {}, 'What helpers need'), when ? settingsText('span', {className:'meta', 'data-key':'settings-needs-when'}, 'Checked ' + when) : null),
     rows);
 }
+// Setup check (ORCH-4729, `orch doctor workspace`): is this workspace ready for its helpers, one row per part that is
+// on. To look at only: nothing here holds work, asks or notifies. Not looked at yet: no card.
+function setupCheckCard(settings) {
+  const d = settings?.setup_check, list = array(d?.rows);
+  if (snapshot || !list.length) return null;
+  const when = typeof age === 'function' ? age(d.checked_at) : '';
+  const rows = list.map(r => h('div', {className:'setting-row', 'data-key':'settings-setup-' + r.id},
+    h('div', {className:'row-label'}, settingsText('span', {}, r.label)),
+    h('div', {className:'row-value'}, settingsText('p', {}, r.fact), r.next ? settingsText('p', {className:'meta'}, r.next) : null),
+    h('div', {className:'row-action'}, r.ok === null ? null : h('span', {className:'badge ' + (r.ok ? 'done' : 'needs')}, r.ok ? 'Ready' : 'To do'))));
+  return h('section', {className:'card', id:'setup-check', 'data-key':'settings-setup-check'},
+    h('header', {className:'card-h row between'}, h('h3', {}, 'Setup check'), when ? settingsText('span', {className:'meta'}, 'Checked ' + when) : null),
+    rows);
+}
 // Share with team: off by default; on writes one short entry into the team's AGENTS.md (the orch files stay local).
-// Helpers at once (ORCH-16): no limit by default; a number makes the next helper wait in line until one is
-// finished. Saved on change, like the copies cap (a select, no typed words).
-const LIVE_MAX_CHOICES = [2, 3, 4, 5, 6, 7, 8, 9, 10];
-function helpersAtOnceCard(settings) {
+// Never more than (ORCH-16; one name with Tickets > Queue since ORCH-5017): no limit by default; a number makes the
+// next helper wait in line until one is finished, a person's own Start too. A row of the Helpers card on Limits
+// (pages/settings-limits.js), saved on change like the copies cap (a select, no typed words).
+const LIVE_MAX_CHOICES = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+function neverMoreRow(settings) {
   const want = settingsPending.has('live') ? settingsPending.get('live') : settings.live_max;
   const n = LIVE_MAX_CHOICES.includes(want) ? want : null;
-  const pick = h('select', {className:'input copies-max', 'aria-label':'Helpers at once', 'data-key':'settings-live-max', disabled:snapshot},
+  const pick = h('select', {className:'input copies-max', 'aria-label':'Never more than', 'data-key':'settings-live-max', disabled:snapshot},
     h('option', {value:'none'}, 'No limit'), LIVE_MAX_CHOICES.map(v => h('option', {value:String(v)}, String(v))));
   pick.value = n ? String(n) : 'none';
-  return h('div', {className:'stack', 'data-key':'settings-live'}, h('div', {className:'card'}, h('div', {className:'card-row'},
-    h('div', {className:'grow'}, h('h3', {}, 'Helpers at once', ' ', settingsSaving('live')),
-      settingsText('p', {}, n ? 'When ' + n + ' helpers are working, the next one waits in line and starts when one is finished.' : 'Any number of helpers can work at the same time.'),
-      settingsText('p', {className:'meta'}, 'Pick a number if your computer gets slow with many helpers.'),
-      typeof slWho === 'function' ? slWho(settings, 'workspace.live_max') : null),
-    pick)));
+  return h('div', {className:'card-row', 'data-key':'settings-live'},
+    h('div', {className:'grow'}, h('h3', {}, 'Never more than', ' ', settingsSaving('live')),
+      settingsText('p', {className:'meta'}, n ? 'When ' + n + ' helpers are working, the next one waits in line and starts when one is finished, your own Start too.' : 'A hard stop for your own Start too. Pick a number if this computer gets slow.')),
+    pick);
 }
 // A named section of a tab (W-059, owner 28 Nov): the fields that stay in Settings sit under a heading that says what
 // they are, never under a generic "More settings".
@@ -295,21 +217,9 @@ async function diagDelete() {
   const result = await settingsSend('diag.delete_reports', {}, 'diag');
   if (result.ok) window.orch.toast('Reports deleted.', 'ok');
 }
-function workflowCard(settings) {
-  return h('div', {className:'stack', 'data-key':'settings-workflow'},
-    h('div', {className:'card'}, h('div', {className:'card-row'},
-      h('div', {className:'grow'}, settingsText('h3', {}, 'Let helpers finish tickets'),
-        settingsText('p', {}, 'A helper may mark its own ticket Done. When this is off it asks you to review first.'),
-        settingsText('p', {className:'meta'}, 'Example: the helper fixes a typo and closes the ticket; you find it under Done.')),
-      h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.agents_may_finish ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Let helpers finish tickets', 'aria-checked':!!settings.agents_may_finish, 'data-key':'settings-switch-workflow', 'data-action':'workflow-set', disabled:snapshot || settingsBusy.has('workflow')})),
-      reviewPanel('workflow', settings)));
-}
-// Auto Reviewer (ORCH-1798, owner 24 Nov): turned on here (off by default); the Review page shows its card only while
-// a switch is on. The rows are the Review page's own (review.js), so both places say and do the same.
-function autoReviewerCard() {
-  if (typeof reviewAutoRows !== 'function') return null;
-  return h('section', {className:'card', 'data-key':'settings-auto-reviewer'},
-    h('header', {className:'card-h'}, h('h3', {}, 'Auto Reviewer')), ...reviewAutoRows('settings'));
+function reviewerIdleRow(settings) {
+  const line = settings.reviewer_on && typeof switchIdle === 'function' ? switchIdle(settings, settings.passes_run, ['workflow.reviewer'], 'Nothing is accepted by itself', 'settings-reviewer-idle') : null;
+  return line ? h('div', {className:'card-row'}, h('div', {className:'grow'}, line)) : null;
 }
 // Accept small finished work for me (ORCH-77): one switch that saves at once; the Reviewer's work shows on Review.
 function reviewerCard(settings) {
@@ -318,6 +228,7 @@ function reviewerCard(settings) {
       h('div', {className:'grow'}, settingsText('h3', {}, 'Accept small finished work for me'),
         settingsText('p', {className:'meta'}, 'Merged work where all tests passed and no change to looks, words or rules is marked Done for you. You see it on Review and can send any back.')),
       h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.reviewer_on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Accept small finished work for me', 'aria-checked':!!settings.reviewer_on, 'data-key':'settings-switch-reviewer', 'data-action':'reviewer-set', disabled:snapshot || settingsBusy.has('reviewer')})),
+      reviewerIdleRow(settings),
       reviewerKindsRow(settings)));
 }
 // ORCH-645: which kinds of tickets it accepts by itself (the helper sets a ticket's kind). Draft or design is shown
@@ -368,7 +279,7 @@ function terminalTypingCard(settings) {
   if (typeof on !== 'boolean' || !addons().some(a => a.active !== false && a.page?.live_session === true)) return null;
   return h('div', {className:'stack', 'data-key':'settings-terminal-typing'}, h('h2', {className:'set-sub'}, 'Plain terminal'),
     h('div', {className:'card'}, h('div', {className:'card-row name-row', 'data-key':'settings-terminal-typing-row'},
-      h('div', {className:'grow'}, settingsText('p', {}, 'Let me type into the plain terminal'), settingsText('p', {className:'meta'}, 'A plain terminal is a shell on this computer. When on, anyone signed in to this dashboard can type commands into it. Only the owner can change this.')),
+      h('div', {className:'grow'}, settingsText('p', {}, 'Let me type into the plain terminal'), settingsText('p', {className:'meta'}, 'A plain terminal is a shell on this computer. When on, the owner can type commands into it from this dashboard. Only the owner can change this.')),
       h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'),
       h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':on, 'aria-label':'Let me type into the plain terminal', 'data-action':'terminal-typing', 'data-key':'settings-terminal-typing-switch', disabled:snapshot || settingsBusy.has('terminal-typing')}, on ? 'On' : 'Off'))));
 }
@@ -475,7 +386,11 @@ async function peopleAction(action, control) {
     const name = value('settings-people-name');
     if (!name) { document.querySelector('[data-key="settings-people-name"]')?.focus(); return; }
     const r = await settingsSend('people.add', {name, rights:['write'], revision}, 'people');
-    if (r.ok) { window.orch.toast('Added ' + name + '.', 'ok'); document.querySelector('[data-key="settings-people-name"]')?.focus(); }
+    if (r.ok) {
+      window.orch.toast('Added ' + name + '.', 'ok');
+      const field = document.querySelector('[data-key="settings-people-name"]');
+      if (field) { field.value = ''; field.focus(); }
+    }
   } else if (action === 'people-rename' && person) { peopleRenaming = person.id; peopleRemoving = null; render(); document.querySelector('[data-key="settings-people-rename-name"]')?.select();
   } else if (action === 'people-rename-cancel') { peopleRenaming = null; render();
   } else if (action === 'people-rename-save' && person) {
@@ -502,23 +417,6 @@ async function peopleRight(box) {
   const rights = PEOPLE_RIGHTS.map(([id]) => id).filter(id => id === box.dataset.peopleRight ? box.checked : person.rights.includes(id));
   await settingsSend('people.rights', {id:person.id, rights, revision:list.revision}, 'people');
 }
-// ORCH-971: both switches are about merged pull requests, so a plain folder (no GitHub remote, no pull-requests
-// add-on) does not see them. A switch that is already on still shows, so the person can turn it off. #1228: with the
-// pull-requests add-on on, the release switch lives on its own settings page instead (releaseMergeRow).
-const releaseInAddon = settings => array(settings?.addons).some(a => a.name === 'pull-requests' && a.active);
-function prSwitchCards(settings) {
-  const has = settings.pull_requests === true;
-  return [has || settings.reviewer_on ? reviewerCard(settings) : null, !releaseInAddon(settings) && (has || settings.release_merge_on) ? releaseMergeCard(settings) : null];
-}
-// Put new versions live without my click (ORCH-79): off = the owner clicks Merge on the release card; on = a release
-// with every check green merges by itself (orch review tend-releases). Only a person can turn it on.
-function releaseMergeCard(settings) {
-  return h('div', {className:'stack', 'data-key':'settings-release-merge'},
-    h('div', {className:'card'}, h('div', {className:'card-row'},
-      h('div', {className:'grow'}, settingsText('h3', {}, 'Put new versions live without my click'),
-        settingsText('p', {className:'meta'}, RELEASE_MERGE_WORDS)),
-      h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.release_merge_on ? 'On' : 'Off'), releaseMergeButton(settings))));
-}
 const RELEASE_MERGE_WORDS = 'A release where all tests passed goes live by itself with your GitHub login. You get the short highlights afterwards. Off: you decide on the card.';
 function releaseMergeButton(settings, key = 'settings-switch-release-merge') {
   return h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Put new versions live without my click', 'aria-checked':!!settings?.release_merge_on, 'data-key':key, 'data-action':'release-merge-set', disabled:snapshot || settingsBusy.has('release_merge')});
@@ -528,14 +426,48 @@ function releaseMergeRow(item, settings) {
   return item('Put new versions live without my click', RELEASE_MERGE_WORDS,
     fragment(h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.release_merge_on ? 'On' : 'Off'), releaseMergeButton(settings, 'addon-detail-release-merge')), 'addon-detail-release-merge-row');
 }
-// Prepare tickets when I save (ORCH-741, draft ORCH-730 section 4): on by default; off = Save without starting
-// keeps the ticket as written until Start. Only a person turns it on (it starts helpers).
-function prepareCard(settings) {
-  return h('div', {className:'stack', 'data-key':'settings-prepare'},
-    h('div', {className:'card'}, h('div', {className:'card-row'},
-      h('div', {className:'grow'}, settingsText('h3', {}, 'Prepare tickets when I save'),
-        settingsText('p', {className:'meta'}, 'When you save a ticket without starting it, a helper writes the title, description, done-when, estimate and first steps. It does no work until you press Start. At most ' + (settings.prepare_daily_limit ?? 30) + ' tickets a day.' + (settings.prepare_cost ? ' Each one costs ' + settings.prepare_cost + '.' : ''))),
-      h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.prepare_on_save !== false ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Prepare tickets when I save', 'aria-checked':settings.prepare_on_save !== false, 'data-key':'settings-switch-prepare', 'data-action':'prepare-set', disabled:snapshot || settingsBusy.has('prepare')}))));
+// Merge queue (ORCH-5019): the two settings of the queue a person changes in the day's work, on the pull-requests
+// add-on's own Settings page. Each control runs the add-on's own command (`orch pull-requests queue set`) through
+// addon.act as the signed-in person; a helper is refused there. Where it merges into is shown, not changed here.
+const QUEUE_CHECKS = [['github', 'On GitHub'], ['shadow', 'Both, GitHub decides'], ['local', 'On this computer']];
+function mergeQueueSection(queue) {
+  if (!queue) return null;
+  const busy = snapshot || settingsBusy.has('queue');
+  const row = (title, line, control, key) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, settingsText('h3', {}, title), settingsText('p', {className:'meta'}, line)), control);
+  const size = h('select', {className:'input copies-max', 'aria-label':'Pull requests in one group', 'data-queue-size':'', 'data-key':'queue-size', disabled:busy},
+    Array.from({length:20}, (_, i) => h('option', {value:String(i + 1)}, String(i + 1))));
+  size.value = String(queue.max_group);
+  const check = h('div', {className:'segmented', role:'group', 'aria-label':'Check each group', 'data-key':'queue-check'}, QUEUE_CHECKS.map(([value, words]) =>
+    h('button', {type:'button', className:'btn sm', 'aria-pressed':String(queue.group_check === value), 'data-action':'queue-check', 'data-value':value, 'data-key':'queue-check-' + value, disabled:busy}, words)));
+  return namedSection('merge-queue', 'Merge queue', h('div', {className:'card', 'data-key':'settings-card-merge-queue'},
+    row('Pull requests in one group', 'More in one group is faster; fewer is easier to tell which one broke it.', size, 'queue-size-row'),
+    row('Check each group', 'On GitHub is the usual way. On this computer saves GitHub minutes and needs this computer to stay on.', check, 'queue-check-row'),
+    row('Merges into', 'main and master are never merged by the queue.', h('span', {className:'row'}, array(queue.bases).map(b => h('span', {className:'chip outline'}, b))), 'queue-bases-row')));
+}
+async function mergeQueueSet(verb, target) {
+  if (snapshot || settingsBusy.has('queue')) return;
+  const result = await settingsSend('addon.act', {addon:'pull-requests', verb, target}, 'queue');
+  if (result?.ok) window.orch.toast('Saved.', 'ok');
+}
+async function mergeQueueSize(select) {
+  const n = Number(select.value), now = state.settings?.merge_queue_choices?.max_group;
+  if (!Number.isInteger(n) || n < 1 || n > 20 || n === now) { render(); return; }  // snaps back to the saved value
+  await mergeQueueSet('group-size', String(n));
+}
+async function mergeQueueCheck(control) {
+  const value = control.dataset.value;
+  if (!QUEUE_CHECKS.some(c => c[0] === value) || value === state.settings?.merge_queue_choices?.group_check) return;
+  await mergeQueueSet('group-check', value);
+}
+// Prepare new tickets when I save (ORCH-741, draft ORCH-730 section 4; on Limits beside its daily cap and with the
+// name Tickets > Queue uses since ORCH-5017): on by default; off = Save without starting keeps the ticket as written
+// until Start. Only a person turns it on (it starts helpers).
+function prepareRow(settings) {
+  const on = settings.prepare_on_save !== false;
+  return h('div', {className:'card-row', 'data-key':'settings-prepare'},
+    h('div', {className:'grow'}, settingsText('h3', {}, 'Prepare new tickets when I save'),
+      settingsText('p', {className:'meta'}, 'When you save a ticket without starting it, a helper writes the title, description, done-when, estimate and first steps. It does no work until you press Start.' + (settings.prepare_cost ? ' Each one costs ' + settings.prepare_cost + '.' : ''))),
+    h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Prepare new tickets when I save', 'aria-checked':on, 'data-key':'settings-switch-prepare', 'data-action':'prepare-set', disabled:snapshot || settingsBusy.has('prepare')}));
 }
 async function prepareSwitch() {
   await settingsSend('prepare.set', {on:state.settings?.prepare_on_save === false}, 'prepare');
@@ -552,7 +484,7 @@ let copySetupEditing = false;
 // touches, then [Verb] [Cancel]; never a typed word. It opens in place, in the same look as the command review of
 // "+ Add your own helper" (.cmd-preview with its .acts row). Only its first button makes the change.
 let settingsReview = null, settingsReviewFrom = null;
-const SETTINGS_REVIEW_BUSY = {share:'share', workflow:'workflow', 'copies-switch':'copies', 'copies-clean':'copies-clean'};
+const SETTINGS_REVIEW_BUSY = {share:'share', 'copies-switch':'copies', 'copies-clean':'copies-clean'};
 const copiesModeOf = settings => ['off', 'together', 'always'].includes(settings.copies) ? settings.copies : 'together';
 function settingsReviewText(id, settings) {
   if (id === 'share') return settings.share === true
@@ -590,11 +522,12 @@ function copiesDiskText(d) {
     + (d.changed ? ' · ' + d.changed + (d.changed === 1 ? ' removed copy' : ' removed copies') + ' changed after being saved, kept for you to look at' : '')
     + array(d.stuck).map(() => ' · a copy could not be cleaned up').join('');
 }
+const SETTINGS_NO_COPIES = 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.';
 function copiesCard(settings) {
   const mode = copiesModeOf(settings), on = mode !== 'off', busy = settingsBusy.has('copies');
   const disk = settings.copies_disk, off = snapshot || busy, noCopies = settings.copies_possible === false;
   const cap = h('select', {className:'input copies-max', 'aria-label':'Most copies at the same time', 'data-key':'settings-copies-max', disabled:off},
-    [1, 2, 3, 4, 5, 6, 8, 10, 20].map(n => h('option', {value:String(n)}, String(n))));
+    [...new Set([1, 2, 3, 4, 5, 6, 8, 10, 20, settings.copies_max || 3])].sort((a, b) => a - b).map(n => h('option', {value:String(n)}, String(n))));
   cap.value = String(settings.copies_max || 3);
   const setup = copySetupEditing && !snapshot
     ? h('div', {className:'copies-setup-edit'}, h('input', {type:'text', className:'input copies-setup', maxLength:500, value:settings.copy_setup || '', placeholder:'For example: install the packages', 'aria-label':'Get each working copy ready with', 'data-key':'settings-copy-setup', disabled:busy}),
@@ -603,13 +536,25 @@ function copiesCard(settings) {
     : h('div', {className:'row copies-setup-view'}, settingsText('p', {className:settings.copy_setup ? 'grow mono' : 'grow meta'}, settings.copy_setup || 'Nothing'),
       snapshot ? null : h('button', {type:'button', className:'btn sm', 'data-key':'settings-copy-setup-edit', 'data-action':'copies-setup-edit'}, 'Edit'));
   const row = (title, hint, ...rest) => h('div', {className:'copies-sub'}, settingsText('h3', {}, title), hint ? settingsText('p', {className:'meta'}, hint) : null, ...rest);
+  const diskRow = () => h('div', {className:'copies-sub', 'data-key':'settings-copies-disk'}, settingsText('h3', {}, 'Copies on this computer'), settingsText('p', {className:'meta'}, copiesDiskText(disk)),
+    h('div', {className:'row'},
+      array(disk?.stuck).length ? h('button', {type:'button', className:'btn sm ghost', 'data-key':'settings-copies-retry', 'data-action':'copies-retry', disabled:off || settingsBusy.has('copies-clean')}, 'Try again') : null,
+      array(disk?.orphaned).length ? h('button', {type:'button', className:'btn sm ghost', 'data-key':'settings-copies-orphaned', 'data-action':'copies-orphaned', disabled:off || settingsBusy.has('copies-clean')}, 'Remove the moved ones') : null,
+      h('button', {type:'button', className:'btn sm outline', 'data-key':'settings-copies-clean', 'data-action':'copies-clean', disabled:off || settingsBusy.has('copies-clean')}, 'Clean up now')),
+    reviewPanel('copies-clean', settings));
+  // ORCH-3405 (R1.3), ORCH-4899 (the owner's pick A): a folder with no saved earlier versions gets no copies, so the
+  // page is one sentence with no switch or choice. Copies left on this computer can still be cleaned up.
+  if (noCopies) {
+    const left = disk && (disk.copies > 0 || disk.changed > 0 || array(disk.stuck).length || array(disk.orphaned).length);
+    return h('div', {className:'stack', 'data-key':'settings-copies'},
+      settingsText('p', {'data-key':'settings-copies-none'}, SETTINGS_NO_COPIES),
+      left ? h('div', {className:'card'}, h('div', {className:'copies-details'}, h('div', {className:'stack copies-more'}, diskRow()))) : null);
+  }
   return h('div', {className:'stack', 'data-key':'settings-copies'},
     h('div', {className:'card'},
       h('div', {className:'card-row'}, h('div', {className:'grow'}, settingsText('h3', {}, 'Several helpers at once'),
         settingsText('p', {}, 'Each helper works in its own copy of your folder, so two helpers never change the same file.'),
-        settingsText('p', {className:'meta'}, 'Example: one helper writes the newsletter while another fixes the website.'),
-        // ORCH-3405 (R1.3): a folder with no saved earlier versions gets no copies; say what happens instead
-        noCopies ? settingsText('p', {className:'meta', 'data-key':'settings-copies-none'}, 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.') : null),
+        settingsText('p', {className:'meta'}, 'Example: one helper writes the newsletter while another fixes the website.')),
         h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':on, 'aria-label':'Several helpers at once', 'data-key':'settings-switch-copies', 'data-action':'copies-switch', 'data-mode':on ? 'off' : 'together', disabled:off})),
       reviewPanel('copies-switch', settings),
       !on ? null : h('div', {className:'copies-details', 'data-key':'settings-copies-details'},
@@ -617,14 +562,9 @@ function copiesCard(settings) {
           row('When', '', h('div', {className:'row copies-choices', role:'radiogroup', 'aria-label':'When each helper gets its own copy'}, COPY_CHOICES.map(([id, label]) =>
             h('button', {type:'button', className:'btn sm ' + (mode === id ? 'primary' : 'ghost'), role:'radio', 'aria-checked':mode === id, 'data-key':'settings-copies-' + id, 'data-action':'copies-mode', 'data-mode':id, disabled:off || !on}, label)))),
           row('Most copies at the same time', 'When this many exist, the next helper works in your own folder.', cap),
-          h('div', {className:'copies-sub', 'data-key':'settings-copies-disk'}, settingsText('h3', {}, 'Copies on this computer'), settingsText('p', {className:'meta'}, copiesDiskText(disk)),
-            h('div', {className:'row'},
-              array(disk?.stuck).length ? h('button', {type:'button', className:'btn sm ghost', 'data-key':'settings-copies-retry', 'data-action':'copies-retry', disabled:off || settingsBusy.has('copies-clean')}, 'Try again') : null,
-              array(disk?.orphaned).length ? h('button', {type:'button', className:'btn sm ghost', 'data-key':'settings-copies-orphaned', 'data-action':'copies-orphaned', disabled:off || settingsBusy.has('copies-clean')}, 'Remove the moved ones') : null,
-              h('button', {type:'button', className:'btn sm outline', 'data-key':'settings-copies-clean', 'data-action':'copies-clean', disabled:off || settingsBusy.has('copies-clean')}, 'Clean up now')),
-            reviewPanel('copies-clean', settings)),
+          diskRow(),
           row('Get each working copy ready with', 'Runs once in each new copy, for example to install what the project needs.', setup),
-          noCopies ? null : settingsText('p', {className:'meta'}, 'Needs saved earlier versions in this folder. When a copy is removed, its saved changes stay in the saved earlier versions.')))));
+          settingsText('p', {className:'meta'}, 'Needs saved earlier versions in this folder. When a copy is removed, its saved changes stay in the saved earlier versions.')))));
 }
 // Sync (draft sync-card.html, Variant A): on the add-on's own Settings page (W-058d, W-059: one place to edit). Every fact and change goes through
 // the sync add-on's own verbs on the ONE generic op: `orch sync act status|check|set|now|use-public -- <target>`.
@@ -635,31 +575,50 @@ const SYNC_WHERE = [['off', 'Off', 'No copy is kept.'],
   ['local', 'On this computer only', 'Saves earlier versions in the workspace folder every 5 minutes. Nothing is sent to another device.'],
   ['remote', 'Another computer or your own storage', 'A copy in a private place you own, such as a GitHub repository. You give its address next.']];
 const SYNC_EVERY = [['5', '5 min'], ['15', '15 min'], ['60', '1 hour']];
-const SYNC_PUBLIC = 'This sync address is public. Anyone can read your tickets.';
-const SYNC_STATUS = {synced:['ok', 'Last synced'], never:['', 'Not synced yet'], offline:['', 'Offline, will sync when connected'], syncing:['live', 'Syncing…'], paused:['you', 'Paused, review below'], problem:['you', 'Not synced, see below']};
+const SYNC_PUBLIC = 'This backup address is public. Anyone can read your tickets.';
+const SYNC_STATUS = {synced:['ok', 'Last backup'], never:['', 'No backup yet'], offline:['', 'No connection. Backup goes on by itself.'], syncing:['live', 'Backing up…'], paused:['you', 'Paused, review below'], problem:['you', 'Not backed up, see below']};
 // card = the add-on's last status answer; draft = the person's unsaved choice (the review line shows while it differs)
 const syncUi = {card:null, loading:false, failed:false, draft:null, check:null, note:'', busy:false, nowBusy:false, details:false, wasOff:false, timer:null};
 const syncSaved = card => ({where:card?.mode === 'remote' ? 'remote' : card?.mode === 'local' ? 'local' : 'off', addr:card?.mode === 'remote' ? card.remote || '' : '', every:String(card?.interval && card.mode === 'remote' ? card.interval : 15)});
+// ORCH-6583: a place is chosen and a copy was made there. Added alone is not a backup, so "On" waits for this.
+const backupMade = card => !!card && ((card.mode !== 'off' && !!card.last_ok) || (!!card.copy?.on && !!card.copy.last_ok));
+const backupPlaced = card => !!card && (card.mode !== 'off' || !!card.copy?.on);
+// The word beside an add-on's switch: none for Backup without a copy, its amber chip says it (nothing while it is not read).
+function addonOnWord(a) {
+  return a.name === SYNC && a.active && !snapshot && !backupMade(syncUi.card) ? null : h('span', {className:'switch-text', 'aria-hidden':'true'}, a.active ? 'On' : 'Off');
+}
+function backupNoneChip(a) {
+  return a.name === SYNC && a.active && !snapshot && syncUi.card && !backupMade(syncUi.card) ? h('span', {className:'chip warning', 'data-key':'backup-none'}, 'Added, no backup yet') : null;
+}
+// The line under Backup in the add-on lists while there is no copy: what is missing, with the way to it.
+function backupNoneLine(a) {
+  if (a.name !== SYNC || !a.active || snapshot) return null;
+  if (!syncUi.loading && !syncUi.timer) queueMicrotask(syncLoad);
+  if (!syncUi.card || backupMade(syncUi.card)) return null;
+  const placed = backupPlaced(syncUi.card);
+  return h('p', {className:'meta mkt-row-note', 'data-key':'backup-none-line'}, placed ? 'The first copy is not made yet. ' : 'No copy is kept. ',
+    h('a', {href:addonSettingsPlace(SYNC), 'data-key':'backup-choose'}, placed ? 'Look at Backup' : 'Choose where to keep one'));
+}
 const syncNow = () => syncUi.draft || syncSaved(syncUi.card);
 const syncSame = (a, b) => a.where === b.where && (a.where !== 'remote' || (a.addr === b.addr && a.every === b.every));
 const syncHost = addr => { const text = String(addr || '').trim(); const scp = /^[^@\s/]+@([^:\s/]+):/.exec(text); if (scp) return scp[1]; try { return new URL(text).host || text; } catch (_) { return text; } };
 const syncEveryLabel = every => (SYNC_EVERY.find(([v]) => v === String(every)) || SYNC_EVERY[1])[1];
 // The shapes sync takes (https, ssh, git@host:path; a plain path or file: only for a test install): anything else is wrong before Save
 const syncAddrOk = addr => { const t = String(addr || '').trim(); return !/\s/.test(t) && (/^(https|ssh):\/\/[^/\s:@]+/i.test(t) || /^git@[A-Za-z0-9.-]+:\S+$/.test(t) || /^(\/|file:)/.test(t)); };
-const SYNC_BAD_ADDR = 'This is not a valid sync address. Use one that starts with https:// or ssh://, or looks like git@host:name.';
+const SYNC_BAD_ADDR = 'This is not a valid backup address. Use one that starts with https:// or ssh://, or looks like git@host:name.';
 function syncReviewText(s) {
-  if (s.where === 'off') return 'Sync will stop. Your tickets stay on this computer as they are.';
-  if (s.where === 'local') return 'Sync will keep a copy on this computer only.';
-  if (!s.addr.trim()) return 'Enter a sync address first.';
+  if (s.where === 'off') return 'Backup will stop. Your tickets stay on this computer as they are.';
+  if (s.where === 'local') return 'Backup will keep a copy on this computer only.';
+  if (!s.addr.trim()) return 'Enter a backup address first.';
   if (!syncAddrOk(s.addr)) return SYNC_BAD_ADDR;
-  return 'Sync will copy tickets to ' + syncHost(s.addr) + ' every ' + syncEveryLabel(s.every) + '.';
+  return 'Backup will copy tickets to ' + syncHost(s.addr) + ' every ' + syncEveryLabel(s.every) + '.';
 }
 // One click on the sync add-on's own verb; its answer comes back as state.act_answer.
 async function syncAct(verb, target, extra = {}) {
   const result = await act('addon.act', {addon:SYNC, verb, target, ...extra});
   if (verb !== 'status' && verb !== 'check' && typeof addonViews === 'object') delete addonViews[SYNC];  // the Sync page's saved view is old now: it asks again, so Settings and the page agree (ORCH-184)
   const answer = result.ok && result.state?.act_answer?.addon === SYNC ? result.state.act_answer.answer : null;
-  return {...result, answer};
+  return {...result, text:result.text && backupWords(result.text), answer};
 }
 // The card's status is a read, not a click (ORCH-413): GET with the rights of /api/state, so a page opened without a
 // signed-in session shows the setting and sends no click that is refused (no 'Sign in to do this' banner).
@@ -673,7 +632,7 @@ async function syncRead() {
 // The Sync card lives in Settings › General and on the Sync page itself (#addon/sync): both change settings in place.
 // The settings say Sync is installed but off (ORCH-960): the 15 s look stops instead of reading a status that is refused.
 const syncTurnedOff = () => array(state.settings?.addons).find(a => a.name === SYNC)?.active === false;
-const syncPageOpen = () => { const r = route(); return r.kind === 'settings' || (r.kind === 'addon' && r.id === SYNC); };
+const syncPageOpen = () => { const r = route(); return r.kind === 'settings' || r.kind === 'addons' || (r.kind === 'addon' && r.id === SYNC); };
 async function syncLoad() {
   if (syncUi.loading || snapshot) return;
   clearTimeout(syncUi.timer); syncUi.timer = null;
@@ -681,8 +640,10 @@ async function syncLoad() {
   if (!syncPageOpen()) return;  // the page was left: it loads again when Settings or the Sync page opens
   if (syncTurnedOff()) return;  // Sync was turned off: no status read (it would be refused); it loads again once it is on
   syncUi.loading = true;
+  const clicks = copyUi.clicks;
   try {
     const result = await syncRead();
+    if (clicks !== copyUi.clicks && result.answer && syncUi.card?.copy) result.answer.copy = syncUi.card.copy;
     syncUi.failed = !(result.answer && typeof result.answer.shown === 'string');
     if (!syncUi.failed) {
       syncUi.card = result.answer;
@@ -692,61 +653,97 @@ async function syncLoad() {
     }
   } finally {
     syncUi.loading = false;
-    syncUi.timer = setTimeout(syncLoad, 15000);  // before render: a render never starts a second load
+    // before render: a render never starts a second load; sooner while the encrypted copy is being made
+    syncUi.timer = setTimeout(syncLoad, syncUi.card?.copy?.shown === 'copying' ? 3000 : 15000);
     render();
   }
 }
 const syncStatusText = card => card.shown === 'synced' ? 'Last synced ' + (time(card.last_ok) || '') : (SYNC_STATUS[card.shown] || SYNC_STATUS.never)[1];
+// ORCH-6542: to the row on Home that waits for the person. It is under everything else there, Home is drawn a moment
+// after the address changes, and its add-on cards come later and push the row down: so this looks for up to 3 seconds and
+// follows the row while the keyboard is still on it.
+function syncReview(event) {
+  event.preventDefault(); location.hash = '#home';
+  let found = false, top = null;
+  const look = left => {
+    const row = document.querySelector('main [data-need-row^="sync:"]');
+    if (found && !row?.contains(document.activeElement)) return;  // the person went on to something else
+    if (row) {
+      const at = row.getBoundingClientRect().top + window.scrollY;
+      if (at !== top) { top = at; row.scrollIntoView({block:'center'}); }
+      if (!found) { found = true; row.querySelector('button, a')?.focus({preventScroll:true}); }
+    }
+    if (left) setTimeout(() => look(left - 1), 50);
+  };
+  setTimeout(() => look(60), 0);
+}
 function syncStatusLine(card) {
   const shown = syncUi.nowBusy ? 'syncing' : card.shown, [dot] = SYNC_STATUS[shown] || SYNC_STATUS.never;
-  const text = syncUi.nowBusy ? 'Syncing…' : syncStatusText(card);
+  const text = backupWords(syncUi.nowBusy ? 'Syncing…' : syncStatusText(card));
   let label = text;
   if (shown === 'paused') {
     label = h('a', {href:'#home', 'data-key':'sync-paused-link'}, text);
-    label.addEventListener('click', event => { event.preventDefault(); location.hash = '#home'; requestAnimationFrame(() => { const n = document.getElementById('needs-you'); if (n) { n.scrollIntoView({block:'start'}); n.focus({preventScroll:true}); } }); });
+    label.addEventListener('click', syncReview);
   }
-  const n = array(card.not_synced).length;
-  const skipped = n ? h('button', {type:'button', className:'sync-skipped', 'aria-controls':'sync-details', 'data-key':'sync-skipped'}, n + (n === 1 ? ' file not synced' : ' files not synced')) : null;
+  const n = array(card.not_synced).length + (card.not_synced_more || 0);
+  const skipped = n ? h('button', {type:'button', className:'sync-skipped', 'aria-controls':'sync-details', 'data-key':'sync-skipped'}, n + (n === 1 ? ' file not backed up' : ' files not backed up')) : null;
   skipped?.addEventListener('click', () => { syncUi.details = true; render(); });
   return h('span', {className:'sync-status-line', 'data-key':'sync-status-line'},
     h('span', {className:'sync-status' + (shown === 'paused' || shown === 'problem' ? ' you' : ''), role:'status', 'data-key':'sync-status'}, h('span', {className:'dot ' + dot, 'aria-hidden':'true'}), label), skipped);
 }
 // "Not synced: tickets/t_x.json: secret" in the words a person reads; other texts stay as the add-on wrote them.
-const SYNC_WHY = {secret:'it may contain a password or access key', path:'its name or folder is never synced', 'cannot-check':'it could not be checked'};
-const SYNC_STOP = {secret:'a ticket or file may contain a password or access key', path:'a file name or folder is never synced', 'cannot-check':'a file could not be checked'};
+const SYNC_WHY = {secret:'it may contain a password or access key', path:'its name or folder is never backed up', 'cannot-check':'it could not be checked'};
+const SYNC_STOP = {secret:'a ticket or file may contain a password or access key', path:'a file name or folder is never backed up', 'cannot-check':'a file could not be checked'};
+// The page has one word, Backup; the add-on's own texts and its commands say sync (`orch sync now`). The names of files stay.
+function backupWords(text) {
+  const say = [['last synced', 'last backup'], ['not synced', 'not backed up'], ['syncing', 'backing up'], ['synced', 'backed up'], ['to sync it', 'to back it up'], ['to sync', 'to back up'], ['syncs', 'backups'], ['sync again', 'back up again'], ['sync', 'backup']];
+  return say.reduce((t, [a, b]) => t.replace(new RegExp('(^|[\\s(“"\'])' + a + '(?=$|[\\s,:;)”"\'…]|[.!?](?:\\s|$))', 'gi'), (_, lead, at, all) =>
+    lead + (/[A-Z]/.test(all[at + lead.length]) ? capitalise(b) : b)), String(text ?? ''));
+}
 function syncPlainError(text) {
   const m = /^Not synced: (.+): (secret|path|cannot-check)$/.exec(String(text));
-  if (!m) return String(text);
+  if (!m) return backupWords(text);
   const file = m[1].split('/').pop();
-  return 'Not synced: ' + file + ' (' + SYNC_WHY[m[2]] + ').';
+  return 'Not backed up: ' + file + ' (' + SYNC_WHY[m[2]] + ').';
 }
 function syncLastError(card) {
   if (!card.last_error) return 'Last error: none';
   const when = time(card.last_try);
-  return 'Last error' + (when ? ' ' + when : '') + ': ' + (card.problem ? card.problem + '.' : card.last_error === 'offline' ? 'could not reach the sync address.' : syncPlainError(card.last_error));
+  return 'Last error' + (when ? ' ' + when : '') + ': ' + (card.problem ? backupWords(card.problem) + '.' : card.last_error === 'offline' ? 'could not reach the backup address.' : syncPlainError(card.last_error));
 }
 // Paused: what is wrong in one plain line, and the one button that goes to the place where the person decides.
 function syncPausedHelp(card) {
   const m = /^Not synced: .+: (secret|path|cannot-check)$/.exec(String(card.last_error || ''));
-  const what = m ? 'Sync stopped: ' + SYNC_STOP[m[1]] + '.' : 'Sync stopped: something needs your decision.';
+  const what = m ? 'Backup stopped: ' + SYNC_STOP[m[1]] + '.' : 'Backup stopped: something needs your decision.';
   const go = h('a', {className:'btn primary sm', href:'#home', 'data-key':'sync-paused-button'}, 'Review it now');
-  go.addEventListener('click', event => { event.preventDefault(); location.hash = '#home'; requestAnimationFrame(() => { const n = document.getElementById('needs-you'); if (n) { n.scrollIntoView({block:'start'}); n.focus({preventScroll:true}); } }); });
+  go.addEventListener('click', syncReview);
   return h('div', {className:'sync-warn sync-paused', 'data-key':'sync-paused-help'}, h('p', {}, what), h('div', {className:'row'}, go));
 }
 // ---- The Sync page (fb18): where, what and when, the last 5 syncs, one plain error with one button. ----
 const syncSize = n => n >= 1e6 ? Math.round(n / 1e6) + ' MB' : n > 0 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : '0 KB';
 const syncWhen = value => time(value);
-// W-058d (owner 28 Nov): where the copy goes, in a few words, and the one line the Backup page opens with:
-// "Backed up to <place>, last time <when>". The choice itself is edited on the add-on's Settings page only.
-function syncPlaceWords(card) {
-  if (!card) return 'Reading…';
-  if (card.mode === 'remote' && card.remote) return 'Your storage at ' + (syncHost(card.remote) || 'the address you gave');
-  if (card.mode === 'remote') return 'Your storage (no address yet)';
-  return card.mode === 'local' ? 'This computer only' : 'Off';
+// ORCH-5508: the encrypted copy in the Backup page's words: where it is and its last good time. While it fails the
+// line never reads as if all were well; the problem itself is copyPageProblem.
+function copyWords(copy) {
+  const where = 'Encrypted copy in ' + (copy.place || 'your folder'), when = syncWhen(copy.last_ok);
+  if (copy.shown === 'problem') return where + (when ? ': the last good copy is from ' + when + '.' : ': not made yet.');
+  return where + ', last time ' + (when || 'not yet') + '.';
+}
+// The copy's problem on the Backup page itself, with the one button that helps: Try again, or, when the key is
+// damaged and trying again never helps, the way to Backup settings where a new copy starts.
+function copyPageProblem(card) {
+  const copy = card?.copy;
+  if (!copy?.on || copy.shown !== 'problem') return null;
+  const go = snapshot ? null : copy.key_damaged ? h('a', {className:'btn primary sm', href:addonSettingsPlace(SYNC), 'data-key':'copy-page-settings'}, 'Open Backup settings')
+    : copyButton('Try again', 'primary sm', 'copy-page-retry', () => copyClick('copy-now'));
+  return h('div', {className:'banner error', role:'alert', 'data-key':'copy-page-problem'},
+    h('div', {className:'grow'}, h('strong', {}, 'The encrypted copy was not made.'), h('p', {}, String(copy.problem || 'The copy was not made. Try again.'))), go);
 }
 function syncInfoLine(card, withLink = true) {
   if (!card) return null;
   const link = withLink && !snapshot ? h('a', {className:'btn ghost sm', href:addonSettingsPlace(SYNC), 'data-key':'sync-settings-link'}, 'Backup settings →') : null;
+  // ORCH-5201: the encrypted copy runs on its own, also while the other copy is off
+  if (card.mode === 'off' && card.copy?.on) return !withLink ? null : h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, copyWords(card.copy)), link);
   // ORCH-3746 (UX audit 10 Dec): off is the master page-empty card with one button, not a quiet line beside the
   // page's own Settings button.
   // In Backup settings (withLink false) the choice sits right below, so the plain line stays there.
@@ -755,34 +752,35 @@ function syncInfoLine(card, withLink = true) {
     h('h2', {}, 'Backup is off'),
     h('p', {}, 'No copy of your tickets and their files is kept. Turn it on to keep one on this computer or on your own storage.'),
     !snapshot ? h('div', {className:'page-empty-step'}, h('a', {className:'btn primary', href:addonSettingsPlace(SYNC), 'data-key':'sync-turn-on'}, 'Turn on backup')) : null);
-  const place = card.mode === 'remote' && card.remote ? 'your storage at ' + (syncHost(card.remote) || 'the address you gave') : card.mode === 'remote' ? 'this computer (no storage address yet)' : 'this computer only';
-  return h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Backed up to ' + place + ', last time ' + (syncWhen(card.last_ok) || 'not yet') + '.'), link);
+  const place = card.mode === 'remote' && card.remote ? 'your storage at ' + (syncHost(card.remote) || 'the address you gave') : card.mode === 'remote' ? 'this computer (no storage address yet)' : card.copy?.on ? 'this computer' : 'this computer only';
+  // in Backup settings (withLink false) the encrypted copy's own card sits right below and says it
+  return h('p', {className:'status-line', 'data-key':'sync-line'}, h('span', {}, 'Backed up to ' + place + ', last time ' + (syncWhen(card.last_ok) || 'not yet') + '.' + (withLink && card.copy?.on ? ' ' + copyWords(card.copy) : '')), link);
 }
 function syncInfo(card) {
   if (!card || card.mode === 'off') return null;
-  const c = card.counts || {tickets:0, files:0, bytes:0}, remote = card.mode === 'remote' && card.remote;
+  const c = card.counts || {tickets:0, files:0, bytes:0}, remote = card.mode === 'remote' && card.remote, copy = card.copy?.on ? card.copy : null;
   const box = (key, title, ...body) => h('section', {className:'card', 'data-key':key}, h('header', {className:'card-h'}, h('h3', {}, title)), h('div', {className:'card-row sync-info-body'}, h('div', {className:'stack'}, ...body)));
   const failed = card.shown === 'offline' || (card.last_error && card.shown !== 'paused' && card.shown !== 'syncing');
   const banner = failed ? h('div', {className:'banner error', role:'alert', 'data-key':'sync-error'},
-    h('div', {className:'grow'}, h('strong', {}, 'The last sync did not finish.'),
-      h('p', {}, card.problem ? card.problem + '.' : card.shown === 'offline' || card.last_error === 'offline' ? 'orch could not reach your storage. Check the address or your internet connection.' : 'orch will try again by itself, or you can try now.')),
+    h('div', {className:'grow'}, h('strong', {}, 'The last copy was not finished.'),
+      h('p', {}, card.problem ? backupWords(card.problem) + '.' : card.shown === 'offline' || card.last_error === 'offline' ? 'orch could not reach your storage. Check the address or your internet connection.' : 'orch will try again by itself, or you can try now.')),
     (() => { const b = button('Try again', 'primary sm', syncNowClick); b.dataset.key = 'sync-error-retry'; return b; })()) : null;
   const history = array(card.history).slice(0, 5);
   return h('div', {className:'stack', 'data-key':'sync-info'}, banner,
     h('div', {className:'grid-3'},
       box('sync-where-info', 'Backup destination',
-        h('strong', {}, remote ? 'Your storage repository' : card.mode === 'remote' ? 'Choose a storage address in Backup settings' : 'Workspace folder only'),
+        h('strong', {}, remote ? 'Your storage repository' : card.mode === 'remote' ? 'Choose a storage address in Backup settings' : copy ? 'Workspace folder' : 'Workspace folder only'),
         remote ? h('div', {className:'more-text'}, h('p', {className:'meta'}, card.remote)) : null,
         h('div', {className:'more-text'}, h('p', {className:'meta'}, 'Local history: ' + (card.folder_path || (card.folder ? card.folder + '/.orch' : 'the workspace’s .orch folder')))),
-        !remote ? h('p', {className:'meta'}, 'No backup on another device.') : null),
+        copy ? h('p', {className:'meta', 'data-key':'sync-copy-info'}, copyWords(copy)) : !remote ? h('p', {className:'meta'}, 'No backup on another device.') : null),
       box('sync-what-info', 'What is backed up', h('strong', {}, 'Tickets and their attached files'),
         h('p', {className:'meta'}, 'Saved locally: ' + c.tickets + (c.tickets === 1 ? ' ticket · ' : ' tickets · ') + c.files + (c.files === 1 ? ' file · ' : ' files · ') + syncSize(c.bytes)),
         h('p', {className:'meta'}, 'Other workspace files, settings, passwords and keys are not included.' + (array(card.not_synced).length ? ' Skipped files are listed below.' : ''))),
       box('sync-when-info', 'When', h('strong', {}, 'Every ' + (card.interval || (card.mode === 'local' ? 5 : 15)) + ' minutes while running'),
-        h('p', {className:'meta'}, 'Last successful sync: ' + (syncWhen(card.last_ok) || 'not yet')),
-        h('p', {className:'meta', 'data-key':'sync-service'}, card.shown === 'paused' ? 'Paused. Review what needs you below.' : !card.running ? 'Sync is stopped. Turn backup off and on to restart.' : card.shown === 'offline' ? 'Waiting for a connection. Sync retries automatically.' : 'Next: ' + (syncWhen(card.next_run) || 'waiting for the first run')))),
-    history.length ? h('section', {className:'card', 'data-key':'sync-history'}, h('header', {className:'card-h'}, h('h3', {}, 'Last ' + history.length + (history.length === 1 ? ' sync' : ' syncs'))),
-      history.map(e => h('div', {className:'card-row', 'data-key':'sync-history-row'}, h('span', {className:'dot ' + (e.ok ? 'ok' : 'bad'), 'aria-hidden':'true'}), h('span', {className:'meta'}, syncWhen(e.at)), h('span', {className:'grow'}, capitalise(e.text || ''))))) : null);
+        h('p', {className:'meta'}, 'Last copy: ' + (syncWhen(card.last_ok) || 'not yet')),
+        h('p', {className:'meta', 'data-key':'sync-service'}, card.shown === 'paused' ? 'Paused. Review what needs you below.' : !card.running ? 'Backup is stopped. Turn it off and on to start it again.' : card.shown === 'offline' ? 'Waiting for a connection. Backup goes on by itself.' : 'Next: ' + (syncWhen(card.next_run) || 'waiting for the first run')))),
+    history.length ? h('section', {className:'card', 'data-key':'sync-history'}, h('header', {className:'card-h'}, h('h3', {}, history.length === 1 ? 'Last backup' : 'Last ' + history.length + ' backups')),
+      history.map(e => h('div', {className:'card-row', 'data-key':'sync-history-row'}, h('span', {className:'dot ' + (e.ok ? 'ok' : 'bad'), 'aria-hidden':'true'}), h('span', {className:'meta'}, syncWhen(e.at)), h('span', {className:'grow'}, capitalise(backupWords(e.text)))))) : null);
 }
 // What needs the person on the Backup page (paused, a public address, files left out): said there, with the way to
 // the Settings page where it is fixed.
@@ -793,19 +791,19 @@ function syncPageNeeds(card) {
   return h('section', {className:'card', 'data-key':'sync-page-needs'}, h('header', {className:'card-h'}, h('h3', {}, paused || card.public ? 'Needs you' : 'Left out'), syncStatusLine(card)),
     paused ? h('div', {className:'card-row'}, syncPausedHelp(card)) : null,
     card.public ? h('p', {className:'card-row'}, SYNC_PUBLIC + ' Choose what to do in Backup settings.') : null,
-    card.last_error || notSynced.length ? h('div', {className:'sync-details', 'data-key':'sync-details'}, h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not synced: ' + f.name + (f.why ? ' (' + f.why + ')' : ''))))) : null);
+    card.last_error || notSynced.length ? h('div', {className:'sync-details', 'data-key':'sync-details'}, h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not backed up: ' + f.name + (f.why ? ' (' + backupWords(f.why) + ')' : ''))), card.not_synced_more ? h('li', {'data-key':'sync-not-synced-more'}, 'And ' + card.not_synced_more + ' more') : null)) : null);
 }
 // The add-on is off: what the card knew is dropped, the 15 s status look stops (ORCH-960), and turning it on again
 // offers "On this computer only" in the review line (wasOff).
 function syncWentOff() {
-  syncUi.wasOff = true; syncUi.card = null; syncUi.draft = null;
+  syncUi.wasOff = true; syncUi.card = null; syncUi.draft = null; copyUi.choose = null; copyUi.error = '';
   clearTimeout(syncUi.timer); syncUi.timer = null;
 }
 function syncCard(settings) {
   const addon = array(settings.addons).find(a => a.name === SYNC);
   if (!addon || snapshot) return null;
   // aria-busy until the setting is read: orch shot waits for it instead of picturing the placeholder (ORCH-2021)
-  const wrap = (body, busy = false) => h('div', {className:'stack sync-wrap', 'data-key':'settings-sync'}, h('div', {className:'card sync-card', id:'sync-card', 'aria-busy':busy ? 'true' : 'false'}, body));
+  const wrap = (body, busy = false) => h('div', {className:'stack sync-wrap', 'data-key':'settings-sync'}, addon.active ? copyCard() : null, h('div', {className:'card sync-card', id:'sync-card', 'aria-busy':busy ? 'true' : 'false'}, body));
   if (!addon.active) {
     syncWentOff();
     return wrap(h('div', {className:'card-row'}, h('span', {className:'grow sync-lbl'}, 'Keep a copy of my tickets'),
@@ -815,12 +813,14 @@ function syncCard(settings) {
   if (!syncUi.loading && !syncUi.timer) queueMicrotask(syncLoad);  // then every 15 s while Settings is open
   const cur = syncNow(), saved = syncSaved(card), changed = !!card && !syncSame(cur, saved), off = !card || syncUi.busy;
   const paused = card?.shown === 'paused', blocked = paused || !!card?.public;
-  const radios = SYNC_WHERE.map(([value, label, says]) => {
+  // ORCH-5101: another place is offered only when Backup can save it here; one already in use stays shown
+  const places = SYNC_WHERE.filter(([value]) => value !== 'remote' || card?.remote_allowed !== false || saved.where === 'remote');
+  const radios = places.map(([value, label, says]) => {
     const radio = h('input', {type:'radio', name:'sync-where', value, 'data-sync-where':value, 'data-key':'sync-where-' + value, disabled:off});
     radio.checked = !!card && cur.where === value;  // no choice is shown before the real status is read (ORCH-287)
     radio.addEventListener('change', () => { syncUi.draft = {...syncNow(), where:value}; render(); });
     return h('label', {className:'card-row radio-row', 'data-key':'sync-where-row-' + value}, radio,
-      h('span', {className:'radio-text'}, h('span', {}, label), h('span', {className:'meta', 'data-key':'sync-where-says-' + value}, says)));
+      h('span', {className:'radio-text'}, h('span', {}, label), h('span', {className:'meta', 'data-key':'sync-where-says-' + value}, value === 'off' && card?.copy?.on ? 'Only the encrypted copy is kept.' : says)));  // ORCH-6781
   });
   const addr = h('input', {type:'text', className:'input mono', id:'sync-addr', 'data-key':'sync-addr', 'data-settings-field':'sync-addr', value:cur.addr, placeholder:'https://github.com/your-name/orch-copy', spellcheck:'false', autocomplete:'off', disabled:off});
   addr.addEventListener('input', () => { syncUi.draft = {...syncNow(), addr:addr.value}; syncUi.check = null; render(); });
@@ -841,12 +841,12 @@ function syncCard(settings) {
     chip.addEventListener('click', () => { syncUi.draft = {...syncNow(), every:value}; render(); });
     return chip;
   });
-  const now = h('button', {type:'button', className:'btn ' + (blocked ? 'ghost' : 'primary'), 'data-key':'sync-now', disabled:off || syncUi.nowBusy || saved.where === 'off'}, iconEl('refresh'), 'Sync now');
+  const now = h('button', {type:'button', className:'btn ' + (blocked ? 'ghost' : 'primary'), 'data-key':'sync-now', disabled:off || syncUi.nowBusy || saved.where === 'off'}, iconEl('refresh'), 'Back up now');
   now.addEventListener('click', syncNowClick);
   const remoteBox = cur.where === 'remote' ? h('div', {className:'sync-sub', 'data-key':'sync-remote'},
-    h('div', {className:'sync-field'}, h('label', {className:'meta', for:'sync-addr'}, 'Sync address'), h('div', {className:'sync-field-line'}, addr, check), res,
+    h('div', {className:'sync-field'}, h('label', {className:'meta', for:'sync-addr'}, 'Backup address'), h('div', {className:'sync-field-line'}, addr, check), res,
       h('span', {className:'meta', 'data-key':'sync-addr-example'}, 'For example: github.com/your-name/orch-copy, a private repository you own.')),
-    h('div', {className:'sync-every'}, h('span', {className:'meta', id:'sync-every-lbl'}, 'Sync every'), h('div', {className:'sync-chips', role:'group', 'aria-labelledby':'sync-every-lbl'}, chips)),
+    h('div', {className:'sync-every'}, h('span', {className:'meta', id:'sync-every-lbl'}, 'Back up every'), h('div', {className:'sync-chips', role:'group', 'aria-labelledby':'sync-every-lbl'}, chips)),
     h('div', {className:'sync-act'}, now, syncUi.note ? h('span', {className:'sync-note', role:'status', 'data-key':'sync-note'}, syncUi.note) : null)) : null;
   const review = changed ? h('div', {className:'sync-review', role:'group', 'aria-label':'Review before saving', 'data-key':'sync-review'},
     h('p', {'data-key':'sync-review-text'}, syncReviewText(cur)),
@@ -867,12 +867,12 @@ function syncCard(settings) {
     }))) : null;
   const notSynced = array(card?.not_synced);
   const details = card && card.mode !== 'off' && (card.last_error || notSynced.length) ? h('div', {className:'sync-details', id:'sync-details', 'data-key':'sync-details'},
-    h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not synced: ' + f.name + (f.why ? ' (' + f.why + ')' : ''))))) : null;
+    h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not backed up: ' + f.name + (f.why ? ' (' + backupWords(f.why) + ')' : ''))), card.not_synced_more ? h('li', {'data-key':'sync-not-synced-more'}, 'And ' + card.not_synced_more + ' more') : null)) : null;
   const status = card && card.mode !== 'off' ? syncStatusLine(card) : null;
   const retry = () => { const b = button('Try again', 'outline sm', () => { syncUi.failed = false; render(); return syncLoad(); }); b.dataset.key = 'sync-unread-retry'; return b; };
   const unread = card ? null : syncUi.failed
-    ? h('div', {className:'sync-warn', role:'alert', 'data-key':'sync-unread'}, h('p', {}, 'Can’t read the sync setting right now. Nothing was changed.'), retry())
-    : h('p', {className:'meta sync-unread', role:'status', 'data-key':'sync-unread'}, 'Reading the sync setting…');
+    ? h('div', {className:'sync-warn', role:'alert', 'data-key':'sync-unread'}, h('p', {}, 'Can’t read the backup setting right now. Nothing was changed.'), retry())
+    : h('p', {className:'meta sync-unread', role:'status', 'data-key':'sync-unread'}, 'Reading the backup setting…');
   return wrap([
     // The card sits on the add-on's Settings page, whose heading already names the add-on: the card names the choice.
     h('header', {className:'card-h', 'data-key':'sync-where-head'}, h('h3', {id:'sync-where-title'}, 'Where to keep a copy'), status),
@@ -882,6 +882,150 @@ function syncCard(settings) {
     unread,
     remoteBox, review, details], !card);
 }
+// The encrypted copy (ORCH-5201; mockup settings/addon-detail-backup.html?copy=...): a card above "Where to keep a copy",
+// drawn from the `copy` part of the add-on's status. choose = the open folder choice; the recovery code is fetched for
+// one open dialog only and never enters page state (POST /api/copy-code, the owner's own session).
+// clicks = how many clicks were sent: a status read that began before the last one is old and is dropped
+const copyUi = {choose:null, places:null, example:'', busy:false, error:'', clicks:0};
+const COPY_STATUS = {copied:['ok', 'Copied'], copying:['live', 'Copying…'], problem:['you', 'Not copied, see below'], never:['', 'Not copied yet']};
+const copyPlaceName = p => p.kind === 'disk' ? 'Disk “' + p.name + '”' : p.name;
+const copyPlaceSays = p => p.kind === 'disk' ? 'Only copied while the disk is connected.' : p.name === 'iCloud Drive' ? 'Also reaches your other Apple devices.' : 'Also reaches your other computers.';
+const copyFolder = () => (copyUi.choose?.pick === 'other' ? copyUi.choose.path : copyUi.choose?.pick || '').trim();
+function copyButton(label, cls, key, run, off = false) {
+  const b = button(label, cls, run);
+  b.dataset.key = key; b.disabled = copyUi.busy || off;
+  return b;
+}
+async function copyChoose() {
+  copyUi.choose = {pick:'', path:''}; copyUi.places = null; copyUi.error = ''; render();
+  const result = await syncAct('copy-places', SYNC);
+  copyUi.places = array(result.answer?.places);
+  copyUi.example = String(result.answer?.example || '');
+  if (!result.ok) copyUi.error = result.text || 'That did not work. Try again.';
+  render();
+}
+async function copySend(verb, target) {
+  if (copyUi.busy) return null;
+  copyUi.busy = true; copyUi.error = ''; copyUi.clicks++; render();
+  const result = await syncAct(verb, target);
+  copyUi.busy = false; copyUi.clicks++;
+  if (result.ok && result.answer?.copy && syncUi.card) syncUi.card.copy = result.answer.copy;
+  return result;
+}
+async function copyTurnOn() {
+  const folder = copyFolder();
+  if (!folder) return;
+  const result = await copySend('copy-on', folder);
+  if (!result) return;
+  if (!result.ok) { copyUi.error = result.text || 'That did not work. Try again.'; render(); return; }
+  copyUi.choose = null; render();
+  if (syncUi.card?.copy && !syncUi.card.copy.code_seen) await copyShowCode();
+  await syncLoad();
+}
+async function copyClick(verb, done = '') {
+  const result = await copySend(verb, SYNC);
+  if (!result) return;
+  if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
+  else if (done) window.orch.toast(done, 'ok');
+  render();
+  await syncLoad();
+}
+async function copyCode() {
+  try {
+    const r = await fetch('/api/copy-code', {method:'POST', cache:'no-store', headers:{'Content-Type':'application/json'}, body:'{}'});
+    if (!r.ok) return {ok:false, text:window.DashHelpers.answerText(r.status, await r.text()).slice(0, 200)};
+    const j = await r.json();
+    return typeof j?.value === 'string' ? {ok:true, value:j.value} : {ok:false, text:'That did not work. Try again.'};
+  } catch { return {ok:false, text:'The dashboard did not answer. Try again.'}; }
+}
+async function copyShowCode() {
+  if (copyUi.busy) return;
+  copyUi.busy = true; render();
+  const got = await copyCode();
+  copyUi.busy = false; render();
+  if (!got.ok) { window.orch.toast(got.text, 'error'); return; }
+  const known = !!syncUi.card?.copy?.code_seen;
+  const {d, actions} = dialog('Your recovery code', 'dialog dialog-fit ui-bottom-close', 'settings-other');
+  const say = h('p', {className:'meta', role:'status', 'data-key':'copy-code-say'}, '');
+  const copy = button('Copy code', 'outline', async () => { say.textContent = await window.UI.copyText(got.value) ? 'Copied.' : 'Could not copy. Select the code and copy it.'; });
+  copy.autofocus = true;
+  d.append(h('div', {className:'dialog-body stack'},
+    h('p', {}, 'Write it down or save it in your password manager, not only on this computer.'),
+    h('p', {className:'code-show', 'data-key':'copy-code-value'}, got.value),
+    h('p', {className:'meta'}, 'If this computer is lost, only this code opens the copy. orch can’t make it again.'), say), actions);
+  const leave = actions.firstChild;
+  if (leave) leave.textContent = known ? 'Done' : 'Later';  // not 'Close': the kit takes a button of that name out
+  actions.append(copy);
+  if (!known) {
+    const wrote = button('I wrote it down', 'primary', async () => { await window.orch.close(d); await copyClick('copy-written'); });
+    wrote.dataset.key = 'copy-written';
+    actions.append(wrote);
+  }
+  window.orch.open(d);
+}
+function copyChooseBody(copy) {
+  const c = copyUi.choose, places = array(copyUi.places);
+  const row = (value, name, says, key) => {
+    const radio = h('input', {type:'radio', name:'copy-place', value, 'data-copy-place':value, 'data-key':key, disabled:copyUi.busy});
+    radio.checked = c.pick === value;
+    radio.addEventListener('change', () => { copyUi.choose = {...copyUi.choose, pick:value}; copyUi.error = ''; render(); });
+    return h('label', {className:'card-row radio-row', 'data-key':key + '-row'}, radio, h('span', {className:'radio-text'}, h('span', {}, name), h('span', {className:'meta'}, says)));
+  };
+  const path = h('input', {type:'text', className:'input mono', id:'copy-path', 'data-key':'copy-path', 'data-settings-field':'copy-path', value:c.path, placeholder:copyUi.example, spellcheck:'false', autocomplete:'off', disabled:copyUi.busy});
+  path.addEventListener('input', () => { copyUi.choose = {...copyUi.choose, path:path.value}; copyUi.error = ''; render(); });
+  return [
+    copyUi.places ? h('fieldset', {className:'sync-where', 'aria-label':'Folder for the encrypted copy'},
+      places.map((p, i) => row(p.folder, copyPlaceName(p), copyPlaceSays(p), 'copy-place-' + i)),
+      row('other', 'Another folder', 'You type where it is' + (copyUi.example ? ', for example ' + copyUi.example : '') + '.', 'copy-place-other'))
+      : h('p', {className:'meta sync-unread', role:'status', 'data-key':'copy-looking'}, 'Looking for your cloud drives and disks…'),
+    c.pick === 'other' ? h('div', {className:'sync-sub', 'data-key':'copy-other'}, h('div', {className:'sync-field'}, h('label', {className:'meta', for:'copy-path'}, 'Folder'), h('div', {className:'sync-field-line'}, path),
+      h('span', {className:'meta'}, 'The folder must exist already and not be inside this workspace.'))) : null,
+    copyUi.error ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-error'}, h('p', {}, copyUi.error)) : null,
+    h('div', {className:'sync-review', role:'group', 'aria-label':copy.on ? 'Change the folder' : 'Turn on the encrypted copy', 'data-key':'copy-review'},
+      h('p', {}, 'The first copy starts now, then once a day. Settings, passwords and keys stay out. '
+        + (copy.code_seen ? 'Your recovery code stays the same.' : 'You see your ' + (copy.key_damaged ? 'new ' : '') + 'recovery code next: have a pen or your password manager ready.')),
+      h('div', {className:'row'}, copyButton('Cancel', 'quiet', 'copy-cancel', () => { copyUi.choose = null; copyUi.error = ''; render(); }),
+        copyButton(copy.on ? 'Use this folder' : 'Turn on', 'primary', 'copy-turn-on', copyTurnOn, !copyFolder())))];
+}
+// Which files those are: the first five by name (a copy made by an older orch has only the number).
+function copyLeftNames(list, count) {
+  const names = array(list).slice(0, 5), more = count - names.length;
+  return names.length ? ': ' + names.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') : '';
+}
+function copyOnBody(copy) {
+  const row = (key, title, says, action) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, h('h3', {}, title), h('p', {className:'meta'}, says)), action || null);
+  const copying = copy.shown === 'copying', problem = copy.shown === 'problem', damaged = !!copy.key_damaged;
+  const show = () => copyButton('Show code', 'outline sm', 'copy-code-show', copyShowCode);
+  const days = Math.floor((now() - new Date(copy.last_ok)) / 864e5);
+  const last = copy.last_ok ? capitalise(time(copy.last_ok)) + (problem && days > 1 ? ', ' + days + ' days ago' : '') + ' · ' + Number(copy.files || 0).toLocaleString('en-US') + (copy.files === 1 ? ' file' : ' files') + ' · ' + syncSize(copy.bytes) + '. The last 14 days stay.' : '';
+  const left = copy.last_ok && copy.left_out ? ' Left out: ' + copy.left_out + (copy.left_out === 1 ? ' file' : ' files') + ' that may be a key or a link' + copyLeftNames(copy.left_out_names, copy.left_out) + '.' : '';
+  // ORCH-6783: a file held shut waits for the next copy; say which, so the person can close it
+  const it = copy.held === 1 ? 'it' : 'them';
+  const held = copy.last_ok && copy.held ? ' Not copied this time: ' + copy.held + (copy.held === 1 ? ' file' : ' files') + ' another program holds or orch may not read' + copyLeftNames(copy.held_names, copy.held) + '. Close ' + it + '; the next copy takes ' + it + '.' : '';
+  return [
+    problem ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-problem'}, h('p', {}, String(copy.problem || 'The copy was not made. Try again.')),
+      // ORCH-5508: a damaged key never gets better by trying again; the way on is the folder choice (a new copy, a new code)
+      h('div', {className:'row'}, damaged ? copyButton('Choose the folder', '', 'copy-new', copyChoose) : copyButton('Try again', '', 'copy-retry', () => copyClick('copy-now')))) : null,
+    copy.code_seen || copy.no_key || damaged ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
+    copy.last_ok ? row('copy-last', 'Last good copy', last + left + held, copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now')))
+      : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.' + (syncUi.card?.running === false ? ' Backup is not running. Turn Backup off and on.' : ''), copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
+    row('copy-folder', 'Folder', String(copy.place || copy.folder || ''), copyButton('Change', 'outline sm', 'copy-change', copyChoose)),
+    copy.code_seen ? row('copy-code', 'Recovery code', 'You said you wrote it down.', show()) : null,
+    row('copy-not', 'Not in the copy', 'Settings, passwords and keys. On a new computer you set these up again.'),
+    row('copy-off', 'Stop the daily copy', 'What was copied stays in its folder, and your code still opens it.',
+      copyButton('Turn off', 'outline sm', 'copy-turn-off', () => copyClick('copy-off', 'The encrypted copy is off. What was copied stays in its folder.')))];
+}
+function copyCard() {
+  const copy = syncUi.card?.copy;
+  if (!copy || snapshot) return null;
+  const [dot, words] = COPY_STATUS[copy.shown] || COPY_STATUS.never;
+  const status = copy.on ? h('span', {className:'sync-status' + (copy.shown === 'problem' ? ' you' : ''), role:'status', 'data-key':'copy-status'}, h('span', {className:'dot ' + dot, 'aria-hidden':'true'}), words + (copy.shown === 'copied' ? ' ' + time(copy.last_ok) : '')) : null;
+  const body = copyUi.choose ? copyChooseBody(copy) : copy.on ? copyOnBody(copy)
+    : h('div', {className:'card-row set-item', 'data-key':'copy-what'}, h('div', {className:'grow'}, h('h3', {}, 'Keep a copy outside this computer'),
+      h('p', {className:'meta'}, 'Once a day, your tickets with their files and evidence, your Spaces and your chats go into a folder you choose. Only your recovery code opens them.')),
+      copyButton('Choose a folder', 'outline sm', 'copy-choose', copyChoose));
+  return h('div', {className:'card sync-card', id:'copy-card', 'data-key':'settings-copy'}, h('header', {className:'card-h', 'data-key':'copy-head'}, h('h3', {}, 'Encrypted copy'), status), body);
+}
 async function syncSave() {
   const s = syncNow();
   if (syncUi.busy || (s.where === 'remote' && (!s.addr.trim() || !syncAddrOk(s.addr)))) return;
@@ -889,18 +1033,17 @@ async function syncSave() {
   if (s.where === 'remote' && !sameAddr) {
     // choosing the sync address is the person's signed choice: the sign step shows the address the add-on returns
     await signedAct({addon:SYNC, verb:'set', target:s.addr.trim(), value:s.every}, 'Sync address chosen.', async result => {
-      if (result.ok) { syncUi.draft = null; syncUi.note = ''; }
       await syncLoad();
+      if (result.ok) { syncUi.draft = null; syncUi.note = ''; render(); }
     });
     return;
   }
   syncUi.busy = true; render();
   const result = sameAddr ? await syncAct('set', s.addr.trim(), {value:s.every}) : await syncAct('set', s.where);  // how often: unsigned
-  syncUi.busy = false;
-  if (!result.ok) { window.orch.toast(result.text || 'That did not work. Try again.', 'error'); render(); return; }
-  syncUi.draft = null; syncUi.note = '';
+  if (!result.ok) { syncUi.busy = false; window.orch.toast(result.text || 'That did not work. Try again.', 'error'); render(); return; }
+  await syncLoad();  // before the choice is let go: else the page shows the old one until the new status is here (ORCH-6542)
+  syncUi.busy = false; syncUi.draft = null; syncUi.note = ''; render();
   if (!result.answer?.public) window.orch.toast('Saved.', 'ok');
-  await syncLoad();
 }
 // Sync now never clears a pause or a public address that waits: the add-on says what still needs the person.
 async function syncNowClick() {
@@ -909,7 +1052,7 @@ async function syncNowClick() {
   const result = await syncAct('now', SYNC);
   syncUi.nowBusy = false;
   if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
-  else if (result.answer?.still_paused || result.answer?.choose_first) syncUi.note = String(result.answer.text || '');
+  else if (result.answer?.still_paused || result.answer?.choose_first) syncUi.note = backupWords(result.answer.text);
   await syncLoad();
 }
 // A signed add-on click in two phases: the add-on says what it signs ({target, review}, worked out from the same bytes
@@ -923,7 +1066,8 @@ async function signedAct(args, done, after) {
     return null;
   }
   const {title, body, here, there, value} = got.review;
-  return signStep({title, body, here, there, value, done, run:async () => {
+  const say = args.addon === SYNC ? backupWords : String;
+  return signStep({title:say(title), body:body && say(body), here, there, value, done:done && say(done), run:async () => {
     const result = await act('addon.act', {...args, sign:true, seen:typeof got.target === 'string' ? got.target : null});
     if (after) await after(result);
     return result;
@@ -956,7 +1100,7 @@ function signStep({title, body, here, there, value, done, run}) {
 // then the workspaces this one may talk to. Everything comes from the relay add-on's saved connection (no network).
 function relayInfo(phoneAddon) {
   const row = array(state.settings?.addons).find(a => a.name === phoneAddon.name), d = row?.detail;
-  return {connected:!!(row?.active && d?.connected), address:d?.address || '', workspaces:array(d?.workspaces), webApp:d?.web_app || null};
+  return {connected:!!(row?.active && d?.connected), refused:clean(d?.refused), address:d?.address || '', workspaces:array(d?.workspaces), webApp:d?.web_app || null};
 }
 // Web app (ORCH-4190): one row, only when the relay admin turned the Web app on here (or this workspace turned it off).
 // One click turns it off for this workspace alone, or on again. Nothing is shown for a relay without a Web app.
@@ -983,8 +1127,49 @@ async function relayWebApp(control) {
   render();
   window.orch.toast(off ? 'Web app is off for this workspace.' : 'Web app is on again.', 'ok');
 }
+// ORCH-6262: whether a workspace's requests wait for the person or start by themselves. The one place the rule is set;
+// both choices are the Always list's own ops (contact.give_always / contact.take_back), a signed-in person's click only.
+const relayRuleUi = {busy:''};
+const relayRuleRows = () => { const a = addons().find(x => x.dashboard?.panel === 'phone'); return a ? relayInfo(a).workspaces : []; };
+function relayRuleRow(w) {
+  const about = w.starts || w.may_ask;
+  const pick = (label, on, start) => h('button', {type:'button', className:'btn', 'aria-pressed':String(on), 'data-action':'relay-rule', 'data-ws':w.id, 'data-start':String(start), 'data-key':'phone-rule-' + (start ? 'start-' : 'ask-') + w.id, disabled:relayRuleUi.busy === w.id}, label);
+  const say = !w.id ? '' : !about ? 'Can’t ask this workspace. Your admin decides.' : snapshot ? (w.starts ? 'Start by themselves' : 'Ask me first') : '';
+  const choice = !w.id || say ? null
+      : h('div', {className:'segmented', role:'group', 'aria-label':'When ' + w.name + ' asks for something'}, pick('Ask me first', !w.starts, false), pick('Start by themselves', !!w.starts, true));
+  return h('div', {className:'card-row row-split', 'data-key':'phone-ws-' + (w.id || w.name)},
+    h('div', {className:'grow'}, h('span', {className:w.online ? 'on-dot' : 'off-dot', title:w.online ? 'online' : 'offline'}, settingsText('span', {}, w.name)), say ? settingsText('p', {className:'meta'}, say) : null), choice);
+}
+async function relayRule(control) {
+  const id = control.dataset.ws, start = control.dataset.start === 'true';
+  const row = () => relayRuleRows().find(w => w.id === id), w = row();
+  if (!w || relayRuleUi.busy || !!w.starts === start) return;
+  relayRuleUi.busy = id; render();
+  const calls = start ? [['contact.give_always', {peer:id, action:'make_ticket'}]] : array(w.grants).map(grant => ['contact.take_back', {grant}]);
+  let why = calls.length ? '' : 'Could not change it. Load the page again.';
+  for (const [op, args] of calls) {
+    const result = await act(op, args);
+    if (!result.ok) why = result.text || 'Could not change it. Try again.';
+  }
+  await refresh();
+  relayRuleUi.busy = '';
+  render();
+  const now = row();
+  if (!why && now && !!now.starts !== start) why = 'Could not change it. Try again.';   // the saved rule decides what is said
+  window.orch.toast(why || (start ? w.name + ' does not ask you first any more.' : w.name + ' asks you first again.'), why ? 'error' : 'ok');
+}
+// The quiet link of a ticket ("Settings"): this tab, at the list of workspaces.
+function relayRuleLink(text = 'Settings') {
+  const a = h('a', {href:'#settings/contacts', 'data-key':'relay-rule-link'}, text);
+  a.addEventListener('click', event => {
+    event.preventDefault();
+    location.hash = '#settings/contacts';
+    setTimeout(() => document.querySelector('[data-key="phone-allowed"]')?.scrollIntoView({block:'start'}), 60);
+  });
+  return a;
+}
 function phonePanel(phoneAddon, settings) {
-  const {connected, address, workspaces, webApp} = relayInfo(phoneAddon);
+  const {connected, refused, address, workspaces, webApp} = relayInfo(phoneAddon);
   const rowOf = (label, value, action, key) => h('div', {className:'card-row name-row', 'data-key':key}, h('span', {className:'set-label'}, label), h('div', {className:'grow set-ctl'}, ...asList(value)), action);
   const btn = (label, cls, name, extra = {}) => snapshot ? null : h('button', {type:'button', className:'btn sm ' + cls, 'data-action':name, 'data-key':'phone-' + name, ...extra}, label);
   const note = snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-action':'relay-note', 'data-key':'phone-relay-note'}, 'Copy a note for my admin');
@@ -992,6 +1177,7 @@ function phonePanel(phoneAddon, settings) {
   const relay = h('div', {className:'stack', 'data-key':'phone-relay'}, h('h2', {className:'set-sub'}, 'Connection'), h('div', {className:'card'},
     step(1, connected, connected ? 'Connect this workspace' : 'Connect this workspace',
       connected ? settingsText('p', {className:'meta', 'data-key':'phone-relay-address'}, 'Connected' + (address ? ' to ' + address : '') + '.')
+        : refused ? settingsText('p', {className:'meta', role:'status', 'data-key':'phone-relay-refused'}, 'Not connected any more. ' + refused + ' Paste the whole text from your admin here.')
         : settingsText('p', {className:'meta', 'data-key':'phone-relay-steps'}, 'Your admin adds this workspace on the admin page and gives you a short text. Paste the whole text here. orch finds the right line by itself. Nothing leaves this workspace until you press Connect.'),
       connected ? null : relayPaste(), connected ? null : note),
     step(2, connected && workspaces.length > 0, 'Your admin chooses who you can write to',
@@ -1010,8 +1196,9 @@ function phonePanel(phoneAddon, settings) {
     phoneRows);
   const allowed = h('div', {className:'stack', 'data-key':'phone-allowed'}, h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Workspaces'),
     settingsText('span', {className:'meta'}, (connected ? workspaces.length : 0) + ' allowed')),
-    connected && workspaces.length ? h('div', {className:'card'}, workspaces.map(w => h('div', {className:'card-row', 'data-key':'phone-ws-' + w.name}, h('span', {className:w.online ? 'on-dot' : 'off-dot', title:w.online ? 'online' : 'offline'}, settingsText('span', {}, w.name)))))
-      : h('div', {className:'card pad empty-note', 'data-key':'phone-allowed-empty'}, settingsText('h3', {}, 'No other workspaces yet'), settingsText('p', {className:'meta'}, 'Your admin chooses who you can write to.')));
+    connected && workspaces.length ? settingsText('p', {className:'meta', 'data-key':'phone-rule-say'}, 'When one of them asks this workspace to do something: you decide each time, or a helper starts without asking you.') : null,
+    connected && workspaces.length ? h('div', {className:'card'}, workspaces.map(relayRuleRow))
+      : h('div', {className:'card pad empty-note', 'data-key':'phone-allowed-empty'}, settingsText('h3', {}, refused ? 'Relay is not connected' : 'No other workspaces yet'), settingsText('p', {className:'meta'}, refused ? 'The workspaces your admin connects to you show here once Relay is connected.' : 'Your admin chooses who you can write to.')));
   // W-059 (owner 28 Nov): this tab is the add-on's one Settings page: its on/off and Remove rows sit here too, last
   // (rare), so no second page holds a part of its settings.
   const row = array(settings.addons).find(a => a.name === phoneAddon.name);
@@ -1019,7 +1206,7 @@ function phonePanel(phoneAddon, settings) {
   return h('div', {className:'stack', 'data-key':'settings-phone'}, relay, pair, allowed, own,
     h('div', {className:'row'}, h('a', {className:'btn outline sm', href:'#addon/' + encodeURIComponent(phoneAddon.name), 'data-key':'phone-open-messages'}, 'Open Relay →')));
 }
-// Not connected: the line from the phone link's admin page is pasted here and Connect runs it (ORCH-1693).
+// Not connected: the line from the relay's admin page is pasted here and Connect runs it (ORCH-1693).
 const relayUi = {line:'', busy:false, error:''};
 function relayPaste() {
   const input = h('textarea', {rows:4, className:'input', 'data-key':'phone-relay-line', 'aria-label':'Text from your admin', placeholder:'Paste the whole text here. It starts with “Connect this workspace…”', autocomplete:'off', spellcheck:'false', disabled:relayUi.busy});
@@ -1068,9 +1255,12 @@ function addonDetailRows(addon, connection = true) {
   const row = (title, value, action, key) => h('div', {className:'card-row name-row', 'data-key':key}, h('span', {className:'set-label'}, title), h('div', {className:'grow set-ctl'}, ...asList(value)), action);
   // A row of the one list: what it is (bold), one plain line, its control at the right.
   const item = (title, line, control, key) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, settingsText('h3', {}, title), line ? settingsText('p', {className:'meta'}, line) : null), control);
+  // ORCH-5699: Backup turned on keeps no copy until a place is picked: this line then claims neither (syncInfoLine and
+  // the choice below say it). Also while the place is not read yet.
+  const card = syncUi.card, noCopy = addon.name === SYNC && addon.active && !backupPlaced(card), noneYet = addon.name === SYNC && addon.active && !backupMade(card);
   const settingsRows = [
-    item(label + (addon.active ? ' is on' : ' is off'), addon.description || '',
-      fragment(switchBusy(addon), h('span', {className:'switch-text', 'aria-hidden':'true'}, addon.active ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':!!addon.active, 'aria-label':label + ' on or off', 'data-key':'settings-switch-' + addon.name, 'data-action':'settings-addon', 'data-name':addon.name, disabled:snapshot || settingsBusy.has('addon-' + addon.name)}, addon.active ? 'On' : 'Off')), 'addon-detail-switch'),
+    item(noneYet ? label : label + (addon.active ? ' is on' : ' is off'), noCopy ? (card ? 'No copy is kept. Choose below where to keep one.' : '') : noneYet ? 'The first copy is not made yet.' : addon.description || '',
+      fragment(switchBusy(addon), backupNoneChip(addon), addonOnWord(addon), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':!!addon.active, 'aria-label':label + ' on or off', 'data-key':'settings-switch-' + addon.name, 'data-action':'settings-addon', 'data-name':addon.name, disabled:snapshot || settingsBusy.has('addon-' + addon.name)}, addon.active ? 'On' : 'Off')), 'addon-detail-switch'),
     addon.page?.live_session === true && addon.active && typeof state.settings?.typing_on === 'boolean' ? item('Let me type into the helper\u2019s screen', 'When on, you can click the helper\u2019s live screen and type into it.',
       fragment(h('span', {className:'switch-text', 'aria-hidden':'true'}, state.settings.typing_on ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':state.settings.typing_on, 'aria-label':'Let me type into the helper\u2019s screen', 'data-action':'session-typing', 'data-key':'addon-detail-typing', disabled:snapshot || settingsBusy.has('session-typing')}, state.settings.typing_on ? 'On' : 'Off')), 'addon-detail-typing-row') : null,
     connection && addon.active && d ? item('Connection', connected && d.address ? 'Connection address: ' + d.address : '', connected ? h('span', {className:'on-dot', 'data-key':'addon-detail-status'}, 'Connected') : h('span', {className:'off-dot', 'data-key':'addon-detail-status'}, 'Not connected yet'), 'addon-detail-connection') : null,
@@ -1080,7 +1270,7 @@ function addonDetailRows(addon, connection = true) {
   settingsRows.push(...settingsRows.splice(1, 1));
   // Remove is the list's last row, with one line about what stays; a part of orch says it cannot be removed.
   if (!snapshot && addon.name !== 'dashboard') settingsRows.push(addon.removable === false
-    ? item('Remove ' + label, label + ' is part of orch. You can turn it off, but not remove it.', null, 'addon-detail-core')
+    ? item('Stays installed', label + ' is part of orch. You can turn it off, but not remove it.', null, 'addon-detail-core')
     : item('Remove ' + label, 'Your tickets stay as they are. You can add it again any time.', h('button', {type:'button', className:'btn outline sm', 'data-action':'addon-remove', 'data-name':addon.name, 'data-key':'addon-detail-remove', disabled:settingsBusy.has('addon-' + addon.name)}, 'Remove'), 'addon-detail-remove-row'));
   return settingsRows.filter(Boolean);
 }
@@ -1105,6 +1295,7 @@ function addonOwnOptions(addon) {
   if (!addon.active || snapshot) return [];
   const out = [];
   if (addon.name === SYNC) out.push(syncInfoLine(syncUi.card, false), syncCard(state.settings));
+  if (addon.name === 'pull-requests') out.push(mergeQueueSection(state.settings?.merge_queue_choices));
   if (addons().find(a => a.name === addon.name)?.dashboard?.panel === 'links' && sharingOn()) out.push(window.OrchLook?.settingsSection('Shared pages'));
   return out.filter(Boolean);
 }
@@ -1114,12 +1305,26 @@ function addonSettingsPlace(name) {
   const phone = addons().find(a => a.dashboard?.panel === 'phone');
   return phone && phone.name === name ? '#settings/contacts' : '#settings/addons/' + encodeURIComponent(name);
 }
+// ORCH-4899: a helper tool that is not found leads to its own install page (the adapter's install_url), in a new tab.
+function installLink(agent) {
+  if (!/^https:\/\//.test(String(agent.install_url || ''))) return null;
+  return h('a', {className:'btn outline sm', href:agent.install_url, target:'_blank', rel:'noopener noreferrer', 'aria-label':'How to install ' + agent.label, 'data-key':'settings-install-' + agent.name}, 'How to install');
+}
 function settingsPage() {
   const settings = state.settings;
   const phoneAddon = addons().find(a => a.dashboard?.panel === 'phone');
+  const opened = settingsTab;  // 'home' only for #settings itself (#settings/addons is the add-on list)
   if (settingsTab === 'phone' && !phoneAddon) settingsTab = 'home';
   // W-059: the add-on with the phone panel has one Settings page, its tab: its add-on address shows that tab too
   if (settingsTab === 'addons' && phoneAddon && settingsAddon === phoneAddon.name) settingsTab = 'phone';
+  // ORCH-4802: an old link to Safety rules opens What helpers may do, at that card
+  const toSafety = settingsTab === 'safety';
+  if (toSafety) settingsTab = 'rules';
+  if (!toSafety) settingsAtSafety = false;
+  else if (!settingsAtSafety && typeof document === 'object') setTimeout(() => {
+    const at = document.querySelector('[data-key="settings-section-safety"]');
+    if (at) { settingsAtSafety = true; at.scrollIntoView({block:'start'}); }
+  }, 0);
   const agents = array(settings.agents).map(agent => {
     const radio = h('input', {type:'radio', 'aria-label':agent.label, name:'settings-agent', value:agent.name, 'data-key':'settings-agent-' + agent.name, 'data-settings-agent':agent.name, disabled:settingsBusy.has('agent') || (!agent.found && agent.status !== 'your command')});
     radio.checked = !!agent.chosen;
@@ -1127,7 +1332,7 @@ function settingsPage() {
     const status = agent.status === 'your command' ? 'Your own helper' : agent.found ? 'Found' : 'Not found on this computer. Install it, then it shows up here.';
     return h('div', {className:'card card-row agent-opt agent-card' + (missing ? ' off' : '') + (agent.chosen ? ' sel' : ''), 'data-key':'settings-agent-row-' + agent.name}, h('label', {className:'tap-box'}, radio),
       h('div', {className:'grow'}, settingsText('h3', {}, agent.label), settingsText('p', {className:'meta'}, status)),
-      agent.chosen ? h('span', {className:'chip active def'}, 'Default') : null);
+      agent.chosen ? h('span', {className:'chip active def'}, 'Default') : null, missing ? installLink(agent) : null);
   }).map(row => row);
   array(settings.agents).forEach((agent, i) => {
     // An unavailable helper has nothing to test: its row already says how to get it.
@@ -1137,9 +1342,10 @@ function settingsPage() {
     agents[i].append(test);
     if (note) agents[i].append(note);
   });
-  // Layout M (ORCH-4149) with tabs like draft C (owner, q4): every page of Settings is a tab on the left, a row of tabs
-  // on a phone; Settings opens on the Add-ons tab (its home).
-  const panel = (id, body) => h('section', {className:'set-sec', id:'settings-panel-' + id, 'data-key':'settings-panel-' + id, 'aria-label':SETTINGS_PAGE_NAMES[id] || 'Settings', hidden:settingsTab !== id}, body);
+  // Layout M (ORCH-4149) with tabs like draft C (owner, q4): every page of Settings is a tab on the left, under four
+  // headings (ORCH-5016); on a phone Settings opens as that list and a page has a way back to it. A wide window opens
+  // on All add-ons (its home).
+  const panel = (id, body) => h('section', {className:'set-sec', id:'settings-panel-' + id, 'data-key':'settings-panel-' + id, 'aria-label':(id !== 'home' && typeof SH_TAB_NAMES === 'object' && SH_TAB_NAMES[id]) || SETTINGS_PAGE_NAMES[id] || 'Settings', hidden:settingsTab !== id}, body);
   const detailAddon = settingsTab === 'addons' && settingsAddon ? array(settings.addons).find(a => a.name === settingsAddon && a.name !== 'dashboard') : null;
   // ORCH-4319: the add-on list is the Add-ons tab itself (one list, draft B): #settings/addons without an add-on, or
   // with one that is not here, shows it
@@ -1147,51 +1353,64 @@ function settingsPage() {
   // W-059 (owner 28 Nov): an add-on's options are edited on that add-on's Settings page only (Backup, shared pages,
   // the phone); the Settings home shows their state on the add-on cards (layout M replaced "Everyday settings").
   const home = settingsTab === 'home', inDetail = settingsTab === 'addons' && !!detailAddon;
-  const pageName = home ? 'Add-ons' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[settingsTab] || '';
-  // the tabs: the add-on list and an add-on's own page belong to the Add-ons tab
-  const tabs = (typeof SH_TABS === 'object' ? SH_TABS : ['home', 'rules', 'limits', 'safety', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'])
-    .filter(id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'))).flatMap(id => id === 'people' && phoneAddon ? [id, 'phone'] : [id]);
+  const pageName = home ? 'Add-ons' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : (typeof SH_TAB_NAMES === 'object' && SH_TAB_NAMES[settingsTab]) || SETTINGS_PAGE_NAMES[settingsTab] || '';
+  // the tabs under their four headings (ORCH-5016): the add-on list and an add-on's own page belong to All add-ons
+  const tabShown = id => !((id === 'signin' || id === 'computers') && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'));
+  const groups = (typeof SH_GROUPS === 'object' ? SH_GROUPS : [['', ['home', 'inbox', 'agent', 'rules', 'limits', 'computers', 'general', 'people', 'signin', 'notify', 'copies', 'problems', 'about']]])
+    .map(([name, ids]) => [name, ids.filter(tabShown).flatMap(id => id === 'home' && phoneAddon ? [id, 'phone'] : [id])]).filter(g => g[1].length);
   const current = settingsTab === 'addons' ? 'home' : settingsTab;
-  const tabLabel = id => id === 'home' ? 'Add-ons' : id === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[id];
-  const tabHref = id => id === 'home' ? '#settings' : '#settings/' + (SETTINGS_TAB_ADDRESS[id] || id);
-  // keyed by the open tab: a new row per tab, so the master tab row brings the open tab into view on a phone
-  const nav = h('nav', {className:'tabs settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs-' + current}, tabs.map(id =>
-    h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id}, tabLabel(id))));
-  return fragment(h('div', {className:'settings stack settings-wide', 'data-key':'settings-root', 'data-page':settingsTab},
-    heading('Settings', typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
+  const tabNames = typeof SH_TAB_NAMES === 'object' ? SH_TAB_NAMES : {home:'Add-ons'};
+  const tabLabel = id => tabNames[id] || (id === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[id]);
+  // All add-ons has its own address: on a phone #settings is the list of pages, and the add-on list is one of them
+  const tabHref = id => id === 'home' ? '#settings/addons' : '#settings/' + (SETTINGS_TAB_ADDRESS[id] || id);
+  // one line per page saying how it is set now; a phone shows it under the name (the list), a wide window does not
+  const tabLine = id => id === 'phone' ? String(phoneAddon.description || '') : typeof shPageLine === 'function' ? shPageLine(id, settings) : '';
+  const nav = h('nav', {className:'settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs-' + current},
+    settingsText('p', {className:'meta set-rail-pick'}, 'Pick what you want to change.'),
+    groups.map(([name, ids], i) => h('div', {className:'set-rail-g', role:'group', 'aria-labelledby':name ? 'settings-group-' + i : null, 'data-key':'settings-group-' + i},
+      name ? h('p', {className:'set-rail-h', id:'settings-group-' + i}, name) : null,  // a label, not a heading: the page has its own
+      h('div', {className:'set-rail-l'}, ids.map(id =>
+        h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id},
+          h('span', {className:'set-rail-n'}, tabLabel(id)), settingsText('span', {className:'meta set-rail-s'}, tabLine(id)), h('span', {className:'chev', 'aria-hidden':'true'})))))));
+  // #settings alone is the list of pages on a phone (the styles hide the page under it); a wide window shows both
+  const atList = opened === 'home';
+  return fragment(h('div', {className:'settings stack settings-wide', 'data-key':'settings-root', 'data-page':settingsTab, 'data-at':atList ? 'list' : 'page'},
+    heading('Settings', home && typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
+    typeof ownerSettingsNote === 'function' ? ownerSettingsNote() : null,
     h('div', {className:'settings-layout set-layout'}, nav, h('div', {className:'settings-content'},
+    inDetail ? null : h('a', {className:'page-back set-back', href:'#settings', 'data-key':'settings-back'}, '← Back to Settings'),
     pageName && !inDetail ? h('h2', {className:'set-page-h', 'data-key':'settings-page-name'}, pageName) : null,
     home && typeof settingsHomePage === 'function' ? panel('home', settingsHomePage(settings)) : null,
     snapshot ? null : panel('signin', settingsTab === 'signin' ? signinPanel() : []),
-    // ORCH-4002: Settings › Inbox (pages/inbox.js): one switch and level per source, locked until 30 decisions
+    // ORCH-4002: Settings › Inbox (pages/inbox.js): one switch and level per source
     snapshot ? null : panel('inbox', settingsTab === 'inbox' && typeof inboxSettingsPanel === 'function' ? inboxSettingsPanel() : []),
     panel('general', [snapshot ? null : window.OrchLook?.profileCard(), privateCard(settings), h('div', {className:'stack', 'data-key':'settings-workspace'}, h('h2', {className:'set-sub'}, 'Folder'), h('div', {className:'card'},
       // Folder: its name plainly and Copy path; the full path only on hover (ORCH-1693: no raw path at first level).
       h('div', {className:'card-row name-row folder-row'}, h('span', {className:'set-label'}, 'Folder'), h('div', {className:'grow set-ctl'},
         settingsText('strong', {title:String(settings.folder || ''), 'data-key':'settings-folder-name'}, folderName(settings.folder) || state.workspace)),
-        snapshot || !settings.folder ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-copy':String(settings.folder), 'data-key':'settings-copy-path'}, 'Copy path'))))]),
+        snapshot || !settings.folder ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-copy-text':String(settings.folder), 'data-key':'settings-copy-path'}, 'Copy path')))),
+      settingsTab === 'general' && typeof recordedSection === 'function' ? recordedSection(settings) : null]),
     panel('rules', settingsTab === 'rules' && typeof settingsRulesPage === 'function' ? settingsRulesPage(settings) : []),
-    // ORCH-4150: Limits and Safety rules (pages/settings-limits.js); Helpers at once moved from Your helper to Limits
+    // ORCH-4150: Limits (pages/settings-limits.js); ORCH-5017: every cap sits on Limits
     panel('limits', settingsTab === 'limits' && typeof settingsLimitsPage === 'function' ? settingsLimitsPage(settings) : []),
-    panel('safety', settingsTab === 'safety' && typeof settingsSafetyPage === 'function' ? settingsSafetyPage(settings) : []),
+    snapshot ? null : panel('computers', settingsTab === 'computers' && typeof settingsSparePage === 'function' ? settingsSparePage() : []),
     panel('notify', settingsTab === 'notify' && typeof settingsNotifyPage === 'function' ? settingsNotifyPage(settings) : []),
     panel('copies', copiesCard(settings)),
     panel('problems', [diagCard(settings, false), typeof reportTicketsCard === 'function' ? reportTicketsCard(settings) : null]),
     panel('people', [...peoplePanel(settings), terminalTypingCard(settings), shareCard(settings)]),
     panel('agent', [h('p', {className:'meta'}, 'Pick the helper tool to use. It is saved right away.'), h('div', {className:'stack'}, h('div', {className:'agent-cards', role:'radiogroup', 'aria-label':'Helper tool'}, agents),
       snapshot ? null : h('div', {className:'agent-foot', 'data-key':'settings-add-slot'}, h('button', {type:'button', className:'btn ghost sm', 'data-key':'settings-add-agent', 'data-action':'agent-add'}, '+ Add your own helper'))),
-      helperNeedsCard(), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
-      subscriptionStops(settings),
+      helperNeedsCard(), setupCheckCard(settings), h('p', {className:'meta', 'data-key':'settings-agent-rules'}, 'What a helper may do without asking: ', h('a', {href:'#settings/rules'}, 'What helpers may do')),
       typeof modelKindsCard === 'function' ? modelKindsCard(settings) : null,
-      namedSection('prepare', 'New tickets', prepareCard(settings)),
-      h('p', {className:'meta', 'data-key':'settings-agent-limits'}, 'How many helpers work at once: ', h('a', {href:'#settings/limits'}, 'Limits'))]),
+      // ORCH-5017: the stops of each account and preparing new tickets are caps too, so they sit on Limits
+      h('p', {className:'meta', 'data-key':'settings-agent-limits'}, 'How many helpers work at once, where each account stops and preparing new tickets: ', h('a', {href:'#settings/limits'}, 'Limits'))]),
     phoneAddon ? panel('phone', phonePanel(phoneAddon, settings)) : null,
     panel('addons', detailAddon ? addonDetailPage(detailAddon) : []),
     panel('about', aboutPanel())))
   ));
 }
 // The page names of Settings (layout M): the home's rows lead to these.
-const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', limits:'Limits', safety:'Safety rules', notify:'Notifications', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
+const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', limits:'Limits', computers:'Computers', safety:'Safety rules', notify:'Notifications', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
 // ---- About & updates (Settings): the installed release, the newest one, what changed, one Update button, the steps.
 // Data: GET /api/update-info (orch asks its install source; nothing is sent). The click runs a detached `orch update`.
 // The phase comes from update.js ("orch-update-state" events).
@@ -1483,7 +1702,7 @@ function openAgentForm(control) {
   locks.add('settings-add-slot');
   const input = (tag, attrs = {}) => Object.assign(el(tag, 'input'), attrs);
   const nameIn = input('input', {type:'text', placeholder:'Name, e.g. report-tool', maxLength:32});
-  const cmdIn = input('input', {type:'text', placeholder:'report-tool --task {task}'});
+  const cmdIn = input('input', {type:'text', placeholder:'report-tool --task {prompt}'});
   const via = input('select');
   via.append(new Option('The task goes in as an argument', 'arg'), new Option('The task goes in on stdin', 'stdin'));
   const err = el('p', 'bad'); err.setAttribute('role', 'alert');
@@ -1521,10 +1740,10 @@ function openAgentForm(control) {
   nameIn.focus();
 }
 // The catalogue ("Add add-ons": pick several, one run) is pages/addon-add.js (ORCH-1739).
-function settingsConfirm(title, text, cls, label, send) {
+function settingsConfirm(title, text, cls, label, send, tone = 'primary') {
   const {d, actions} = dialog(title, 'dialog', 'settings-other');
   d.querySelector('h2').textContent = title;
-  const confirm = h('button', {type:'button', className:'btn primary'}, label);
+  const confirm = h('button', {type:'button', className:'btn ' + tone}, label);
   let pending = false;
   d.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
   confirm.addEventListener('click', async () => {
@@ -1551,6 +1770,7 @@ async function settingsSend(op, args, key, run) {
   if (!result.ok) window.orch.toast(result.text, 'error');
   else if (op === 'addon.set') window.orch.toast(args.on ? 'Turned on.' : 'Turned off.', 'ok');
   render();
+  addonCatchUp();
   return result;
 }
 // The review step: the control opens the panel and the keyboard moves into it; Cancel or Escape closes it and the
@@ -1577,8 +1797,7 @@ async function settingsReviewRun() {
     const on = settings.share !== true;
     const result = await settingsSend('share.set', {on}, 'share');
     if (result.ok) window.orch.toast(on ? 'Shared. Your team can now see this workspace.' : 'Not shared any more.', 'ok');
-  } else if (id === 'workflow') await settingsSend('workflow.set', {on:!settings.agents_may_finish}, 'workflow');
-  else if (id === 'copies-switch') await settingsSend('copies.set', {mode:copiesModeOf(settings) === 'off' ? 'together' : 'off'}, 'copies');
+  } else if (id === 'copies-switch') await settingsSend('copies.set', {mode:copiesModeOf(settings) === 'off' ? 'together' : 'off'}, 'copies');
   else await settingsSend('copies.clean', {}, 'copies-clean');
   settingsReviewFocus(from);
 }
@@ -1587,20 +1806,45 @@ const addonViews = Object.create(null), addonBusy = new Set();
 // ORCH-3614: the page of a long list the add-on keeps (list `page`), per add-on; the view of page k is asked for alone
 const addonPageAt = Object.create(null);
 const addonPageOf = view => { const b = (view?.blocks || []).find(x => x && x.type === 'list' && x.page && Number.isInteger(x.page.at)); return b ? b.page.at : 1; };
+// ORCH-5505: how many pages of an add-on's long list a shared copy holds (1 to n, no hole); null on the live dashboard
+function copyPagesHeld(id) {
+  if (!snapshot) return null;
+  const later = state.view_pages?.[id] || {};
+  let n = 1;
+  while (later[n + 1]) n++;
+  return n;
+}
 let addonTimer, activeAddon = null;
+// The server answers at once with what it has and says `old` while it reads anew: ask again after OLD_AGAIN ms, a
+// few times at most (a read can take longer than one wait), instead of showing old data until the next 15 s look.
+const addonOldAsks = Object.create(null), OLD_AGAIN = 2000, OLD_TRIES = 3;
+function askAgainIfOld(id) {
+  if (!addonViews[id]?.old) { delete addonOldAsks[id]; return; }
+  if (shownAddon() !== id || (addonOldAsks[id] || 0) >= OLD_TRIES) return;
+  addonOldAsks[id] = (addonOldAsks[id] || 0) + 1;
+  setTimeout(() => { if (shownAddon() === id && document.visibilityState !== 'hidden') loadAddon(id); }, OLD_AGAIN);
+}
 // The label comes from the add-on's own manifest; `panel` is a capability the manifest declares (repeats | links | phone).
 const panelOf = id => addons().find(a => a.name === id)?.dashboard?.panel || null;
 const addonLabel = a => a?.dashboard?.label || a?.label || a?.name || 'Add-on';
 // A page served by the add-on's background service: while that service is stopped the page shows why and a Start
 // button (addon.start, like Start now in the catalogue) instead of the proxy's bare "not found".
 function pageStopped(r) {
-  const svc = array(state?.services).filter(s => s && s.addon === r.id);
-  if (snapshot || !svc.length || svc.some(s => s.running === true)) return null;
-  const a = addons().find(a => a.name === r.id), label = addonLabel(a);
+  const notice = stoppedNotice(r.id);
+  if (!notice) return null;
+  const a = addons().find(a => a.name === r.id);
   // D5 (26 Nov): the page keeps its name; one notice under it says what happened, what still works, one green button.
-  return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(r.id)}),
-    pageNotice({what:label + ' has stopped.', still:'Its work waits. Your tickets and everything else still work.', dataKey:'page-stopped',
-      action:h('button', {type:'button', className:'btn primary sm', 'data-action':'start', 'data-key':'page-start'}, 'Start ' + label)}));
+  return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(r.id)}), notice);
+}
+// The same notice on a page drawn from a view, above what it last knew (ORCH-5049). `view`: like Home, one that is off
+// on purpose (idle) has not stopped.
+function stoppedNotice(id, view = false) {
+  const svc = array(state?.services).filter(s => s && s.addon === id);
+  if (snapshot || !svc.length || svc.some(s => s.running === true || (view && s.idle))) return null;
+  const label = addonLabel(addons().find(a => a.name === id));
+  const fresh = svc.every(s => s.last_seen === null);  // ORCH-4912: just turned on, never ran here: nothing stopped
+  return pageNotice({what:label + (fresh ? ' is not started yet.' : ' has stopped.'), still:fresh ? 'Your tickets and everything else work without it.' : 'Its work waits. Your tickets and everything else still work.', dataKey:'page-stopped',
+    action:h('button', {type:'button', className:'btn primary sm', 'data-action':'start', 'data-name':id, 'data-key':'page-start'}, 'Start ' + label)});
 }
 // D5 (26 Nov): the one notice, from the master (UI.pageNotice): what happened, what still works, one button.
 function pageNotice({what, still = '', action = null, tone = 'attn', dataKey = null}) {
@@ -1612,6 +1856,7 @@ function pageNotice({what, still = '', action = null, tone = 'attn', dataKey = n
 // the frame address's fragment (kit/frame.js takes it out at once); one orch did not ship gets no pass.
 const SHIPPED_SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads';
 const framePasses = new Map(), framePassAsks = new Map(), framePassFailed = new Map(), frameFresh = new Map();
+const framePassTimers = new Map();  // add-on -> the one retry waiting for its pause to end (ORCH-4802)
 let frameGen = 0;  // a dashboard restart (framesForget) ends every pass ask still under way: its answer is the old run's
 // The server ends a pass after its life (`life` seconds, framepass.py LIFE): one kept longer is asked for again
 // before a page opens with it, so its first call never answers 401 (ORCH-1004). The frame on screen keeps its pass
@@ -1620,7 +1865,7 @@ function framePass(name) {
   const kept = framePasses.get(name);
   if (kept && (Date.now() < kept.until || frameShown()?.getAttribute('src')?.includes('#orch-frame=' + kept.pass + '&'))) return kept;
   if (kept) framePasses.delete(name);
-  if (framePassAsks.has(name) || Date.now() - (framePassFailed.get(name) || 0) < 10000) return null;
+  if (framePassAsks.has(name) || Date.now() - (framePassFailed.get(name) || 0) < 10000) return null;  // the pause after a refused or lost ask
   const asked = Date.now(), gen = frameGen;  // the server's clock for the pass starts before its answer arrives
   const ask = fetch('/api/frame-pass', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({addon:name})})
     .then(r => r.ok ? r.json() : null)
@@ -1632,7 +1877,20 @@ function framePass(name) {
       else framePassFailed.set(name, Date.now());
     })
     .catch(() => { if (gen === frameGen) framePassFailed.set(name, Date.now()); })
-    .finally(() => { if (framePassAsks.get(name) === ask) framePassAsks.delete(name); if (gen === frameGen && framePasses.has(name)) render(); });
+    .finally(() => {
+      if (framePassAsks.get(name) === ask) framePassAsks.delete(name);
+      if (gen !== frameGen) return;
+      // a refused ask draws the page too (it says so), and once more after the pause, which asks again: one retry per
+      // add-on, and only while its page is still the one on screen
+      clearTimeout(framePassTimers.get(name)); framePassTimers.delete(name);
+      if (framePasses.has(name)) framePassFailed.delete(name);
+      else framePassTimers.set(name, setTimeout(() => {
+        framePassTimers.delete(name);
+        const r = route();
+        if (framePassFailed.has(name) && r.kind === 'page' && r.id === name) render();
+      }, 10100));
+      render();
+    });
   framePassAsks.set(name, ask);
   return null;
 }
@@ -1663,16 +1921,30 @@ function pageFrame(r) {
   if (stopped) return stopped;
   const shipped = !!addons().find(a => a.name === r.id)?.shipped, base = '/addon/' + r.id + '/' + r.path;
   const entry = shipped && frameEntry(r.path), p = entry ? framePass(r.id) : null;
-  if (entry && !p) { const wait = skeletonFor('page'); wait.dataset.key = 'embed-skeleton'; return wait; }
+  if (entry && !p) {
+    if (framePassFailed.has(r.id)) return framePassNotice(r.id);
+    return frameWait(r);
+  }
   const kept = entry && frameKeep && frameKeep.id === r.id && frameKeep.hash === r.hash && frameKeep.pass === p.pass && frameShown()?.getAttribute('src') === frameKeep.src ? frameKeep.src : null;
   if (!kept) frameKeep = null;
   const src = kept || (entry ? base + '#orch-frame=' + p.pass + '&orch-file=' + p.file + '&orch-chan=' + p.chan + (r.inner ? '&' + r.inner : '') : base + (r.inner ? '#' + r.inner : ''));
   const frame = h('iframe', {className:'embed' + (shellAddons.has(r.id) ? ' embed-shell' : ''), 'data-key':'embed', src, title:addonLabel(addons().find(a => a.name === r.id)), allow:'fullscreen', sandbox:shipped ? SHIPPED_SANDBOX : 'allow-scripts'});  // allow alone: both log a warning (ORCH-186)
   frame.addEventListener('load', () => frameTakesKeys(frame));
   // A skeleton shows until the add-on page has painted, then goes (no blank frame on add-on switch).
-  const skeleton = framesLoaded.has(src) ? null : skeletonFor('page'), done = () => { framesLoaded.add(src); document.querySelectorAll('[data-key="embed-skeleton"]').forEach(n => n.remove()); };
-  if (skeleton) { skeleton.dataset.key = 'embed-skeleton'; frame.addEventListener('load', done, {once:true}); frame.classList.add('embed-loading'); frame.addEventListener('load', () => frame.classList.remove('embed-loading'), {once:true}); frameSlow(frame, src); }
+  const skeleton = framesLoaded.has(src) ? null : frameWait(r);
+  if (skeleton) { frame.classList.add('embed-loading'); frame.addEventListener('load', () => framePainted(frame, src), {once:true}); frameSlow(frame, src); }
   return fragment(frameSlowNotice(r, src), skeleton, frame);
+}
+// ORCH-4802: while a framed page loads, its name stands where the page's own head will (grey bars below it), so the
+// page never looks like another one. The name only: each page writes its own line under it.
+function frameWait(r) {
+  return h('div', {className:'stack', 'data-key':'embed-skeleton'}, heading(addonLabel(addons().find(a => a.name === r.id)), ''), skeletonFor('section'));
+}
+// ORCH-4802: no pass, no page: say it instead of grey bars that never end.
+function framePassNotice(name) {
+  const again = button('Try again', 'primary sm', () => { framePassFailed.delete(name); render(); });
+  again.dataset.key = 'frame-pass-retry';
+  return fragment(pageNotice({tone:'error', what:'Can’t show ' + addonLabel(addons().find(a => a.name === name)) + ' right now.', still:'It did not answer. Nothing here was changed.', action:again, dataKey:'frame-pass-failed'}));
 }
 // D5 (26 Nov): a page that takes too long says so in the one notice, with Try again, instead of grey bars that never end.
 // Drawn by pageFrame itself (so a redraw keeps it) once the frame for that address has loaded for FRAME_SLOW_MS without luck.
@@ -1728,6 +2000,14 @@ const framesLoaded = new Set();
 // page's skeleton shows (the starting page itself is empty). At most FRAME_RETRIES times per address within 5
 // minutes; after that the skeleton stays until the person opens the page again.
 const FRAME_RETRY_MS = 2000, FRAME_RETRIES = 30, frameRetries = new Map(), frameRetrying = new WeakSet();
+// The frame loaded: the skeleton goes. Not for the starting page: its message comes before its load, and without the
+// skeleton its empty document is a white area until the next try (ORCH-5477).
+function framePainted(frame, src) {
+  if (frameRetrying.has(frame)) return;
+  framesLoaded.add(src);
+  document.querySelectorAll('[data-key="embed-skeleton"]').forEach(n => n.remove());
+  frame.classList.remove('embed-loading');
+}
 globalThis.addEventListener?.('message', e => {
   const frame = frameShown(), r = route();
   if (snapshot || e.origin !== 'null' || e.data?.orch !== 'frame-starting' || r.kind !== 'page' || !frame || e.source !== frame.contentWindow) return;
@@ -1739,7 +2019,7 @@ globalThis.addEventListener?.('message', e => {
   const src = frame.getAttribute('src') || '';
   framesLoaded.delete(src);  // the starting page was no load of the add-on page: the new frame gets its skeleton
   if (!document.querySelector('[data-key="embed-skeleton"]')) {
-    const wait = skeletonFor('page'); wait.dataset.key = 'embed-skeleton'; frame.before(wait);
+    frame.before(frameWait(r));
   }
   frame.classList.add('embed-loading');
   frameRetrying.add(frame);
@@ -1755,6 +2035,7 @@ globalThis.addEventListener?.('message', e => {
 function framesForget() {
   frameGen++; framePassAsks.clear();
   framePasses.clear(); framePassFailed.clear(); frameFresh.clear(); frameRetries.clear(); frameKeep = null;
+  framePassTimers.forEach(t => clearTimeout(t)); framePassTimers.clear();
   frameShown()?.remove();
 }
 // A page that is the dashboard's own shell (three columns, no header) says so once; its frame then fills the page.
@@ -1848,7 +2129,7 @@ function addonTab(id) {
     const waiting = syncUi.card ? null : syncUi.failed
       ? pageNotice({tone:'error', what:'Can’t read the backup setting right now.', still:'Nothing was changed.', action:(() => { const b = button('Try again', 'primary sm', () => { syncUi.failed = false; render(); return syncLoad(); }); b.dataset.key = 'sync-unread-retry'; return b; })(), dataKey:'sync-unread'})
       : h('p', {className:'meta', role:'status', 'data-key':'sync-unread'}, 'Reading the backup setting…');
-    return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(id)}), h('div', {className:'settings stack', 'data-key':'sync-page'}, h('div', {className:'stack'}, waiting, syncInfoLine(syncUi.card), syncInfo(syncUi.card), syncPageNeeds(syncUi.card))));
+    return fragment(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings:addonSettingsHref(id)}), h('div', {className:'settings stack', 'data-key':'sync-page'}, h('div', {className:'stack'}, waiting, syncInfoLine(syncUi.card), copyPageProblem(syncUi.card), syncInfo(syncUi.card), syncPageNeeds(syncUi.card))));
   }
   // The Browser page (panel "browser", ORCH-1494): every helper's browser, drawn here (pages/livebrowse.js).
   if (panelOf(id) === 'browser' && typeof browserListPage === 'function') return browserListPage(addons().find(a => a.name === id));
@@ -1887,7 +2168,9 @@ function addonBody(a, res) {
   // ORCH-3772: late is the calm word in the top bar (click: try again); the page keeps what it shows and does not move.
   slowNote('page:' + location.hash, res.state === 'stale' && !snapshot ? {word:addonLabel(a) + ' is slow', title:'What you see is from ' + time(res.as_of) + '.' + (res.message ? ' ' + clean(res.message) : ''),
     again:() => loadAddon(a.name, true)} : null);
-  return fragment(res.state === 'stale' ? null : addonNotice(res.view), h('div', {id:'addon-blocks'}));
+  // One notice: while its background work has stopped that is the one, unless the view offers its own Start.
+  const stopped = res.view.button?.action?.op === 'addon.start' && res.state !== 'stale' ? null : stoppedNotice(a.name, true);
+  return fragment(stopped || (res.state === 'stale' ? null : addonNotice(res.view)), h('div', {id:'addon-blocks'}));
 }
 // D5: a warning notice without a button of its own takes the heading's link (to a page of the dashboard) as its one
 // green button, so what to do sits with what happened (Relay: "Connect Relay").
@@ -1925,7 +2208,7 @@ function addonNotice(view) {
   if (split) return h('p', {className:'status-line'}, h('span', {className:'badge done'}, '● ' + clean(split[1])), h('span', {}, clean(split[2])));
   const op = b?.action?.op;
   if (snapshot || (op !== 'addon.start' && op !== 'addon.refresh')) return view.notice_tone === 'bad' || ['warn', 'needs-you'].includes(view.notice_tone) ? pageNotice({tone:view.notice_tone === 'bad' ? 'error' : 'attn', ...noticeParts(view.notice)}) : h('p', {className:tone}, clean(view.notice));
-  return pageNotice({tone:view.notice_tone === 'bad' ? 'error' : 'attn', ...noticeParts(view.notice), action:h('button', {type:'button', className:'btn primary sm', 'data-action':op === 'addon.start' ? 'start' : 'retry-addon'}, clean(b.label))});
+  return pageNotice({tone:view.notice_tone === 'bad' ? 'error' : 'attn', ...noticeParts(view.notice), action:h('button', {type:'button', className:'btn primary sm', 'data-action':op === 'addon.start' ? 'start' : 'retry-addon', ...(op === 'addon.start' ? {'data-name':shownAddon()} : {})}, clean(b.label))});
 }
 let pendingRepeat = null;  // {addon, tid, title, plan, removing, savedAt}: the repeat being saved or removed, shown as a row
 // The cells of that row: "DEM-9 · Weekly report · Saving…" first, the new plan in the second cell (one line when one cell).
@@ -1940,13 +2223,16 @@ function paintAddon(id) {
   if (!host || host.dataset.name !== id || !a) return;
   const scroll = [window.scrollX, window.scrollY];
   addonRoomWas = OrchBlocks.roomNarrow();
+  addonStoppedWas = !!stoppedNotice(id, true);
   const template = addonBody(a, addonViews[id]);
   const blocks = template.querySelector('#addon-blocks');
   if (blocks) {
     if (linkNeedsConnect(id)) blocks.append(linkPaste(id));   // not connected yet: the paste box is the page (RP2)
-    else blocks.append(OrchBlocks.render(addonViews[id].view.blocks, {addonUrl, self:id, links:isPublish(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
+    else if (ownPageOf(id)) blocks.append(...ownPageNodes(id));   // its own design, in a closed frame (pages/addon-own.js)
+    else blocks.append(...ownFailedNodes(id), OrchBlocks.render(addonViews[id].view.blocks, {layout:addonViews[id].view.layout, addonUrl, self:id, links:isPublish(id), pagesHeld:copyPagesHeld(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
+    if (addonViews[id].view.accent || addonViews[id].view.layout) blocks.dataset.accent = addonViews[id].view.accent || 'mint';
     if (!blocks.childNodes.length) blocks.append(window.UI?.pageEmpty ? window.UI.pageEmpty({title:'Nothing here yet', text:'It fills in as work happens. Nothing to do for you.'}) : stateNote('Nothing here yet', 'It fills in as work happens.'));
-    blocks.querySelectorAll('.blk:not(.blk-above)').forEach(n => n.classList.add('card'));
+    blocks.querySelectorAll('.blk:not(.blk-above, .blk-wsc)').forEach(n => n.classList.add('card'));
     // Block text is supplied by add-ons; keep internal keys out of visible copy.
     const walker = document.createTreeWalker(blocks, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) walker.currentNode.data = cleanTextNode(walker.currentNode.data);
@@ -1976,14 +2262,16 @@ function paintAddon(id) {
   if (slot) { slot.replaceChildren(...addonHeaderNodes(id)); bindAddonControls(slot); }
   addonStatusLine(main.querySelector('[data-key="heading"]'), id);
   bindAddonControls(host);
+  ownFrames(host, id);
   host.querySelectorAll('[data-action="retry-addon"]').forEach(n => { n.disabled = false; });
   window.scrollTo(...scroll);
 }
 // W-051, O-25 (owner 28 Nov): an add-on's rows have a two-line form for a page area under 900 px (blocks.js). When the
 // room crosses that line (the right panel opens, closes or the window changes) the page on screen is drawn again from
 // the view it already has: no request, at most one paint per crossing.
-let addonRoomWas = null;
+let addonRoomWas = null, addonStoppedWas = false;  // addonStoppedWas: the page was painted with its background work stopped
 function addonRoomChanged() {
+  if (typeof route !== 'function') return;  // app.js (route) loads after this file: a resize in between is no error (ORCH-5736)
   const narrow = OrchBlocks.roomNarrow();
   if (narrow === addonRoomWas) return;
   addonRoomWas = narrow;
@@ -1995,16 +2283,27 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   window.addEventListener('resize', addonRoomChanged);
 }
 const addonAgain = new Set();
+const addonSkipped = new Set();  // loads held back while an add-on was being turned on or off
+// ORCH-5049: that change is done, so the page on screen asks now, not at its next 15 s turn (it showed loading bars until then).
+function addonCatchUp() {
+  if (!addonSkipped.size || addonChanging()) return;
+  const id = shownAddon(), held = addonSkipped.has(id);
+  addonSkipped.clear();
+  if (held && !addonBusy.has(id)) loadAddon(id);
+}
 async function loadAddon(id, manual = false) {
   if (addonBusy.has(id)) { addonAgain.add(id); return; }  // a load is under way: it may predate this change, so one more follows it
-  if (addonChanging()) return;
+  if (addonChanging()) { addonSkipped.add(id); return; }
   if (!snapshot && state && !addons().some(a => a.name === id)) return;  // turned off or removed: nothing to ask
   addonBusy.add(id);
   const asked = Date.now();  // a load asked after a repeat was stored has it: the waiting row can go (ORCH-1006)
   const retry = main.querySelector('[data-action="retry-addon"]');
   if (manual && retry) { retry.disabled = true; retry.textContent = 'Trying…'; }
   try {
-    if (snapshot) addonViews[id] = state.views?.[id] || {state:'error', message:'This shared copy has no view.'};
+    if (snapshot) {  // ORCH-5505: a copy asks nobody: the clicked page of a long list comes from the copy, page 1 otherwise
+      addonViews[id] = (addonPageAt[id] > 1 && state.view_pages?.[id]?.[addonPageAt[id]]) || state.views?.[id] || {state:'error', message:'This shared copy has no view.'};
+      addonPageAt[id] = addonPageOf(addonViews[id].view);
+    }
     else {
       const page = addonPageAt[id] > 1 ? addonPageAt[id] : 1;
       const res = await fetch('/api/addon/' + encodeURIComponent(id) + (page > 1 ? '?page=' + page : ''), {cache:'no-store'});
@@ -2019,6 +2318,7 @@ async function loadAddon(id, manual = false) {
   if (isPublish(id) && !snapshot) await loadSharedLinks();
   if (shownAddon() === id) paintAddon(id);
   if (addonAgain.delete(id)) await loadAddon(id);
+  else if (!snapshot) askAgainIfOld(id);
 }
 // The view of an add-on tab costs the server 0.5-4 s the first time (`orch <name> view`). The server pulls each once
 // when it starts (server.warm_views); a menu entry that is hovered is fetched at once, so the click finds it ready.
@@ -2030,19 +2330,61 @@ async function warmAddonView(id) {
   if (snapshot || addonViews[id] || addonBusy.has(id) || !warmable(id)) return;
   await loadAddon(id);
 }
+// ORCH-5049: Turn on is answered, but the page still waits some seconds for a restart that often never comes: the page
+// on screen reads its view once meanwhile. A restart that cuts it off is no error; addonCatchUp asks after the wait.
+async function addonPeek(id) {
+  if (snapshot || shownAddon() !== id) return;
+  try {
+    const res = await fetch('/api/addon/' + encodeURIComponent(id), {cache:'no-store'}), got = res.ok ? await res.json() : null;
+    if (!got?.view || got.state === 'error' || !addonChanging()) return;
+    addonViews[id] = got;
+    if (shownAddon() === id) paintAddon(id);
+  } catch (_) { /* restarting: asked again after it */ }
+}
 function startAddon(id) {
   clearInterval(addonTimer);
   activeAddon = id;
+  delete addonOldAsks[id];
   paintAddon(id);
   loadAddon(id);
-  if (!snapshot) addonTimer = setInterval(() => { if (document.visibilityState !== 'hidden') loadAddon(id); }, 15000);
+  if (!snapshot) addonTimer = setInterval(() => { if (document.visibilityState !== 'hidden' && !addonBusy.has(id)) loadAddon(id); }, 15000);  // never beside the last ask (ORCH-5741)
 }
 
 // An add-on row's switch or button: the DOM only carries verb + ticket (blocks.js checked them); the page adds
 // the add-on of the open tab, so a view can never address another add-on.
+// ORCH-6585: an act whose answer names its way back (`undo`: {verb, target}, contracts/addon-manifest.md) ends in a
+// message with Undo.
+// ORCH-6733: the act draws the list again and the keyboard was on nothing. It goes back to the button that was pressed (its
+// verb may be another one now: Stop, Start), else (its row is gone) to the row that took its place, else to the last one.
+// Asked before the act, given back after it.
+const actRows = () => [...document.querySelectorAll('#addon-blocks li, #addon-blocks .short-row, #addon-blocks tbody tr')];
+const actRowStart = row => row?.querySelector('summary,a[href],button:not(:disabled)');
+const actTwins = target => [...document.querySelectorAll('#addon-blocks [data-addon-act]')].filter(n => n.dataset.target === target);
+// the list as it is after the act: a read that was under way (the 15 s look) is followed by one more
+const addonSettled = id => new Promise(done => { const look = () => addonBusy.has(id) || addonAgain.has(id) ? setTimeout(look, 100) : done(); look(); });
+function actPlace(id, control) {
+  const target = control.dataset.target, nth = actTwins(target).indexOf(control), at = actRows().indexOf(control.closest('li,.short-row,tr'));
+  return async () => {
+    await addonSettled(id);
+    if (shownAddon() !== id) return;
+    const twins = actTwins(target), rows = actRows();
+    window.UI?.handBack?.(twins[nth], ...twins, ...(at < 0 ? [] : [actRowStart(rows[Math.min(at, rows.length - 1)]), main]));
+  };
+}
+function addonActUndo(id, answer) {
+  const undo = answer?.undo, words = typeof answer?.next === 'string' ? clean(answer.next.split(/(?<=\.)\s/)[0]).replace(/\.$/, '').slice(0, 160) : '';
+  if (typeof undo?.verb !== 'string' || typeof undo.target !== 'string' || !words) return;
+  window.orch.toast(words, 'ok', async () => {
+    const back = await act('addon.act', {addon:id, verb:undo.verb, target:undo.target});
+    window.orch.toast(back.ok ? 'Undone' : back.text || 'Could not undo it. Try again.', back.ok ? 'ok' : 'error');
+    await loadAddon(id);
+    await addonSettled(id);
+    if (shownAddon() === id) window.UI?.handBack?.(actRowStart(actTwins(undo.target)[0]?.closest('li,.short-row,tr')), main);
+  });
+}
 // One add-on action runs at a time: a click during another one waits its turn, its button busy meanwhile (ORCH-1806).
 const addonTurn = () => new Promise(done => { const look = () => locks.has('addon-act') ? setTimeout(look, 150) : done(); look(); });
-async function addonAct(control) {
+async function addonAct(control, still) {
   const id = shownAddon();
   if (!id || control.disabled) return;
   if (locks.has('addon-act')) {
@@ -2053,8 +2395,11 @@ async function addonAct(control) {
   }
   if (control.dataset.review) return addonReview(id, control);
   const send = async () => {
+    if (still && !still()) { window.orch.toast('This changed while the question was open. Nothing was done.', 'error'); return; }
+    const giveBack = actPlace(id, control);
     locks.add('addon-act'); control.disabled = true;
     const result = await act('addon.act', {addon:id, verb:control.dataset.verb, target:control.dataset.target});
+    const answer = result.ok && result.state?.act_answer?.addon === id ? result.state.act_answer.answer : null;
     locks.delete('addon-act'); if (control.isConnected) control.disabled = false;
     if (!result.ok && /^No helper is set yet/.test(result.text || '')) {   // one click to the place that fixes it
       const {d, actions} = dialog('No helper is set yet', 'dialog');
@@ -2062,11 +2407,13 @@ async function addonAct(control) {
       actions.append(button('Open Helper settings', 'primary', async () => { await window.orch.close(d); location.hash = '#settings/helper'; }));
       d.append(actions); window.orch.open(d);
     } else if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
-    else if (control.closest('.blk-split')) {   // list and panel: say what happened, in the add-on's own words
-      const said = result.state?.act_answer?.addon === id ? result.state.act_answer.answer?.next : null;
+    else if (answer?.undo) { await loadAddon(id); await giveBack(); addonActUndo(id, answer); return; }   // the list first: what was deleted is gone when the message says so
+    else if (control.closest('.blk-split,.vb-board') || control.dataset.say) {   // list and panel: say what happened, in the add-on's own words
+      const said = answer?.next;
       if (typeof said === 'string' && said) window.orch.toast(clean(said.split(/(?<=\.)\s/)[0]).slice(0, 160), 'ok');   // the first sentence: no path, no command
     }
     await loadAddon(id);
+    await giveBack();
   };
   if (!control.dataset.confirm) return send();
   const {d, actions} = dialog(control.dataset.confirm, 'dialog');
@@ -2315,10 +2662,11 @@ function repeatsDialog(only = null, addonName = null) {
     h('fieldset', {className:'repeat-block'}, h('legend', {}, 'How often'), freq, rowsHost, summary,
       outside ? h('p', {className:'meta', 'data-key':'repeat-set-by-helper'}, 'Set by your helper: ' + outside + '. Change it with the options above.') : null));
   if (!ticket.options.length) fields.append(stateNote('No open tickets yet', 'A repeat needs a ticket to start from. Make one first.', 'empty', {label:'New ticket', onClick:async () => { await window.orch.close(d); location.hash = '#new'; }}));
-  const copy = button('Run once now', 'ghost', async () => {
+  // ORCH-6418: Start now, as on the page of the repeats and on the ticket, and it does the same (before: Run once now, a copy)
+  const once = button('Start now', 'ghost', async () => {
     if (!ticket.value) return;
-    const result = await act('addon.act', {addon:addonName || route().id, verb:'copy', target:ticket.value});
-    window.orch.toast(result.ok ? 'Ticket copied.' : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+    const result = await act('addon.act', {addon:addonName || route().id, verb:'run', target:ticket.value});
+    window.orch.toast(result.ok ? clean(result.data?.text || 'Run started.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
     if (result.ok) await window.orch.close(d);
     if (route().kind === 'addon') await loadAddon(route().id);
   });
@@ -2338,7 +2686,7 @@ function repeatsDialog(only = null, addonName = null) {
   });
   sure.append(h('p', {className:'grow'}, 'Delete this repeat? It stops repeating. The ticket and its history stay.'), keep, yes);
   if (had) { actions.prepend(remove, h('span', {className:'grow', 'aria-hidden':'true'})); actions.append(save); d.append(fields, sure, actions); }
-  else { actions.append(copy, save); d.append(fields, actions); }
+  else { actions.append(once, save); d.append(fields, actions); }
   refreshReplace();
   window.orch.open(d);
 }
@@ -2363,7 +2711,7 @@ async function repeatSend(d, args, pending, okText) {
   window.orch.toast(result.ok ? okText : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
   if (route().kind === 'addon') await loadAddon(route().id);
 }
-// `addon.prompt` (a row's Edit in an add-on view): one text line in a small window, prefilled; Save sends the add-on's
+// `addon.prompt` (a row's Edit in an add-on view): one text in a field of three lines in a small window, prefilled; Save sends the add-on's
 // own verb with the new text. 1 to 200 characters; the add-on's refusal is shown here in one sentence.
 const PROMPT_MAX = 200;
 function promptDialog(control) {
@@ -2371,10 +2719,10 @@ function promptDialog(control) {
   if (snapshot || !id) return;
   const {verb, addonPrompt: target, value = '', promptLabel = 'Edit'} = control.dataset;
   const {d, actions} = dialog(promptLabel, 'dialog');
-  const input = h('input', {className:'input', type:'text', maxLength:String(PROMPT_MAX + 50), value, 'aria-label':promptLabel});
+  const input = h('textarea', {className:'input', rows:3, maxLength:PROMPT_MAX + 50, 'aria-label':promptLabel}, value);
   const hint = h('p', {className:'meta', role:'status'}), failed = h('p', {className:'meta', role:'alert', hidden:true});
   const save = button('Save', 'primary', async () => {
-    const text = input.value.trim();
+    const text = input.value.trim().replace(/\s*\n\s*/g, ' ');  // the add-on takes one line
     if (save.disabled || !text || text.length > PROMPT_MAX) return;
     save.disabled = true; failed.hidden = true;
     const label = save.textContent; save.textContent = 'Saving…';
@@ -2401,7 +2749,7 @@ function promptDialog(control) {
   window.orch.open(d);
   input.focus();
 }
-let sharedLinks = null, sharedLinksDown = false, sharedApps = null;
+let sharedLinks = null, sharedLinksDown = false, sharedApps = null, sharedMaxMb = 100;
 async function loadSharedLinks() {
   try {
     const res = await fetch('/api/links', {cache:'no-store'});
@@ -2410,6 +2758,7 @@ async function loadSharedLinks() {
     sharedLinks = Array.isArray(data.links) ? data.links : null;
     sharedApps = Array.isArray(data.apps) ? data.apps : null;
     sharedLinksDown = data.unreachable === true;
+    if (data.max_file_mb > 0) sharedMaxMb = data.max_file_mb;
   } catch (_) { sharedLinks = null; sharedApps = null; sharedLinksDown = false; }
 }
 // A published app (ORCH-2465): Copy link gives its link (with the private link's key when it needs one, read from
@@ -2438,15 +2787,16 @@ function appSettings(app) {
   const {d, actions} = dialog(app.name, 'dialog app-settings');
   const sleeping = app.status === 'running' && app.awake === false;
   const state = app.status == null ? 'State unknown right now' : sleeping ? 'Sleeping, starts on the next visit' : {running:'Running', stopped:'Stopped', failed:'Failed'}[app.status] || 'Not running';
-  const ends = app.expires_at ? 'Ends ' + new Date(app.expires_at).toLocaleString([], {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : 'Kept until you delete it';
+  const until = app.expires_at ? new Date(app.expires_at).toLocaleString([], {day:'numeric', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit'}) : '';
+  const ends = until ? 'Ends ' + until : 'Kept until you delete it';
   const list = h('dl', {className:'facts'}, ...[['State', state], ['End', ends]].flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
   const opt = (value, label) => h('option', {value}, label);
   const reach = h('select', {className:'input', 'aria-label':'Who can reach it', 'data-key':'app-reach'},
     opt('public', 'Anyone on the internet'), opt('private', 'Only your private network'));
   const auth = h('select', {className:'input', 'aria-label':'Link', 'data-key':'app-auth'},
-    opt('1', 'Needs its private link'), opt('0', 'Opens without a key'));
+    opt('1', 'Needs its private link'), opt('0', 'Opens without the private link'));
   const keep = h('select', {className:'input', 'aria-label':'Keep it', 'data-key':'app-keep'},
-    opt('', app.expires_at ? 'As now (' + ends.toLowerCase() + ')' : 'Until you delete it'),
+    opt('', app.expires_at ? 'As now (ends ' + until + ')' : 'Until you delete it'),
     ...(app.expires_at ? [opt('permanent', 'Until you delete it')] : []),
     opt('7', 'For 7 days from today'), opt('30', 'For 30 days from today'), opt('90', 'For 90 days from today'));
   reach.value = app.reach === 'private' ? 'private' : 'public'; auth.value = app.auth ? '1' : '0'; keep.value = '';
@@ -2550,6 +2900,9 @@ function appAddresses(app, d, down) {
     status.textContent = done(dom);
     return true;
   };
+  // an app on the private network answers nothing on its own domain: its DNS entries are right already, so the
+  // server's reason is shown and no DNS guide (ORCH-5325)
+  const off = dom => !!dom && dom.status !== 'ready' && app.reach === 'private';
   const draw = () => {
     const rows = [];
     const plain = app.url || (app.link || '').split('?')[0];
@@ -2561,7 +2914,7 @@ function appAddresses(app, d, down) {
     const dom = app.domain;
     if (dom) {
       const ready = dom.status === 'ready';
-      const chip = h('span', {className:'chip ' + (ready ? 'success' : 'warning')}, ready ? 'Working' : 'Waiting for your DNS entries');
+      const chip = h('span', {className:'chip ' + (ready ? 'success' : 'warning')}, ready ? 'Working' : off(dom) ? 'Off on the private network' : 'Waiting for your DNS entries');
       const remove = button('Remove', 'ghost sm', async () => {
         await window.orch.close(d);
         settingsConfirm('Remove ' + dom.host + '?', dom.host + ' stops opening ' + app.name + ' at once. The default link stays.', '', 'Remove domain', async () => {
@@ -2579,7 +2932,8 @@ function appAddresses(app, d, down) {
     }
     const list = h('div', {className:'card', role:'list', 'aria-label':'Addresses'}, ...rows);
     const parts = [h('h3', {}, 'Addresses'), list];
-    if (dom && dom.status !== 'ready') parts.push(...guide(dom));
+    if (off(dom)) parts.push(h('p', {className:'meta'}, dom.problem || 'This app is on the private network now, so nothing answers on its own domain. Let anyone on the internet reach it and the domain works again, or remove the domain.'));
+    else if (dom && dom.status !== 'ready') parts.push(...guide(dom));
     else if (!dom && app.domains) parts.push(...addPart());
     box.replaceChildren(...parts, status, failed);
   };
@@ -2656,7 +3010,8 @@ function appVariables(app, d, down) {
     const label = add.textContent; add.textContent = 'Saving…';
     const result = await act('app.env.set', {name:app.name, var:name, value});
     busy = false; add.textContent = label;
-    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); check(); return; }
+    // a refusal changed nothing; a saved value the app did not start with (ORCH-5610) is in the list: read it again
+    if (!result.ok) { fail(result.text || 'That did not work. Try again.'); await load(); return; }
     nameIn.value = ''; valueIn.value = '';
     const running = app.status === 'running';
     window.orch.toast('Saved ' + name + '. ' + (running ? app.name + ' restarted and uses it now.' : 'It applies when ' + app.name + ' starts.'), 'ok');
@@ -2708,7 +3063,31 @@ function appVariables(app, d, down) {
     h('div', {className:'form-fields'}, h('label', {className:'field'}, 'Name', nameIn), h('label', {className:'field'}, 'Value', valueIn), h('div', {className:'row'}, add)),
     failed);
 }
-const SHARE_MAX = 3 * 1024 * 1024;  // the same limit as the server (actions.share_file)
+const SHARE_PIECE = 3 * 1024 * 1024;  // one piece of a file (actions.SHARE_PIECE)
+const KEEP_DAYS = [7, 30, 90];
+// "Keep it": the same three choices when a link is made and when it is extended (ORCH-5077).
+const keepSelect = (tail = '', days = 7) => { const s = h('select', {className:'input', 'aria-label':'Keep it', 'data-key':'link-keep'}, ...KEEP_DAYS.map(n => h('option', {value:String(n)}, 'For ' + n + ' days' + tail))); s.value = String(days); return s; };
+// Hands a picked file to the dashboard piece by piece. Gives {ok, upload} or {ok:false, text}; `open` false = the window
+// was closed: the pieces already sent are removed.
+async function shareUpload(file, open, progress) {
+  const upload = [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('');
+  let sent = false;
+  const drop = async text => { if (sent) await act('link.upload', {upload, drop:true}); return {ok:false, text}; };
+  if (!file.size) return {ok:false, text:'That file is empty. Pick a file with something in it.'};
+  for (let at = 0; at < file.size; at += SHARE_PIECE) {
+    if (!open()) return drop('');
+    let data = '';
+    try {
+      const bytes = new Uint8Array(await file.slice(at, at + SHARE_PIECE).arrayBuffer());
+      for (let i = 0; i < bytes.length; i += 32768) data += String.fromCharCode(...bytes.subarray(i, i + 32768));
+    } catch (_) { return drop('That file could not be read. Pick it again.'); }
+    sent = true;
+    const out = await act('link.upload', {upload, at, size:file.size, data:btoa(data)});
+    if (!out.ok) return drop(out.text || 'That did not work. Try again.');
+    progress(Math.min(100, Math.floor((at + SHARE_PIECE) / file.size * 100)));
+  }
+  return open() ? {ok:true, upload} : drop('');
+}
 // "Share a file": pick a file here (or start from a ticket file: `start` = {name, url}); the dashboard hands it to the
 // sharing server (encrypted on this computer). The dialog stays open on success and shows the new link, copied once.
 // The link is rebuilt from the list row (it holds the key), never sent back by the server in the answer.
@@ -2716,26 +3095,27 @@ function shareDialog(start = null) {
   if (snapshot) return;
   const {d, actions} = dialog('Share a file', 'dialog share-dialog');
   const picker = start ? null : h('input', {type:'file', className:'input', id:'share-file', 'aria-label':'File'});
+  const keep = keepSelect();
+  const words = h('input', {type:'text', className:'input', maxLength:280, placeholder:'A line for the person who opens it (optional)', 'aria-label':'Note', 'data-key':'link-note'});
+  const fields = [picker, keep, words].filter(Boolean);
   const note = h('p', {className:'meta', role:'status'});
   const result = h('div', {className:'stack', hidden:true});
+  const free = () => { create.disabled = false; fields.forEach(x => { x.disabled = false; }); };
   const create = button('Create link', 'primary', async () => {
     if (create.disabled) return;
     let file = picker ? picker.files[0] : null;
     if (!start && !file) { note.textContent = 'Choose a file first.'; return; }
-    create.disabled = true; note.textContent = 'Uploading…';
+    create.disabled = true; fields.forEach(x => { x.disabled = true; }); note.textContent = 'Uploading…';
     if (start) {
       try { const res = await fetch(start.url, {cache:'no-store'}); if (!res.ok) throw new Error('read'); file = new File([await res.blob()], start.name); }
-      catch (_) { note.textContent = 'That file could not be read. Pick it again.'; create.disabled = false; return; }
+      catch (_) { note.textContent = 'That file could not be read. Pick it again.'; free(); return; }
     }
-    if (file.size > SHARE_MAX) { note.textContent = 'That file is over 3 MB.'; create.disabled = false; return; }
-    let data = '';
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      for (let i = 0; i < bytes.length; i += 32768) data += String.fromCharCode(...bytes.subarray(i, i + 32768));
-    } catch (_) { note.textContent = 'That file could not be read. Pick it again.'; create.disabled = false; return; }
+    const days = Number(keep.value);
+    const up = await shareUpload(file, () => d.isConnected && d.open, done => { note.textContent = done < 100 ? 'Uploading… ' + done + ' %' : 'Creating the link…'; });
+    if (!up.ok) { note.textContent = up.text; free(); return; }
     const before = new Set((sharedLinks || []).map(l => String(l.id)));
-    const out = await act('link.share', {name:file.name, data:btoa(data), days:7});
-    create.disabled = false;
+    const out = await act('link.share', {name:file.name, upload:up.upload, days, note:words.value.trim()}, {long:true}); // a big file on a slow line takes longer than some browsers wait
+    free();
     if (!out.ok) { note.textContent = out.text || 'That did not work. Try again.'; return; }
     await loadSharedLinks();
     if (shownAddon()) await loadAddon(shownAddon());
@@ -2745,16 +3125,42 @@ function shareDialog(start = null) {
     const box = h('input', {className:'input', type:'text', readOnly:true, value:row.link, 'aria-label':'Link'});
     box.addEventListener('focusin', () => box.select());
     const again = button('Copy', 'outline sm', async () => { if (await window.UI.copyText(row.link)) { note.textContent = 'Copied'; } else { box.focus(); box.select(); note.textContent = 'Press Ctrl+C (Cmd+C on a Mac) to copy.'; } });
-    result.replaceChildren(h('p', {className:'muted'}, 'Your link is ready. It works for 7 days.'), h('div', {className:'row'}, box, again));
+    result.replaceChildren(h('p', {className:'muted'}, 'Your link is ready. It works for ' + days + ' days.'), h('div', {className:'row'}, box, again));
     result.hidden = false;
-    if (picker) picker.closest('label').hidden = true;
+    fields.forEach(x => { x.closest('label').hidden = true; });
     intro.hidden = true; create.hidden = true;
+    actions.firstChild.textContent = 'Close';  // nothing is left to cancel
     note.textContent = copied ? 'Copied' : 'Press Ctrl+C (Cmd+C on a Mac) to copy.';
     if (!copied) { box.focus(); box.select(); }
   });
   actions.append(create);
-  const intro = h('p', {className:'muted'}, start ? 'Share ' + start.name + ' by private link. It works for 7 days; you can extend it or stop sharing any time.' : 'Choose a file to share by private link. It works for 7 days; you can extend it or stop sharing any time.');
-  d.append(intro, ...(picker ? [h('label', {className:'field'}, 'File', picker)] : []), result, note, actions);
+  const intro = h('p', {className:'muted'}, (start ? 'Share ' + start.name + ' by private link.' : 'Choose a file to share by private link, up to ' + sharedMaxMb + ' MB.') + ' You can extend it or stop sharing any time.');
+  d.append(intro, ...(picker ? [h('label', {className:'field'}, 'File', picker)] : []), h('label', {className:'field'}, 'Keep it', keep), h('label', {className:'field'}, 'Note', words), result, note, actions);
+  window.orch.open(d);
+}
+// Extend a link: the same Keep it choices, counted from today. The sharing server never makes a link end sooner, so a
+// choice that ends before the link does now says so instead of "extended".
+function extendDialog(link) {
+  const {d, actions} = dialog('Extend ' + link.name, 'dialog share-dialog');
+  const day = iso => new Date(iso).toLocaleDateString([], {day:'numeric', month:'short', year:'numeric'});
+  const left = link.expires_at ? (new Date(link.expires_at) - Date.now()) / 86400000 : Infinity;
+  const keep = keepSelect(' from today', KEEP_DAYS.find(n => n > left + 1) || 90);
+  const note = h('p', {className:'meta', role:'status'});
+  const save = button('Extend', 'primary', async () => {
+    const days = Number(keep.value);
+    if (save.disabled) return;
+    if (days <= left) { note.textContent = 'The link already lasts longer than that. Choose more days.'; return; }
+    save.disabled = keep.disabled = true;
+    const out = await act('link.extend', {id:link.id, days});
+    if (!out.ok) { save.disabled = keep.disabled = false; note.textContent = out.text || 'That did not work. Try again.'; return; }
+    await loadSharedLinks();
+    if (shownAddon()) await loadAddon(shownAddon());
+    const now = sharedLinks?.find(l => l.id === link.id)?.expires_at;
+    window.orch.toast('Link extended.' + (now ? ' It ends on ' + day(now) + '.' : ''), 'ok');
+    await window.orch.close(d);
+  });
+  actions.append(save);
+  d.append(h('p', {className:'muted'}, 'The link stays the same.' + (link.expires_at ? ' It ends on ' + day(link.expires_at) + ' now.' : ' It has no end date.')), h('label', {className:'field'}, 'Keep it', keep), note, actions);
   window.orch.open(d);
 }
 async function sharedLinkAction(control) {
@@ -2772,11 +3178,12 @@ async function sharedLinkAction(control) {
     window.open(link.link, '_blank', 'noopener,noreferrer');
     return;
   }
-  const stop = control.dataset.native === 'link-stop', unshow = control.dataset.native === 'link-unpreview';
+  if (control.dataset.native === 'link-extend') { extendDialog(link); return; }
+  const stop = control.dataset.native === 'link-stop';
   const send = async () => {
     control.disabled = true;
-    const result = stop ? await act('link.stop', {id:link.id}) : unshow ? await act('link.unpreview', {id:link.id}) : await act('link.extend', {id:link.id, days:7});
-    window.orch.toast(result.ok ? (stop ? 'Sharing stopped.' : unshow ? 'Preview removed. Chats that already showed it may keep it.' : 'Link extended.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+    const result = stop ? await act('link.stop', {id:link.id}) : await act('link.unpreview', {id:link.id});
+    window.orch.toast(result.ok ? (stop ? 'Sharing stopped.' : 'Preview removed. Chats that already showed it may keep it.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
     await loadSharedLinks();
     await loadAddon(shownAddon());
     control.disabled = false;
@@ -2825,7 +3232,7 @@ function bindAddonControls(host) {
 // Sign out everywhere. The list comes from GET /session/list (no secrets); a sign-out posts /session/end.
 const signinUi = {data:null, loading:false, at:0, failed:false};
 function signinLoad(force) {
-  if (signinUi.loading || (!force && signinUi.data && Date.now() - signinUi.at < 60000)) return;
+  if (signinUi.loading || (!force && settingsAskedJustNow(signinUi))) return;
   signinUi.loading = true; signinUi.at = Date.now();
   fetch('/session/list', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
     signinUi.loading = false;
@@ -2834,7 +3241,7 @@ function signinLoad(force) {
     if (route().kind === 'settings') render();
   });
 }
-function signinDate(sec) { const d = new Date(sec * 1000); return isNaN(d) ? '' : d.toLocaleDateString([], {day:'numeric', month:'short', year:'numeric'}); }
+function signinDate(sec) { return window.UI?.stamp ? window.UI.stamp(new Date(sec * 1000), {time:false}) : ''; }
 async function signinEnd(body, own) {
   const res = await fetch('/session/end', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).catch(() => null);
   if (!res || !res.ok) {
@@ -2876,8 +3283,7 @@ function signinPanel() {
       h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Signed-in devices'), everywhere),
       h('div', {className:'card'},
         !data && !signinUi.failed ? h('div', {className:'card-row'}, h('div', {className:'grow'}, aboutLoading('Loading the signed-in devices\u2026', 2, 'signin-loading')))
-          : !data ? h('div', {className:'card-row'}, settingsText('p', {className:'meta grow', 'data-key':'signin-failed'}, 'The signed-in devices could not be loaded.'),
-            (() => { const b = button('Try again', 'outline sm', () => signinLoad(true)); b.dataset.key = 'signin-retry'; return b; })())
+          : !data ? settingsLoadFailed('signin', 'The signed-in devices could not be loaded.', () => { signinUi.failed = false; signinLoad(true); if (pwUi.failed) pwLoad(true); render(); })
           : rows.length ? rows.map(signinRow)
           : h('div', {className:'card-row'}, settingsText('p', {className:'meta', 'data-key':'signin-empty'}, 'No device is signed in.')))),
     passwordCard(),
@@ -2889,12 +3295,14 @@ function signinPanel() {
 // authenticator; a person who manages people also invites, resets and removes, and sees the recent sign-in activity. A
 // change asks for a fresh code when the sign-in is older than 10 minutes (step-up). Links and codes live only in
 // the open dialog: never in page state, storage or diagnostics.
-const pwUi = {data:null, loading:false, at:0};
+const pwUi = {data:null, loading:false, at:0, failed:false};
 function pwLoad(force) {
-  if (pwUi.loading || (!force && pwUi.data && Date.now() - pwUi.at < 60000)) return;
+  if (pwUi.loading || (!force && settingsAskedJustNow(pwUi))) return;
   pwUi.loading = true; pwUi.at = Date.now();
   fetch('/signin/people', {cache:'no-store'}).then(r => r.ok ? r.json() : null).catch(() => null).then(data => {
-    pwUi.loading = false; pwUi.data = data; render();
+    pwUi.loading = false; pwUi.failed = !data;
+    if (data) pwUi.data = data;
+    render();
   });
 }
 // POST a change; a 401 asks for the authenticator code once (step-up), then sends again with it
@@ -3019,6 +3427,9 @@ function passwordCard() {
   if (snapshot) return null;
   if (settingsTab === 'signin') pwLoad();
   const data = pwUi.data, me = data?.me, people = array(data?.people);
+  // not read: say so, once (when the devices above did not load either, their Try again asks for both)
+  if (!data && pwUi.failed && signinUi.data) return h('section', {className:'stack', 'data-key':'pw-signin'}, h('h2', {className:'set-sub'}, 'Password sign-in'),
+    h('div', {className:'card'}, settingsLoadFailed('pw', 'The people who sign in with a password could not be loaded.', () => { pwLoad(true); render(); }, pwUi.loading)));
   if (!data || (!me && !people.length)) return null;  // nobody signs in with a password here: nothing to show
   const mine = me ? h('div', {className:'card-row', 'data-key':'pw-me'},
     h('div', {className:'grow'}, settingsText('p', {}, 'You sign in as ' + me.name + ' with password and code.'),

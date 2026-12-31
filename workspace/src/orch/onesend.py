@@ -35,6 +35,7 @@ SCHEMA_V2 = "orch.msg/2"
 PERSON = "person"
 FANOUT = "fanout"  # the relay serves §12: send once to person, a chat or a workspace
 CHAT_SEQ = "chat_seq"  # the relay keeps the host's `seq` on top of the signed bytes (§12.11, ORCH-3186)
+PUSH_COPY = "push_copy"  # the relay takes `push_envelope`, the signed words of a push (ORCH-5809)
 CHAT_ITEMS = ("message", "request", "command")  # the kinds that are lines of a chat and take a `seq` (§12.11)
 _PHONE = re.compile(r"ph_[a-z0-9]{10}")
 _WS = re.compile(r"ws_[a-z0-9]{10}")
@@ -136,6 +137,18 @@ def _link_kept(link: str) -> str:
     """The link without the marks that end it, never shorter than its `http://`."""
     kept = link.rstrip(_LINK_END_MARKS)
     return kept if len(kept) >= 7 else link[:7]
+
+
+def _whole_addresses(summary: str) -> str:
+    """The short line without the address its cut went through (ORCH-5778): a phone makes a link of what is
+    left of one, and it opens nowhere (half a view token, half a file key). The whole address is in the
+    details, which keep the whole text of a cut line. With nothing before it the word "link" stays."""
+    if len(summary) < 200 or not summary.endswith("…"):
+        return summary  # not cut (a kept `#k=…` in a short line stays as it is)
+    *_, last = [None, *_PUSH_LINK.finditer(summary)]
+    if last is None or last.end() < len(summary):
+        return summary
+    return (summary[: last.start()].rstrip(" (<[\"'") or "link") + "…"
 
 
 def _push_link(m: re.Match) -> str:
@@ -368,7 +381,53 @@ _TEXT_KEEP = (
     "proposal_result",
     "review_result",
 )
-_QUESTION_KEEP = ("card", "review", "round", "digest", "kind", "allow_question", "preview", "scope", "action")
+# What a group's text to the person's devices keeps (chat-groups.md §2): the web app makes the group from it
+# (ORCH-6736: dropped here since ORCH-2833, no group showed). A chosen list: never `author`, the envelope of a
+# member, nor any other field of a body.
+_GROUP_KEEP = (
+    "group",
+    "by",
+    "via",
+    "phone",
+    "origin",
+    "group_event",
+    "task",
+    "mentions",
+    "shared_files",
+    "echo_of",
+)
+_QUESTION_KEEP = (
+    "card",
+    "review",
+    "round",
+    "digest",
+    "kind",
+    "allow_question",
+    "group_ref",  # ORCH-6785: the group it is asked for; only there the phone answers it on the group's card
+    "preview",
+    "previews",
+    "scope",
+    "action",
+    "because",  # ORCH-6361: why the recommended option is suggested
+    "space",  # ORCH-4228: the Space of the ticket, so the phone shows the question in it
+    "request_card",
+)
+
+
+def takes_own_words(b: dict) -> bool:
+    """May the person answer this question in their own words (`request.free_text`, message-standard.md §6.2)?
+    Every plain question of a ticket (`q<n>`), as `orch answer` and the dashboard take them; never a review
+    round, a proposal or a permission (their options are the only answers that mean something)."""
+    labels = {str(o).lower() for o in b.get("options") or []}
+    permission = (
+        b.get("allow_question") or b.get("scope") or ("always" in labels and labels & {"once", "allow once"})
+    )
+    return bool(
+        re.fullmatch(r"q[0-9]{1,4}", str(b.get("question_id")))
+        and not b.get("review")
+        and not b.get("proposal")
+        and not permission
+    )
 
 
 def _decision_lines(b: dict) -> list[str]:
@@ -396,6 +455,23 @@ def _ticket_chat(own: str, tid: str) -> str:
     return chatstate.chat_id(own, tid)
 
 
+def _name_the_review(root: Path, m: dict, tid: str, b: dict) -> None:
+    """ORCH-5816: two tickets in Review read as two equal "Is this done?" cards. The summary names the ticket
+    (the title is hidden and cut already, relay.send_review_question) and the details say its one-line result,
+    hidden the same way; a result that cannot be shown safely is left out."""
+    from orch import relay
+
+    title = str(b.get("title") or "")
+    if title and title != "Ticket":
+        m["summary"], m["summary_source"] = fallback_summary(f"{b['text']} {title}"), "orch"
+    try:
+        said = tickets.load(root, tid).get("summary")
+    except (Refused, OSError, ValueError, KeyError):
+        return
+    if isinstance(said, str) and (line := relay._phone_line(root, said, 200)):
+        m["details"] = "\n".join([*filter(None, [m.get("details")]), line])[:65536]
+
+
 def to_person(root: Path, v1: dict) -> dict | None:
     """A v1 message from this workspace to `phones` or one phone, as the one v2 item to `person` (§12.1, D3:
     every device). Fields `up` drops that the views need are kept in `body`. None: this message has no v2 form
@@ -411,10 +487,14 @@ def to_person(root: Path, v1: dict) -> dict | None:
     src = {**v1, "_chat": chat, "_owner": own}
     view = b.get("ticket_view") if v1.get("type") == "text" else None
     upd = b.get("update") if isinstance(b.get("update"), dict) else {}
-    if view is not None and (not upd or upd.get("kind") == "note"):
+    grouped = v1.get("type") == "text" and isinstance(b.get("group"), dict)
+    if view is not None and not grouped and (not upd or upd.get("kind") == "note"):
         src["_seq"] = next_rev(root, f"ticket:{tid or chat}")  # a quiet snapshot: the ticket's state
         view = None
-    elif view is not None:  # a result or an update with the ticket's page: a message, the page kept in body
+    elif (
+        view is not None
+    ):  # a result, an update or a group's file with the ticket's page: a message, the page
+        # kept in body
         src["body"] = {k: v for k, v in b.items() if k != "ticket_view"}
     try:
         m = up(src)
@@ -423,8 +503,10 @@ def to_person(root: Path, v1: dict) -> dict | None:
     if m is None:
         return None
     m["to"] = PERSON
+    if isinstance(m.get("summary"), str):
+        m["summary"] = _whole_addresses(m["summary"])
     if m.get("kind") == "message" and v1.get("type") == "text":
-        keep = {k: b[k] for k in _TEXT_KEEP if k in b}
+        keep = {k: b[k] for k in (*_TEXT_KEEP, *(_GROUP_KEEP if grouped else ())) if k in b}
         if view is not None:
             keep["ticket_view"] = view
         if keep:
@@ -437,8 +519,12 @@ def to_person(root: Path, v1: dict) -> dict | None:
         keep = {k: b[k] for k in _QUESTION_KEEP if k in b}
         if keep:
             m["body"] = {**m["body"], **keep}
+        if takes_own_words(b):
+            m["request"]["free_text"] = True
         if lines := _decision_lines(b):  # the phone's request card shows summary and details only (ORCH-3055)
             m["details"] = "\n".join([*filter(None, [m.get("details")]), *lines])[:65536]
+        if b.get("review") is True and tid:
+            _name_the_review(root, m, tid, b)
     elif v1.get("type") == "text" and "taken_back" in b:
         m["state"]["rev"] = seen_rev(root, f"item:{m['state']['of']}") + 1
         m["state"]["where"] = "workspace"
@@ -453,6 +539,10 @@ def wire(root: Path, msg: dict) -> dict:
         return msg
     if msg.get("schema") == SCHEMA_V2:
         return _ready(root, {**msg, "to": PERSON})
+    if isinstance(msg.get("body"), dict) and "inbox_view" in msg["body"]:
+        # no chat item (ORCH-5946): made for this one phone (another person's shows only their own drops), and
+        # the Inbox tab reads it from the phone's own list, never from the feed every device gets
+        return msg
     m = to_person(root, msg)
     return msg if m is None else _ready(root, m)
 
@@ -486,7 +576,7 @@ def note_rev(root: Path, key: str, rev) -> None:
     (§12.3)."""
     if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
         return
-    with tickets._locked(root, "relay-revs"):
+    with tickets.locked(root, "relay-revs"):
         d = _revs(root)
         if rev > int(d.get(key) or 0):
             _keep_rev(d, key, rev)
@@ -495,7 +585,7 @@ def note_rev(root: Path, key: str, rev) -> None:
 
 def next_rev(root: Path, key: str, at_least: int = 1) -> int:
     """The next rev for `key`: above every rev seen or sent for it, and at least `at_least`."""
-    with tickets._locked(root, "relay-revs"):
+    with tickets.locked(root, "relay-revs"):
         d = _revs(root)
         rev = max(int(d.get(key) or 0) + 1, at_least)
         _keep_rev(d, key, rev)
@@ -539,8 +629,10 @@ def next_seq(last, lines) -> int:
 
 
 def _ticket_lines(root: Path, m: dict) -> int:
-    """The chat lines of the ticket whose chat `m` is in (0 for General or a ticket of another workspace)."""
-    from orch import ticketchats
+    """The chat lines of the ticket whose chat `m` is in (0 for General or a ticket of another workspace). A
+    result is a line too, written only once it is sent (relay._record_phone_update): it counts already, or it
+    went out with the number of the line before it (ORCH-5919)."""
+    from orch import relay, ticketchats
 
     t = m.get("ticket") if isinstance(m.get("ticket"), dict) else {}
     tid = t.get("id")
@@ -549,9 +641,12 @@ def _ticket_lines(root: Path, m: dict) -> int:
     ):
         return 0
     try:
-        return len(ticketchats._chat_lines(root, tickets.load(root, tid)))
+        lines = len(ticketchats._chat_lines(root, tickets.load(root, tid)))
     except (Refused, OSError, ValueError, KeyError, TypeError):
         return 0
+    body = m.get("body") if isinstance(m.get("body"), dict) else {}
+    update = body.get("update") if isinstance(body.get("update"), dict) else {}
+    return lines + (update.get("kind") in relay.PHONE_CHAT_UPDATES)
 
 
 def _numbered(root: Path, m: dict) -> dict:
@@ -570,7 +665,7 @@ def _numbered(root: Path, m: dict) -> dict:
     ):
         return m
     lines = _ticket_lines(root, m)
-    with tickets._locked(root, "relay-chat-seq"):
+    with tickets.locked(root, "relay-chat-seq"):
         d = net.read_json(_seq_path(root), {})
         d = d if isinstance(d, dict) else {}
         last = d.get(chat)
@@ -584,7 +679,7 @@ def _numbered(root: Path, m: dict) -> dict:
 def _claim_rev(root: Path, key: str, rev, mid: str) -> int:
     """`rev` when it is above every rev known for `key` (or this message holds it already), else the next."""
     rev = rev if isinstance(rev, int) and not isinstance(rev, bool) and rev > 0 else 0
-    with tickets._locked(root, "relay-revs"):
+    with tickets.locked(root, "relay-revs"):
         d = _revs(root)
         known = int(d.get(key) or 0)
         if rev > known or (rev == known and d.get("id:" + key) == mid):
@@ -649,7 +744,7 @@ VALUE_WORDS = {
 def note_relay_state(root: Path, m: dict) -> str:
     """A `state` `item` the relay wrote itself after a device answered or decided (D1). Only what the relay
     delivered into this inbox counts as the relay's, and only for an item this workspace owns (`from` is the
-    owner). Its rev is kept so the owner's state goes above it; the view says "· from the relay" until
+    owner). Its rev is kept so the owner's state goes above it; the view says "· sent" until
     then."""
     own = _own(root)
     st = m.get("state") if isinstance(m.get("state"), dict) else {}
@@ -662,7 +757,7 @@ def note_relay_state(root: Path, m: dict) -> str:
     note_rev(root, f"item:{of}", rev)
     value = str(st.get("value") or "")
     where = st.get("where") if st.get("where") in WHERE else None
-    with tickets._locked(root, "relay-item-state"):
+    with tickets.locked(root, "relay-item-state"):
         d = _items(root)
         cur = d.get(of) if isinstance(d.get(of), dict) else {}
         if int(cur.get("rev") or 0) >= rev:
@@ -683,7 +778,7 @@ def note_relay_state(root: Path, m: dict) -> str:
 
 
 def _owner_settled(root: Path, of: str, value: str, where: str | None, rev: int) -> None:
-    with tickets._locked(root, "relay-item-state"):
+    with tickets.locked(root, "relay-item-state"):
         d = _items(root)
         d.pop(of, None)
         d[of] = {"value": value, "where": where, "rev": rev, "from_relay": False}
@@ -693,7 +788,7 @@ def _owner_settled(root: Path, of: str, value: str, where: str | None, rev: int)
 
 
 def label(root: Path, of: str) -> str | None:
-    """The item's label as views show it (§12.4), e.g. "Answered on the phone · from the relay"; None:
+    """The item's label as views show it (§12.4), e.g. "Answered on the phone · sent"; None:
     unknown."""
     cur = _items(root).get(of)
     if not isinstance(cur, dict):
@@ -701,7 +796,7 @@ def label(root: Path, of: str) -> str | None:
     words = VALUE_WORDS.get(str(cur.get("value")), "Updated")
     where = WHERE_WORDS.get(str(cur.get("where") or ""))
     out = f"{words} {where}" if where and cur.get("value") in ("answered", "allowed", "refused") else words
-    return out + (" · from the relay" if cur.get("from_relay") else "")
+    return out + (" · sent" if cur.get("from_relay") else "")
 
 
 def from_relay(root: Path) -> dict[str, str]:
@@ -717,7 +812,7 @@ def from_relay(root: Path) -> dict[str, str]:
 def question_labels(root: Path) -> dict[tuple[str, str], str]:
     """{(ticket id, question id): label} of the questions this workspace sent whose state so far is only the
     relay's (§12.4): a device answered, the relay settled it, and this workspace has not checked it yet. Views
-    show the label ("Answered on the phone · from the relay") until the owner's own state replaces it."""
+    show the label ("Answered on the phone · sent") until the owner's own state replaces it."""
     pending = from_relay(root)
     if not pending:
         return {}
@@ -867,16 +962,26 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
     a = m.get("answer") if isinstance(m.get("answer"), dict) else {}
     if not isinstance(asked, dict):
         return None
-    try:
-        t = tickets.load(root, str(asked.get("ticket")))
-        q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
-    except (Refused, OSError, ValueError, KeyError, StopIteration):
-        return None
-    labels = [str(o) for o in (asked.get("options") or q.get("options") or [])]  # as they were sent
+    if asked.get("review") is True or asked.get("proposal") is True:
+        # ORCH-5607: a review round ("review-N") and a ticket proposal (no ticket) are no ticket question:
+        # their words are fixed, and relay._apply_answer hands them to the review or the proposal path
+        labels = relay.REVIEW_OPTIONS if asked.get("review") is True else relay.PROPOSAL_OPTIONS
+    else:
+        try:
+            t = tickets.load(root, str(asked.get("ticket")))
+            q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
+        except (Refused, OSError, ValueError, KeyError, StopIteration):
+            return None
+        labels = [str(o) for o in (asked.get("options") or q.get("options") or [])]  # as they were sent
     by_id = dict(zip(option_ids(labels), labels, strict=False))
     text = by_id.get(str(a.get("option"))) if a.get("option") != "other" else a.get("text")
+    if asked.get("review") is True and text == "changes" and str(a.get("text") or "").strip():
+        text = a["text"]  # Ask for changes: the person's words are the note (a bare "changes" is none)
     if not isinstance(text, str) or not text.strip():
         return None
+    body = m.get("body") if isinstance(m.get("body"), dict) else {}
+    # Discard (message-standard.md §6.2): the same path as a Discard on the older route (relay._apply_discard)
+    discard = {"discard": True} if a.get("option") == "other" and body.get("discard") is True else {}
     return {
         "schema": "orch.msg/1",
         "id": m["id"],
@@ -890,8 +995,36 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
             "question_id": asked.get("question_id"),
             "answer": text,
             "answered_by": f"human:{m['from']}",
+            **discard,
         },
     }
+
+
+def counts(root: Path, answer) -> str:
+    """The reason of an `answered` that stands over a device's own answer (message-standard.md §12.3): one
+    line, 200 characters at most. A password or key in it is hidden first, before anything is cut, so the
+    state is never refused for it (R5.2)."""
+    from orch import relay
+
+    said = "The answer that counts: "
+    words = " ".join(relay.chat_wire(root, PERSON, str(answer))[1].split())
+    room = 200 - len(said)
+    return said + (words if len(words) <= room else words[: room - 1].rstrip() + "…")
+
+
+def _other_answer(root: Path, v1: dict, answer) -> str | None:
+    """The reason that names our answer to a device that gave another one, only when its person may answer
+    here (the same checks as an answer that is applied); None: the same answer, or nothing to tell."""
+    from orch import people, relay
+
+    asked, _ = relay._answer_asked(root, v1)
+    if asked is None or relay._real_option(root, asked, v1["body"]["answer"]) == str(answer):
+        return None
+    try:
+        relay._people_check(root, v1, relay._phone_action(root, asked))
+    except people.PhoneRefused:
+        return None
+    return counts(root, answer)
 
 
 def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
@@ -922,10 +1055,13 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
         q = {}
     if q.get("answer") is not None:  # answered here first: the workspace's value stands
         where = "phone" if q.get("via") == "phone" else "workspace"
-        owner_state(root, of, "answered", where, None, chat, tk)
+        # after a tie the device still shows its own answer: name the one that counts (ORCH-5371)
+        owner_state(root, of, "answered", where, _other_answer(root, v1, q["answer"]), chat, tk)
         return "already answered here: the workspace's answer stands", None
     note, tid = relay._apply_answer(root, v1)
-    if tid:
+    if tid and v1["body"].get("discard"):  # closed without an answer: every place says why
+        owner_state(root, of, "taken_back", _where_of(m), tickets.DISCARDED, chat, tk)
+    elif tid or note == relay.PROPOSAL_NOT_NOW:  # "Not now" makes no ticket and is still the person's answer
         owner_state(root, of, "answered", _where_of(m), None, chat, tk)
     else:
         owner_state(root, of, "expired", "orch", not_accepted(note, _where_of(m)), chat, tk)

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import cli, doctorpass, health, procs, services, stuck, worktrees
+from orch import cli, datalimits, doctorpass, health, ownpasses, procs, services, setupcheck, stuck, worktrees
 from orch import needs as needs_mod
 
 SRC = Path(procs.__file__).resolve().parent
@@ -222,14 +222,19 @@ def test_a_slot_is_never_seen_half_written(ws, monkeypatch):
     assert again is not None and again != slot and again.read_text(encoding="ascii") == me
 
 
-# 200 threads poll the slot file locks every 10-50 ms: on the 4-core Windows runner that took 42-194 s across
-# full runs (develop d0ee2a73: 193.9 s, over the 180 s budget; ORCH-4600). The point is the bound on children
-# at once, not the speed; the 300 s hang guard (pyproject.toml) still stops a stuck run.
+# Every caller polls the slot file locks every 10-50 ms, so the work grows much faster than their number: 200
+# need 7 times the processor time of 60. In 3 of 41 full runs on the 4-core Windows runner 200 callers took
+# 110-178 s instead of 5 s, and the tests beside them stood still as long: one went over its own budget
+# (ORCH-6701; 42-194 s before, ORCH-4600). The point is the bound on children at once: 60 callers still ask
+# many times over it. The larger budget stays: that Windows never stalls with 60 is likely, not proven.
+CALLERS = 60 if os.name == "nt" else 200
+
+
 @pytest.mark.budget(270)
 def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
-    """200 `orch needs` at once, each asking one add-on in line, starting the refresh of a late one and the
-    look at pull requests: never more background tasks than the budget, and never more add-ons asked at
-    once than their pool, however many callers there are."""
+    """CALLERS times `orch needs` at once, each asking one add-on in line, starting the refresh of a late one
+    and the look at pull requests: never more background tasks than the budget, and never more add-ons asked
+    at once than their pool, however many callers there are."""
     f = _Fakes(monkeypatch)
     # each caller may wait the whole pull time for its add-on, not only the 0.6 s of an add-on with a saved
     # answer: on a busy 4-core Windows runner the 200 callers took every slot only after their 0.6 s, so
@@ -242,7 +247,7 @@ def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     needs_mod._write_cache(ws, "late", [])
     needs_mod._write_cache(ws, "hello", [])
     needs_mod._set_late(ws, "late", True)
-    go = threading.Barrier(200)
+    go = threading.Barrier(CALLERS)
     errors = []
 
     def call():
@@ -253,7 +258,7 @@ def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
         except Exception as e:  # noqa: BLE001
             errors.append(e)
 
-    threads = [threading.Thread(target=call) for _ in range(200)]
+    threads = [threading.Thread(target=call) for _ in range(CALLERS)]
     for t in threads:
         t.start()
     for t in threads:
@@ -268,8 +273,8 @@ def test_200_needs_calls_at_once_stay_under_the_budget(ws, monkeypatch):
     assert 1 <= asks <= procs.ask_pool(ws) <= cap * procs.BG_ASK_TIMES, (
         f"{asks} add-ons asked at once, {procs.ask_pool(ws)} may be"
     )
-    assert tasks + asks <= 36  # 200 callers, two add-ons each: never the 400 processes of release 52
-    assert len(f.started) < 400
+    assert tasks + asks <= 36  # two add-ons per caller: never the 400 processes of release 52
+    assert len(f.started) < 2 * CALLERS
     assert any("--look-at-pulls" in a for a in f.started) and any("needs" in a for a in f.started)
 
 
@@ -314,6 +319,7 @@ def test_background_work_waits_while_the_computer_is_busy(ws, monkeypatch):
     worktrees._spawn_clean(ws, "--trash")
     assert health.soon(ws, force=True) is False
     assert _doctorpass_soon(ws) is False
+    assert setupcheck.soon(ws) is False
     assert procs.background_start(ws, ["x"]) is False
     assert f.started == []
     load["now"] = 0.4  # the load is gone: the next command starts the work
@@ -376,15 +382,28 @@ THROUGH_THE_BUDGET = {
     ("stuck.py", "_spawn_look"): ["needs", "--look-at-pulls"],
     ("health.py", "soon"): ["logins", "--json"],
     ("doctorpass.py", "soon"): ["doctor", "pass", "--json"],
+    ("setupcheck.py", "soon"): ["doctor", "workspace", "--json"],
+    ("datalimits.py", "soon"): ["doctor", "data", "--clean", "--due", "--json"],
+    ("ownpasses.py", "_start"): ["run", "own-passes", "--run", "watcher"],
     ("worktrees.py", "_spawn_clean"): ["copy", "clean"],
     ("renew.py", "start"): ["logins", "renew"],
+    ("mcpweb.py", "start"): ["mcp", "signin", "docs", "--page", "work"],
 }
 OWN_RULE = {
-    ("runs.py", "start"): "a helper's run on a ticket: the run lock, the brake's cap per ticket, live_max",
+    (
+        "runs_start.py",
+        "start",
+    ): "a helper's run on a ticket: the run lock, the brake's cap per ticket, live_max",
     ("runs_live.py", "resume_soon"): "one start after a person's answer; it starts a run (above)",
     ("addons.py", "_restart_later"): "one restart of the services after a person's add-on command",
     ("pagesession.py", "start_detached"): "a page session a person opened",
     ("readworker.py", "__init__"): "a worker this process owns, reads and stops (not detached)",
+    (
+        "spare_auto.py",
+        "offer",
+    ): "one ticket to a spare computer, offered only by a dispatcher pass, the next at "
+    "the earliest STARTING_S later; it works elsewhere (a busy computer here is the reason for it), a ticket "
+    "goes once, and it never runs a dispatcher pass",
     ("seccall.py", "spawn"): "a worker this process owns and waits for (not detached)",
     ("walkcall.py", "spawn"): "one release walk script per walk of a release, started once by the release "
     "keeper (its call goes waiting -> started, never back), one at a time, stopped after WALK_TIMEOUT; it "
@@ -444,8 +463,12 @@ def _spawners(ws, monkeypatch):
         ("stuck.py", "_spawn_look"): lambda: stuck._spawn_look(ws),
         ("health.py", "soon"): lambda: health.soon(ws, force=True),
         ("doctorpass.py", "soon"): lambda: _doctorpass_soon(ws),
+        ("setupcheck.py", "soon"): lambda: setupcheck.soon(ws),
+        ("datalimits.py", "soon"): lambda: datalimits.soon(ws),
+        ("ownpasses.py", "_start"): lambda: ownpasses._start(ws, "watcher"),
         ("worktrees.py", "_spawn_clean"): lambda: worktrees._spawn_clean(ws, "--trash"),
         ("renew.py", "start"): lambda: _renew_start(ws, monkeypatch),
+        ("mcpweb.py", "start"): lambda: _mcp_signin_start(ws, monkeypatch),
     }
 
 
@@ -455,16 +478,31 @@ def _doctorpass_soon(ws):
 
 
 def _renew_start(ws, monkeypatch):
-    from orch import renew
+    from orch import adapters, renew
     from orch.errors import Refused
 
-    monkeypatch.setattr(renew.shutil, "which", lambda name: f"/opt/tools/{name}")  # the tool is installed
+    monkeypatch.setattr(adapters.shutil, "which", lambda name: f"/opt/tools/{name}")  # the tool is installed
     monkeypatch.setattr(renew, "_real_tool_in_test", lambda found: False)
     monkeypatch.setattr(
         renew, "person_only", lambda root, by=None, reading=False: None
     )  # a person pressed it
     try:
         renew.start(ws, "claude")
+    except Refused:
+        return False
+    return True
+
+
+def _mcp_signin_start(ws, monkeypatch):
+    from orch import mcpsignin, mcpweb, renew
+    from orch.errors import Refused
+
+    on_the_list = {"name": "docs", "server": {"url": "https://mcp.example.com"}}
+    monkeypatch.setattr(mcpsignin, "target", lambda root, name: on_the_list)
+    monkeypatch.setattr(renew, "person_only", lambda *a, **k: None)  # a person pressed it
+    monkeypatch.setattr(mcpweb, "LINK_WAIT", 0)  # no worker runs here, so no link comes
+    try:
+        mcpweb.start(ws, "docs")
     except Refused:
         return False
     return True
@@ -507,6 +545,7 @@ def test_the_background_commands_themselves_start_nothing(ws, run, monkeypatch):
         ["needs", "--refresh-addon", "hello"],
         ["needs", "--look-at-pulls"],
         ["copy", "clean", "--trash"],
+        ["doctor", "data", "--clean", "--due", "--json"],
     ):
         cli.main(argv)
         assert f.started == [], f"orch {' '.join(argv)} started {f.started}"
@@ -537,7 +576,7 @@ def test_doctor_names_the_limits_and_the_count(ws, run, monkeypatch):
     monkeypatch.setattr(procs, "_load_per_core", lambda: 0.3)
     helpers = (  # ORCH-2502: the helpers orch starts by itself, their limit and the count
         " It starts no more helpers by itself while 3 work, yours counted too (none works now); "
-        "change it with: orch config set workspace.auto_max <1-10>."
+        "change it with: orch config set workspace.auto_max <1-20>."
     )
     assert procs.power_words(ws) == (
         "orch runs at most 4 background tasks at once in this workspace (none runs now). "

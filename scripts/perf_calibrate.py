@@ -100,7 +100,8 @@ def factor(here: dict | None, develop: dict | None) -> tuple[float, str]:
 
 
 def scaled(numbers: dict, f: float) -> dict:
-    """develop's out/limits.json with every time multiplied by f: commands (seconds) and pages (ms). The idle
+    """develop's out/limits.json with every time multiplied by f: commands (seconds) and pages (ms), and
+    the processor shares of own_load.py's own-load.json. The idle
     minute is bytes, not time, and stays; so does everything this does not know."""
     out = dict(numbers)
     cmds = numbers.get("commands")
@@ -108,6 +109,10 @@ def scaled(numbers: dict, f: float) -> dict:
         out["commands"] = {
             k: (v * f if isinstance(v, (int, float)) and not isinstance(v, bool) else v) for k, v in cmds.items()
         }
+    for k in ("work_cpu", "rest_cpu"):  # own_load.py: a share of a processor grows on a slower one, memory does not
+        v = numbers.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[k] = v * f
     dash = numbers.get("dash")
     if isinstance(dash, dict) and isinstance(dash.get("rows"), list):
         rows = []

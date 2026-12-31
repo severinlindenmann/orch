@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from functools import cache as memoize
 from pathlib import Path
 
-from orch import adapters, modelpick, tickets
+from orch import adapters, modelpick, ticketindex, tickets
 from orch.session_ids import valid_session_id
 
 SCHEMA = "orch.usage/1"
@@ -91,12 +91,12 @@ PRICES = {
 FAMILY_PRICE = {"opus": "opus-5-5", "sonnet": "sonnet-5-5", "haiku": "haiku-5-5"}
 # Helper working time: the gaps between two lines of a conversation, a gap longer than this counts as a pause.
 PAUSE_SECONDS = 300
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 
 # What says in a conversation which ticket its next steps are for (ORCH-4717): the line orch types at a start
 # or for new input, and the agent's own orch commands that work on a ticket (never one that only reads it).
 _REF = r"(t_[a-z0-9]{6,16}|[A-Za-z0-9]{2,4}-[1-9][0-9]{0,8})(?![\w-])"
-_TYPED_FOR = re.compile(r"\s*(?:Your task for|New input on|Work on) orch ticket " + _REF)
+_TYPED_FOR = re.compile(r"\s*(?:Your task for|New input on|Work on|Prepare|Continue) orch ticket " + _REF)
 _WORKS_ON = re.compile(
     r"(?<![\w/.-])orch (?:check (?:start|done)|ask|run (?:input|claim)"
     r"|ticket (?:status|summary|tidy|prepared)) " + _REF
@@ -306,7 +306,8 @@ def _conversations(ticket: dict) -> list[tuple[str, str]]:
     """(agent, session id) of every conversation the ticket remembers, each once: the ones in use and the ones
     a fresh start replaced (`earlier`), whose work was paid for too."""
     out: dict[tuple[str, str], None] = {}
-    for s in ticket.get("sessions") or []:
+    sessions = ticket.get("sessions")
+    for s in sessions if isinstance(sessions, list) else []:
         if not isinstance(s, dict) or not isinstance(s.get("agent"), str):
             continue
         for e in [s, *(s.get("earlier") if isinstance(s.get("earlier"), list) else [])]:
@@ -324,17 +325,11 @@ class _Sharing:
         self.names: dict[str, str] = {}  # id or key, lower case -> ticket id
         self.held: dict[str, set[str]] = {}  # ticket id -> its conversations
         self.near: dict[str, set[str]] = {}  # conversation -> tickets that may remember it
+        self.listed = False  # whether `near` holds the tickets that are not in `items` too
         self.spans: dict[str, list[tuple[float | None, str | None]]] = {}  # conversation -> who, from when
         for t in items:
             if isinstance(t, dict) and isinstance(t.get("id"), str):
                 self._know(t)
-        try:  # the tickets of this computer's conversations that are not in `items`; read only, no lock
-            rows = json.loads((self.root / ".orch" / "run" / "own-sessions.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            rows = []
-        for r in rows if isinstance(rows, list) else []:
-            if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("ticket_id"), str):
-                self.near.setdefault(r["id"], set()).add(r["ticket_id"])
 
     def _know(self, t: dict) -> None:
         self.names[t["id"].lower()] = t["id"]
@@ -344,9 +339,26 @@ class _Sharing:
         for sid in self.held[t["id"]]:
             self.near.setdefault(sid, set()).add(t["id"])
 
+    def _list(self) -> None:
+        """Add to `near` what every ticket file remembers, from the ticket index (ORCH-5544: the computer's
+        own record of sessions keeps only the newest 500 and knows nothing of another computer's)."""
+        try:
+            rows = ticketindex.rows(self.root, include_hidden=True)
+        except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket
+            rows = [
+                {"id": t["id"], "conversations": [sid for _, sid in _conversations(t)]}
+                for t in tickets.list_all(self.root, include_general=True)
+            ]
+        for r in rows:
+            for sid in r.get("conversations") or []:
+                self.near.setdefault(sid, set()).add(r["id"])
+        self.listed = True
+
     def _holders(self, sid: str) -> set[str]:
-        """The tickets that remember this conversation. Only a ticket this computer recorded it on and that is
-        not in `items` is read, once; a ticket that is gone or cannot be read holds nothing."""
+        """The tickets that remember this conversation. Only one of them that is not in `items` is read, once;
+        a ticket that is gone or cannot be read holds nothing."""
+        if not self.listed:
+            self._list()
         out = set()
         for tid in list(self.near.get(sid, ())):
             if tid not in self.held:
@@ -520,8 +532,6 @@ def _counted(root: Path, cutoff: str):
     <= updated_at, and adds nothing). With the ticket index (ORCH-521) only those files are read (ORCH-522:
     `orch tokens` read every ticket, 7 s at 10,000); without it every ticket."""
     try:
-        from orch import ticketindex
-
         rows = ticketindex.rows(root)
     except Exception:  # noqa: BLE001 - no index (or a broken one): every ticket, as before
         yield from tickets.list_all(root)
@@ -546,8 +556,12 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
     cost, secs = 0.0, 0
     team: dict = {}
     finished = 0
+    # the finished tickets a helper worked on, and their own cost and time: the "each" beside Tickets finished
+    # (the totals above hold the open tickets too, so they are no average of the finished ones)
+    finished_use = {"tickets": 0, "cost": 0.0, "seconds": 0}
     bases: dict = {}
     counted = list(_counted(root, cutoff))  # every unfinished ticket is in it, so the Stuck count below holds
+    lookup = _batch_folders(counted)
     sharing = _Sharing(root, counted)
     # ORCH-476: the one Stuck count (the ticket rule or a stuck helper), as every page shows
     from orch import counts
@@ -560,23 +574,29 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
     for t in counted:
         who = _who(t.get("owner"))
         status = t.get("status")
+        done_now = False
         if status not in ("done", "dropped"):
             team.setdefault(who, _member())["open"] += 1
         elif status == "done" and str(t.get("done_at") or t.get("updated_at") or "") >= cutoff:
             team.setdefault(who, _member())["finished"] += 1
             finished += 1
+            done_now = True
         if str(t.get("updated_at") or t.get("created_at") or "") < cutoff:
             continue
         m = t.get("model")
         name = m.get("name") if isinstance(m, dict) else None
         if name:
             with_model += 1
-        r = _scan(root, t, environ, cache, live, bases, sharing=sharing)
+        r = _scan(root, t, environ, cache, live, bases, lookup=lookup, sharing=sharing)
         use = r["use"]
         if not use:
             continue
         cost += r["cost"]
         secs += r["seconds"]
+        if done_now:
+            finished_use["tickets"] += 1
+            finished_use["cost"] = round(finished_use["cost"] + r["cost"], 4)
+            finished_use["seconds"] += r["seconds"]
         member = team.setdefault(who, _member())
         member["cost"] = round(member["cost"] + r["cost"], 4)
         member["seconds"] += r["seconds"]
@@ -611,6 +631,7 @@ def workspace_usage(root: Path, days: int = 30, environ: Mapping[str, str] | Non
         "cost": round(cost, 2),
         "seconds": secs,
         "finished": finished,
+        "finished_use": finished_use,
         "stuck": stuck,
         # ORCH-189 manager view: per owner ("" = nobody), finished in the window, open now, helper time, money
         "team": [
@@ -649,11 +670,13 @@ def estimate_range(root: Path, environ: Mapping[str, str] | None = None) -> dict
     costs: list[float] = []
     bases: dict = {}
     items = list(tickets.list_all(root))
+    # ORCH-6713: without it each conversation that is not on this computer looked through every project folder
+    lookup = _batch_folders(items)
     sharing = _Sharing(root, items)
     for t in items:
         if t.get("status") != "done" or not t.get("sessions"):
             continue
-        r = _scan(root, t, environ, cache, set(), bases, sharing=sharing)
+        r = _scan(root, t, environ, cache, set(), bases, lookup=lookup, sharing=sharing)
         if r["seconds"] >= 60:
             mins.append(r["seconds"] / 60)
             if r["cost"] > 0:
@@ -684,7 +707,8 @@ def range_words(rng: object) -> str:
 
 
 def _short(v: int) -> str:
-    return f"{v / 1_000_000:.1f}M" if v >= 1_000_000 else f"{v / 1000:.1f}k" if v >= 1000 else str(v)
+    # 999,950 and up rounds to a million: "1.0M", never "1000.0k"
+    return f"{v / 1_000_000:.1f}M" if v >= 999_950 else f"{v / 1000:.1f}k" if v >= 1000 else str(v)
 
 
 def duration(seconds: object) -> str:

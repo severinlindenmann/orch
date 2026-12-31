@@ -193,7 +193,13 @@ def test_a_pasted_list_is_read_as_it_would_be_stored():
     assert not any(c["entry"] in ("docs.python.org", "example.com") for c in read["changed"])
     assert [r["entry"] for r in read["refused"]] == ["10.0.0.1", "localhost"]
     assert all(r["why"] for r in read["refused"])
-    assert nc.norm_many(["  ", "", None]) == {"sites": [], "changed": [], "refused": [], "repeats": 0}
+    assert nc.norm_many(["  ", "", None]) == {
+        "sites": [],
+        "changed": [],
+        "refused": [],
+        "repeats": 0,
+        "all": False,
+    }
 
 
 def test_a_wildcard_means_the_site_and_every_part_of_it():
@@ -241,3 +247,27 @@ def test_the_filter_reads_a_thousand_sites_once_and_sees_every_change(tmp_path):
     paths.workspace_sites_file(tmp_path).write_text("{ not json", encoding="utf-8")
     with pytest.raises(ValueError):
         paths.load_sites(tmp_path, "t_abc123")
+
+
+def test_a_site_name_with_an_umlaut_is_a_site():
+    """ORCH-6542: zürich.ch was "not a valid site name". It is stored and checked in the form browsers send."""
+    assert nc.norm_site("https://www.ZÜRICH.ch/ämter") == "www.xn--zrich-kva.ch"
+    assert nc.norm_many("zürich.ch xn--zrich-kva.ch") == {
+        "sites": ["xn--zrich-kva.ch"],
+        "changed": [{"entry": "zürich.ch", "site": "xn--zrich-kva.ch"}],
+        "refused": [],
+        "repeats": 1,
+        "all": False,
+    }
+    assert nc.check_target("zürich.ch", 443, ["xn--zrich-kva.ch"]) is None
+    assert nc.check_target("xn--zrich-kva.ch", 443, ["xn--zrich-kva.ch"]) is None
+    assert "not on the site list" in nc.check_target("zürich.ch", 443, ["zurich.ch"])
+
+
+@pytest.mark.parametrize(
+    "name", ["ｌocalhost", "１２７.0.0.1", "127。0。0。1", "straße.de", "ü" * 64 + ".ch", "a..ü"]
+)
+def test_odd_letters_never_open_a_local_name_or_another_site(name):
+    with pytest.raises(ValueError):
+        nc.norm_site(name)
+    assert nc.check_target(name, 443, [], every=True)

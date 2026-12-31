@@ -74,10 +74,13 @@ def test_empty_fragments_give_exactly_base_and_package_has_all_parts():
     assert {p.name for p in agentsdata.agents_dir().iterdir()} == {
         "base.json",
         "capabilities.json",
+        "clean_start.json",  # ORCH-4380: read by sandbox_env.py, not a fragment
         "connections.json",
         "login.json",
         "readonly.json",
         "reminder.json",
+        "sandbox_macos.json",  # ORCH-4381: read by sandbox_macos.py, not a fragment
+        "server.json",  # ORCH-4567: read by the fleet add-on, not a fragment
         "switches.json",
         "updates.json",  # ORCH-589: read by toolupdates.py, not a fragment
     }

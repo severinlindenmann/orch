@@ -291,3 +291,22 @@ def test_run_start_ends_with_a_next_line(proj, run, monkeypatch):
     code, out, err = run("run", "start", t)
     assert code == 0, err
     assert _last(out) == f"Next: watch it: orch run status {t}"
+
+
+def test_a_failed_start_is_started_again_by_a_person(proj, run):
+    """ORCH-5711: a ticket whose helper crashed twice said "Next: do c1 ..." instead of the start command."""
+    from orch import crashstop, limitstop, tickets
+
+    t = json.loads(run("ticket", "new", "Do it", "--json")[1])
+    tid, key = t["id"], t["key"]
+    assert run("check", "add", tid, "step one")[0] == 0
+    assert run("ticket", "status", tid, "active")[0] == 0
+    tickets.wait_for_start(proj, tid, crashstop.REFUSED, "agent:x")
+    want = f"Next: a person starts the helper again: orch run start {key}"
+    assert _last(run("ticket", "show", tid)[1]) == want
+    # one that stopped on the usage limit before it got going goes on by itself: the line says so
+    limitstop.note(proj, tid, {"until": None}, src=limitstop.source("claude"))
+    assert "continues by itself" in _last(run("ticket", "show", tid)[1])
+    limitstop.forget(proj, [tid])
+    tickets.resume_after_start_wait(proj, tid, "agent:x")
+    assert "do c1" in _last(run("ticket", "show", tid)[1])

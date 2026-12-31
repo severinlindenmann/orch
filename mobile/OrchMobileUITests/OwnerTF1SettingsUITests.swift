@@ -5,11 +5,11 @@ final class OwnerTF1SettingsUITests: XCTestCase {
 
     func testVoiceRowBlankSpaceOpensVoiceSettings() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"]
         app.launch()
 
         let settings = app.buttons["settings-button"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        XCTAssertTrue(settings.waitToTap(timeout: 15))
         settings.tap()
 
         let voice = app.buttons["voice-settings"]
@@ -28,7 +28,7 @@ final class OwnerTF1SettingsUITests: XCTestCase {
         for mode in ["always", "never", "auto"] {
             replies.tap()
             let option = app.buttons["speak-\(mode)"]
-            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            XCTAssertTrue(option.waitToTap(timeout: 5))
             option.tap()
         }
         XCTAssertTrue(app.switches["I speak Swiss German"].exists)
@@ -39,7 +39,7 @@ final class OwnerTF1SettingsUITests: XCTestCase {
         }
         XCTAssertTrue(limit.isHittable)
         limit.tap()
-        XCTAssertTrue(app.buttons["limit-10"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["limit-10"].waitToTap(timeout: 5))
         app.buttons["limit-10"].tap()
     }
 }

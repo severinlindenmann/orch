@@ -101,7 +101,7 @@ WH.heldWhy=c=>c.check==='failed'?'The check did not run this time, so nobody has
 WH.heldActs=c=>'<button class="btn outline sm" type="button" data-drop="'+c.id+'">Drop</button><button class="btn outline sm" type="button" data-release="'+c.id+'">Release</button>';
 /* The facts of one call (rows of the timeline's opened part, also used in the side panel). */
 WH.callFacts=c=>{const it=WH.item(c.hook),f=(l,v)=>'<div class="rlog-fact"><span class="muted">'+l+'</span><span class="grow">'+v+'</span></div>';
- if(c.dir==='out')return f('Sent to',esc(it.name))+f('What',esc(c.what))+f('Result',c.ok?'Delivered':'Not delivered. '+esc(c.why)+' orch tries again by itself.')+f('Who decides','Your admin decides who receives what.');
+ if(c.dir==='out')return f('Sent to',esc(it.name))+f('What',esc(c.what))+f('Result',c.ok?'Delivered':'Not delivered. '+esc(c.why)+(it.stopped?' The relay stopped trying. Your admin must start it again.':' orch tries again by itself.'))+f('Who decides','Your admin decides who receives what.');
  return f('From',esc(it.from))+(c.file?f('File',esc(c.file)+' · '+c.size):f('Size',c.size))
   +f('Check',c.check==='none'?'This webhook is not checked first':c.check==='suspicious'?'Suspicious. '+esc(c.why):c.check==='failed'?'The check could not run, so the call waited for you':c.check==='quota'?'Today’s checks were used up, so the call waited for you':'Safe')
   +f('What it did',c.did==='inbox'?'Waits in the Inbox. A ticket is only suggested: '+WH.ticketLink(it):c.did==='held'?'Nothing yet. It waits for you.':c.did==='dropped'?'Dropped by you. The ticket was not woken.':(c.did==='released'?'Released by you. ':'')+'Woke '+WH.ticketLink(it))
@@ -125,7 +125,10 @@ WH.boot=render=>{
  document.addEventListener('click',e=>{const b=e.target.closest('[data-quote]');if(!b)return;const id=b.dataset.quote,on=!openQ.has(id);on?openQ.add(id):openQ.delete(id);
   document.querySelectorAll('.wh-quote[data-q="'+id+'"]').forEach(f=>{f.querySelector('blockquote').classList.toggle('is-capped',!on);f.querySelector('button').textContent=on?'Show less':'Show all of it'});WH.capCheck()});
  const empty=document.getElementById('wh-empty');
- if(empty&&window.UI&&UI.pageEmpty)empty.append(UI.pageEmpty({title:'No webhooks yet',text:'A webhook is an address another service calls to start work here, for example when a payment arrives or a form is sent. Helpers make them, and every call shows up on this page.',step:{label:'Ask a helper to make one',href:CHAT}}));
+ if(empty&&window.UI&&UI.pageEmpty)empty.append(UI.pageEmpty(new URLSearchParams(location.search).get('relay')==='none'
+  /* ORCH-4802: a relay never connected (?state=empty&relay=none): one step, no warning */
+  ?{title:'Connect the relay to use webhooks',text:'A webhook is an address another service calls to start work here, for example when a payment arrives or a form is sent.',step:{label:'Connect the relay',href:'relay.html'}}
+  :{title:'No webhooks yet',text:'A webhook is an address another service calls to start work here, for example when a payment arrives or a form is sent. Helpers make them, and every call shows up on this page.',step:{label:'Ask a helper to make one',href:CHAT}}));
  const off=document.getElementById('dialog-off');let offId=null;
  WH.askOff=id=>{const h=WH.item(id);offId=id;document.getElementById('off-title').textContent='Turn off '+h.name+'?';
   document.getElementById('off-text').textContent='Its address stops working at once and is deleted. '+h.from+' can no longer start work here. To use it again, a helper makes a new address.';off.showModal()};

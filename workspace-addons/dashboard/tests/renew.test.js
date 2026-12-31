@@ -51,6 +51,21 @@ test('a row gets Renew, Replace or nothing', () => {
   assert.equal(c.renewButton({name:'claude', label:'Claude Code', renew:true}), null);  // a shared copy: no clicks
 });
 
+test('ORCH-6586: who may not renew reads who can, in place of the button; the owner sees the button', () => {
+  const {c} = context(() => ({state:'none'}));
+  const login = {name:'claude', label:'Claude Code', renew:true};
+  c.window.orchLogin = {may:() => true};
+  assert.equal(c.renewButton(login).textContent, 'Renew');
+  c.window.orchLogin = {may:op => op !== 'logins.renew'};
+  const says = (item, o) => c.renewButton(item, o)?.text;
+  assert.equal(c.renewButton(login).tag, 'p');
+  assert.equal(says(login), 'Ask the owner to sign in again.');
+  assert.equal(says({name:'pay', label:'Payments key', key:'PAY'}), 'Ask the owner to replace the key.');
+  assert.equal(c.signInAction({name:'x', label:'X', state:'renew'}, 'k').text, 'Ask the owner to sign in again.', 'no link to a page that refuses');
+  assert.equal(c.renewButton(login, {quiet:true}).tag, 'button', 'a login that works says nothing');
+  assert.equal(c.renewButton({name:'gh', label:'GitHub'}), null);
+});
+
 test('Renew starts the sign-in, shows its link, passes a code and says when it is done', async () => {
   let state = 'link';
   const {c, calls, dialogs} = context(b => b.op === 'logins.code' ? (state = 'done', {state:'checking'})
@@ -121,12 +136,12 @@ test('a code the tool did not take brings the code field back with one plain lin
 const CHECK = {name:'db-dev', label:'Databricks dev', kind:'login', state:'unreachable', approve:'new',
   runs:'databricks current-user me --profile dev', hash:'0123456789abcdef0123456789abcdef'};
 
-test('a check file that waits for the person gets Approve, never Renew; a broken one or a shared copy gets none', () => {
+test('a check file that waits for the person gets Allow, never Renew; a broken one or a shared copy gets none', () => {
   const {c} = context(() => ({}));
   const b = c.renewButton(CHECK);
-  assert.equal(b.textContent, 'Approve');
+  assert.equal(b.textContent, 'Allow');
   assert.equal(b.dataset.approve, 'db-dev');
-  assert.equal(b.attrs['aria-label'], 'Approve the Databricks dev check');
+  assert.equal(b.attrs['aria-label'], 'Allow the Databricks dev check');
   assert.match(b.className, /primary sm/);
   assert.equal(c.renewButton({...CHECK, approve:'broken', runs:undefined, hash:undefined}), null);
   assert.equal(c.renewButton({...CHECK, hash:'not-a-hash'}), null);  // nothing to send back: no button
@@ -134,35 +149,35 @@ test('a check file that waits for the person gets Approve, never Renew; a broken
   assert.equal(c.renewButton(CHECK), null);
 });
 
-test('Approve shows what the check runs, then sends the CLI\'s own approve with the hash shown', async () => {
+test('Allow shows what the check runs, then sends the CLI\'s own approve with the hash shown', async () => {
   const {c, calls, dialogs} = context(() => ({}));
   c.renewButton(CHECK).click();
   const d = dialogs[0];
-  assert.equal(d.title, 'Approve the Databricks dev check?');
+  assert.equal(d.title, 'Allow the Databricks dev check?');
   assert.equal(d.className, 'dialog ui-bottom-close');
   assert.match(d.text, /This check is new in this workspace\./);
   assert.match(d.text, /orch runs this to see whether it works: databricks current-user me --profile dev/);
   assert.match(d.text, /If the check file changes, it waits for you again\./);
   const find = (n, t) => n.tag === t.tag && (!t.text || n.text === t.text) ? n : n.children.map(k => typeof k === 'object' && find(k, t)).find(Boolean);
   assert.equal(calls.length, 0);  // opening the window changes nothing
-  find(d, {tag:'button', text:'Approve'}).click();
+  find(d, {tag:'button', text:'Allow'}).click();
   await flush();
   assert.deepEqual(calls, [{op:'checks.approve', args:{name:'db-dev', hash:CHECK.hash}}]);
-  assert.match(d.text, /Approved\. orch checks Databricks dev from now on\./);
+  assert.match(d.text, /Allowed\. orch checks Databricks dev from now on\./);
   find(d, {tag:'button', text:'Done'}).click();
   assert.equal(d.open, false);
 });
 
-test('a check file that changed after the page showed it is not approved and the rows are read again', async () => {
+test('a check file that changed after the page showed it is not allowed and the rows are read again', async () => {
   const {c, calls, dialogs} = context(b => b.op === 'checks.approve' ? 'db-dev changed since you looked at it; nothing approved.' : {},
     b => b.op === 'checks.approve' ? 400 : 200);
   c.renewButton({...CHECK, approve:'changed'}).click();
   const d = dialogs[0];
-  assert.match(d.text, /This check changed since you last approved it\./);
+  assert.match(d.text, /This check changed since you last allowed it\./);
   const find = (n, t) => n.tag === t.tag && (!t.text || n.text === t.text) ? n : n.children.map(k => typeof k === 'object' && find(k, t)).find(Boolean);
-  find(d, {tag:'button', text:'Approve'}).click();
+  find(d, {tag:'button', text:'Allow'}).click();
   await flush();
-  assert.match(d.text, /The check changed after this page showed it\. Nothing was approved\. Open Approve again/);
+  assert.match(d.text, /The check changed after this page showed it\. Nothing was allowed\. Open Allow again/);
   assert.deepEqual(calls.map(x => x.op), ['checks.approve', 'logins.check']);
   assert.ok(find(d, {tag:'button', text:'Close'}));
 });
@@ -212,4 +227,15 @@ test('ORCH-3732: #sign-in lands on Home with the keyboard on Sign in; it never s
   assert.deepEqual(calls, []);
   vm.runInContext('signInRoute()', c);
   assert.equal(rendered, 1, 'once per #sign-in');
+});
+
+test('ORCH-6531: a sign-in that failed still has Cancel beside Try again', async () => {
+  const {c, dialogs} = context(() => ({state:'failed'}), b => b.op === 'logins.renew' ? 400 : 200);
+  c.renewButton({name:'claude', label:'Claude Code', renew:true}).click();
+  await flush();
+  const buttons = n => n.tag === 'button' ? [n] : n.children.flatMap(k => typeof k === 'object' ? buttons(k) : []);
+  const row = buttons(dialogs[0]);
+  assert.deepEqual(row.map(b => b.textContent), ['Cancel', 'Try again']);
+  row[0].click();
+  assert.equal(dialogs[0].open, false);
 });

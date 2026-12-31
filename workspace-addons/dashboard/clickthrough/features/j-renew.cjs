@@ -5,7 +5,7 @@
 // here, so before that it says "Not signed in yet" and its button "Sign in to <tool>", never "Needs renewing".
 module.exports = {
   name: 'Logins: renew a helper login with a code',
-  covers: ['logins.status', 'logins.code', 'page:settings/agent'],
+  covers: ['logins.renew', 'logins.status', 'logins.cancel', 'logins.code', 'page:settings/agent'],
   async run({ page, base, open, reload, act, must, text, orch, until }) {
     // nothing may leave this computer: the sign-in page of the stand-in link is never loaded
     await page.context().route(u => !u.href.startsWith(base + '/'), r => r.abort());
@@ -22,6 +22,9 @@ module.exports = {
     await renew.waitFor({ timeout: 20000 }).catch(async () => { throw new Error('no Renew or Sign in button:\n' + (await text()).slice(0, 600)); });
     if (never) must(/Not signed in yet/.test(await text()) && !/Needs renewing/.test(await text()), 'a login never signed in does not say Not signed in yet');
     else must(/Needs renewing/.test(await text()), 'the login does not say Needs renewing before Renew');
+    // a closed window ends the sign-in; the next press starts a new one
+    await act('logins.renew', () => renew.click());
+    await act('logins.cancel', () => page.locator('dialog[open]').getByRole('button', { name: 'Cancel' }).click());
     await act('logins.renew', () => renew.click());
     const dlg = page.locator('dialog[open]');
     const link = dlg.getByRole('link', { name: 'Open the sign-in page' });

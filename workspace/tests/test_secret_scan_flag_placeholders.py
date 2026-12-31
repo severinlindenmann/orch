@@ -134,3 +134,55 @@ def test_a_whole_quoted_placeholder_still_passes(line, shape):
 def test_concatenated_and_prose_quotes_leave_no_value_visible(line):
     assert secretscan.find(line, shape=True)
     assert "hunter2" not in phone_view.redact(line)
+
+
+# ORCH-5888: in program code an unquoted list item after the quoted option is a name, not a written value.
+NAMES_IN_CODE = [
+    f'run("relay", "connect", "{TOKEN_OPT}", rel.token)',
+    f'cmd = ["deploy", "{TOKEN_OPT}", token]',
+    f'cmd = ["deploy", "{PW_OPT}", self.cfg.password, "--env", "prod"]',
+    f'        "{TOKEN_OPT}", relay.token,',
+]
+WRITTEN_IN_CODE = [
+    f'cmd = ["deploy", "{TOKEN_OPT}", "hunter2"]',
+    f'cmd = ["deploy", "{PW_OPT}", "swordfish"]',
+    f'cmd = ["deploy", "{TOKEN_OPT}", hunter2!x]',
+    f'cmd = ["deploy", "{TOKEN_OPT}", 48151623]',
+    f"deploy {TOKEN_OPT} hunter2",
+    f'run("deploy {TOKEN_OPT} hunter2")',
+    f'# args: ["{PW_OPT}", Summer2026]',  # a commented-out value with a digit
+]
+
+
+@pytest.mark.parametrize("line", NAMES_IN_CODE)
+def test_a_name_after_a_token_option_in_code_is_no_secret(line):
+    assert secretscan.find(line, code=True, program=True, shape=True) == []
+    # the phone view cannot know it reads code, and a text that is not code stays strict
+    assert phone_view._scrub_text(line) != line
+    assert secretscan.find(line, shape=True) != []
+
+
+@pytest.mark.parametrize("line", WRITTEN_IN_CODE)
+def test_a_written_value_after_a_token_option_in_code_stays_refused(line):
+    assert secretscan.find(line, code=True, program=True, shape=True) != []
+
+
+@pytest.mark.parametrize("line", NAMES_IN_CODE)
+def test_code_reading_without_a_file_name_stays_strict(line):
+    # mixed text read with code=True (the challenger's bundle) and fenced blocks keep the rule
+    assert secretscan.find(line, code=True) != []
+    assert secretscan.find(f"```python\n{line}\n```", shape=True) != []
+
+
+@pytest.mark.parametrize(("name", "hit"), [("app.py", False), ("deploy.yaml", True)])
+def test_the_file_name_decides_for_a_file(name, hit):
+    data = f'args: ["{PW_OPT}", swordfish]\n'.encode()
+    assert bool(secretscan.scan_file(data, name=name)[0]) is hit
+
+
+@pytest.mark.parametrize(("name", "hit"), [("app.py", False), ("page.html", True)])
+def test_in_a_diff_only_a_code_file_name_loosens(name, hit):
+    # a page's tag attributes are read in code mode, but a page is not program code
+    added = f"<a data-run='[\"{PW_OPT}\", swordfish]'>"
+    diff = f"diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -0,0 +1 @@\n+{added}\n"
+    assert bool(secretscan.find_in_diff(diff, whole=True)) is hit

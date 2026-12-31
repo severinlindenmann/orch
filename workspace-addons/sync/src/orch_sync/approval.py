@@ -1,8 +1,6 @@
 """A peer's add-on value is used here only after a person allows it: content addressed, never inferred from ticket text."""
 
 import contextvars
-import hashlib
-import json
 import os
 import re
 from datetime import UTC, datetime
@@ -10,7 +8,8 @@ from pathlib import Path
 
 from orch import addons, statefile, syncgate, tickets
 
-from . import cli, records, repo
+from . import cli, heldline, records, repo
+from .heldline import digest
 
 manifest_cache = contextvars.ContextVar("sync_manifests", default=None)
 MAX_EXT = 64  # add-on blocks per ticket (Fable B4)
@@ -23,15 +22,6 @@ def manifests():
     if "value" not in cached:
         cached["value"] = addons.discover()
     return cached["value"]
-
-
-def canonical(value):
-    """The exact bytes digest() hashes."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-
-
-def digest(value):
-    return hashlib.sha256(canonical(value)).hexdigest()
 
 
 MAX_HELD = 512  # held add-on changes in all tickets together (Opus hard3 #5): more pauses sync
@@ -163,9 +153,40 @@ def filter_ticket(root, path, doc, local, remote):
     return doc
 
 
-def approve(root, tid, addon, args):
+def _record(root, tid, addon, value, by):
+    """ORCH-6687: with the helper sandbox on, a field an add-on starts work on counts only when orch recorded who set
+    it. The caller proved that a person allows this value; called before it is in the file."""
+    from orch import startnote
+
+    if isinstance(value, dict):
+        startnote.field_set(root, tid, addon, value, by)
+        for name in startnote.recorded_fields(root):
+            owner, _, key = name.partition(".")
+            if owner == addon and key not in value:
+                startnote.field_gone(root, tid, addon, key)
+    else:
+        startnote.field_gone(root, tid, addon)
+
+
+def _exactly(root, tid, block, shown, args):
+    """ORCH-6688: a choice counts only for the change its line named (`shown`, the code of that line)."""
+    line, code = heldline.look(root, tid, block, manifests())
+    if shown == code:
+        return
+    if getattr(args, "cmd", None) != "approve":  # a click: the page shows the new line itself
+        raise repo.Refused(heldline.CHANGED)
+    why = "This changed since you saw it. Nothing was used or ignored." if shown else "Look at it first."
+    step = heldline.command(tid, block["addon"], code, getattr(args, "ignore", False))
+    raise repo.Refused(f"{why}\n{line}\nNext, for exactly this: {step}")
+
+
+def approve(root, tid, addon, args, shown=None):
+    from orch import ownerpick
+
     from .step import document, encoded, step_lock, write
 
+    # the page's one-time proof or a terminal outside a helper; a name in --by alone is none. Used up, needed or not
+    person = ownerpick.person_here(root, getattr(args, "by", None))
     if not _TID.fullmatch(str(tid)):
         raise repo.Refused("No single held change for this ticket and add-on")
     with step_lock(root), syncgate.hold(root), tickets.sync_apply(root, tid):
@@ -173,6 +194,7 @@ def approve(root, tid, addon, args):
         if len(candidates) != 1:
             raise repo.Refused("No single held change for this ticket and add-on")
         p, block = candidates[0]
+        _exactly(root, tid, block, shown, args)
         hashed = digest(block["value"])
         # Fable B12: Ignore and Allow are different decisions.
         kind = "ignore" if getattr(args, "ignore", False) else "allow"
@@ -195,6 +217,8 @@ def approve(root, tid, addon, args):
         else:
             ext[addon] = block["value"]
         document(path, encoded(doc))
+        if person:
+            _record(root, tid, addon, block["value"], tickets.acting_by(args))
         # #540: the choice is used once, here (the value is written into this machine's ticket now).
         store = cli.read(root, "approved")
         if not isinstance(store.get(tid), dict):

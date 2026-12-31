@@ -8,6 +8,8 @@ test_ci_queue_skip.py, plus the dispatcher's pick order.
 
 import datetime as dt
 import importlib.util
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -238,7 +240,7 @@ def test_a_taken_vm_slot_waits_instead_of_failing_the_commit(tmp_path):
     (tmp_path / "creates").write_text("-100")
     r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(tmp_path / "out2")],
                        env={**env, "WINVM_SLOT_WAIT": "0"}, capture_output=True, text=True, timeout=120)
-    assert r.returncode != 0 and "no free Windows VM slot" in r.stdout
+    assert r.returncode == 75 and "no free Windows VM slot" in r.stdout  # busy, not a failed commit (ORCH-6493)
 
 
 @pytest.mark.skipif(not shutil.which("git"), reason="needs git")
@@ -328,9 +330,12 @@ case $1 in
          if [ $n -le "${GUARD_REFUSE:-0}" ]; then
            echo "vm-guard: no room to start o1127: memory: VMs book 36 GB, o1127 needs 8, budget is 40 GB. Stop a test VM first: w82 (4 GB)." >&2
            echo "winvm: not started: no room on the host (see above)" >&2; exit 1; fi
+         if [ -n "${SLOW_BOOT:-}" ]; then echo "winvm: sshd not reachable on port 2202 after 300s" >&2; exit 1; fi
          if [ $n -le "${OTHER_FAIL:-0}" ]; then echo "winvm: vm-guard log: ssh did not come up" >&2; exit 1; fi
          echo "o1127 started" ;;
-  run) case " $* " in *" --detach "*) echo "job j42 started" ;; esac; exit 0 ;;
+  run) case " $* " in *" --detach "*) echo "job j42 started" ;; *setup.ps1*) if [ $(bump setups) -le "${SETUP_DROPS:-0}" ]; then
+                   echo "winvm: could not prepare C:/Users/Public/winvm-run" >&2; exit 1; fi
+                 exit ${SETUP_RC:-0} ;; esac; exit 0 ;;
   wait) n=$(bump waits)
         case "${GUARD_TESTS:-}" in
           stop) echo stopped > "$HOME/state"; echo "ssh: connect to host: Connection refused" >&2; exit 255 ;;
@@ -339,6 +344,7 @@ case $1 in
           stuck) sleep 1; echo "....... [ 91%]"; echo "winvm: job j42 still running after 540s"; exit 124 ;;
         esac
         echo "42 passed"; exit 0 ;;
+  ssh) if [ "$3" = exit ] && [ $(bump pings) -le "${SLOW_BOOT:-0}" ]; then exit 255; fi; exit 0 ;;
   *) exit 0 ;;
 esac
 """
@@ -363,8 +369,135 @@ def _guard_run(tmp_path, **extra):
 def test_a_start_the_host_guard_refuses_waits_for_room(tmp_path):
     r, out = _guard_run(tmp_path, GUARD_REFUSE="2")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert r.stdout.count("the host is full (host guard): waiting for room") == 2
+    assert r.stdout.count("the host is full (host guard): waiting for room") == 1  # the first one: smaller clone
     assert not (out / "host-full.txt").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_full_size_clone_the_guard_refuses_runs_as_a_small_one(tmp_path):
+    # ORCH-6529: the host had 4 GB left for days; the 8 GB clone was refused every time and nothing was tested.
+    r, out = _guard_run(tmp_path, GUARD_REFUSE="1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    first, second = calls.index("create o1127 4 8G"), calls.index("create o1127 2 4G")
+    assert "rm o1127" in calls[first:second]
+    assert any("--detach" in c and c.endswith("tests.ps1 1/1 2 short") for c in calls)  # as many workers as CPUs
+    assert "waiting for room" not in r.stdout
+    assert "SHORT SET only" in (out / "short-set.txt").read_text()
+    assert not any("smoke.ps1" in c or "standard-user.ps1" in c for c in calls)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_full_size_clone_runs_everything(tmp_path):
+    r, out = _guard_run(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "calls").read_text()
+    assert "tests.ps1 1/1 4 full" in calls and "smoke.ps1" in calls and "standard-user.ps1" in calls
+    assert not (out / "short-set.txt").exists()
+
+
+def test_a_short_set_result_says_so():
+    d = _dispatch()
+    outcome, text = d.outcome_of(0, "release pull request", 100, True)
+    assert outcome == d.NOT_FULL and text.startswith("Not fully checked: too little memory")
+    assert len(text + " (after one re-run)") <= 140  # GitHub cuts the text there
+    outcome, text = d.outcome_of(1, "nightly", 9, True)
+    assert outcome == "failure" and "SHORT SET only failed" in text
+    assert d.outcome_of(0, "nightly", 9) == ("success", "nightly: passed in 9 min on a fresh Windows VM")
+
+
+def test_a_passed_short_set_is_yellow_with_its_reason_and_is_not_run_again(monkeypatch):
+    """ORCH-6645: it was green, so it looked like a full pass. GitHub has no yellow end result: a pending status with
+    the link to its reason, which the dispatcher reads back as final."""
+    d = _dispatch()
+    sent = []
+    answer = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+    monkeypatch.setattr(d, "gh", lambda *a, check=True: sent.append(a) or answer)
+    d.post("abc", d.NOT_FULL, "Not fully checked: x")
+    d.post("abc", "pending", "running")
+    d.post("abc", "success", "passed")
+    link = f"target_url={d.NOT_FULL_URL}"
+    assert "state=pending" in sent[0] and link in sent[0]
+    assert "state=pending" in sent[1] and "state=success" in sent[2]
+    assert not any(str(x).startswith("target_url") for call in sent[1:] for x in call)
+
+    answer.stdout = f"pending {d.NOT_FULL_URL}\n"
+    assert d.status_of("abc") == d.NOT_FULL
+    answer.stdout = "pending \n"
+    assert d.status_of("abc") == "pending"
+    assert d.pick("winvm", [], "d", {"d": d.NOT_FULL}, "2026-11-21", NOW) is None
+    assert d.pick("winvm", ["r"], "d", {"r": d.NOT_FULL, "d": "success"}, "2026-11-21", NOW) is None
+    assert d.pick("winvm", [], "d", {"d": "pending"}, "2026-11-21", NOW) == ("d", "develop push")
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="gh's --jq is tried with jq")
+@pytest.mark.parametrize("rows,want", [
+    ([], " "),
+    ([{"context": "other", "state": "failure", "target_url": "u"}], " "),
+    ([{"context": "windows (winvm)", "state": "success", "target_url": None}], "success "),
+    ([{"context": "windows (winvm)", "state": "pending", "target_url": "u"},
+      {"context": "windows (winvm)", "state": "success", "target_url": None}], "pending u"),
+])
+def test_the_status_read_gives_the_newest_state_and_its_link(monkeypatch, rows, want):
+    d = _dispatch()
+    seen = []
+    monkeypatch.setattr(d, "gh", lambda *a, check=True: seen.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
+    d.status_of("abc")
+    r = subprocess.run(["jq", "-r", seen[0][-1]], input=json.dumps(rows), capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0 and r.stdout.rstrip("\n") == want, r.stderr
+
+
+def test_the_short_set_names_tests_that_exist():
+    ps = (ROOT / "e2e" / "winvm" / "tests.ps1").read_text(encoding="utf-8")
+    names = re.findall(r'"(test_\w+\.py)"', ps)
+    assert len(names) == 7 and all((ROOT / "workspace" / "tests" / n).is_file() for n in names)
+
+
+def test_the_short_set_gives_a_starved_clone_room():
+    # ORCH-6728: two workers on a 2 CPU, 4 GB clone of a busy host ran into the 300 s hang guard, which on Windows
+    # kills the worker ("node down"), and develop went red with no product change.
+    ps = (ROOT / "e2e" / "winvm" / "tests.ps1").read_text(encoding="utf-8")
+    short = ps.split('if ($Set -eq "short") {', 1)[1].split("\n}", 1)[0]
+    assert "$Workers = 1" in short and "$Limit = 900" in short
+    assert "--timeout $Limit" in ps and "--budget $Limit" in ps and "$Limit = 300" in ps
+    run_sh = (ROOT / "e2e" / "winvm" / "run.sh").read_text(encoding="utf-8")
+    assert 'SET=short; max="${WINVM_TEST_MAX:-3600}"' in run_sh
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_clone_asked_for_small_is_never_made_bigger(tmp_path):
+    r, _ = _guard_run(tmp_path, GUARD_REFUSE="1", WINVM_MEM="2G", WINVM_CPUS="1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [c for c in (tmp_path / "calls").read_text().splitlines() if c.startswith("create")] == ["create o1127 1 2G"]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_clone_that_boots_slowly_is_waited_for(tmp_path):
+    r, _ = _guard_run(tmp_path, SLOW_BOOT="2")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.count("o1127 is still booting: waiting") == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_clone_that_never_finishes_booting_is_host_busy_not_a_failure(tmp_path):
+    r, out = _guard_run(tmp_path, SLOW_BOOT="99", WINVM_BOOT_WAIT="0")
+    assert r.returncode == 78, r.stdout + r.stderr
+    assert "did not finish booting" in (out / "host-full.txt").read_text()
+    assert "setup.ps1" not in (tmp_path / "calls").read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_dropped_connection_before_the_tests_is_tried_again(tmp_path):
+    r, _ = _guard_run(tmp_path, SETUP_DROPS="2")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.count("connection to o1127 failed") == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_clone_that_stays_unreachable_is_host_busy_not_a_failure(tmp_path):
+    r, out = _guard_run(tmp_path, SETUP_DROPS="99", WINVM_SSH_DROPS="1")
+    assert r.returncode == 78, r.stdout + r.stderr
+    assert "could not be reached" in (out / "host-full.txt").read_text()
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
@@ -496,3 +629,93 @@ def test_a_start_that_fails_for_another_reason_is_a_failure_not_host_full(tmp_pa
     r, out = _guard_run(tmp_path, OTHER_FAIL="1")
     assert r.returncode == 1, r.stdout + r.stderr
     assert not (out / "host-full.txt").exists() and "waiting for room" not in r.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_slot_held_past_the_wait_ends_with_the_busy_exit_code(tmp_path):
+    # ORCH-6493: 6dd098a8 waited 2 h for the slot, no test ran, and it went red.
+    held = tmp_path / "slot" / "holder"
+    held.mkdir(parents=True)
+    (held / "holder.json").write_text('{"who": "a helper", "pid": %d, "since": 0}' % os.getpid())
+    r, _ = _guard_run(tmp_path, WINVM_KIND="develop", WINVM_SLOT_WAIT="0")
+    assert r.returncode == 75, r.stdout + r.stderr
+    assert "the Windows VM slot is busy" in r.stdout
+    assert not (tmp_path / "calls").exists()  # nothing was started
+
+
+@pytest.mark.parametrize("rcs", [[75], [1, 75]])
+def test_a_busy_vm_slot_is_try_later_and_never_hides_a_real_failure(monkeypatch, tmp_path, rcs):
+    d = _dispatch()
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setenv("WINVM_SELF_UPDATE", "0")
+    monkeypatch.setenv("WINVM_HOST_FULL_MAX", "1")  # a busy slot is never counted against the commit
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
+    monkeypatch.setattr(d, "release_heads", lambda: [])
+    monkeypatch.setattr(d, "develop_head", lambda: "abc123")
+    monkeypatch.setattr(d, "status_of", lambda sha: "")
+    monkeypatch.setattr(d, "others_waiting", lambda: False)
+    posts, left = [], list(rcs)
+    monkeypatch.setattr(d, "post", lambda sha, state, text: posts.append((state, text)))
+    monkeypatch.setattr(d, "attempt", lambda *a: d.outcome_of(left.pop(0), a[1], 0))
+    assert d.main() == 0
+    assert not left
+    state, text = posts[-1]
+    if rcs == [75]:
+        assert state == "pending" and "VM busy, try later" in text
+    else:
+        assert state == "failure" and "the re-run found the Windows VM busy" in text
+
+
+@pytest.mark.parametrize("first_short,state", [(False, "failure"), (True, "not fully checked")])
+def test_a_short_re_run_never_hides_a_full_runs_failure(monkeypatch, tmp_path, first_short, state):
+    d = _dispatch()
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setenv("WINVM_SELF_UPDATE", "0")
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
+    monkeypatch.setattr(d, "release_heads", lambda: [])
+    monkeypatch.setattr(d, "develop_head", lambda: "abc123")
+    monkeypatch.setattr(d, "status_of", lambda sha: "")
+    monkeypatch.setattr(d, "others_waiting", lambda: False)
+    posts, runs = [], [(1, first_short), (0, True)]
+    monkeypatch.setattr(d, "post", lambda sha, st, text: posts.append((st, text)))
+
+    def attempt(sha, why, *a):
+        rc, short = runs.pop(0)
+        return d.outcome_of(rc, why, 0, short)
+
+    monkeypatch.setattr(d, "attempt", attempt)
+    assert d.main() == 0
+    assert posts[-1][0] == state
+
+
+@pytest.mark.parametrize("before", ["success", "failure"])
+@pytest.mark.parametrize("rc,short", [(0, True), (75, False)])
+def test_a_nightly_that_could_not_check_everything_keeps_the_earlier_result(
+    monkeypatch, tmp_path, before, rc, short
+):
+    """ORCH-6645: the nightly runs a commit again. A short pass turned its full red (or green) yellow."""
+    d = _dispatch()
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setenv("WINVM_SELF_UPDATE", "0")
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
+    monkeypatch.setattr(d, "release_heads", lambda: [])
+    monkeypatch.setattr(d, "develop_head", lambda: "abc123")
+    monkeypatch.setattr(d, "status_of", lambda sha: before)
+    monkeypatch.setattr(d, "others_waiting", lambda: False)
+    monkeypatch.setattr(d, "pick", lambda *a: ("abc123", "nightly"))
+    posts = []
+    monkeypatch.setattr(d, "post", lambda sha, state, text: posts.append((state, text)))
+    monkeypatch.setattr(d, "attempt", lambda sha, why, *a: d.outcome_of(rc, why, 0, short))
+    assert d.main() == 0
+    state, text = posts[-1]
+    assert state == before and "earlier on this commit" in text and len(text) <= 140
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_setup_that_exits_with_a_try_later_code_is_still_a_failure(tmp_path):
+    # ORCH-6493: setup runs the tested source in the VM; its exit code never reaches the dispatcher as 75-78.
+    r, _ = _guard_run(tmp_path, SETUP_RC="75")
+    assert r.returncode == 1, r.stdout + r.stderr

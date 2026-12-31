@@ -11,7 +11,7 @@ enum SortedRules {
 
     /// A place's name: its title, else its key, else "a ticket"; Chat for Chat.
     static func name(_ p: SortedPlace) -> String {
-        guard p.isTicket else { return "Chat" }
+        guard p.isTicket else { return ConversationRules.generalName }
         let t = (p.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? (p.key ?? "a ticket") : t
     }
@@ -26,12 +26,13 @@ enum SortedRules {
             if !why.isEmpty { parts.append(why) }
             return parts.joined(separator: " · ")
         }
-        return why.isEmpty ? nil : "→ Chat · " + why
+        // the computer names its own page "Chat" in this one reason; here the text stands in General chat (ORCH-6216)
+        return why.isEmpty ? nil : "→ General chat · " + (why == "kept in Chat by you" ? "kept here by you" : why)
     }
 
     static func showsMove(_ s: SortedLine) -> Bool { line(s) != nil }
 
-    /// The "Where does this go?" card: its note and the tickets it offers (New ticket and Keep in Chat always follow).
+    /// The "Where does this go?" card: its note and the tickets it offers (New ticket and Keep in General chat always follow).
     static func card(_ s: SortedLine) -> (note: String, options: [SortedPlace])? {
         guard s.unsure == true else { return nil }
         let note = s.why == "orch is not sure" ? "orch is not sure" : "Best guess first"
@@ -39,14 +40,11 @@ enum SortedRules {
     }
 
     /// What the Move sheet offers: orch's own options first, then the workspace's other open topics (newest work first),
-    /// never the place the text is on now. `query` filters by title or key (case and accent blind).
+    /// never the place the text is on now. `query` filters by title and key (SearchWords).
     static func moveTargets(_ s: SortedLine, topics: [(ticket: String, key: String?, title: String)], query: String = "") -> [SortedPlace] {
         let here = s.where.ticket
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        func hit(_ p: SortedPlace) -> Bool {
-            guard !q.isEmpty else { return true }
-            return [p.title ?? "", p.key ?? ""].contains { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).contains(q) }
-        }
+        let q = SearchWords(query)
+        func hit(_ p: SortedPlace) -> Bool { q.isEmpty || q.match((p.key ?? "") + " " + (p.title ?? "")) }
         var out: [SortedPlace] = [], seen = Set<String>()
         let best = q.isEmpty ? (s.options ?? []).filter(\.isTicket) : []
         let rest = topics.map { SortedPlace(kind: "ticket", ticket: $0.ticket, key: $0.key, title: $0.title) }
@@ -59,7 +57,7 @@ enum SortedRules {
 
     /// The words after a Move is chosen (the dashboard's toast words).
     static func movedText(to: String, label: String) -> String {
-        to == "chat" ? "Kept in Chat" : to == "new" ? "Made a new ticket" : "Moved to " + label
+        to == "chat" ? "Kept in General chat" : to == "new" ? "Made a new ticket" : "Moved to " + label
     }
 
     /// A Move that was sent waits this long for the workspace's new line; then the old line shows again.

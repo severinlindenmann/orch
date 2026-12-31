@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -11,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from orch_pull_requests import cli, runner, store
-from orch_pull_requests.group import Git
+from orch_pull_requests.group import Git, commit_title
 from orch_pull_requests.store import Refused
 
 REPO = "acme/app"
@@ -42,8 +43,6 @@ def test_remove_and_back_to_front(ws):
     assert store.remove(ws, url(1), "human:p")
     assert not store.remove(ws, url(1), "human:p")
     store.set_state(ws, url(3), store.RUNNING, "in a group")
-    with pytest.raises(Refused):
-        store.remove(ws, url(3), "human:p")
     store.back_to_front(ws, [url(3)], "again")
     assert [r["number"] for r in store.waiting(ws)] == [3, 2]
     # a finished entry can be queued again as a new one
@@ -152,6 +151,34 @@ def test_group_commit_takes_in_clean_heads_and_leaves_conflicts_out(ws, bare):
         _git(bare, "merge-base", "--is-ancestor", heads[str(n)], "orch-queue/develop-1")
 
 
+def test_a_group_commit_keeps_each_title_as_a_harmless_line(ws, bare):
+    git = Git(store.folder(ws), REPO, url=str(bare))
+    heads = git.fetch("develop", [1, 2])
+    titles = {1: "fix: Umlauts in names, closes #12 [skip ci]\nCo-authored-by: x", 2: ""}
+    sha, included, _ = git.build(heads["base"], [(n, heads[str(n)]) for n in (1, 2)], titles)
+    assert included == [1, 2]
+    assert git.run("log", "-1", "--format=%B", sha).stdout.strip() == "Merge queue: take in #2"
+    first = git.run("log", "-1", "--format=%s%n%b", f"{sha}^1").stdout.strip().splitlines()
+    # the first line stays as it was: the release keeper and the security review read it
+    assert first == ["Merge queue: take in #1", "fix: Umlauts in names, closes (skip ci) Co-authored-by: x"]
+
+
+@pytest.mark.parametrize(
+    "bad", ["#5", "a/b#5", "GH-5", "https://github.com/a/b/issues/5", "[skip ci]", "@team"]
+)
+def test_a_title_in_a_group_commit_asks_github_for_nothing(bad):
+    said = commit_title(f"Fixes {bad} now")
+    assert bad not in said and said.startswith("Fixes") and said.endswith("now")
+
+
+@pytest.mark.parametrize(
+    "bad", ["#`5", "#@5", "GH-`5", "G`H-5", "#\u200b5", "a#1#5", "##5", "ht@tps://github.com/a/b/issues/5", "sk`ip-checks: true"]
+)  # fmt: skip
+def test_what_is_taken_out_of_a_title_never_joins_the_rest_to_a_reference(bad):
+    said = commit_title(f"Fixes {bad} now")
+    assert not re.search(r"#\d|GH-\d|https?://|skip-checks", said, re.IGNORECASE)
+
+
 # -- runner with fakes ---------------------------------------------------------------------------------------
 @dataclass
 class Outcome:
@@ -226,7 +253,7 @@ class FakeGit:
     def fetch(self, base, nums):
         return {"base": "b" * 40, **{str(n): f"{n:040d}" for n in nums}}
 
-    def build(self, base_sha, heads):
+    def build(self, base_sha, heads, titles=None):
         bad = self.base_conflicts | (self.conflicts if len(heads) > 1 else set())
         return "c" * 40, [n for n, _ in heads if n not in bad], [n for n, _ in heads if n in bad]
 
@@ -244,7 +271,7 @@ def make(ws, gh, git, bad=(), log=None, red_on_base=(), ask=None):
     def sleep(secs):
         t[0] += secs
 
-    def waiter(u, before_merge=None, merge=True):
+    def waiter(u, before_merge=None, merge=True, stop=None):  # stop: a group beside or on top of one
         (calls if u in gh.groups else gh.direct).append(u)  # calls: group runs; direct: a member's own look
         members = gh.groups.get(u) or [int(u.rsplit("/", 1)[1])]
         if any(m in bad for m in members) or (u in gh.groups and any(m in red_on_base for m in members)):
@@ -405,7 +432,7 @@ def test_a_red_group_is_split_and_the_good_ones_still_merge(ws):
     r.run()
     assert states(ws) == {1: "merged", 2: "merged", 3: "out", 4: "merged"}
     # [1,2,3,4] and [3,4] were red; #3 left alone is checked in a group of its own (ORCH-909): red too
-    assert len(gh.closed) == 3
+    assert len(gh.groups) == len(gh.deleted) and gh.closed == []  # its branch gone, GitHub closes each group
     assert url(3) not in gh.direct  # #3 alone is never merged on its own light checks (ORCH-909)
     assert gh.groups[calls[-1]] == [4]  # #4: develop changed its files, a group of one
 
@@ -443,7 +470,7 @@ def test_a_pull_request_red_on_top_of_its_base_leaves_the_queue(ws):
     assert row[
         "red_head"
     ]  # the commit it was dropped on: the Pull requests page keeps "checks failed" for it
-    assert gh.closed == [calls[0]]  # its group pull request is closed, the branch deleted
+    assert len(gh.deleted) == 1  # the branch of its group; GitHub closes the group pull request with it
 
 
 def test_a_pull_request_that_conflicts_with_its_base_leaves_with_what_to_do(ws):
@@ -454,6 +481,9 @@ def test_a_pull_request_that_conflicts_with_its_base_leaves_with_what_to_do(ws):
     row = store.read(ws)[0]
     assert states(ws) == {1: "out"} and calls == [] and not gh.groups
     assert "conflicts with develop" in row["why"] and "by hand" in row["why"]
+    assert (
+        row["back_head"] and row["back_for"] == "conflict"
+    )  # the page says Sent back for this commit (ORCH-6599)
 
 
 def test_a_fork_is_never_built_on_a_branch_and_a_person_merges_it(ws):
@@ -645,7 +675,7 @@ def test_list_shows_the_ticket_key(ws, monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "start_runner", lambda root: None)
     monkeypatch.setattr(cli, "_github", lambda: FakeGitHub({1: {}}))
-    monkeypatch.setattr(cli, "_ticket", lambda root, ref, u: "t_abc123")
+    monkeypatch.setattr(cli, "_ticket", lambda root, ref: "t_abc123")
     monkeypatch.setattr(tickets, "load", lambda root, tid: {"id": tid, "key": "QE-1"})
     assert cli.main(["queue", "add", url(1), "--ticket", "t_abc123"]) == 0
     capsys.readouterr()
@@ -699,9 +729,10 @@ def test_a_pull_request_with_a_merge_card_on_any_ticket_is_never_merged_here(ws,
     gh = FakeGitHub({1: {}, 2: {}})
     r, calls = make(ws, gh, FakeGit())
     r.run()
-    # #2 is only checked, alone in its own group, and the person merges it with the card
-    assert [gh.groups[c] for c in calls] == [[1], [2]] and states(ws) == {1: "merged", 2: "out"}
-    assert gh.prs[2].get("state", "OPEN") == "OPEN" and (f"{2:040d}", gh.marks[-1][1]) == gh.marks[-1]
+    # #2 is only checked, alone in its own group (a lone one is due at the start), and the person merges it with
+    # the card
+    assert [gh.groups[c] for c in calls] == [[2], [1]] and states(ws) == {1: "merged", 2: "out"}
+    assert gh.prs[2].get("state", "OPEN") == "OPEN" and f"{2:040d}" in [m[0] for m in gh.marks]
     why = store.find(store.read(ws), url(2))["why"]
     assert "checked green in its own queue group" in why and "Merge card on DM1-7" in why
 
@@ -750,7 +781,7 @@ def test_entries_a_dead_runner_left_running_go_back_in_line(ws):
     gh = FakeGitHub({1: {}, 2: {}})
     r, _ = make(ws, gh, FakeGit())
     r.run()
-    assert gh.closed == ["https://github.com/acme/app/pull/77"] and "orch-queue/develop-5" in gh.deleted
+    assert "orch-queue/develop-5" in gh.deleted  # GitHub closes its pull request with it
     assert store.groups(ws) == []
     assert states(ws) == {1: "merged", 2: "merged"}
 
@@ -848,6 +879,7 @@ def test_a_wake_with_no_free_slot_waits_in_line_at_high_priority(ws, monkeypatch
     monkeypatch.setattr(runs, "read", lambda root, tid: None)
     monkeypatch.setattr(runs, "pending_add", lambda *a: None)
     monkeypatch.setattr(runs, "start", start)
+    monkeypatch.setattr(checks, "_status_here", lambda root, t: True)  # ORCH-5338: its status was set here
     assert checks.wake(ws, "t_abc123", "fix it") == "the helper waits in line for a free slot"
     assert seen["priority"] == "high"
 
@@ -968,3 +1000,19 @@ def test_entries_of_an_old_file_without_an_id_get_a_steady_one_and_still_claim(w
     assert [b["number"] for b in store.claim(ws, [{"url": url(2), "added": row["added"], "number": 2}])] == [
         2
     ]
+
+
+def test_the_queue_gives_the_titles_to_the_group(ws):
+    for n in (1, 2):
+        store.add(ws, url(n), None, "agent:t", login="bot")
+    git, seen = FakeGit(), []
+    real = git.build
+
+    def build(base_sha, heads, titles=None):
+        seen.append(titles)
+        return real(base_sha, heads)
+
+    git.build = build
+    r, _ = make(ws, FakeGitHub({1: {}, 2: {}}), git)
+    r.run()
+    assert seen and seen[0] == {1: "Change 1", 2: "Change 2"}

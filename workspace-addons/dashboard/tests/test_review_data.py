@@ -196,3 +196,21 @@ def test_a_kept_app_link_in_a_chat_line_opens_with_its_token_on_the_live_page(ws
     assert f"The fill-in page: {full}" in [h.get("text") for h in page["history"]]
     assert APP_TOKEN not in str(load_state(ws))  # a snapshot never carries a token
     assert APP_TOKEN not in p.read_text()  # the ticket file never holds it
+
+
+def test_a_question_brought_from_another_computer_carries_the_line(tmp_path):
+    """ORCH-5833: after the digest, so an answer is bound to what it always was."""
+    from orch import arrived
+    from orch.tickets import question_digest
+
+    from orch_dashboard import data
+
+    act = {"merge": "https://example.org/pull/1", "head": "a" * 40}
+    came, own = (
+        {"id": i, "text": "Merge it?", "options": [], "answer": None, "action": act} for i in ("q1", "q2")
+    )
+    arrived.note(tmp_path, "t_abcdef", None, {"questions": [came]})
+    t = {"id": "t_abcdef", "questions": [dict(came), dict(own)]}
+    data._add_question_digests(t, tmp_path)
+    assert [q.get("arrived") for q in t["questions"]] == [arrived.WORDS, None]
+    assert t["questions"][0]["digest"] == question_digest(came)

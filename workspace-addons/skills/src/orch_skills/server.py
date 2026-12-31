@@ -20,9 +20,13 @@ import sys
 import threading
 import time
 from functools import partial
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from importlib import resources
 from pathlib import Path
+
+from orch.httpaccept import PageServer
+
+from . import checkup
 
 DEFAULT_PORT = 8436
 NONCE_ENV = "ORCH_SKILLS_NONCE"
@@ -38,9 +42,10 @@ KIT_FILES = (
     "date.js",
     "widgets.js",
 )
-WEB_FILES = ("index.html", "skills.js")
+WEB_FILES = ("index.html", "skills.js", "health.js")
 TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript"}
 PLAIN = "text/plain; charset=utf-8"
+NOT_READ = "Skills could not read its data. Try again in a moment."
 PREFIX = re.compile(r"/addon/[a-z][a-z0-9-]{1,31}")
 CSP = "default-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
 FRESH_SECONDS = 20  # the readers are asked at most this often; a click asks again at once (?fresh=1)
@@ -115,11 +120,21 @@ def _vouch_keys(root: Path) -> tuple[str | None, str | None]:
         return None, None
 
 
+def _usage_on(root: Path) -> bool:
+    """The page that shows how often each skill is used is on here (the list links to it)."""
+    try:
+        from orch import addons
+
+        return "usage" in addons.active(root)
+    except Exception:  # noqa: BLE001 - a link is never worth a failure
+        return False
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
 
-    def __init__(self, *args, data: PageData, nonce: str, vouch=None, **kwargs):
-        self.data, self.nonce = data, nonce
+    def __init__(self, *args, data: PageData, health: PageData, nonce: str, vouch=None, **kwargs):
+        self.data, self.health, self.nonce = data, health, nonce
         self.vouch = vouch if vouch is not None else (lambda: _vouch_keys(data.root))
         super().__init__(*args, **kwargs)
 
@@ -151,6 +166,11 @@ class Handler(BaseHTTPRequestHandler):
             return "The Skills page is not available in this install."
         return check_request("GET", self.headers, self.server.server_address[1], api=api, signed_in=signed_in)
 
+    def _not_read(self, code: int, path: str, e: Exception) -> None:
+        """One plain sentence for the page; the cause (it may name a file) goes to the log only (ORCH-4856)."""
+        print(f"skills page: {path} could not be read ({type(e).__name__}: {e})", file=sys.stderr)
+        return self._send(code, NOT_READ.encode())
+
     def do_GET(self):
         path, _, query = self.path.partition("?")
         signed_in = self._signed_in()
@@ -170,9 +190,19 @@ class Handler(BaseHTTPRequestHandler):
 
             try:
                 body = self.data.get(fresh=query == "fresh=1")
-            except (Refused, RuntimeError, OSError) as e:
+            except Refused as e:
                 return self._send(503, str(e).encode())
+            except (RuntimeError, OSError) as e:
+                return self._not_read(503, path, e)
             return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
+        if path == "/api/health":  # the Health check card: read on its own, so the list never waits for it
+            body = {**self.health.get(fresh=query == "fresh=1"), "usage": _usage_on(self.data.root)}
+            return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
+        if path.startswith("/api/health/") and checkup.PROPOSAL.fullmatch(path[12:]):
+            shown = checkup.shown(self.data.root, path[12:])
+            if shown is None:
+                return self._send(404, b"not found")
+            return self._send(200, json.dumps(shown, ensure_ascii=False).encode(), "application/json")
         if path.startswith(
             "/api/item/"
         ):  # one editable item's text for the editor (read only; Save is a dashboard click)
@@ -184,8 +214,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, b"not found")
             try:
                 body = edit.load(self.data.root, target, self.data.orch_names())
-            except (Refused, RuntimeError, OSError) as e:
+            except Refused as e:
                 return self._send(409, str(e).encode())
+            except (RuntimeError, OSError) as e:
+                return self._not_read(409, path, e)
             return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
         if path == "/":
             prefix = self.headers.get("X-Forwarded-Prefix") or ""
@@ -210,11 +242,12 @@ def make_server(root: Path, port: int = DEFAULT_PORT, gather=None, nonce: str | 
     """Bind 127.0.0.1:<port>; with port 0 any free port. Callers own its lifetime; tests pass a fake gather and
     `vouch` (a callable giving the vouch words)."""
     data = PageData(root.resolve(), gather)
+    health = PageData(root.resolve(), checkup.page)
     nonce = os.environ.get(NONCE_ENV, "") if nonce is None else nonce
-    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, data=data, nonce=nonce, vouch=vouch))
+    return PageServer(("127.0.0.1", port), partial(Handler, data=data, health=health, nonce=nonce, vouch=vouch))
 
 
-def serve_in_background(root: Path, port: int | None = None) -> ThreadingHTTPServer | None:
+def serve_in_background(root: Path, port: int | None = None) -> PageServer | None:
     """The page next to the switching loop: the preferred port, else any free one. None when nothing binds
     (the loop still runs; the page then shows the dashboard's 'not running')."""
     for p in (port or DEFAULT_PORT, 0):

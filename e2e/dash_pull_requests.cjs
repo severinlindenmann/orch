@@ -91,6 +91,12 @@ test('Pull requests page: nav entry, open pull requests with ticket, checks and 
       const num = page.locator('.blk-table a.cell-link', {hasText: '#418'}).first();
       assert.equal(await num.getAttribute('href'), 'https://github.com/acme/billing/pull/418');
       assert.match(await page.locator('.blk-table a.cell-ref').first().getAttribute('href'), /^#ticket\/t_/);
+      if (size[0] < 720) {   // ORCH-6729: "#9" was 18 by 17 beside a title that leads somewhere else
+        for (const link of await page.locator('.blk-table tr:not([hidden]) td a:visible').all()) {
+          const box = await link.boundingBox();
+          assert.ok(box.width >= 24 && box.height >= 24, `${await link.innerText()}: ${box.width} by ${box.height}`);
+        }
+      }
       if (size[0] >= 1280) {   // a chart column says its numbers on hover
         await page.locator('.blk-chart .chart-col').last().hover();
         await page.locator('.blk-chart .chart-tip:not([hidden])').first().waitFor();
@@ -176,8 +182,11 @@ test('Ticket page: the pull request link and Details show the live state', {time
     await withPage(chromium, size, 'loaded', async page => {
       await page.goto(BASE + '/#ticket/' + GH.ticket.id);
       await page.getByText('Invoice CSV export').first().waitFor();
-      // on a phone the references sit in the Properties sheet, closed until its button opens it
-      if (size[0] < 800) await page.locator(`[data-key="props-open-${GH.ticket.id}"]`).click();
+      // on a phone the references sit in the Properties sheet, opened from the Actions menu
+      if (size[0] < 800) {
+        await page.locator(`[data-key="ticket-actions-${GH.ticket.id}"]`).click();
+        await page.locator(`[data-key="props-open-${GH.ticket.id}"]`).click();
+      }
       await page.locator('.ref-state', {hasText: /^Checks failed$/}).first().waitFor();   // the link's live state
       const fields = page.locator('.addon-fields');
       for (const word of ['#418', 'Failed', 'Blocked']) await fields.getByText(word, {exact: true}).waitFor();

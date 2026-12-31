@@ -10,9 +10,16 @@ from types import SimpleNamespace
 from test_step import NOW, TICKET, at, run, save, success
 from test_two_machines import both, edit, load, machines
 
-from orch_sync import approval, cli, needs, pause, records, repo, step
+from orch_sync import approval, cli, heldline, needs, pause, records, repo, step
 
 __all__ = ["machines"]
+
+
+def _allow(root):
+    """A person's Allow of the change the row shows now (ORCH-6688: it carries the code of exactly that change)."""
+    ((_, block),) = approval.held(root, "t_abc123")
+    _, shown = heldline.look(root, "t_abc123", block, approval.manifests())
+    approval.approve(root, "t_abc123", block["addon"], SimpleNamespace(by=None), shown)
 
 
 def test_a_choice_counts_only_for_its_remote_and_path(machines):
@@ -100,12 +107,7 @@ def test_an_allowed_value_is_never_replayed_and_a_planted_one_applies_nothing(ma
     edit(a, ext={"automation": value})
     success(a)
     success(b)
-    approval.approve(
-        b,
-        "t_abc123",
-        "automation",
-        SimpleNamespace(by=None),
-    )
+    _allow(b)
     assert load(b)["ext"]["automation"] == value
     edit(b, ext={"automation": {"enabled": False}})  # the person changes it here afterwards
     success(b)
@@ -167,12 +169,7 @@ def test_an_approved_removal_leaves_no_own_value(machines):
     edit(a, ext={"automation": value})
     success(a)
     success(b)
-    approval.approve(
-        b,
-        "t_abc123",
-        "automation",
-        SimpleNamespace(by=None),
-    )
+    _allow(b)
     assert approval.local_ext(b)[0]["t_abc123"] == {"automation": approval.digest(value)}
     doc = load(a)
     doc.pop("ext")
@@ -180,12 +177,7 @@ def test_an_approved_removal_leaves_no_own_value(machines):
     success(a)
     success(b)
     assert load(b)["ext"]["automation"] == value  # held until a person decides
-    approval.approve(
-        b,
-        "t_abc123",
-        "automation",
-        SimpleNamespace(by=None),
-    )
+    _allow(b)
     assert "automation" not in (load(b).get("ext") or {})
     known, ok = approval.local_ext(b)
     assert ok and known["t_abc123"] == {}  # automation: no own value, as for a ticket that never had one
@@ -218,7 +210,7 @@ def test_a_choice_written_as_a_plain_file_is_accepted_and_old_fields_are_ignored
     path.write_text(json.dumps(old))
     (again,) = approval.held(b, "t_abc123")
     assert again[1] == block  # loads; the old field is ignored
-    approval.approve(b, "t_abc123", "automation", SimpleNamespace(by=None))
+    _allow(b)
     assert load(b)["ext"]["automation"] == value
     approved = cli.read(b, "approved")["t_abc123"]["automation"]
     assert "mac" not in approved and approved["kind"] == "allow"

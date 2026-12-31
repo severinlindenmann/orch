@@ -75,14 +75,20 @@ def test_a_command_that_ends_at_once_never_starts_it(ws, monkeypatch):
     assert resident.ask(ws, ["--version"]) is None
 
 
-def test_two_starts_at_once_give_one_process(ws):
+@pytest.mark.parametrize("late", [0, pytest.param(3, marks=pytest.mark.slow)])
+def test_two_starts_at_once_give_one_process(ws, monkeypatch, late):
+    """`late`: seconds the second process needs longer to come up, as on a busy Windows machine."""
     resident.start(ws)
+    if late:
+        run = f"time.sleep({late}); runpy.run_module('orch.resident', run_name='__main__')"
+        monkeypatch.setattr(resident, "_SELF", ["-I", "-P", "-c", f"import runpy, time; {run}"])
     resident.start(ws)
     pid = _until(lambda: resident.running_pid(ws))
     _until(lambda: _ask(ws, "--version"))
-    time.sleep(1.5)  # the second one waited for the lock and ended
+    _until(lambda: procs.bg_count(ws, "service") == 1)  # the other one found the lock taken and ended
+    # Had both served, the second would have put its own pid in the record, and the one that ended for want
+    # of a caller would have taken the record away: waiting never hides two of them.
     assert resident.running_pid(ws) == pid
-    assert procs.bg_count(ws, "service") == 1
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="SIGKILL")
@@ -186,6 +192,10 @@ def test_a_look_that_fails_on_a_closed_pipe_means_the_caller_left():
     here, there = Pipe()
     assert resident._hung_up(there) is False
     here.close()
+    # a program that another thread starts right now holds a copy of the closed end until it runs
+    until = time.monotonic() + 10
+    while not resident._hung_up(there) and time.monotonic() < until:
+        time.sleep(0.01)
     assert resident._hung_up(there) is True
     there.close()
 

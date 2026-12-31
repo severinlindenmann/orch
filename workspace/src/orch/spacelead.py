@@ -11,7 +11,8 @@ Report-back: when a ticket of the space asks a question or moves to Review or Do
 tickets.set_status call tickets.space_report after their own write), `report` appends ONE report line to the
 lead's history through the locked writer (tickets.apply_op -> add_history, field `report`) and queues the
 same words as input for the lead's session (runs_live.send): delivered now when the lead runs, kept in its
-input and given at its next start while it is stopped. A report never starts the lead.
+input and given at its next start while it is stopped. A report never starts the lead. The one thing that does
+is an item its space is not sure about (inbox_start, ORCH-6224), when the start rule says yes.
 
 Questions stay on their own ticket (R2.5): a report card carries the ticket and the question id, and its
 answer buttons answer that question with the normal answer of the ticket (`orch answer <ticket> <q>`, the
@@ -39,7 +40,7 @@ TITLE_MAX = 120
 def lead_id(root: Path, sid: str) -> str | None:
     """The id of the space's hidden lead ticket, or None before the lead was first needed (the oldest wins
     when one was made twice)."""
-    for t in tickets._hidden_tickets(root):
+    for t in tickets.hidden_tickets(root):
         if (
             isinstance(t, dict)
             and t.get("session") == tickets.SPACE_LEAD
@@ -66,7 +67,7 @@ def ensure(root: Path, sid: str, by: str) -> str:
     if tid := lead_id(root, sid):
         return tid
     sp = spaces.load(root, sid)
-    with tickets._locked(root, f"once-lead-{sid}"):
+    with tickets.locked(root, f"once-lead-{sid}"):
         if tid := lead_id(root, sid):
             return tid
         t = tickets.now()
@@ -97,7 +98,7 @@ def state(root: Path, sp: dict) -> dict:
     tid = lead_id(root, sp["id"])
     if tid is None:
         return {"id": None, "running": False, "agent": None, "model": None, "waiting": 0}
-    on = runs.running(root, tid)
+    on = runs.snapshot(root, tid).held
     model = None
     try:
         model = tickets.next_model(tickets.load(root, tid))
@@ -125,7 +126,7 @@ def start(root: Path, ref, by: str, *, model: str | None = None, agent: str | No
     tid = ensure(root, sp["id"], by)
     notes: list[str] = []
     started = False
-    if not runs.running(root, tid):
+    if not runs.snapshot(root, tid).held:
         if model:
             t = tickets.load(root, tid)
             if model != tickets.next_model(t):
@@ -142,7 +143,7 @@ def stop(root: Path, ref, by: str) -> dict:
 
     sp = spaces.resolve(root, ref)
     tid = lead_id(root, sp["id"])
-    stopped = bool(tid and runs.running(root, tid) and runs_live.stop(root, tid, hold=True))
+    stopped = bool(tid and runs.snapshot(root, tid).held and runs_live.stop(root, tid, hold=True))
     released = spaces_work.release(root, sp["id"], [], by)
     return {"space": sp["id"], "lead": state(root, sp), "stopped": stopped, "released": released}
 
@@ -227,7 +228,7 @@ def _own_lines(t: dict) -> list[dict]:
 def reports(root: Path, ref, limit: int = 50) -> dict:
     """The report cards of the space's lead chat, newest last: {space, lead, cards}. Each card: {id, event,
     at, text, ticket: {id, key, title, status}, question: {id, text, options, recommended, answered,
-    answer} | None}. The question is read from its own ticket now, so a card shows the answer as soon as
+    answer, said} | None}. The question is read from its own ticket now, so a card shows the answer as soon as
     the ticket's question has one; the card's buttons answer it there (orch answer <ticket> <q>)."""
     sp = spaces.resolve(root, ref)
     lead = lead_id(root, sp["id"])
@@ -265,6 +266,8 @@ def _card(root: Path, r: dict, line: dict) -> dict:
             "recommended": q.get("recommended"),
             "answered": q.get("answer") is not None,
             "answer": q.get("answer"),
+            # the answer with the words typed with it, which can overrule the pick (ORCH-6526)
+            "said": tickets.answer_words(q) if q.get("answer") is not None else None,
         }
     return card
 
@@ -293,8 +296,8 @@ def prompt(root: Path, ticket: dict, news: str = "") -> str:
     out = [
         " ".join(about),
         f"This hidden ticket ({tid}) is only your conversation: never add tasks to it, never finish it or "
-        "move its status. Read .agents/skills/orch/SKILL.md first (its Spaces part). The person talks to you "
-        "here. Answer short and in plain words, in the person's language.",
+        "move its status. Read .agents/skills/orch/SKILL.md and its page topics/spaces.md first. "
+        "The person talks to you here. Answer short and in plain words, in the person's language.",
         f"See the space: orch space show {sid}. Keep its plan current: to-dos with orch space todo / done, "
         "tickets with orch space add / move (stages now, next, later, idea). Work you do on one of its "
         "tickets is tracked on THAT ticket with the normal orch check commands; small things stay to-dos.",

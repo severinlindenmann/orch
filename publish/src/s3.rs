@@ -1,11 +1,14 @@
 //! A small S3 client for big files (ORCH-4026): AWS Signature V4, path-style addresses, any S3-compatible store
 //! (tested with Garage). Every PUT and part is signed with the SHA-256 of its body, so the store refuses a body
 //! that changed on the way. Links handed to browsers are presigned GETs on the public address.
+use axum::body::Bytes;
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -16,6 +19,10 @@ pub const PART_BYTES: u64 = 16 * 1024 * 1024;
 pub const VIDEO_MIN_BYTES: u64 = 1024 * 1024;
 /// After a failed call the store counts as down for this long (no new tries, moved files answer 503).
 pub const DOWN_SECS: u64 = 30;
+/// The store gets this long without progress: no byte of an upload taken, no answer, no next piece of a download.
+pub const STALL_SECS: u64 = 60;
+/// An upload body is handed to the connection in pieces of this size; each piece taken counts as progress.
+const PIECE_BYTES: usize = 64 * 1024;
 
 /// The S3 settings (`ORCH_PUBLISH_S3_*`). None in `Config` = the store is off: publish keeps everything on its disk.
 #[derive(Clone, PartialEq, Eq)]
@@ -108,6 +115,32 @@ pub fn parse_apps(spec: &str) -> Result<HashMap<String, Option<u64>>, String> {
     Ok(out)
 }
 
+/// ORCH-4843: plain http only where it stays on this computer or a private network: `localhost`, a loopback or
+/// private IP, or a name no public DNS answers (no dot, as in a container network, or a reserved private ending).
+fn https_or_private(endpoint: &str) -> bool {
+    let Some(rest) = endpoint.strip_prefix("http://") else {
+        return endpoint.starts_with("https://");
+    };
+    if rest.contains('@') {
+        return false; // a name before the host would hide the real one
+    }
+    let host = match rest.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => rest.split(':').next().unwrap_or(""),
+    }
+    .to_ascii_lowercase();
+    match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => crate::listen::private_ip(ip),
+        // an all-digit name is another way to write an IPv4 address (http://134744072)
+        Err(_) if !host.contains('.') => {
+            host.starts_with(|c: char| c.is_ascii_alphabetic()) && !host.contains(':')
+        }
+        Err(_) => [".internal", ".local", ".lan", ".home.arpa", ".localhost"]
+            .iter()
+            .any(|e| host.ends_with(e)),
+    }
+}
+
 /// Reads the S3 settings. Ok(None) when the endpoint is empty (store off). Anything half set or invalid is an error
 /// the server stops with (fail closed).
 pub fn from_env(var: impl Fn(&str) -> Option<String>) -> Result<Option<S3Config>, String> {
@@ -146,6 +179,9 @@ pub fn from_env(var: impl Fn(&str) -> Option<String>) -> Result<Option<S3Config>
     let endpoint = endpoint.trim_end_matches('/').to_string();
     if !url_ok(&endpoint) {
         return Err("ORCH_PUBLISH_S3_ENDPOINT must be an http(s) address without a path (form: https://s3.example.com).".into());
+    }
+    if !https_or_private(&endpoint) {
+        return Err("ORCH_PUBLISH_S3_ENDPOINT must start with https:// (http:// is taken only for this computer or a private address like http://10.0.0.5:3900): files and signed requests would cross the network readable.".into());
     }
     let public_url = get("S3_PUBLIC_URL").map(|u| u.trim_end_matches('/').to_string());
     if let Some(u) = &public_url {
@@ -385,28 +421,79 @@ pub struct Listed {
     pub last_modified: String,
 }
 
+/// An upload body of known length (S3 wants a Content-Length) that notes when the connection took its last piece.
+struct WatchedBody {
+    left: Bytes,
+    progress: Arc<Mutex<Instant>>,
+}
+
+impl http_body::Body for WatchedBody {
+    type Data = Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
+        if self.left.is_empty() {
+            return Poll::Ready(None);
+        }
+        *self.progress.lock().unwrap() = Instant::now();
+        let n = self.left.len().min(PIECE_BYTES);
+        Poll::Ready(Some(Ok(http_body::Frame::data(self.left.split_to(n)))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.left.is_empty()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::SizeHint::with_exact(self.left.len() as u64)
+    }
+}
+
 pub struct Store {
     pub cfg: S3Config,
     http: reqwest::Client,
+    /// For PUTs: without the read timeout, which starts with the request and so also limits sending the body.
+    http_put: reqwest::Client,
+    stall: Duration,
     down_until: Mutex<Option<Instant>>,
 }
 
 impl Store {
     pub fn new(cfg: S3Config) -> Result<Self, String> {
-        let mut b = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(60));
-        if let Some(p) = &cfg.ca_file {
-            let pem = std::fs::read(p).map_err(|e| format!("ORCH_PUBLISH_S3_CA_FILE: {e}"))?;
-            let cert = reqwest::Certificate::from_pem(&pem)
-                .map_err(|e| format!("ORCH_PUBLISH_S3_CA_FILE is not a PEM certificate: {e}"))?;
-            b = b.add_root_certificate(cert);
-        }
-        let http = b.build().map_err(|e| format!("S3 client: {e}"))?;
+        Self::with_stall(cfg, Duration::from_secs(STALL_SECS))
+    }
+
+    /// `new` with another limit than `STALL_SECS` (tests).
+    pub fn with_stall(cfg: S3Config, stall: Duration) -> Result<Self, String> {
+        let cert = match &cfg.ca_file {
+            Some(p) => {
+                let pem = std::fs::read(p).map_err(|e| format!("ORCH_PUBLISH_S3_CA_FILE: {e}"))?;
+                Some(reqwest::Certificate::from_pem(&pem).map_err(|e| {
+                    format!("ORCH_PUBLISH_S3_CA_FILE is not a PEM certificate: {e}")
+                })?)
+            }
+            None => None,
+        };
+        let builder = || {
+            let b = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(10));
+            match &cert {
+                Some(c) => b.add_root_certificate(c.clone()),
+                None => b,
+            }
+        };
+        let built = |b: reqwest::ClientBuilder| b.build().map_err(|e| format!("S3 client: {e}"));
+        let http = built(builder().read_timeout(stall))?;
+        let http_put = built(builder())?;
         Ok(Store {
             cfg,
             http,
+            http_put,
+            stall,
             down_until: Mutex::new(None),
         })
     }
@@ -494,20 +581,77 @@ impl Store {
         } else {
             format!("{}{path}?{qs}", self.cfg.endpoint)
         };
-        let mut rb = self.http.request(method, url).header("authorization", auth);
+        let put = method == reqwest::Method::PUT;
+        let client = if put { &self.http_put } else { &self.http };
+        let mut rb = client.request(method, url).header("authorization", auth);
         for (k, v) in headers.iter().filter(|(k, _)| k != "host") {
             rb = rb.header(k.as_str(), v.as_str());
         }
-        let r = rb
-            .body(body)
-            .send()
-            .await
-            .map_err(|e| S3Error::Down(e.to_string()))?;
+        let r = if put {
+            self.send_watched(rb, body).await?
+        } else {
+            rb.body(body)
+                .send()
+                .await
+                .map_err(|e| S3Error::Down(e.to_string()))?
+        };
         let s = r.status();
         if s.is_server_error() {
             return Err(S3Error::Down(format!("status {}", s.as_u16())));
         }
         Ok(r)
+    }
+
+    /// Sends an upload. However long it takes in total, it fails only after `stall` without progress.
+    async fn send_watched(
+        &self,
+        rb: reqwest::RequestBuilder,
+        body: Vec<u8>,
+    ) -> S3Result<reqwest::Response> {
+        let progress = Arc::new(Mutex::new(Instant::now()));
+        let send = rb
+            .body(reqwest::Body::wrap(WatchedBody {
+                left: body.into(),
+                progress: progress.clone(),
+            }))
+            .send();
+        tokio::pin!(send);
+        loop {
+            let until = *progress.lock().unwrap() + self.stall;
+            if Instant::now() >= until {
+                return Err(S3Error::Down(format!(
+                    "upload made no progress for {} s",
+                    self.stall.as_secs()
+                )));
+            }
+            tokio::select! {
+                r = &mut send => return r.map_err(|e| S3Error::Down(e.to_string())),
+                _ = tokio::time::sleep_until(until.into()) => {}
+            }
+        }
+    }
+
+    /// PUTs one body and checks the answer.
+    async fn put(
+        &self,
+        full_key: &str,
+        query: Vec<(String, String)>,
+        extra: Vec<(String, String)>,
+        body: Vec<u8>,
+    ) -> S3Result<reqwest::Response> {
+        let r = self
+            .call(
+                reqwest::Method::PUT,
+                Some(full_key),
+                query,
+                extra,
+                Some(body),
+            )
+            .await?;
+        // a refusal's text is read here, and this client has no read timeout of its own
+        tokio::time::timeout(self.stall, Self::ok(r))
+            .await
+            .map_err(|_| S3Error::Down("the answer to an upload did not end".into()))?
     }
 
     async fn ok(r: reqwest::Response) -> S3Result<reqwest::Response> {
@@ -576,7 +720,8 @@ impl Store {
     }
 
     /// Uploads a file from disk: one PUT up to `PART_BYTES`, parts above. Returns the SHA-256 (hex) of what was
-    /// sent. Each body is signed with its own hash.
+    /// sent. Each body is signed with its own hash. A failed upload alone does not mark the store down (on a slow
+    /// line only big bodies fail, and moved files must stay readable): one small call then says whether it is.
     pub async fn put_file(
         &self,
         key: &str,
@@ -584,6 +729,10 @@ impl Store {
         ctype: &str,
     ) -> S3Result<String> {
         let r = self.put_file_inner(key, path, ctype).await;
+        if matches!(r, Err(S3Error::Down(_))) {
+            let _ = self.head(key).await;
+            return r;
+        }
         self.note(r)
     }
 
@@ -611,10 +760,7 @@ impl Store {
                 .await
                 .map_err(|e| S3Error::Refused(0, format!("local file: {e}")))?;
             whole.update(&buf);
-            let r = self
-                .call(reqwest::Method::PUT, Some(&k), vec![], ct, Some(buf))
-                .await?;
-            Self::ok(r).await?;
+            self.put(&k, vec![], ct, buf).await?;
             return Ok(hex(&whole.finalize()));
         }
         let r = self
@@ -649,18 +795,16 @@ impl Store {
                 n += 1;
                 whole.update(&buf);
                 let r = self
-                    .call(
-                        reqwest::Method::PUT,
-                        Some(&k),
+                    .put(
+                        &k,
                         vec![
                             ("partNumber".into(), n.to_string()),
                             ("uploadId".into(), upload_id.clone()),
                         ],
                         vec![],
-                        Some(buf),
+                        buf,
                     )
                     .await?;
-                let r = Self::ok(r).await?;
                 let etag = r
                     .headers()
                     .get("etag")
@@ -925,6 +1069,40 @@ mod tests {
         let mut bad = base.clone();
         bad[0].1 = "https://s3.example/path".into();
         assert!(from_env(env(&bad)).is_err());
+    }
+
+    #[test]
+    fn plain_http_only_on_this_computer_or_a_private_network() {
+        for ok in [
+            "https://s3.example.com",
+            "http://127.0.0.1:3900",
+            "http://localhost:3900",
+            "http://10.0.0.5:3900",
+            "http://100.64.1.2",
+            "http://[::1]:3900",
+            "http://[fd00::5]:3900",
+            "http://garage:3900",
+            "http://s3.office.internal",
+        ] {
+            assert!(https_or_private(ok), "{ok}");
+        }
+        for bad in [
+            "http://s3.example.com",
+            "http://8.8.8.8:3900",
+            "http://[2001:db8::1]:3900",
+            "http://134744072",
+            "http://localhost@s3.example.com",
+            "http://internal.example.com",
+            "http://",
+        ] {
+            assert!(!https_or_private(bad), "{bad}");
+        }
+        // the start stops, and says which setting
+        let e = from_env(env(&[("S3_ENDPOINT", "http://s3.example".into())])).unwrap_err();
+        assert!(
+            e.contains("ORCH_PUBLISH_S3_ENDPOINT") && e.contains("https"),
+            "{e}"
+        );
     }
 
     #[test]

@@ -8,7 +8,7 @@ final class DraftAPart2UITests: XCTestCase {
 
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockCommands", "YES"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockCommands", "YES"] + extra
         app.launch()
         return app
     }
@@ -25,7 +25,7 @@ final class DraftAPart2UITests: XCTestCase {
         app.buttons["command-allow-once"].tap()
         let state = app.staticTexts["command-state"]
         XCTAssertTrue(state.waitForExistence(timeout: 10))
-        XCTAssertEqual(state.label, "Allowed on the phone")
+        XCTAssertEqual(state.label, "Allowed on the phone · sent", "decided through the feed, until the workspace says its word")
         XCTAssertFalse(app.buttons["command-allow-once"].exists, "the buttons go after the decision")
     }
 
@@ -33,7 +33,7 @@ final class DraftAPart2UITests: XCTestCase {
     /// at once and says so until the workspace checks it.
     func testRequestFromTheFeedAnsweredOnThePhone() {
         let app = launch(["-mockFeed", "YES", "-open", "general:ws_pilatus001"])
-        let card = app.descendants(matching: .any)["request-m_mockrequest0001"]
+        let card = app.descendants(matching: .any)["request-m_mockrequest00001"]
         XCTAssertTrue(card.waitForExistence(timeout: 15))
         app.revealWhole(card)
         XCTAssertEqual(app.staticTexts["request-title"].label, "Plan ready. Start work?")
@@ -43,11 +43,28 @@ final class DraftAPart2UITests: XCTestCase {
         start.tap()
         let state = app.staticTexts["request-state"]
         XCTAssertTrue(state.waitForExistence(timeout: 10))
-        XCTAssertEqual(state.label, "Answered on the phone · from the relay")
+        XCTAssertEqual(state.label, "Answered on the phone · sent")
         XCTAssertFalse(app.buttons["request-option-start"].exists, "the buttons go after the answer")
         // ORCH-3999: the tapped answer stays in sight as the person's own line with its ticks
         XCTAssertTrue(app.descendants(matching: .any)["request-sent"].exists, "the chosen answer shows on the card")
         let a = XCTAttachment(screenshot: app.screenshot()); a.name = "feed-request-answered"; a.lifetime = .keepAlways; add(a)
+    }
+
+    /// ORCH-5792: an address in a question is a link, and a ticket key named in it opens that ticket.
+    func testAQuestionsLinkAndTicketKeyOpen() {
+        let app = launch(["-mockFeed", "YES", "-open", "general:ws_pilatus001"])
+        let card = app.descendants(matching: .any)["request-m_mockrequest00001"]
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        app.revealWhole(card)
+        let a = XCTAttachment(screenshot: app.screenshot()); a.name = "feed-request-links"; a.lifetime = .keepAlways; add(a)
+        XCTAssertTrue(app.links.firstMatch.exists, "the address in the question is a link")
+        let key = app.buttons["chip-PIL-12"]
+        XCTAssertTrue(key.exists, "the ticket key is a button")
+        let before = app.staticTexts["chat-title"].label
+        key.tap()
+        let opened = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", before), object: app.staticTexts["chat-title"].firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [opened], timeout: 10), .completed, "the ticket's chat opened")
+        let b = XCTAttachment(screenshot: app.screenshot()); b.name = "feed-request-ticket-opened"; b.lifetime = .keepAlways; add(b)
     }
 
     func testMoreSpellsOutTheAlwaysScope() {

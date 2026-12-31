@@ -62,6 +62,7 @@ final class FreshInstallTests: XCTestCase {
 
         store.reads = [.unavailable(errSecInteractionNotAllowed), .unavailable(errSecInteractionNotAllowed)]
         let cold = model(d, dir, store)
+        await cold.restored()
 
         XCTAssertEqual(cold.phase, .ready)
         XCTAssertNil(cold.credentials)

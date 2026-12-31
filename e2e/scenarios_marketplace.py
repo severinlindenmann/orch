@@ -57,7 +57,11 @@ def _browser(e, *args: str, timeout: int) -> dict:
     cache = next((str(c) for c in (real / "Library/Caches/ms-playwright", real / ".cache/ms-playwright") if c.is_dir()), "")
     env = {**e.env, "PW_DIR": pw, **({"PLAYWRIGHT_BROWSERS_PATH": cache} if cache else {})}
     rc, out, err = e.sh([node, str(Path(__file__).parent / "mkt_dash.cjs"), *args], env=env, timeout=timeout)
-    check(rc == 0 and out.strip(), f"browser half mkt_dash.cjs failed: {(err or out)[-600:]}")
+    if rc != 0 or not out.strip():
+        said = (err or out)[-4000:]
+        print(said, flush=True)  # the whole report: the scenario's reason line is cut short
+        add = next((x[11:] for x in said.splitlines() if x.startswith("ADD-FAILED ")), "")  # ORCH-6466
+        raise Fail(f"browser half mkt_dash.cjs failed: {add or said[-600:]}")
     return json.loads(out.strip().splitlines()[-1])
 
 
@@ -121,8 +125,9 @@ def mkt_cli(e):
 
 @scenario("A-MKT2", slow=True)
 def mkt_dash(e):
-    """Dashboard: Settings > Add-ons lists every add-on with where it comes from; each one is added with its row's Add
-    (the add list, one run), is on, its page opens, and goes again (Remove, or the switch for a built-in one)."""
+    """Dashboard: Settings > Add-ons lists every add-on under where it comes from; each one is added with its row's Add
+    (the window asks about this one add-on), is on, its page opens, and goes again (Remove, or the switch for a
+    built-in one)."""
     ws = e.ws(WS)
     index = _index(e)
     shots = _shots(e)
@@ -133,8 +138,10 @@ def mkt_dash(e):
     # at the CLI only (A-MKT1); every other add-on goes through the page
     plan = [{"name": n, "tier": index[n]["tier"], "page": bool(rows[n].get("page") or rows[n].get("dashboard"))}
             for n in sorted(index) if n not in ("dashboard", "relay", "publish")]
-    for p in plan:  # a fresh start for each: not installed here (A-MKT1 may have left a built-in one installed, off)
-        if rows[p["name"]]["installed"]:
+    # a fresh start for one from orch: not installed here. A built-in one that A-MKT1 left here (off) cannot be removed
+    # (ORCH-5452): the page turns it on with its switch
+    for p in plan:
+        if rows[p["name"]]["installed"] and p["tier"] != "built-in":
             e.orch(ws, "addon", "uninstall", p["name"], ok=False)
     try:
         e.orch(ws, "start", "--no-open")
@@ -148,7 +155,8 @@ def mkt_dash(e):
     (shots / "dash-journey.json").write_text(json.dumps(got, indent=1), encoding="utf-8")
     for p in plan:
         want = LABELS[p["tier"]]
-        check(got["rows"].get(p["name"]) == want, f"{p['name']}: the row says {got['rows'].get(p['name'])!r}, not {want!r}")
+        check(got["rows"].get(p["name"]) == want, f"{p['name']}: the heading over its row says {got['rows'].get(p['name'])!r}, not {want!r}")
+    check(not got["repeats"], f"rows that repeat the heading over them: {got['repeats']}")
     for s in got["steps"]:
         check(s["added"] and s["on"], f"{s['name']} was not added and on: {s}")
         check(s["page"] in (None, "opens"), f"{s['name']}: its page did not open after the add ({s['page']})")

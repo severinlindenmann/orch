@@ -1,0 +1,144 @@
+{
+  "schema": "orch.addon-view/1",
+  "generated_at": "2026-12-23T10:00:00Z",
+  "layout": "side",
+  "accent": "violet",
+  "own_page": "page.html",
+  "data": {
+    "things": [
+      {
+        "name": "Office printer",
+        "ink": 9
+      }
+    ]
+  },
+  "blocks": [
+    {
+      "type": "headline",
+      "title": "1 of 2 are fine",
+      "text": "Office printer: Ink low",
+      "tone": "warn"
+    },
+    {
+      "type": "stat",
+      "label": "Last answer",
+      "value": "A value that is longer than 24 characters",
+      "text": "looked at every two minutes"
+    },
+    {
+      "type": "board",
+      "title": "Things",
+      "look": "tiles",
+      "column": 1,
+      "items": [
+        {
+          "id": "printer",
+          "title": "Office printer",
+          "subtitle": "First floor",
+          "icon": "printer",
+          "state": {
+            "label": "Ink low",
+            "tone": "warn"
+          },
+          "text": "Cyan is nearly empty. It still prints.",
+          "note": "Ink 9% left",
+          "meters": [
+            {
+              "label": "Cyan",
+              "value": 9,
+              "text": "9% left",
+              "tone": "warn"
+            },
+            {
+              "label": "Memory",
+              "value": 6,
+              "max": 32
+            }
+          ],
+          "actions": [
+            {
+              "label": "Restart",
+              "action": {
+                "op": "addon.act",
+                "args": {
+                  "verb": "restart",
+                  "target": "printer"
+                }
+              },
+              "confirm": {
+                "title": "Restart Office printer?",
+                "lines": [
+                  "It stops for about two minutes."
+                ]
+              }
+            },
+            {
+              "label": "Check again",
+              "safe": true,
+              "action": {
+                "op": "addon.act",
+                "args": {
+                  "verb": "check",
+                  "target": "printer"
+                }
+              }
+            }
+          ]
+        },
+        {
+          "title": "Shop computer",
+          "state": {
+            "label": "No answer",
+            "tone": "neutral"
+          },
+          "old": true
+        }
+      ]
+    },
+    {
+      "type": "meter",
+      "title": "Ink",
+      "look": "dials",
+      "column": 2,
+      "items": [
+        {
+          "label": "Black",
+          "value": 62
+        }
+      ]
+    },
+    {
+      "type": "own",
+      "title": "Bottles",
+      "file": "bottles.html",
+      "column": 2
+    },
+    {
+      "type": "split",
+      "groups": [
+        {
+          "title": "Things",
+          "items": [
+            {
+              "id": "printer",
+              "title": "Office printer",
+              "state": {
+                "label": "Ink low",
+                "tone": "warn"
+              },
+              "panel": {
+                "look": "dials",
+                "meters": [
+                  {
+                    "label": "Cyan",
+                    "value": 9
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

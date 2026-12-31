@@ -21,11 +21,12 @@ dialog.ui-closing::backdrop{animation:ui-fade var(--ui-exit) reverse forwards}
 .ui-fullscreen{inset:0!important;margin:0!important;width:100vw!important;max-width:none!important;height:100dvh!important;max-height:100dvh!important;border-radius:0!important;padding:16px!important}
 .ui-fullscreen .ui-overlay-close{position:sticky;top:0}
 .ui-select{position:relative;display:inline-flex;min-width:0;vertical-align:middle;max-width:100%}
-.ui-native-select{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;border:0!important;clip-path:inset(50%)!important;overflow:hidden!important;opacity:0!important;pointer-events:none!important}
+.ui-native-select{position:absolute!important;width:1px!important;height:1px!important;min-width:0!important;min-height:0!important;appearance:none!important;padding:0!important;border:0!important;clip-path:inset(50%)!important;overflow:hidden!important;opacity:0!important;pointer-events:none!important}
 /* ORCH-2051: the trigger edge is the input boundary (--input, 3:1 on dark cards); an open option shows its whole text, wrapped */
 .ui-select-trigger{display:flex;align-items:center;justify-content:space-between;gap:12px;height:36px;min-width:100%;padding:0 11px;border:1px solid var(--input,var(--border,#ddd));border-radius:7px;background:var(--surface,#fff);color:var(--text,#222);font:inherit;font-size:13px;white-space:nowrap;cursor:pointer}
 /* a long choice (a ticket title) ends with … inside the box instead of pushing out of it (ORCH-156) */
 .ui-select-trigger{max-width:100%}
+@media(max-width:720px){:where(html:not([data-window=wide])) .ui-select-trigger{height:var(--touch,44px)}}  /* the touch size of .input and .btn (ORCH-5731) */
 .ui-select-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ui-select-trigger:hover{background:var(--surface-2,#f5f5f7)}
 .ui-select-trigger[aria-invalid=true]{border-color:var(--danger,#b42318)}
@@ -37,6 +38,8 @@ dialog.ui-closing::backdrop{animation:ui-fade var(--ui-exit) reverse forwards}
 .ui-toast{display:flex;align-items:center;gap:12px;padding:12px 16px;border:1px solid var(--border,#ddd);border-radius:10px;background:var(--surface,#fff);box-shadow:0 8px 30px #17203425;animation:ui-enter 150ms ease-out}
 .ui-toast [role=status]{max-width:500px;flex:1;min-width:0}
 .ui-toast .btn{flex:none;white-space:nowrap}
+/* ORCH-6586: above the page's message box it is as wide as the box (UI.toastPlace) */
+.ui-toasts[data-fit]{width:auto;max-width:none}.ui-toasts[data-fit] [role=status]{max-width:none}
 /* ORCH-2485: room for an error toast that stays (UI.toastPlace sets it): at the end of the page (inside it, so the shell
    and its side menu grow with it), so its last control scrolls clear above the toast; above the page when the toast
    sits at the top */

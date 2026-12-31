@@ -21,7 +21,7 @@
   ],
   "runs": [
     { "id": "r_8k2m01ab", "agent": "claude", "started": "2026-11-24T08:02:00Z", "ended": "2026-11-24T08:54:00Z", "minutes": 52, "tasks": ["c1"] },
-    { "id": "r_9p3n02cd", "agent": "claude", "started": "2026-11-24T09:30:00Z", "ended": "2026-11-24T10:01:00Z", "minutes": 31, "tasks": ["c2"] },
+    { "id": "r_9p3n02cd", "agent": "claude", "started": "2026-11-24T09:30:00Z", "ended": "2026-11-24T10:01:00Z", "minutes": 31, "failed": true, "tasks": ["c2"] },
     { "id": "r_0q4o03ef", "agent": "codex", "started": "2026-11-24T10:04:00Z" }
   ]
 }
