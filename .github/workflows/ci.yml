@@ -6,7 +6,7 @@ name: ci
 # also run after the merge on every push to develop, on our own Windows VM (WINDOWS_RUNNER=winvm, ORCH-1127) or on
 # GitHub's machines, at night and in the release check.
 # A ready pull request into develop runs only the quick set (ORCH-1118 q6): banned-words, the light job (words, style,
-# ruff, picked tests), its new and changed test files once on Windows (one job, ORCH-4807), the e2e smoke and the Windows + macOS CLI smoke when it touches their files (R3.4), plus the
+# ruff, picked tests), its new and changed test files once on Windows (one job, ORCH-4807), the e2e smoke and the Windows CLI smoke when it touches their files (R3.4), plus the
 # contracts, the phone smoke set and the dashboard pictures by path. Everything heavy runs once in its queue group.
 # A pull request or group that touches the relay path also runs the workspace-to-workspace flows (e2e-w2w, ORCH-2552).
 # Quarantine (ORCH-2363): a click-through on QUARANTINED in the click-through runner is out of every run here;
@@ -425,16 +425,17 @@ jobs:
       windows: ${{ (vars.WINDOWS_RUNNER != 'winvm' && ((github.event_name == 'schedule' || inputs.nightly) || (github.event_name == 'push' && github.ref == 'refs/heads/develop'))) || (github.event_name == 'workflow_dispatch' && inputs.windows) || (needs.changes.outputs.oscode == 'true' && needs.changes.outputs.light != 'true') }}
       windows_pick: ${{ needs.changes.outputs.winpick }}
       mac_runs_on: ${{ needs.route.outputs.mac || '"macos-latest"' }}
-  # Fast CLI smoke on Windows + macOS for PRs that touch the CLI or an add-on (R1.6, R3.4); the full suite is nightly.
-  # Every pull request (light ones too, ORCH-1118 q6) when it touches its files: both systems. Queue groups always, but
-  # only Windows: on 28 Dec they waited up to 46 minutes for one of GitHub's five Macs. The macOS half runs on every push
-  # to develop instead, also when proven; a red one there stops the next release like any red develop job (ORCH-6591).
+  # Fast CLI smoke (R1.6, R3.4); the full suite is nightly. Windows: every pull request that touches its files (light
+  # ones too, ORCH-1118 q6) and every queue group. macOS: every push to develop, also when proven, and a pull request
+  # into main, so nothing before a merge into develop waits for one of GitHub's five Macs (groups waited up to 46
+  # minutes on 28 Dec, ORCH-6591; pull requests up to 52 on 30 Dec, ORCH-6806). A red one on develop stops the next
+  # release like any red develop job.
   cli-smoke:
     needs: changes
     if: needs.changes.outputs.queue == 'true' || (needs.changes.outputs.smoke == 'true' && github.event_name == 'pull_request') || (github.event_name == 'push' && github.ref == 'refs/heads/develop')
     uses: ./.github/workflows/cli-smoke.yml
     with:
-      systems: ${{ needs.changes.outputs.queue == 'true' && '["windows-latest"]' || github.event_name == 'push' && '["macos-15"]' || '["windows-latest", "macos-15"]' }}
+      systems: ${{ github.event_name == 'push' && '["macos-15"]' || github.base_ref == 'main' && '["windows-latest", "macos-15"]' || '["windows-latest"]' }}
   # The 5-minute e2e smoke set (the fake-agent F1/F2 scenarios) on every pull request that can change what it tests,
   # light ones too (R3.4, ORCH-1118 q6); the full suite is nightly.
   e2e-smoke:
