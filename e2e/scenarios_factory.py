@@ -529,7 +529,9 @@ def _a22_body(e, H, M):
     question = next((m for m in msgs if m["type"] == "question"), None)
     check(question is not None, "no question arrived")
     # the other side answers; the answer lands on the ask, never on the stop
-    M.w.o("relay", "group", "answer", question["id"], "Keep the date visible", by=None)
+    rc, out, err = e.at_terminal(["orch", "relay", "group", "answer", question["id"], "Keep the date visible"],
+                                 cwd=M.w.root, env=M.w.env)  # only its person answers (ORCH-6913)
+    check(rc == 0, f"the person's answer did not go out: {(err or out)[-200:]}")
     H.w.o("relay", "inbox", by=None)
     sub = _json_of(H.o("ticket", "show", res["ticket"], "--json", by=None)[1])
     got = next(q for q in sub["questions"] if q.get("kind") is None)

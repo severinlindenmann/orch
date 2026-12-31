@@ -2380,7 +2380,11 @@ def change(
         raise Refused(f"{qid} is not answered yet. Answer it first.")
     if isinstance(old.get("itself"), dict):  # ORCH-4904: its one way back is the button on its line
         raise Refused(f"Change it on Review under Answered, or run: orch review undo {tid} {qid}")
-    if old.get("kind") in ("relay:request", "relay:answer"):  # ORCH-6261: a second Send would send twice
+    if old.get("kind") in (
+        "relay:request",
+        "relay:answer",
+        "relay:question",
+    ):  # ORCH-6261: a second Send would send twice
         raise Refused("The other workspace was told already. Write to them to change it.")
     if (old.get("card") or {}).get("kind") == "check":
         raise Refused("A Test results card is final. Reopen the ticket to look at it again.")
@@ -2592,7 +2596,7 @@ def stack(root: Path, only: str | None = None) -> list[dict]:
         order[t["id"]] = {k: v[0] for k, v in tasks.items()}
         if t.get("status") not in needs.OPEN:
             for q in t.get("questions") or []:
-                if q.get("answer") is not None:
+                if q.get("answer") is not None or tickets.asked_elsewhere(q):
                     continue  # every open question is a card, an add-on's own too (Factory's Start?, ORCH-63)
                 card = q["card"] if isinstance(q.get("card"), dict) else _card_of(q)
                 card = _path_title_card(root, t["id"], q, card)

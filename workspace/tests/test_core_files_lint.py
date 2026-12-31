@@ -21,7 +21,7 @@ LARGER = {
     "worktrees.py": 5000,
     "addons.py": 4975,
     "releasekeeper.py": 4690,
-    "chat_groups.py": 4400,
+    "chat_groups.py": 4380,
     "phone_view.py": 4200,
     "record.py": 2900,
     "cli.py": 3280,

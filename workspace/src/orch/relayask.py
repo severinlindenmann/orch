@@ -404,18 +404,26 @@ def answer_only_input(root: Path, t: dict, mid: str, q: dict) -> str:
     return text + msgsummary.reply_hint()
 
 
+def _of_workspace(root: Path, msg: dict) -> bool:
+    """A request, or a task handed over, whose sender hears where it stands. Not a group's (it has its own
+    lines) and not a command in the new format (commands.py says it)."""
+    if msg.get("type") in ("delegate", "start"):
+        return relay._from_workspace(root, msg) and not isinstance(msg.get("v2"), dict)
+    return relay.is_peer_message(root, msg)
+
+
 def _tell_state(root: Path, mid: str, tid: str, state: str, words: str) -> None:
     """Tell them once where their request stands (an older orch shows Delivered)."""
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         msg = relay.load_message(root, mid)
-        if relay.is_peer_message(root, msg):
+        if _of_workspace(root, msg):
             step = f"/{state}"
             relay._give_receipt(root, msg, tid, False, passed=False, words=words, step=step, state=state)
 
 
 def _message_here(root: Path, mid: str) -> bool:
     try:
-        return relay.is_peer_message(root, relay.load_message(root, mid))
+        return _of_workspace(root, relay.load_message(root, mid))
     except (Refused, OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -440,7 +448,7 @@ def request_state(root: Path, tid: str, rec: dict) -> str | None:
 
 
 def _accepted(root: Path) -> list[dict]:
-    return [r for r in relay.pickups(root) if r.get("accepted") and not r.get("hold")]
+    return [r for r in relay.pickups(root, tasks=True) if r.get("accepted") and not r.get("hold")]
 
 
 def tell_working_soon(root: Path) -> None:
@@ -506,6 +514,8 @@ def tell_working(root: Path) -> None:
         for mid in over:
             if isinstance(data.get(mid), dict):
                 data[mid].pop("accepted", None)
+                if data[mid].get("shadow") and data[mid].get("run"):
+                    del data[mid]  # a task that is settled needs no row (toread)
 
     with relay.locked(root):
         relay._pickups_edit(root, fn)
@@ -643,7 +653,7 @@ def state_label(rec, name: str) -> tuple[str, str] | None:
     return {
         "waiting": (f"Waiting for an OK in {name}", "warn"),
         "accepted": ("Accepted, not started yet", "good"),
-        "working": ("Working", "good"),
+        "working": (f"Working in {name}", "good"),
         "answered": ("Answered", "good"),
         "done": ("Done", "good"),
         "declined": ("Declined", "warn"),
@@ -780,3 +790,67 @@ def apply_answers(root: Path) -> list[str]:
             with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
                 decline(root, t, words_with(q))
     return notes
+
+
+# ------------------------------------------------------------------ the person's yes starts the helper
+
+
+def _take_task(root: Path, t: dict, q: dict) -> str:
+    """The task of a relay:allow card, once this computer has the person's yes for it: it gets its ticket and
+    goes on the list of what a helper has to read, as the automation's look into the inbox does it."""
+    from orch import toread
+    from orch.text import outside_prompt
+
+    mid, _ = relay._task_allow(root, t, q)
+    if not mid:
+        return t["id"]
+    msg = relay.load_message(root, mid)
+    if msg.get("type") not in ("delegate", "start") or not str(msg.get("from", "")).startswith("ws_"):
+        return t["id"]
+    if isinstance(msg.get("v2"), dict) or mid in relay.seen(root) or not relay._allowed_or_made(root, msg):
+        return t["id"]
+    text = str((msg.get("body") or {}).get("text") or "")
+    note = outside_prompt(msg["type"], text) if text else ""
+    return toread.take(root, "peer_task", mid, note)["ticket"] or t["id"]
+
+
+def start_answered(root: Path, tid: str, q: dict, by: str) -> dict | None:
+    """ORCH-6913: a person answered another workspace's request, task or held talk. The answer takes effect
+    and the helper it lets go starts now, with or without the automation and also while the relay is away.
+    Nothing here decides who may: the answer counts by the same checks as on the automation's pass
+    (apply_answers, relay.apply_allow_answers), and only what those let go is on the list (toread.rows).
+    What stays (a full line, a refused start) waits there as before; the automation is woken for it."""
+    from orch import groupquestions, runs_live, startrule, toread
+
+    if q.get("kind") == groupquestions.KIND:
+        with contextlib.suppress(Refused, OSError):
+            groupquestions.apply(root)
+        return None
+    try:
+        for settle in (relay.apply_allow_answers, apply_answers):
+            with contextlib.suppress(Refused, OSError):
+                settle(root)
+        if q.get("kind") == "relay:allow":
+            with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+                tid = _take_task(root, tickets.load(root, tid), q)
+                apply_answers(root)  # a line they wrote on the waiting task goes with it (ORCH-6417)
+        row = next(iter(toread.rows(root, relay=True, only=tid)), None)
+        if row is None or row["running"]:
+            return None  # nothing was let go, or the helper at work reads it as its input
+        t = tickets.load(root, tid)
+        ids = [
+            i["id"]
+            for i in row["items"]
+            if i["kind"] in ("peer_text", "peer_task")
+            and startrule.ask(i["kind"], t, sender=True, switch=not i["off"])
+        ]
+        if not ids or runs_live._answer_held(root, tid):
+            return None
+        res = runs_live._start_for_answer(root, tid, by)
+        if res:
+            toread.mark(root, tid, ids, "taken", run=res.get("run"))
+        return res
+    finally:
+        with contextlib.suppress(OSError):
+            runs.wake_path(root).parent.mkdir(parents=True, exist_ok=True)
+            runs.wake_path(root).touch()

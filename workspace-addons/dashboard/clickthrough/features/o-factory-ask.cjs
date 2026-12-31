@@ -66,6 +66,12 @@ module.exports = {
     await row.waitFor({ timeout: 60000 });
     must(!/Failed|Partly sent/.test(await row.innerText()), 'the stop says the ask did not go out: ' + await row.innerText());
     await shot('factory-ask-sent');
+    // ORCH-6913: only the person's own decision is on their list, with the line that Kitchen was asked
+    await open('#home');
+    const own = page.locator('[data-need-row]').filter({ hasText: 'Button colour' });
+    await own.getByText('Kitchen was asked, no answer yet').waitFor({ timeout: 60000 }).catch(async () => { throw new Error('Home does not say Kitchen was asked:\n' + (await text()).slice(0, 900)); });
+    must(!(await page.locator('[data-need-row]').filter({ hasText: 'What would you change before this ships?' }).count()), 'the question for Kitchen stands under Needs you here');
+    await shot('factory-ask-home');
     orchAsPerson('stop');
     await open('#home');
     await addonOff('factory');

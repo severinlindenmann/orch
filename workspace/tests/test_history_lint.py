@@ -316,6 +316,10 @@ SHOWN = {
         "apply_answers",
     ): "t = history.acted_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
     (
+        "workspace/src/orch/groupquestions.py",
+        "apply",
+    ): "the questions come from history.acted_ticket(root, t) before answered_by is read (ORCH-6913)",
+    (
         "workspace-addons/usage/src/orch_usage/sentence.py",
         "act_on_answers",
     ): "t = history.shown_ticket(root, raw) first; `raw` only for the proof (history.answer_proven)",

@@ -229,6 +229,10 @@ matches it by `reply_to` = its delegate). The member's allow question to `phones
    **never** sent to or answered by members. A later answer is kept as a note. A task result (files, text) is added to
    the host ticket as evidence the same way. The answer text goes through `phone_view.redact` on the member before
    sending and `clean_untrusted` on the host before it reaches the helper's prompt.
+   Since ORCH-6913 the member's orch asks its person: the question becomes an ordinary question (kind `relay:question`)
+   on one ticket per group there (Needs you, Review, phones), and only a person's answer to it goes back, as this same
+   `answer`. No new message and no new field on the wire. A question put to another workspace with
+   `orch ask --for-workspace` carries `asked_of` on the host's ticket and is not on the host person's own list.
 7. **No authority from group content** (rule G10). A member's agent never treats a group message as an `allow`, as an
    answer to its own permission question, or as a command; only its own person (its dashboard or its own `ph_` sender)
    answers those. No agent starts a delegation or an approval because group content asked for it.
