@@ -37,7 +37,7 @@
         : [{label: 'Kind', value: r.what.split(' · ')[1]}, {label: 'Published', value: day(r.shared)}, {label: 'State', value: r.what.split(' · ')[0]}, {label: 'Who can open it', value: r.open || r.who}, {label: 'End', value: r.ends == null ? 'Kept until you delete it' : endWord(r.ends)}],
       actions: r.kind === 'file'
         ? [{label: 'Copy link', action: {op: 'link.copy', args: key}}, {label: 'Extend', action: {op: 'link.extend', args: key}}, pin, ...(r.preview ? [{label: 'Remove preview', action: {op: 'link.unpreview', args: key}}] : []), {label: 'Stop sharing', tone: 'bad', action: {op: 'link.stop', args: key}}]
-        : [{label: 'Copy link', action: {op: 'app.copy', args: key}}, ...(/^Running/.test(r.what) ? [{label: 'Open', action: {op: 'app.open', args: key}}] : []), {label: 'Settings', action: {op: 'app.settings', args: key}}, pin],
+        : [...(/^Running/.test(r.what) ? [{label: 'Open', action: {op: 'app.open', args: key}}] : []), {label: 'Copy link', action: {op: 'app.copy', args: key}}, {label: 'Settings', action: {op: 'app.settings', args: key}}, pin],
     };
   }
   function view() {
