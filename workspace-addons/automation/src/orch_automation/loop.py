@@ -946,10 +946,11 @@ class Scheduler:
         ext = {"automation": {"paused": True}} if st.get("paused") is True else {}
         return [{"id": gid, "status": "ready", "ext": ext, "chat": True}, *out]
 
-    def group_due(self, t: dict, now: datetime) -> bool:
+    def group_due(self, t: dict, now: datetime, only_left: bool = False) -> bool:
         """One pass over a group repeat: every script whose own plan is due starts (its own lock, so a slow one
         never holds back the others). Returns True when one started. Each script keeps its own last run here; the
-        repeat's own last run is the last pass, so core's health check sees a quiet group as alive."""
+        repeat's own last run is the last pass, so core's health check sees a quiet group as alive. What waits for its
+        turn (spread.py) is kept as group_left and starts in the next passes; only_left: nothing else starts."""
         tid = t["id"]
         sched = (t.get("ext") or {}).get("automation") or {}
         tz = self.tz_of(sched)
@@ -960,25 +961,31 @@ class Scheduler:
             filter(None, [parse(sched.get("last_run")), parse(mine.get("last_run"))]), default=None
         )
         cron = sched.get("cron")
-        if not isinstance(cron, str) or not is_due(cron, last_pass or start_at, now, tz):
-            return False  # the repeat's own plan is how often the group is looked at
+        group = group_of(t)
+        left = [n for n in mine.get("group_left") or [] if n in group]
+        # the repeat's own plan is how often the group is looked at
+        look = not only_left and isinstance(cron, str) and is_due(cron, last_pass or start_at, now, tz)
+        if not look and not left:
+            return False
         due = [
             n
-            for n, rule in sorted(group_of(t).items())
-            if is_due(rule, parse(seen.get(n)) or parse(sched.get("last_run")) or start_at, now, tz)
+            for n, rule in sorted(group.items())
+            if n in left
+            or look
+            and is_due(rule, parse(seen.get(n)) or parse(sched.get("last_run")) or start_at, now, tz)
         ]
         if not due:
             record_last_run(self.root, t, now)  # looked at, nothing due: the health check still sees it alive
             return False
-        # the one that can wait least goes first; the others stay due and a later pass starts them
-        due.sort(key=lambda n: latest(group_of(t)[n], now, tz))
-        turn = [n for n in due if self.turns.take(group_of(t)[n], now, tz)]
+        due.sort(key=lambda n: latest(group[n], now, tz))  # the one that can wait least goes first
+        turn = [n for n in due if self.turns.take(group[n], now, tz)]
+        # the pass is written down before the scripts start: they read the ticket while they begin
+        runs = {**seen, **{n: fmt(now) for n in turn}}
+        update_state(self.root, tid, group_runs=runs, group_left=[n for n in due if n not in turn])
+        if look:
+            record_last_run(self.root, t, now)  # the repeat's own line (last run, next planned pass)
         if not turn:
             return False
-        # the pass is written down before the scripts start: they read the ticket while they begin
-        update_state(self.root, tid, group_runs={**seen, **{n: fmt(now) for n in turn}})
-        if turn == due:  # else the group is looked at again in the next pass, not at its next planned time
-            record_last_run(self.root, t, now)  # the repeat's own line (last run, next planned pass)
         fresh = orchcli.ticket(self.root, tid) or t
         res = start_group(self.root, fresh, turn)
         if res["result"] == "failed":
@@ -1264,14 +1271,15 @@ class Scheduler:
             return
         sched = (t.get("ext") or {}).get("automation") or {}
         cron = sched.get("cron")
-        if fixcheck.waits_for_answer(self.root, t):
+        held = fixcheck.waits_for_answer(self.root, t)
+        if held and not mine.get("group_left"):
             return  # ORCH-4566: a failed script's repeat waits while its card is open (switch on)
         repeats = sched.get("recurring") is True and startrule.ask(
             "repeat", t, status=scheduled(t), switch=switched_on(t)
         )
         if repeats and "group" in sched:
             # a group repeat never starts an agent, even when none of its entries can be read
-            if self.group_due(t, now):
+            if self.group_due(t, now, only_left=held):
                 started.append(tid)
             return
         if repeats and isinstance(cron, str):

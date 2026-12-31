@@ -2,7 +2,8 @@
 
 A script waits while another one started less than GAP seconds ago. It stays due meanwhile, so a later pass starts it:
 nothing is dropped and nothing has to be remembered over a restart. It waits at most half its own interval (never
-over MOST), so every planned time still gets its run. A repeat that comes more often than SHORT never waits."""
+over MOST), so every planned time still gets its run. A repeat that comes every SHORT seconds or more
+often never waits: one slow pass could cost it a run."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ from datetime import datetime, timedelta, tzinfo
 from .cron import last_due, next_after
 
 GAP = 45  # seconds between two starts: with a pass a minute that is one script a minute
-SHORT = 5 * 60  # seconds: a repeat with a shorter interval than this never waits
+SHORT = 5 * 60  # seconds: a repeat with this interval or a shorter one goes first and never waits
 MOST = 10 * 60  # seconds a start waits at most after its planned time
 LOOKS = 60  # seconds: a loop that looks less often makes nothing wait, its next look could be too late
 
@@ -23,7 +24,7 @@ def latest(cron: str, now: datetime, tz: tzinfo | None = None) -> datetime:
     if planned is None or after is None:
         return now
     every = (after - planned).total_seconds()
-    return planned if every < SHORT else planned + timedelta(seconds=min(every / 2, MOST))
+    return planned if every <= SHORT else planned + timedelta(seconds=min(every / 2, MOST))
 
 
 class Turns:

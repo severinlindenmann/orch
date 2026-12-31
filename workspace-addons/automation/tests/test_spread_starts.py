@@ -8,7 +8,7 @@ from itertools import pairwise
 import pytest
 from conftest import add_ticket
 
-from orch_automation import loop, spread
+from orch_automation import fixcheck, loop, spread
 from orch_automation.loop import Scheduler
 from orch_automation.runner import load_state
 
@@ -118,3 +118,23 @@ def test_a_group_with_scripts_still_waiting_does_not_end_its_look(ws, loop_from)
     runs = loop_from(8)
     assert [n for _, _, n in runs] == ["a", "b", "c"]
     assert set(load_state(ws)["t_group001"]["group_runs"]) == {"a", "b", "c"}
+
+
+def test_a_script_that_failed_never_holds_back_the_ones_still_waiting(ws, loop_from, monkeypatch):
+    # its card stops the repeat while it is open; b and c were due before it opened
+    repeat(ws, "t_group001", "*/15 * * * *", group=dict.fromkeys("abc", "*/15 * * * *"))
+    monkeypatch.setattr(
+        fixcheck, "waits_for_answer", lambda root, t: "group_runs" in load_state(ws).get(t["id"], {})
+    )
+    assert [n for _, _, n in loop_from(34)] == ["a", "b", "c"]  # and nothing at 09:15 and 09:30
+
+
+def test_a_fast_script_runs_once_per_look_at_its_group(ws, loop_from):
+    repeat(ws, "t_group001", "0 * * * *", group={"a": "* * * * *", "b": "*/30 * * * *", "c": "*/30 * * * *"})
+    assert [n for _, _, n in loop_from(20)] == ["a", "b", "c"]
+
+
+def test_a_repeat_of_every_5_minutes_goes_first_and_never_waits(ws, loop_from):
+    repeat(ws, "t_ahalf001", "*/30 * * * *", script="keeper")
+    repeat(ws, "t_btend001", "*/5 * * * *", script="tend")
+    assert [(int(s), n) for s, _, n in loop_from(7)] == [(64, "tend"), (124, "keeper"), (364, "tend")]
