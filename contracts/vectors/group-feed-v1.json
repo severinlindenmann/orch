@@ -1,0 +1,1119 @@
+{
+  "about": "A group's lines as the person's devices get them on the one feed (chat-groups.md section 2, message-standard.md section 12; ORCH-6736, ORCH-6756). `v1`: what the group's host writes. `item`: that message as orch.msg/2 to `person`, exactly what orch.onesend.to_person makes of it. `expect`: what the web app and the phone app read from the item alone: who wrote it (host, member:<ws>, you, other), its words, its files and whether an answer may name it; null = no group is made of it.",
+  "workspaces": {
+    "ws_fin0000001": "Finance",
+    "ws_hom0000001": "Home"
+  },
+  "own_devices": [
+    "ph_own0000001"
+  ],
+  "group": "grp_t_fin14a",
+  "host": "ws_fin0000001",
+  "names": {
+    "ws_fin0000001": "Finance",
+    "ws_hom0000001": "Home",
+    "ws_ban0000001": "Bank · via Finance"
+  },
+  "cases": [
+    {
+      "name": "the host starts the group",
+      "why": "What happened: a line of its own, no words of anybody.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedcopy010",
+        "from": "ws_fin0000001",
+        "to": "phones",
+        "type": "text",
+        "created_at": "2026-12-28T10:01:00Z",
+        "ticket": "t_fin14a",
+        "key": "FIN-14",
+        "body": {
+          "text": "Finance helper started this group from FIN-14.",
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 1
+          },
+          "by": "ws_fin0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig010",
+            "from": "ws_fin0000001",
+            "at": "2026-12-28T10:01:00Z"
+          },
+          "group_event": {
+            "kind": "created",
+            "by": "ws_fin0000001"
+          },
+          "update": {
+            "kind": "note"
+          }
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy010",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:01:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "update",
+        "summary": "Finance helper started this group from FIN-14.",
+        "summary_source": "sender",
+        "body": {
+          "update": {
+            "kind": "note"
+          },
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 1
+          },
+          "by": "ws_fin0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig010",
+            "from": "ws_fin0000001",
+            "at": "2026-12-28T10:01:00Z"
+          },
+          "group_event": {
+            "kind": "created",
+            "by": "ws_fin0000001"
+          }
+        }
+      },
+      "expect": {
+        "sender": "host",
+        "text": "Finance helper started this group from FIN-14.",
+        "files": [],
+        "event": "created",
+        "reply": true
+      }
+    },
+    {
+      "name": "a text of the host",
+      "why": "One line: the summary is the whole text.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedcopy020",
+        "from": "ws_fin0000001",
+        "to": "phones",
+        "type": "text",
+        "created_at": "2026-12-28T10:02:00Z",
+        "ticket": "t_fin14a",
+        "key": "FIN-14",
+        "body": {
+          "text": "Is the 2025 letter in the household files?",
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 2
+          },
+          "by": "ws_fin0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig020",
+            "from": "ws_fin0000001",
+            "at": "2026-12-28T10:02:00Z"
+          },
+          "to_person": true
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy020",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:02:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "note",
+        "summary": "Is the 2025 letter in the household files?",
+        "summary_source": "sender",
+        "body": {
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 2
+          },
+          "by": "ws_fin0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig020",
+            "from": "ws_fin0000001",
+            "at": "2026-12-28T10:02:00Z"
+          }
+        }
+      },
+      "expect": {
+        "sender": "host",
+        "text": "Is the 2025 letter in the household files?",
+        "files": [],
+        "reply": true
+      }
+    },
+    {
+      "name": "a text of a member with more than one line",
+      "why": "The first line is the summary, the rest the details; `by` says who wrote it.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedcopy030",
+        "from": "ws_fin0000001",
+        "to": "phones",
+        "type": "text",
+        "created_at": "2026-12-28T10:03:00Z",
+        "ticket": "t_fin14a",
+        "key": "FIN-14",
+        "body": {
+          "text": "Found it.\nIt is from March.\n\nShall I scan it?",
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 3
+          },
+          "by": "ws_hom0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig030",
+            "from": "ws_hom0000001",
+            "at": "2026-12-28T10:03:00Z"
+          },
+          "to_person": true
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy030",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:03:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "note",
+        "summary": "Found it.",
+        "summary_source": "sender",
+        "details": "It is from March.\n\nShall I scan it?",
+        "body": {
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 3
+          },
+          "by": "ws_hom0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig030",
+            "from": "ws_hom0000001",
+            "at": "2026-12-28T10:03:00Z"
+          }
+        }
+      },
+      "expect": {
+        "sender": "member:ws_hom0000001",
+        "text": "Found it.\nIt is from March.\n\nShall I scan it?",
+        "files": [],
+        "reply": true
+      }
+    },
+    {
+      "name": "a long line of a member",
+      "why": "The summary is cut (it ends in …), the details hold the whole text: the words stand once.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedcopy040",
+        "from": "ws_fin0000001",
+        "to": "phones",
+        "type": "text",
+        "created_at": "2026-12-28T10:04:00Z",
+        "ticket": "t_fin14a",
+        "key": "FIN-14",
+        "body": {
+          "text": "The 2025 letter says CHF 412, and the invoice of the garage is in the same folder as the letter, the invoice of the garage is in the same folder as the letter, the invoice of the garage is in the same folder as the letter, the invoice of the garage is in the same folder as the letter, so nothing is missing.",
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 4
+          },
+          "by": "ws_hom0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig040",
+            "from": "ws_hom0000001",
+            "at": "2026-12-28T10:04:00Z"
+          },
+          "to_person": true
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy040",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:04:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "note",
+        "summary": "The 2025 letter says CHF 412, and the invoice of the garage is in the same folder as the letter, the invoice of the garage is in the same folder as the letter, the invoice of the garage is in the sam…",
+        "summary_source": "first_line",
+        "details": "The 2025 letter says CHF 412, and the invoice of the garage is in the same folder as the letter, the invoice of the garage is in the same folder as the letter, the invoice of the garage is in the same folder as the letter, the invoice of the garage is in the same folder as the letter, so nothing is missing.",
+        "body": {
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 4
+          },
+          "by": "ws_hom0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig040",
+            "from": "ws_hom0000001",
+            "at": "2026-12-28T10:04:00Z"
+          }
+        }
+      },
+      "expect": {
+        "sender": "member:ws_hom0000001",
+        "text": "The 2025 letter says CHF 412, and the invoice of the garage is in the same folder as the letter, the invoice of the garage is in the same folder as the letter, the invoice of the garage is in the same folder as the letter, the invoice of the garage is in the same folder as the letter, so nothing is missing.",
+        "files": [],
+        "reply": true
+      }
+    },
+    {
+      "name": "a file of a member",
+      "why": "Only the files `shared_files` names belong to the line, not the others of the ticket.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedcopy050",
+        "from": "ws_fin0000001",
+        "to": "phones",
+        "type": "text",
+        "created_at": "2026-12-28T10:05:00Z",
+        "ticket": "t_fin14a",
+        "key": "FIN-14",
+        "body": {
+          "text": "Car tax letter",
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 5
+          },
+          "by": "ws_hom0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig050",
+            "from": "ws_hom0000001",
+            "at": "2026-12-28T10:05:00Z"
+          },
+          "ticket_view": {
+            "title": "Pay car tax 2027",
+            "status": "active",
+            "running": false,
+            "checklist": [],
+            "done": 1,
+            "total": 3,
+            "history_tail": [],
+            "attachments": [
+              {
+                "id": "a_0000000000c1",
+                "title": "Car tax letter",
+                "kind": "file",
+                "blob_id": "b_cartaxletter0001",
+                "name": "car-tax-letter.pdf",
+                "size": 48000,
+                "at": "2026-12-28T10:05:00Z"
+              },
+              {
+                "id": "a_0000000000c2",
+                "title": "Bank statement",
+                "kind": "file",
+                "blob_id": "b_bankstatement001",
+                "name": "bank-statement.pdf",
+                "size": 9000,
+                "at": "2026-12-28T09:00:00Z"
+              }
+            ]
+          },
+          "shared_files": [
+            "b_cartaxletter0001"
+          ],
+          "update": {
+            "kind": "note"
+          }
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy050",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:05:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "update",
+        "summary": "Car tax letter",
+        "summary_source": "sender",
+        "body": {
+          "update": {
+            "kind": "note"
+          },
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 5
+          },
+          "by": "ws_hom0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig050",
+            "from": "ws_hom0000001",
+            "at": "2026-12-28T10:05:00Z"
+          },
+          "shared_files": [
+            "b_cartaxletter0001"
+          ],
+          "ticket_view": {
+            "title": "Pay car tax 2027",
+            "status": "active",
+            "running": false,
+            "checklist": [],
+            "done": 1,
+            "total": 3,
+            "history_tail": [],
+            "attachments": [
+              {
+                "id": "a_0000000000c1",
+                "title": "Car tax letter",
+                "kind": "file",
+                "blob_id": "b_cartaxletter0001",
+                "name": "car-tax-letter.pdf",
+                "size": 48000,
+                "at": "2026-12-28T10:05:00Z"
+              },
+              {
+                "id": "a_0000000000c2",
+                "title": "Bank statement",
+                "kind": "file",
+                "blob_id": "b_bankstatement001",
+                "name": "bank-statement.pdf",
+                "size": 9000,
+                "at": "2026-12-28T09:00:00Z"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "sender": "member:ws_hom0000001",
+        "text": "Car tax letter",
+        "files": [
+          "car-tax-letter.pdf"
+        ],
+        "reply": true
+      }
+    },
+    {
+      "name": "a text the person wrote on this device",
+      "why": "The host's copy of it: `origin.from` is one of the reader's own devices.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedcopy060",
+        "from": "ws_fin0000001",
+        "to": "phones",
+        "type": "text",
+        "created_at": "2026-12-28T10:06:00Z",
+        "ticket": "t_fin14a",
+        "key": "FIN-14",
+        "body": {
+          "text": "Pay it from the household account.",
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 6
+          },
+          "by": "you",
+          "via": "phone",
+          "origin": {
+            "id": "m_groupfeedorig060",
+            "from": "ph_own0000001",
+            "at": "2026-12-28T10:06:00Z"
+          },
+          "phone": "ph_own0000001",
+          "echo_of": "m_groupfeedorig060",
+          "update": {
+            "kind": "note"
+          }
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy060",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:06:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "update",
+        "summary": "Pay it from the household account.",
+        "summary_source": "sender",
+        "body": {
+          "update": {
+            "kind": "note"
+          },
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 6
+          },
+          "by": "you",
+          "via": "phone",
+          "phone": "ph_own0000001",
+          "origin": {
+            "id": "m_groupfeedorig060",
+            "from": "ph_own0000001",
+            "at": "2026-12-28T10:06:00Z"
+          },
+          "echo_of": "m_groupfeedorig060"
+        }
+      },
+      "expect": {
+        "sender": "you",
+        "text": "Pay it from the household account.",
+        "files": [],
+        "reply": true
+      }
+    },
+    {
+      "name": "a text from another device",
+      "why": "Not one of the reader's own devices.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedcopy070",
+        "from": "ws_fin0000001",
+        "to": "phones",
+        "type": "text",
+        "created_at": "2026-12-28T10:07:00Z",
+        "ticket": "t_fin14a",
+        "key": "FIN-14",
+        "body": {
+          "text": "Thank you both.",
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 7
+          },
+          "by": "you",
+          "via": "phone",
+          "origin": {
+            "id": "m_groupfeedorig070",
+            "from": "ph_other000001",
+            "at": "2026-12-28T10:07:00Z"
+          },
+          "phone": "ph_other000001",
+          "echo_of": "m_groupfeedorig070",
+          "update": {
+            "kind": "note"
+          }
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy070",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:07:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "update",
+        "summary": "Thank you both.",
+        "summary_source": "sender",
+        "body": {
+          "update": {
+            "kind": "note"
+          },
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 7
+          },
+          "by": "you",
+          "via": "phone",
+          "phone": "ph_other000001",
+          "origin": {
+            "id": "m_groupfeedorig070",
+            "from": "ph_other000001",
+            "at": "2026-12-28T10:07:00Z"
+          },
+          "echo_of": "m_groupfeedorig070"
+        }
+      },
+      "expect": {
+        "sender": "other",
+        "text": "Thank you both.",
+        "files": [],
+        "reply": true
+      }
+    },
+    {
+      "name": "a text the person typed on the dashboard",
+      "why": "It has no device, and it is theirs.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedcopy080",
+        "from": "ws_fin0000001",
+        "to": "phones",
+        "type": "text",
+        "created_at": "2026-12-28T10:08:00Z",
+        "ticket": "t_fin14a",
+        "key": "FIN-14",
+        "body": {
+          "text": "I will pay on Friday.",
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 8
+          },
+          "by": "you",
+          "via": "dashboard",
+          "origin": {
+            "id": "m_groupfeedorig080",
+            "from": "dashboard",
+            "at": "2026-12-28T10:08:00Z"
+          },
+          "update": {
+            "kind": "note"
+          }
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy080",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:08:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "update",
+        "summary": "I will pay on Friday.",
+        "summary_source": "sender",
+        "body": {
+          "update": {
+            "kind": "note"
+          },
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 8
+          },
+          "by": "you",
+          "via": "dashboard",
+          "origin": {
+            "id": "m_groupfeedorig080",
+            "from": "dashboard",
+            "at": "2026-12-28T10:08:00Z"
+          }
+        }
+      },
+      "expect": {
+        "sender": "you",
+        "text": "I will pay on Friday.",
+        "files": [],
+        "reply": true
+      }
+    },
+    {
+      "name": "the group is done",
+      "why": "After this nobody writes there.",
+      "v1": {
+        "schema": "orch.msg/1",
+        "id": "m_groupfeedcopy090",
+        "from": "ws_fin0000001",
+        "to": "phones",
+        "type": "text",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": "t_fin14a",
+        "key": "FIN-14",
+        "body": {
+          "text": "This group is done.",
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 9
+          },
+          "by": "ws_fin0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig090",
+            "from": "ws_fin0000001",
+            "at": "2026-12-28T10:09:00Z"
+          },
+          "group_event": {
+            "kind": "closed"
+          }
+        }
+      },
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy090",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:09:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "note",
+        "summary": "This group is done.",
+        "summary_source": "sender",
+        "body": {
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_fin0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 9
+          },
+          "by": "ws_fin0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig090",
+            "from": "ws_fin0000001",
+            "at": "2026-12-28T10:09:00Z"
+          },
+          "group_event": {
+            "kind": "closed"
+          }
+        }
+      },
+      "expect": {
+        "sender": "host",
+        "text": "This group is done.",
+        "files": [],
+        "event": "closed",
+        "reply": false
+      }
+    },
+    {
+      "name": "an older workspace sends no group fields",
+      "why": "It stays a line of its ticket, under the name of the workspace that sent it.",
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy030",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:03:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "note",
+        "summary": "Found it.",
+        "summary_source": "sender",
+        "details": "It is from March.\n\nShall I scan it?"
+      },
+      "expect": null
+    },
+    {
+      "name": "a group in a form nobody here knows",
+      "why": "No group is made of it, and the line never shows as the host's own words.",
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy030",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:03:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "note",
+        "summary": "Found it.",
+        "summary_source": "sender",
+        "details": "It is from March.\n\nShall I scan it?",
+        "body": {
+          "group": {
+            "id": "grp_t_fin14a",
+            "form": 2
+          },
+          "by": "ws_hom0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig030",
+            "from": "ws_hom0000001",
+            "at": "2026-12-28T10:03:00Z"
+          }
+        }
+      },
+      "expect": null
+    },
+    {
+      "name": "a workspace that says another one started the group",
+      "why": "Only the workspace that started a group sends its lines.",
+      "item": {
+        "schema": "orch.msg/2",
+        "id": "m_groupfeedcopy030",
+        "from": "ws_fin0000001",
+        "to": "person",
+        "chat": "c_574aa701e6f9fce2",
+        "created_at": "2026-12-28T10:03:00Z",
+        "ticket": {
+          "id": "t_fin14a",
+          "owner": "ws_fin0000001",
+          "key": "FIN-14"
+        },
+        "kind": "message",
+        "subtype": "note",
+        "summary": "Found it.",
+        "summary_source": "sender",
+        "details": "It is from March.\n\nShall I scan it?",
+        "body": {
+          "group": {
+            "id": "grp_t_fin14a",
+            "host": "ws_hom0000001",
+            "title": "Pay car tax 2027",
+            "members": [
+              {
+                "ws": "ws_fin0000001",
+                "name": "Finance"
+              },
+              {
+                "ws": "ws_hom0000001",
+                "name": "Home"
+              },
+              {
+                "ws": "ws_ban0000001",
+                "name": "Bank"
+              }
+            ],
+            "seq": 3
+          },
+          "by": "ws_hom0000001",
+          "via": "helper",
+          "origin": {
+            "id": "m_groupfeedorig030",
+            "from": "ws_hom0000001",
+            "at": "2026-12-28T10:03:00Z"
+          }
+        }
+      },
+      "expect": null
+    }
+  ]
+}

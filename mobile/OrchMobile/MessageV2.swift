@@ -644,7 +644,9 @@ struct V2Fold: Codable, Equatable, Sendable {
     /// a plain note only makes a ticket the phone did not know yet appear (its chat then shows the note).
     private mutating func applyTicketNote(_ m: V2Message) {
         guard let t = Self.ownTicket(m) else { return }
-        let text = m.summary + (m.details.map { "\n\n" + $0 } ?? "")
+        // a group's line without words says nothing about the ticket: what stood there stays (ORCH-6756)
+        let wordless = m.summary == GroupLines.noText && (m.details ?? "").isEmpty
+        let text = wordless ? nil : m.summary + (m.details.map { "\n\n" + $0 } ?? "")
         if let u = m.raw["body"]?["update"]?.object {
             foldTicket(m, ticket: t, kind: u["kind"]?.string ?? "note", title: u["title"]?.string, text: text,
                        view: Self.snapshot(m.raw["body"]?["ticket_view"]), at: nil)

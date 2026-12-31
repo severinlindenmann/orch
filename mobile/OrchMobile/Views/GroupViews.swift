@@ -263,7 +263,7 @@ struct GroupListRow: View {
     }
 
     private var lastLine: Text {
-        guard let message = group.messages.last(where: { !$0.quiet && $0.event == nil && !$0.text.isEmpty }) else { return Text("Group started") }
+        guard let message = group.messages.last(where: \.showsText) else { return Text("Group started") }
         switch message.sender {
         case .host(let ws), .member(let ws), .person(let ws):
             return group.memberText(ws) + Text(": " + message.text)
