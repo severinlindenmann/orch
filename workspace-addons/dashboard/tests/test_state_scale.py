@@ -23,6 +23,13 @@ from pathlib import Path
 
 import pytest
 
+# Not at CI's fake clock (clock.yml, ORCH-6826): these measure time, no date decides them, and libfaketime 0.9.10
+# slows every clock call and can hang a child for good (ORCH-3225). Once at 22:30 the hang test outlived the job's
+# 120 s per test, which kills the worker and hides where it stood. They run at the real clock in addons.yml.
+pytestmark = pytest.mark.skipif(
+    "faketime" in os.environ.get("LD_PRELOAD", ""), reason="a timing test, not run at the fake clock"
+)
+
 N = 10_000
 HEADROOM = 1.3  # fail on more than 30 % slower than the baseline ratio
 # A start reads ticket files on several threads, the yardstick on one: on a runner with few cores the start gains
