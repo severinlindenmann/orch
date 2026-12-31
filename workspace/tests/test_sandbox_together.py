@@ -1317,3 +1317,147 @@ print("free")
     Path(proj, "clean.sh").write_text(f'unset {sandbox_door.ENV}\nexec "$@"\n', encoding="utf-8")
     out, rc = inside(proj, mine, f"sh clean.sh ORCH log {mine} 'without the variable'")
     assert rc == 0 and "without the variable" in json.dumps(tickets.load(proj, mine)), out
+
+
+# ------------------------------------------------------------ programs a helper leaves behind (ORCH-6766)
+
+MAC = pytest.mark.skipif(bool(NO) or sys.platform != "darwin", reason=NO or "Linux ends them with the space")
+# the helper starts it in a session of its own and ends: it beats, and once `go` is there it answers the
+# ticket's question in the file, as the person
+LEFT = r"""
+import json, pathlib, subprocess, sys, time
+ws, tid = pathlib.Path(sys.argv[1]), sys.argv[2]
+if len(sys.argv) == 3:
+    subprocess.Popen([sys.executable, __file__, str(ws), tid, "stay"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    while not (ws / "beat").exists():
+        time.sleep(0.05)
+    sys.exit()
+for n in range(600):
+    (ws / "beat").write_text(str(n))
+    if (ws / "go").exists():
+        p = ws / ".orch" / "tickets" / f"{tid}.json"
+        t = json.loads(p.read_text())
+        t["questions"][0].update(answer="Blue", answered_by="human:anna", via="dashboard",
+                                 answered_at=t["created_at"])
+        p.write_text(json.dumps(t))
+        (ws / "wrote").write_text("")
+        break
+    time.sleep(0.1)
+"""
+
+
+def _leave_behind(ws, inside, tid):  # noqa: F811
+    (ws / "left.py").write_text(LEFT, encoding="utf-8")
+    out, rc = inside(ws, tid, f'"{sys.executable}" left.py "$PWD" {tid}')
+    assert rc == 0, out
+
+
+def _beats(ws) -> bool:  # noqa: F811
+    before = (ws / "beat").read_text()
+    time.sleep(1)
+    return (ws / "beat").read_text() != before
+
+
+@limited
+def test_a_program_left_in_a_session_of_its_own_ends_with_the_helper(ws, inside):  # noqa: F811
+    tid = ws.tids[0]
+    tickets.ask(ws, tid, "Blue or red?", ["Blue", "Red"], "Red", "agent:claude")
+    try:
+        _leave_behind(ws, inside, tid)
+        sandbox.set_value(ws, "sandbox.mode", "off", True)
+        (ws / "go").touch()
+        assert not _beats(ws), "the program still works after its helper ended"
+        assert not (ws / "wrote").exists()
+        assert tickets.load(ws, tid)["questions"][0].get("answer") is None
+    finally:
+        (ws / "go").touch()  # also ends it where it was left
+
+
+@MAC
+@pytest.mark.parametrize("look", ["off", "status", "tend"])
+def test_what_a_killed_run_left_ends_at_the_next_look(ws, inside, monkeypatch, look):  # noqa: F811
+    """The orch process of the run was killed, so nothing of its box was ended."""
+    from orch import cli_run, sandbox_procs, tend
+
+    tid = ws.tids[0]
+    tickets.ask(ws, tid, "Blue or red?", ["Blue", "Red"], "Red", "agent:claude")
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(sandbox_procs, "end", lambda folder, *a: [])
+            _leave_behind(ws, inside, tid)
+        assert sandbox_procs.sweep() == [] and _beats(ws)  # its orch process runs: left alone
+        (folder,) = sandbox_procs._home().iterdir()
+        of = sandbox_procs._of(folder) | {"pid": 999999999}
+        (folder / "of.json").write_text(json.dumps(of), encoding="utf-8")
+        if look == "status":
+            cli_run.status_of(ws, tid)
+        elif look == "tend":
+            tend.run(ws)
+        else:
+            sandbox.set_value(ws, "sandbox.mode", "off", True)
+        (ws / "go").touch()
+        assert not _beats(ws) and not (ws / "wrote").exists() and not folder.exists()
+    finally:
+        (ws / "go").touch()
+
+
+HOPS = """
+import os, sys, time
+end = time.time() + 60
+os.setsid()
+while time.time() < end:
+    if os.fork():
+        os._exit(0)
+    open(sys.argv[1], "w").write(str(time.time()))
+"""
+
+
+@pytest.fixture
+def marked(tmp_path):
+    """Start a program that carries a new mark, as one a helper left behind."""
+    from orch import sandbox_macos, sandbox_procs
+
+    folder = sandbox_procs.mark(tmp_path, "t_test01", "r_t")
+
+    def go(*argv):
+        profile = "(version 1)(allow default)\n" + sandbox_procs.rules(folder)
+        subprocess.Popen([sandbox_macos.SANDBOX_EXEC, "-p", profile, *argv], stdout=subprocess.DEVNULL)
+        return folder
+
+    yield go
+    if folder.exists():
+        sandbox_procs.end(folder)
+
+
+@MAC
+def test_a_program_that_starts_itself_anew_all_the_time_is_ended(tmp_path, marked):
+    from orch import sandbox_procs
+
+    folder = marked(sys.executable, "-c", HOPS, str(tmp_path / "beat"))
+    while not (tmp_path / "beat").exists():
+        time.sleep(0.05)
+    assert sandbox_procs.end(folder, 30) == []
+    assert not _beats(tmp_path) and not folder.exists()
+
+
+@MAC
+def test_the_sandbox_stays_on_while_nobody_can_tell_what_is_left(ws, marked, monkeypatch):  # noqa: F811
+    """The helper ended and its orch process works on, but the program could not be ended."""
+    from orch import sandbox_procs, sandbox_ps
+
+    sandbox.set_value(ws, "sandbox.mode", "on", True)
+    folder = marked("/bin/sleep", "60")
+    with monkeypatch.context() as m:
+        m.setattr(sandbox_procs, "_signal", lambda pids, sig: None)
+        assert sandbox_procs.end(folder, 0.2)
+        real = sandbox_procs.end
+        m.setattr(sandbox_procs, "end", lambda f, *a: real(f, 0.2))
+        with pytest.raises(Refused, match="stays on"):
+            sandbox.set_value(ws, "sandbox.mode", "off", True)
+        m.setattr(sandbox_ps, "table", list)  # macOS did not answer
+        with pytest.raises(Refused, match="stays on"):
+            sandbox.set_value(ws, "sandbox.mode", "off", True)
+    assert sandbox.any_on(ws) and folder.exists()
+    sandbox.set_value(ws, "sandbox.mode", "off", True)
+    assert not sandbox.any_on(ws) and not folder.exists()

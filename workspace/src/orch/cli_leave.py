@@ -7,6 +7,7 @@ person's orch home, newest first, and keeps the person's data (tickets, settings
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -746,7 +747,11 @@ def _home_keys(root: Path) -> list[str]:
     except Refused:
         return []
     done = []
+    from orch import sandbox_procs
     from orch.workspace_move import FOLDER_KEYED
+
+    with contextlib.suppress(OSError):  # ORCH-6766: the sandbox's setting goes with them
+        sandbox_procs.sweep()
 
     key = config._perm_key(root)
     for fn in FOLDER_KEYED:
