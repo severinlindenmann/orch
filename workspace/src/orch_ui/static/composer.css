@@ -55,6 +55,9 @@
 
 /* Stop in place of Send while the helper writes (ORCH-6911): the filled square of every player */
 [data-composer-stop] .ic{fill:currentColor}
+/* a phone's one-row box with Send beside it: the square alone, so the words keep their room (its aria-label names it) */
+@media(max-width:720px){.composer-row .composer-line>[data-composer-stop]:has(~[type=submit]:not([hidden])){width:44px;padding:0;justify-content:center}
+.composer-row .composer-line>[data-composer-stop]:has(~[type=submit]:not([hidden]))>span{display:none}}
 
 [data-delivery][data-state=sending]::before{content:'';display:inline-block;width:.6em;height:.6em;margin-right:.5em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:composer-spin .8s linear infinite;vertical-align:-.05em}
 [data-delivery][data-state=sent]{color:var(--success);animation:composer-fade var(--dur-slow) ease-out}
