@@ -2141,7 +2141,8 @@ function addonTab(id) {
   if (panelOf(id) === 'repeats') {
     const add = snapshot ? null : h('button', {type:'button', className:'btn primary sm', 'data-native':'repeat'}, iconEl('plus'), 'New repeat');
     if (add) add.onclick = () => repeatsDialog(null, id);
-    return fragment(addonStatusLine(heading(addonTitle(a), a?.dashboard?.subtitle || 'Repeat work on a plan you choose.', {settings, actions:h('div', {className:'row'}, slot, add)}), id), addonHost(id));
+    return fragment(addonStatusLine(heading(addonTitle(a), a?.dashboard?.subtitle || 'Repeat work on a plan you choose.', {settings, actions:h('div', {className:'row'}, slot, add)}), id),
+      typeof ownerRepeatsNote === 'function' ? ownerRepeatsNote() : null, addonHost(id));
   }
   return fragment(addonStatusLine(heading(addonTitle(a), a?.dashboard?.subtitle || '', {settings, actions:slot}), id), addonHost(id));
 }

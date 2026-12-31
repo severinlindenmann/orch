@@ -121,6 +121,17 @@ test('Start it again of a stopped merge queue: who to ask stands there at once (
   c.ownerOnlySet(MAY);
   assert.deepEqual([again.disabled, again.hidden, again.nextElementSibling.textContent], [true, true, 'Ask the owner to start it again.']);
 });
+test('Automation says on top why its buttons are grey, and nothing to the owner (ORCH-6915)', () => {
+  const c = page({});
+  c.h = (tag, attrs, ...kids) => ({tag, attrs, kids});
+  assert.equal(c.ownerRepeatsNote(), null);
+  c.ownerOnlySet(MAY);
+  const note = c.ownerRepeatsNote();
+  assert.equal(note.kids[0].kids[0], 'Only the owner can change this page. Ask the owner.');
+  assert.equal(note.attrs.className, 'banner slim');
+  const src = fs.readFileSync(path.join(web, 'pages', 'settings.js'), 'utf8');
+  assert.match(src, /if \(panelOf\(id\) === 'repeats'\) \{[\s\S]{0,900}ownerRepeatsNote\(\) : null, addonHost\(id\)/);
+});
 test('the open add-on pages hear it too, and the page draws again with it', () => {
   const c = page({}), told = [];
   Object.assign(c, {embedFrames:() => [{contentWindow:'frame'}], postWindowWide:w => told.push(w), render:() => told.push('render')});

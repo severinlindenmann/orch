@@ -79,3 +79,7 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
 - A wide page keeps the table; a phone-width window (up to 720 px) keeps the table's card form.
 - See it: narrow the window under 900 px, or open `automation.html?room=617` and `?room=785` (the page area of a 1440
   window with the panel at 40 %, menu open and closed). The form is drawn by `narrow-rows.js` from the same rows.
+
+## Not the owner (ORCH-6915, owner's yes 31 Dec)
+
+- `automation.html?person=other`: every button is grey, and one line under the heading says why, also on a phone: "Only the owner can change this page. Ask the owner." The owner never sees the line.

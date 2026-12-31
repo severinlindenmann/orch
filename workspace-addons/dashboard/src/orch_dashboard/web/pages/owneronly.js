@@ -104,4 +104,9 @@ function ownerSettingsNote() {
   if (!ownerOnly.may) return null;
   return pageNotice({tone:'info', what:'Only the owner can change these settings.', still:'You can look at them and change your own sign-in. Ask the owner for a change.', dataKey:'settings-owner-only'});
 }
+// ORCH-6915: the page of repeats has only the owner's buttons, so one line on top says why they are grey (as Usage and Monitor)
+function ownerRepeatsNote() {
+  if (!ownerOnly.may) return null;
+  return h('div', {className:'banner slim', role:'status', 'data-key':'repeats-owner-only'}, h('p', {}, 'Only the owner can change this page. Ask the owner.'));
+}
 if (typeof module === 'object' && module.exports) module.exports = {ownerMay, OWNER_CONTROLS, OWNER_SETTINGS_OPEN};
