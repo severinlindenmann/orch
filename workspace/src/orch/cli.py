@@ -11,7 +11,7 @@ import re
 import sys
 from pathlib import Path
 
-from orch import is_record_hook
+from orch import is_record_hook, plainargs
 from orch.errors import Refused, disk_full
 from orch.lazy import lazy
 
@@ -718,19 +718,13 @@ All commands: orch --help
 """
 
 
-class _Parser(argparse.ArgumentParser):
-    """Plain-words usage errors instead of argparse's own text. No abbreviated options (`--tok` for
+class _Parser(plainargs.PlainParser):
+    """Plain-words usage errors (plainargs), plus the words only orch has. No abbreviated options (`--tok` for
     `--token`): a hand-off must see every secret option by its full name (H1)."""
-
-    _reached = None  # the parser of the last command read: `orch ticket show` when that is what was typed
 
     def __init__(self, *a, **kw):
         kw.setdefault("allow_abbrev", False)
         super().__init__(*a, **kw)
-
-    def parse_known_args(self, args=None, namespace=None):
-        _Parser._reached = self  # the top parser first, then each command below it as argparse walks down
-        return super().parse_known_args(args, namespace)
 
     def add_subparsers(self, **kw):
         # ORCH-5296: a command's parser names its subcommand as it likes (sub, space_cmd, checks_action);
@@ -740,70 +734,29 @@ class _Parser(argparse.ArgumentParser):
         return super().add_subparsers(**kw)
 
     def error(self, message):
-        import re
+        import ast
 
-        if message.startswith("unrecognized arguments:") and isinstance(_Parser._reached, _Parser):
-            # argparse reports an extra word through the top parser: name the help of the command itself
-            self.exit(2, f"{message}. Run {_Parser._reached.prog} --help.\n")
-        m = re.search(r"invalid choice: '([^']*)'", message)
-        quoted = r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""  # the value as argparse quotes it (repr)
-        opt = re.search(r"^argument (-[^\s:/]+): invalid choice: " + quoted, message)
-        if opt:  # a wrong value for an option, e.g. --status, is not a command either
-            import ast
-
+        # a wrong status, for --status: the dashboard's words map one to one to the stored ones
+        opt = re.search(r"^argument (-[^\s:/]+): invalid choice: " + plainargs.QUOTED, message)
+        if opt:
             flag, value = opt.group(1), ast.literal_eval(opt.group(2))
             choices = next((a.choices for a in self._actions if flag in a.option_strings), None) or ()
-            names = ", ".join(map(str, choices))
-            if tuple(choices) == tickets.STATUSES:  # the dashboard's words map one to one to these
+            if tuple(choices) == tickets.STATUSES:
+                names = ", ".join(tickets.STATUSES)
                 stored = {w.lower(): s for s, w in tickets.STATUS_WORDS.items()}.get(value.lower())
                 word = tickets.STATUS_WORDS.get(stored)
                 tip = f"\nThe dashboard says {word} for {stored}: {self.prog} {flag} {stored}"
                 tip = tip if stored else ""
                 self.exit(2, f'"{value}" is not a status to filter by. Choose one of: {names}.{tip}\n')
-            self.exit(2, f'"{value}" is not a value for {flag}. Choose one of: {names}.\n')
-        if m:
-            if self.prog == "orch ticket status":  # a status is a value, not a command
-                names = ", ".join(tickets.STATUSES)
-                self.exit(2, f'"{m.group(1)}" is not a ticket status. Choose one of: {names}.\n')
-            named = re.match(r"argument ([^:]+): invalid choice", message)
-            sp = next((a for a in self._actions if isinstance(a, argparse._SubParsersAction)), None)
-            if named and (sp is None or named.group(1) not in (sp.dest, sp.metavar)):
-                # a fixed-choice value of this command (orch ticket kind <id> <name>), not a command
-                takes = next(
-                    (a.choices for a in self._actions if named.group(1) in (a.dest, a.metavar) and a.choices),
-                    (),
-                )
-                names = ", ".join(map(str, takes))
-                self.exit(2, f'"{m.group(1)}" is not a value for {self.prog}. Choose one of: {names}.\n')
-            what = self.prog + " command" if self.prog != "orch" else "orch command"
-            self.exit(2, f'"{m.group(1)}" is not an {what}. Run {self.prog} --help.\n')
-        if self.prog in _EXAMPLES and "arguments are required: " in message:  # only when one is missing
+        m = re.search(r"invalid choice: '([^']*)'", message)
+        if m and not opt and self.prog == "orch ticket status":  # a status is a value, not a command
+            names = ", ".join(tickets.STATUSES)
+            self.exit(2, f'"{m.group(1)}" is not a ticket status. Choose one of: {names}.\n')
+        if not m and self.prog in _EXAMPLES and "arguments are required: " in message:  # one is missing
             self.exit(2, _EXAMPLES[self.prog] + "\n")
-        m = re.search(r"required: (.*)", message)
-        sp = next((a for a in self._actions if isinstance(a, argparse._SubParsersAction)), None)
-        if m and sp is not None and m.group(1) in (sp.dest, sp.metavar):  # a command is missing, not a value
-            if self.prog == "orch":
-                self.exit(2, START_WORDS)
-            seen: set[int] = set()  # an alias names the same command once
-            hidden = getattr(sp, "_hidden", set())
-            names = ", ".join(
-                n for n, c in sp.choices.items() if n not in hidden and not (id(c) in seen or seen.add(id(c)))
-            )
-            self.exit(
-                2, f"Say what to do: {self.prog} <command>, one of: {names}.\nMore help: {self.prog} --help\n"
-            )
-        if m:
-            usage = self.format_usage().replace("usage: ", "").strip()
-            self.exit(2, f"Missing {m.group(1)}. Usage: {usage}\nMore help: {self.prog} --help\n")
-        number = re.match(r"argument ([^:]+): invalid int value: (.+)$", message, re.S)
-        if number:  # a word where a number belongs (ORCH-6531)
-            import ast
-
-            flag = number.group(1)
-            where = f" for {flag}" if flag.startswith("-") else ""
-            wrong = ast.literal_eval(number.group(2))
-            self.exit(2, f'"{wrong}" is not a whole number{where}. Run {self.prog} --help.\n')
-        self.exit(2, f"{message}. Run {self.prog} --help.\n")
+        if not m and self.prog == "orch" and message.endswith(("required: cmd", "required: <command>")):
+            self.exit(2, START_WORDS)
+        super().error(message)
 
 
 def _drop_hidden(parser: argparse.ArgumentParser) -> None:

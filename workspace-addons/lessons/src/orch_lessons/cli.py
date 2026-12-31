@@ -10,6 +10,8 @@ import re
 import sys
 from pathlib import Path
 
+from orch.plainargs import PlainParser
+
 from . import flow, store
 from .store import Refused
 
@@ -184,7 +186,7 @@ LIMITS = f"Limits:\n  - {LIMIT_LINE}"
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="orch lessons")
+    ap = PlainParser(prog="orch lessons")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
     sub = ap.add_subparsers(dest="cmd", required=True)
 

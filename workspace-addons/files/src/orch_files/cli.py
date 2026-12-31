@@ -13,6 +13,8 @@ import sys
 import time
 from pathlib import Path
 
+from orch.plainargs import PlainParser
+
 from . import index, service
 from .server import DEFAULT_PORT, make_server
 
@@ -200,9 +202,7 @@ def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None)
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="orch files", description="Every file in this workspace, found fast."
-    )
+    parser = PlainParser(prog="orch files", description="Every file in this workspace, found fast.")
     parser.add_argument("--dir", default=os.environ.get("ORCH_ROOT") or ".")
     commands = parser.add_subparsers(dest="cmd")
     s = commands.add_parser("search", help="find files by name or by what is written in them")
