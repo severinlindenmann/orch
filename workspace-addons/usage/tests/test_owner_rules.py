@@ -4,7 +4,7 @@
 2. Model per kind of work (the account's rule narrows orch's pick, never widens it; a person's choice wins).
 3. Order is part of a temporary rule (the account goes back to its place when the rule ends).
 4. Add and remove an API credit or helper tool with one command and one click (a name, never the key).
-5. A start whose helper tool runs on a subscription waits while every subscription is at its limit.
+5. A start whose helper tool runs on a subscription waits while every subscription is full or at its stop.
 """
 
 import json
@@ -323,7 +323,9 @@ def test_every_kind_on_the_subscription_waits_when_it_is_full(cli, fake_switcher
     ans = routing.decide(ws, req(CREW(role), providers=SUB))
     assert ans["go"] is False and _answer_ok(ans)
     word = store.KIND_WORDS[routing.kind_of(req(CREW(role)))]
-    assert ans["why"].startswith(f"No room for {word}: every subscription is at its limit (first: week 100%")
+    assert ans["why"].startswith(
+        f"No room for {word}: every subscription is full or at its stop (first: week 100%"
+    )
     assert ans["until"] == "2026-11-18T19:59:59Z"
     assert [h["what"] for h in store.history(ws) if h["what"].startswith("warning")] == [
         f"warning: work for {word} waits"
@@ -354,7 +356,7 @@ def test_a_credit_skill_with_room_does_not_clear_a_waiting_helper_start(cli, fak
     assert asking.ask(ws, "reviews", "openai", known=known)["go"] is True  # the credit skill goes
     assert asking.ask(ws, "reviews")["go"] is True  # a subagent for Reviews goes on the credit too
     (row,) = [r for r in routing.needs_rows(ws) if r["id"] == "usage:no-room-reviews"]
-    assert "1 ticket waits." in row["text"] and "every subscription is at its limit" in row["text"]
+    assert "1 ticket waits." in row["text"] and "every subscription is full or at its stop" in row["text"]
     assert not any(h["what"] == "room again for Reviews" for h in store.history(ws))
     fake_switcher.answer(switcher_data(first=(50.0, 60.0)))  # the weekly reset
     assert routing.decide(ws, req(CREW("reviewer"), providers=SUB))["go"] is True

@@ -28,18 +28,18 @@ enum ConversationID: Hashable, Sendable {
 }
 
 enum TopicStatus: String, Sendable, CaseIterable {
-    case working, waitingOnYou, review, paused, backlog, done, dropped, stopped, didntWork
+    case working, waitingOnYou, review, waiting, paused, backlog, done, dropped, stopped, didntWork
     /// Short word: group headers and the info summary.
     var label: String {
         switch self {
-        case .working: "Working"; case .waitingOnYou: "Needs your OK"; case .review: "Ready for review"; case .paused: "Paused"; case .backlog: "Not started"
+        case .working: "Working"; case .waitingOnYou: "Needs your OK"; case .review: "Ready for review"; case .waiting: "Waiting"; case .paused: "Paused"; case .backlog: "Not started"
         case .done: "Done"; case .dropped: "Dropped"; case .stopped: "Stopped"; case .didntWork: "Didn't work"
         }
     }
     /// The chip words of the status workflow (PLAN-A section 5).
     var chip: String {
         switch self {
-        case .working: "Helper is working"; case .waitingOnYou: "Needs your OK"; case .review: "Ready for review"; case .paused: "Paused"; case .backlog: "Not started"
+        case .working: "Helper is working"; case .waitingOnYou: "Needs your OK"; case .review: "Ready for review"; case .waiting: "Waiting"; case .paused: "Paused"; case .backlog: "Not started"
         case .done: "Done"; case .dropped: "Dropped"; case .stopped: "Stopped"; case .didntWork: "Didn't work"
         }
     }
@@ -48,6 +48,7 @@ enum TopicStatus: String, Sendable, CaseIterable {
         case .needsYou: self = .waitingOnYou
         case .working: self = .working
         case .review: self = .review
+        case .waiting: self = .waiting
         case .paused: self = .paused
         case .backlog: self = .backlog
         case .done: self = t.view?.status == "dropped" ? .dropped : t.kind == "failure" ? .didntWork : (t.kind == "stopped" ? .stopped : .done)
@@ -60,16 +61,18 @@ enum Receipt: Equatable, Sendable {
     case queued               // clock: still on the phone
     case sent                 // ✓ the relay stored it
     case delivered            // ✓✓ the workspace has it (delivered_at)
-    case started              // ✓✓ + "Started": an ack/working update names it (reply_to)
-    case failed(String)       // "Not sent" + NotSentNote's safe recovery sentence (never the relay's text); Retry / Discard
+    case started              // ✓✓ + "Started": an ack/working update names it (reply_to); in General only "working": the helper has it
+    case read                 // ✓✓ General: a helper read it, and is not on it any more (ORCH-6216)
+    case failed(String)       // "Not sent" + NotSentNote's safe recovery sentence (never the relay's text); Try again / Discard
     var ticks: Int {
-        switch self { case .queued, .failed: 0; case .sent: 1; case .delivered, .started: 2 }
+        switch self { case .queued, .failed: 0; case .sent: 1; case .delivered, .started, .read: 2 }
     }
 }
 
 struct ConvItem: Identifiable, Equatable, Sendable {
     enum Side: Sendable { case me, them }
-    enum Kind: Sendable { case message, question, command, request }
+    /// `accepted`: this phone's Accept of a result, one quiet line and no bubble (ORCH-6358).
+    enum Kind: Sendable { case message, question, command, request, accepted }
     let id: String
     /// ISO time; sorts the conversation. Queued items use their creation time.
     let at: String
@@ -99,7 +102,11 @@ struct ConvItem: Identifiable, Equatable, Sendable {
     /// Show the play button: `speak` set and the setting is not `never`, or the setting is `always`.
     var canPlay: Bool = false
     var replyTo: String? = nil
+    /// The helper's first ticket chat line after the person's own: an answer to it, so it counts as unread.
+    var answersMe: Bool = false
     var receipt: Receipt? = nil
+    /// The newest text of this phone in General: its state is written out next to the ticks.
+    var receiptWord = false
     /// With receipt .started: when the workspace last acked or picked up this text (the General "is working…" line times out from here).
     var workingSince: String? = nil
     /// Phone texts: the client_id (also the id of an outbox item).
@@ -195,6 +202,8 @@ struct ConversationInputs: Sendable {
     /// Every question seen, answered or not.
     var questions: [Question] = []
     var answers: [String: String] = [:]
+    /// What this phone answered to results (question or request id -> words and time, ORCH-6358).
+    var ownReviews: [String: OwnReview] = [:]
     var outbox: [OutboxItem] = []
     var speak: PhoneSettings.Speak = .auto
     var now: Date = Date()
@@ -205,15 +214,23 @@ struct ConversationInputs: Sendable {
     /// Requests and notes a workspace sent to its person through the feed (§12.1).
     var requests: [RequestCard] = []
     var notes: [V2Message] = []
+    /// News not seen yet by chat key, from the relay (ORCH-5921): the ticket stays unread until it was seen.
+    var news: [String: Int] = [:]
+    /// "<workspace>|<ticket>" of every Space's chat (ORCH-4228): it is in its Space, never a row among the chats.
+    var spaceChats: Set<String> = []
 }
 
 extension ReadState {
     func unread(_ chat: String, in items: [ConvItem]) -> Int {
-        let s = seen[chat] ?? "", topic = chat.hasPrefix("t:")
-        return items.filter {
-            let unread = !topic && $0.seq != nil ? $0.seq! > sequenceRead(chat) : $0.at > s
+        items.filter(unreadTest(chat)).count
+    }
+    /// Is this message of the chat unread, by the marks as they are now?
+    func unreadTest(_ chat: String) -> (ConvItem) -> Bool {
+        let s = seen[chat] ?? "", topic = chat.hasPrefix("t:"), sequence = sequenceRead(chat)
+        return {
+            let unread = !topic && $0.seq != nil ? $0.seq! > sequence : $0.at > s
             return $0.incoming && $0.question?.isMakeTicket != true && unread && Self.counts($0, topic: topic)
-        }.count
+        }
     }
     /// Keep sequence marks in the existing persisted read state, alongside legacy timestamp marks.
     func sequenceRead(_ chat: String) -> Int { Int(seen["seq:" + chat] ?? "") ?? 0 }
@@ -229,7 +246,7 @@ extension ReadState {
     static func counts(_ item: ConvItem, topic: Bool) -> Bool {
         guard item.unreadEligible else { return false }
         guard topic, item.kind == .message else { return true }
-        return item.label != nil || item.replyTo != nil || item.typedName || item.senderWs != nil
+        return item.label != nil || item.replyTo != nil || item.answersMe || item.typedName || item.senderWs != nil
     }
     static func generalKey(_ ws: String) -> String { "g:" + ws }
     static func key(_ id: ConversationID) -> String {
@@ -248,6 +265,10 @@ enum ConversationBuilder {
         var keyOfPhoneText: [String: String] = [:]
         /// phone text id -> time of its latest ack / working reply ("Working" receipt)
         var startedAt: [String: String] = [:]
+        /// phone text id -> time of its latest working reply alone: a helper has read it (General, ORCH-6216)
+        var workingAt: [String: String] = [:]
+        /// phone text ids a workspace text answers
+        var answered = Set<String>()
         /// "<workspace>|<ticket>" -> time of the latest message that says no agent works on it now: a result, failure or
         /// stopped update, or a snapshot with running false. A "Working" receipt older than that is over (owner 8 Nov, IMG_6624).
         var endedAt: [String: String] = [:]
@@ -256,6 +277,8 @@ enum ConversationBuilder {
         var receiptDay: [String: (at: String, day: String)] = [:]
         /// "<workspace>|<phone text id>" -> the workspace's newest "Sorted for you" line about it (ORCH-3430).
         var sorted: [String: (at: String, line: SortedLine)] = [:]
+        /// phone text ids the workspace answered with "not accepted" (ORCH-6737): no topic starts from them
+        var refused = Set<String>()
     }
 
     /// Everything one conversation draws from, sorted into conversations in one pass over the inputs (ORCH-3276): the
@@ -269,6 +292,8 @@ enum ConversationBuilder {
         var listed: [String: Set<String>] = [:]
         var outbox: [ConversationID: [OutboxItem]] = [:]
         var questions: [ConversationID: [Question]] = [:]
+        /// The review rounds of a ticket: never a card in the chat, only what this phone answered (ReviewRules.trace).
+        var reviews: [ConversationID: [Question]] = [:]
         /// "<workspace>|<ticket>" -> the first ticket with that key.
         var tickets: [String: Ticket] = [:]
         var commands: [ConversationID: [CommandCard]] = [:]
@@ -300,8 +325,12 @@ enum ConversationBuilder {
             }
         }
         for o in d.outbox where o.kind == .send { p.outbox[outboxConversation(o), default: []].append(o) }
-        for q in d.questions where !q.isReview {
+        for q in d.questions {
             let w = q.message.from
+            if q.isReview {
+                if let t = q.message.ticket { p.reviews[.topic(workspace: w, ticket: t), default: []].append(q) }
+                continue
+            }
             let id: ConversationID = q.message.ticket.map { .topic(workspace: w, ticket: $0) } ?? .general(workspace: w)
             p.questions[id, default: []].append(q)
         }
@@ -310,11 +339,14 @@ enum ConversationBuilder {
             if p.tickets[t.workspace + "|" + id] == nil { p.tickets[t.workspace + "|" + id] = t }
             p.workspaceTickets[t.workspace, default: []].append(t)
         }
-        for c in d.commands { p.commands[V2Place.conversation(c, workspaces: p.known), default: []].append(c) }
+        for c in d.commands where !c.isStop { p.commands[V2Place.conversation(c, workspaces: p.known), default: []].append(c) }
         for r in d.requests { p.requests[V2Place.conversation(r.message, workspaces: p.known), default: []].append(r) }
         for n in d.notes where !n.isQuietUpdate { p.notes[V2Place.conversation(n, workspaces: p.known), default: []].append(n) }
         return p
     }
+
+    /// The start of the reply to a text the workspace did not accept (orch onesend.NOT_ACCEPTED).
+    private static let notAccepted = "The workspace did not accept it"
 
     private static func isReceipt(_ m: TextMessage) -> Bool {
         guard let k = m.body.update?.kind else { return false }
@@ -337,7 +369,10 @@ enum ConversationBuilder {
                 let k = "\(pm.workspaceId)|\(t)"
                 if m.createdAt > (ix.endedAt[k] ?? "") { ix.endedAt[k] = m.createdAt }
             }
+            if m.ticket == nil, m.body.update == nil, let r = m.replyTo, m.body.text.hasPrefix(notAccepted) { ix.refused.insert(r) }
+            if m.body.update == nil, !m.body.isSilentResult, let r = m.replyTo { ix.answered.insert(r) }
             guard isReceipt(m), let r = m.replyTo else { continue }
+            if m.body.update?.kind == "working", m.createdAt > (ix.workingAt[r] ?? "") { ix.workingAt[r] = m.createdAt }
             if let day = m.body.day {
                 let k = pm.workspaceId + "|" + r
                 if ix.receiptDay[k].map({ m.createdAt > $0.at }) ?? true { ix.receiptDay[k] = (m.createdAt, day) }   // ties: the first one, like max(by:)
@@ -349,6 +384,7 @@ enum ConversationBuilder {
         for n in d.notes where n.isQuietUpdate {
             guard let r = n.replyTo, let k = n.updateKind, k == "ack" || k == "working" else { continue }
             if n.createdAt > (ix.startedAt[r] ?? "") { ix.startedAt[r] = n.createdAt }
+            if k == "working", n.createdAt > (ix.workingAt[r] ?? "") { ix.workingAt[r] = n.createdAt }
             if k == "ack", let t = n.ticketId, ix.ticketOfPhoneText[r] == nil { ix.ticketOfPhoneText[r] = t }
         }
         // a question on the ticket: the work waits for the owner ("Needs you"), so the text is no longer "Working"
@@ -383,6 +419,7 @@ enum ConversationBuilder {
         let m = pm.message, ws = pm.workspaceId
         if pm.fromPhone {
             if let t = m.ticket { return .topic(workspace: ws, ticket: t) }
+            if ix.refused.contains(pm.id) { return .general(workspace: ws) }   // next to the reason, never "Starting topic…"
             if m.body.general == true { return .general(workspace: ws) }   // stays in General; the topic it started also shows it first (items)
             if let t = ix.ticketOfPhoneText[pm.id] { return .topic(workspace: ws, ticket: t) }
             // ORCH-3546: an extra take sent before the ack belongs to the new topic it names, never a second one
@@ -394,6 +431,8 @@ enum ConversationBuilder {
         }
         // Team chat step 2: a quiet group copy of a message in the ticket's group (members' talk) belongs in the ticket chat.
         if let t = m.ticket, isGroupTalk(pm, ticket: t) { return .topic(workspace: ws, ticket: t) }
+        // what the group did (somebody joined, a task moved) has no words of its own: only the group shows it
+        if m.body.group != nil, m.body.text.isEmpty, m.body.sharedFiles?.isEmpty != false { return nil }
         if let k = m.body.update?.kind, !["result", "failure", "stopped"].contains(k) { return nil }   // ack, working, note, question
         if let t = m.ticket { return .topic(workspace: ws, ticket: t) }
         if m.body.general != true, let r = m.replyTo, let t = ix.ticketOfPhoneText[r] { return .topic(workspace: ws, ticket: t) }
@@ -409,6 +448,13 @@ enum ConversationBuilder {
     }
 
     private static func receipt(_ pm: PhoneMessage, _ ix: Index) -> Receipt {
+        // General (ORCH-6216): "Got it" comes from the computer, before any helper runs, so it means delivered. Only
+        // "working" (a helper took the text) or an answer to it means read.
+        if pm.message.body.general == true, pm.message.ticket == nil {
+            if ix.workingAt[pm.id] != nil { return ix.answered.contains(pm.id) ? .read : .started }
+            if ix.answered.contains(pm.id), !ix.refused.contains(pm.id) { return .read }
+            return pm.deliveredAt != nil || ix.startedAt[pm.id] != nil ? .delivered : .sent
+        }
         if isWorking(pm, ix) { return .started }
         if ix.startedAt[pm.id] != nil { return .delivered }   // picked up, and the work on it has ended since
         return pm.deliveredAt != nil ? .delivered : .sent
@@ -418,7 +464,9 @@ enum ConversationBuilder {
 
     private static func bubble(_ pm: PhoneMessage, _ ix: Index, _ d: ConversationInputs, chat: Bool = false) -> ConvItem {
         let m = pm.message, b = m.body
-        var item = ConvItem(id: pm.id, at: m.createdAt, side: chat ? ChatDay.side(by: b.by, via: b.via, fromPhone: pm.fromPhone) : (pm.fromPhone ? .me : .them), text: b.text, attachments: b.attachments, voice: b.voice,
+        // General, and a line of this ticket's group: what the person typed on the dashboard is theirs, never the workspace's
+        let theirs = chat || (!pm.fromPhone && b.group?.host == pm.workspaceId)
+        var item = ConvItem(id: pm.id, at: m.createdAt, side: theirs ? ChatDay.side(by: b.by, via: b.via, fromPhone: pm.fromPhone) : (pm.fromPhone ? .me : .them), text: b.text, attachments: b.attachments, voice: b.voice,
                             location: b.location, feedback: b.feedback)
         if chat {
             item.by = b.by; item.day = b.day
@@ -430,12 +478,16 @@ enum ConversationBuilder {
             item.senderWs = from
         }
         item.originId = b.origin?.id
+        if !pm.fromPhone, let shared = b.sharedFiles, b.group?.host == pm.workspaceId {   // the files of a group's line open here too
+            item.artifacts = (b.ticketView?.attachments ?? []).filter { shared.contains($0.blobId ?? "") }
+        }
+        if !pm.fromPhone, !chat, item.side == .me { item.receipt = .delivered }
         if !pm.fromPhone, b.update?.kind == "result" { item.artifacts = b.ticketView?.attachments ?? [] }
         if !pm.fromPhone { item.canPlay = d.speak == .always || (b.speak != nil && d.speak != .never) }
         if pm.fromPhone {
             if let s = ix.sorted[pm.workspaceId + "|" + pm.id] { item.sorted = s.line; item.sortedAt = s.at }
             item.receipt = receipt(pm, ix); item.clientId = pendingKey(pm)
-            if item.receipt == .started { item.workingSince = ix.startedAt[pm.id] }
+            if item.receipt == .started { item.workingSince = chat ? ix.workingAt[pm.id] : ix.startedAt[pm.id] }
         }
         return item
     }
@@ -476,17 +528,26 @@ enum ConversationBuilder {
         let ix = p.ix
         var out: [ConvItem] = []
         let chat: Bool = if case .general = id { true } else { false }
-        for pm in p.messages[id] ?? [] { out.append(bubble(pm, ix, d, chat: chat)) }
+        for pm in (p.messages[id] ?? []).reversed() { out.append(bubble(pm, ix, d, chat: chat)) }   // the list is newest first
         let listed = p.listed[id.workspace] ?? []
         for o in p.outbox[id] ?? [] where !listed.contains(o.clientId) {
             out.append(queuedBubble(o))
         }
+        let rounds = p.reviews[id] ?? []
+        for q in rounds {
+            // the workspace has it once the ticket left this round
+            let here = !rounds.contains { $0.message.createdAt > q.message.createdAt } && id.ticket.flatMap { p.ticket(id.workspace, $0) }.map { TopicStatus($0) == .review } == true
+            if let own = ReviewRules.trace(q, own: d.ownReviews[q.id], outbox: d.outbox, waits: here) { out.append(own) }
+        }
+        for r in p.requests[id] ?? [] { if let own = ReviewRules.trace(r, own: d.ownReviews[r.id]) { out.append(own) } }
+        let texts = out.count
         for q in p.questions[id] ?? [] {
             var item = ConvItem(id: q.id, at: q.message.createdAt, side: .them, kind: .question, text: q.message.body.text)
             item.question = q; item.answer = d.answers[q.id]
             out.append(item)
         }
         if case .topic(let ws, let t) = id { out += chatLines(p.ticket(ws, t), shown: out) }
+        out = ReviewRules.withoutDoubles(out)
         for c in p.commands[id] ?? [] {
             var item = ConvItem(id: c.id, at: c.message.createdAt, side: .them, kind: .command, text: c.title)
             item.command = c
@@ -499,11 +560,17 @@ enum ConversationBuilder {
         }
         for n in p.notes[id] ?? [] {
             let details = n.details.map { "\n\n" + $0 } ?? ""
-            var item = ConvItem(id: n.id, at: n.createdAt, side: .them, text: n.summary + details)
+            let writer = n.groupWriter
+            var item = ConvItem(id: n.id, at: n.createdAt, side: writer == "you" ? .me : .them, text: n.summary + details)
+            if writer == "you" { item.receipt = .delivered } else { item.senderWs = writer }
             if case .general = id { item.unreadEligible = n.seq != nil; item.seq = n.seq }
             out.append(item)
         }
-        out.sort { ($0.at, $0.id) < ($1.at, $1.id) }
+        // Of the same second: the texts first, in the order they were written (ORCH-5844: their ids are random), the rest by id.
+        out = out.enumerated().sorted { a, b in
+            if a.element.at != b.element.at { return a.element.at < b.element.at }
+            return min(a.offset, b.offset) < texts ? a.offset < b.offset : a.element.id < b.element.id
+        }.map(\.element)
         if let cut = d.erased[ReadState.key(id)] { out.removeAll { $0.at <= cut } }
         if case .topic = id {
             let review = id.ticket.flatMap { p.ticket(id.workspace, $0) }.map { TopicStatus($0) == .review } ?? false
@@ -522,11 +589,14 @@ enum ConversationBuilder {
         guard let t = ticket else { return [] }
         let ids = Set(shown.map(\.id) + shown.compactMap(\.originId))
         var out: [ConvItem] = []
+        var asked = false   // the person wrote last: the helper's next line answers them (a ticket line names no reply)
         for line in t.view?.historyTail ?? [] where line.chat {
             guard let at = line.at, !line.text.isEmpty else { continue }
-            if let mid = line.messageId, ids.contains(mid) { continue }
             let person = (line.role ?? "").lowercased() == "person"
             let side: ConvItem.Side = person && line.name == nil ? .me : .them
+            let answers = asked && !person
+            asked = side == .me || (asked && person)
+            if let mid = line.messageId, ids.contains(mid) { continue }
             // An old line without an id: shown once when the phone already has the same text from the same side.
             if line.messageId == nil, shown.contains(where: { $0.side == side && $0.text == line.text }) { continue }
             var item = ConvItem(id: line.messageId ?? ("chat-" + line.id), at: at, side: side, text: line.text)
@@ -535,6 +605,7 @@ enum ConversationBuilder {
                 else { item.sender = line.by.flatMap { $0.isEmpty ? nil : $0 } }
             }
             if side == .me { item.receipt = .delivered }
+            item.answersMe = answers
             out.append(item)
         }
         return out
@@ -578,7 +649,7 @@ enum ConversationBuilder {
     static func topics(workspace ws: String, _ d: ConversationInputs, read: ReadState) -> [TopicSummary] { topics(workspace: ws, d, read: read, prepare(d)) }
     static func topics(workspace ws: String, _ d: ConversationInputs, read: ReadState, _ p: Prepared) -> [TopicSummary] {
         var out: [TopicSummary] = []
-        for t in p.workspaceTickets[ws] ?? [] {
+        for t in p.workspaceTickets[ws] ?? [] where !d.spaceChats.contains(ws + "|" + t.ticket!) {
             let id = ConversationID.topic(workspace: ws, ticket: t.ticket!)
             let its = items(id, d, p)
             if its.isEmpty, d.erased[ReadState.key(id)] != nil { continue }   // deleted on this phone, nothing new since
@@ -586,7 +657,7 @@ enum ConversationBuilder {
             // Activity includes every item and the latest ticket update, independent of the preview selection.
             let lastAt = [its.last?.at, t.at].compactMap { $0 }.max()
             out.append(TopicSummary(id: id, title: t.displayTitle, key: t.key, status: TopicStatus(t), lastLine: last?.preview ?? t.text,
-                                    lastAt: lastAt, unread: read.unread(ReadState.key(id), in: its), isStarting: false, ticket: t))
+                                    lastAt: lastAt, unread: max(read.unread(ReadState.key(id), in: its), d.news[ReadState.key(id)] ?? 0), isStarting: false, ticket: t))
         }
         // New topics that are not acked yet (stored or still queued).
         let ix = p.ix
@@ -607,7 +678,7 @@ enum ConversationBuilder {
     }
 
     private static func startingSummary(_ id: ConversationID, text: String, at: String) -> TopicSummary {
-        TopicSummary(id: id, title: text.isEmpty ? "New topic" : String(text.prefix(60)), key: nil, status: .working, lastLine: "Getting started…", lastAt: at, unread: 0, isStarting: true, ticket: nil)
+        TopicSummary(id: id, title: text.isEmpty ? "New ticket" : String(text.prefix(60)), key: nil, status: .working, lastLine: "Getting started…", lastAt: at, unread: 0, isStarting: true, ticket: nil)
     }
 
     static func general(workspace ws: String, _ d: ConversationInputs, read: ReadState) -> ConversationSummary { general(workspace: ws, d, read: read, prepare(d)) }
@@ -627,7 +698,8 @@ enum ConversationBuilder {
     static func summary(of w: Workspace, _ d: ConversationInputs, read: ReadState, _ p: Prepared) -> WorkspaceSummary {
         WorkspaceSummary(workspace: w, presence: w.presence(now: d.now), general: general(workspace: w.id, d, read: read, p),
                          topics: topics(workspace: w.id, d, read: read, p),
-                         openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count)
+                         openQuestions: ChatsRowRules.openQuestions(d.questions, answers: d.answers, workspace: w.id).count
+                             + p.requests.reduce(0) { n, place in place.key.workspace == w.id ? n + place.value.filter(\.needsOK).count : n })
     }
     static func order(_ summaries: [WorkspaceSummary]) -> [WorkspaceSummary] { summaries.sorted { ($0.lastAt ?? "") > ($1.lastAt ?? "") } }
 }
@@ -644,8 +716,12 @@ struct WorkspaceSummaryKey: Equatable {
     /// Read marks and phone-local deletes whose chat key names this workspace.
     var read: [String: String] = [:]
     var erased: [String: String] = [:]
+    /// Unseen news whose chat key names this workspace.
+    var news: [String: Int] = [:]
     var commands: [CommandCard] = []
     var requests: [RequestCard] = []
+    /// How many of `requests` still need the person's OK: one that expires changes the key by the clock alone.
+    var needsOK = 0
     var notes: [V2Message] = []
     /// Shared by all: which workspaces are known (V2 placement) and the read-aloud setting.
     var known: [String] = []
@@ -664,9 +740,11 @@ struct WorkspaceSummaryKey: Equatable {
         for o in d.outbox where keys[o.workspace] != nil { keys[o.workspace]!.outbox.append(o) }
         for c in d.commands { let ws = V2Place.conversation(c, workspaces: knownSet).workspace; keys[ws]?.commands.append(c) }
         for r in d.requests { let ws = V2Place.conversation(r.message, workspaces: knownSet).workspace; keys[ws]?.requests.append(r) }
+        for (w, k) in keys { keys[w]!.needsOK = k.requests.filter(\.needsOK).count }
         for n in d.notes { let ws = V2Place.conversation(n, workspaces: knownSet).workspace; keys[ws]?.notes.append(n) }   // receipts too: they move the ticks
         for (k, v) in read.seen { if let w = workspace(ofChatKey: k) { keys[w]?.read[k] = v } }
         for (k, v) in d.erased { if let w = workspace(ofChatKey: k) { keys[w]?.erased[k] = v } }
+        for (k, v) in d.news { if let w = workspace(ofChatKey: k) { keys[w]?.news[k] = v } }
         return keys
     }
 
@@ -699,12 +777,13 @@ struct WorkspaceSummaryKey: Equatable {
             }) { keys[w]?.commands = s }
             for (w, s) in requests.slices(of: Placed(items: d.requests, known: known), split: { p in
                 let set = Set(p.known); return Self.group(p.items) { V2Place.conversation($0.message, workspaces: set).workspace }
-            }) { keys[w]?.requests = s }
+            }) { keys[w]?.requests = s; keys[w]?.needsOK = s.filter(\.needsOK).count }
             for (w, s) in notes.slices(of: Placed(items: d.notes, known: known), split: { p in
                 let set = Set(p.known); return Self.group(p.items) { V2Place.conversation($0, workspaces: set).workspace }
             }) { keys[w]?.notes = s }
             for (w, s) in read.slices(of: seen.seen, split: Self.groupChatKeys) { keys[w]?.read = s }
             for (w, s) in erased.slices(of: d.erased, split: Self.groupChatKeys) { keys[w]?.erased = s }
+            for (k, v) in d.news { if let w = WorkspaceSummaryKey.workspace(ofChatKey: k) { keys[w]?.news[k] = v } }   // at most 200
             return keys
         }
         private static func group<E>(_ items: [E], by ws: (E) -> String) -> [String: [E]] {

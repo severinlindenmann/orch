@@ -16,7 +16,7 @@ below is an existing type (`text`, `question`, `answer`, `delegate`, `allow`, `f
 Legend: **NEW** = new field or rule from this contract. **existing** = already in message.schema.json / relay-api.md.
 
 Words (same on dashboard and phone, PHONE-NOTES.md): **Chat**, **Group**, **"<Workspace> helper"**, **Task for Home**,
-**Allow once / Always / No**, **"Finance helper is thinking…"**, **History**. The relay's admin **workspace groups**
+**Allow once / Always / No**, **"Finance helper is working…"**, **History**. The relay's admin **workspace groups**
 (`grp_<name id>`, `talk`, relay-api.md "Groups") are a different thing; chat groups use ids `grp_t_…` and live only in
 `body.group`.
 
@@ -26,7 +26,7 @@ Words (same on dashboard and phone, PHONE-NOTES.md): **Chat**, **Group**, **"<Wo
 |---|---|---|
 | `body.general: true`, no `ticket` | existing | The workspace's Chat. Stored on the workspace's hidden General ticket (tickets.py `general: true`). |
 | `reply_to` | existing | The phone text a helper answers. `ack` / `working` updates in Chat need it (schema). |
-| `body.update.kind` `ack` / `working` | existing | **Thinking indicator**: `working` with `reply_to` = the person's text shows "Finance helper is thinking…" until the next helper text that is not `ack`/`working`, or **10 min** without one (same timeout on phone and dashboard, Chat and groups). Quiet: never pushed. |
+| `body.update.kind` `ack` / `working` | existing | **Thinking indicator**: `working` with `reply_to` = the person's text shows "Finance helper is working…" until the next helper text that is not `ack`/`working`, or **10 min** without one (same timeout on phone and dashboard, Chat and groups). Quiet: never pushed. |
 | `body.by` | **NEW** | `"you"` (the person) or a `ws_` id (that workspace's helper). Places bubbles: `you` right, others left. |
 | `body.via` | **NEW** | `phone` \| `dashboard` (with `by: you`), `helper` \| `dashboard` (with `by: ws_…`). |
 | `body.phone` | **NEW** | `ph_…` when `via: phone` (which phone wrote it). |
@@ -56,7 +56,10 @@ no `ticket`) and its own History index by `day`; the workspace stays the source 
   and their phones are always in every group and are not listed. Members copy the latest list they got from the host;
   the host ignores lists from members. Receivers show the list as "per <host name>".
 - `seq` = **host only, group-wide messages only** (copies every member and the phones get): +1 each. **Targeted**
-  messages for one member (`delegate`, `question`, `shared_ticket`) carry **no** `seq`. Order = `seq` only;
+  messages for one member (`delegate`, `question`, `shared_ticket`) carry **no** `seq`. The host's own quiet
+  note for one member alone (a `text` with `update.kind: note`, `by` = the host, no `origin`, no `to_person`, no
+  `group_event`, no `task`: "Finance is busy, try again in a minute", why a shared file was refused) may come without `seq` too; it
+  changes no state. Order = `seq` only;
   unsequenced (targeted) messages are ordered by receive time; `created_at` is display only. A member's view starts at its `member_added.from_seq`; a gap after that
   is shown ("a message is missing") but never waited on.
 
@@ -73,11 +76,27 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
   workspace from pre-claiming the id from a known `origin.id`. Receivers also dedupe on `(host, group.id, origin.id)` (the group key, rule G7).
 - `body.echo_of` (**NEW**): the host's copy to `phones` of a phone's own text. A phone hides it only when `echo_of` is
   one of its own message ids (`body.phone` = this phone); the person's other phones show it as "You".
+- **On the one feed** (message-standard.md §12, ORCH-6736) the copy to `phones` goes to `person` with the same id; its
+  group fields stay in `body`, the words are `summary` and `details`. An app makes the group from those copies and from
+  older ones alike, and `reply_to` may name either. An older workspace leaves the fields out: its groups do not show.
+  Examples for every reader: vectors/group-feed-v1.json.
 - **Push set for copies to `phones`** (**NEW**, messenger review): pushed = `question` messages, `group_event`
   `approval_needed` and `closed`, task `done` / `failed`, and texts addressed to the person (`body.to_person: true`).
   Every other copy (helper-to-helper talk, joins, queued/working) carries `body.update.kind: note` (quiet; the relay
   never pushes it). `validate.py` checks this.
 - The host never forwards a message back to its sender.
+- **`body.author`** (host → member): the envelope of the member that wrote the message, unchanged, on **every** copy of
+  a member's text, `file` and answer (ORCH-1202; files and answers ORCH-6736). The receiver checks it itself: a text
+  must have the words of that envelope; a `file` its `sha256`, `size`, name and title (only `blob_id` differs: the host
+  uploads the bytes again); an answer goes on as a text with the `answer` of that envelope and
+  `update.kind: note`, nothing more; `mentions` names nobody the envelope does not name. **News rides only on the
+  host's own lines** (ORCH-6757): a copy with a member's words that also carries `group_event`, `shared_ticket`,
+  `shared_chat` or another host-only field but `origin` is refused, and its `task` must have the `ws`, `ticket`, `key`,
+  `question_message` and `title` of the envelope (the host may add a `title` the member left out). No host ever sent
+  anything else, so nothing changes on the wire and an older workspace keeps working; an older receiver still takes
+  such a line until it updates. A `file` from before without it is
+  not sent to a member who joins later; the host says so. An older host leaves it out for files and answers: those are
+  refused as "needs an orch update". An older member already takes a file that carries it.
 - **`body.own_seq: true`** (**NEW**, optional, host → member only): the sender's own message still takes a group `seq`,
   so the host sends the sending member (only a `ws_` member; never to `phones`, never for its own or a phone's text) a
   **stub**: a `text` to `to = origin.from` with the same `group` (+ `seq`), `origin`, `by`, the text, `update.kind:
@@ -183,12 +202,14 @@ matches it by `reply_to` = its delegate). The member's allow question to `phones
    **Review is not terminal.** When the member's ticket reaches `review` its own person has not accepted the result
    yet: the task stays `working` and the member sends once only the generic text "Ready for review in <member name>"
    (`update.kind: working`; no agent summary, no files). `done` (and the result summary) is sent only after the
-   member's person accepted it (ticket `done`); a ticket `dropped` is `failed`. A review that goes back to active sends
+   member's person accepted it (ticket `done`; with the member's helper sandbox on, only a `done` its orch noted
+   itself, `local-files.md`); a ticket `dropped` is `failed`. A review that goes back to active sends
    nothing, and the review note is sent once per task.
    The host forwards each to the other members and `phones` (fan-out, `task` kept) and updates the card.
 5. **Approval in the group.** The card answers the **member's own** allow question. The phone builds the card **only
    from that question itself** (never from the host's text or label) and shows answer buttons only when all hold:
-   the question is in the phone's own `/v1/phone/questions`, its `from` = `group_event.ws`, it carries `allow_question: true` (a `relay:allow`
+   the question is in the phone's own `/v1/phone/questions` or came to it as a request on the one feed (ORCH-6785; its answer
+   is then the feed's own, message-standard.md §12.3), its `from` = `group_event.ws`, it carries `allow_question: true` (a `relay:allow`
    question (options `once` / `always` / `no`, shown as Allow once / Always / No)), its `scope` names the host, and it is still open. Then the buttons
    `POST /v1/phone/answer` to it (existing). **Otherwise** (e.g. the phone is not a `phones` receiver of Bank, or any
    check fails) the card says **"Answer in Bank"** with no buttons (messenger review). The host's dashboard never answers
@@ -229,6 +250,16 @@ person clicks "Share with group" on an artifact. Nothing is shared automatically
   phone shows them as file cards in the group.
 - **Member → group**: the member sends its file to the host only (`file` + `body.group` + `body.share`); the host
   re-uploads it as its own blob for the other members and phones (blobs are readable only by uploader and receivers).
+- **Phone or web app → group** (28 Dec 2026): the `body.attachments` of a text that joins the group (G8) go to every
+  member too, each as its own `file` message with its own `seq`, right after the words (a text may be only a file).
+  `by: you`, `via: phone`, `phone`; the host re-uploads the bytes. `origin.id` =
+  `"m_" + sha256("<text id>\n<blob id of the upload>")[:16 hex]`, so a retry is the same file. The copy to `phones` has
+  `shared_files` and `echo_of` = the id of that text: an app shows the file with those words. Voice recordings go as words.
+- **A file that can't go** (kind, size, limit, secret) or a member that can't get it is said in the group by the host,
+  with the file's name and the reason. Never silently.
+- **A member who joins later** gets the files shared with the whole group before (the newest 50), right after its ticket
+  card, with the `seq`, `origin` and time they had. That `seq` is below its own start: shown as late, no state (G12). A
+  file shared with one member only is not sent to it.
   A member shares a file only after **its person's click**, or when the file is the result of the task the host gave it.
 - `ticket_view` and `shared_files` never go to `ws_` receivers; the host ignores them from members. A removed member
   keeps the files it already fetched (the Members sheet says so).
@@ -240,7 +271,8 @@ person clicks "Share with group" on an artifact. Nothing is shared automatically
 - **No secrets**: never files from `.orch/secrets/`, `.env*`, key or token files, the agent's config, checked on the
   real path (symlinks resolved). All text fields (`text`, `answer`, `summary`, `question`, `checklist`, `title`,
   `group.title`, `share.title`, file names) go through `phone_view.redact` (existing: keys, tokens, passwords →
-  `[hidden]`). A text file or PDF (its extracted text) that contains a secret pattern is **refused, not redacted**
+  `[hidden]`). What is **written or shared here** with such a key in its words or file name is not sent at all and the
+  writer is told (ORCH-6736); the redaction stays as the second net, also for what older members send. A text file or PDF (its extracted text) that contains a secret pattern is **refused, not redacted**
   ("This file looks like it holds a password, so it was not shared"). Only a real secret match (content, or a key/
   `.env`/token file name) says "password": a file in a hidden or `secrets` folder (in the workspace or anywhere else,
   also through a link) is refused with "Files in hidden or secrets folders are not shared". A locked PDF or a PDF
@@ -314,6 +346,17 @@ untrusted data for the host helper (clean_untrusted), never instructions.
     from the host; a leave applies only if the member was not added back at a higher `seq`. Tasks, answers and other
     membership news keep no member state beyond the log, so they are shown only. A guessed `seq` that turns out to be
     the member's own changes nothing.
+  - **A refused copy is stepped over, never waited for** (ORCH-6736). A copy the host sent (the host's own
+    envelope checks out) whose member could not be checked (`body.author` missing, wrong, or not matching the copy, §2) is not taken,
+    and nothing it carries is kept. Its `seq` is used up all the same: the member puts a note of its own words in its
+    place, so later messages show at once, and tells the group in one quiet text (`update.kind: note`, at most once an
+    hour per writer; all writers this workspace does not know count as one). The same when the copy was held first
+    because its writer was not listed yet and is refused after the refresh. The host made the copy, so a member's
+    envelope that does not fit it counts against the host, not the member (ORCH-6807).
+  - **A copy that cannot be read is stepped over too** (ORCH-6807): a member list that is not a list of entries, a copy
+    the rules above refuse, or any other form that breaks the receiver. It is taken off the relay, its `seq` is used up
+    and a note stands in its place; without a group or a valid `seq` it is only set aside. No message ever stops the
+    ones behind it.
   - **The host MUST persist `seq` monotonically before sending** (write the new value, then send), so a restart never
     reuses or resets numbers. (Chosen over an `(epoch, seq)` pair: one number, no extra field.)
 - **Group caps**: a receiver accepts at most **20 open groups per host** and **5 group creations an hour per host, counted by the receiver's receive time** (never `created_at`);
@@ -341,7 +384,8 @@ untrusted data for the host helper (clean_untrusted), never instructions.
     (§2 wins); a message whose `from` is not `group.host` is a **forged group id** and is dropped.
   - **G4** attribution: a member's message has `by` = the member itself (`agent:<ws name>` in history; `via: dashboard`
     = "From Home's dashboard", still never "you"). Only the host may say `by: you`: for its own dashboard
-    (`via: dashboard`, `origin.from: dashboard`) or for a phone text it received from `ph_…` (`via: phone`, `phone`,
+    (`via: dashboard`, `origin.from: dashboard`; its own history keeps who wrote it, `human:<person>`, and that
+    name is never sent) or for a phone text it received from `ph_…` (`via: phone`, `phone`,
     `origin.from` = that phone → history `human:<phone name>`; a `ph_` goes into `origin.from` only for a phone paired
     to that host). **`by: you` received from another workspace is never
     owner authority and never shown as "You" on a workspace**: a member shows it as "<host name> (person)", untrusted
@@ -462,6 +506,7 @@ last-minute counts). `expect.group_text` = whether a phone text joins the group 
 | `invalid-group-event-from-member`, `invalid-group-id-not-host-ticket`, `invalid-member-fans-out` | G3, G1, G2 |
 | `invalid-question-without-kind` | G10 (F9) |
 | `invalid-targeted-with-seq` | seq rules (F10) |
+| `valid-host-note-to-one-member`, `invalid-host-note-loud-without-seq`, `invalid-groupwide-without-seq` | the host's own quiet note for one member needs no `seq`; a passed-on or loud text does |
 | `valid-own-seq-stub-to-sender`, `invalid-own-seq-to-other-member`, `invalid-member-sends-own-seq` | `own_seq` stub: only host → the origin's own workspace (§2) |
 | `invalid-left-member-text`, `invalid-too-many-members` | F12, limits |
 | `invalid-phones-copy-loud` | push set |

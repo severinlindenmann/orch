@@ -293,6 +293,28 @@ def test_the_command_prints_the_line_and_never_a_key(here, fake, capsys, monkeyp
     assert KEY not in out.out + out.err and ADMIN not in out.out + out.err
 
 
+def test_a_typed_none_means_no_limit_and_makes_no_call(here, fake, capsys, monkeypatch):
+    """`--limit none` is a typed answer: the Console is not asked and the credit has no limit."""
+    save_admin(here)
+    monkeypatch.setattr("sys.stdin", io.StringIO(KEY + "\n"))
+    argv = [
+        "--dir",
+        str(here),
+        "add",
+        "Kunde A",
+        "--provider",
+        "anthropic",
+        "--limit",
+        "none",
+        "--key",
+        "-",
+        "--json",
+    ]
+    assert main(argv) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["account"]["rule"]["limits"] == [] and "limit_note" not in data and fake.seen == []
+
+
 def test_the_page_save_answers_the_line(here, fake):
     save_admin(here)
     form = json.dumps({"label": "Kunde A", "provider": "anthropic", "key": KEY, "limit": ""})

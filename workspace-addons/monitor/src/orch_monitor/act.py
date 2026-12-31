@@ -60,6 +60,8 @@ def orch_call(root: Path, args: list[str], timeout: float = 30) -> tuple[int, st
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=timeout,
             stdin=subprocess.DEVNULL,
             check=False,
@@ -245,22 +247,26 @@ def _starter(rule: dict, target: dict) -> str | None:
     return t
 
 
-UNITS = {  # what a metric's number is counted in (ORCH-3906: "Main disk: 1.6" said no unit)
-    "cpu_pct": "%", "memory_pct": "%", "free_pct": "%",
-    "free_gb": " GB", "swap_gb": " GB", "size_gb": " GB", "can_go_gb": " GB",
-    "days_to_full": " days",
+SAID = {  # a metric in a person's words: its inner name is never shown (ORCH-5390: "Main disk free_gb 9.9 GB")
+    "cpu_pct": "{v}% processor use", "memory_pct": "{v}% memory used", "load_per_core": "processor load {v} per core",
+    "helpers": "{v} helpers running", "swap_gb": "{v} GB swap in use", "down": "not answering",
+    "free_gb": "{v} GB free", "free_pct": "{v}% free", "days_to_full": "full in {v} days",
+    "size_gb": "{v} GB in size", "count": "{v} found", "can_go_gb": "{v} GB can go", "memory_gb": "{v} GB of memory",
+    "oldest_min": "oldest running {v} minutes", "leftover": "{v} left behind",
 }  # fmt: skip
 
 
-def value_text(metric: str, value) -> str:
-    """The number with its unit, e.g. '1.6 days'; a metric without a unit stays a plain number."""
-    v = value if not isinstance(value, float) else round(value, 1)
-    return f"{v}{UNITS.get(metric, '')}"
+def said(metric: str, value) -> str:
+    """'9.9 GB free' for free_gb 9.9."""
+    v = f"{round(value, 1):g}" if isinstance(value, float) else str(value)  # 172.0 -> '172'
+    words = SAID.get(metric, "{v}")
+    if v == "1":
+        words = words.replace("helpers", "helper").replace("days", "day").replace("minutes", "minute")
+    return words.format(v=v)
 
 
 def _words(rule: dict, target: dict, value) -> str:
-    metric = rule["when"]["metric"]
-    return f"{rule['title']}: {target['label']} {metric} {value_text(metric, value)}"
+    return f"{rule['title']}: {target['label']} {said(rule['when']['metric'], value)}"
 
 
 def _proposal(st: dict, rule: dict, target: dict, now: float, busy: dict | None = None) -> dict | None:
@@ -272,14 +278,15 @@ def _proposal(st: dict, rule: dict, target: dict, now: float, busy: dict | None 
         return None
     if busy:  # a rule on the whole computer: the programs of the busiest ticket
         target = {**target, "ticket": busy["ticket"], "members": busy["members"]}
-    if (kind == "programs" or busy) and target.get("members"):
+    members = (_may_lower if offer == "lower" else _may_stop)(rule, target.get("members") or [])
+    if (kind == "programs" or busy) and members:
         prop = {
             "verb": offer,
             "rule": rule["id"],
             "target": target["key"],
             "ticket": target.get("ticket"),
             "members": [
-                {k: m.get(k) for k in ("pid", "start", "name", "memory_gb", "ticket")} for m in target["members"]
+                {k: m.get(k) for k in ("pid", "start", "name", "memory_gb", "ticket", "gone")} for m in members
             ][:200],
             "made": now,
         }
@@ -324,6 +331,25 @@ def drop_proposals(root: Path, st: dict, now: float) -> list[str]:
         )
         gone.append(pid)
     return gone
+
+
+def _may_stop(rule: dict, members: list[dict]) -> list[dict]:
+    """The programs this rule may stop: with a launch record or from a deleted copy, any only when a person allowed
+    the rule wider."""
+    return members if rule.get("wide") else [m for m in members if m.get("ticket") or m.get("gone")]
+
+
+def _may_lower(rule: dict, members: list[dict]) -> list[dict]:
+    """The programs this rule may slow down: with a launch record, any only when a person allowed the rule wider."""
+    return members if rule.get("wide") else [m for m in members if m.get("ticket")]
+
+
+def would_stop(rule: dict, target: dict, st: dict) -> list[dict]:
+    """The programs of one target a stop rule would stop now: the loop's go and `orch monitor dry-run` both ask
+    here, so a dry run and a try run tell the person the same thing."""
+    going = st.get("pending_stops", {})  # asked to stop already: never asked twice, and they do not count
+    left = [m for m in target.get("members") or [] if f"{m['pid']}:{m['start']}" not in going]
+    return _may_stop(rule, pick(left, rule["then"].get("pick", "all"), rule["then"].get("keep", 0)))
 
 
 def _what_stop(victims: list[dict]) -> dict:
@@ -503,7 +529,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             speak = ep["offered"] = True
         if not speak:
             return _write(root, out)
-        text = f"{target['label']}: {value_text(rule['when']['metric'], value)}"
+        text = f"{target['label']}: {said(rule['when']['metric'], value)}"
         if busy:
             starter = starter or busy["ticket"]
             text = f"{', '.join(busy['names'])} use{'s' if len(busy['names']) == 1 else ''} {busy['cpu_pct'] / 100:.0f} cores."
@@ -514,6 +540,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             "target": target["key"],
             "label": target["label"],
             "do": do,
+            "metric": rule["when"]["metric"],
             "value": value,
             "text": text,
             "since": alerts.get(key, {}).get("since", now),
@@ -561,11 +588,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             return _write(root, out)
     ep["tried_at"] = now
     if do == "stop":
-        going = st.get("pending_stops", {})  # asked to stop already: never asked twice, and they do not count
-        left = [m for m in target.get("members") or [] if f"{m['pid']}:{m['start']}" not in going]
-        victims = pick(left, rule["then"].get("pick", "all"), rule["then"].get("keep", 0))
-        if not rule.get("wide"):
-            victims = [m for m in victims if m.get("ticket") or m.get("gone")]  # a launch record or a deleted copy
+        victims = would_stop(rule, target, st)
         what = _what_stop(victims)
     else:
         cands = catalogue.find(rule["then"]["entry"], root, now=now, cwds=_cwds(ctx))
@@ -663,9 +686,7 @@ def _lower(
     lost, and a job started again and again is the case it is for); one line on the ticket per episode."""
     if lower.cannot():
         return []
-    members = target.get("members") or []
-    if not rule.get("wide"):
-        members = [m for m in members if m.get("ticket")]
+    members = _may_lower(rule, target.get("members") or [])
     row = {"rule": rule["id"], "target": target["key"], "do": "lower", "value": value, "ticket": target.get("ticket")}
     if rule["state"] == "trying":
         if event != "fire" or not members:
@@ -745,6 +766,12 @@ def run_proposal(root: Path, pid: str, by: str, st: dict, table, helper_pids: se
             told_lower(root, done, f"as {by} asked")
         return _pressed(root, st, pid, prop, by, {"do": "lower", **lower.what(done)})
     stop = prop["verb"] == "stop"
+    members = _may_stop(rule, prop["members"]) if stop else []
+    if stop and prop["members"] and not members:
+        raise PermissionError(
+            "No helper started these programs, so Monitor does not stop them. "
+            f"To let this rule stop any matching program: orch monitor rule wide {rule['id']}"
+        )
     why = room(rule, st["rules"].setdefault(rule["id"], {}), st, now, stop)
     if why:
         raise RuntimeError(
@@ -755,7 +782,7 @@ def run_proposal(root: Path, pid: str, by: str, st: dict, table, helper_pids: se
         live = {(p.pid, owned.started_at(p, now)) for p in table}
         things = [
             m
-            for m in prop["members"]
+            for m in members
             if any(
                 m["pid"] == pp and st0 is not None and abs(st0 - (m["start"] or 0)) <= owned.START_SLACK_S
                 for pp, st0 in live

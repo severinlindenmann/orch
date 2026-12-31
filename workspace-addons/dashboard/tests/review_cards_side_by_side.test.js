@@ -34,7 +34,7 @@ test('the card document shows details as plain text, not a Details toggle', () =
 // not jump while pictures load, a tall shot is not ten times its neighbour, and the Today picture shows.
 test('option pictures on a review card keep one fixed frame', () => {
   assert.match(css, /\.swipe-card \.swipe-opts:not\(\.plain\) \.opt-thumb\{height:clamp\(216px,24vw,360px\)\}/);
-  assert.match(css, /\.swipe-card \.swipe-opts:not\(\.plain\) \.opt-thumb>img\{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;[^}]*object-fit:contain/);
+  assert.match(css, /\.swipe-card \.swipe-opts:not\(\.plain\) \.opt-thumb>img\{position:absolute;inset:0;width:auto;height:auto;max-width:100%;max-height:100%;[^}]*background:var\(--paper\)/);
   // phone: the frame takes the rest of the row, else a picture positioned absolute leaves it 0 px wide
   assert.match(css, /@container \(max-width:560px\)\{\n \.swipe-card \.swipe-opts:not\(\.plain\):not\(\.big\) \.opt-thumb\{flex:1 1 0;min-width:0\}/);
 });

@@ -348,11 +348,14 @@ def parse(answer: str, parts: list[str]) -> dict | None:
             if not isinstance(g, dict) or g.get("verdict") not in VERDICTS:
                 return None
             by_part[" ".join(str(g.get("part") or "").split()).lower()] = g
+        asked = {" ".join(p.split()).lower() for p in parts}
         out = []
         for i, p in enumerate(parts):
             g = by_part.get(" ".join(p.split()).lower())
-            if g is None and i < len(got) and isinstance(got[i], dict):
-                g = got[i]  # the same order, other words
+            if g is None and len(got) == len(parts):
+                # the same order, other words; never the answer to another part, and never a guess when the
+                # answer left a part out (its neighbour's "seen" would count for it)
+                g = got[i] if " ".join(str(got[i].get("part") or "").split()).lower() not in asked else None
             verdict = g["verdict"] if g else "not seen"
             quote = " ".join(str((g or {}).get("quote") or "").split())[:200]
             out.append({"part": p[:300], "verdict": verdict, "quote": quote})
@@ -525,14 +528,28 @@ def record(root: Path, tid: str, res: dict) -> dict:
 # ---------------------------------------------------------------- the process
 
 
+def _sweep(folder: Path) -> None:
+    """Cooldown files older than the cooldown go: else one stays for every ticket that went to Review."""
+    for f in folder.glob("challenger.*.lock"):
+        with contextlib.suppress(OSError):
+            if time.time() - f.stat().st_mtime >= LOCK_S:
+                f.unlink()
+
+
 def start(root: Path, tid: str) -> bool:
     """At the move to Review: the call in its own process, when the person turned watch mode on."""
     if mode(root) == "off":
         return False
-    from orch import runs, seccall
+    from orch import brake, runs, seccall
 
+    if brake.paused(root) is not None:  # R8.6: a pause stops the paid call too; the ticket says so
+        res = {"at": tickets.now(), "state": "not checked", "why": "automation is paused"}
+        with contextlib.suppress(Refused, OSError, ValueError):  # moved to Done, or on: nothing to say
+            record(root, tid, {**res, "line": line(res)})
+        return False
     log = runs.run_dir(root) / "challenger.log"
     log.parent.mkdir(parents=True, exist_ok=True)
+    _sweep(log.parent)
     lock = runs.run_dir(root) / f"challenger.{tid}.lock"
     try:
         if lock.exists() and time.time() - lock.stat().st_mtime < LOCK_S:

@@ -3,7 +3,8 @@
 // show this page: the wall of every session (pages/livewall.js), with the bar and the layer under every page. In
 // a shared copy only its name and one line (it has no live sessions). The dashboard names no add-on: the page is found by its live_session capability.
 function liveFocusOn() {
-  return !snapshot;
+  // app.js (snapshot) is the last script: the tab shown again while the page still loads is no error (ORCH-5736)
+  return typeof snapshot !== 'undefined' && !snapshot;
 }
 function livePageOf(id) {
   return addons().find(a => a.name === id && a.page?.live_session === true) || null;
@@ -24,7 +25,7 @@ function liveNextPage(r) {
   const a = livePageOf(r.id), label = addonLabel(a);
   // One top (D1) with its one sentence and the add-on's Settings button (D6).
   const top = () => heading(label, a?.dashboard?.subtitle || '', {settings:typeof addonSettingsHref === 'function' ? addonSettingsHref(a?.name) : null});
-  if (!liveFocusOn()) return fragment(top(), h('p', {className:'meta', 'data-key':'live-next-copy'}, 'Live sessions show only on the computer the helpers work on.'));
+  if (!liveFocusOn()) return fragment(top(), h('p', {className:'meta', 'data-key':'live-next-copy'}, 'Live sessions are not in a shared copy. Open the dashboard of this workspace to see them.'));
   window.LiveSessions?.sync();
   return fragment(top(),
     h('section', {'data-key':'live-next', 'data-path':r.path || '', 'aria-label':'Sessions'}, liveWall()));
@@ -35,16 +36,22 @@ function liveAddressTicket(r) {
   const m = r && r.kind === 'live' ? /^t\/([A-Za-z0-9_-]{1,64})$/.exec(r.path || '') : null;
   return m ? m[1] : null;
 }
-let liveAddressOpened = '';
-function liveOpenFromAddress(r, layer = liveWin().LiveLayer, known = typeof liveLayerSession === 'function' ? liveLayerSession : null, say = text => { const go = () => { location.hash = '#tickets'; }; go.label = 'Open Tickets'; liveWin().orch?.toast?.(text, 'error', go); }) {
+// ORCH-5728: a ticket made a moment ago reaches the page with its next read, so an unknown one is looked for on every
+// paint while its address stands, and only after LIVE_ADDRESS_WAIT ms the page says there is none, once (ORCH-677).
+const LIVE_ADDRESS_WAIT = 5000;
+let liveAddressOpened = '', liveAddressMissed = null;
+function liveOpenFromAddress(r, layer = liveWin().LiveLayer, known = typeof liveLayerSession === 'function' ? liveLayerSession : null, say = text => { const go = () => { location.hash = '#tickets'; }; go.label = 'Open Tickets'; liveWin().orch?.toast?.(text, 'error', go); }, later = (fn, ms) => setTimeout(fn, ms)) {
   const id = liveAddressTicket(r);
-  if (!id) { liveAddressOpened = ''; return false; }
+  if (!id) { liveAddressOpened = ''; liveAddressMissed = null; return false; }
   if (liveAddressOpened === r.hash || typeof layer?.open !== 'function') return false;
-  if (!known?.(id)) {  // the tickets are loaded and this one is not among them: say so once (ORCH-677); else the next render tries again
-    if (typeof state === 'object' && Array.isArray(state?.tickets) && state.tickets.length) { liveAddressOpened = r.hash; say('There is no ticket with this address. Find it on the Tickets page.'); }
+  if (!known?.(id)) {
+    if (liveAddressMissed?.hash !== r.hash && typeof state === 'object' && Array.isArray(state?.tickets) && state.tickets.length) {  // the tickets are loaded
+      const miss = liveAddressMissed = {hash:r.hash};
+      later(() => { if (liveAddressMissed === miss && !known?.(id)) say('There is no ticket with this address. Find it on the Tickets page.'); }, LIVE_ADDRESS_WAIT);
+    }
     return false;
   }
-  liveAddressOpened = r.hash;
+  liveAddressOpened = r.hash; liveAddressMissed = null;
   layer.open(id, true);
   return true;
 }

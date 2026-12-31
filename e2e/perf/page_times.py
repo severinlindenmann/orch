@@ -18,7 +18,11 @@ the second open right after (warm), and every read or add-on file that answered 
   page answered 502 and showed nothing).
 Every page is read SAMPLES times (each a new browser and sign-in link, the dashboard started once) and the middle
 time counts (check_limits.middle, as the limits job does); a miss gets MORE_ON_MISS more reads and the middle of all
-of them counts (ORCH-4168). Writes <base>/out/page-times.json (and pages-<n>.json per read) and adds the table to
+of them counts (ORCH-4168). In the merge queue a page that still misses is measured a second time, AGAIN new reads on
+their own, and counts only when it misses there too (ORCH-4786).
+GitHub's machines differ up to 2x in speed, so each run measures its own (scripts/perf_calibrate.py, as the limits
+job does) into out/calibration.json, and on a slower machine develop's times count that much more (ORCH-4836). A
+develop run without that file is compared as it is. Writes <base>/out/page-times.json (and pages-<n>.json per read) and adds the table to
 the GitHub job summary.
 """
 
@@ -34,14 +38,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1] / "scripts"))
 
 import baseline  # noqa: E402
 import check_limits  # noqa: E402
+import perf_calibrate  # noqa: E402
 
 # Every add-on with a page a person opens from the menu (a frame of its own or drawn by the dashboard). Left out:
 # browse (needs a browser of its own), sync (needs a second place to sync with).
 PAGE_ADDONS = (
-    "factory", "files", "focus", "insights", "personal", "skills", "usage",
+    "factory", "files", "focus", "personal", "skills", "usage",
     "lessons", "pull-requests", "services", "automation",
 )  # fmt: skip
 # ORCH-3933: below this a page's difference against develop is runner noise (develop's own runs differ by up to 0.75 s
@@ -53,6 +59,10 @@ PAGE_FLOOR_SECONDS = 0.5
 # The middle of three reads drops one high read; a miss gets two more and the middle of all five counts.
 SAMPLES = 3
 MORE_ON_MISS = 2
+# ORCH-4786: some pages answer either fast or slow (Factory 0.8 to 2.6 s within one run), so with 45 rows one page was
+# over in the middle of five by chance: queue group #5739 failed on Factory (1.74 s, develop 1.07 s), its rerun on
+# Personal (1.86 s, develop 1.01 s) with Factory fine. A real slowdown is slow in both measurements.
+AGAIN = 5
 
 
 def turn_on(ws: Path, orch: str, names: tuple[str, ...]) -> None:
@@ -124,13 +134,28 @@ def failed_reads(dash: dict) -> list[str]:
     ]
 
 
+def develop_here(out: Path, against: str | None, also: list[str]) -> dict | None:
+    """develop's numbers for this machine (ORCH-4836): measure this machine into out/calibration.json (kept with the
+    results, so develop's runs carry their speed), rewrite each develop file whose machine was faster, then take the
+    slowest of them. None without --against."""
+    here = out / perf_calibrate.NAME
+    perf_calibrate.main(["measure", str(here)])
+    if against is None:
+        return None
+    for f in (against, *also):
+        perf_calibrate.main(["scale", f, str(here)])
+    return check_limits._develop(against, also)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("base")
     ap.add_argument("--tickets", type=int, default=2000)
     ap.add_argument("--limits", default=str(HERE / "limits.json"))
     ap.add_argument(
-        "--against", default=None, help="develop's out/page-times.json: fail only on a >30%% and >0.5 s regression"
+        "--against",
+        default=None,
+        help="develop's out/page-times.json: fail only on a >30%% and >0.5 s regression",
     )
     ap.add_argument("--also", action="append", default=[], help="the same file of an older develop run")
     a = ap.parse_args(argv)
@@ -144,9 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     base = Path(a.base).resolve()
     out = base / "out"
     out.mkdir(parents=True, exist_ok=True)
+    develop = develop_here(out, a.against, a.also)  # first: the machine is still quiet
     ws = base / f"pages{a.tickets}"
     stand_in = baseline.seed(ws, a.tickets, orch, py) if not ws.exists() else None
-    develop = check_limits._develop(a.against, a.also) if a.against else None
     try:
         turn_on(ws, orch, ("dashboard", *PAGE_ADDONS))
         try:
@@ -154,6 +179,10 @@ def main(argv: list[str] | None = None) -> int:
                 lambda n: measure(ws, orch, out / f"pages-{n}.json", stop=False),
                 (lambda d: check(lim, d)[1]) if a.against is None else (lambda d: _against(d, develop)),
             )
+            if a.against is not None:
+                dash = confirmed(
+                    dash, lambda n: measure(ws, orch, out / f"pages-{n}.json", stop=False), develop
+                )
         finally:
             baseline.sh([orch, "stop"], ws, check=False, timeout=120)  # once, after the last read
     finally:
@@ -193,6 +222,33 @@ def sampled(take, missed) -> dict:
         runs += [take(n) for n in range(SAMPLES + 1, SAMPLES + MORE_ON_MISS + 1)]
         dash = _middle(runs)
     return dash
+
+
+def confirmed(dash: dict, take, develop: dict | None) -> dict:
+    """The merge queue's second look (ORCH-4786): when a page is still slower than develop, AGAIN new reads, judged
+    on their own. A page that misses in both keeps its first number and fails; one that is fine the second time
+    shows that number. A read that failed in either stays failed."""
+    slow = _slower(dash, develop)
+    if not slow:
+        return dash
+    print(f"{', '.join(sorted(slow))} still slower than develop: measuring again, only a second miss counts.",
+          flush=True)  # fmt: skip
+    first = SAMPLES + MORE_ON_MISS + 1
+    second = _middle([take(n) for n in range(first, first + AGAIN)])
+    both = slow & _slower(second, develop)
+    new = {r["page"]: r for r in second.get("rows", [])}
+    rows = []
+    for r in dash.get("rows", []):
+        o = new.get(r["page"])
+        failed = [*(r.get("failed") or []), *((o or {}).get("failed") or [])]
+        rows.append({**(o if o and r["page"] in slow - both else r), "failed": failed})
+    return {**dash, "rows": rows}
+
+
+def _slower(dash: dict, develop: dict | None) -> set[str]:
+    """The pages slower than develop allows (or that fail here and work there); failed reads aside."""
+    clean = [{**r, "failed": []} for r in dash.get("rows", [])]
+    return {r["page"] for r in clean if _against({"rows": [r]}, develop)}
 
 
 def _middle(runs: list[dict]) -> dict:

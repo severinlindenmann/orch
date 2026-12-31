@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
+import shlex
 import signal
 import socket
 import subprocess
@@ -31,16 +33,20 @@ def _launcher_children(pid: int) -> list[int]:
 RUN_WITHIN_GRACE = 5.0  # after the kill: how long the output may still take to end
 
 
-def run_within(argv: list[str], *, timeout: float, capture_output: bool = True, **popen):
+def run_within(argv: list[str], *, timeout: float, capture_output: bool = True, input=None, **popen):
     """`subprocess.run(argv, capture_output=True, timeout=...)` whose timeout really ends the call AND the
     program (ORCH-3072). On Windows `subprocess.run` kills only the venv launcher and then reads the output
     with no limit, while the real Python behind it holds the output and keeps running: the caller hung, and
     the orch command it had given up on could still do its work later. Here the launcher's real-python child
     is ended too (not the rest of the tree: a helper it already started keeps running) and the last read is
-    limited. Raises subprocess.TimeoutExpired like `subprocess.run`."""
+    limited. `input`: what the program reads, as with `subprocess.run` (Popen itself takes no `input`: a
+    caller that handed one over got a TypeError here, on Windows only). Raises subprocess.TimeoutExpired like
+    `subprocess.run`."""
+    if input is not None:
+        popen["stdin"] = subprocess.PIPE
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **popen)
     try:
-        out, err = p.communicate(timeout=timeout)
+        out, err = p.communicate(input, timeout=timeout)
     except subprocess.TimeoutExpired:
         for child in _launcher_children(p.pid):  # the child first, while its parent still says whose it is
             with contextlib.suppress(OSError, subprocess.SubprocessError):
@@ -154,9 +160,8 @@ def background_popen_kwargs() -> dict[str, int | bool]:
 #   2. a busy computer: while the 1-minute load per core is over `workspace.background_load`, heavy
 #      background work (checks, looks, cleanups) is not started (it is started by a later command);
 #   3. no start from inside: a background process carries ORCH_BG_DEPTH and never starts another one.
-# Helpers (ORCH-2502): the starts no person made have a limit of their own, `workspace.auto_max` (default 2),
-# and wait while the 5-minute load per core is over `workspace.background_load` (helpers_busy below; the
-# count and the line they wait in are runs_live's: auto_hold).
+# Helpers have a rule of their own (runs_live.may_start, ORCH-4929): how many at once and when the computer is
+# too busy for one more. `workspace.background_load` is only about background tasks.
 
 BG_DEPTH = "ORCH_BG_DEPTH"  # set for every background process orch starts: how deep under a command it runs
 BG_MAX_DEFAULT = 4  # background processes at once per workspace ([workspace] background_max)
@@ -280,31 +285,6 @@ def _load_per_core() -> float | None:
         return None
 
 
-def _load5_per_core() -> float | None:
-    """The 5-minute load average per core; None where the system has none (Windows). Tests replace this."""
-    try:
-        return os.getloadavg()[1] / (os.cpu_count() or 1)
-    except (OSError, AttributeError):
-        return None
-
-
-def helpers_busy(root: Path | None) -> float | None:
-    """ORCH-2502: the 5-minute load per core while it is over `workspace.background_load`, else None. While
-    it is, orch starts no helper by itself (runs_live.auto_hold): a helper is the heaviest thing orch
-    starts, and the 5-minute number still shows the helpers that started a moment ago. Over as soon as the
-    1-minute load is back under the limit (ORCH-4787). The same limit as
-    the background work's, the same switch for the test runners; Windows reports no load."""
-    if os.environ.get("ORCH_NO_LOAD_HOLD") == "1":
-        return None
-    load = _load5_per_core()
-    most = bg_limits(root)[1]
-    if load is None or load <= most:
-        return None
-    # ORCH-4787: the 5-minute number stays high for minutes after an overload; the last minute says it ended
-    last = _load_per_core()
-    return None if last is not None and last <= most else load
-
-
 def bg_busy(root: Path | None) -> bool:
     """True while this computer is too busy for background work. Windows has no load average: there only
     the budget counts. ORCH_NO_LOAD_HOLD=1 (test runners): never held back by the machine's load."""
@@ -326,12 +306,27 @@ def _bg_lock(root: Path):
         yield got
 
 
+def _workspace_gone(path: Path) -> bool:
+    """True when `path` lies below a workspace's `.orch` and that workspace folder is not there any more
+    (moved or deleted). A background process that still runs for the old place would else make the folder
+    again with its lock, and then the moved workspace counts as a copy of it and `orch workspace move-here`
+    is refused."""
+    orch = next((p for p in path.parents if p.name == ".orch"), None)
+    return orch is not None and not orch.parent.exists()
+
+
 @contextlib.contextmanager
 def file_lock(path: Path, wait: float = _BG_LOCK_WAIT):
     """One process at a time holds the lock file `path`. Yields False when it could not be had within
-    `wait` seconds (the caller skips or waits in line). The lock ends with its process: never left behind."""
+    `wait` seconds (the caller skips or waits in line). The lock ends with its process: never left behind.
+    Also False, with nothing made, for a lock in a workspace whose folder is gone (ORCH-5507)."""
+    if _workspace_gone(path):
+        yield False
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+b") as f:
+    # never through a link: a helper in the sandbox may write in the folder of `orch lock`
+    follow = getattr(os, "O_NOFOLLOW", 0)
+    with open(path, "a+b", opener=lambda p, flags: os.open(p, flags | follow, 0o666)) as f:
         end = time.monotonic() + wait
         got = False
         while True:
@@ -544,7 +539,15 @@ def service_start(root: Path, argv: list[str], *, start=None, **popen) -> subpro
         again and again (each add-on also keeps its own "one per workspace" record) ends there.
     The process itself is a root, not background work: it carries no depth marker, so the work it starts later
     is counted and limited like a command's. `start`: the caller's own Popen (a module's test seam).
-    NotStarted when refused; raises what Popen raises."""
+    NotStarted when refused; raises what Popen raises.
+    It never carries the names or the handed keys of a helper that ran the command: it stays after the helper
+    is gone. The command that starts it keeps the names, so its own check of who may start comes first."""
+    from orch import adapters, launchenv, runtoken  # they import this module
+
+    env = popen.get("env")
+    env = adapters.human_environ(launchenv.without_handed(dict(os.environ if env is None else env)))
+    env.pop(runtoken.TOKEN_ENV, None)  # a limited run's own sign-in: refused once that run ended
+    popen["env"] = env
     if bg_depth() >= 1:
         raise NotStarted("Not started from inside orch's own background work. Start it yourself: orch start")
     slot = bg_claim(Path(root), "service")
@@ -598,11 +601,11 @@ def _helper_words(root: Path) -> str:
     except Exception:  # noqa: BLE001  doctor never fails on this line
         return ""
     now = "none works now" if n == 0 else f"{n} work{'s' if n == 1 else ''} now"
-    held = helpers_busy(root)
-    wait = "" if held is None else f"; none starts while the 5-minute load per core is {held:.1f}"
+    held = runs_live.busy_words(own=True)
+    wait = f"; none starts now: {held}" if held else ""
     return (
         f" It starts no more helpers by itself while {most} work, yours counted too ({now}{wait}); "
-        "change it with: orch config set workspace.auto_max <1-10>."
+        f"change it with: orch config set workspace.auto_max <1-{config.HELPERS_MOST}>."
     )
 
 
@@ -731,17 +734,63 @@ def stop_tree(pid: int, *, verified: Callable[[], bool]) -> bool:
     return True
 
 
+def _port_free(port: int) -> bool:
+    """One look: is nothing listening on 127.0.0.1:port? Windows refuses a connection to a free port only
+    after 2 s (ORCH-6486: a short probe never saw one), so there the port is taken for a moment instead."""
+    if os.name == "nt":
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                return False
+        return True
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.1):
+            return False
+    except ConnectionRefusedError:
+        return True
+    except OSError:
+        return False  # an inconclusive probe does not establish that the port is free
+
+
+def end_on_stop_signal(last: Callable[[], object] | None = None) -> None:
+    """How a server ends on the stop signal (`stop_tree`, `orch stop`): its main thread leaves with
+    SystemExit(0), so its `finally` parts run; `last` is called first. Call it once, in the main thread.
+
+    A handler alone is not enough (ORCH-6498): Linux can hand the signal to a side thread that is just
+    starting a program. Python runs the handler in the main thread only, once that wakes up: a server asleep
+    for an hour kept its port that long, though stop had said "stopped". So a thread wakes the main one."""
+    told = threading.Event()
+
+    def stop(*_):
+        told.set()
+        if last is not None:
+            last()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    if sys.platform == "win32":
+        return  # a stop is TerminateProcess there: no handler runs
+    main = threading.main_thread().ident
+    r, w = os.pipe()  # Python writes the number of every signal here at once, whichever thread it landed on
+    os.set_blocking(w, False)
+    signal.set_wakeup_fd(w, warn_on_full_buffer=False)
+
+    def wake() -> None:
+        while got := os.read(r, 1):
+            while got[0] == signal.SIGTERM and not told.wait(0.2):
+                signal.pthread_kill(main, signal.SIGTERM)
+
+    threading.Thread(target=wake, daemon=True, name="orch-stop-signal").start()
+
+
 def wait_port_free(port: int, timeout: float = 5.0) -> bool:
     """Allow an exiting local server time to release its listening port before starting another."""
     end = time.monotonic() + timeout
     while True:
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.1):
-                pass
-        except ConnectionRefusedError:
+        if _port_free(port):
             return True
-        except OSError:
-            pass  # an inconclusive probe does not establish that the port is free
         remaining = end - time.monotonic()
         if remaining <= 0:
             return False
@@ -750,6 +799,10 @@ def wait_port_free(port: int, timeout: float = 5.0) -> bool:
 
 def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# the system's own ps, never one a caller's PATH puts first: a start time and the process tree are proofs
+PS = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), "ps")
 
 
 def pid_started(pid: int) -> str | None:
@@ -776,7 +829,7 @@ def pid_started(pid: int) -> str | None:
                 k.CloseHandle(h)
         try:
             r = subprocess.run(
-                ["ps", "-o", "lstart=", "-p", str(pid)],
+                [PS, "-o", "lstart=", "-p", str(pid)],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -905,14 +958,36 @@ def _wait_free(op) -> None:
 
 
 _tokens: dict[int, str] = {}
+_SPACE = "/proc/self/ns/pid"  # Linux: the process space this process counts its pids in
+_FIRST_SPACE = "pid:[4026531836]"  # the system's own one: the same number on every Linux (PROC_PID_INIT_INO)
+BOX = "/run/orch/net.sock"  # there only inside orch's Linux sandbox (sandbox_linux.DOOR)
+OTHER_SPACE_STALE = 300.0  # the oldest a lock of another process space gets: longer than any lock is held
+
+
+def own_space() -> str | None:
+    """Linux: the name of this process's space when it is not the system's own (a helper in orch's sandbox,
+    a container); None for everybody else, also on macOS and Windows, which have one space."""
+    try:
+        name = os.readlink(_SPACE)
+    except OSError:
+        return None
+    return None if name == _FIRST_SPACE else name
+
+
+def boxed() -> bool:
+    """Is this process inside orch's Linux sandbox? There the pids of everybody outside mean nothing: one that
+    is not found, or is another program, says nothing about the process that was written down."""
+    return os.path.exists(BOX)
 
 
 def own_token() -> str:
-    """What a lock file holds: our pid and start time, so a reused pid is not mistaken for the holder.
+    """What a lock file holds: our pid and start time, so a reused pid is not mistaken for the holder, and our
+    process space when it is not the system's own (ORCH-4382).
     Cached per pid, so a forked child does not claim its parent's token."""
     pid = os.getpid()
     if pid not in _tokens:
-        _tokens[pid] = f"{pid} {pid_started(pid) or '-'}"
+        space = own_space()
+        _tokens[pid] = f"{pid} {pid_started(pid) or '-'}" + (f" {space}" if space else "")
     return _tokens[pid]
 
 
@@ -925,9 +1000,13 @@ def lock_token() -> bytes:
     return f"{own_token()} {secrets.token_hex(4)}".encode()
 
 
-def owner_dead(text: str) -> bool:
+def owner_dead(text: str, age: float | None = None) -> bool:
     """True only when the lock's holder is verifiably gone (pid dead, or the pid now has another start time).
-    Anything we cannot read or verify counts as alive: never two holders."""
+    Anything we cannot read or verify counts as alive: never two holders.
+    `age`: seconds since the lock was written. A holder in another process space cannot be looked up (its pid
+    is not there, or is another program): only OTHER_SPACE_STALE ends such a lock. Without `age` (a mark that
+    is held for hours: a service, a watcher) it stays held for a helper in the sandbox; for everybody else the
+    pid decides as before, so a container that was started again finds the marks of its last life free."""
     from orch import services
 
     parts = text.split()
@@ -935,8 +1014,75 @@ def owner_dead(text: str) -> bool:
         pid = int(parts[0])
     except (IndexError, ValueError):
         return False
+    space = next((p for p in parts[2:] if p.startswith("pid:[")), None)
+    if space != own_space():
+        if age is not None:
+            return age > OTHER_SPACE_STALE
+        if boxed():
+            return False
     if not services.pid_alive(pid):
         return True
     started = parts[1] if len(parts) > 1 and parts[1] != "-" else None
     now = pid_started(pid) if started else None
     return bool(started and now and not same_start(now, started))
+
+
+# ------------------------------------------------------------------ a browser whose sandbox Linux blocks
+
+# ORCH-6820. Ubuntu 23.10 and later let only programs with an AppArmor profile make user namespaces; a
+# downloaded Chromium has none and ends with this. orch names it and the one-time admin fix, for `orch shot`
+# and the browse add-on. It never starts a browser without its sandbox to get past it.
+NO_SANDBOX_SAID = "No usable sandbox"  # Chromium's own words in its error output
+
+# Below the person's own .cache only, where Playwright puts its browser: the path goes into a command an admin
+# runs, and a helper can name any other program (ORCH_SHOT_BROWSER, PLAYWRIGHT_BROWSERS_PATH). No character
+# that means something to AppArmor's patterns or ends its quotes.
+_USER_HOME = re.compile(r"/[\w@+ ./-]+")
+_CHROMIUM = re.compile(r"/\.cache/ms-playwright/chromium-\d+/chrome-linux[\w-]*/chrome")
+
+
+def userns_restricted() -> bool:
+    try:
+        return Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").read_text().strip() == "1"
+    except OSError:
+        return False
+
+
+def _in_container() -> bool:
+    """Docker or Podman: the host's setting shows here, and no AppArmor profile can be added from inside."""
+    return os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
+
+
+def _user_home() -> str:
+    """The person's home from the system's list of users: $HOME is whatever the caller says."""
+    import pwd  # not on Windows, where nothing asks
+
+    return os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+
+
+def browser_sandbox_message(program: str) -> str:
+    """What the person reads when this browser ended because its sandbox is blocked. The first line stands
+    alone: some places show only that one."""
+    first = "This Linux does not let the browser protect itself (its sandbox is blocked), so it cannot start."
+    if _in_container() or not userns_restricted():
+        return f"{first}\nIn a container this is common: run orch outside of it. Else ask who looks after it."
+    home, real = _user_home(), os.path.realpath(program)
+    known = "Ubuntu allows it only for programs it knows."
+    if not (_USER_HOME.fullmatch(home) and real.startswith(home) and _CHROMIUM.fullmatch(real[len(home) :])):
+        which = program if program.isprintable() else "it"
+        return f"{first}\n{known} Someone with admin rights adds an AppArmor profile for {which}."
+    name = f"orch-chromium-{os.getuid()}"  # one per person: a second one never takes the first one's place
+    lines = (
+        "abi <abi/4.0>,",
+        "include <tunables/global>",
+        # every build, so the next update of the browser needs no new profile
+        f'profile {name} "{home}/.cache/ms-playwright/chromium-*/chrome-linux*/chrome" flags=(unconfined) {{',
+        "  userns,",
+        "}",
+    )
+    file = f"/etc/apparmor.d/{name}"
+    text = " ".join(map(shlex.quote, lines))
+    return (
+        f"{first}\n{known} Someone with admin rights runs this once, then you try again:\n"
+        f"printf '%s\\n' {text} | sudo tee {file} >/dev/null && sudo apparmor_parser -r {file}\n"
+    )

@@ -1,9 +1,29 @@
 # Public side of publish: install.sh renders this block for /etc/caddy/Caddyfile (Caddy gets TLS itself).
 # The admin page (<private IP>:8411) and the private-app listener (<private IP>:8410) listen on the
 # private network only and never get a route here.
+#
+# Plain download links (/d/<id>/<name>, ORCH-5069): the id in the address is all that protects the file. This block
+# writes no access log; if you add one: log_skip /d/*. Caddy's own error log names the address too when publish does
+# not answer (a restart). Keep it out with this in the global options block at the top of the Caddyfile:
+# {
+# 	log {
+# 		format filter {
+# 			wrap json
+# 			fields {
+# 				request>uri delete
+# 			}
+# 		}
+# 	}
+# }
 __PUBLIC_ORIGIN__ {
 	header Strict-Transport-Security "max-age=31536000"
-	request_body {
+	# shared files may be as big as ORCH_PUBLISH_MAX_FILE_MB, here up to 500 MB (ORCH-5204); apps and the rest 100 MB
+	@files path /v1/files /v1/files/*
+	@rest not path /v1/files /v1/files/*
+	request_body @files {
+		max_size 525MB
+	}
+	request_body @rest {
 		max_size 110MB
 	}
 	reverse_proxy 127.0.0.1:8102

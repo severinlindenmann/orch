@@ -1,0 +1,14 @@
+{
+  "call": null,
+  "at": "2027-01-08T09:30:00Z",
+  "workspace": "ws_abc1234567",
+  "server": "crm",
+  "tool": null,
+  "result": "refused",
+  "code": "rate_limited",
+  "ms": null,
+  "sent": 301,
+  "received": null,
+  "args": null,
+  "count": 37
+}

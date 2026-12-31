@@ -1,8 +1,9 @@
 """ORCH-3547 (Pilatus report r-1209-0806): a helper in its ticket copy wrote its files to the relative path
 `orch ticket artifacts-dir` printed, so they landed in the copy's own .orch folder and never reached the
-ticket; a --draft card then showed only the path. artifacts-dir now prints the real ticket's full folder
-outside the workspace root, and a card reads a file from the ticket's own copy (and keeps it on the ticket). A
---draft whose title is a file path shows that file (ORCH-3545, test_ask_path_title.py)."""
+ticket; a --draft card then showed only the path. artifacts-dir now always prints the real ticket's full
+folder (ORCH-6862: also at the workspace root), and a card reads a file from the ticket's own copy (and
+keeps it on the ticket). A --draft whose title is a file path shows that file (ORCH-3545,
+test_ask_path_title.py)."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ def tid(proj, new_ticket):
 def copy(proj, tid, tmp_path, monkeypatch):
     c = tmp_path.parent / f"{tmp_path.name}_copies" / ".orch-work" / "ab12cd34" / tid
     c.mkdir(parents=True)
-    monkeypatch.setattr(tickets, "_own_copy", lambda root, t: Path(os.path.realpath(c)) if t == tid else None)
+    monkeypatch.setattr(tickets, "own_copy", lambda root, t: Path(os.path.realpath(c)) if t == tid else None)
     return c
 
 
@@ -33,23 +34,24 @@ def read(proj, tid):
 
 
 def test_artifacts_dir_in_a_ticket_copy_is_the_real_tickets_full_folder(proj, run, tid, copy, monkeypatch):
-    assert run("ticket", "artifacts-dir", tid)[1].strip() == f".orch/tickets/{tid}/artifacts"  # at the root
+    at_root = run("ticket", "artifacts-dir", tid)[1].strip()  # asked at the root, used from the copy later
+    assert Path(at_root) == (proj / ".orch" / "tickets" / tid / "artifacts").resolve()
     monkeypatch.setenv("ORCH_ROOT", str(proj.resolve()))
     monkeypatch.chdir(copy)
     code, out, err = run("ticket", "artifacts-dir", tid)
     assert code == 0, err
     shown = Path(out.strip())
-    assert shown.is_absolute() and shown == (proj / ".orch" / "tickets" / tid / "artifacts").resolve()
+    assert str(shown) == at_root
     (shown / "offer.md").write_text("# Offer\n\nThree lines.\n", encoding="utf-8")  # as a helper would
     assert [r["name"] for r in json.loads(run("ticket", "artifacts", tid, "--json")[1])] == ["offer.md"]
     assert json.loads(run("ticket", "artifacts-dir", tid, "--json")[1])["path"] == str(shown)
-    monkeypatch.chdir(proj / ".orch")  # a sub-folder of the workspace: the short path would not resolve
+    monkeypatch.chdir(proj / ".orch")  # a sub-folder of the workspace
     assert Path(run("ticket", "artifacts-dir", tid)[1].strip()).is_absolute()
 
 
 @pytest.mark.parametrize("where", ["copy-artifacts", "copy-file"])
 def test_a_card_shows_a_draft_from_the_tickets_own_copy(proj, run, tid, copy, monkeypatch, where):
-    if where == "copy-artifacts":  # the relative path the old artifacts-dir printed, written from the copy
+    if where == "copy-artifacts":  # a short path written from the copy (what artifacts-dir once printed)
         rel = f".orch/tickets/{tid}/artifacts/offer.md"
     else:
         rel = "drafts/offer.md"
@@ -119,3 +121,23 @@ def test_a_newer_draft_replaces_the_old_and_another_file_never_does(proj, run, t
         assert (
             outside.read_text(encoding="utf-8") == "keep me\n" and kept.read_text(encoding="utf-8") == "v3\n"
         )
+
+
+def test_a_helper_is_told_the_proof_file_rule_before_it_is_refused(proj, new_ticket):
+    """ORCH-6147: helpers wrote proof files to a scratch folder and learned the rule from the refusal."""
+    from orch import runs
+
+    text = runs.fresh_prompt(tickets.load(proj, new_ticket("t")), [], proj)
+    assert "temp or scratch folder" in text and "--file` refuses" in text
+
+
+def test_a_refused_proof_file_in_a_hidden_folder_is_told_where_to_go(proj, run, tid, tmp_path):
+    """ORCH-6532: a helper's temp test folder is hidden, and there the refusal gave no next step."""
+    hidden = tmp_path.parent / f"{tmp_path.name}_out" / ".orch-test"
+    hidden.mkdir(parents=True)
+    (hidden / "run.txt").write_text("3 passed\n", encoding="utf-8")
+    assert run("check", "add", tid, "Test it")[0] == 0
+    code, _, err = run("check", "done", tid, "c1", "--file", str(hidden / "run.txt"))
+    assert code == 2 and "must be inside this workspace" in err
+    assert f"orch ticket artifacts-dir {tid}" in err  # the way on, with the real id
+    assert "orch ticket attach" not in err  # no ready-made command reads out of a hidden folder

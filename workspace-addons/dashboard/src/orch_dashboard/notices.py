@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import time
 
-REPORT = 20000  # characters of a report shown (the secret scrub's own limit, sessiontalk.SHOW_MAX)
+REPORT = 20000  # characters of a report shown
 TEASER = 240  # characters of the two-line teaser
 NAME = 80  # characters of a card's name
 TECH = 400  # characters of one technical detail
@@ -144,17 +144,17 @@ def iso(seconds: float | None) -> str | None:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(seconds))
 
 
-def card(fields: dict, at: str | None, safe) -> dict:
-    """One Chat turn {w: "n", ...} of a parsed notice, the report with secrets hidden then cut."""
-    report = safe(fields.get("report") or "")
+def card(fields: dict, at: str | None) -> dict:
+    """One Chat turn {w: "n", ...} of a parsed notice, a long report cut."""
+    report = fields.get("report") or ""
     if len(report) > REPORT:
         report = report[: REPORT - 1].rstrip() + "…"
-    tech = {k: safe(fields[k]) for k in ("task", "tool", "file", "note") if fields.get(k)}
+    tech = {k: fields[k] for k in ("task", "tool", "file", "note") if fields.get(k)}
     out = {
         "w": "n",
         "at": at,
         "end": at,
-        "name": safe(fields["name"]),
+        "name": fields["name"],
         "engine": fields.get("engine") or "",
         "state": fields["state"],
         "teaser": teaser(report),
@@ -165,10 +165,10 @@ def card(fields: dict, at: str | None, safe) -> dict:
     return out
 
 
-def merge(cards: list[dict], fields: dict, at: str | None, safe) -> None:
+def merge(cards: list[dict], fields: dict, at: str | None) -> None:
     """Add a notice to the cards: a task (or tool use) that has a card already updates it in place (it keeps its
     place and first time; end, state and report are the newest), else a new card."""
-    new = card(fields, at, safe)
+    new = card(fields, at)
     keys = {fields.get("task"), fields.get("tool")} - {None, ""}
     for c in cards:
         if keys & set(c.get("_keys", ())):
@@ -185,7 +185,11 @@ def merge(cards: list[dict], fields: dict, at: str | None, safe) -> None:
     cards.append(new)
 
 
-def running(cards: list[dict], agents: dict, safe, now: float | None = None, max_age: int = 4 * 3600) -> None:
+# seconds a launch with no notice is shown as running (its helper may have been stopped)
+RUNNING_MAX = 4 * 3600
+
+
+def running(cards: list[dict], agents: dict, now: float | None = None, max_age: int = RUNNING_MAX) -> None:
     """A running card for each subagent launched and not finished yet ({tool use id: {what, since}}, from
     orch.bgwork); its notice later turns the same card into the finished one."""
     now = time.time() if now is None else now
@@ -200,7 +204,7 @@ def running(cards: list[dict], agents: dict, safe, now: float | None = None, max
             {
                 "w": "n",
                 "at": at,
-                "name": safe(_short(str(a.get("what") or "A helper"), NAME)),
+                "name": _short(str(a.get("what") or "A helper"), NAME),
                 "engine": engine(),
                 "state": "running",
                 "teaser": "",

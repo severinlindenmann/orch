@@ -60,8 +60,8 @@ def test_resume_says_who_turned_it_back_on(proj, run):
 
 
 def test_a_helper_that_resumes_is_named_as_itself(proj, run, monkeypatch):
-    _pause(proj)
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: "claude")
+    brake.pause(proj, "agent:codex", "too many helpers")  # a person's pause it cannot lift (ORCH-5171)
+    monkeypatch.setattr(tickets, "helper_tool", lambda: "claude")
     assert run("resume", "--by", "human:anna")[0] == 0
     assert brake.resumed(proj)["by"] == "agent:claude"
 

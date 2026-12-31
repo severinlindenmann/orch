@@ -37,8 +37,8 @@ import hmac
 import os
 import re
 import secrets
-import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import threading
@@ -46,7 +46,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import adapters, health, net, runs, tickets
+from orch import adapters, health, history, net, runs, tickets
 from orch.errors import Refused
 
 SCHEMA = "orch.renew/1"
@@ -66,6 +66,12 @@ RUN_MARKS = ("ORCH_RUN", "ORCH_TICKET", "ORCH_JOB", "ORCH_AGENT")  # set inside 
 PERSON_ONLY = (
     "Only a person renews a login or replaces a key, with Renew or Replace on the dashboard warning. "
     "In a terminal, sign in with the tool's own login command, then run orch logins."
+)
+# ORCH-5203: the same refusal for a stored key says how a person goes on (the login words above did not)
+KEY_PERSON_ONLY = (
+    "Only a person saves, replaces or removes a key, and this terminal was started by a helper, so orch "
+    "cannot tell that it is you. Open a new terminal window and run the same line there. Or, on the "
+    "dashboard, write the key into the ticket's note and choose Keep it as a key."
 )
 STATUS_LIFE = 30  # seconds a read-only status grant stays good (a keyed stamp, no file per poll)
 _GRANTED: set[str] = set()  # workspaces this process was granted for (one grant serves one orch call)
@@ -89,6 +95,23 @@ def hand_over(env: dict, key: str, secret: str) -> int | None:
     return r
 
 
+def hand_on(addon: str, env: dict[str, str], acts: dict, verbs: list[str]) -> dict:
+    """What subprocess.run needs so the add-on that runs a signed-in person's click gets their one-time proof
+    (GRANT_ENV) too: a child inherits no descriptor by itself, so it only got its number (ORCH-6615).
+    Every command of orch's own add-ons gets it (ORCH-5235), another add-on only a verb of `acts` that is a
+    person's (who = "people")."""
+    from orch import addons
+
+    own = addon in addons.SHIPPED_ADDONS and not addons._outside(addon)
+    if not own and not any(acts.get(v, {}).get("who") == "people" for v in verbs):
+        return {}
+    fd = env.get(GRANT_ENV + "_FD", "")
+    try:
+        return {"pass_fds": (int(fd),)} if fd.isdecimal() and stat.S_ISFIFO(os.fstat(int(fd)).st_mode) else {}
+    except (OSError, OverflowError):  # closed already: the command that needs the proof refuses
+        return {}
+
+
 def _take_secret(key: str) -> str:
     """Read (and use up) a secret handed over by hand_over; the variable is removed so the tool the worker
     starts does not inherit it. Falls back to the plain variable (Windows)."""
@@ -105,11 +128,12 @@ def _take_secret(key: str) -> str:
     return plain
 
 
-def not_helper(by: str | None = None) -> None:
+def not_helper(by: str | None = None, why: str = PERSON_ONLY) -> None:
     """Refuse an agent actor, an agent tool's environment and a process inside a helper run. No grant needed:
-    for steps a person may also do at a terminal (stored keys, a tool-check recipe)."""
+    for steps a person may also do at a terminal (stored keys, a tool-check recipe). why: the refusal's
+    words (KEY_PERSON_ONLY for a stored key)."""
     if (by or "").startswith("agent:") or tickets.agent_tool() or any(os.environ.get(k) for k in RUN_MARKS):
-        raise Refused(PERSON_ONLY)
+        raise Refused(why)
 
 
 def person_only(root: Path, by: str | None = None, reading: bool = False) -> None:
@@ -320,7 +344,7 @@ def start(root: Path, name: str, by: str | None = None) -> dict:
     s = spec(root, name)
     if not s:
         raise Refused("orch cannot start this sign-in. Sign in again with the tool itself, then check again.")
-    found = shutil.which(s["binary"])
+    found = adapters.find_binary(s["binary"])  # also outside the PATH, as the check that asks for it
     if not found:
         raise Refused(f"{s['label']} is not installed on this computer.")
     if _real_tool_in_test(found):
@@ -444,7 +468,10 @@ def replace_key(root: Path, name: str, value: str, by: str | None = None) -> dic
     old = next((k for k in keystore.list_keys(root) if k.get("name") == key), None)
     kind = (old or {}).get("type") or "token"
     if kind == "key-file":
-        raise Refused("This key is a file. Replace it with orch secret add on this computer.")
+        raise Refused(
+            "This key is a file. Replace it in a terminal in the workspace folder with: "
+            f"orch secret add {key} --type key-file --file <new file>"
+        )
     keystore.add(root, key, kind, value)
     return after(root, name)
 
@@ -483,6 +510,13 @@ def _prepare_waits_for_signin(t: dict) -> bool:
     return t.get("status") == "open" and p.get("state") == "waiting" and p.get("signin") is True
 
 
+def _set_here(root: Path, t: dict) -> bool:
+    """ORCH-5298: the wait for the sign-in (the ticket's wait, or its Prepare's) was set on this computer
+    (history.wait_here; without sync always). One that arrived through sync is left for a person."""
+    w = t.get("prepare") if _prepare_waits_for_signin(t) else t.get("waiting_on")
+    return history.wait_here(root, t, w)
+
+
 def go_on(root: Path, helper: str | None) -> list[str]:
     """Tickets that wait only because this tool's login stopped (a start that failed for no login, or a live
     session that shows the tool's login screen): end what is left of the run and start it again, continuing
@@ -494,6 +528,8 @@ def go_on(root: Path, helper: str | None) -> list[str]:
     went = []
     for t in tickets.list_all(root):
         try:
+            if not _set_here(root, t):
+                continue  # ORCH-5298: a wait for the sign-in that came through sync starts nothing here
             if _prepare_waits_for_signin(t):
                 if adapters.load(adapters.chosen(root), root)["adapter"] == helper:
                     runs.start(root, t["id"], runs_live.AUTOMATION_BY, prepare=True)
@@ -576,7 +612,7 @@ def work(root: Path, name: str) -> int:
     if not _worker_allowed(root, name):
         raise Refused(PERSON_ONLY)
     s = spec(root, name)
-    binary = shutil.which(s["binary"]) if s else None
+    binary = adapters.find_binary(s["binary"]) if s else None
     started = _now()
     if not binary or _real_tool_in_test(binary):
         _write(root, name, {"state": "failed", "started_at": started, "beat_at": _now()})
@@ -589,6 +625,7 @@ def work(root: Path, name: str) -> int:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             cwd=Path(os.path.realpath(tempfile.gettempdir())),
+            env=adapters.with_binary_dir(dict(os.environ), [binary]),
             # the tool leads its OWN process group, its pid is kept in the state: a SIGTERM to the worker ends
             # the tool first (below), and when the worker was SIGKILLed the next start / status / close ends
             # the group (_reap), so no sign-in is left running

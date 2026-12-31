@@ -19,17 +19,22 @@ const MAX_PAYLOAD: usize = 1024 * 1024;
 
 /// Columns and the replay table for verified webhooks (message-standard.md §5.8). Older databases get them too.
 pub fn init(c: &rusqlite::Connection) -> rusqlite::Result<()> {
-    let _ = c.execute("ALTER TABLE webhooks ADD COLUMN verify TEXT", []);
-    let _ = c.execute("ALTER TABLE webhooks ADD COLUMN secret BLOB", []);
-    let _ = c.execute(
-        "ALTER TABLE webhooks ADD COLUMN inbox INTEGER NOT NULL DEFAULT 0",
-        [],
-    );
+    crate::store::add_column(c, "webhooks", "verify TEXT")?;
+    crate::store::add_column(c, "webhooks", "secret BLOB")?;
+    crate::store::add_column(c, "webhooks", "inbox INTEGER NOT NULL DEFAULT 0")?;
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS webhook_seen(webhook TEXT NOT NULL, mark TEXT NOT NULL, at INTEGER NOT NULL,
             PRIMARY KEY(webhook, mark));
          CREATE TABLE IF NOT EXISTS webhook_blobs(blob_id TEXT NOT NULL, msg_id TEXT NOT NULL, PRIMARY KEY(blob_id, msg_id));",
-    )
+    )?;
+    // when the workspace fetched the file (ORCH-5466). Files acked before the relay kept this count as fetched now.
+    if crate::store::add_column(c, "webhook_blobs", "fetched_at INTEGER")? {
+        c.execute(
+            "UPDATE webhook_blobs SET fetched_at=?1 WHERE msg_id IN (SELECT id FROM messages WHERE acked_at IS NOT NULL)",
+            [now()],
+        )?;
+    }
+    Ok(())
 }
 
 pub async fn create(
@@ -105,6 +110,18 @@ pub async fn create(
         if n >= crate::state::INBOX_ADDRESSES_MAX {
             return Err(invalid(
                 "A workspace can have at most 20 Inbox addresses. Delete one first: orch relay webhook delete <id>.",
+            ));
+        }
+    } else {
+        // a used `once` address takes no call any more, so it does not count
+        let n: i64 = c.query_row(
+            "SELECT COUNT(*) FROM webhooks WHERE workspace=?1 AND inbox=0 AND (mode='permanent' OR used=0)",
+            [&me],
+            |r| r.get(0),
+        )?;
+        if n >= crate::state::WEBHOOKS_MAX {
+            return Err(invalid(
+                "A workspace can have at most 200 webhooks. Delete one first: orch relay webhook delete <id>.",
             ));
         }
     }
@@ -185,11 +202,25 @@ pub async fn call(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    // ORCH-4802: a HEAD only looks at the link (mail scanners, chat previews, uptime checks): it delivers
+    // nothing and uses up no `once` address. Answered before anything is read, so it says nothing about
+    // whether the address exists.
+    if method == Method::HEAD {
+        return StatusCode::NO_CONTENT.into_response();
+    }
     match deliver(app, method, id, q, headers, body) {
         Ok(Ok(s)) => s.into_response(),
         Err(e) => e.into_response(),
         Ok(Err(limit)) => limited(limit),
     }
+}
+
+/// ORCH-2798: nothing is stored for an unlinked workspace, also not what the outside sends to its addresses. Said
+/// only to a caller that has the address's token; the workspace is not named to the outside.
+fn unlinked_address() -> ApiError {
+    not_allowed(
+        "The workspace of this address was unlinked from the relay after a long time without contact, so nothing is kept for it. Ask the relay admin to link it again.",
+    )
 }
 
 /// 429 with `Retry-After` for a refused call.
@@ -230,6 +261,13 @@ fn deliver(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
+    // ORCH-4843: the kept headers and the query are stored too, so they count like the body
+    let mut size = body.len() + content_type.len();
+    size += q.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>();
+    size += kept
+        .iter()
+        .map(|(k, v)| k.len() + v.as_str().map_or(0, str::len))
+        .sum::<usize>();
     let mut wh_body = json!({"webhook_id": id, "method": method.as_str(), "content_type": content_type,
         "headers": kept, "query": q, "payload": String::from_utf8_lossy(&body), "verified": false});
 
@@ -264,6 +302,9 @@ fn deliver(
     if !ct_eq(&hash, &token_hash(&token)) {
         return Err(unauthorized());
     }
+    if crate::idle::unlinked(&c, &ws) {
+        return Err(unlinked_address());
+    }
     // a verified webhook takes only calls the service proved, each once (message-standard.md §5.8)
     let mut mark = None;
     if let Some(kind) = verify.as_deref() {
@@ -295,7 +336,7 @@ fn deliver(
         }
     }
     // Counted only after the token check and before anything is stored or a `once` webhook is used up.
-    if let Err(limit) = app.webhook_admit(&id, body.len() as u64, now()) {
+    if let Err(limit) = app.webhook_admit(&id, size as u64, now()) {
         return Ok(Err(limit));
     }
     // One transaction: a `once` webhook is used up in the same step that stores the message.
@@ -375,15 +416,63 @@ fn clean_text(raw: &str) -> Option<String> {
     (!t.trim().is_empty()).then_some(t)
 }
 
-/// Live Inbox file bytes of a workspace: files of webhook messages that went to it and still exist.
+/// A fetched Inbox file stays this long, so a download that broke off can be repeated; then the purge takes it.
+pub const FETCHED_KEEP_SECS: i64 = 86_400;
+
+/// Inbox file bytes that wait for a workspace: files of webhook messages to it that it has not both acked and
+/// fetched. The ack alone is not enough: a workspace acks a message when it is saved, before it fetches the file.
 fn inbox_used(c: &rusqlite::Connection, ws: &str) -> rusqlite::Result<u64> {
     c.query_row(
         "SELECT COALESCE(SUM(b.size),0) FROM webhook_blobs wb JOIN messages m ON m.id=wb.msg_id
-         JOIN blobs b ON b.id=wb.blob_id WHERE m.type='webhook' AND m.to_addr=?1",
+         JOIN blobs b ON b.id=wb.blob_id WHERE m.type='webhook' AND m.to_addr=?1
+           AND (m.acked_at IS NULL OR wb.fetched_at IS NULL)",
         [ws],
         |r| r.get::<_, i64>(0),
     )
     .map(|n| n.max(0) as u64)
+}
+
+/// Make room on the disk: fetched files of this workspace go before their day is over, the oldest first, until
+/// `size` more bytes fit into `max`. So all its Inbox files together, fetched or not, never pass the limit.
+/// Returns the files to delete once the caller has committed.
+fn drop_fetched(
+    c: &rusqlite::Connection,
+    ws: &str,
+    size: u64,
+    max: u64,
+) -> rusqlite::Result<Vec<String>> {
+    let held: Vec<(String, u64, bool)> = c
+        .prepare(
+            "SELECT b.id, b.size, m.acked_at IS NOT NULL AND wb.fetched_at IS NOT NULL
+             FROM webhook_blobs wb JOIN messages m ON m.id=wb.msg_id JOIN blobs b ON b.id=wb.blob_id
+             WHERE m.type='webhook' AND m.to_addr=?1 ORDER BY m.seq",
+        )?
+        .query_map([ws], |r| {
+            Ok((r.get(0)?, r.get::<_, i64>(1)?.max(0) as u64, r.get(2)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut total = held.iter().map(|x| x.1).sum::<u64>().saturating_add(size);
+    let mut gone = Vec::new();
+    for (blob, bytes, fetched) in held {
+        if total <= max {
+            break;
+        }
+        if fetched {
+            c.execute("DELETE FROM webhook_blobs WHERE blob_id=?1", [&blob])?;
+            c.execute("DELETE FROM blobs WHERE id=?1", [&blob])?;
+            total -= bytes;
+            gone.push(blob);
+        }
+    }
+    Ok(gone)
+}
+
+/// The workspace has fetched this file. Only the first time counts; nothing happens for any other file.
+pub fn mark_fetched(c: &rusqlite::Connection, blob: &str, at: i64) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE webhook_blobs SET fetched_at=?2 WHERE blob_id=?1 AND fetched_at IS NULL",
+        params![blob, at],
+    )
 }
 
 /// POST/PUT /inbox/<id>?token=whk_...&name=...&text=... : the body is ONE file for the workspace's Inbox.
@@ -425,6 +514,9 @@ async fn inbox_deliver(
         };
         if !ct_eq(&hash, &token_hash(&token)) {
             return Err(unauthorized());
+        }
+        if crate::idle::unlinked(&c, &ws) {
+            return Err(unlinked_address());
         }
         if mode != "permanent" && used {
             return Err(gone("This webhook was already used."));
@@ -489,7 +581,7 @@ async fn inbox_deliver(
         .await
         .map_err(internal)?;
     drop(buf);
-    let stored: Res<()> = (|| {
+    let stored: Res<Vec<String>> = (|| {
         let mut c = app.db.lock().unwrap();
         let tx = c.transaction()?;
         let n = tx.execute(
@@ -503,6 +595,7 @@ async fn inbox_deliver(
         if inbox_used(&tx, &ws)?.saturating_add(size as u64) > app.inbox_store_max.load(Relaxed) {
             return Err(inbox_full());
         }
+        let gone = drop_fetched(&tx, &ws, size as u64, app.inbox_store_max.load(Relaxed))?;
         tx.execute(
             "INSERT INTO blobs(id,uploader,size,sha256,created_at) VALUES(?1,?2,?3,?4,?5)",
             params![blob_id, format!("webhook:{id}"), size as i64, sha, now()],
@@ -522,13 +615,19 @@ async fn inbox_deliver(
             params![blob_id, m["id"].as_str().unwrap_or("")],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(gone)
     })();
     let _ = mode;
-    if let Err(e) = stored {
-        // no row, no file
-        let _ = tokio::fs::remove_file(app.blob_path(&blob_id)).await;
-        return Err(e);
+    let gone = match stored {
+        Ok(gone) => gone,
+        Err(e) => {
+            // no row, no file
+            let _ = tokio::fs::remove_file(app.blob_path(&blob_id)).await;
+            return Err(e);
+        }
+    };
+    for old in &gone {
+        let _ = tokio::fs::remove_file(app.blob_path(old)).await;
     }
     app.notify.notify_waiters();
     Ok(Ok(json!({"ok": true, "size": size, "sha256": sha})))

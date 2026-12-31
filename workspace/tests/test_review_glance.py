@@ -126,6 +126,21 @@ def test_result_card_says_everything_is_done_and_tested():
     assert "open_parts" not in card
 
 
+def test_result_card_says_tested_only_when_a_check_ran():
+    """ORCH-4896 (owner, 22 Dec): a note is evidence, not a test."""
+    step = {"id": "c1", "text": "Count", "done": True, "evidence": [{"type": "note", "ref": "42 badges"}]}
+    t = {"id": "t_9", "title": "Order name badges", "checklist": [step]}
+    assert review.check_card(t)["why"] == "The one step is done, with evidence."
+    t["checklist"] = [step, {**step, "id": "c2", "text": "Order"}]
+    assert review.check_card(t)["why"] == "All 2 steps are done, each with evidence."
+    t["checklist"].append({"id": "c3", "text": "Send", "done": False})
+    assert review.check_card(t)["why"] == "Everything else you asked for is done, with evidence."
+    t["checklist"][2] = {**step, "id": "c3", "evidence": [{"type": "command", "ref": "pytest", "exit": 0}]}
+    assert review.check_card(t)["why"] == "Everything you asked for is done and tested."
+    t["checklist"] = [{"id": "c1", "text": "Count", "wont_do": True}]
+    assert "why" not in review.check_card(t)  # nothing was done: no "All 0 steps"
+
+
 def test_result_card_names_the_open_part_as_asked_for_and_got():
     """ORCH-2316 (R6 A): an open part sits on top as You asked for / You got; the rest is done and tested."""
     t = _ticket()
@@ -158,3 +173,15 @@ def test_result_card_with_an_open_step_and_an_uncovered_part_names_both():
     assert left["title"].startswith("1 step is left, ") and "no step" in left["title"]
     assert left["fill"].startswith("Ship it\n")
     assert card["then"].startswith("Closes with 1 step not done. The missing part is dropped.")
+
+
+def test_a_first_sentence_does_not_end_at_an_abbreviation():
+    """ORCH-5102: a Review card title stopped at "order no."."""
+    from orch import review
+
+    text = "120 cards ordered at Printer B (165 CHF), order no. 4711; delivery by 8 Jan. Next: the envelopes."
+    assert review._short(text, 200) == text.removesuffix(" Next: the envelopes.")
+    assert review._short("Rechnung Nr. 12 ist da. Bitte zahlen.", 200) == "Rechnung Nr. 12 ist da."
+    assert review._short("Use a big font, e.g. Inter. Then ship.", 200) == "Use a big font, e.g. Inter."
+    assert review._short("The answer is no. Ask again.", 200) == "The answer is no."
+    assert review._short("Works on Mac. 3 tests ran.", 200) == "Works on Mac."

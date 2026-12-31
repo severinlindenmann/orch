@@ -295,7 +295,7 @@ async function run(root, pages) {
 const SELFTEST = ['sideways', 'sidebar', 'target', 'focus mark', 'reduced motion', 'contrast', 'label in name', 'console error', 'no name',
   'focus trap', 'into the open menu', 'tabs'];
 
-module.exports = { layoutProblems, focusMark, keyboardPath };
+module.exports = { layoutProblems, focusMark, keyboardPath, serve };
 if (require.main === module) (async () => {
   if (args.includes('--selftest')) {
     const found = (await run(path.join(__dirname, 'fixtures/ux_checks'), ['bad.html'])).join('\n');

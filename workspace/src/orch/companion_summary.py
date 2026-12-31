@@ -24,7 +24,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from orch import brake, inbox_suggest, tickets
+from orch import brake, inbox_suggest, startask, tickets
 from orch import companion_ws as cw
 from orch.errors import Refused
 
@@ -202,7 +202,7 @@ def summarize(wid: str, key: str, rec: str) -> dict:
     prompt = f"{BRIEF}\n\n<transcript>\n{cut}{note}\n</transcript>"
     try:
         answer, cost = _ask(root, prompt)
-    except (subprocess.TimeoutExpired, inbox_suggest.CallFailed):
+    except (subprocess.TimeoutExpired, inbox_suggest.CallFailed, startask.NoSignIn):
         return _err("no_summary", id=wid)
     except Refused:  # the agent has no answer without tools (adapter `answer`)
         return _err("no_model", id=wid)
@@ -212,6 +212,7 @@ def summarize(wid: str, key: str, rec: str) -> dict:
     body = markdown(title, notes)
     try:
         tickets.no_secret(root, {"summary": body}, "file")
+        tickets.mark_outside(root, tid)
         res = tickets.attach(root, tid, notes_name, body.encode("utf-8"), cw.ACTOR, exact=notes_name)
         if not res.get("existed"):
             tickets.apply_op(root, tid, lambda t: tickets.add_history(t, cw.ACTOR, HISTORY_LINE), by=cw.ACTOR)
@@ -243,6 +244,7 @@ def add_todos(wid: str, key: str, rec: str) -> dict:
     have = {str(c.get("text") or "").strip().lower() for c in tickets.load(root, tid).get("checklist") or []}
     added = []
     try:
+        tickets.mark_outside(root, tid)  # what people said in a call becomes the ticket's steps
         for t in todos:
             if t.lower() in have:
                 continue

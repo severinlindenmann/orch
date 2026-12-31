@@ -3,11 +3,12 @@ import json
 import os
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
 
-from orch import addons, cli, tickets
+from orch import addons, cli, renew, tickets
 from orch.errors import Refused
 
 MANIFEST = """\
@@ -40,6 +41,9 @@ if sys.argv[1:2] == ["stop"]:
     sys.exit(0)
 if sys.argv[1:2] == ["fail"]:
     sys.exit(3)
+if sys.argv[1:2] == ["leave"]:
+    print(json.dumps({"next": "Removed the service Büro-Sync."}, ensure_ascii=False))
+    sys.exit(0)
 if sys.argv[1:2] == ["say"]:
     print(json.dumps({"text": "Use \u2190 to go back"}, ensure_ascii=False))
     sys.exit(0)
@@ -379,6 +383,17 @@ def test_dispatch_output_is_utf8_whatever_the_code_page(proj, run, hello, monkey
     assert json.loads(out) == {"text": "Use \u2190 to go back"}
 
 
+def test_leave_line_is_utf8_whatever_the_code_page(proj, run, hello, monkeypatch):
+    """ORCH-5619: the leave step at `orch uninstall` was started without PYTHONIOENCODING, so on Windows its
+    line came in the code page and was read as UTF-8: 'Büro-Sync' became 'B\ufffdro-Sync'."""
+    toml = hello / "src/orch_hello/orch-addon.toml"
+    text = toml.read_text(encoding="utf-8").replace("[dashboard]", "leave = true\n[dashboard]", 1)
+    toml.write_text(text, encoding="utf-8")
+    install(run, hello)
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    assert addons.leave(proj, "hello") == "Removed the service Büro-Sync."
+
+
 def test_dispatch_does_not_import_from_workspace(proj, run, hello):
     install(run, hello)
     (proj / "orch_hello.py").write_text("raise SystemExit(9)", encoding="utf-8")
@@ -608,6 +623,77 @@ def test_update_reinstalls_all_and_refreshes_active(proj, run, hello, uv_calls):
     assert len(uv_calls) == 1 and uv_calls[0][-2:] == ["--with", str(hello.resolve())]
     assert "name: orch" in (proj / ".agents/skills/orch/SKILL.md").read_text(encoding="utf-8")
     assert "name: orch-hello" in (proj / ".agents/skills/orch-hello/SKILL.md").read_text(encoding="utf-8")
+
+
+def _second_workspace(tmp_path, monkeypatch, run, hello, name="Werkstatt Zürich"):
+    """Another workspace in the same orch home with the add-on on; the process is back in the first one."""
+    first = Path.cwd()
+    other = tmp_path.parent / f"{tmp_path.name} {name}"
+    other.mkdir()
+    monkeypatch.chdir(other)
+    assert run("init")[0] == 0
+    install(run, hello)
+    monkeypatch.chdir(first)
+    return other
+
+
+def test_update_refreshes_the_skills_of_every_workspace_of_this_orch_home(
+    proj, run, hello, uv_calls, tmp_path, monkeypatch
+):
+    """ORCH-5317: one orch update replaces the code every workspace on the computer runs, so the skills of
+    the others must not stay at the old text (their helpers would work by the old instructions)."""
+    run("init")
+    install(run, hello)
+    other = _second_workspace(tmp_path, monkeypatch, run, hello)
+    for ws in (proj, other):
+        _edit_skill(ws, "orch", "stale")
+        _edit_skill(ws, "orch-hello", "stale")
+    code, out, err = run("update")
+    assert code == 0, err
+    for ws in (proj, other):
+        assert "name: orch" in _skill_text(ws, "orch")
+        assert "name: orch-hello" in _skill_text(ws, "orch-hello")
+    assert (other / ".agents/skills/orch/topics").is_dir() == (proj / ".agents/skills/orch/topics").is_dir()
+    assert "stale" not in out + err and other.name not in out + err  # all went well: nothing more to read
+
+
+def test_update_names_a_workspace_whose_skills_it_could_not_refresh(
+    proj, run, hello, uv_calls, tmp_path, monkeypatch
+):
+    run("init")
+    install(run, hello)
+    other = _second_workspace(tmp_path, monkeypatch, run, hello)
+    _edit_skill(other, "orch", "stale")
+    real = addons._refresh_project
+
+    def refresh(root, quiet=False):
+        if root.resolve() == other.resolve():
+            raise OSError("disk full")
+        return real(root, quiet)
+
+    monkeypatch.setattr(addons, "_refresh_project", refresh)
+    code, out, err = run("update")
+    assert code == 0  # the update itself worked, here and for the install
+    assert "name: orch" in _skill_text(proj, "orch")
+    assert _skill_text(other, "orch") == "stale"
+    told = f"The orch skills in {other.name} are still the old ones (disk full). Run orch update in "
+    assert told + str(other.resolve()) in out + err
+
+
+def test_update_leaves_a_folder_alone_that_is_no_workspace_any_more(
+    proj, run, hello, uv_calls, tmp_path, monkeypatch
+):
+    import shutil
+
+    run("init")
+    install(run, hello)
+    other = _second_workspace(tmp_path, monkeypatch, run, hello)
+    shutil.rmtree(other / ".orch")
+    shutil.rmtree(other / ".agents", ignore_errors=True)
+    code, out, err = run("update")
+    assert code == 0, err
+    assert not (other / ".orch").exists() and not (other / ".agents").exists()
+    assert other.name not in out + err
 
 
 def test_update_does_not_activate_installed_addons(proj, run, hello, uv_calls):
@@ -1159,10 +1245,10 @@ def test_stale_lock_is_claimed_by_one_waiter_only(proj, new_ticket):
     lock.write_text("", encoding="utf-8")
     old = lock.stat().st_mtime - 120
     os.utime(lock, (old, old))
-    assert tickets._break_stale(lock) is True and not lock.exists()
-    assert tickets._break_stale(lock) is False  # second waiter finds nothing to take
+    assert tickets.break_stale(lock) is True and not lock.exists()
+    assert tickets.break_stale(lock) is False  # second waiter finds nothing to take
     lock.write_text("", encoding="utf-8")  # a fresh lock someone else holds is put back, not broken
-    assert tickets._break_stale(lock) is False and lock.exists()
+    assert tickets.break_stale(lock) is False and lock.exists()
 
 
 # ---- owner bugs 5 Nov: built-in add-on from a git install ------------------------------------------
@@ -1171,6 +1257,7 @@ def test_stale_lock_is_claimed_by_one_waiter_only(proj, new_ticket):
 def test_builtin_add_asks_on_a_tty_and_shows_what_it_adds(proj, run, tmp_path, monkeypatch, uv_calls):
     """Bug A: `orch addon add dashboard` in a terminal shows the add-on and asks, instead of refusing."""
     monkeypatch.delenv("ORCH_REPO", raising=False)
+    monkeypatch.setattr(addons, "SHIPPED_ADDONS", ("hello", "other"))  # stand-ins for built-in names
     monkeypatch.setattr(addons, "_install_origin", lambda: {})
     folder = make_addon(tmp_path / "pv")
     seen = []
@@ -1193,7 +1280,7 @@ def test_builtin_add_asks_on_a_tty_and_shows_what_it_adds(proj, run, tmp_path, m
     seen.clear()
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     code, _, err = run("addon", "add", "other")
-    assert code == 2 and "--yes" in err and not seen
+    assert code == 2 and "run: orch addon add other --yes" in err and not seen
 
 
 def test_addons_install_from_where_orch_came_from(proj, monkeypatch, uv_calls):
@@ -1426,7 +1513,10 @@ def test_core_client_listing_follows_activation(proj, run, name, other):
 def test_add_relay_and_publish_like_any_addon(proj, run, uv_calls, capfd):
     run("init")
     code, out, err = run("addon", "add", "relay")  # no tty, no --yes
-    assert code == 2 and "Adds the command: orch relay" in err and "--yes" in err
+    assert code == 2 and "Adds the command: orch relay" in err
+    assert "To add it, run: orch addon add relay --yes" in err  # ORCH-4459: the whole line to run
+    code, out, err = run("addon", "add", "relay", "publish")  # several at once: one line for all of them
+    assert code == 2 and "run: orch addon add relay publish --yes" in err
     code, out, err = run("addon", "add", "relay", "--yes")
     assert code == 0 and "relay is turned on" in out and not uv_calls  # part of orch: nothing installed
     assert (proj / ".agents/skills/orch-relay/SKILL.md").is_file()
@@ -1602,43 +1692,6 @@ def test_failed_batch_puts_the_list_and_the_tool_env_back(proj, monkeypatch, uv_
     assert uv_calls[0].count("--with") == 3
     assert uv_calls[1].count("--with") == 1 and any("workspace-addons/automation" in a for a in uv_calls[1])
     assert not addons.consented(proj, "dashboard") and not addons.consented(proj, "focus")
-
-
-def test_insights_is_shipped_and_its_manifest_is_valid():
-    import tomllib
-
-    import jsonschema
-
-    base = Path(__file__).resolve().parents[2]
-    folder = base / "workspace-addons" / "insights"
-    manifest = folder / "src" / "orch_insights" / addons.MANIFEST
-    jsonschema.validate(
-        tomllib.loads(manifest.read_text()),
-        json.loads((base / "contracts" / "addon-manifest.schema.json").read_text()),
-    )
-    assert "insights" in addons.SHIPPED_ADDONS and addons._builtin_ok("insights")
-    m = addons.folder_manifest(folder)
-    assert m["name"] == "insights" and m["recommended"] is False  # one click to add, never on by default
-    assert m["dashboard"]["label"] == "Insights" and m["page"]["path"] == "/"
-
-
-def test_insights_can_be_added_and_removed(proj, monkeypatch, run, uv_calls):
-    base = Path(__file__).resolve().parents[2]
-    manifest = base / "workspace-addons" / "insights" / "src" / "orch_insights" / addons.MANIFEST
-    monkeypatch.delenv("ORCH_HOME_STRICT")
-    monkeypatch.setenv("ORCH_HOME", str(addons.real_home() / ".orch-tool"))
-    monkeypatch.setattr(addons, "repo", lambda: "https://github.com/example/orch")
-    monkeypatch.setattr(addons, "_entry_points", lambda: {"insights": "orch_insights"} if uv_calls else {})
-    monkeypatch.setattr(addons, "_manifest_file", lambda module: manifest)
-    code, _, err = run("addon", "add", "insights", "--yes")
-    assert code == 0, err
-    assert "insights" in addons.active(proj)
-    assert any("workspace-addons/insights" in arg for arg in uv_calls[0])
-    code, out, err = run("addon", "list")
-    assert code == 0 and "insights" in out, err
-    code, _, err = run("addon", "remove", "insights")
-    assert code == 0, err
-    assert "insights" not in addons.active(proj)
 
 
 def test_factory_is_shipped_and_its_manifest_is_valid():
@@ -1835,3 +1888,278 @@ def test_a_people_act_reads_both_forms_of_by(proj, monkeypatch):
         with pytest.raises(Refused, match="Only a person"):
             addons._people_only("x", act, "on", argv)
     addons._people_only("x", act, "on", ["act", "on", "--by=human:anna"])
+
+
+def test_an_installed_manifest_is_checked_once_while_its_files_stay_the_same(tmp_path, monkeypatch):
+    """ORCH-5741: each state build of the dashboard checked every add-on's manifest and skill eight times."""
+    folder = make_addon(tmp_path / "a")
+    monkeypatch.syspath_prepend(str(folder / "src"))
+    monkeypatch.setattr(addons, "_entry_points", lambda: {"hello": "orch_hello"})
+    addons._save_registry([{"name": "hello", "source": str(folder), "version": "0.1.0"}])
+    checked, real = [], addons.parse_manifest
+    monkeypatch.setattr(addons, "parse_manifest", lambda f, core=False: checked.append(f) or real(f, core))
+    first = addons.discover()
+    first["hello"]["dashboard"]["label"] = "changed by a caller"
+    checked.clear()
+    assert addons.discover()["hello"]["dashboard"]["label"] == "Hello" and checked == []
+    toml = folder / "src" / "orch_hello" / "orch-addon.toml"
+    toml.write_text(toml.read_text(encoding="utf-8").replace('"Hello"', '"Hello there"'), encoding="utf-8")
+    assert addons.discover()["hello"]["dashboard"]["label"] == "Hello there" and len(checked) == 1
+    (folder / "src" / "orch_hello" / "skills" / "orch-hello" / "SKILL.md").unlink()
+    assert "hello" not in addons.discover()  # its skill is gone: no manifest of an earlier look
+
+
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize("extra", [[], ["--yes"]])
+def test_an_unknown_add_on_name_is_refused_with_the_list(
+    proj, run, tmp_path, monkeypatch, uv_calls, local, extra
+):
+    if local:
+        make_addon(tmp_path / "repo" / "workspace-addons")
+        monkeypatch.setenv("ORCH_REPO", str(tmp_path / "repo"))
+    else:
+        monkeypatch.delenv("ORCH_REPO", raising=False)
+        monkeypatch.setattr(addons, "_install_origin", lambda: {})
+        monkeypatch.setattr(addons, "_source_catalog", lambda: None)
+    monkeypatch.setattr(addons, "_entry_points", lambda: {})
+    code, _, err = run("addon", "add", "nope", *extra)
+    assert code == 2 and not uv_calls
+    assert "There is no add-on 'nope'" in err and "orch addon list" in err and "--yes" not in err
+
+
+def test_discover_runs_its_cache_reset_one_at_a_time(monkeypatch):
+    """ORCH-5775: Python's importlib.invalidate_caches() deletes from a shared dict while it walks a copy; two
+    threads in it at once ended now and then in a KeyError and the dashboard's first build fell back."""
+    import importlib
+    import threading
+
+    inside, most = [], []
+
+    def slow():
+        inside.append(1)
+        most.append(len(inside))
+        time.sleep(0.02)
+        inside.pop()
+
+    monkeypatch.setattr(importlib, "invalidate_caches", slow)
+    threads = [threading.Thread(target=addons.discover) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(most) == 6 and max(most) == 1
+
+
+def test_an_option_in_front_does_not_skip_the_start_and_people_checks(proj, monkeypatch):
+    """ORCH-5414: dispatch read only the first word, so `orch x --dir . start` ran in the terminal's
+    environment and `orch x --dir . act on` skipped the check that only a person runs it."""
+    m = {"run": "orch_x", "acts": {"on": {"who": "people"}}}
+    monkeypatch.setattr(addons, "active", lambda root: ["x"])
+    monkeypatch.setattr(addons, "discover", lambda: {"x": m})
+    monkeypatch.setattr(addons, "_outside", lambda name: False)
+    ran = []
+    monkeypatch.setattr(addons, "_start_detached", lambda root, name, cmd, env: ran.append(cmd[-3:]) or 0)
+    monkeypatch.setattr(addons.subprocess, "run", lambda cmd, **k: pytest.fail(f"ran in the terminal: {cmd}"))
+    for front in (["--dir", "."], ["--dir=."]):
+        assert addons.dispatch(proj, "x", [*front, "start"]) == 0
+        with pytest.raises(Refused, match="Only a person"):
+            addons.dispatch(proj, "x", [*front, "act", "on", "--by", "agent:a"])
+    with pytest.raises(Refused, match="Only a person"):
+        addons.dispatch(proj, "x", ["act", "--json", "on", "--by", "agent:a"])
+    assert ran == [["--dir", ".", "start"], ["orch_x", "--dir=.", "start"]]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the proof is a plain variable there")
+def test_the_persons_proof_reaches_the_add_on_that_runs_their_click(proj, monkeypatch):
+    """ORCH-6615: Factory's "Ask another workspace" was refused as a helper's call: the page hands orch the
+    proof through a pipe, and the add-on orch started got only the pipe's number."""
+    m = {"run": "orch_x", "acts": {"on": {"who": "people"}, "off": {"who": "anyone"}}}
+    monkeypatch.setattr(addons, "active", lambda root: ["x"])
+    monkeypatch.setattr(addons, "discover", lambda: {"x": m})
+    monkeypatch.setattr(addons, "_outside", lambda name: False)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    read = (
+        "import os, sys\n"
+        "try: sys.exit(os.read(int(os.environ['ORCH_PERSON_GRANT_FD']), 9) != b'proof')\n"
+        "except OSError: sys.exit(3)"
+    )
+    monkeypatch.setattr(addons, "command", lambda m, *argv: [sys.executable, "-c", read])
+
+    def click(verb):
+        env = {}
+        fd = renew.hand_over(env, renew.GRANT_ENV, "proof")
+        monkeypatch.setenv("ORCH_PERSON_GRANT_FD", env["ORCH_PERSON_GRANT_FD"])
+        try:
+            return addons.dispatch(proj, "x", ["act", verb, "--by", "human:anna"])
+        finally:
+            os.close(fd)
+
+    assert click("on") == 0
+    assert click("off") == 3  # only a person's button gets it
+    for odd in ("", "x", "999999", "9" * 40, "-1"):
+        assert renew.hand_on("x", {"ORCH_PERSON_GRANT_FD": odd}, m["acts"], ["on"]) == {}
+
+
+def test_read_commands_of_a_manifest_are_checked(tmp_path):
+    folder = make_addon(tmp_path / "a", extra='read_commands = ["list", "script list"]\n')
+    assert addons.folder_manifest(folder)["read_commands"] == ["list", "script list"]
+    for i, bad in enumerate(('"list"', '["list  twice"]', '["a b c d e f g"]', '[""]', "[1]")):
+        with pytest.raises(Refused, match="read_commands"):
+            addons.folder_manifest(make_addon(tmp_path / f"b{i}", extra=f"read_commands = {bad}\n"))
+
+
+# ---- extra words and commands outside a workspace (ORCH-4479: orch server setup) ----------------------
+
+WORDS = 'commands = ["server"]\noutside_workspace = ["server", "apply"]'
+
+
+def _with(text: str, extra: str) -> str:
+    return text.replace("background = false", f"background = false\n{extra}")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        'commands = ["ticket"]',  # a core command
+        'commands = ["hello"]',  # its own name
+        'commands = ["a1", "b2", "c3"]',  # more than 2
+        'commands = ["Server"]',
+        'commands = "server"',
+        'outside_workspace = ["start"]',  # starts or acts in a workspace
+        'outside_workspace = ["act"]',
+        'outside_workspace = "server"',
+    ],
+)
+def test_extra_words_refused(tmp_path, extra):
+    folder = make_addon(tmp_path / "a", mutate=lambda t: _with(t, extra))
+    with pytest.raises(Refused):
+        addons.folder_manifest(folder)
+
+
+@pytest.fixture
+def outside(tmp_path, monkeypatch):
+    """Installs add-ons with extra words; returns the installer."""
+    eps: dict[str, str] = {}
+    reg: list[dict] = []
+    monkeypatch.setattr(addons, "_entry_points", lambda: dict(eps))
+
+    def install_one(name="hello", shipped=True, extra=WORDS):
+        folder = make_addon(tmp_path / f"src-{name}", name=name, mutate=lambda t: _with(t, extra))
+        monkeypatch.syspath_prepend(str(folder / "src"))
+        old = os.environ.get("PYTHONPATH")
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, [str(folder / "src"), old])))
+        eps[name] = "orch_" + name.replace("-", "_")
+        reg.append({"name": name, "source": str(folder), "version": "0.1.0"})
+        addons._save_registry(list(reg))
+        if shipped:
+            monkeypatch.setattr(addons, "SHIPPED_ADDONS", (*addons.SHIPPED_ADDONS, name))
+        return folder
+
+    return install_one
+
+
+@pytest.fixture
+def no_ws(tmp_path, monkeypatch):
+    """A folder that is no workspace (an agent tool's .agents/ alone does not make one), like /root."""
+    here = tmp_path / "root-home"
+    (here / ".agents").mkdir(parents=True)
+    monkeypatch.chdir(here)
+    monkeypatch.delenv("ORCH_ROOT", raising=False)
+    return here
+
+
+def test_extra_word_runs_outside_a_workspace(no_ws, outside, monkeypatch, run):
+    outside()
+    code, out, err = run("server", "status", "--json")
+    assert code == 0, err
+    got = json.loads(out)
+    assert got["argv"] == ["server", "status", "--json"] and got["addon"] == "hello"
+    assert got["root"] is None and Path(got["cwd"]) == Path("/").resolve()
+    code, out, err = run("hello", "apply", "f.yaml")  # the add-on's own name, an outside word
+    assert code == 0 and json.loads(out)["argv"] == ["apply", "f.yaml"]
+
+
+def test_other_words_still_need_a_workspace(no_ws, outside, run):
+    outside()
+    code, _, err = run("hello", "greet")
+    assert code == 2 and "not turned on" in err
+
+
+def test_inside_a_workspace_the_switch_holds(proj, outside, run):
+    (proj / ".orch").mkdir(exist_ok=True)
+    outside()
+    code, _, err = run("server", "status")
+    assert code == 2 and "not turned on in this workspace" in err
+
+
+def test_extra_word_only_for_a_shipped_addon(no_ws, outside):
+    outside(shipped=False)
+    assert addons.word_owner("server") is None
+
+
+def test_word_claimed_twice_is_refused(no_ws, outside, run):
+    outside(name="hello")
+    outside(name="other")
+    code, _, err = run("server", "status")
+    assert code == 2 and "more than one add-on (hello, other)" in err
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid"), reason="root and file owners are POSIX")
+def test_as_root_only_from_root_owned_files(no_ws, outside, monkeypatch):
+    outside()
+    m = addons.discover()["hello"]
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    with pytest.raises(Refused, match="root-owned files"):  # the test's files belong to the person
+        addons._machine_ok(m)
+
+
+def test_no_core_command_is_a_shipped_addon_word():
+    """A core command added later must not hide a shipped add-on's word (fleet: orch server)."""
+    import tomllib
+
+    core = set(cli.build_parser(False, None, frozenset())._subparsers._group_actions[0].choices)
+    repo = Path(__file__).resolve().parents[2] / "workspace-addons"
+    for toml in repo.glob("*/src/*/orch-addon.toml"):
+        m = tomllib.loads(toml.read_text(encoding="utf-8"))
+        for w in m.get("commands", []):
+            assert w not in core and w not in addons.RESERVED, (toml, w)
+
+
+def test_shared_server_orch_without_registry_runs_outside_words(no_ws, outside, run):
+    """A fleet server's shared orch has its add-ons from the lock file, never `orch addon add`: outside a
+    workspace their outside words still run (found on a Debian 13 test VM, ORCH-4477)."""
+    outside()
+    addons._save_registry([])  # not added through orch
+    code, out, err = run("server", "status")
+    assert code == 0, err
+    assert json.loads(out)["argv"] == ["server", "status"]
+    code, out, err = run("hello", "apply", "f.yaml")
+    assert code == 0, err
+    code, _, err = run("hello", "greet")  # not an outside word
+    assert code == 2
+
+
+def test_unshipped_addon_without_registry_is_not_found_outside(no_ws, outside):
+    outside(shipped=False)
+    addons._save_registry([])
+    assert "hello" not in addons.outside_manifests()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows hands the grant over in the environment")
+@pytest.mark.parametrize("shipped", [True, False])
+def test_the_persons_click_reaches_orchs_own_add_on_only(proj, run, hello, monkeypatch, shipped):
+    """ORCH-5235: the page's one-time grant ended at `orch`, so an add-on took the click for a helper's."""
+    from orch import renew
+
+    install(run, hello)
+    monkeypatch.setattr(addons, "SHIPPED_ADDONS", ("hello",) if shipped else ())
+    read = f"import os; print(os.read(int(os.environ['{renew.GRANT_ENV}_FD']), 99).decode())"
+    monkeypatch.setattr(addons, "command", lambda m, *a: [sys.executable, "-c", read])
+    env: dict = {}
+    fd = renew.hand_over(env, renew.GRANT_ENV, "one-time")
+    monkeypatch.setenv(renew.GRANT_ENV + "_FD", str(fd))
+    code, out, _ = run("hello", "greet")
+    assert (code == 0 and "one-time" in out) is shipped
+    if not shipped:
+        os.close(fd)
+        assert run("hello", "greet")[0] != 0  # a pipe that is gone stops nothing here

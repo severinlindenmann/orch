@@ -8,14 +8,14 @@ final class PushTapUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     private func launchPaired(_ app: XCUIApplication) {
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedNotify", "YES"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedNotify", "YES"]
         app.launch()
         let allow = app.buttons["Allow notifications"]
-        XCTAssertTrue(allow.waitForExistence(timeout: 15))
+        XCTAssertTrue(allow.waitToTap(timeout: 15))
         allow.tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let ok = springboard.buttons["Allow"]
-        if ok.waitForExistence(timeout: 5) { ok.tap() }
+        if ok.waitToTap(timeout: 5) { ok.tap() }
         XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitForExistence(timeout: 15))
     }
 
@@ -39,7 +39,7 @@ final class PushTapUITests: XCTestCase {
         launchPaired(app)
         XCUIDevice.shared.press(.home)
         waitForPushAndTap()
-        XCTAssertTrue(app.buttons["answer-DATE"].waitForExistence(timeout: 15), "app did not come back focused on the question")
+        XCTAssertTrue(app.buttons["request-option-date"].waitForExistence(timeout: 15), "app did not come back focused on the question")
     }
 
     func testTapFromTerminated() throws {

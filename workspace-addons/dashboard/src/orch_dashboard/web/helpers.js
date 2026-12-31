@@ -44,20 +44,66 @@
     if (lane === 'dropped') return {status: 'dropped', superseded_by: null};
     return STATUS_WORD[lane] ? {status: lane} : null;
   }
+  /* ORCH-5470: the ticket of another workspace a ticket waits on (waiting_on.workspace), as the CLI says it:
+     "MKT-7 of Marketing". `wait_workspace` is that workspace's name from the server; a key here that reads the same
+     is a different ticket. Only the key is shown: a ref that is no key (a hand-edited file) is "a ticket". */
+  function waitOf(t) {
+    const w = (t && t.waiting_on) || {}, ref = typeof w.ref === 'string' ? w.ref.trim() : '';
+    const name = t && typeof t.wait_workspace === 'string' ? t.wait_workspace.trim() : '';
+    return (/^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$/.test(ref) ? ref : 'a ticket') + ' of ' + (name || 'another workspace');
+  }
   /* ORCH-235: what a Waiting ticket waits for, in one line: "Waits until Mon 09:00 · The price list",
      "Waits for ORCH-12", "Waits: the supplier". `all` finds the other ticket, `stamp(at)` says a time. '' = nothing known. */
-  function waitWords(t, all, stamp) {
+  // ORCH-5105: the ticket's own link to the pull request it waits on: that very number, never /pull/90 for /pull/9
+  function prOf(t, ref) {
+    const want = String(ref || '').toLowerCase();
+    return arr(t && t.refs).find(r => { const u = String((r && r.url) || '').trim().toLowerCase(); return want !== '' && u.startsWith(want) && !/^\d/.test(u.slice(want.length)); }) || null;
+  }
+  function waitWords(t, all, stamp, startsWaits) {
+    const head = oneWaitWords(t, all, stamp, startsWaits), more = head && moreWaitWords(t, all, stamp, startsWaits);
+    if (more) return head + ', or ' + more;
+    // ORCH-6418: a workspace that is off: say so, and that nothing is lost. One that runs says Delivered in seconds.
+    const off = typeof t?.wait_unreceived === 'string' && Date.now() - Date.parse(t.wait_unreceived) > 60000;
+    return head && off && t.waiting_on?.kind === 'external' ? head + ', which has not received this yet. It arrives by itself when that workspace runs again' : head;
+  }
+  /* ORCH-5705: every wait a Waiting ticket keeps, the shown one (waiting_on) first. Several (`orch wait --also`,
+     ORCH-4656) are in `waits` and any one of them starts it; a question or a held start is no such wait (the core's
+     tickets.active_waits). */
+  function waitsOf(t) {
+    const plain = w => !!w && ['time', 'ticket', 'pr', 'external'].includes(w.kind) && w.start !== true && w.signin !== true && (w.kind === 'time' || typeof w.hold !== 'string');
+    const head = t && t.waiting_on;
+    if (!t || t.status !== 'waiting' || !plain(head)) return [];
+    const same = w => ['kind', 'ref', 'until', 'on', 'workspace'].every(k => (w[k] || '') === (head[k] || ''));
+    return [head, ...arr(t.waits).filter(w => plain(w) && !same(w))];
+  }
+  // The waits beside the shown one, to go on a sentence: "starts when ORCH-12 is Done, or for pull request #7". '' = none.
+  function moreWaitWords(t, all, stamp, startsWaits) {
+    const name = w => w.workspace && w.workspace === t.waiting_on.workspace ? t.wait_workspace : null;
+    return waitsOf(t).slice(1).map(w => oneWaitWords({...t, waiting_on:w, wait_workspace:name(w)}, all, stamp, startsWaits))
+      .filter(Boolean).map(x => x.replace(/^Waits: /, 'for ').replace(/^Waits /, '').replace(/^[SDC]/, c => c.toLowerCase())).join(', or ');
+  }
+  function oneWaitWords(t, all, stamp, startsWaits) {
     const w = (t && t.waiting_on) || {}, ref = typeof w.ref === 'string' ? w.ref.trim() : '';
     if (w.kind === 'ticket' && ref) {
+      // ORCH-5470: a ticket of another workspace is named with that workspace, never looked up among the tickets here
+      if (w.workspace) return (w.on === 'review' || w.on === 'done' ? 'Starts when ' : 'Waits for ') + waitOf(t) + (w.on === 'done' ? ' is Done' : w.on === 'review' ? ' is in Review' : '');
       const other = arr(all).find(o => o && (o.id === ref || (o.key && String(o.key).toLowerCase() === ref.toLowerCase())));
+      if (other?.status === 'dropped') return 'Waits for ' + (other.key || other.title) + ', which was dropped';
       // ORCH-4061: a wait with an event says when it starts: "Starts when ORCH-12 is in Review"
-      if (w.on === 'review' || w.on === 'done') return 'Starts when ' + (other ? other.key || other.title : /^t_[a-z0-9]+$/.test(ref) ? 'another ticket' : ref) + (w.on === 'done' ? ' is Done' : ' is in Review');
+      // ORCH-5105: startsWaits false = nothing starts it by itself here, so no promise
+      const over = other && (other.status === 'done' || (other.status === 'review' && w.on === 'review'));
+      if (w.on === 'review' || w.on === 'done') return (startsWaits === false && !w.workspace ? (over ? 'Can start now: ' : 'Waits until ') : 'Starts when ') + (other ? other.key || other.title : /^t_[a-z0-9]+$/.test(ref) ? 'another ticket' : ref) + (w.on === 'done' ? ' is Done' : ' is in Review');
       return 'Waits for ' + (other ? other.key || other.title : 'another ticket');
     }
     // ORCH-4302: an epic waits for its sub-tickets and moves to Review by itself after the last one
     if (w.kind === 'tickets') {
       const kids = arr(all).filter(o => o && t && o.parent === t.id), done = kids.filter(o => o.status === 'done' || o.status === 'dropped').length;
       return 'Waits for its sub-tickets' + (kids.length ? ' (' + done + ' of ' + kids.length + ' done)' : '');
+    }
+    // ORCH-4959: a pull request by its number, never its address
+    if (w.kind === 'pr') {
+      const n = /\/pull\/(\d+)/.exec(ref), name = n ? 'pull request #' + n[1] : 'a pull request';
+      return startsWaits === false && ['merged', 'closed'].includes(prOf(t, ref)?.status) ? 'Can start now: ' + name + ' is ' + prOf(t, ref).status : 'Waits for ' + name;
     }
     // ORCH-2523: a wake time that has passed is due now, never "Waits until" a time that is gone
     if (w.kind === 'time' && w.until && Date.parse(w.until) <= Date.now()) return 'Due now, set for ' + (stamp ? stamp(w.until) : w.until) + (ref ? ' · ' + ref : '');
@@ -69,8 +115,13 @@
     if (w.kind === 'external' && ref) return 'Waits: ' + ref;
     return '';
   }
+  // ORCH-4985: the lines a Waiting group is split into (reason of orch.standing.wait_reason, name), in this order; the
+  // Tickets list and the Queue tab say them the same
+  const WAIT_LINES = [['computer', 'The computer is busy'], ['ticket', 'For another ticket'], ['tickets', 'For its sub-tickets'], ['pr', 'For a pull request'],
+    ['time', 'At a set time'], ['signin', 'Its account is logged out'], ['review', 'For a review'], ['other', 'For something else']];
+  const WAIT_NOTE = n => n === 1 ? 'it starts by itself when it has room' : 'they start by themselves when it has room';
   const FIELD_WORD = {title: 'the title', owner: 'the owner', due: 'the due day', note: 'the note', summary: 'the summary',
-    status: 'the status', done_when: 'the Done when line'};
+    status: 'the status', done_when: 'the Done when line', waiting_on: 'what it waits for', superseded_by: 'the ticket that replaces it'};
 
   /* Due dates (G1). `due` is "YYYY-MM-DD" (a day) or "YYYY-MM-DDTHH:MM" (local wall time, no zone). Only a due with a
      time gets words here: "Due 18:30" (today), "Due Mon 16 Nov, 18:30" (within a week), "Due 14 Nov 2026, 18:30" (further),
@@ -161,6 +212,9 @@
     return relay && !relay.detail.connected ? 'Not connected' : '';
   }
 
+  // what core adds to the end of such a line, in its own words (relay.py landed_why, _route_peer_text)
+  const LANDED_NOTE = /\s*\(landed (?:here|in Chat): [^()]*\)$/;
+  const FILE_NOTE = /\s*\((?:on this ticket as .+?|the file is not on this ticket: [^()]*)\)$/;
   function historyLine(entry, checklist) {
     const text = String((entry && entry.text) ?? '').trim();
     let m;
@@ -190,13 +244,16 @@
     if (/^Asked\b/.test(text)) return 'Asked a question';
     if (/^Answered q\d+/.test(text)) return 'Answered a question';
     if ((m = /^(?:Patched status \(status|Status) \w+ -> (\w+)/.exec(text))) return 'Moved to ' + (STATUS_WORD[m[1]] || m[1]);
+    if ((m = /^Patched ([a-z_, ]+?)(?: \(status \w+ -> \w+\))?$/.exec(text))) return historyLine({text: 'Edited ' + m[1]}, checklist);
     if (/^Summary/.test(text)) return 'Updated the summary';
     if ((m = /^Added (?:task|check)[:\s]+(.+)$/i.exec(text))) return 'Added a task: ' + m[1];
     if ((m = /^Finished a (?:task|step)[:\s]+(.+)$/i.exec(text))) return 'Finished a task: ' + m[1];
     if (/^(Updated|Removed) .+ settings$/.test(text)) return text;
     if (/^Check c\d+ done/i.test(text) || /^(Checked|Done)\b.*\bc\d+/.test(text) || /^Task .* done/i.test(text)) return 'Finished a task';
     if (/^Added task|^Added check/i.test(text)) return 'Added a task';
-    if (/^Linked|^Link added/i.test(text)) return 'Added a reference';
+    if (/^Linked|^Link added/i.test(text)) return 'Added a link';
+    // ORCH-5760: another workspace's message or file: its words, without the log's own notes on where it landed
+    if (/^agent:relay from ws_/.test(String((entry && entry.by) || '')) && /^(?:Message|File) from /.test(text)) return text.replace(LANDED_NOTE, '').replace(FILE_NOTE, '');
     // ORCH-2140: one word for this step, also on older history lines that said Check
     return plainNames(text).replace(/ moved it to Review$/, ' sent it to Review').replace(/ sent it to Check\b/, ' sent it to Review').replace(/the owner's Check$/, "the owner's review");
   }
@@ -219,12 +276,19 @@
   /* Who a history line is about: "You" for the current person, the display name otherwise. */
   /* A person's name for a "by": a line recorded under the computer's login ("human:lume") is the person who picked
      their name in "You: ..." (people.me), never the login (ORCH-184). Agents and other people keep their own name. */
+  /* The computer's login as lines carry it: today's spelling, and the dashboard's spelling before ORCH-5509
+     (state.login_before: jürg was j_rg), so lines already stored stay the person's own. */
+  function isLogin(name, st) {
+    const s = st || {}, n = String(name || '');
+    return !!n && (n === String(s.login || '') || n === String(s.login_before || ''));
+  }
   function personName(by, st) {
     if (listedName(by)) return listedName(by);
     const b = String(by || '').replace(/^(?:agent|human):/, ''), s = st || {};
-    const me = s.people && s.people.me;
+    // people on: the login is the computer's own person, not whoever signed in to this browser
+    const me = s.machine_person || (s.people && s.people.me);
     if (/^human:/.test(String(by || '')) && PERSON_ID.test(b)) return 'Someone';  // an id without its name
-    return /^human:/.test(String(by || '')) && me && s.login && b === s.login ? me : b;
+    return /^human:/.test(String(by || '')) && me && isLogin(b, s) ? me : b;
   }
 
   /* ORCH-3006: a line the person viewing did themselves: stamped as the one acting from this page (state.me), or
@@ -236,7 +300,7 @@
     if (!/^human:/.test(b) || !me) return false;  // a shared copy (no "me") never says "You"
     if (b === me) return true;
     const local = 'human:' + ((s.people && s.people.me) || login);
-    return !!login && b === 'human:' + login && me === local;
+    return !!login && isLogin(b.slice(6), s) && me === local;
   }
 
   /* ORCH-1836: the owner field holds what was typed or the computer's login ("lume"); a page shows the person's name
@@ -247,12 +311,14 @@
     const raw = String(owner || '').trim().replace(/^(?:human|agent):/, '');
     return listedName(owner) || (me && o && (o === 'owner' || (login && o === login)) ? me : raw);
   }
+  /* From an hour on: "18 h" up to 23 h, then days. 23 h 40 min is "1 day", never "24 h" (ORCH-5010). */
+  const hoursOrDays = m => { const hrs = Math.round(m / 60); return hrs < 24 ? hrs + ' h' : (d => d + (d === 1 ? ' day' : ' days'))(Math.max(1, Math.round(m / 1440))); };
   /* A time since something began, as a person says it: "5 min", "18 h", "3 days" (never 1107 min). */
   function ageWords(seconds) {
     const n = Number(seconds);
     if (!Number.isFinite(n) || n < 0) return '';
     const m = Math.max(1, Math.floor(n / 60));
-    return m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : (d => d + (d === 1 ? ' day' : ' days'))(Math.round(m / 1440));
+    return m < 60 ? m + ' min' : hoursOrDays(m);
   }
 
   /* ORCH-3739: a line another workspace's message made ("agent:relay from ws_<id>") names that workspace: the name core
@@ -273,6 +339,7 @@
     if (relay) return relaySender(relay[1], st, ticket);
     if ((me && b === me) || isOwnLine(b, st)) return 'You';
     if (listedName(b)) return listedName(b);
+    if (st && st.machine_person && /^human:/.test(b) && isLogin(b.slice(6), st)) return st.machine_person;  // as personName
     if (/^human:/.test(b) && PERSON_ID.test(b.slice(6))) return 'Someone';  // an id without its name (a shared copy)
     return titleCase(b.replace(/^(?:agent|human):/, '')) || 'Someone';
   }
@@ -290,6 +357,12 @@
       return null;
     };
     const hidden = new Set();
+    // a replaced ticket is stored as Won't do: the last move there that names a replacement was to Superseded. The page
+    // writes one line ("Patched status, superseded_by ..."), the terminal "Superseded by ..." and then the status line.
+    const textOf = e => String((e && e.text) || '').trim();
+    const replaced = ticket && ticket.status === 'dropped' && ticket.superseded_by
+      ? [...list].reverse().find((e, i, back) => /^Patched [a-z_, ]*superseded_by[a-z_, ]* \(status \w+ -> dropped\)$/.test(textOf(e))
+        || (/^Status \w+ -> dropped$/.test(textOf(e)) && /^Superseded by /.test(textOf(back[i + 1])))) : null;
     for (const e of list) {
       const text = String((e && e.text) || '').trim(), by = String((e && e.by) || '');
       // a line stamped with a person (people list on) reads as that person's name; "You" stays "You"
@@ -302,7 +375,8 @@
           const note = m[1] || (n && n.note) || '';
           sentence = who + ' asked for changes' + (note ? ': ' + note : '');
         } else
-        if ((m = /^(?:Patched status \(status|Status) (\w+) -> (\w+)\)?$/.exec(text))) {
+        if (e === replaced) sentence = who + ' moved it to Superseded';
+        else if ((m = /^(?:Patched status \(status|Status) (\w+) -> (\w+)\)?$/.exec(text))) {
           if (m[1] === 'review' && m[2] === 'active') {
             const n = noteFor(e);
             if (n) hidden.add(n.entry);
@@ -324,7 +398,7 @@
     const t = arr(tickets).find(x => x && x.id === ticketId);
     const q = arr(t && t.questions).find(x => x && x.id === questionId);
     if (!q || q.answer == null) return null;
-    return {text: String(q.answer), who: q.answered_by || '', via: q.via || ''};
+    return {text: String(q.answer), who: q.answered_by || '', via: (q.via === 'phone' && q.device) || q.via || ''};
   }
 
   /* The rows of "Needs you", each thing that needs the person exactly once: the same row id, or the same question of
@@ -339,6 +413,14 @@
       seen.add(key); out.push(r);
     }
     return out;
+  }
+
+  /* The short hint beside the helper limits (ORCH-4737): only when Monitor holds new helpers because the processor or
+     the memory is full (its own row in state.needs); a full disk is no busy computer, an old answer
+     (stale) says nothing. '' = no hint. */
+  function computerBusy(rows) {
+    return arr(rows).some(r => r?.kind === 'monitor:hold' && !r.stale && /\b(load_per_core|cpu_pct|memory_pct)\b/.test(String(r.text || '')))
+      ? 'This computer is busy: new helpers wait.' : '';
   }
 
   /* A row that only tells the person something and needs no answer (an add-on's note that offers just an OK, or a
@@ -383,6 +465,8 @@
   /* ORCH-476: the core's one count (state.counts, made by orch/counts.py from the same tickets and runs the page draws).
      needsYouFrom: the needs-you items minus the ones this page hides for a moment (an answer being sent, a "Not now"
      for today), so the number always equals the rows shown. null with an older core: the page counts as before. */
+  // ORCH-5711: work that stopped; a result the Reviewer left for the person (reviewer:unsure) is a result to review
+  const workStopped = i => !!i && !i.question && !!i.stopped && i.stopped !== 'reviewer:unsure';
   function needsYouFrom(counts, hiddenRows) {
     const n = counts && counts.needs_you;
     if (!n || !Array.isArray(n.items)) return null;
@@ -392,7 +476,7 @@
     // ORCH-1687: a failed start is its own part (the page lists it from the ticket, with Try again), never a result
     const questions = items.filter(i => i.question).length, failed = items.filter(i => !i.question && i.start).length;
     // #2385: work that stopped (a row of Home's list) is the core's too; null from an older core (the page adds it)
-    const stopped = typeof n.stopped === 'number' ? items.filter(i => !i.question && i.stopped).length : null;
+    const stopped = typeof n.stopped === 'number' ? items.filter(workStopped).length : null;
     return {count: items.length, questions, results: items.length - questions - failed - (stopped || 0), failed, stopped, items};
   }
   const countsOf = (counts, t) => (counts && counts.tickets && t && counts.tickets[t.id]) || null;
@@ -463,7 +547,7 @@
   /* ORCH-61: the ONE state of a running helper, as the core words it (orch run status "helper"):
      {state: working|starting|you|waiting|idle|stuck|limit, word, detail}; null when no helper runs. An older core without
      the field: the same words from the claim, so the page never shows a second set. */
-  const HELPER_WORDS = {working: 'Working', starting: 'Starting', you: 'Needs you', waiting: 'On hold', idle: 'Idle', stuck: 'Blocked', limit: 'Stopped: usage limit'};
+  const HELPER_WORDS = {working: 'Working', starting: 'Starting', you: 'Needs you', waiting: 'Waiting', idle: 'Idle', stuck: 'Blocked', limit: 'Stopped: usage limit'};
   function helperState(run, ticket) {
     const r = run || null;
     if (!r || (r.running !== true && r.state !== 'maybe-stale')) return null;
@@ -517,7 +601,7 @@
   const noPrefix = v => String(v || '').replace(/^(agent|human):/, '');
   const capital = v => String(v || '').charAt(0).toUpperCase() + String(v || '').slice(1);
   const minutes = ms => Math.max(0, Math.round(ms / 60000));
-  const span = ms => { const m = minutes(ms); return m < 1 ? 'just now' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : (d => d + (d === 1 ? ' day' : ' days'))(Math.round(m / 1440)); };
+  const span = ms => { const m = minutes(ms); return m < 1 ? 'just now' : m < 60 ? m + ' min' : hoursOrDays(m); };
 
   function agentLabel(settings, claim = {}) {
     claim = claim || {};
@@ -627,11 +711,20 @@
   /* ORCH-3739: a note never shows orch command text. "Sent via orch relay send Management as reply to m_<id>." reads
      "Sent to Management as a reply."; any other command a helper names ("ran `orch check done`", "via orch ask") is
      left out with its "via"/"with". A message id after "reply to" goes with it (never a dangling "reply to ."). */
+  /* ORCH-5471: command text is left out, plain words stay. Without backticks only a real command counts ("via orch
+     ask", "with orch check record"), so "works with orch on Windows" keeps every word. A backticked command that a
+     sentence needs as its subject or object ("the command `orch doctor` shows ...") stays as its name, with no
+     backticks, ids or flags; only "with `orch ...`" and the like go as a whole. */
+  const ORCH_COMMAND_WORDS = new RegExp('\\s*\\b(?:via|with|using|through|by running)\\s+orch\\s+'
+    + '(?:ask|answer|wait|needs|check|ticket|relay|publish|ref|ext|run|start|doctor|update|login|addon|pause|init|log|triage|tokens|work-check)'
+    + '(?:\\s+(?:send|reply|done|add|record|show|new|status|summary|claim|list|set|remove|move|note|tree|queue))?'
+    + '(?![\\w-])', 'g');
   const plainCommands = value => String(value || '')
     .replace(/\b(?:via|with|using|through|by)\s+`?orch relay send\s+([A-Z][\w-]*)`?/g, 'to $1')
     .replace(/\s+as (?:a )?reply to(?:\s+(?:message\s+)?m_[a-z0-9]{4,})?(?=\s*(?:[.,;:)]|$))/g, ' as a reply')
-    .replace(/\s*\b(?:via|with|using|through|by running|ran|run)?\s*`orch\s[^`]*`/g, '')
-    .replace(/\s*\b(?:via|with|using|through|by running)\s+orch(?:\s+[a-z][a-z-]*){1,2}\b/g, '')
+    .replace(/\s*\b(?:via|with|using|through|by running)\s+`orch\s[^`]*`/g, '')
+    .replace(/`(orch(?:\s+[a-z][a-z-]*(?![\w.\/-])){1,3})[^`]*`/g, '$1')
+    .replace(ORCH_COMMAND_WORDS, '')
     .replace(/\s+([.,;:])/g, '$1');
   const cleanOutcome = value => plainCommands(value).replace(/\b\d+(?:\.\d+)?\s*(?:[KMGT]?i?B|bytes?)\b/gi, '').replace(/(?:[\w-]+\/)*[\w-]+\.(?:md|txt|html?|csv|json|pdf|png|jpe?g|webp)\b/gi, name => plainFileName(name)).replace(/^[\s✓✔·—,:;-]+|[\s·—,:;-]+$/g, '').replace(/\s+/g, ' ').trim();
   const resolved = task => !!(task.done || task.wont_do);
@@ -718,13 +811,46 @@
      Time limit: 13 h active. …"); Home shows its title, goal and time only and links to the whole proposal. Null when the
      text is not in that shape (the card then shows the question as it always did). */
   function factoryStart(text) {
-    const m = /^Start '(.+?)'\? ~([^.]+?)\. Goal: (.+?)\. Done means: /s.exec(String(text || ''));
+    const m = /^Start '(.+?)'\? ~([^.]+?)\. Goal: (.+?)\.? Done means: /s.exec(String(text || ''));
     if (!m) return null;
     const head = m[2].split(' · '), cap = /\. Time limit: (.+?) active\. /.exec(String(text))?.[1];
     const usd = head.map(x => /^(?:target|AI cost about) \$([0-9.]+)$/.exec(x)?.[1]).find(Boolean);
     const owner = head.map(x => /^you're needed for ~(.+)$/.exec(x)?.[1]).find(Boolean);
     const meta = ['Runs about ' + head[0], owner ? 'needs you for about ' + owner : '', usd ? 'about $' + usd : '', cap ? 'up to ' + cap + ' of helper time' : ''];
     return {title: m[1], goal: /[.!?…]$/.test(m[3]) ? m[3] : m[3] + '.', meta: meta.filter(Boolean).join(' · ')};
+  }
+  /* The whole start question as label and value rows (ORCH-6599): {rows, more}. `rows` is what the person decides on, `more`
+     the rest of the plan (behind one click). Null when a part cannot be told apart for sure: the card then shows the whole
+     text as before. A hand-over names every file that leaves this computer, so it always stands in `rows`. */
+  const START_PARTS = ['Done means', 'Pauses', 'Tasks', 'Team', 'Time limit', 'Goes live', "Won't do", 'Handover', 'Unsure'];
+  function factoryStartFacts(text) {
+    const all = String(text || ''), end = / \(Proposal \d+\)$/.exec(all), top = /^Start '[^\n]+?'\? ~((?:[^.\n]|\.\d)+?)\. Goal: /.exec(all);
+    if (!top || !end || all.split("'? ~").length !== 2 || all.split('Goal: ').length !== 2) return null;
+    // a label that stands twice, or not at the start of a sentence: a text inside the plan looks like a part of it
+    const at = START_PARTS.map(k => {
+      const n = all.split(k + ': ').length - 1, i = all.indexOf(k + ': ');
+      return !n ? {k, from:-1} : n > 1 || !/[.?!…] $/.test(all.slice(0, i)) ? null : {k, from:i - 2, to:i + k.length + 2};
+    });
+    if (at.includes(null)) return null;
+    const there = at.filter(x => x.from >= 0);
+    if (there[0]?.from < top[0].length || there.slice(0, 6).some((x, i) => x.k !== START_PARTS[i]) || there.length < 6 || there.some((x, i) => i && x.from < there[i - 1].to)) return null;
+    const part = {};
+    there.forEach((x, i) => { const stop = there[i + 1]; part[x.k] = all.slice(x.to, stop ? stop.from + (all[stop.from] === '.' ? 0 : 1) : end.index).trim(); });
+    const head = top[1].split(' · '), goal = all.slice(top[0].length, there[0].from + (all[there[0].from] === '.' ? 0 : 1));
+    const usd = head.map(x => /^AI cost about \$([0-9.]+)$/.exec(x)?.[1]).find(Boolean), you = head.map(x => /^you're needed for ~(.+)$/.exec(x)?.[1]).find(Boolean);
+    const long = t => t.replace(/(\d+) h\b/, (_, n) => n + (n === '1' ? ' hour' : ' hours')).replace(/(\d+) min\b/, (_, n) => n + (n === '1' ? ' minute' : ' minutes'));
+    const items = t => t.split('; ').filter(Boolean), up = t => t.charAt(0).toUpperCase() + t.slice(1);
+    // a pause comes when the work of its stage is there to look at; the last one is before it goes live
+    const stops = part.Pauses.split(', ').filter(Boolean).map(x => x === 'ship' ? 'before it goes live' : 'after ' + x);
+    const asks = stops.length > 1 ? stops.slice(0, -1).join(', ') + ' and ' + stops.at(-1) : stops[0] || 'not during the run';
+    const wont = items(part["Won't do"] || ''), no = wont.length && wont.every(x => /^No \S/.test(x));
+    const rows = [['Takes', [['About ' + long(head[0]), usd ? 'about $' + usd : '', you ? long(you) + ' of you' : ''].filter(Boolean).join(', ')]],
+      ['Goal', [goal]], ['Done when', items(part['Done means'])], ['Asks you', [up(asks)]]];
+    if (wont.length) rows.push(['Not included', no ? [up(wont.map(x => x.slice(3)).join(', '))] : wont]);
+    if (part.Handover) rows.push(['Goes to another workspace', items(part.Handover)]);
+    if (part.Unsure) rows.push(['Unsure', items(part.Unsure)]);
+    const more = [['Tasks', items(part.Tasks)], ['Team', part.Team.split(', ')], ['Time limit', [long(part['Time limit'])]], ['Goes live', [part['Goes live']]]];
+    return {title:'Start this order?', rows, more};
   }
   /* Its buttons as drawn (owner, 16 Nov): Not now, Change it, Start, Start last; each sends Factory's own option word. */
   const FACTORY_START_ORDER = ['Not now', 'Edit', 'Start'], FACTORY_START_LABEL = {Edit: 'Change it'};
@@ -763,8 +889,9 @@
 
   /* When a ticket was finished: the history entry that marked it done, else done_at, else the last change. Every page
      (Home, Tickets, the board, the ticket) takes the day and time from here, so one ticket never has two dates (ORCH-184). */
+  /* "Linked c2 to Done when" names the Done when line, not a move to Done (ORCH-5010). */
   function doneAt(ticket) {
-    const t = ticket || {}, event = arr(t.history).slice().reverse().find(e => e && (e.kind === 'done' || /(?:->|to) done\b|^Done\b/i.test(e.text || '')));
+    const t = ticket || {}, event = arr(t.history).slice().reverse().find(e => e && (e.kind === 'done' || /(?:->|to) done\b(?! when\b)|^Done\b/i.test(e.text || '')));
     return (event && event.at) || t.done_at || t.completed_at || t.updated_at || '';
   }
 
@@ -847,15 +974,15 @@
   function needState(item) {
     const d = endOf(item), short = d ? ' · ' + DUE_DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + DUE_MONTHS[d.getMonth()] : '';
     const s = item && item.state;
-    if (item && ['new', 'changed'].includes(item.approve)) return {word:'Not approved yet', tone:'needs'};
+    if (item && ['new', 'changed'].includes(item.approve)) return {word:'Not allowed yet', tone:'needs'};
     if (item && item.approve === 'broken') return {word:'Cannot be read', tone:'error'};
     if (s === 'unchecked') return {word:'Not checked', tone:''};
     if (needNever(item)) return {word:'Not signed in yet', tone:'needs'};
     return s === 'works' ? {word:'✓ Works', tone:'done'} : s === 'soon' ? {word:'Runs out soon' + short, tone:'needs'}
       : s === 'renew' ? {word:'Needs renewing', tone:'error'} : {word:'Cannot be reached', tone:'error'};
   }
-  /* What the red banner says after the name: "… waits for you to approve it", "… cannot be reached", "… stopped working". */
-  const needStoppedWord = item => needApprove(item) ? ' waits for you to approve it' : item && item.approve === 'broken' ? ' cannot be read'
+  /* What the red banner says after the name: "… waits for you to allow it", "… cannot be reached", "… stopped working". */
+  const needStoppedWord = item => needApprove(item) ? ' waits for you to allow it' : item && item.approve === 'broken' ? ' cannot be read'
     : item && item.state === 'unreachable' ? ' cannot be reached' : ' stopped working';
   const needStopsWord = n => n ? 'Stops ' + n + (n === 1 ? ' ticket' : ' tickets') : '';
   /* Terminal commands a helper wrote in backticks in a question (ORCH-218: "Sign in again with `az login`"): at most two,
@@ -948,22 +1075,24 @@
     }
     return n;
   }
-
   /* A cron line in plain words for the common shapes (else the line itself): "30 7 * * *" -> "Every day at 07:30". */
   function cronHuman(value) {
     const raw = String(value == null ? '' : value).trim(), f = raw.split(/\s+/);
     if (f.length !== 5) return raw;
-    const [mi, hr, dom, mon, dow] = f, num = x => /^\d{1,2}$/.test(x);
+    // a number in its own range: a minute to 59, an hour to 23, a day of the month 1 to 31 (ORCH-5010: never "at 99:99")
+    const [mi, hr, dom, mon, dow] = f, num = (x, lo = 0, hi = 59) => /^\d{1,2}$/.test(x) && +x >= lo && +x <= hi;
     const at = () => String(hr).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
     const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     const every = /^\*\/(\d{1,2})$/.exec(mi);
-    if (every && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every ' + every[1] + ' minutes';
+    if (every && num(every[1], 1) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return +every[1] === 1 ? 'Every minute' : 'Every ' + +every[1] + ' minutes';
     if (num(mi) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every hour at :' + String(mi).padStart(2, '0');
-    if (!num(mi) || !num(hr) || mon !== '*') return raw;
+    const hours = /^\*\/(\d{1,2})$/.exec(hr), step = hours ? +hours[1] : 0;
+    if (num(mi) && step && 24 % step === 0 && step < 24 && dom === '*' && mon === '*' && dow === '*') return (step === 1 ? 'Every hour' : 'Every ' + step + ' hours') + ' at :' + String(mi).padStart(2, '0');
+    if (!num(mi) || !num(hr, 0, 23) || mon !== '*') return raw;
     if (dom === '*' && dow === '*') return 'Every day at ' + at();
     if (dom === '*' && dow === '1-5') return 'Weekdays at ' + at();
     if (dom === '*' && /^[0-7]$/.test(dow)) return 'Every ' + days[+dow] + ' at ' + at();
-    if (num(dom) && dow === '*') return 'Every month on day ' + dom + ' at ' + at();
+    if (num(dom, 1, 31) && dow === '*') return 'Every month on day ' + +dom + ' at ' + at();
     return raw;
   }
 
@@ -1000,6 +1129,10 @@
   /* A text from the phone, as the workspace wrote it into the history (relay `_describe`), split into parts the page can
      show: {head, text, parts:[{type:'voice'|'photo'|'sound'|'file'|'location'|'feedback'|'pin'|'note', ...}]}.
      Files are only trusted when they sit in this ticket's files folder. */
+  // ORCH-4701: a chat line that came from a paired phone. Both marks together: how it came in (via) and the relay's own
+  // author, which the core accepts only with the relay's proof. A helper can set via for its own command and a workspace
+  // picks its own name, so neither alone makes a line the person's.
+  const fromPhone = e => !!e && e.via === 'phone' && /^agent:relay from ph_[A-Za-z0-9_-]+$/.test(String(e.by || ''));
   function phoneParts(text, tid) {
     const lines = String(text ?? '').split('\n');
     const first = /^From ([^:]{1,100}): (.*)$/.exec(lines[0] || '');
@@ -1085,6 +1218,14 @@
     if (m < 1) return 'under 1 min';
     return m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min';
   }
+  // ORCH-4920, ORCH-5734: the one line of Home and Review about results whose pull request is on its way in (in the
+  // merge queue, being repaired for it, or its checks only just passed; true with no merge queue too): how many and since when
+  // the longest (since: counts.needs_you.queue_since; an older core or a queue that does not say it: the number alone).
+  function mergeWaitWords(n, since, nowMs = Date.now()) {
+    const m = since ? Math.floor((nowMs - Date.parse(since)) / 60000) : NaN, hours = Math.floor(m / 60);
+    const long = !(m >= 1) ? '' : hours < 1 ? m + ' min' : hours < 48 ? hours + ' h' : Math.floor(hours / 24) + ' days';
+    return n + (n === 1 ? ' waits' : ' wait') + ' to be merged' + (long ? ' · ' + (n === 1 ? 'for ' : 'longest ') + long : '');
+  }
   const moneyWords = cost => '$' + (Number(cost) || 0).toFixed(2);
   function spendWords(spend) {
     if (!spend || typeof spend !== 'object') return '';
@@ -1169,6 +1310,8 @@
     const at = new Date(w.until);
     return Number.isFinite(at.getTime()) ? dueKey(at) + 'T' + String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0') : '';
   };
+  // ORCH-5663: the wake time of a ticket on the calendar has passed (the wait line then reads "Due now", ORCH-2523)
+  const calWakeDue = (t, status, now = Date.now()) => !!calWake(t, status) && Date.parse(t.waiting_on.until) <= now;
   const calAt = (t, status) => calDayOf(t && t.due) ? t.due : calWake(t, status);
   const calNum = s => calDate(s).getDate();
   const calDayShort = s => CAL_DOW[calDow(s)] + ' ' + calNum(s) + ' ' + DUE_MONTHS[calDate(s).getMonth()];
@@ -1208,9 +1351,9 @@
         days:days.map(d => ({day:d, today:d === today, all:(byDay.get(d) || []).length, items:(byDay.get(d) || []).filter(t => !late(t)).sort(order)}))};
     });
     const lateList = dated.filter(late).sort((a, b) => String(a.due).localeCompare(String(b.due)) || order(a, b));
-    return {mode, day, today, title:calTitle(mode, day), weeks, late:lateList, noDue:arr(items).length - dated.length};
+    return {mode, day, today, title:calTitle(mode, day), weeks, late:lateList, noDue:arr(items).filter(t => !done(t) && !calDayOf(at(t))).length};
   }
-  const calendar = {plan:calendarPlan, at:calAt, wake:calWake, cut:calCut, step:calStep, title:calTitle, dayOf:calDayOf, time:calTime, okDay:calOkDay, monday:calMonday, add:calAdd,
+  const calendar = {plan:calendarPlan, at:calAt, wake:calWake, wakeDue:calWakeDue, cut:calCut, step:calStep, title:calTitle, dayOf:calDayOf, time:calTime, okDay:calOkDay, monday:calMonday, add:calAdd,
     dow:calDow, num:calNum, dayShort:calDayShort, dayLong:calDayLong, range:calRange, DOW:CAL_DOW};
   // ORCH-517: a poll that held a recent revision gets only what changed (state_delta.py). Returns the new state,
   // or null when the delta does not fit the state held (the caller then fetches the whole state). Unchanged
@@ -1272,5 +1415,5 @@
     return {home: page('home'), tickets: page('tickets'), inbox: page('inbox'), review: page('review'), live: liveOpen || liveHere,
       more: !!menuOpen || (!over && !!here && !liveHere && !['#home', '#tickets', '#inbox', '#review'].includes(here))};
   }
-  return {menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks};
+  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartFacts, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks, WAIT_LINES, WAIT_NOTE, workStopped, prOf, mergeWaitWords};
 });

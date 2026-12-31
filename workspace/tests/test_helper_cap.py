@@ -2,7 +2,7 @@
 
 On 29 Nov an `orch resume` started 10 helpers within 6 minutes on a 12-core Mac (load 44), and each left
 its MCP servers running. Every start no person made now passes one door (runs_live.auto_hold): at most
-`workspace.auto_max` (default 2) at once, none while the 5-minute load per core is high, one after the
+`workspace.auto_max` (default 2) at once, none while the computer is busy, one after the
 other; the rest keep their place in the line. A helper's process tree ends with it."""
 
 import os
@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from orch import brake, config, procs, runs, runs_live, services
+from orch import brake, config, procs, runs, runs_live, services, tickets
 from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="starts real one-step helpers through a shell stub")
@@ -31,7 +31,7 @@ def sleeper(proj, monkeypatch, subprocess_home, child_trust):
     monkeypatch.setattr(runs_live, "available", lambda adapter: False)
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 0.2)
+    monkeypatch.setattr(runs_live, "_load", lambda: (2.4, 12))
     yield proj
     for rec in runs_live.records(proj):
         _end(proj, rec["ticket"])
@@ -102,7 +102,11 @@ def test_the_cap_is_a_setting_and_doctor_names_it_with_the_count(sleeper, new_ti
     assert code == 0 and "While 3 helpers work here, yours counted too" in out
     assert run("config", "get", "workspace.auto_max")[1].strip() == "3"
     assert run("config", "set", "workspace.auto_max", "0")[0] != 0  # never "no limit"
-    assert run("config", "set", "workspace.auto_max", "11")[0] != 0
+    assert run("config", "set", "workspace.auto_max", "21")[0] != 0
+    assert run("config", "set", "workspace.auto_max", "20", "--by", "agent:helper")[0] == 2  # only a person
+    assert run("config", "set", "workspace.auto_max", "20", "--by", "human:owner")[0] == 0
+    assert config.auto_max(proj) == 20
+    config.set_auto_max(proj, "3")
     tids = _due(proj, new_ticket, 5)
     started, waiting = _start_all(proj, tids)
     assert len(started) == 3 and len(waiting) == 2
@@ -116,34 +120,36 @@ def test_the_cap_is_a_setting_and_doctor_names_it_with_the_count(sleeper, new_ti
 def test_under_high_load_no_helper_starts_and_all_start_later(sleeper, new_ticket, monkeypatch):
     proj = sleeper
     monkeypatch.setattr(runs_live, "AUTO_PACE_SECONDS", 0)
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 3.7)  # 29 Nov: load 44 on 12 cores
+    monkeypatch.setattr(runs_live, "_load", lambda: (44.0, 12))  # 29 Nov
     tids = _due(proj, new_ticket, 20)
     started, waiting = _start_all(proj, tids)
     assert started == [] and waiting == tids and _alive(proj) == []
-    with pytest.raises(runs.Busy, match="the computer is busy .load 3.7 per processor core over the last 5"):
+    with pytest.raises(runs.Busy, match="the computer is busy .load 44.0 on 12 cores"):
         runs.start(proj, tids[0], AUTO, mode="oneshot")
     assert runs_live.start_waiting(proj) == [] and _alive(proj) == []  # the line waits as well
-    assert "none starts while the 5-minute load per core is 3.7" in procs.power_words(proj)
+    assert "none starts now: the computer is busy (load 44.0 on 12 cores)" in procs.power_words(proj)
     runs.start(proj, tids[5], "human:tester", mode="oneshot")  # a person's own start is theirs to make
     _end(proj, tids[5])
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 0.4)  # the computer is quiet again
+    monkeypatch.setattr(runs_live, "_load", lambda: (4.8, 12))  # the computer is quiet again
     runs_live.start_waiting(proj)
     assert _alive(proj) == sorted(tids[:2])
 
 
-def test_the_load_limit_is_the_background_works_and_the_runners_switch_turns_it_off(proj, monkeypatch):
+def test_one_rule_for_a_busy_computer(proj, monkeypatch):
+    """ORCH-4929: the same 1-minute load for every start orch makes by itself, whoever asks."""
     monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 1.6)
-    assert procs.helpers_busy(proj) == 1.6  # over the default 1.5
-    config.set_background_load(proj, "2")
-    assert procs.helpers_busy(proj) is None
-    monkeypatch.setattr(
-        procs, "_load5_per_core", lambda: None
-    )  # Windows reports no load: only the cap counts
-    assert procs.helpers_busy(proj) is None
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 9.0)
+    monkeypatch.setattr(runs_live, "_load", lambda: (15.0, 12))
+    assert runs_live.busy_words(own=True) is None  # 1.25 per core is still fine
+    monkeypatch.setattr(runs_live, "_load", lambda: (15.1, 12))
+    assert runs_live.busy_words(own=True) == "the computer is busy (load 15.1 on 12 cores)"
+    assert runs_live.busy_words(own=False) is None  # a person's start goes
+    config.set_background_load(proj, "9")  # about background tasks only
+    assert runs_live.busy_words(own=True)
     monkeypatch.setenv("ORCH_NO_LOAD_HOLD", "1")
-    assert procs.helpers_busy(proj) is None
+    assert runs_live.busy_words(own=True) is None
+    monkeypatch.delenv("ORCH_NO_LOAD_HOLD")
+    monkeypatch.setattr(runs_live, "_load", lambda: None)  # Windows reports no load: only the cap counts
+    assert runs_live.busy_words(own=True) is None
 
 
 def test_due_work_starts_one_after_the_other(sleeper, new_ticket, monkeypatch):
@@ -201,6 +207,86 @@ def test_more_input_for_a_helper_at_work_and_the_chat_are_not_held(sleeper, new_
     assert runs_live.auto_hold(proj, a, AUTO) is None  # never held by itself
     assert "1 helper is working at once, the most orch starts by itself" in runs_live.auto_hold(proj, b, AUTO)
     assert runs_live.auto_hold(proj, b, "human:tester") is None
+
+
+def _chat_ticket(proj, new_ticket):
+    tid = new_ticket("General")
+    t = tickets.load(proj, tid)
+    t["general"] = True
+    tickets.save(proj, t)
+    assert tickets.is_general(proj, tid)
+    return tid
+
+
+class _Claimed(Exception):
+    """The start got past every wait and claims its run."""
+
+
+@pytest.mark.parametrize("by", [AUTO, "human:tester"])
+def test_the_chat_starts_live_when_every_place_is_taken(proj, new_ticket, monkeypatch, by):
+    """ORCH-4785: on 22 Dec a chat message stood in line behind 21 tickets. The live start of the Chat waits
+    for no place, no busy computer and no other start; another ticket still does."""
+
+    def claim(*a, **kw):
+        raise _Claimed
+
+    monkeypatch.setattr(runs, "claim_routed", claim)
+    monkeypatch.setattr(runs_live, "session_exists", lambda root, tid: False)
+    monkeypatch.setattr(runs_live, "_full", lambda root: 10)
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: "the computer is very busy")
+    monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: "3 helpers are working at once")
+    chat, other = _chat_ticket(proj, new_ticket), new_ticket("Other work")
+    kw = {"fresh": False, "take_over": False, "busy_text": None}
+    with pytest.raises(_Claimed):
+        runs_live.start_live(proj, chat, by, "claude", **kw)
+    assert runs_live.waiting_line(proj) == []
+    monkeypatch.setattr(runs_live, "_full", lambda root: None)  # places free, but the computer is busy
+    with pytest.raises(_Claimed):
+        runs_live.start_live(proj, chat, by, "claude", **kw)
+    with pytest.raises(runs.Busy, match="waits in line"):
+        runs_live.start_live(proj, other, by, "claude", **kw)
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [other]
+
+
+@pytest.mark.parametrize("quick", [False, True])
+def test_a_chat_already_in_line_starts_first_and_needs_no_place(proj, new_ticket, monkeypatch, quick):
+    """ORCH-4785: a Chat an older orch left in the line gets out of it on the next look, the rest waits on."""
+    high, chat = new_ticket("Important work"), _chat_ticket(proj, new_ticket)
+    runs_live._queue_for_slot(proj, high, AUTO, "work", "high")
+    runs_live._queue_for_slot(proj, chat, AUTO, "a message", start={"mode": "live"})
+    started = []
+    monkeypatch.setattr(runs, "start", lambda root, tid, by, **kw: started.append(tid))
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
+    monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: "3 helpers are working at once")
+    monkeypatch.setattr(runs_live, "_full", lambda root: 10)
+    assert runs_live.start_waiting(proj, quick=quick) == [chat] == started
+
+
+def test_a_paused_workspace_starts_no_chat_by_itself(proj, new_ticket, monkeypatch):
+    """ORCH-4785: passing the line is not passing the person's pause, neither at once nor from the line."""
+    monkeypatch.setattr(runs, "claim_routed", lambda *a, **kw: pytest.fail("a paused workspace started one"))
+    chat = _chat_ticket(proj, new_ticket)
+    runs_live._queue_for_slot(proj, chat, AUTO, "a message", start={"mode": "live"})
+    brake.pause(proj, "human:tester")
+    with pytest.raises(Refused, match="paused"):
+        runs.start(proj, chat, AUTO)
+    assert runs_live.start_waiting(proj) == []
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [chat]
+
+
+def test_an_add_on_that_says_wait_does_not_hold_the_chat(sleeper, new_ticket, monkeypatch):
+    """ORCH-4785: Usage or Monitor answer "wait": the Chat starts anyway, another automatic start is held."""
+    from orch import startask
+
+    def wait(*a, **kw):
+        raise startask.Wait("usage", "every account is full", None)
+
+    monkeypatch.setattr(startask, "ask", wait)
+    chat, other = _chat_ticket(sleeper, new_ticket), new_ticket("Other work")
+    r = runs.start(sleeper, chat, AUTO, mode="oneshot")
+    assert any("Started anyway" in n for n in r["notes"])
+    with pytest.raises(Refused, match="waits in line"):
+        runs.start(sleeper, other, AUTO, mode="oneshot")
 
 
 # ---------------------------------------------------------------- a helper's process tree ends with it

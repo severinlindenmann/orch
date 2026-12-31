@@ -5,8 +5,9 @@
 //! shown.
 //!
 //! At rest (ORCH-2590) the values are encrypted: AES-256-GCM with the server's own app-variable key
-//! (`ORCH_PUBLISH_ENV_KEY_FILE`, default `<data>/app-env.key`, 32 random bytes made on first use, 0600, refused
-//! when others may read it), a random 12-byte nonce per write and the app's name as AAD, so a file copied to
+//! (`ORCH_PUBLISH_ENV_KEY_FILE`, default `<data>/app-env.key`, 32 random bytes as 64 hex characters, made on
+//! first use, 0600, refused when others may read it), a random 12-byte nonce per write and the app's name as
+//! AAD, so a file copied to
 //! another app's name does not open. The file keeps the names and set times in plain text (they may be shown)
 //! and the values only inside `sealed`. A file of the older plain form is read once and written sealed
 //! (`seal_old`, at server start). The env file a starting app reads is removed once the start is over
@@ -124,8 +125,13 @@ pub const UNREADABLE: &str =
 /// The app-variable key: read from its file, made (32 random bytes, 0600, never over an existing file) when
 /// there is none. A key file that others than the server may read is refused (fail closed).
 pub fn key(cfg: &Config) -> Result<Key, String> {
-    let p = &cfg.env_key_file;
-    let bad = |why: &str| format!("app variable key {}: {why}", p.display());
+    key_file(&cfg.env_key_file, "app variable key")
+}
+
+/// A 32-byte key in its own file, made when there is none (`what` names it in an error). A new file holds the
+/// key as 64 hex characters, so it can be copied into a password manager; an older raw file is read as it is.
+pub fn key_file(p: &Path, what: &str) -> Result<Key, String> {
+    let bad = |why: &str| format!("{what} {}: {why}", p.display());
     match read_key(p) {
         Ok(k) => return Ok(k),
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(bad(&e.to_string())),
@@ -143,10 +149,10 @@ pub fn key(cfg: &Config) -> Result<Key, String> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    match o
-        .open(p)
-        .and_then(|mut f| f.write_all(&k).and_then(|_| f.sync_all()))
-    {
+    match o.open(p).and_then(|mut f| {
+        f.write_all(crate::s3::hex(&k).as_bytes())
+            .and_then(|_| f.sync_all())
+    }) {
         Ok(()) => Ok(k),
         // another start made it meanwhile: use that one
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -180,8 +186,28 @@ fn read_key(p: &Path) -> std::io::Result<Key> {
     }
     let mut raw = Vec::new();
     std::io::Read::read_to_end(&mut f, &mut raw)?;
-    raw.try_into()
-        .map_err(|_| std::io::Error::other("it must hold exactly 32 random bytes"))
+    parse_key(&raw).ok_or_else(|| {
+        std::io::Error::other(
+            "it must hold 32 random bytes, as 64 hex characters or as the bytes themselves",
+        )
+    })
+}
+
+/// What a key file holds: 64 hex characters, text an admin can copy and put back (a line end and capitals are
+/// fine), or the 32 bytes themselves, as servers installed before ORCH-5639 have them.
+fn parse_key(raw: &[u8]) -> Option<Key> {
+    if let Ok(k) = Key::try_from(raw) {
+        return Some(k);
+    }
+    let t = std::str::from_utf8(raw).ok()?.trim();
+    if t.len() != 64 || !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut k = [0u8; 32];
+    for (i, b) in k.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&t[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(k)
 }
 
 fn seal(key: &Key, app: &str, plain: &[u8]) -> Vec<u8> {
@@ -410,6 +436,20 @@ pub fn remove(cfg: &Config, app: &str) -> std::io::Result<()> {
     match std::fs::remove_file(p) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
+    }
+}
+
+/// Takes an app's variables out of the way while the delete of the app is being saved: (where they were, where they
+/// are now). A server start removes what a crash leaves under the second name (`remove_env_files`).
+pub fn set_aside(cfg: &Config, app: &str) -> std::io::Result<Option<(PathBuf, PathBuf)>> {
+    let Some(p) = file(cfg, app) else {
+        return Ok(None);
+    };
+    let aside = p.with_extension(format!("json.tmp-{}", crate::util::rand_id(8)));
+    match std::fs::rename(&p, &aside) {
+        Ok(()) => Ok(Some((p, aside))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -694,6 +734,58 @@ mod tests {
         std::fs::remove_file(&cfg.env_key_file).unwrap();
         std::os::unix::fs::symlink(d.path().join("elsewhere"), &cfg.env_key_file).unwrap();
         assert!(key(&cfg).is_err());
+    }
+
+    #[test]
+    fn a_key_is_read_as_raw_bytes_or_as_text() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("app-backup.key");
+        let put = |b: &[u8]| {
+            std::fs::write(&p, b).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+        };
+        let k: Key = std::array::from_fn(|i| (i as u8).wrapping_mul(7).wrapping_add(0x80));
+        let text = crate::s3::hex(&k);
+        // an existing server: 32 raw bytes, read as they are and never rewritten
+        put(&k);
+        assert_eq!(key_file(&p, "backup key").unwrap(), k);
+        assert_eq!(std::fs::read(&p).unwrap(), k);
+        // the text form, as the installer writes it and as an admin pastes it back (a line end, capitals)
+        for form in [
+            text.clone(),
+            format!("{text}\n"),
+            format!("  {}\r\n", text.to_uppercase()),
+        ] {
+            put(form.as_bytes());
+            assert_eq!(key_file(&p, "backup key").unwrap(), k, "{form:?}");
+            assert_eq!(std::fs::read(&p).unwrap(), form.as_bytes(), "left as it is");
+        }
+        // anything else is refused, and the error says both forms
+        for bad in [
+            text[..62].to_string(),
+            format!("{text}00"),
+            format!("+{}", &text[1..]),
+            format!("{}zz", &text[2..]),
+            B64.encode(k),
+        ] {
+            put(bad.as_bytes());
+            let e = key_file(&p, "backup key").unwrap_err();
+            assert!(e.contains("64 hex characters"), "{bad:?}: {e}");
+            assert_eq!(std::fs::read(&p).unwrap(), bad.as_bytes(), "never replaced");
+        }
+    }
+
+    #[test]
+    fn a_new_key_is_made_as_text() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("etc/app-env.key");
+        let k = key_file(&p, "app variable key").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), crate::s3::hex(&k));
+        assert_eq!(key_file(&p, "app variable key").unwrap(), k);
     }
 
     #[test]

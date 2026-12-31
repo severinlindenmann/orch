@@ -11,13 +11,17 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 
 # name -> pattern. Run on the raw bytes (also with NUL bytes removed, which exposes UTF-16 text).
 PATTERNS = {
     "orp-token": rb"(?<![A-Za-z0-9_])orp_[A-Za-z0-9_-]{20,}",
     "orn-token": rb"(?<![A-Za-z0-9_])orn_[A-Za-z0-9_-]{20,}",
+    "orcc-code": rb"(?<![A-Za-z0-9_])orcc_[A-Za-z0-9_-]{20,}",  # the relay's one-time connect code (ORCH-4461)
     "private-key": rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----",
-    "github-token": rb"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})",
+    # the last one: a GitHub App's token since 2 Oct 2026, ghs_<app number>_<JWT>
+    "github-token": rb"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}"
+    rb"|ghs_\d++_eyJ[A-Za-z0-9_-]{10,}+(?:\.[A-Za-z0-9_-]++)*+)",
     "api-key": rb"(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}",
     "aws-key": rb"(?<![A-Za-z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])",
     # Slack bot, user, app-level (xapp-), refresh (xoxe-, xoxe.xoxp-) and client (xoxc-) tokens, as orch.secretscan
@@ -113,6 +117,7 @@ def _ignorable(c):
     )
 
 
+@lru_cache(maxsize=20_000)  # the same names on every pass
 def norm_segment(seg):
     """The one form every path comparison uses: NFKC, default-ignorable code points (zero-width etc.) removed,
     casefolded. macOS/Windows are case-insensitive and Unicode-normalizing, so `Secrets`, `se\u200bcrets` and
@@ -206,6 +211,85 @@ def scan_blob(path, data):
     if why:
         out.append(Finding(path, "cannot-check", why, True, hashlib.sha256(data).hexdigest()))
     return out
+
+
+def _ext_pairs(doc, name=""):
+    """`name: value` for the strings an add-on keeps under a name that only ever holds a secret (password, token,
+    api key; ORCH-6478, #6790): the check knows such a value by the name in front of it. `key`, `session` and the
+    like hold plain ids in a ticket, `tokens` mostly an amount. A list's texts carry the list's name; line ends are
+    blanks, so a pair is one line."""
+    from orch import secretscan
+
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            yield from _ext_pairs(v, str(k))
+    elif isinstance(doc, list):
+        for v in doc:
+            yield from _ext_pairs(v, name)
+    elif isinstance(doc, str) and doc.strip() and secretscan._strong_name(name):
+        if name.lower().endswith("tokens") and not secretscan._random_piece(doc):
+            return
+        yield " ".join(f"{name}: {json.dumps(doc, ensure_ascii=False)}".split())
+
+
+def _ticket_texts(data):
+    """(every string of a ticket, keys too; its _ext_pairs), or None when it cannot be read as one."""
+    from orch import secretscan
+
+    try:
+        doc = json.loads(data)
+        ext = doc.get("ext") if isinstance(doc, dict) else None
+        return [text for _, text in secretscan._leaves(doc)], list(_ext_pairs(ext))
+    except (ValueError, RecursionError):
+        return None
+
+
+def _not_sent(texts, sent, finds):
+    """The part of a ticket's texts the other place does not have yet, for the check. Two texts that follow each
+    other there too are skipped; every other pair is read, so a new value under an old label is still seen, and so
+    are two old texts now next to each other. An old text that is a find by itself is left out: it already left."""
+    known, pairs = set(sent), set(zip(["", *sent], sent, strict=False))
+    out, last = [], None
+    for i, (a, b) in enumerate(zip(["", *texts], texts, strict=False)):
+        if (a, b) in pairs:
+            continue
+        if last != i - 1:
+            out += ["", a]  # a blank line: what is not next to each other in the ticket is not joined here
+        out.append(b)
+        last = i
+    return [t for t in out if not (t and t in known and finds(t))]
+
+
+def core_finds(path, data, sent=None):
+    """True when the core's own check (orch.secretscan, the one for relay and publish) finds a password or key in
+    this file: a password line, a login in an address, a Bearer token (ORCH-5832). A file is always read whole.
+    `sent`: the bytes of this ticket the other place already has; what is in there word for word, in the same
+    order, is not asked about again (_not_sent). A check that cannot run counts as a find."""
+    from orch import secretscan
+
+    if not _is_text(data):
+        return False  # a picture, or a file a person is asked about anyway (cannot-check)
+
+    def finds(text, name=None):
+        raw = text if isinstance(text, bytes) else text.encode("utf-8", "replace")
+        return bool(secretscan.scan_file(raw, None, name=name)[0])
+
+    try:
+        if not _TICKET_RE.match(path):
+            return finds(data, path.rsplit("/", 1)[-1])
+        now = _ticket_texts(data)
+        if now is None:
+            return True
+        texts, pairs = now
+        old, old_pairs = (_ticket_texts(sent) if sent is not None else None) or ([], [])
+        left = set(old_pairs)
+        if any(finds(p) for p in pairs if p not in left):
+            return True
+        if not finds("\n".join(texts)):
+            return False
+        return not old or finds("\n".join(_not_sent(texts, old, finds)))
+    except Exception:  # noqa: BLE001 - a check that cannot run is never a pass
+        return True
 
 
 def blocking(findings, allowed_hashes=()):

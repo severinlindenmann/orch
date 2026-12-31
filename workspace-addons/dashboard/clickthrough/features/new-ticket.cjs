@@ -1,7 +1,7 @@
-// New ticket from Home: the New ticket page (#new, ORCH-1037), write what needs doing, "Save ticket", the
-// short saving moment, then the new ticket's page; reload, the ticket is in the list.
+// New ticket from Home: the New ticket page (#new, ORCH-1037), write what needs doing, "Create
+// ticket" (ORCH-6421: the one button), then the new ticket's page; reload, the ticket is in the list.
 module.exports = {
-  name: 'New ticket: save without starting',
+  name: 'New ticket: write it, press Create ticket, find it in the list',
   covers: ['ticket.new', 'page:home', 'page:new', 'page:tickets'],
   async run({ page, open, reload, act, must, text }) {
     await open('#home');
@@ -10,16 +10,14 @@ module.exports = {
     await reload();  // the address alone opens the page too
     const form = page.locator('.new-ticket-page');
     await form.getByPlaceholder(/What should the helper do/).fill('Order the cake for Friday');
-    // ORCH-2162 option A: Save ticket sits under the request in its column, in the first screen, with Start now beside it
-    // and the line that says what Start now costs
+    // the one button sits under the request in its column, in the first screen, with the line that says what happens next
     const box = await form.getByPlaceholder(/What should the helper do/).boundingBox();
-    const save = await form.getByRole('button', { name: 'Save ticket' }).boundingBox();
-    const start = await form.getByRole('button', { name: 'Start now' }).boundingBox();
+    const save = await form.getByRole('button', { name: 'Create ticket' }).boundingBox();
     const under = save.y >= box.y + box.height && save.x < box.x + box.width;
-    must(save.y + save.height <= page.viewportSize().height && under, 'Save ticket is not under the request in the first screen');
-    must(Math.abs(start.y - save.y) < 8 && start.x > save.x, 'Start now is not beside Save ticket');
-    must((await text()).includes('This uses paid helper time.'), 'the page does not say what Start now costs');
-    await act('ticket.new', () => form.getByRole('button', { name: 'Save ticket' }).click());
+    must(save.y + save.height <= page.viewportSize().height && under, 'Create ticket is not under the request in the first screen');
+    must(await form.getByRole('button', { name: 'Start now' }).count() === 0, 'a second button to choose from is back');
+    must((await text()).includes('orch sets it up and starts it.'), 'the page does not say what happens next');
+    await act('ticket.new', () => form.getByRole('button', { name: 'Create ticket' }).click());
     await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 15000 });
     must((await text()).includes('Order the cake for Friday'), 'the new ticket page did not open after saving');
     await open('#tickets');

@@ -27,10 +27,10 @@ async function run(status, body = null, errBody = null) {
   const fetch = async () => body ? {ok: true, status: 200, json: async () => body}
     : {ok: false, status, json: async () => { if (errBody) return errBody; throw new Error('not json'); }};
   const ctx = vm.createContext({document, fetch, addEventListener() {}, location: {pathname: '/', hash: ''},
-    AbortSignal: {timeout: () => undefined}, Node: Object, window: {}, decodeURIComponent});
+    AbortSignal: {timeout: () => undefined}, Node: Object, window: {}, decodeURIComponent, setTimeout: () => 1});
   vm.runInContext(SRC, ctx);
   await new Promise(r => setTimeout(r, 20));
-  return body ? ids : ids.view.text;
+  return body || errBody && errBody.whole ? ids : ids.view.text;
 }
 
 for (const status of [401, 403]) {
@@ -55,21 +55,28 @@ test('403 with no owner name still does not ask for a sign-in', async () => {
   assert.doesNotMatch(text, /Sign in to see Personal/);
 });
 
-test('a server error keeps the reload error', async () => {
+test('a server error offers Try again, never the sign-in', async () => {
   const text = await run(500);
   assert.match(text, /can’t be shown right now/);
-  assert.match(text, /Reload the page/);
+  assert.match(text, /could not be read just now/);
+  assert.match(text, /Try again/);
 });
 
 // ORCH-1697: "Add a part" showed twice on Home (the heading's link and the tile)
 const texts = n => typeof n === 'string' ? [n] : [n.textContent, ...n.children.flatMap(texts)];
 test('home with parts says Add a part once: the tile, not the heading link too', async () => {
-  const ids = await run(200, {parts: [{part: 'notes', label: 'Notes', glance: 'x'}], needs_you: [], activity: [], ways: []});
+  const ids = await run(200, {can_add: ['mail'], parts: [{part: 'notes', label: 'Notes', glance: 'x'}], needs_you: [], activity: [], ways: []});
   assert.equal(texts(ids.view).filter(t => t === 'Add a part').length, 1, 'the tile is the one Add a part');
   assert.equal(ids['add-link'].hidden, true);
 });
 test('home with nothing added keeps the heading link: the first-note card points to it', async () => {
-  const ids = await run(200, {parts: [], needs_you: [], activity: [], ways: []});
+  const ids = await run(200, {can_add: ['notes'], parts: [], needs_you: [], activity: [], ways: []});
   assert.equal(ids['add-link'].hidden, false);
   assert.ok(!texts(ids.view).includes('Add a part'));
+});
+
+// ORCH-6558: on a Personal that is not yours the button led to the same refusal again
+test('no Add a part on a Personal that is not yours', async () => {
+  const ids = await run(403, null, {error: 'Only Sev can open Personal here.', owner: 'Sev', whole: true});
+  assert.equal(ids['add-link'].hidden, true);
 });

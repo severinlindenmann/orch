@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -134,7 +135,8 @@ elif a[1:] == ["view", "--json"]:
     else: print((d / "view.json").read_text())
 elif a[1:3] == ["view", "--json"] and a[3:4] == ["--page"]:  # ORCH-3614: one page of a long list
     (d / "asked.txt").write_text(a[4])
-    print((d / "view.json").read_text())
+    own = d / ("view-" + a[4] + ".json")  # ORCH-5505: a page with its own answer
+    print((own if own.exists() else d / "view.json").read_text())
 elif a[1:2] in (["card"], ["panel"]):  # ORCH-4320: a Home card or a ticket panel
     (d / "asked.txt").write_text(" ".join(a))
     print((d / "view.json").read_text())
@@ -146,7 +148,10 @@ else:
 
 
 # orch_ui lives in the workspace package; in this add-on's own test env it is found by path.
-sys.path.insert(0, str(HERE.parents[2] / "workspace" / "src"))
+CORE_SRC = str(HERE.parents[2] / "workspace" / "src")
+sys.path.insert(0, CORE_SRC)
+# a started `python -m orch_dashboard` finds it the same way (orch.runfiles, ORCH-4756)
+os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (CORE_SRC, os.environ.get("PYTHONPATH")) if p)
 
 
 @pytest.fixture
@@ -182,6 +187,11 @@ if mode == "held":  # ORCH-3412: another session holds the ticket (core runs.ref
 if mode == "ended" and a[:2] == ["run", "start"]:
     print(json.dumps({{"ok": True, "run": "r_abc12345", "holder_ended": "The earlier session of agent:claude on this ticket has ended (last write 19:46, 85 min ago)."}}))
     sys.exit(0)
+if mode == "startfail" and a[:1] == ["start"]:  # ORCH-5109: one add-on did not start
+    print(json.dumps({{"workspace": "/w", "addons": [{{"addon": "monitor", "running": False, "error": "See .orch/run/monitor/monitor.log"}},
+                       {{"addon": "hello", "running": True, "pid": 5}}], "error": "monitor did not start."}}))
+    sys.stderr.write("Refused: monitor did not start.\\n")
+    sys.exit(2)
 if mode == "refuse":
     print(json.dumps({{"error": "Nope, not allowed."}}))
     sys.stderr.write("Refused: Nope, not allowed.\\n")
@@ -211,8 +221,8 @@ def act_server(ws, act_orch):
 # --- No server outlives its test (0909 leak fix) ------------------------------------------------
 # Every data read needs the sign-in, this computer's own address too (ORCH-481). A test server made with a fake
 # orch has no page session at all, so nobody could sign in to it: for those servers the test browser on this
-# computer counts as signed in to READ (never to act), so the many tests of what a page shows keep working. A
-# server with the real page session (orch_bin=SELF) always gets the real rule, and a test marked `real_signin`
+# computer counts as signed in to READ and to click (POST /api/act), so the many tests of what a page shows
+# and runs keep working. A server with the real page session (orch_bin=SELF) always gets the real rule, and a test marked `real_signin`
 # gets it on any server: test_signin_reads.py proves that a read without the sign-in answers 401.
 LOOPBACK = ("127.0.0.1", "localhost", "[::1]")
 
@@ -233,6 +243,16 @@ def _test_browser_signed_in(request, monkeypatch):
         return host in LOOPBACK
 
     monkeypatch.setattr(server.Handler, "_signed_in", signed_in)
+    real_act = server.Handler._can_act
+
+    def can_act(self):
+        """The clicks only (ORCH-4978: every op needs the page key, which such a server cannot hand out)."""
+        if real_act(self):
+            return True
+        fake = getattr(self, "session", None) is None and getattr(self, "_frame", None) is None
+        return fake and self.path.startswith("/api/act") and signed_in(self)
+
+    monkeypatch.setattr(server.Handler, "_can_act", can_act)
 
 
 def pytest_configure(config):

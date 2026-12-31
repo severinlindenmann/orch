@@ -23,8 +23,9 @@ extension AppModel {
     func shareContext(phone: String) -> ShareContext {
         let last = UserDefaults.standard.dictionary(forKey: Self.shareLastOpenKey) as? [String: String] ?? [:]
         let known = workspaces.isEmpty ? pairedWorkspaces.map { ($0.id, $0.displayName) } : workspaces.map { ($0.id, OrchMobile.displayName($0.name)) }
-        return ShareContext(phone: phone, workspaces: known.map { id, name in
-            let rows = tickets.filter { $0.workspace == id && $0.ticket != nil && $0.status != .done }
+        let shown = known.filter { !isHiddenHere($0.0) }   // hidden on this phone (ORCH-6215); all hidden: a share still has a place to go
+        return ShareContext(phone: phone, workspaces: (shown.isEmpty ? known : shown).map { id, name in
+            let rows = tickets.filter { $0.workspace == id && $0.ticket != nil && $0.status != .done && !isSpaceChat(id, $0.ticket) }
                 .sorted { $0.at > $1.at }
                 .prefix(ShareContext.maxTickets)
                 .map { ShareContext.TicketRow(id: $0.ticket!, key: $0.key, title: String($0.displayTitle.prefix(120))) }
@@ -49,12 +50,16 @@ extension AppModel {
     /// (also for a short while after the person leaves the app; big files go on in the background session).
     /// The app group also says which phone is paired (its id only), so the extension saves nothing while signed out.
     func sendSharedDrops() async {
+        await restored()   // never hands the share sheet an empty list while the kept one is still being read
         guard let c = credentials, mock == nil, let store = SharedDropStore.shared() else { return }
         store.setPairedPhone(c.phoneId)
         ShareUploadPass.save(ShareUploadPass(relay: c.relay, phoneId: c.phoneId, token: c.token))   // the extension's upload pass
         store.setContext(shareContext(phone: c.phoneId))
         keepInboxThumbs(store)   // ORCH-4005: the Inbox tab's previews of this phone's own pictures
         SharedDropSender.confirm(store) { self.dropAnswer(for: $0) }
+        let ids = workspaces.isEmpty ? pairedWorkspaces.map(\.id) : workspaces.map(\.id)
+        // ORCH-4240: TestFlight builds, when turned on: the report after a freeze is one more drop
+        if PerfLog.enabled { await FreezeReports.queueIfDue(store, workspaces: ids) }
         guard !store.pending().isEmpty else { return }
         guard !sendingDrops else { sendDropsAgain = true; return }
         sendingDrops = true
@@ -72,7 +77,6 @@ extension AppModel {
         #else
         let upload: SharedDropSender.Upload? = nil
         #endif
-        let ids = workspaces.isEmpty ? pairedWorkspaces.map(\.id) : workspaces.map(\.id)
         var passes = 0
         repeat {
             sendDropsAgain = false

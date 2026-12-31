@@ -58,7 +58,7 @@ final class RealRelayE2ETests: XCTestCase {
 
     private func launch(reset: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-undoSeconds", "6", "-fakePhoto", "YES"] + (reset ? ["-resetState", "YES"] : []) + extra
+        app.launchArguments += ["-homeTab", "chats", "-undoSeconds", "6", "-fakePhoto", "YES"] + (reset ? ["-resetState", "YES"] : []) + extra
         app.launch()
         return app
     }
@@ -319,9 +319,8 @@ final class RealRelayE2ETests: XCTestCase {
         let tid = host(deckPython)
         let app = launch(extra: ["-open", "workspace:\(ws)"])
         let row = app.buttons["ticket-\(ws)|\(tid)"]
-        // a ticket that got its result is Done: it is listed under the Done segment
-        if !row.waitForExistence(timeout: 25), app.buttons["segment-done"].exists { app.buttons["segment-done"].tap() }
-        _ = row.waitForExistence(timeout: 15); scrollTo(app, row)
+        // a ticket that got its result is Done: finished chats are in the same list (draft A), there is no Done segment
+        _ = row.waitForExistence(timeout: 40); scrollTo(app, row)
         must(app, row, "deck ticket row", timeout: 10); row.tap()
         let card = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'artifact-'")).firstMatch
         must(app, card, "artifact card in the result bubble", timeout: 40); sleep(1); shot("70-result-card")
@@ -392,13 +391,14 @@ final class RealRelayE2ETests: XCTestCase {
         """)
         let app = launch()
         el(app, "settings-button").tap()
-        must(app, el(app, "settings-ws-\(ws)"), "workspace row in Settings"); shot("100-settings")
+        must(app, el(app, "settings-workspaces"), "Workspaces line in Settings"); shot("100-settings"); el(app, "settings-workspaces").tap()
+        must(app, el(app, "settings-ws-\(ws)"), "workspace row in Workspaces")
         el(app, "settings-ws-\(ws)").tap()
         must(app, el(app, "workspace-notifications"), "notifications row"); el(app, "workspace-notifications").tap()
         must(app, app.buttons["Until I unmute"], "mute options"); app.buttons["Until I unmute"].tap(); sleep(2); shot("101-muted")
         el(app, "workspace-notifications").tap(); must(app, app.buttons["Unmute"], "unmute"); app.buttons["Unmute"].tap(); sleep(2)
-        back(app)
-        el(app, "add-workspace").tap()
+        back(app); must(app, el(app, "settings-ws-\(ws)"), "back on Workspaces"); back(app)
+        must(app, el(app, "add-workspace"), "back on Settings"); el(app, "add-workspace").tap()
         must(app, app.buttons["invite-paste"], "invite-paste"); app.buttons["invite-paste"].tap()
         let f = app.textFields["invite-field"]
         must(app, f, "invite field"); f.tap(); f.typeText(link)
@@ -408,6 +408,7 @@ final class RealRelayE2ETests: XCTestCase {
         if add.waitForExistence(timeout: 10) { add.tap() }
         let homeId = host("out = ids['Home']")
         back(app)
+        must(app, el(app, "settings-workspaces"), "Workspaces line"); el(app, "settings-workspaces").tap()
         must(app, el(app, "settings-ws-\(homeId)"), "Home added", timeout: 30); shot("103-home-added")
         el(app, "settings-ws-\(homeId)").tap()
         must(app, el(app, "remove-workspace"), "remove"); el(app, "remove-workspace").tap()
@@ -590,8 +591,8 @@ final class RealRelayE2ETests: XCTestCase {
         let t1 = host("out = mk_done_topic('Archive me')")
         let t2 = host("out = mk_done_topic('Delete me')")
         let app = launch()
-        // Finished ticket chats sit behind "Done (n)" in Ticket chats on Chats (owner 21 Nov, ORCH-1169)
-        openDone(app)
+        // The chats of a workspace sit under it, finished ones in the same list (draft A, ORCH-2599): no Done fold.
+        openChatsOfWorkspace(app)
         let row = el(app, "ticket-\(ws)|\(t1)")
         scrollTo(app, row)
         must(app, row, "Archive me row", timeout: 60)
@@ -603,31 +604,30 @@ final class RealRelayE2ETests: XCTestCase {
         row.swipeLeft()
         must(app, app.buttons["Archive"], "Archive again", timeout: 5); app.buttons["Archive"].tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 10))
-        let archived = el(app, "archived-row-all")
+        // "Archived" is the last row of the workspace's own screen.
+        let archived = el(app, "archived-row")
         scrollTo(app, archived)
-        must(app, archived, "Archived in Chats", timeout: 10)
-        scrollTo(app, archived)
+        must(app, archived, "Archived under the workspace", timeout: 10)
         archived.tap()
         must(app, el(app, "archived-t:\(ws)|\(t1)"), "archived ticket", timeout: 10)
         shot("128-archived-list")
         back(app)
         host("ws_send('Back again', '--ticket', '\(t1)')")
-        // The active list refreshes on its own; the plain ticket message restores the archived chat.
-        expandDone(app)
-
-        must(app, row, "agent message unarchives ticket", timeout: 40)
+        // The list refreshes on its own; the plain ticket message restores the archived chat. The list may still be
+        // scrolled down to "Archived" and the restored row is near its top: wait first, then scroll back up.
+        if !row.waitForExistence(timeout: 20) { scrollBackTo(app, row) }
+        must(app, row, "agent message unarchives ticket", timeout: 20)
         _ = launch()
-        openDone(app)
+        openChatsOfWorkspace(app)
         let deleted = el(app, "ticket-\(ws)|\(t2)")
         scrollTo(app, deleted)
         must(app, deleted, "Delete me row", timeout: 30); deleted.swipeLeft()
         must(app, app.buttons["Delete"], "Delete action", timeout: 5); app.buttons["Delete"].tap()
         must(app, el(app, "delete-confirm"), "delete confirmation", timeout: 5); el(app, "delete-confirm").tap()
-        XCTAssertTrue(deleted.waitForNonExistence(timeout: 10), "deleted row leaves Chats")
-        // If no Archived entry remains, there are no archived chats (including the deleted ticket).
+        XCTAssertTrue(deleted.waitForNonExistence(timeout: 10), "deleted row leaves the workspace's chats")
+        // If no Archived row remains, there are no archived chats (including the deleted ticket).
         scrollTo(app, archived)
         if archived.exists {
-            scrollTo(app, archived)
             archived.tap()
             must(app, app.navigationBars["Archived"], "Archived list", timeout: 10)
             XCTAssertFalse(el(app, "archived-t:\(ws)|\(t2)").exists, "deleted ticket is not archived")
@@ -637,19 +637,17 @@ final class RealRelayE2ETests: XCTestCase {
         shot("129-archive-unarchive-and-delete")
     }
 
-    /// Done sits below the open topics: in a busy workspace it is off screen. Scroll to it, then open it.
-    private func openDone(_ app: XCUIApplication) {
-        let toggle = app.buttons["done-toggle"]
-        let end = Date().addingTimeInterval(40)
-        while !toggle.exists && Date() < end { app.swipeUp(); sleep(1) }
-        must(app, toggle, "Done (n) in Ticket chats on Chats", timeout: 5)
-        expandDone(app)
+    /// The workspace's own screen with its chats (draft A): the app may have kept its place there, else go by the Chats list.
+    private func openChatsOfWorkspace(_ app: XCUIApplication) {
+        let general = app.buttons["general-\(ws)"]
+        if !general.waitForExistence(timeout: 4) { chats(app); openWorkspace(app) }
+        must(app, general, "the workspace's chats", timeout: 20)
     }
 
-    /// The workspace screen keeps finished topics behind "Done (n)"; open it when it is closed.
-    private func expandDone(_ app: XCUIApplication) {
-        let t = app.buttons["done-toggle"]
-        if t.exists, (t.value as? String) == "Collapsed" { t.tap() }
+    /// Scrolls the list back down towards its top until the element exists.
+    private func scrollBackTo(_ app: XCUIApplication, _ e: XCUIElement) {
+        var n = 0
+        while !e.exists && n < 6 { app.swipeDown(); n += 1 }
     }
 
     /// From the Chats list into the workspace screen (where the Mobile mode banner lives).
@@ -674,6 +672,7 @@ final class RealRelayE2ETests: XCTestCase {
     private func setMute(_ app: XCUIApplication, _ choice: String) {
         chats(app)
         must(app, el(app, "settings-button"), "Settings", timeout: 10); el(app, "settings-button").tap()
+        must(app, el(app, "settings-workspaces"), "Workspaces line", timeout: 10); el(app, "settings-workspaces").tap()
         must(app, el(app, "settings-ws-\(ws)"), "workspace settings", timeout: 10); el(app, "settings-ws-\(ws)").tap()
         must(app, el(app, "mute-\(choice)"), "mute \(choice)", timeout: 10); el(app, "mute-\(choice)").tap()
         chats(app)

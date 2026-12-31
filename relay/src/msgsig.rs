@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
 pub const SIG_TAG: &[u8] = b"orch-sig-v1";
-pub const PURPOSES: [&str; 4] = ["msg", "report", "key-rotate", "key-withdraw"];
+pub const PURPOSES: [&str; 5] = ["msg", "push", "report", "key-rotate", "key-withdraw"];
 pub const MAX_SIGNED_BYTES: usize = 262_144;
 pub const MAX_DEPTH: usize = 32;
 pub const MAX_SAFE_INT: i64 = (1 << 53) - 1;
@@ -772,6 +772,27 @@ pub fn stored_digest(
             None
         }
     }
+}
+
+/// Like [`stored_digest`], for a workspace's send: only an id that `sender` used itself counts. An id of another
+/// sender is refused later, after the message passed its own checks (ORCH-4843: no probing which ids exist).
+pub fn own_stored_digest(
+    c: &rusqlite::Connection,
+    id: &str,
+    sender: &str,
+    err: &std::cell::RefCell<Option<rusqlite::Error>>,
+) -> Option<String> {
+    use rusqlite::OptionalExtension;
+    c.query_row(
+        "SELECT COALESCE(sig_digest, '') FROM messages WHERE id=?1 AND from_addr=?2",
+        [id, sender],
+        |r| r.get(0),
+    )
+    .optional()
+    .unwrap_or_else(|e| {
+        *err.borrow_mut() = Some(e);
+        None
+    })
 }
 
 /// The relay's gate for a `msg` from the authenticated `caller`. `seen(id)` returns the sha256 hex of the signed

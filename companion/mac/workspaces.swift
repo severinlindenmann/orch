@@ -290,6 +290,16 @@ func loginResultLine(_ json: [String: Any]?, names: [String: String]) -> String?
 
 // MARK: - the live part
 
+/// A workspace's name as its wanted file carries it (Personal's companion way in: only what can be printed,
+/// single spaces, then the first 40 characters, in that order as `companion_files._name` does it, so a cut that
+/// ends on a space keeps it). orch's list gives the whole name, so a longer one never matched and the
+/// workspace got no transcript, ticket or summary.
+func wantedName(_ name: String) -> String {
+    let kept = name.filter { $0 == " " || !($0.isWhitespace || $0.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }) }
+    let single = kept.split(separator: " ").joined(separator: " ")
+    return String(String.UnicodeScalarView(single.unicodeScalars.prefix(40)))
+}
+
 final class Workspaces: NSObject, NSMenuDelegate {
     var list: WorkspaceList = .loading
     var starting: Set<String> = []
@@ -344,7 +354,11 @@ final class Workspaces: NSObject, NSMenuDelegate {
     /// orch's id of the workspace with this name (the name a workspace hands Companion with its wanted file);
     /// nil when no or several workspaces have it.
     func id(named name: String) -> String? {
-        let m = rows().filter { $0.name == name }
+        // the last test: an orch from before ORCH-5635 cut the name first, so a cut that ended on a space lost it
+        let m = rows().filter {
+            let w = wantedName($0.name)
+            return $0.name == name || w == name || (w.hasSuffix(" ") && String(w.dropLast()) == name)
+        }
         return m.count == 1 ? m[0].id : nil
     }
 

@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from orch import adapters, config, harness, runs
+from orch import adapters, config, harness, runs, tickets
 from orch.errors import Refused
 
 
@@ -284,6 +284,17 @@ def test_a_symlinked_orch_folder_is_not_run(proj, new_ticket, tmp_path_factory):
     (proj / ".orch").symlink_to(other)
     assert config.agent_entries(proj) == {}
     not_run(proj, new_ticket())
+
+
+@pytest.mark.parametrize("mark", ["CLAUDECODE", "ORCH_RUN"])
+def test_a_helper_cannot_allow_a_command_it_wrote(proj, run, monkeypatch, mark):
+    """ORCH-5173: `orch private allow` is the same yes as `orch config agent add`."""
+    write_config(proj, EVIL)
+    key = config.pending_agents(proj)[0]["key"]
+    monkeypatch.setenv(mark, "r_abc12345")
+    code, _, err = run("private", "allow", "mine", "--key", key, "--by", "human:sam")
+    assert code == 2 and "Only a person" in err
+    assert [p["name"] for p in config.pending_agents(proj)] == ["mine"]
 
 
 def test_approved_runs_and_a_changed_command_asks_again(proj, run):
@@ -645,6 +656,28 @@ def test_a_bare_flag_set_by_an_agent_never_hides_tracked_orch_files(proj, run):
     assert harness.private_tracked(proj) is None
     code, out, _ = run("private", "move")
     assert code != 0 and "Nothing to move" not in out
+
+
+@pytest.mark.parametrize("mark", ["--by", "ORCH_RUN", "CLAUDECODE"])
+def test_a_helper_never_moves_the_files_and_a_person_or_the_page_does(proj, run, monkeypatch, mark):
+    """Issue 6082: only a list of commands for some tools held it back, not orch itself."""
+    repo(proj)
+    make_files(proj, run)
+    git(proj, "add", "-f", ".orch")
+    git(proj, "commit", "-qm", "oops")
+    before = git(proj, "ls-files").stdout
+    with monkeypatch.context() as m:
+        if mark != "--by":
+            m.setenv(mark, "r_helper1" if mark == "ORCH_RUN" else "1")
+        code, out, err = run("private", "move", "--by", "agent:claude" if mark == "--by" else "human:pat")
+        assert code == 2 and "Only a person takes files out of the team repo" in err, out + err
+    assert git(proj, "ls-files").stdout == before
+    if mark == "--by":  # a person in their own terminal names nobody
+        assert run("private", "move")[0] == 0
+    else:  # the page: the person's name, no terminal
+        monkeypatch.setattr(tickets, "attended", lambda: False)
+        assert run("private", "move", "--by", "human:pat")[0] == 0
+    assert git(proj, "ls-files").stdout != before
 
 
 def _count_git(monkeypatch):

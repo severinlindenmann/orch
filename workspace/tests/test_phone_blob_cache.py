@@ -111,7 +111,9 @@ def test_the_blob_retry_of_a_fan_out_send_keeps_the_file_keys(proj, monkeypatch)
     keyed, sent = [], []
     monkeypatch.setattr(onesend, "serves", lambda root: True)
     monkeypatch.setattr(phone_view, "forget_blobs", lambda root, blob_ids=(): None)
-    monkeypatch.setattr(phone_view, "view_for", lambda root, tid: {"attachments": [{"blob_id": "b_new"}]})
+    monkeypatch.setattr(
+        phone_view, "view_for", lambda root, tid, own=False: {"attachments": [{"blob_id": "b_new"}]}
+    )
     monkeypatch.setattr(
         phone_view, "with_link_keys", lambda root, v, whole=True: keyed.append(whole) or {**v, "keyed": True}
     )
@@ -121,3 +123,24 @@ def test_the_blob_retry_of_a_fan_out_send_keeps_the_file_keys(proj, monkeypatch)
     old = {"attachments": [{"blob_id": "b_old"}]}
     assert relay._retry_with_fresh_blobs(proj, "phones", {"text": "Done"}, old, "t_abcdef", None, "m_1")
     assert keyed == [False] and sent[-1]["ticket_view"]["keyed"] is True
+
+
+def test_a_relay_that_stops_fanning_out_during_the_retry_gets_no_own_files(proj, monkeypatch):
+    """ORCH-5925: without fan-out a send to `phones` reaches subscribers too: the page is built again."""
+    from orch import onesend, relay
+
+    serves, built, sent = iter([True]), [], []
+    monkeypatch.setattr(onesend, "serves", lambda root: next(serves, False))
+    monkeypatch.setattr(phone_view, "forget_blobs", lambda root, blob_ids=(): None)
+    monkeypatch.setattr(
+        phone_view,
+        "view_for",
+        lambda root, tid, own=False: built.append(own) or {"attachments": [], "own": own},
+    )
+    monkeypatch.setattr(phone_view, "with_link_keys", lambda root, v, whole=True: {**v, "keyed": True})
+    monkeypatch.setattr(
+        relay, "_message", lambda root, to, typ, body, *a: sent.append(body) or {"sent": True}
+    )
+    old = {"attachments": [{"blob_id": "b_old"}]}
+    assert relay._retry_with_fresh_blobs(proj, "phones", {"text": "Done"}, old, "t_abcdef", None, "m_1")
+    assert built == [True, False] and sent[-1]["ticket_view"] == {"attachments": [], "own": False}

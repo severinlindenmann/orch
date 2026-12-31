@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 import sys
@@ -594,7 +595,31 @@ def _deny_delete(p):
 
 
 def _unlock(p):
-    subprocess.run(["find", str(p), "-exec", "chflags", "-h", "nouchg", "{}", "+", "-exec", "chmod", "-h", "-N", "{}", "+"])
+    """Two walks: at the end of one, macOS find runs the last chmod before the last chflags, and chmod -N fails on a
+    file that is still locked. Never a named pipe: chmod -N would wait for a writer."""
+    subprocess.run(["find", "-P", str(p), "-exec", "chflags", "-h", "nouchg", "{}", "+"])
+    subprocess.run(["find", "-P", str(p), "(", "-type", "f", "-o", "-type", "d", "-o", "-type", "l", ")",
+                    "-exec", "chmod", "-h", "-N", "{}", "+"])
+
+
+@pytest.fixture(autouse=True)
+def _nothing_stays_locked(tmp_path):
+    """Also after a red test: pytest cannot remove a locked or guarded file, and every later run on this computer then
+    tries again and says so in hundreds of lines (ORCH-6619)."""
+    yield
+    if sys.platform == "darwin":
+        _unlock(tmp_path)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS file flags and access rules (ACL)")
+def test_a_file_that_is_locked_and_guarded_can_be_removed_after_the_test(tmp_path):
+    f = tmp_path / "tree" / "f"
+    f.parent.mkdir()
+    f.write_text("x")
+    _deny_delete(f)
+    subprocess.run(["chflags", "uchg", str(f)], check=True)
+    _unlock(tmp_path)
+    shutil.rmtree(f.parent)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS access rules (ACL)")
@@ -621,6 +646,36 @@ def test_the_home_macos_guards_against_delete_is_moved_aside_and_removed(tmp_pat
     subprocess.run(["chmod", "-N", str(keep)])
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS file flags and access rules (ACL)")
+@pytest.mark.parametrize("walk", ["unguard", "CLEAN_AS_USER", "EMPTY_AS_USER", "unlock_rm"])
+def test_a_file_that_is_locked_and_guarded_loses_both(tmp_path, walk):
+    """ORCH-6622: in one walk with two -exec parts macOS find ran the last chmod -N before the last chflags, so a file
+    with both kept "deny delete"."""
+    d = tmp_path / "home"
+    d.mkdir()
+    f = d / "payload"
+    f.write_text("x")
+    _deny_delete(f)
+    subprocess.run(["chflags", "uchg", str(f)], check=True)
+    text = (RUNNER / ("setup.sh" if walk == "unlock_rm" else "runner-loop.sh")).read_text()
+    if walk == "unguard":
+        cmd = f'. "{_loop_functions(tmp_path)}"; unguard "{d}"'
+    else:  # only the lines that unlock, so the file is still there to look at
+        part = text[text.index(walk + ("() {" if walk == "unlock_rm" else "='")):]
+        part = part[:part.index("\n}" if walk == "unlock_rm" else "exit 0'")]
+        walks = [x.strip() for x in part.splitlines()
+                 if x.strip().startswith("find -P") and ("chflags" in x or "chmod -h -N" in x)]
+        assert walks
+        cmd = f'U=$(id -un); H="{d}"; d="{d}"; set -- "{d}"\n' + "\n".join(walks)
+    try:
+        subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=30)
+        seen = subprocess.run(["ls", "-leO", str(f)], capture_output=True, text=True).stdout
+        assert "uchg" not in seen and "deny delete" not in seen, seen
+    finally:
+        subprocess.run(["chflags", "nouchg", str(f)])
+        subprocess.run(["chmod", "-N", str(f)])
+
+
 def test_the_loop_clears_the_access_rules_before_it_moves_or_removes():
     loop = (RUNNER / "runner-loop.sh").read_text()
     fresh = loop[loop.index("fresh_home() {"):loop.index("fails=0")]
@@ -630,8 +685,8 @@ def test_the_loop_clears_the_access_rules_before_it_moves_or_removes():
     gone = loop[loop.index("gone() {"):loop.index("realdir() {")]
     assert "unguard" in gone
     # macOS chmod -R -N follows links inside the tree even with -P: root would change their targets
-    assert ('find -P "$1" -user "$U" -exec chflags -h nouchg,nouappnd {} + \\( -type f -o -type d -o -type l \\)'
-            ' -exec chmod -h -N {} +') in loop
+    assert 'find -P "$1" -user "$U" -exec chflags -h nouchg,nouappnd {} +' in loop
+    assert 'find -P "$1" -user "$U" \\( -type f -o -type d -o -type l \\) -exec chmod -h -N {} +' in loop
     code = "\n".join(line for line in loop.splitlines() if not line.lstrip().startswith("#"))
     assert "chmod -R -N" not in code and "chmod -R -P -N" not in code and "chflags -R" not in code
 
@@ -867,13 +922,14 @@ def test_what_macos_keeps_in_the_registered_home_is_noted_once_not_a_stop(tmp_pa
     """Live 22 Nov (root check 4): trustd, CoreSimulator and ContainerManager write into the registered home right
     after the clean-up. That is noted (only when it changed), never a reason to keep the runner off."""
     lib = _loop_functions(tmp_path)
-    base = tmp_path / "orch-ci"
+    base = tmp_path / ("long-" * 30) / "orch-ci"  # the note is cut at a fixed length: the folder's own path must not count
     home = base / "home"
     for d in ("Library/Caches/com.apple.trustd", "Library/Logs/CoreSimulator", "Library/Keychains"):
         (home / d).mkdir(parents=True)
     r = _run_fresh_home(lib, base, user_clean=False)  # nothing removed: as if macOS kept all of it
     assert r.returncode == 0, r.stderr
-    assert "macOS keeps" in r.stderr and "Keychains" in r.stderr
+    # every name, below the folder the line already names, in one order whatever order the disk lists them in
+    assert "macOS keeps" in r.stderr and ": Library/Caches Library/Keychains Library/Logs \n" in r.stderr, r.stderr
     r = _run_fresh_home(lib, base, user_clean=False)  # the same again: not noted a second time
     assert r.returncode == 0 and "macOS keeps" not in r.stderr, r.stderr
 
@@ -1049,6 +1105,7 @@ def test_an_unlock_that_hangs_ends_after_the_step_limit_and_the_round_says_so(tm
     d.mkdir()
     f = d / "payload"
     f.write_text("x")
+    _deny_delete(f)  # what chmod would clear, so the file stays
     subprocess.run(["chflags", "uchg", str(f)], check=True)
     fake = _hanging_chmod(tmp_path)
     lib = _loop_functions(tmp_path)
@@ -1058,6 +1115,7 @@ def test_an_unlock_that_hangs_ends_after_the_step_limit_and_the_round_says_so(tm
                            timeout=60, env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}", "STEP_MAX": "2"})
     finally:
         subprocess.run(["chflags", "-R", "nouchg", str(d)])
+        subprocess.run(["chmod", "-N", str(f)])
     assert time.monotonic() - t < 30
     assert (tmp_path / "chmod.calls").exists() and "took longer than 2s" in r.stderr, r.stderr
     assert "rc=1" in r.stdout and "could not remove" in r.stderr, (r.stdout, r.stderr)
@@ -1112,3 +1170,52 @@ def test_the_click_through_folder_is_under_the_account_home_the_server_checks():
     server = (ROOT / "workspace-addons" / "dashboard" / "clickthrough" / "server.py").read_text()
     assert "path.join(os.userInfo().homedir, '.orch-test')" in run and "path.join(os.homedir(), '.orch-test')" not in run
     assert "pwd.getpwuid(os.getuid()).pw_dir" in server
+
+
+@pytest.mark.parametrize("env", [{"ORCH_LOCK_TTL_MIN": ".5"}, {"ORCH_LOCK_TTL_MIN": "1.2.3"}, {"ORCH_LOCK_WAIT_SECS": "."},
+                                 {"ORCH_LOCK_POLL_SECS": "1.2.3"}, {"ORCH_LOCK_POLL_SECS": "."}])
+def test_lock_settings_that_are_no_number_fall_back_to_the_default(tmp_path, env):
+    """ORCH-5142: ".5", "." or "1.2.3" passed the number check: the waiter then stopped with "unbound variable"
+    (its command never ran), never gave up, or asked again without a pause (sleep refused the value)."""
+    holder = subprocess.Popen(["sleep", "30"])
+    try:
+        assert _lock(tmp_path, "acquire", "xcode", "live", str(holder.pid)).returncode == 0
+        e = {"ORCH_LOCK_WAIT_SECS": "1", "ORCH_LOCK_POLL_SECS": "0.2", **env}
+        if "ORCH_LOCK_WAIT_SECS" in env:  # the default wait is two hours: the waiter must still be waiting, quietly
+            p = subprocess.Popen(["bash", str(RUNNER / "lock.sh"), "run", "xcode", "w", "--", "true"], text=True,
+                                 env={"PATH": os.environ.get("PATH", ""), "ORCH_LOCK_DIR": str(tmp_path / "locks"), **e},
+                                 stderr=subprocess.PIPE)
+            time.sleep(1.5)
+            alive = p.poll() is None
+            p.kill()
+            assert alive and "integer expected" not in p.communicate()[1]
+            return
+        r = _lock(tmp_path, "run", "xcode", "w", "--", "true", **e)
+        assert r.returncode == 75, r.stderr
+        for bad in ("unbound", "syntax error", "invalid time", "usage: sleep"):
+            assert bad not in r.stderr, r.stderr
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_mac_loop_counts_only_rounds_without_a_job_as_failed():
+    """ORCH-5142: the edge loop's fix (ORCH-1932) never reached the Mac: a job shorter than a minute (a refused
+    one, a quick failure) counted as "the runner ended at once" and kept the Mac runner off for up to ten minutes."""
+    text = (RUNNER / "runner-loop.sh").read_text()
+    assert '[ "$tj" = 0 ] && [ $(( $(date +%s) - t0 )) -lt 60 ]' in text
+
+
+@pytest.mark.parametrize("job,force,code", [(True, "", 1), (True, "1", 0), (False, "", 0)])
+def test_a_rerun_of_setup_never_kills_a_running_job(job, force, code):
+    """ORCH-5142: the edge setup refuses while a job runs (22 Nov: a re-install failed three jobs); the Mac's
+    setup stopped the loop and every program of the runner user as its first step, whatever ran."""
+    setup = (RUNNER / "setup.sh").read_text()
+    guard = setup[setup.index("# a running job is never killed by a rerun"):setup.index("ds() {")]
+    assert setup.index("# a running job is never killed by a rerun") < setup.index('launchctl bootout system "$LOOP"')
+    script = f"set -euo pipefail\nU=orch-ci\npgrep() {{ return {0 if job else 1}; }}\n{guard}\necho WENT-ON\n"
+    r = subprocess.run(["bash", "-c", script], env={"PATH": os.environ.get("PATH", ""), "ORCH_SETUP_FORCE": force},
+                       capture_output=True, text=True, timeout=30, check=False)
+    assert r.returncode == code and ("WENT-ON" in r.stdout) == (code == 0), r.stderr
+    if code:
+        assert "A CI job is running" in r.stderr and "ORCH_SETUP_FORCE=1" in r.stderr

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,10 @@ def test_installer_records_match_the_format(tmp_path):
         cmd = line[0].replace('"$TOOL_DIR/orch-install.json"', f"'{out}'")
         subprocess.run(["sh", "-c", f"KIND={kind}; ROOT={tmp_path}; {cmd}"], check=True)
         assert json.loads(out.read_text()) == json.loads(home_mod.install_record_text(kind, tmp_path))
+        # ORCH-5170: a home path with a quote or a backslash gave a broken record
+        odd = r'/Users/a "b" c\d/tools'
+        subprocess.run(["sh", "-c", cmd], check=True, env={**os.environ, "KIND": kind, "ROOT": odd})
+        assert json.loads(out.read_text())["root"] == odd
     sh = (ROOT / "install.sh").read_text(encoding="utf-8")
     assert "ORCH_INSTALL_KIND" in sh and "normal|dev|test" in sh
     ps = (ROOT / "install.ps1").read_text(encoding="utf-8")
@@ -80,6 +85,36 @@ def test_installer_rejects_a_bad_kind():
         cwd=ROOT, capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": "/nonexistent"},
     )  # fmt: skip
     assert "must be normal, dev or test" in r.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="install.sh is a POSIX shell script")
+@pytest.mark.parametrize("tail, ok", [("", True), (".git", True), ("#x", False), ("?x", False), (" x", False),
+                                      ("'x", False), ('"x', False), ("\nx", False)])  # fmt: skip
+def test_installer_refuses_an_address_that_changes_the_rest_of_the_line(tmp_path, tail, ok):
+    """ORCH-5170: install.sh checks ORCH_REPO as install.ps1 does.
+
+    A fake uv: nothing is fetched or installed."""
+    asked = tmp_path / "asked"
+    for name in ("uv", "tmux"):
+        f = tmp_path / name
+        f.write_text(f"#!/bin/sh\necho \"$*\" >> '{asked}'\nexit 1\n")
+        f.chmod(0o755)
+    curl = tmp_path / "curl"  # the list of tested versions: this source has none
+    curl.write_text("#!/bin/sh\nprintf 404\n")
+    curl.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path}:/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "ORCH_REPO": "https://github.com/a/b" + tail,
+    }
+    r = subprocess.run(
+        ["sh", str(ROOT / "install.sh")], cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+    assert r.returncode != 0
+    assert ("is not a repository address" in r.stderr) is not ok
+    assert asked.exists() is ok
+    if ok:
+        assert "https://github.com/a/b/archive/main.zip#subdirectory=workspace" in asked.read_text()
 
 
 def test_update_carries_the_record_over(tmp_path, monkeypatch):
@@ -123,6 +158,38 @@ def test_a_running_update_refuses_before_the_download(tmp_path, monkeypatch):
     with pytest.raises(Refused, match="still updating"):
         addons._install_tool([])
     assert warmed == []
+
+
+def test_an_addon_added_during_the_download_is_not_taken_away(tmp_path, monkeypatch):
+    """ORCH-5526: the download runs without the update marker, so a second `orch addon add` is not refused
+    and finishes first. The update must not then install with the arguments it built before: that would
+    remove the new add-on's package while the list still names it."""
+    env = _prefix(tmp_path, monkeypatch, kind="normal")
+    (env / "bin").mkdir()
+    focus = {"name": "focus", "source": "built-in", "version": "1"}
+    files = {"name": "files", "source": "built-in", "version": "1"}
+    addons._save_registry([focus])
+    uv = []
+    monkeypatch.setattr(addons, "_tool_args", lambda entries: sorted(e["name"] for e in entries))
+    monkeypatch.setattr(addons, "run_uv", uv.append)
+
+    def warm(args, plan):
+        if warm.second:
+            return
+        warm.second = True  # the other terminal: its whole add fits into this download
+        addons._save_registry(addons._install_tool([focus, files]))
+
+    warm.second = False
+    monkeypatch.setattr(addons, "_warm_uv_cache", warm)
+    with pytest.raises(Refused, match="again"):
+        addons._install_tool([focus])
+    assert uv == [["files", "focus"]]  # no second install without files
+    assert [e["name"] for e in json.loads(addons.registry_path().read_text())] == ["files", "focus"]
+    import orch_entry
+
+    assert not orch_entry.updating(addons.home())  # the refusal leaves no marker behind
+    addons._install_tool([focus, files])  # run again: fine
+    assert uv == [["files", "focus"]] * 2
 
 
 def test_warm_cache_installs_into_a_throwaway_folder(tmp_path, monkeypatch):
@@ -726,11 +793,11 @@ def test_start_json_with_launch_urls_is_valid_json(proj, monkeypatch, capsys):
     from orch import cli, services
 
     monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda r: True)
-    monkeypatch.setattr(services, "start", lambda root: [{"addon": "insights", "url": "http://127.0.0.1:9"}])
+    monkeypatch.setattr(services, "start", lambda root: [{"addon": "dashboard", "url": "http://127.0.0.1:9"}])
     monkeypatch.setattr(pagelaunch, "printable_launch_url", lambda r, s, b: b + "/#launch=tok")
     assert cli.main(["start", "--json", "--print-launch-url"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["launch"] == [{"addon": "insights", "url": "http://127.0.0.1:9/#launch=tok"}]
+    assert data["launch"] == [{"addon": "dashboard", "url": "http://127.0.0.1:9/#launch=tok"}]
 
 
 def test_installers_print_a_visible_line_and_validate_the_kind():
@@ -968,6 +1035,7 @@ def test_snapshot_folder_name_is_short_and_old_long_names_still_verify(tws):
 
 _PS_STUBS = r"""
 param([string]$Script, [string]$Mode)
+function Invoke-RestMethod { "stub: uv's installer" }
 function powershell {
     [Console]::Error.WriteLine("stub: uv's own installer could not finish")
     $global:LASTEXITCODE = 7
@@ -975,6 +1043,13 @@ function powershell {
 if ($Mode -ne "bootstrap") {
     function uv {
         if ($args[0] -eq "tool" -and $args[1] -eq "install") {
+            $knows = $true  # an older uv does not know the option
+            if ($args -contains "--help") {
+                if ($knows) { "  -b, --build-constraints <BUILD_CONSTRAINTS>" }
+                $global:LASTEXITCODE = 0
+                return
+            }
+            [IO.File]::WriteAllText((Join-Path $env:TEMP "uv-install.txt"), ($args -join "`n"))
             [Console]::Error.WriteLine("stub: uv could not build orch-workspace")
             $global:LASTEXITCODE = [int]$env:STUB_INSTALL_EXIT
             return
@@ -1105,6 +1180,10 @@ _INIT = "local tickets: enough to start"
 def test_install_ps1_success_still_ends_with_init(tmp_path):
     code, out, _ = _run_install_ps1(tmp_path, "success", path=[tmp_path / "bin"])
     assert code == 0, out
+    asked = (tmp_path / "uv-install.txt").read_text().splitlines()
+    listed = str(ROOT / "workspace" / "tested-versions.txt")  # the versions orch was tested with (ORCH-5187)
+    assert asked[asked.index("--constraints") + 1] == asked[asked.index("--build-constraints") + 1] == listed
+    assert "Note:" not in out
     assert "stub: orch update --after-install" in out and "orch is installed." in out
     assert "stopped" not in out
     record = json.loads((tmp_path / "tools" / "orch-workspace" / "orch-install.json").read_text())
@@ -1113,6 +1192,16 @@ def test_install_ps1_success_still_ends_with_init(tmp_path):
     assert "Open a new terminal, go to your project folder and run one of these:" in out
     assert f"  orch init                  {_INIT}" in out and "  orch init --recommended    the same" in out
     assert "Typing orch" not in out and "SetEnvironmentVariable" not in out and "& '" not in out
+
+
+@_POSIX_STUB
+def test_install_ps1_with_an_older_uv_installs_without_the_list_and_says_so(tmp_path, monkeypatch):
+    stubs = _PS_STUBS.replace("$knows = $true", "$knows = $false")
+    monkeypatch.setattr(sys.modules[__name__], "_PS_STUBS", stubs)
+    code, out, _ = _run_install_ps1(tmp_path, "success", path=[tmp_path / "bin"])
+    assert code == 0 and "orch is installed." in out, out
+    assert "Note: no list of tested package versions could be used, so uv picks the newest ones." in out
+    assert "constraints" not in (tmp_path / "uv-install.txt").read_text()
 
 
 def _printed_init_line(out):
@@ -1221,7 +1310,8 @@ def test_install_ps1_takes_a_per_user_lock_and_holds_it_to_the_end():
     assert "[IO.FileShare]::None" in _PS and 'Join-Path $lockDir "install.lock"' in _PS
     assert "Another orch install is running for this user. Waiting" in _PS
     assert "run the install line again" in _PS.split("did not end in 10 minutes")[1][:200]
-    assert _PS.rstrip().endswith("} finally {\n    $installLock.Dispose()\n}")
+    last = _PS.rstrip().rsplit("} finally {\n", 1)[1]
+    assert last.endswith("    $installLock.Dispose()\n}") and last.count("\n}") == 1
     # the lock comes before anything is downloaded or replaced
     assert (
         _PS.index("$installLock = [IO.File]::Open")

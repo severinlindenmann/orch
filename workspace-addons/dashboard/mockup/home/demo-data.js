@@ -31,12 +31,35 @@ if(location.pathname.endsWith('ticket-done.html')){const story=document.querySel
  document.querySelectorAll('[data-ticket]').forEach(row=>{const fact=facts[row.dataset.title];if(!fact)return;if(row.matches('tr')){const cells=[...row.children].filter(c=>!c.classList.contains('pick-cell'));cells[2].textContent=fact[0];if(cells[4]&&!cells[4].classList.contains('ticket-mark'))cells[4].textContent=fact[2];/* the Tickets list ends in the state mark (O-15 C), not a Last change cell */if(!cells[0].querySelector('.ticket-info')){const sub=document.createElement('div');sub.className='meta ticket-info';sub.textContent=fact[1];cells[0].append(sub)}}});
 })();
 
-// ORCH-2954: the existing Home notice row when a device pairs again.
-if (new URLSearchParams(location.search).has('device-key')) {
+// ORCH-2954: the existing Home notice row when a device pairs again (?device-key). ORCH-5547: the same row when the relay
+// accepts this computer no more (?relay-refused) and when messages wait for a workspace's new key (?workspace-key).
+const RELAY_ROWS = {
+  'device-key': 'Browser paired again and cannot answer yet. Open Relay, Contacts to accept it.',
+  'relay-refused': 'The relay no longer accepts this workspace\'s access key. Ask your admin for a new one, then connect again. It may have moved to another computer. To use it here, open Settings, Relay.',
+  'workspace-key': '2 messages from Shop wait: its key changed. If it moved to another computer, open Relay, Contacts to accept it.',
+};
+for (const [name, text] of Object.entries(RELAY_ROWS)) {
+  if (!new URLSearchParams(location.search).has(name)) continue;
   const row = document.createElement('div');
   row.className = 'card-row home-need need-acts';
-  row.innerHTML = '<div class="grow"><p>Browser paired again and cannot answer yet. Open Relay, Contacts to accept it.</p><p class="meta">Relay</p></div><div class="acts"><button class="btn quiet sm" type="button">Later</button></div>';
+  row.innerHTML = '<div class="grow"><p></p><p class="meta">Relay</p></div><div class="acts"><button class="btn quiet sm" type="button">Later</button></div>';
+  row.querySelector('p').textContent = text;
   row.querySelector('button').onclick = () => row.remove();
+  document.querySelector('[data-key="needs-notes-card"]').prepend(row);
+  row.scrollIntoView({block:'center'});
+}
+/* ORCH-6688: ?sync-allow a held add-on value from another computer; ?sync-allow=many three settings at once. */
+const HELD_ROWS = {
+  '': 'Plan the autumn newsletter (DEMO-12): another computer changed Pull requests: Merge when green from “Off” to “On”. Allow?',
+  many: 'Weekly sales report (DEMO-31): another computer changed Automation: Paused from “Yes” to “No”; Cron from “0 9 * * MON” to “0 7 * * *”; Agent (its value is not shown); also Last run, Next run. Allow? 1 more change waits after this.',
+};
+const heldRow = HELD_ROWS[new URLSearchParams(location.search).get('sync-allow')];
+if (heldRow) {
+  const row = document.createElement('div');
+  row.className = 'card-row home-need need-acts';
+  row.innerHTML = '<div class="grow"><p></p><p class="meta">Backup</p></div><div class="acts"><button class="btn outline sm" type="button">Allow</button><button class="btn outline sm" type="button">Ignore</button></div>';
+  row.querySelector('p').textContent = heldRow;
+  row.querySelectorAll('button').forEach(b => { b.onclick = () => row.remove(); });
   document.querySelector('[data-key="needs-notes-card"]').prepend(row);
   row.scrollIntoView({block:'center'});
 }

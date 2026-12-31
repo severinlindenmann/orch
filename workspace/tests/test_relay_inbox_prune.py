@@ -1,13 +1,16 @@
 """ORCH-3722 (owner, 10 Dec: prune after 30 days): handled messages older than 30 days leave
 inbox-seen.json and .orch/inbox together; newer ones, unhandled ones and entries without a readable time
-stay."""
+stay. ORCH-5497: so does a message a ticket that is not closed, or an Inbox item on no ticket, still needs."""
 
 import json
 from datetime import UTC, datetime, timedelta
 
+import test_inbox_place as placed
+import test_relay_answer_back as asked
+import test_relay_hand_over_result as handed
 from test_relay_client import connect
 
-from orch import relay
+from orch import inbox_place, relay, tickets
 
 
 def _at(days: float) -> str:
@@ -87,3 +90,77 @@ def test_orch_relay_inbox_prunes(proj, run, rel):
     assert run("relay", "inbox")[0] == 0
     assert old not in _seen(proj) and new in _seen(proj)
     assert not (proj / ".orch" / "inbox" / f"{old}.json").exists()
+
+
+# ------------------------------------------------------------------ ORCH-5497: what is still needed stays
+
+
+def _age(root, mid: str, days: float) -> None:
+    """The message was handled `days` ago."""
+    s = _seen(root)
+    assert mid in s
+    s[mid] = _at(days)
+    (root / ".orch" / "inbox-seen.json").write_text(json.dumps(s))
+
+
+def _file(root, mid: str):
+    return root / ".orch" / "inbox" / f"{mid}.json"
+
+
+def test_a_task_handed_over_31_days_ago_still_sends_its_result_back(proj, run, rel):
+    handed.connect(run, rel)
+    tid = handed._taken(proj, run, rel)
+    _age(proj, handed.HAND_OVER, 31)
+    assert run("relay", "inbox")[0] == 0  # the pass that prunes
+    assert _file(proj, handed.HAND_OVER).exists() and handed.HAND_OVER in _seen(proj)
+    handed._finish(proj, run, tid)
+    assert run("relay", "inbox")[0] == 0
+    assert [m["type"] for m in handed._back(rel)] == ["file", "text"]
+    assert "Result sent to Reports" in [h["text"] for h in tickets.load(proj, tid)["history"]]
+
+
+def test_a_ticket_made_from_a_text_31_days_ago_still_sends_its_answer(proj, run, rel):
+    asked._listed(rel)
+    connect(run, rel)
+    tid = asked._request(proj, run, rel)
+    _age(proj, asked.ASK, 31)
+    assert run("relay", "inbox")[0] == 0
+    assert _file(proj, asked.ASK).exists() and asked.ASK in _seen(proj)
+    asked._finish(proj, run, tid)
+    assert run("relay", "inbox")[0] == 0
+    file, text = asked._results(rel)
+    assert file["body"]["name"] == "answers.md" and text["body"]["update"]["kind"] == "result"
+    assert asked._history(proj, tid).count("Result sent to Reports") == 1
+
+
+def test_an_inbox_item_put_on_a_ticket_after_31_days_keeps_all_its_words(proj):
+    mid = "m_words00000000001"
+    lines = ["Please check the offer for Helvetia.", *(f"Point {n}: the detail of it" for n in range(2, 10))]
+    placed._item(proj, mid, "\n".join(lines))  # kept in Chat: on no ticket yet
+    (proj / ".orch" / "inbox-seen.json").write_text(json.dumps({mid: _at(31)}))
+    assert relay.prune_inbox(proj) == 0
+    tid = placed._ticket(proj, "The Helvetia offer")
+    assert inbox_place.put(proj, mid, tid, how="agent", by="agent:tester")["put"] is True
+    text = placed._chat_lines(proj, tid)[0]["text"]
+    assert "\n".join(f"> {ln}" for ln in lines) in text
+
+
+def test_a_message_nothing_needs_any_more_still_leaves(proj, run, rel):
+    """The hand-over of a closed ticket, and an item whose words are on its ticket already."""
+    handed.connect(run, rel)
+    tid = handed._taken(proj, run, rel)
+    handed._finish(proj, run, tid)
+    assert run("relay", "inbox")[0] == 0  # the result goes back
+    t = tickets.load(proj, tid)
+    t["status"] = "done"
+    tickets.save(proj, t)
+    mid = "m_words00000000002"
+    placed._item(proj, mid, "the csv download breaks")
+    other = placed._ticket(proj, "Export to CSV fails")
+    assert inbox_place.put(proj, mid, other, how="agent", by="agent:tester")["put"] is True
+    (proj / ".orch" / "inbox-seen.json").write_text(
+        json.dumps({**_seen(proj), handed.HAND_OVER: _at(31), mid: _at(31)})
+    )
+    assert relay.prune_inbox(proj) == 2
+    assert not _file(proj, handed.HAND_OVER).exists() and not _file(proj, mid).exists()
+    assert handed.HAND_OVER not in _seen(proj) and mid not in _seen(proj)

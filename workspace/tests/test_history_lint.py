@@ -17,17 +17,18 @@ ALLOW = {
     ("workspace/src/orch/chat.py", "copy_history"): "writer: sets the time of the line add_history just made",
     ("workspace/src/orch/people.py", "stamp"): "writer: names the person on a line core just made",
     # readers that read no author
-    ("workspace/src/orch/tickets.py", "attach"): "writer: is the line already there (its text only)",
-    ("workspace/src/orch/tickets.py", "note_results"): "writer: files with a line already (text only)",
-    ("workspace/src/orch/workcheck.py", "last_event"): "timestamps only",
-    ("workspace/src/orch/tickets.py", "quiet_since"): "timestamps only (Quiet since, G2)",
+    ("workspace/src/orch/tickets_files.py", "attach"): "writer: is the line already there (its text only)",
+    ("workspace/src/orch/tickets_files.py", "note_results"): "writer: files with a line already (text only)",
+    ("workspace/src/orch/tickets_status.py", "quiet_since"): "timestamps only (Quiet since, G2)",
     ("workspace/src/orch/ticketindex.py", "_row"): "timestamps only (newest line time for Quiet since)",
+    ("workspace/src/orch/standing.py", "quiet_week"): "timestamps only (Quiet for a week, ORCH-4985)",
+    ("workspace/src/orch/ticketindex.py", "event_at"): "timestamps only (work-check, ORCH-4802)",
     ("workspace/src/orch/ticketindex.py", "done_at"): "time and text of the done line, no author (ORCH-3569)",
     ("workspace/src/orch/ticketindex.py", "_chat_count"): (
         "chat line count picks which tickets ticketchats reads; it counts the shown lines (ORCH-1621)"
     ),
     ("workspace/src/orch/phone_view.py", "phone_proof"): "evidence files for the phone, no author",
-    ("workspace/src/orch/tickets.py", "trim_runs"): "writer: caps recorded runs",
+    ("workspace/src/orch/tickets_steps.py", "trim_runs"): "writer: caps recorded runs",
     ("workspace/src/orch/spacelead.py", "_own_lines"): "writer: is this report there (report ids only)",
     # add-ons that read tickets from orch's CLI JSON (already shown by cli._out -> history.shown_json)
     ("workspace-addons/automation/src/orch_automation/loop.py", "others"): "CLI JSON (shown); counts lines",
@@ -51,6 +52,10 @@ ALLOW = {
     ): "shown ticket (_read_many -> history.shown_json); cuts the history to its tail",
     (
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
+        "mark_made_here",
+    ): "takes a stored made_here mark off shown lines, no author; the core sets its own (ORCH-4701)",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/data.py",
         "_mark_missing_proofs",
     ): "file marks, no author",
     ("workspace-addons/dashboard/src/orch_dashboard/data.py", "add_artifact_marks"): "links, no author",
@@ -70,10 +75,47 @@ ALLOW = {
 # (file, function) -> why it may read a step/ref/plan `by` or another person field (answered_by, wont_by,
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
+    ("workspace/src/orch/cli.py", "_who_answered"): "a question of _show's shown ticket",
+    ("workspace/src/orch/startnote.py", "line_recorded"): "compares it with orch's note, shows nothing",
+    ("workspace/src/orch/startnote.py", "lines_of"): "compares it with orch's note, shows nothing",
+    ("workspace/src/orch/startnote.py", "_said"): "notes an answer orch records, shows nothing",
+    (
+        "workspace/src/orch/startnote.py",
+        "_answer_sum",
+    ): "a checksum of the stored answer, shows nobody (ORCH-6679)",
+    ("workspace/src/orch/startnote.py", "answered"): "the answer orch writes right now, not a stored one",
+    (
+        "workspace-addons/browse/src/orch_browse/ask.py",
+        "_by_owner",
+    ): "questions of history.shown_ticket (_load); acts only when answer_proven holds too (ORCH-6376)",
+    (
+        "workspace-addons/browse/src/orch_browse/ask.py",
+        "_act",
+    ): "the actor of the rules log line, a question of history.shown_ticket (ORCH-6376)",
+    (
+        "workspace/src/orch/tickets_questions.py",
+        "itself_open",
+    ): "only asks if the answer is still orch's own (agent:)",
+    (
+        "workspace/src/orch/tickets_questions.py",
+        "standing_answer",
+    ): "reads history.shown_ticket (its first line): an unproven name is no person (ORCH-4722)",
+    (
+        "workspace/src/orch/choices.py",
+        "yes_given",
+    ): "only together with history.answer_proven: a synced or forged yes opens nothing (ORCH-6421)",
+    (
+        "workspace/src/orch/tickets_status.py",
+        "_promise_hint",
+    ): "reads history.shown_ticket: an unproven name is no person; only words a refusal (ORCH-6471)",
     (
         "workspace/src/orch/chatpick.py",
         "_phones_of",
     ): "a paired phone's person in the relay devices file (ORCH-4588 @ mention), not a ticket",
+    (
+        "workspace-addons/dashboard/src/orch_dashboard/data.py",
+        "people_waiting",
+    ): "a paired phone's or browser's person in the people list (ORCH-6737), not a ticket",
     (
         "workspace/src/orch/dashlogin.py",
         "_alive_sessions",
@@ -127,6 +169,10 @@ PERSON_OK = {
         "_activity_viewer",
     ): "a sign-in session record's person (ORCH-4231, orch.signin), not a ticket",
     (
+        "workspace-addons/dashboard/src/orch_dashboard/server.py",
+        "_act_caller",
+    ): "a sign-in session record's person (ORCH-4981: two people are two callers), not a ticket",
+    (
         "workspace/src/orch/signin_relay.py",
         "_recheck",
     ): "a relay sign-in session record's person (ORCH-3033, orch.signin_relay), not a ticket",
@@ -147,17 +193,40 @@ PERSON_OK = {
         "workspace/src/orch/adapters.py",
         "render",
     ): "v['person'] is the adapter's template value, not a ticket's",
-    ("workspace/src/orch/relay.py", "_answer_by"): "a relay message's body (its own rule), not a ticket",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_questions.py",
+        "_answer_by",
+    ): "a relay message's body (its own rule), not a ticket",
+    (
+        "workspace/src/orch/relay_peers.py",
+        "_go_counts",
+    ): "q is of the ticket _waiting_request / relayask.apply_answers took from history.shown_ticket",
+    (
+        "workspace/src/orch/relayask.py",
+        "_say_not_applied",
+    ): "q is of the ticket apply_answers took from history.shown_ticket",
+    (
+        "workspace/src/orch/relay_questions.py",
         "_is_mine",
     ): "writer-side crash check: compares the raw stored by with what this verdict wrote",
+    (
+        "workspace/src/orch/relayask.py",
+        "choice",
+    ): "q is of the ticket every caller took from history.shown_ticket (ORCH-6261)",
+    (
+        "workspace/src/orch/relayask.py",
+        "_decides",
+    ): "q is of the ticket every caller took from history.shown_ticket (ORCH-6261)",
+    (
+        "workspace/src/orch/relayask.py",
+        "_apply_one",
+    ): "q is of the ticket apply_sends took from history.shown_ticket (ORCH-6261)",
     (
         "workspace-addons/factory/src/orch_factory/authority.py",
         "who",
     ): "CLI JSON (shown); Factory's one reader of answered_by",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_questions.py",
         "_applied_ticket",
     ): "writer check: did this message's own answer land (compares stored bytes, shows nothing)",
     (
@@ -180,16 +249,31 @@ PERSON_OK = {
         "list_get",
     ): "a session record's picked profile for Settings > Sign-in, not a ticket",
     (
-        "workspace/src/orch/tickets.py",
+        "workspace-addons/dashboard/src/orch_dashboard/tokenlogin.py",
+        "_shown_sessions",
+    ): "a session record's person, to show only their own browsers (ORCH-4980), not a ticket",
+    (
+        "workspace/src/orch/tickets_questions.py",
         "_reviewer_answer_stored",
     ): "writer guard: does the stored question still hold the Reviewer's answer (ORCH-425 undo)",
 }
 # (file, function) -> readers that take the shown ticket at their entry (history.shown_ticket / shown_json /
 # shown_item, checked below) and read person fields of THAT: the reason says which.
 SHOWN = {
+    ("workspace/src/orch/relayask.py", "apply_sends"): "t = history.shown_ticket(root, t) before answered_by",
+    (
+        "workspace/src/orch/relayask.py",
+        "send_reason",
+    ): "t = history.shown_ticket(root, tickets.load(...)) first",
+    ("workspace/src/orch/reviewer.py", "_itself_rows"): "shown = history.shown_ticket(root, t) first",
+    ("workspace/src/orch/relay_space.py", "_person_since"): "reads history.shown_ticket(...) itself",
+    (
+        "workspace-addons/usage/src/orch_usage/sentence.py",
+        "_undo_pass",
+    ): "q from history.shown_ticket(root, raw); `raw` only for the proof (history.answer_proven)",
     (
         "workspace/src/orch/webhookcheck.py",
-        "settle",
+        "decision",
     ): "t = history.shown_ticket(root, tickets.load(...)) before a held call's answered_by is read",
     (
         "workspace/src/orch/reviewer.py",
@@ -200,9 +284,15 @@ SHOWN = {
         "_answered",
     ): "history.shown_json(root, tickets.list_all(root)) first",
     ("workspace/src/orch/cli_review.py", "_wait"): "history.shown_ticket(root, tickets.load(...)) each poll",
-    ("workspace/src/orch/runs.py", "fresh_prompt"): "ticket = history.shown_ticket(...) first",
-    ("workspace/src/orch/tickets.py", "worked_since_prepare"): "history.shown_ticket(...) for the steps",
-    ("workspace/src/orch/tickets.py", "new_answers"): "ticket = history.shown_ticket(root, ticket) first",
+    ("workspace/src/orch/runs_prompt.py", "fresh_prompt"): "ticket = history.shown_ticket(...) first",
+    (
+        "workspace/src/orch/tickets_prepare.py",
+        "worked_since_prepare",
+    ): "history.shown_ticket(...) for the steps",
+    (
+        "workspace/src/orch/tickets_questions.py",
+        "new_answers",
+    ): "ticket = history.shown_ticket(root, ticket) first",
     ("workspace/src/orch/cli.py", "_show"): "t = history.shown_ticket(...) first",
     (
         "workspace/src/orch/review.py",
@@ -213,17 +303,17 @@ SHOWN = {
         "answered_elsewhere",
     ): "ticket = history.shown_ticket(root, ticket) first",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_inbox.py",
         "apply_allow_answers",
     ): "t = history.shown_ticket(...); `raw` only for the proof (history.answer_proven)",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_peers.py",
         "_waiting_request",
-    ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
+    ): "t = history.acted_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
     (
-        "workspace/src/orch/relay.py",
-        "apply_request_answers",
-    ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
+        "workspace/src/orch/relayask.py",
+        "apply_answers",
+    ): "t = history.acted_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
     (
         "workspace-addons/usage/src/orch_usage/sentence.py",
         "act_on_answers",
@@ -239,7 +329,7 @@ SHOWN = {
     (
         "workspace/src/orch/releasekeeper.py",
         "deploy_answer",
-    ): "history.shown_ticket(root, ticket) when root is given (tests pass a recorded ticket)",
+    ): "history.acted_ticket(root, ticket) when root is given (tests pass a recorded ticket)",
     (
         "workspace-addons/pull-requests/src/orch_pull_requests/broken.py",
         "answers",
@@ -247,13 +337,13 @@ SHOWN = {
     (
         "workspace-addons/pull-requests/src/orch_pull_requests/runner.py",
         "approved_merges",
-    ): "t = history.shown_ticket(root, raw) first: only a proven person's Merge counts (ORCH-1118)",
+    ): "t = history.acted_ticket(root, raw) first: only a proven person's Merge counts (ORCH-1118)",
     (
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
         "space_links",
     ): "history.shown_ticket(root, t) per member when root is given; evidence via evidence_author",
 }
-SHOWN_CALLS = ("shown_ticket", "shown_json", "shown_item")
+SHOWN_CALLS = ("shown_ticket", "shown_json", "shown_item", "acted_ticket")
 # The sync add-on is the merge authority: it reads and writes stored bytes by design (its readers of person
 # fields are the merge rules in merge.py, vector-tested); every module of it is a writer here.
 WRITER_TREES = ("workspace-addons/sync/src/",)

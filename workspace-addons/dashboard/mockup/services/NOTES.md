@@ -4,7 +4,10 @@ The product tab follows this page since ORCH-326 (see "Built" below). `services.
 (layout C of three drafts: table, cards by state, list and panel). `services-data.js` holds the demo snapshot and
 the preview actions. Use the Preview pill for Loaded, Loading, Empty and Error.
 
-Words: Services; Running, Stopped, Failing; Starts by itself; Start, Stop, Restart, Open log, Remove; Found on this
+When the computer's service manager cannot be asked (`?case=unreachable`, ORCH-6798), every service reads Unknown,
+never Stopped, has no Start, Stop or Restart, and the notice on top says why.
+
+Words: Services; Running, Stopped, Failing, Unknown; Starts by itself; Start, Stop, Restart, Open log, Remove; Found on this
 computer; Manage with orch.
 
 ## The page: list and panel
@@ -93,7 +96,8 @@ fills it with `orch services view --json`. Where the product differs from this p
   "Runs fine again" line above the list and a "Last problem" line in its panel, for an hour. The product draws the
   line from the view's good notice.
 - `?case=stale`: when the regular check has stopped, the question says "It was failing at the last check and orch has
-  not checked it since." and the page never says it runs fine again.
+  not checked it since." and the page never says it runs fine again. Above it stands the one notice Home shows too:
+  "Services has stopped. …" with Start Services (ORCH-5049).
 
 ## Polish (ORCH-2105, 25 Nov)
 

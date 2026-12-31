@@ -214,3 +214,12 @@ test('the eyeline does not repeat the question', () => {
   assert.equal(ctx.ticketEyeline('Stop', 'Stop the old dashboard?', true), 'Next step · Stop', 'a short title is the card\'s name, not a copy');
   assert.equal(ctx.ticketEyeline('Stop the old dashboard', 'Stop the old dashboard?', true), 'Next step');
 });
+
+// ORCH-4903: an orch command has no Run once, so the line for another sign-in does not name it.
+test('an orch command: the line for another sign-in names only Run in terminal', () => {
+  const {c} = cardFor('password');
+  const line = c.runCardRefused('orch review security 5670 fixed-by 5728', false);
+  assert.match(line, /^Run in terminal works only in the dashboard opened with the sign-in link/);
+  assert.doesNotMatch(line, /Run once/);
+  assert.equal(c.runCardRefused('orch review security 5670 fixed-by 5728', true), undefined);
+});

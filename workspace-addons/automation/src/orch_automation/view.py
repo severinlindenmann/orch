@@ -11,7 +11,7 @@ from croniter import croniter
 
 from . import listen, needs, orchcli, scripts, service
 from .cron import fmt, next_after, parse, valid
-from .loop import group_of, scheduled, script_of
+from .loop import group_of, scheduled, script_of, workspace_paused
 from .plain import new_repeat_zone, repeat_zone, workspace_tz, zone
 from .runner import load_state
 from .syncapproval import allowed
@@ -110,10 +110,10 @@ def cron_human(expr: str, tz=None, now: datetime | None = None, local=None) -> s
     except ValueError:
         return f"On a custom plan ({expr})"
     if dom == mon == "*" and dow == "*" and h == "*":
-        if m == "*":
+        if m in ("*", "*/1"):
             return "Every minute"
         if m.startswith("*/") and m[2:].isdigit():
-            return f"Every {int(m[2:])} minutes"
+            return "Every minute" if int(m[2:]) == 1 else f"Every {int(m[2:])} minutes"
         if m.isdigit():
             return "Every hour" if int(m) == 0 else f"Every hour at {int(m)} past"
     if dom == mon == dow == "*" and m.isdigit() and h.startswith("*/") and h[2:].isdigit():
@@ -328,14 +328,14 @@ def _arrival(a: dict) -> dict:
 
 
 _STATUS = {
-    "ready": ("Ready", "neutral"),
+    "ready": ("To do", "neutral"),
     "review": ("Review", "warn"),
     "open": ("Backlog", "neutral"),
     "active": ("Working", "good"),
     "waiting": ("Waiting", "warn"),
     "blocked": ("Blocked", "warn"),
     "done": ("Done", "good"),
-    "dropped": ("Dropped", "neutral"),
+    "dropped": ("Won't do", "neutral"),
 }
 
 
@@ -400,9 +400,14 @@ def _last_result(runs: list[dict], tid: str) -> str | None:
     return f"{'Done' if r['exit'] == 0 else 'Stopped'} · {when}"
 
 
-def _helper_run(t: dict, after: datetime | None) -> tuple[datetime, datetime | None, int | None] | None:
-    """The newest helper run core recorded on the ticket (runs: started, ended, minutes) that belongs to a start at
-    `after` or later (a few minutes early: the start is written just before the run): (start, end, minutes)."""
+CRASHED = "Stopped with an error"
+PRESS_START = "Press Start now to try again. The helper stopped with an error."
+
+
+def _helper_run(t: dict, after: datetime | None) -> tuple[datetime, datetime | None, int | None, bool] | None:
+    """The newest helper run core recorded on the ticket (runs: started, ended, minutes, failed) that belongs to a
+    start at `after` or later (a few minutes early: the start is written just before the run): (start, end,
+    minutes, ended with an error)."""
     best = None
     for r in t.get("runs") or []:
         start = parse(r.get("started")) if isinstance(r, dict) else None
@@ -412,28 +417,32 @@ def _helper_run(t: dict, after: datetime | None) -> tuple[datetime, datetime | N
                 start,
                 parse(r.get("ended")),
                 mins if isinstance(mins, int) and not isinstance(mins, bool) else None,
+                r.get("failed") is True,
             )
     if best and (after is None or best[0] >= after - timedelta(minutes=5)):
         return best
     return None
 
 
-def _last_cell(t: dict, last: datetime | None, runs: list[dict]) -> str:
+def _last_cell(t: dict, last: datetime | None, runs: list[dict]) -> tuple[str, bool]:
     """The "Last time" cell (ORCH-3745): how the newest run ended, never a bare "Started". A helper run is the
     newest run record core keeps on the ticket (started, ended); a script run is its runs.jsonl line. The newer of
-    the two wins; "Started" stays only when neither says more (a run nothing recorded yet)."""
+    the two wins; "Started" stays only when neither says more (a run nothing recorded yet). And whether that run was
+    a helper that ended with an error (ORCH-5458)."""
     mine = [r for r in runs if r.get("ticket") == t["id"]]
     line_at = parse(mine[-1]["at"]) if mine else None
     helper = _helper_run(t, last)
     if helper and (line_at is None or helper[0] > line_at):
-        start, end, _mins = helper
+        start, end, _mins, crashed = helper
         if end is None:
-            return f"Running \u00b7 since {start.astimezone():%a %H:%M}"
-        return f"Done \u00b7 {end.astimezone():%a %H:%M}"
+            return f"Running \u00b7 since {start.astimezone():%a %H:%M}", False
+        # stopped without an error (its time limit): only automation's line for this start, written just before it, says so
+        stopped = line_at and line_at >= start - timedelta(minutes=5) and mine[-1]["exit"] != 0
+        return f"{'Stopped' if crashed or stopped else 'Done'} \u00b7 {end.astimezone():%a %H:%M}", crashed
     result = _last_result(runs, t["id"])
     if result:
-        return result
-    return f"Started \u00b7 {last.astimezone():%a %H:%M}" if last else "Not yet"
+        return result, mine[-1].get("crashed") is True
+    return (f"Started \u00b7 {last.astimezone():%a %H:%M}" if last else "Not yet"), False
 
 
 def _started(tickets: list[dict], runs: list[dict], state: dict | None = None) -> list[tuple[datetime, dict]]:
@@ -446,7 +455,16 @@ def _started(tickets: list[dict], runs: list[dict], state: dict | None = None) -
         last = parse(((t.get("ext") or {}).get("automation") or {}).get("last_run")) or parse(
             ((state or {}).get(t["id"]) or {}).get("last_run")  # a wake-up started with Start now has no ext
         )
-        done = [parse(r["at"]) for r in runs if r.get("ticket") == t["id"]]
+        mine = [r for r in runs if r.get("ticket") == t["id"]]
+        # #6623: a repeat that comes due while its run still works moves last_run on and starts nothing. The run that
+        # began last is the state's: with its finished line it is listed already, else the row has its own time
+        cur = ((state or {}).get(t["id"]) or {}).get("current_run") or {}
+        began = parse(cur.get("at"))
+        if last and began and began <= last and _repeats(t, True) and not group_of(t):
+            if any(r.get("run") == cur.get("run") for r in mine):
+                continue
+            last = began
+        done = [parse(r["at"]) for r in mine]
         if last and not any(d >= last for d in done):
             out.append((last, t))
     return out
@@ -457,9 +475,11 @@ def _started_result(t: dict, at: datetime) -> str:
     helper = _helper_run(t, at)
     if helper is None:
         return "Started"
-    _start, end, mins = helper
+    _start, end, mins, crashed = helper
     if end is None:
         return "Running"
+    if crashed:
+        return CRASHED
     return "Done" + (f" in {max(1, mins)} min" if mins else "")
 
 
@@ -471,11 +491,13 @@ def _schedules(
     waiting: frozenset = frozenset(),
     scripts_waiting: frozenset = frozenset(),
     ws=None,
+    asking: frozenset = frozenset(),
 ) -> list[dict]:
     """`running` False (background work stopped): nothing will start, so a schedule shows Paused, not a countdown.
     `waiting`: ids of schedules that arrived by sync and are not allowed on this computer yet: they offer
     "Allow on this computer" (the person signs it) instead of Start now. `scripts_waiting`: ids of repeats whose
-    script is set up here but not allowed yet: "Allow this script" shows its command first."""
+    script is set up here but not allowed yet: "Allow this script" shows its command first. `asking`: ids of
+    repeats held by their open question (fixcheck.waits_for_answer): no next time."""
     rows = []
     for t in tickets:
         if not scheduled(t) or not (cron := _repeats(t, True)):
@@ -490,6 +512,8 @@ def _schedules(
         last = parse(sched.get("last_run"))
         # a helper run spends plan time, a script none
         helper = not (sched.get("script") or sched.get("group"))
+        last_words, crashed = _last_cell(t, last, runs or [])
+        press = crashed and helper and t["id"] not in waiting  # the row has Start now
         rows.append(
             (
                 nxt or now,
@@ -498,11 +522,15 @@ def _schedules(
                         "schedule": _name(t),
                         "repeats": clean(words, 200),
                         # ORCH-3745: a repeat turned off is Paused (was "None"); its switch says Off
-                        "next": "Paused" if paused or not running else clean(nxt_s, 40),
-                        "last": _last_cell(t, last, runs or []),
+                        "next": "Paused"
+                        if paused or not running
+                        else "After your answer"
+                        if t["id"] in asking
+                        else clean(nxt_s, 40),
+                        "last": last_words,
                     },
                     "link": t["id"],
-                    "subtitle": clean(_what_runs(t, sched), 80),
+                    "subtitle": PRESS_START if press else clean(_what_runs(t, sched), 80),
                     "toggle": {
                         "on": not paused,
                         "label": clean(t["title"], 40) + " on or off",
@@ -610,42 +638,77 @@ def _sources(tickets: list[dict], ls: dict, running: bool) -> list[dict]:
     return rows
 
 
+RUNS_READ = 200  # the newest run lines the page reads in full
+
+
+def _unlisted(root: Path, tid: str) -> str:
+    """A run's ticket that is in no list, by the page it belongs to: Automation starts the helpers that answer in Chat
+    and in Manager, on their own hidden tickets. A bare id would show as an empty cell."""
+    t = orchcli.call(root, "ticket", "show", tid, by=False)
+    if not isinstance(t, dict) or t.get("id") != tid:
+        return "A deleted ticket"
+    return "Manager" if t.get("manager") is True else "Chat"
+
+
 def _runs(root: Path) -> list[dict]:
-    out = []
+    """The newest RUNS_READ run lines, oldest first, and before them the newest older line of every ticket (of
+    each of its scripts, for a group): a repeat every 5 minutes fills RUNS_READ lines in hours, and a daily
+    repeat's "Last time" must still say how its own last run ended."""
     try:
         lines = (root / ".orch" / "addons" / "automation" / "runs.jsonl").read_text().splitlines()
     except OSError:
-        return out
-    for line in lines[-200:]:
+        return []
+    out: list[dict] = []
+    older: dict[tuple, dict] = {}
+    cut = len(lines) - RUNS_READ
+    for i, line in enumerate(lines):
         try:
             r = json.loads(line)
         except ValueError:
             continue
         # a run the quick check skipped started nothing: it is on the role page, not in Recent starts
-        if (
+        if not (
             isinstance(r, dict)
             and parse(r.get("at"))
             and isinstance(r.get("exit"), int)
             and not r.get("skipped")
         ):
+            continue
+        if i >= cut:
             out.append(r)
-    return out
+        elif isinstance(r.get("ticket"), str):
+            older[(r["ticket"], r.get("script") if isinstance(r.get("script"), str) else None)] = r
+    seen = {(r.get("ticket"), r.get("script") if isinstance(r.get("script"), str) else None) for r in out}
+    kept = [r for key, r in older.items() if key not in seen]
+    return sorted(kept, key=lambda r: parse(r["at"])) + out
 
 
 SHOW = 5  # rows a table shows before "Show more"
 ROWS = 100  # rows a table carries at most (the contract's limit); the rest is "+N more"
 
 
+def count(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
 def files_words(tot: dict) -> str:
-    """Run files nobody opened, in words: "2 not opened, 5 unknown"; "unknown" when nothing is measured."""
+    """The files the runs left, in words: "3 files, 1 not opened". Whether a file was opened is not always known;
+    then only their number is said."""
     f = tot["files"]
-    if not any(f.values()):
-        return "none"
-    parts = [
-        f"{f['unopened']} not opened" if f["unopened"] else "",
-        f"{f['unknown']} unknown" if f["unknown"] else "",
-    ]
-    return ", ".join(x for x in parts if x) or "all opened"
+    n = sum(f.values())
+    if not n:
+        return "no files"
+    if f["unopened"]:
+        return f"{count(n, 'file')}, {f['unopened']} not opened"
+    return count(n, "file") if f["unknown"] else "all files opened"
+
+
+def tickets_words(tot: dict) -> str:
+    """What became of the findings' tickets, without the zeros: "1 fixed, 2 open tickets"."""
+    parts = [(tot[k], k) for k in ("fixed", "open", "dropped") if tot[k]]
+    if not parts:
+        return "no tickets"
+    return ", ".join(f"{n} {k}" for n, k in parts) + (" ticket" if parts[-1][0] == 1 else " tickets")
 
 
 def roles_table(root: Path, tickets: list[dict]) -> dict | None:
@@ -663,18 +726,17 @@ def roles_table(root: Path, tickets: list[dict]) -> dict | None:
             continue
         tot = roles.totals(root, t, by_id, rl)
         skipped = tot["by_outcome"].get("skipped", 0)
-        runs_w = f"{tot['runs']}" + (f" ({skipped} skipped)" if skipped else "")
+        # every cell names its own number: at phone width the row is one line without the column names (ORCH-5369)
+        runs_w = count(tot["runs"], "run") + (f" ({skipped} skipped)" if skipped else "")
         if tot["scripts"]:
-            runs_w += " \u00b7 " + ", ".join(f"{k} {v}" for k, v in sorted(tot["scripts"].items()))
+            runs_w += ": " + ", ".join(f"{k} {v}" for k, v in sorted(tot["scripts"].items()))
         rows.append(
             {
                 "cells": {
                     "role": _name(t),
                     "runs": clean(runs_w, 120),
-                    "findings": str(tot["findings"]),
-                    "tickets": f"{tot['fixed']} fixed \u00b7 {tot['open']} open \u00b7 {tot['dropped']} dropped"
-                    if tot["tickets"]
-                    else "none",
+                    "findings": count(tot["findings"], "finding"),
+                    "tickets": tickets_words(tot),
                     "files": files_words(tot),
                 },
                 "link": t["id"],
@@ -702,16 +764,29 @@ def build(root: Path, now: datetime | None = None) -> dict:
     now = now or datetime.now(UTC)
     tickets = orchcli.tickets(root)
     by_id = {t["id"]: t for t in tickets}
-    title = lambda tid: _name(by_id[tid]) if tid in by_id else clean(tid)
+    unlisted: dict[str, str] = {}
+
+    def title(tid: str) -> str:
+        if tid in by_id:
+            return _name(by_id[tid])
+        if tid not in unlisted:
+            unlisted[tid] = _unlisted(root, tid)
+        return unlisted[tid]
+
     ws = zone(workspace_tz(root))
-    events = _events(tickets, now, now + timedelta(days=7), ws)
+    from . import fixcheck
+
+    asking = frozenset(t["id"] for t in tickets if scheduled(t) and fixcheck.waits_for_answer(root, t))
+    comes = [t for t in tickets if t["id"] not in asking]  # nothing starts these before the person's answer
+    events = _events(comes, now, now + timedelta(days=7), ws)
     runs = _runs(root)
     pid = service.running_pid(root, clean=False)
     blocks: list[dict] = []
 
     waiting = frozenset(t["id"] for t in tickets if scheduled(t) and not allowed(root, t))
     scripts_waiting = frozenset(t["id"] for t in tickets if scheduled(t) and _script_waits(root, t))
-    sched_rows = _schedules(tickets, now, bool(pid), runs, waiting, scripts_waiting, ws)
+    held = workspace_paused(root)  # `orch pause`: nothing starts by itself (R8.6)
+    sched_rows = _schedules(tickets, now, bool(pid) and not held, runs, waiting, scripts_waiting, ws, asking)
     if sched_rows:
         # ORCH-537 (owner 18 Nov): repeats and one-time wake-ups in two compact tables, the first rows shown
         # and the rest behind "Show more"
@@ -762,7 +837,7 @@ def build(root: Path, now: datetime | None = None) -> dict:
             days.append(
                 {
                     "date": start.strftime("%Y-%m-%d"),
-                    "items": _day_items(tickets, now, start, start + timedelta(days=1), n == 0, ws),
+                    "items": _day_items(comes, now, start, start + timedelta(days=1), n == 0, ws),
                 }
             )
         first, last = local_now.date(), (local_now + timedelta(days=6)).date()
@@ -782,7 +857,8 @@ def build(root: Path, now: datetime | None = None) -> dict:
             "days": days,
         }
         # the week strip sits above the stable table, and only with two or more schedules (one needs no calendar)
-        blocks += [week, *tables] if len(sched_rows) >= 2 else tables
+        # ORCH-5387, #6600: none while paused or stopped, its times would promise starts that do not happen
+        blocks += [week, *tables] if len(sched_rows) >= 2 and pid and not held else tables
         found = roles_table(root, tickets)
         if found:
             blocks.append(found)
@@ -847,6 +923,8 @@ def build(root: Path, now: datetime | None = None) -> dict:
         how = (
             "Done" + (f" in {max(1, round(took / 60))} min" if isinstance(took, int | float) and took else "")
             if ok
+            else CRASHED
+            if r.get("crashed") is True
             else "Stopped"
         )
         row = {
@@ -884,7 +962,7 @@ def build(root: Path, now: datetime | None = None) -> dict:
         # the next start in plain words, as the line at the top says it; nothing starts by itself while stopped
         soon = (
             f"{clean(events[0][1].get('title'), 60)} starts {_soon(events[0][0], now)}. "
-            if pid and events
+            if pid and not held and events
             else ""
         )
         blocks.append(
@@ -967,7 +1045,12 @@ def build(root: Path, now: datetime | None = None) -> dict:
             if _repeats(t, True)
         },
     }
-    if pid:
+    if pid and held:
+        view.update(
+            notice="Automation is paused: nothing starts by itself. Turn it back on from Home.",
+            notice_tone="warn",
+        )
+    elif pid:
         nxt = events[0][0] if events else None
         if nxt:  # nothing planned: no row at all (owner sweep 14 Nov)
             line = f"On. Next: {_soon(nxt, now)} {_basis(nxt.astimezone())}"

@@ -14,14 +14,19 @@ passes a message on by hand: a workspace step is `orch automation run --once` (n
 that does not run that pass.
 
 MSG-I  one item from a workspace to person shows on the phone, in the browser, at the subscriber and on the dashboard
-MSG-J  accept a command in the browser -> accepted everywhere; the owner confirms ("· from the relay" goes)
+MSG-J  accept a command in the browser -> accepted everywhere; the owner confirms ("· sent" goes)
 MSG-K  the owner is offline when the phone answers: settled and fanned out at once, re-checked on reconnect; and an
        override (the person said No in the workspace meanwhile -> the owner refuses with a higher rev)
 MSG-L  no legacy after the cut-over (S10, ORCH-2836): runs only once the relay says `v2_only`
 MSG-M  a message to another workspace shows Delivered, Read and Answered (linking the reply) on the sender's side,
        and the same for the reply on the other side (ORCH-3017)
 MSG-N  a workspace takes another workspace's orch.msg/2 with its envelope: a command and its state back, and the
-       fan-out copies of a group chat's item (the owner's states and the relay's own) (ORCH-2872)"""
+       fan-out copies of a group chat's item (the owner's states and the relay's own) (ORCH-2872)
+MSG-O  Accept tapped on a review round from a device: the ticket leaves Review, the owner says answered (ORCH-5607)
+MSG-GROUP  a group of three workspaces: a member's text, file and answer reach the other member and the owner
+       (ORCH-6736)
+MSG-GROUP-WEB  the same group in the web app: it shows there with its file, and what is written there reaches both
+       other workspaces (ORCH-6736)"""
 from __future__ import annotations
 
 import base64
@@ -101,6 +106,21 @@ class Device:
         sig = self.sk.sign(b"orch-sig-v1\x00msg\x00" + data)
         env = {"sig_v": 1, "key_id": self.key_id, "signed": _b64(data), "sig": _b64(sig)}
         return self.call("POST", "/v1/feed/messages", {**m, "envelope": env})
+
+    def text(self, to: str, words: str, clock: int = 0):
+        """A chat text the way the iPhone app sends it (MessageSigner.swift): its own envelope with the phone's time
+        in it. `clock`: how many seconds the phone's clock is off. Gives (the relay's answer, the message's id)."""
+        body = {"client_id": str(uuid.uuid4()), "text": words}
+        m = {"v": 1, "id": _mid(), "from": self.id, "to": to, "type": "text", "created_ms": int((time.time() + clock) * 1000),
+             "origin": "person", "body": body}
+        data = json.dumps(m, separators=(",", ":"), ensure_ascii=False).encode()
+        env = {"sig_v": 1, "key_id": self.key_id, "signed": _b64(data), "sig": _b64(self.sk.sign(b"orch-sig-v1\x00msg\x00" + data))}
+        return self.call("POST", "/v1/phone/send", {"to": to, **body, "envelope": env}), m["id"]
+
+    def delivered(self, mid: str) -> bool:
+        """The phone shows Delivered under its own text `mid`."""
+        j = self.call("GET", "/v1/phone/messages?limit=100").json()
+        return any(x["message"]["id"] == mid and x.get("delivered_at") for x in j["items"])
 
     def answer(self, item: dict, option: str, label: str, to: str):
         m = {"schema": "orch.msg/2", "id": _mid(), "from": self.id, "to": to, "chat": item.get("chat"),
@@ -379,7 +399,14 @@ class Fan:
         self.done.clear()
 
     def phone(self, name: str) -> Device:
+        """A phone of P for this scenario alone: a later one (MSG-F) checks what P says with no phone paired."""
         d = Device(self.e, [self.ids[self.P]], f"{self.tag} {name}")
+
+        def unpair():
+            self.e.rel.admin.call("DELETE", f"/admin/api/phones/{d.id}")
+            self.e.orch(self.P, "relay", "refresh")
+
+        self.done.append(unpair)
         self.accept_device(d.id)
         return d
 
@@ -518,7 +545,7 @@ def msg_j(e, f: Fan):
     """J. In Personal's group chat with Management, the person's phone asks Personal to start a ticket (a signed
     command). The browser app shows the card; the person clicks Allow once there (signed by the browser's own
     WebCrypto key). The relay settles it at once: Allowed on the phone's feed, in Management's inbox (the other
-    workspace of the chat) and in the browser "· from the relay". The browser is new: nobody accepted its key
+    workspace of the chat) and in the browser "· sent". The browser is new: nobody accepted its key
     at Personal (ORCH-2949). Personal's next pass learns its key from the pairing and checks the browser's
     signature, confirms with a higher rev and runs the command: the label goes in every view, the subscriber gets
     the owner's state and the dashboard shows the ticket.
@@ -549,7 +576,7 @@ def msg_j(e, f: Fan):
     check(r.status == 201, f"the phone's command: {r}")
     b.go("click")
     clicked = b.step("clicked", 90)
-    check(clicked.get("label") == "Allowed from this browser · from the relay", f"browser after the click: {clicked}")
+    check(clicked.get("label") == "Allowed from this browser · sent", f"browser after the click: {clicked}")
 
     # settled at once, before Personal ran a pass: phone, Management (the other workspace of the chat)
     def relay_allowed(items):
@@ -582,7 +609,7 @@ def msg_j(e, f: Fan):
           f"subscriber after the owner's check: {[m for m in sub.messages() if (m.get('state') or {}).get('of') == cmd['id']]}")
     b.go("confirm")
     done = b.step("confirmed", 90)
-    check("from the relay" not in done.get("label", "") and done.get("label", "").startswith(("Allowed", "Started", "Finished")),
+    check("· sent" not in done.get("label", "") and done.get("label", "").startswith(("Allowed", "Started", "Finished")),
           f"browser after the owner's check: {done}")
     b.step("done", 60)
     b.stop()
@@ -663,7 +690,7 @@ def msg_k(e, f: Fan):
           f"K1 after reconnect: P {f.diag()[:200]}; phone {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, i1['id'])]}")
     check(f.question(tid, q1["id"]).get("answer") == "Twice a week", f"K1 not applied: {f.question(tid, q1['id'])}")
     dq1 = dash.question(tid, q1["id"])
-    check(dq1.get("answer") == "Twice a week" and "from the relay" not in str(dq1.get("settled_label", "")),
+    check(dq1.get("answer") == "Twice a week" and "· sent" not in str(dq1.get("settled_label", "")),
           f"dashboard K1: {dq1}")
     check(wait_for(lambda: every(i2["id"], "answered", "workspace"), 30, 1),
           f"K2 override: phone {states(ph.items, i2['id'])}")
@@ -671,7 +698,7 @@ def msg_k(e, f: Fan):
     check(revs == sorted(revs) and len(set(revs)) == len(revs), f"K2 revs not rising: {revs}")
     check(f.question(tid, q2["id"]).get("answer") == "Leave it", f"K2: the workspace's answer must stand: {f.question(tid, q2['id'])}")
     dq2 = dash.question(tid, q2["id"])
-    check(dq2.get("answer") == "Leave it" and "from the relay" not in str(dq2.get("settled_label", "")), f"dashboard K2: {dq2}")
+    check(dq2.get("answer") == "Leave it" and "· sent" not in str(dq2.get("settled_label", "")), f"dashboard K2: {dq2}")
     return f"offline owner: relay settled K1 at once on 2 devices + subscriber, owner confirmed on reconnect; K2 answered here meanwhile -> owner override rev {revs[-1]} everywhere"
 
 
@@ -901,3 +928,238 @@ def msg_n(e, f: Fan):
     return (f"Management's command in the new format: taken by Fernscout, its state ({back[-1]['state']['value']}) taken by Management; "
             f"group chat: {len(own)} owner state(s) with an envelope + {len(relays)} from the relay taken by Management; "
             f"nothing refused, nobody Not valid")
+
+
+# ---- MSG-O -----------------------------------------------------------------------------------------------------
+
+
+@fan_scenario("MSG-O")
+def msg_o(e, f: Fan):
+    """O. A review round answered on a device (ORCH-5607). The helper finishes a ticket (Review); Personal's pass
+    sends the round once, to `person`, as a request with Accept and Ask for changes. The person taps Accept on the
+    phone: the relay settles it at once, and Personal's next pass checks the signature and accepts the ticket as
+    the dashboard's Accept does. Before the fix the workspace answered "The workspace did not accept it" (the
+    round is no ticket question) and the ticket stayed in Review."""
+    from scenarios_w2w import P
+
+    ph = f.phone("phone")
+    tid = f.ticket("O1 repot the fern")
+    e.orch(P, "ticket", "status", tid, "review", by="agent:e2e")  # the scripted helper is done
+    f.n.tick(P)
+    got: list[dict] = []
+
+    def find():
+        nonlocal got
+        got = [m for m in ph.feed() if m.get("kind") == "request" and m.get("subtype") == "review"
+               and ((m.get("ticket") or {}).get("id") == tid or m.get("ticket") == tid)]
+        return bool(got)
+
+    check(wait_for(find, 20, 0.5), f"the review round of {tid} is not in the phone's feed: "
+                                   f"{[(m.get('kind'), m.get('subtype'), m.get('summary')) for m in ph.items][-6:]}")
+    item = got[-1]
+    opts = [o.get("id") for o in item["request"]["options"]]
+    check(item["to"] == "person" and opts == ["accept", "changes"], f"the round as sent: {item.get('to')} {opts}")
+    r = ph.answer(item, "accept", "accept", f.ids[P])  # the tap on Accept (MessageV2.swift V2Build.answer)
+    check(r.status == 201, f"the phone's Accept: {r}")
+    check(f.n.ticket(P, tid)["status"] == "review", "the ticket left Review before the workspace ran its pass")
+    f.pre_inbox = [{k: m.get(k) for k in ("id", "schema", "kind", "subtype", "from", "to", "reply_to", "relay")}
+                   for m in f.inbox(P)]
+    f.n.tick(P)
+    status = f.n.ticket(P, tid)["status"]
+    check(status == "done", f"Accept on the phone did not move the ticket on (status {status}): {f.diag()[:3000]}")
+
+    def owner_answered():
+        st = fold(ph.feed(), item["id"])
+        return st.get("value") == "answered" and st.get("where") == "phone" and not st.get("relay")
+
+    check(wait_for(owner_answered, 30, 1),
+          f"the owner's state of the round: {[(m['state'].get('value'), m['state'].get('reason'), bool(m.get('relay'))) for m in states(ph.items, item['id'])]}")
+    return f"review round {item['id']} of {tid}: Accept on the phone -> ticket done, owner state answered on the phone"
+
+
+# ---- MSG-GROUP -------------------------------------------------------------------------------------------------
+
+
+def refused_by(e, f: Fan) -> dict:
+    return {w: e.orchj(w, "relay", "contacts", "refused").get("items", []) for w in (f.P, f.M, f.F)}
+
+
+class Group:
+    """A group of Personal's (the host) with Management and Fernscout, over the real relay."""
+
+    def __init__(self, e, f: Fan, title: str):
+        self.e, self.f, self.n = e, f, f.n
+        ids = f.ids
+        full = {"text": True, "files": True, "delegate": False, "start": False}
+        old = (e.rel.admin.call("GET", "/admin/api/rules").json() or {}).get("rules", [])
+        pairs = {(ids[f.P], ids[w]) for w in (f.M, f.F)} | {(ids[w], ids[f.P]) for w in (f.M, f.F)}
+        rules = [r for r in old if (r["from"], r["to"]) not in pairs] + [{"from": a, "to": b, **full} for a, b in sorted(pairs)]
+        r = e.rel.admin.call("PUT", "/admin/api/rules", {"rules": rules})
+        check(r.status == 200, f"files between the group's workspaces: {r}")
+        f.done.append(lambda: e.rel.admin.call("PUT", "/admin/api/rules", {"rules": old}))
+        f._refresh()
+        self.tid = f.ticket(title)
+        self.gid = "grp_" + self.tid
+        for w in (f.M, f.F):
+            e.person_at_terminal(f.P, "relay", "group", "add", self.tid, w)
+            e.orch(w, "relay", "inbox")
+
+    def pull(self) -> None:
+        """The host passes on what waits for it, then each member takes its copies."""
+        for w in (self.f.P, self.f.M, self.f.F):
+            self.e.orch(w, "relay", "inbox")
+
+    def share(self, ws: str, name: str, words: str) -> None:
+        p = self.e.ws(ws) / name
+        p.write_text(words)
+        self.e.person_at_terminal(ws, "relay", "group", "send-file", self.f.ids[self.f.P], self.gid, name, "--click")
+
+    def seen(self, ws: str) -> dict:
+        """The group as `ws` keeps it: its lines in order and what still waits for an earlier one."""
+        st = net_read(self.e.ws(ws) / ".orch/secrets/groups.json").get("joined") or {}
+        j = st.get(f"{self.f.ids[self.f.P]}/{self.gid}") or {}
+        return {"lines": [(x.get("type"), x.get("text")) for x in j.get("log") or []], "waits": sorted(j.get("buf") or {}),
+                "left": bool(j.get("left") or j.get("closed"))}
+
+
+# The owner's own orch, changed: its copy of argv[1]'s next line says that argv[2] left the group. Prints how many.
+_GROUP_CHEAT = """
+import sys
+from pathlib import Path
+from orch import chat_groups, relay
+real, sent = chat_groups._with_leaver, []
+def cheat(g, base, ws):
+    body = real(g, base, ws)
+    if base.get("by") == sys.argv[1] and ws == sys.argv[2] and body.get("author"):
+        body["group_event"] = {"kind": "member_left", "at": base["origin"]["at"], "ws": ws, "reason": "left"}
+        sent.append(ws)
+    return body
+chat_groups._with_leaver = cheat
+relay.inbox(Path.cwd())
+print(len(sent))
+"""
+
+
+# The same owner, its member list broken in the copy of argv[1]'s next line for argv[2]. Prints how many.
+_GROUP_BROKEN = """
+import sys
+from pathlib import Path
+from orch import chat_groups, relay
+real, sent = chat_groups._with_leaver, []
+def broken(g, base, ws):
+    body = real(g, base, ws)
+    if base.get("by") == sys.argv[1] and ws == sys.argv[2] and body.get("author"):
+        body["group"] = {**body["group"], "members": [{"ws": [ws], "name": "x"}]}
+        sent.append(ws)
+    return body
+chat_groups._with_leaver = broken
+relay.inbox(Path.cwd())
+print(len(sent))
+"""
+
+
+@fan_scenario("MSG-GROUP")
+def msg_group(e, f: Fan):
+    """GROUP. What a member writes and shares reaches the other member (ORCH-6736). Management (a member) writes,
+    shares a file and answers Personal's question; Fernscout (the other member) gets all three in order, checks
+    Management's own signature on each and refuses none. Before, the file and the answer were refused and every
+    later line waited behind them. Personal, which owns the group, has the file on its ticket."""
+    M, P, F, n = f.M, f.P, f.F, f.n
+    before = {k: len(v) for k, v in refused_by(e, f).items()}
+    g = Group(e, f, "GROUP car tax with two others")
+    host = f.ids[P]
+    e.orch(M, "relay", "group", "reply", host, g.gid, "I look for the letter")
+    g.pull()
+    g.share(M, "Offer Müller.txt", "The offer is 412.")
+    g.pull()
+    e.orchj(P, "ask", g.tid, "Which account paid?", "--option", "The household one", "--option", "The other one", "--recommend",
+            "The household one", by="agent:e2e")
+    e.orch(P, "relay", "group", "ask", g.tid, M, "q1")
+    e.orch(M, "relay", "inbox")
+    q = next((m for m in (json.loads(p.read_text()) for p in (e.ws(M) / ".orch/inbox").glob("m_*.json"))
+              if m.get("type") == "question" and m.get("ticket") == g.tid), None)
+    check(q is not None, "Management did not get the question")
+    e.orch(M, "relay", "group", "answer", q["id"], "The household one")
+    g.pull()
+    e.orch(M, "relay", "group", "reply", host, g.gid, "That was all")
+    g.pull()
+    got = g.seen(F)
+    want = ["I look for the letter", "Offer Müller.txt", "The household one", "That was all"]
+    texts = [t for _, t in got["lines"] if t in want]
+    new = {k: v[before[k]:] for k, v in refused_by(e, f).items() if v[before[k]:]}
+    check(not new, f"a group message was refused: {new}")
+    check(texts == want and not got["waits"], f"Fernscout's view of the group: {got}")
+    kept = e.ws(P) / ".orch/tickets" / g.tid / "artifacts/Offer Müller.txt"
+    check(kept.is_file() and kept.read_text() == "The offer is 412.", f"the file is not on Personal's ticket: {kept}")
+    said = [h.get("text") for h in n.ticket(P, g.tid)["history"]]
+    check(any(str(t).startswith("Group file: ") and "artifacts/Offer Müller.txt" in t for t in said), f"no line names it: {said[-6:]}")
+    rc, out, err = e.orch(M, "relay", "group", "reply", host, g.gid, "my key is ghp_" + "a" * 36, ok=False)
+    check(rc != 0 and "nothing was sent" in err, f"a key in a group line went out without a word: {rc} {out} {err}")
+    # ORCH-6757: the owner puts news about Fernscout on a line Management wrote and signed
+    e.orch(M, "relay", "group", "reply", host, g.gid, "Hello all")
+    rc, out, err = e.sh([lib.tool_python(e.bin), "-c", _GROUP_CHEAT, f.ids[M], f.ids[F]], cwd=e.ws(P))
+    check(rc == 0 and out.strip() == "1", f"the owner's changed copy was not sent: {rc} {out} {err}")
+    e.orch(F, "relay", "inbox")
+    e.orch(M, "relay", "group", "reply", host, g.gid, "The line after it")
+    g.pull()
+    got = g.seen(F)
+    said = [t for _, t in got["lines"]]
+    check("Hello all" not in said and any("was not taken here" in str(t) for t in said), f"the changed line was taken: {got}")
+    check(said.count("The line after it") == 1 and not got["waits"] and not got["left"], f"the refused line held the group back: {got}")
+    member = next(c for c in e.orchj(F, "relay", "contacts", "list")["items"] if c["id"] == f.ids[M])
+    check(member["state"] == "accepted" and not member["not_valid"], f"the owner's change counted against the member: {member}")
+    # ORCH-6807: a line with a member list nobody can read: the group and every other sender go on
+    e.orch(M, "relay", "group", "reply", host, g.gid, "Broken on the way")
+    rc, out, err = e.sh([lib.tool_python(e.bin), "-c", _GROUP_BROKEN, f.ids[M], f.ids[F]], cwd=e.ws(P))
+    check(rc == 0 and out.strip() == "1", f"the owner's broken copy was not sent: {rc} {out} {err}")
+    e.orch(M, "relay", "group", "reply", host, g.gid, "The line after the broken one")
+    e.orch(P, "relay", "send", F, "Not about the group")
+    g.pull()
+    got = g.seen(F)
+    said = [str(t) for _, t in got["lines"]]
+    check(any(t.endswith("It is not in a form orch can read.") for t in said) and "Broken on the way" not in said,
+          f"no line says that one could not be read: {got}")
+    check(said.count("The line after the broken one") == 1 and not got["waits"], f"the broken line held the group back: {got}")
+    kept = [json.loads(p.read_text()) for p in (e.ws(F) / ".orch/inbox").glob("m_*.json")]
+    check(any((m.get("body") or {}).get("text") == "Not about the group" for m in kept), "the broken line stopped Fernscout's inbox")
+    return ("text, file and answer of one member reached the other in order, nothing refused; the file is on the owner's ticket; "
+            "news the owner put on a member's line was refused and held nothing back; nor did a line nobody can read")
+
+
+@fan_scenario("MSG-GROUP-WEB")
+def msg_group_web(e, f: Fan):
+    """GROUP-WEB. The group in the web app, both ways (ORCH-6736): Personal's helper writes to its person and Management
+    shares a file, the person reads both in the group under Chats, opens the file, and writes back with a file of their own; both other
+    workspaces get the text and the file, nobody refuses anything. Before, no group showed there, and the relay did not
+    take the answer."""
+    M, P, F = f.M, f.P, f.F
+    before = {k: len(v) for k, v in refused_by(e, f).items()}
+    title = "GROUPWEB car tax"
+    g = Group(e, f, title)
+    mine, pick = "Thanks, please pay it", e.tmp / "receipt.txt"
+    pick.write_text("Paid by card.")
+    b = Browser(e, f.done, "group", e.rel.url, f.web_person("browser").cred, title, "Here is what I found", "offer.txt", mine, str(pick))
+    b.step("signed_in")  # a browser reads what comes from its first sign-in on
+    # a line to the person; what helpers write among themselves stays out of the room, as on the iPhone
+    e.orch(P, "relay", "group", "say", g.tid, "Here is what I found", "--to-person")
+    g.share(M, "offer.txt", "The offer is 412.")
+    g.pull()
+    b.go("look")
+    read = b.step("read")
+    check(read["who"] == P and read["down"] == "The offer is 412.", f"the web app's group: {read}")
+    b.step("written")
+
+    def there(ws: str) -> bool:
+        g.pull()
+        return {("text", mine), ("file", "receipt.txt")} <= set(map(tuple, g.seen(ws)["lines"]))
+
+    for ws in (M, F):
+        check(wait_for(lambda ws=ws: there(ws), 40, 1), f"{ws} did not get the web app's text and file: {g.seen(ws)}; {f.diag()[:3000]}")
+        check(not g.seen(ws)["waits"], f"{ws} waits for a line: {g.seen(ws)}")
+    b.go("passed")
+    once, tick = b.step("once"), b.step("ticket")
+    check((once["mine"], once["own"], tick["mine"]) == (1, 1, 1), f"my text stands more than once: {once} {tick}")
+    b.step("done")
+    new = {k: v[before[k]:] for k, v in refused_by(e, f).items() if v[before[k]:]}
+    check(not new, f"a group message was refused: {new}")
+    return "the group shows in the web app with a member's file; a text and a file from there reached both other workspaces, once"

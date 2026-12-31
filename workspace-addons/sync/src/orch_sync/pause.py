@@ -4,9 +4,9 @@ import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import macheld, syncgate, tickets
+from orch import macheld, statefile, syncgate, tickets
 
-from . import cli, hiding, incoming, paths, records, repo, scan
+from . import cli, hiding, incoming, paths, records, removals, repo, scan
 
 EMPTY_REMOTE = "The other copy is empty or was made again"  # a HISTORY pause; the way out is send-mine
 HISTORY = "history"  # the pause kind of two histories git cannot combine (no file to choose)
@@ -223,8 +223,134 @@ def findings(root, path, data):
     person allowed exactly these bytes at exactly this path (records "file")."""
     approved = cli.read(root, "checked-files")
     hashed = hashlib.sha256(data).hexdigest()
-    allowed = records.ok(root, "file", f"{path}:{hashed}", approved.get(path))
+    key = f"{path}:{hashed}"  # an earlier version that was included before a newer one (answer_waiting)
+    allowed = any(records.ok(root, "file", key, approved.get(k)) for k in (path, key))
     return [f for f in scan.scan_blob(path, data) if f.code != "cannot-check" or not allowed]
+
+
+def unchecked(root, path):
+    """A ticket's file whose only trouble is that it cannot be checked for passwords (a PDF, a zip, another
+    binary), with nothing to choose between: "here" (a copy on this computer), "incoming" (only the other
+    computer's), else None. ORCH-5713."""
+    from . import step
+
+    if not paths.ARTIFACT.fullmatch(path):
+        return None
+    try:
+        live = repo.safe(root, path)
+        saved = repo.safe(root, "run/sync/theirs/" + path)
+        mine = live.read_bytes() if live.is_file() else None
+        theirs = saved.read_bytes() if saved.is_file() else None
+        synced = step.blob(root, step.entries(root, step.oid(root, "HEAD")).get(path))  # none yet: None
+        if mine is None and synced is not None:
+            return None  # removed here: a choice between a removal and a copy
+        if mine is not None and theirs not in (None, mine, synced):
+            return None  # changed on both computers
+        data = theirs if mine is None else mine
+        issues = findings(root, path, data) if data is not None else []
+    except (OSError, ValueError):
+        return None
+    if not issues or any(f.code != "cannot-check" for f in issues):
+        return None
+    return "incoming" if mine is None else "here"
+
+
+ASKED = 5  # one question names this many waiting files; the others are asked about next
+CHANGED_QUESTION = "The waiting files changed: look at the question again"
+
+
+def waiting(root, state):
+    """The files of the last pass that still wait because they cannot be checked (step._hold_unchecked): gone,
+    included, left out or readable by now drops out. ORCH-6567."""
+    out = []
+    listed = state.get("waiting")
+    for path in listed if isinstance(listed, list) else []:
+        if not isinstance(path, str) or not paths.ARTIFACT.fullmatch(path):
+            continue
+        try:
+            live = repo.safe(root, path)
+            if repo.is_link(live) or not live.is_file():
+                continue
+            data = live.read_bytes()
+            found = findings(root, path, data)
+        except (OSError, ValueError):
+            continue
+        if found and all(f.code == "cannot-check" for f in found) and not left_out(root, path, data):
+            out.append(path)
+    return out
+
+
+def group_key(root, files, read=None):
+    """Names one question's files and their bytes, so its answer never covers what it did not show. `read`: the
+    bytes the answer is about to approve, so what is compared is what is approved."""
+    read = read or {path: left_bytes(root, path) for path in files}
+    lines = "\n".join(f"{path}:{hashlib.sha256(read[path]).hexdigest()}" for path in files)
+    return "waiting:" + hashlib.sha256(lines.encode("utf-8", "surrogateescape")).hexdigest()[:32]
+
+
+def waiting_files(root, target):
+    """The waiting files an answer means: one by its path, or the ones a question named, as it showed them."""
+    held = waiting(root, cli.read(root, "state"))
+    if target in held:
+        return [target]
+    try:
+        named = held[:ASKED]
+        return named if named and target == group_key(root, named) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _go_on(root, reason, now):
+    """After an answer: the running loop makes the pass (it knows every file it checked before, so it is quick, and
+    the click is answered at once); without a loop the pass runs here. ORCH-6751."""
+    from . import loop, service, step
+
+    if service.running_pid(root):
+        loop.wake_up(root)
+        return {"paused": None, "last_error": None, "woken": True}
+    return step.run_once(root, reason, now=now)
+
+
+def _answers(root):
+    """Only for the moment an answer is saved, never for a whole pass: a pass that runs takes the answer as it finds
+    it (before or after), so a person never waits for it."""
+    lock = repo.safe(root, "run/sync/answers.lock")
+    repo.make_folder(root, lock.parent)
+    return statefile.locked(lock)
+
+
+def answer_waiting(root, target, include, *, now=None):
+    """A person's answer for waiting files: these bytes may go into the copy, or they stay on this computer."""
+    from . import step
+
+    now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    with _answers(root):
+        if verified_pause(root, cli.read(root, "state")):
+            raise repo.Refused("Sync is paused: answer that first")
+        files = waiting_files(root, target)  # under the lock: what was shown must still be what is there
+        if not files:
+            raise repo.Refused(CHANGED_QUESTION)
+        name = "checked-files" if include else "left-out"
+        entries = cli.read(root, name)
+        read = {path: left_bytes(root, path) for path in files}  # read once: compared and approved
+        if target.startswith("waiting:") and group_key(root, files, read) != target:
+            raise repo.Refused(CHANGED_QUESTION)
+        for path, data in read.items():
+            hashed = hashlib.sha256(data).hexdigest()
+            fields = {"path": path, "sha256": hashed}
+            if include:
+                if any(f.code != "cannot-check" for f in findings(root, path, data)):
+                    raise repo.Refused("This file contains a secret or cannot be accepted; edit it first")
+                # the copy, and the other computer, may still hold the version included before: it stays allowed
+                before = entries.get(path)
+                if isinstance(before, dict) and isinstance(before.get("target"), str):
+                    entries[before["target"]] = before
+                entries[path] = records.make(root, "file", f"{path}:{hashed}", fields)
+            else:
+                fields["why"] = "cannot-check"
+                entries[path] = records.make(root, "left-out", f"{path}:{hashed}", fields)
+        step.write(root, f"run/sync/{name}.json", step.encoded(entries))
+    return files, _go_on(root, "included a file" if include else "left a file out", now)
 
 
 def local_decisions(doc, local):
@@ -250,6 +376,9 @@ def resolve(root, path, keep, args=None, *, now=None):
     from . import step
 
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    state = cli.read(root, "state")
+    if keep == "mine" and not verified_pause(root, state) and path in waiting(root, state):
+        return answer_waiting(root, path, True, now=now)[1]
     with step.step_lock(root):
         state = cli.read(root, "state")
         paused = state["paused"] = verified_pause(root, state)
@@ -320,11 +449,12 @@ def resolve(root, path, keep, args=None, *, now=None):
                 if any(f.code != "cannot-check" for f in issues):
                     raise repo.Refused("This copy contains a secret or cannot be accepted; edit it first")
                 hashed = hashlib.sha256(data).hexdigest()
-                approved = cli.read(root, "checked-files")
-                approved[path] = records.make(
-                    root, "file", f"{path}:{hashed}", {"path": path, "sha256": hashed}
-                )
-                step.write(root, "run/sync/checked-files.json", step.encoded(approved))
+                with _answers(root):  # another answer may be saved at the same time
+                    approved = cli.read(root, "checked-files")
+                    approved[path] = records.make(
+                        root, "file", f"{path}:{hashed}", {"path": path, "sha256": hashed}
+                    )
+                    step.write(root, "run/sync/checked-files.json", step.encoded(approved))
             covers = None
             if paths.TICKET.fullmatch(path):
                 doc = step.document(path, data)
@@ -375,14 +505,11 @@ def resolve(root, path, keep, args=None, *, now=None):
             elif paths.ARTIFACT.fullmatch(path) and keep == "theirs" and mine is not None and mine != data:
                 # No overwrite even on retries or two choices on the same day.
                 suffix = f" (mine {now[:10]})"
-                original = Path(path)
-                backup = str(original.with_name(original.stem[:60] + suffix + original.suffix[:20]))
+                backup = paths.beside(path, suffix, 60)
                 n = 1
                 while repo.safe(root, backup).exists() and repo.safe(root, backup).read_bytes() != mine:
                     n += 1
-                    backup = str(
-                        original.with_name(original.stem[:55] + suffix + f" {n}" + original.suffix[:20])
-                    )
+                    backup = paths.beside(path, f"{suffix} {n}", 55)
                 step.write(root, backup, mine)
             decisions = cli.read(root, "choices")
             if (
@@ -451,9 +578,10 @@ def delete_them(root, path, args=None, *, now=None):
                     root, "delete-file", f"{p}:{blob}", {"path": p, "blob": blob, "at": now}
                 )
         step.write(root, "run/sync/delete-files.json", step.encoded(store))
+        removals.forget(root)  # the person has looked at what went: the day's count starts again
         state["paused"] = None
         step.write(root, "run/sync/state.json", step.encoded(state))
-    return step._run(root, "resolved", now, cli.remote_allowed())
+        return step._run(root, "resolved", now, cli.remote_allowed())
 
 
 def left_bytes(root, path):
@@ -489,8 +617,8 @@ def left_out_names(root):
 
 
 def leave_out(root, path, args, *, now=None):
-    """Not synced, by a person's choice: a file of this computer that may contain a password or access key stays
-    here only. Bound to its bytes; the pause for it ends and sync looks again."""
+    """Not synced, by a person's choice: a file of this computer that may contain a password or access key, or
+    that cannot be checked for one, stays here only. Bound to its bytes; the pause for it ends and sync looks again."""
     from . import step
 
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -501,20 +629,24 @@ def leave_out(root, path, args, *, now=None):
             not paths.allowed(path)
             or not paused
             or path not in paused["files"]
-            or "secret" not in paused["reason"]
+            or ("secret" not in paused["reason"] and unchecked(root, path) != "here")
         ):
             raise repo.Refused("This file is not waiting for a choice")
         data = left_bytes(root, path)
         hashed = hashlib.sha256(data).hexdigest()
-        left = cli.read(root, "left-out")
-        left[path] = records.make(root, "left-out", f"{path}:{hashed}", {"path": path, "sha256": hashed})
-        step.write(root, "run/sync/left-out.json", step.encoded(left))
+        why = "cannot-check" if unchecked(root, path) == "here" else "secret"
+        with _answers(root):  # another answer may be saved at the same time
+            left = cli.read(root, "left-out")
+            left[path] = records.make(
+                root, "left-out", f"{path}:{hashed}", {"path": path, "sha256": hashed, "why": why}
+            )
+            step.write(root, "run/sync/left-out.json", step.encoded(left))
         paused["files"].remove(path)
         state["paused"] = paused if paused["files"] else None
         step.write(root, "run/sync/state.json", step.encoded(state))
     if state["paused"]:
         return state
-    return step.run_once(root, "left a file out", now=now)
+    return _go_on(root, "left a file out", now)
 
 
 def take_remote(root, args, *, now=None):
@@ -548,7 +680,7 @@ def take_remote(root, args, *, now=None):
         if not checked or checked.commit != remote or blocking(checked):
             raise repo.Refused("Incoming files could not be checked")
         scratch = repo.safe(root, "run/tmp-sync")
-        scratch.mkdir(parents=True, exist_ok=True)
+        repo.make_folder(root, scratch)
         with tempfile.TemporaryDirectory(dir=scratch) as folder:
             index = Path(folder) / "index"
             with syncgate.hold(root):
@@ -579,7 +711,7 @@ def take_remote(root, args, *, now=None):
             repo.safe(root, "run/sync/pending.json").unlink()
         state["paused"] = None
         step.write(root, "run/sync/state.json", step.encoded(state))
-    return step._run(root, "took the other computer's history", now, cli.remote_allowed())
+        return step._run(root, "took the other computer's history", now, cli.remote_allowed())
 
 
 def send_mine(root, args, *, now=None):
@@ -680,7 +812,8 @@ def keep_key(root, key, tid, args, *, now=None):
     from . import merge, step
 
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
-    with step.step_lock(root), syncgate.hold(root), ExitStack() as locks:
+    with step.step_lock(root), ExitStack() as locks:
+        locks.enter_context(syncgate.hold(root))
         state = cli.read(root, "state")
         paused = state["paused"] = verified_pause(root, state) or {}
         candidates = paused.get("key_clashes", {}).get(key, [])
@@ -831,4 +964,7 @@ def keep_key(root, key, tid, args, *, now=None):
         paused["files"] = [p for p in paused["files"] if p not in selected_docs]
         state["paused"] = paused if paused["files"] else None
         step.write(root, "run/sync/state.json", step.encoded(state))
-    return state if state["paused"] else step._run(root, "key chosen", now, cli.remote_allowed())
+        if state["paused"]:
+            return state
+        locks.close()  # the write hold and the ticket locks end here; the pass still runs under the step lock
+        return step._run(root, "key chosen", now, cli.remote_allowed())

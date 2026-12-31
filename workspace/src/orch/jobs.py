@@ -19,7 +19,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import math
 import os
 import re
 import secrets
@@ -161,12 +160,6 @@ def _rule(events: list[dict], ev: dict, cap: int) -> str | None:
 
 
 # --- building an event ---
-def _plain_number(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise JobError("invalid")
-    return value
-
-
 def _ids(environ) -> tuple[str, str]:
     run, ticket = environ.get("ORCH_RUN"), environ.get("ORCH_TICKET")
     if not run or not ticket:
@@ -462,6 +455,8 @@ def _known(root, run: str, job_id: str) -> None:
 
 # --- reads ---
 def summary(events: list[dict]) -> dict:
+    """What `list` and `show` say about a job. One that was quiet for too long reads as lost although no line
+    says so yet: its own next entry would be refused (#6084)."""
     first, last = events[0], events[-1]
     progress = [e for e in events if e["type"] == "progress"]
     return {
@@ -469,7 +464,7 @@ def summary(events: list[dict]) -> dict:
         "run": first["run"],
         "ticket": first["ticket"],
         "title": first.get("title"),
-        "state": state_of(events),
+        "state": "lost" if is_quiet(events, _time(_now())) else state_of(events),
         "events": len(events),
         "started_at": first["at"],
         "last_at": last["at"],

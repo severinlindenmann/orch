@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orch.severin.io/contracts/reach-link.schema.json",
+  "title": "Network reach: a step of the key check",
+  "description": "The signed bytes of a reach_check message (reach-link.md, section 3).",
+  "$defs": {
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "id",
+        "from",
+        "to",
+        "type",
+        "round",
+        "step",
+        "value",
+        "created_ms"
+      ],
+      "properties": {
+        "v": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^rk_[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "from": {
+          "type": "string",
+          "pattern": "^(ph|ws)_[A-Za-z0-9_-]{10}$"
+        },
+        "to": {
+          "type": "string",
+          "pattern": "^(ph|ws)_[A-Za-z0-9_-]{10}$"
+        },
+        "type": {
+          "const": "reach_check"
+        },
+        "round": {
+          "type": "string",
+          "pattern": "^kr_[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "step": {
+          "enum": [
+            "commit",
+            "nonce",
+            "reveal"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "created_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "expires_ms": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "if": {
+        "properties": {
+          "step": {
+            "const": "nonce"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "expires_ms"
+        ],
+        "properties": {
+          "from": {
+            "pattern": "^ws_"
+          },
+          "to": {
+            "pattern": "^ph_"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "expires_ms": false,
+          "from": {
+            "pattern": "^ph_"
+          },
+          "to": {
+            "pattern": "^ws_"
+          }
+        }
+      }
+    }
+  }
+}

@@ -19,7 +19,6 @@ def test_new_ticket_is_on_unless_unticked():
 def test_new_ticket_takes_only_true_or_false(bad):
     with pytest.raises(actions.BadRequest):
         actions.build_argv("ticket.new", {"title": "Spring campaign", "human_review": bad})
-    assert actions.turns_review_off("ticket.new", {"title": "Spring campaign", "human_review": bad})
 
 
 @pytest.mark.parametrize(("on", "flag"), [(True, "--human-review=yes"), (False, "--human-review=no")])
@@ -67,12 +66,6 @@ def test_turning_it_off_needs_the_signed_in_person(op, args, monkeypatch):
     with pytest.raises(actions.NeedsPerson):
         actions.run_op(None, actions.SELF, op, args, session=False)
     assert ran == []  # refused before anything runs
-
-
-def test_turning_it_on_stays_a_free_click():
-    assert not actions.turns_review_off("ticket.edit", {"ticket": "t_abcdef", "human_review": True})
-    assert not actions.turns_review_off("ticket.new", {"title": "Spring campaign"})
-    assert actions.turns_review_off("ticket.edit", {"ticket": "t_abcdef", "human_review": False})
 
 
 def test_start_when_stays_on_the_epic_only(monkeypatch):

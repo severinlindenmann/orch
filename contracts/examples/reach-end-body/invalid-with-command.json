@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "ticket": {
+    "id": "t_81ckf5",
+    "title": "Check the stock export"
+  },
+  "args": {
+    "command": "ls"
+  }
+}

@@ -305,9 +305,12 @@ def test_the_question_on_the_persons_other_phone_never_holds_half_a_key(proj, co
 
 def test_words_from_outside_in_a_request_never_hold_half_a_key(proj, new_ticket, saved_key):
     tid = new_ticket("Q3")
-    relay._ask_request(proj, tid, "Reports", _across(300), "agent:relay")
+    m = {"id": "m_halfkey000000001", "body": {"text": _across(300)}}
+    relay._ask_request(proj, tid, "Reports", m, "agent:relay")
     raw = tickets.ticket_path(proj, tid).read_text("utf-8")
     assert "New request from Reports" in raw and SAVED[:4] not in raw
+    (kept,) = tickets.artifacts_dir(proj, tid).glob("message-*.txt")  # the whole message (ORCH-5278)
+    assert SAVED[:4] not in kept.read_text("utf-8") and "[hidden: planted] end" in kept.read_text("utf-8")
 
 
 @pytest.mark.parametrize("offered", [False, True])

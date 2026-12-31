@@ -153,17 +153,18 @@ def add(
     since: str | None = None,
     tool: str | None = None,
     notes: list[str] | None = None,
+    no_limit: bool = False,
 ) -> dict:
     """A new API credit of this workspace with its key; it comes first in the order. An Anthropic credit added
     with no limit takes its Console workspace's monthly limit when an Admin API key is saved (ORCH-4316); the
-    line for the person goes into `notes`."""
+    line for the person goes into `notes`. `no_limit`: the person typed none, so the Console is not asked."""
     value = _value(key)
     provider = (provider or "").strip().lower()
     helper = tool or tool_for(root, provider)
     if not helper:
         raise store.Refused(f"No helper tool here can start on a {store.provider_words(provider)} key.")
     console = None
-    if limit is None and period == "month" and provider == "anthropic":  # a Console limit is monthly
+    if limit is None and not no_limit and period == "month" and provider == "anthropic":  # Console: monthly
         console = console_limit.read(root, value)  # outside the lock: it may wait on the network
         if console.limit is not None and console.limit <= store.LEFT_MAX:
             limit = console.limit

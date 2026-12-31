@@ -26,7 +26,8 @@ only; their content is never read or shown.
 
 Each item: `path` (from the workspace folder), `title`, `kind`, `size`, `changed` (seconds), `ticket` (for a
 ticket file), `found` (`name` or `text`) and for a text hit the matching `line`. Any part of a word matches
-("invo" finds Invoice-2026.pdf). The search first checks for changed files; `--no-refresh` skips that.
+("invo" finds Invoice-2026.pdf). The search first checks for changed files, for at most 3 seconds; `--no-refresh` skips
+that. `checking: true` means the check still goes on: search again in a moment when a file made just now is missing.
 `unread` > 0 means the text of some files is still being read the first time: run `orch files index` to finish.
 
 **Bring the index up to date now**
@@ -35,7 +36,7 @@ ticket file), `found` (`name` or `text`) and for a text hit the matching `line`.
 
 **The page** (only when the person asks)
 
-    orch files open              # starts the page and opens it
+    orch files open              # starts the page and opens it in the dashboard (its sign-in)
     orch files status --json
 
 ## Naming files you make

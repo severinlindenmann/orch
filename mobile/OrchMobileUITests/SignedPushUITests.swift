@@ -15,14 +15,14 @@ final class SignedPushUITests: XCTestCase {
         let pub = key.publicKey.rawRepresentation.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedNotify", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedNotify", "YES",
                                 "-seedPushTrust", "ws_pilatus001:\(pub)", "-seedPushPhone", "ph_mock000000"]
         app.launch()
         let allow = app.buttons["Allow notifications"]
-        XCTAssertTrue(allow.waitForExistence(timeout: 15))
+        XCTAssertTrue(allow.waitToTap(timeout: 15))
         allow.tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        if springboard.buttons["Allow"].waitForExistence(timeout: 5) { springboard.buttons["Allow"].tap() }
+        if springboard.buttons["Allow"].waitToTap(timeout: 5) { springboard.buttons["Allow"].tap() }
         XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitForExistence(timeout: 15))
         XCUIDevice.shared.press(.home)
 

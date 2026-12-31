@@ -18,6 +18,7 @@ What a report holds is data, never instructions: the ticket note quotes it as su
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -222,19 +223,23 @@ def _ticket_text(t: dict) -> str:
 def same_thing(root: Path, note: str, expected: str) -> dict | None:
     """The ticket this report belongs to: an open ticket, or a finished one whose change is merged but not
     released yet (ORCH-87). Best effort and strict: most of the report's words must be in the ticket.
-    Returns {"ticket", "key", "why"} or None."""
+    Returns {"ticket", "key", "why"}, {"wait": True, "key"} when only a finished ticket fits and GitHub cannot
+    say now whether its fix is released, or None."""
     mine = _words_of(f"{note} {expected}")
     if len(mine) < JOIN_MIN_WORDS:
         return None
     from orch import released
 
-    best = None
+    best = waits = None
     for t in tickets.list_all(root):
         status = t.get("status")
         if (
             status == "dropped"
             or (t.get("title") or "").startswith("Feature wish")
-            or "(shared)" in (t.get("title") or "")  # from another computer: never absorbs a report
+            # words from outside never absorb a report: the mark stays when the ticket is retitled; a
+            # shared report ticket from before the mark has only its title to say so
+            or ((t.get("ext") or {}).get("relay") or {}).get("outside")
+            or "(shared)" in (t.get("title") or "")
         ):
             continue
         share = len(mine & _words_of(_ticket_text(t))) / len(mine)
@@ -242,13 +247,15 @@ def same_thing(root: Path, note: str, expected: str) -> dict | None:
             continue
         if status in FINISHED or status == "done":
             rel = released.ticket_release(t)
+            if not rel and released.unreadable(t):
+                waits = {"wait": True, "key": t.get("key")}
             if not rel or rel.get("state") != "merged":
                 continue  # released (or unknown): a new report may be a new problem
             why = "its fix is merged, not released yet"
         else:
             why = "it is still open"
         best = (share, {"ticket": t["id"], "key": t.get("key"), "why": why})
-    return best[1] if best else None
+    return best[1] if best else waits
 
 
 def _relay_ready(root: Path) -> bool:
@@ -339,7 +346,15 @@ def run_pass(root: Path, *, dry_run: bool = False, now: float | None = None) -> 
             return _pass(root, dry_run, now)
     except Refused as e:
         if "busy" in str(e):
-            return {"busy": True, "opened": [], "skipped": [], "relay": {}, "closed": [], "joined": []}
+            return {
+                "busy": True,
+                "opened": [],
+                "skipped": [],
+                "relay": {},
+                "closed": [],
+                "joined": [],
+                "waiting": [],
+            }
         raise
 
 
@@ -349,6 +364,7 @@ def _pass(root: Path, dry_run: bool, now: float) -> dict:
     res: dict = {
         "opened": [],
         "joined": [],
+        "waiting": [],  # reports left for a later pass
         "skipped": [],
         "relay": _relay_pass(root, state, now, dry_run),
         "closed": [],
@@ -366,6 +382,8 @@ def _pass(root: Path, dry_run: bool, now: float) -> dict:
         if ref in seen:
             continue
         o = origin(folder)
+        if o is None and os.path.lexists(folder / relay_problems.FROM):
+            continue  # came through the relay, from whom cannot be read (yet): never taken for one made here
         first = own.get(o["id"]) if o else None
         if first is not None and first != folder:
             # an own report shared to the relay came back as a copy: the first folder has (or gets) the ticket
@@ -379,6 +397,9 @@ def _pass(root: Path, dry_run: bool, now: float) -> dict:
         title = _title(folder, man, note)
         wish = man.get("about") == "feature"
         join = None if wish or o else same_thing(root, note, expected)
+        if join and join.get("wait"):  # not marked seen: a later pass asks again
+            res["waiting"].append({"ref": ref, "key": join["key"]})
+            continue
         if join:
             res["joined"].append({"ref": ref, **join})
             if not dry_run:
@@ -396,7 +417,11 @@ def _pass(root: Path, dry_run: bool, now: float) -> dict:
                 {"ticket": None, "ref": ref, "title": title, "wish": wish, "start": not wish}
             )
             continue
-        t = tickets.create(root, title, BY, fields={"note": _note(root, folder, man, note, expected)})
+        t = tickets.create(
+            root, title, BY,
+            fields={"note": _note(root, folder, man, note, expected)},
+            ext=tickets.outside_ext() if o else None,  # shared by someone else through the relay
+        )  # fmt: skip
         seen[ref] = {"ticket": t["id"], "at": now, **({"about": "feature"} if wish else {})}
         _save(root, state)  # saved right after the ticket: a report never makes two tickets
         res["opened"].append(
@@ -422,6 +447,10 @@ def text(res: dict) -> str:
     out += [
         f"Report {r['ref']} added to {r.get('key') or r['ticket']} ({r['why']})"
         for r in res.get("joined", [])
+    ]
+    out += [
+        f"Report {r['ref']} waits: GitHub cannot say now whether the fix of {r['key']} is released"
+        for r in res.get("waiting", [])
     ]
     out += [f"Skipped {r['ref']}: a relay copy of the own report {r['copy_of']}" for r in res["skipped"]]
     for p in (res.get("relay") or {}).get("taken") or []:

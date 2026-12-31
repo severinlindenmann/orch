@@ -36,6 +36,18 @@ def _shell_exists() -> bool:
     return bool(base) and any(Path(base).glob("chromium_headless_shell-*"))
 
 
+WID = "0123456789abcdef0123456789abcdef"
+
+
+def lock(root: Path, home: Path) -> None:
+    """The workspace is in locked mode (ORCH-4538): the walled per-ticket browser answers everywhere. The switch is
+    written as a person's `orch browse locked on` leaves it; test_locked.py turns it on and off for real."""
+    (root / ".orch" / ".local-id").write_text(WID + "\n", encoding="utf-8")
+    folder = home / "browse" / WID
+    folder.mkdir(parents=True, mode=0o700)
+    (folder / "locked.json").write_text('{"locked": true}', encoding="utf-8")
+
+
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     root = tmp_path / "ws"
@@ -44,9 +56,28 @@ def ws(tmp_path, monkeypatch):
         json.dumps({"id": "t_abc123", "key": "DM1-12"}), encoding="utf-8"
     )
     monkeypatch.setenv("ORCH_ROOT", str(root))
+    monkeypatch.setenv("ORCH_HOME_STRICT", "1")
+    lock(root, Path(os.environ["ORCH_HOME"]))
     for k in ("ORCH_RUN", "ORCH_AGENT", "ORCH_TICKET"):
         monkeypatch.delenv(k, raising=False)
+    # Another test may have left the core importable. The guard only points it at the faked home when it was
+    # loaded before the test, so a test that loads it first would be refused: do the same here.
+    try:
+        from orch import addons
+    except ImportError:
+        pass
+    else:
+        monkeypatch.setattr(addons, "real_home", lambda: Path(os.environ["HOME"]))
     return root
+
+
+@pytest.fixture(autouse=True)
+def _no_second_download(monkeypatch):
+    """On Linux `setup` also downloads the full Chromium when the computer has none (test_real_browser.py checks it):
+    the older setup tests look at the first download only."""
+    from orch_browse import cli
+
+    monkeypatch.setattr(cli, "_real_missing", lambda: False)
 
 
 def close_broker(ws, tid: str = "t_abc123") -> None:
@@ -87,3 +118,43 @@ def _wait_gone(pid, wait_s: float = 30) -> None:
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
         _alive(pid)
+
+
+@pytest.fixture(autouse=True)
+def _machine_not_asked(monkeypatch):
+    """`setup` and the setup check start the computer's browser where Linux blocks its sandbox (GitHub's Ubuntu, not a
+    Mac), and only when the core is loaded, which another test may have done: no test depends on that (ORCH-6820)."""
+    from orch_browse import cli
+
+    real = cli._blocked
+    monkeypatch.setattr(cli, "_blocked", lambda: None)
+    return real
+
+
+@pytest.fixture
+def asks_the_machine(_machine_not_asked, monkeypatch):
+    """The real question again, for a test that fakes the computer's answer itself."""
+    from orch_browse import cli
+
+    monkeypatch.setattr(cli, "_blocked", _machine_not_asked)
+
+
+CORE = Path(__file__).resolve().parents[3] / "workspace" / "src"
+
+
+@pytest.fixture
+def core(monkeypatch):
+    """The add-on runs inside orch's own python, so the core is importable; this folder's tests run without it, so
+    it is put on the path for the tests that ask for it and taken off again."""
+    monkeypatch.delitem(sys.modules, "orch", raising=False)  # a fixture before this one may keep it out
+    before = set(sys.modules)
+    monkeypatch.syspath_prepend(str(CORE))
+    from orch import addons
+
+    monkeypatch.setattr(
+        addons, "real_home", lambda: Path(os.environ["HOME"])
+    )  # as isolated_orch_home, too early here
+    yield
+    for name in set(sys.modules) - before:
+        if name == "orch" or name.startswith("orch."):
+            del sys.modules[name]

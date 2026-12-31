@@ -22,6 +22,10 @@ MAX_ROWS = 20
 # so did every other read). An answer is kept as long as the page itself keeps it (pages/start.js: 15 s) and only
 # while the ticket file is unchanged: a start, a stop or a new session writes the ticket and is read again at once.
 KEEP_SECONDS = 15.0
+# ORCH-6800: a page nobody touched for a while asks again whenever it draws its Start buttons, and the tickets helpers
+# work on change all the time: eight of them kept the read workers busy for 4% of a core. That page gets the kept list
+# this long, changed or not; the first ask once somebody is back goes by the rule above.
+KEEP_UNTOUCHED = 300.0
 MAX_KEPT = 500
 _KEPT: dict[tuple[str, str], tuple[float, tuple | None, dict]] = {}
 _LOCK = threading.Lock()
@@ -52,14 +56,16 @@ def forget() -> None:
         _KEPT.clear()
 
 
-def listing(root: Path, orch_bin: str | None, tid: str) -> dict:
+def listing(root: Path, orch_bin: str | None, tid: str, untouched: bool = False) -> dict:
     """{"available": bool, "sessions": [{id, label, last_used, title, turns, current, reopenable}]}, newest first.
-    Kept KEEP_SECONDS while the ticket file is unchanged; an answer that could not be read is never kept."""
+    Kept KEEP_SECONDS while the ticket file is unchanged (`untouched`, nobody uses the page: KEEP_UNTOUCHED); an answer that could not be read is never kept."""
     key, mark = (str(root), tid), _mark(root, tid)
     with _LOCK:
         hit = _KEPT.get(key)
-        if hit and hit[1] == mark and _now() - hit[0] < KEEP_SECONDS:
-            return hit[2]
+        if hit:
+            age = _now() - hit[0]
+            if (untouched and age < KEEP_UNTOUCHED) or (hit[1] == mark and age < KEEP_SECONDS):
+                return hit[2]
         generation = _FORGOTTEN[0]
     out = _listing(root, orch_bin, tid)
     if out["available"]:
@@ -90,20 +96,20 @@ def _pool():
         return _POOL
 
 
-def _safe(root: Path, orch_bin: str | None, tid: str) -> dict:
+def _safe(root: Path, orch_bin: str | None, tid: str, untouched: bool) -> dict:
     try:
-        return listing(root, orch_bin, tid)
+        return listing(root, orch_bin, tid, untouched)
     except Exception:  # noqa: BLE001 - one ticket that cannot be listed never fails the others
         return dict(UNAVAILABLE)
 
 
-def listings(root: Path, orch_bin: str | None, ids) -> dict:
+def listings(root: Path, orch_bin: str | None, ids, untouched: bool = False) -> dict:
     """{ticket id: listing()} for several tickets in one read (ORCH-4273); a malformed id is left out, at most
     MANY_MAX. Kept lists answer at once; the others are read side by side, MANY_WORKERS at a time for all reads."""
     want = list(dict.fromkeys(i for i in ids if isinstance(i, str) and TICKET.fullmatch(i)))[:MANY_MAX]
     if len(want) <= 1:
-        return {tid: _safe(root, orch_bin, tid) for tid in want}
-    return dict(zip(want, _pool().map(lambda tid: _safe(root, orch_bin, tid), want)))
+        return {tid: _safe(root, orch_bin, tid, untouched) for tid in want}
+    return dict(zip(want, _pool().map(lambda tid: _safe(root, orch_bin, tid, untouched), want)))
 
 
 def _listing(root: Path, orch_bin: str | None, tid: str) -> dict:

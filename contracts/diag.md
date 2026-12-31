@@ -88,6 +88,19 @@ its ticket reaches Review or Done. A relay copy of a report shared from here ope
 `.orch/diag/report-tickets.json`; turning it on marks the reports already here as seen. The loop starts at most two
 helpers per pass on the new tickets.
 
+## The watchdog
+
+`workflow.watchdog`, default **off**, per workspace: `orch config set workflow.watchdog on|off` (only a person turns it on).
+On, the automation loop runs `orch doctor watchdog` every 10 minutes (no AI). It sees: a connected server without `ok` at
+`/health`; an add-on's background part that should run and does not; a problem a
+`[[watch]]` check of an add-on names (`addon-manifest.md`); a part of the loop's own round that crashed. A crash counts
+at once, everything else when it is seen on two passes in a row. A new problem
+opens one ticket (priority high, Ready) and starts a helper on it, also when every helper place is taken. While that
+ticket is not Done or Won't do, new problems go on it and to its helper; a ticket in Review goes back to Ready. A problem
+already on it is not repeated, one that went away is said once, one still there after its ticket was Done opens a
+new ticket after 24 hours at the earliest, after Won't do only once it went away and came back. `orch doctor` says when
+the watchdog is on and nothing runs it. Nothing runs while `orch pause` is on. State: `.orch/run/watchdog.json`.
+
 ## Event names (`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 
 | `ev` | `kv` |
@@ -95,11 +108,14 @@ helpers per pass on the new tickets.
 | `cli.command` | span of one command: `command`, `sub` (a plain second word) |
 | `dashboard.request` | `method`, `path` (no query string) |
 | `dashboard.answer` | `method`, `path`, `status`, `ms`: the answer to every `/api/act` (also a refusal before any op runs) and to every other request answered 400 or higher (`lvl` `info` then, else `debug`) |
+| `term.open` | one line per opened terminal screen (`GET /api/term/stream`): `state` (`screen`: the first screen went out; `none`, `oneshot`, `notmux`: why there is none; `ended`: the session ended before its first screen; `busy`: too many pages watch; `gone`: the page left first), `find_ms` (finding the session), `ms` (until that answer went out); `ticket` is the event field. `lvl` `debug` for a screen within 2 s, else `info` |
 | `ticket.op_applied` | `actor`, `op`, `status_from`, `status_to`, `revision_from`, `revision_to`, `written` |
 | `ticket.op_refused` | `actor`, `op`, `guard` (`closed_ticket`, `conflict`, or the refusal's class), `status`, `expected_revision`, `actual_revision` |
+| `services.start_failed` | `addon`, `kept` (its earlier program still runs and stays listed), `why` (the add-on's error line, key values hidden, then cut at 300) |
 | `relay.send_failed` | `what`, `reason` (the exception class), `why` (its message, cut at 300, key values hidden) |
 | `run.live_submit` | `what` (a live run's input hand-over step; `ticket` and `run` are the event fields) |
 | `copies.clean` | `line` (one step of the clean-up of separate copies) |
+| `data.cleaned` | `count`, `freed_mb`, `failed` (the daily clean-up of orch's own data ran; `orch doctor data`) |
 | `diag.report_pruned` | `ref`, `why` (a report or incident folder removed for the budget) |
 | `diag.incident` | `reason`, `ref` (an incident was frozen; `ticket`, `run` are the event fields) |
 | `diag.disabled` | `actor` (written just before the log is switched off) |
@@ -141,6 +157,17 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
 - `query [--ticket T] [--run R] [--ev 'ticket.*'] [--lvl warn] [--around HH:MM --window 2m] [--since 2h] [--limit N]
   [--page TOKEN]`: the debug log plus the activity record (ids, kind and time only), oldest first, at most 500 per page;
   `next` is the token for the following page. A record that could not be read fully says so in `unavailable`.
+- `refusals [--days 30] [--limit 10] [--json]`: how often each command was refused (exit 2), the most common first,
+  added up over every workspace of this computer. Every refused command adds one line to `refusals.jsonl` in the orch
+  home: `{at, ws, cmd, v, text, typed}` (`v`: the commit of the orch that refused; `typed`: the refused command with only orch's command words, option names
+  and fixed choices, every other word `…`; a repeated-refusal report lists the 3 most common under "More details", each with the time it was last refused), `ws` a short hash of the workspace folder (never its name), `text` only the words of orch's own program, every value
+  (a title, a name, a path, a number) as `…`; `null` when an add-on's own program refused
+  and handed nothing over (`cmd` is then the add-on alone). An add-on orch ships hands its refusal over with
+  `orch.refusals.hand(e, parser, argv)` before it prints it: `text` and `typed` in the same form, and `cmd` with the
+  subcommand (`services stop`). The file for it is named by `ORCH_REFUSAL_FILE`; no other add-on gets one. About 1 MB, then one older
+  file. Off with `diag.enabled off`. `ticket`, when a helper's run was refused: a short hash of workspace and ticket. The file never leaves the computer.
+  A refusal seen 5 times, and twice or more on each of 3 tickets, is reported once per computer (again when its number doubled, counting only the lines of the running version, so refusals from before a fix do not report it again) by the Lessons add-on as
+  a normal problem report, with `text` and the two numbers only; `refusals-told.json` in the orch home remembers it.
 - Checks (`orch/diag_checks/<name>.py`, `{name, verdict: problem|ok|cannot_check, fact, evidence[]}`):
   `run_gone_ticket_working`, `dead_lock_holder` (pid AND process start time), `no_heartbeat` ("progress unknown", never
   "hung"; a working run quiet over 30 min, a live session at its prompt or on a dialog is left out),
@@ -157,7 +184,7 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
   values; the way out is `orch restart`). A problem goes away by itself once its cause stops.
 - `report [--ticket T] [--addon A] [--since 2h] [--note ...] [--expected ...] [--content|--no-content]` writes
   `reports/r-<MMDD-HHMM>-<scope>/`: `SUMMARY.md` (< 20 KB, read first: note, window, checks, top errors, last 50 lines,
-  gaps), `manifest.json` (`orch.diag-report/1`), `checks.json`, `timeline.jsonl` (sources merged by time, each source in
+  gaps), `manifest.json` (`orch.diag-report/1`; `commit` and `release` of the installed orch, null when not recorded), `checks.json`, `timeline.jsonl` (sources merged by time, each source in
   its own seq order), `errors.json` (by fingerprint), `state/*.json`, `logs/<src>.jsonl` (cut to the window),
   `record/<run>.jsonl` (normalized events), `content/` only with content on (default on: that ticket's text and
   helper excerpts). The window starts at the scoped run's start, else the ticket's last successful change.

@@ -43,7 +43,7 @@ def dispatch(args, root: Path) -> bool:
     try:
         return _run(args, root)
     except OSError as e:
-        where = root / ".orch" / "run"
+        where = root / ".orch" / "run" / "locks"
         raise Refused(
             f"The locks could not be saved ({e.strerror or e}). Check the folder {where}."
         ) from None

@@ -29,23 +29,48 @@ WORDS = {
 }
 
 # key: (rule, plain name used in a refusal, kind) where kind says what "wider" means for a stricter rule:
-# "on" = turning it on, "more" = a larger number, "none-more" = a larger number or no limit at all.
+# "on" = turning it on, "more" = a larger number, "none-more" = a larger number or no limit at all,
+# "copies" = copies made more often, "named" = naming a ticket or repository (off is the only narrower value),
+# "subset" = adding an entry to a comma-separated list, "sandbox" = what sandbox.wider says.
 RULES: dict[str, tuple[str, str, str]] = {
     # Safety rules
     "workspace.protected_machines": (PERSON, "the protected machines", ""),
     "workspace.ios_builds": (PERSON, "where iPhone apps are built", ""),
     "workspace.helpers_priority": (PERSON, "whether helpers give way to other programs", ""),
     "github.accounts": (PERSON, "which GitHub login merges for you", ""),
+    "sandbox.mode": (STRICTER, "the helper sandbox", "sandbox"),
+    "sandbox.network": (STRICTER, "the network of helpers", "sandbox"),
+    "sandbox.hosts": (STRICTER, "the addresses helpers may reach", "sandbox"),
+    "sandbox.engine": (STRICTER, "what runs helpers inside their limits", "sandbox"),
+    # What orch runs or does with your own rights, also after the helper that set it is gone (ORCH-5172)
+    "workflow.copy_setup": (PERSON, "the command that prepares a new copy", ""),
+    "workflow.copies": (STRICTER, "how often tickets get their own copy", "copies"),
+    "workflow.copies_max": (STRICTER, "the most separate copies at once", "more"),
+    "github.unblock": (STRICTER, "the Merge unblocker", "named"),
+    "github.unblock_merge": (STRICTER, "merging blocked pull requests with your GitHub login", "on"),
+    "github.unblock_bases": (STRICTER, "the branches merged into with your GitHub login", "subset"),
+    "github.dev_expert": (STRICTER, "the Development expert", "named"),
+    "github.dev_expert_repo": (STRICTER, "the Development expert's repository", "named"),
+    "workflow.agents_may_finish": (STRICTER, "helpers marking tickets Done", "on"),
+    "workflow.reviewer": (STRICTER, "the Reviewer accepting finished work", "on"),
     # Limits
-    "workspace.live_max": (STRICTER, "helpers at once", "none-more"),
+    "workspace.live_max": (STRICTER, "the helper limit (Never more than)", "none-more"),
     "workspace.auto_max": (STRICTER, "helpers working at once", "more"),
     "workspace.background_max": (STRICTER, "background tasks", "more"),
     "workspace.background_load": (STRICTER, "the load background tasks wait for", "more"),
     "workspace.live_idle_minutes": (STRICTER, "how long a quiet live session stays open", "more"),
     "workflow.prepare_daily_limit": (STRICTER, "tickets prepared per day", "more"),
-    "workflow.prepare_on_save": (STRICTER, "preparing tickets when you save", "on"),
-    "workflow.dispatcher": (STRICTER, "starting waiting tickets by budget", "on"),
+    "workflow.prepare_on_save": (STRICTER, "preparing new tickets when you save", "on"),
+    "workflow.dispatcher": (STRICTER, "starting tickets by themselves", "on"),
+    "workflow.budget_cap_percent": (STRICTER, "use of the weekly budget", "more"),
     "workflow.dispatcher_helpers": (STRICTER, "helpers working at once", "more"),
+    "workflow.watchdog": (STRICTER, "the watchdog starting a helper when something fails", "on"),
+    "workflow.ready_low": (STRICTER, "when To do is filled from Backlog", "more"),
+    "workflow.ready_fill": (STRICTER, "tickets moved to To do at once", "more"),
+    "workflow.findings_per_job": (STRICTER, "findings one job makes in a day", "none-more"),
+    "workflow.findings_unstarted": (STRICTER, "findings waiting that nobody started", "none-more"),
+    "workflow.review_cards": (STRICTER, "cards waiting on Review", "none-more"),
+    "workflow.queue_builds": (STRICTER, "the merge queue length up to which builds start", "none-more"),
     "github.comment_per_hour": (STRICTER, "GitHub comments per hour", "more"),
     "github.pr_per_hour": (STRICTER, "GitHub pull requests per hour", "more"),
     "github.merge_per_hour": (STRICTER, "GitHub merges per hour", "more"),
@@ -74,16 +99,22 @@ CHECKED_BEFORE = frozenset(
         "workflow.prepare_on_save",
         "workflow.dispatcher",
         "workflow.dispatcher_helpers",
+        "workflow.watchdog",
+        "workflow.budget_cap_percent",
         "workflow.reviewer_answers",
         "workflow.reviewer_look",
         "workflow.sort",
+        "sandbox.mode",  # sandbox.set_value: also for one ticket (--ticket)
+        "sandbox.network",
+        "sandbox.hosts",
+        "sandbox.engine",
     }
 )
 
 
 def _current(root: Path, key: str):
     """The value in force now (defaults included), as the reader of that setting sees it."""
-    from orch import ghlimit, procs, report_tickets
+    from orch import devexpert, ghlimit, procs, report_tickets, unblock
 
     readers: dict[str, Callable[[], object]] = {
         "workspace.live_max": lambda: config.live_max(root),
@@ -94,7 +125,12 @@ def _current(root: Path, key: str):
         "workflow.prepare_daily_limit": lambda: config.prepare_daily_limit(root),
         "workflow.prepare_on_save": lambda: config.prepare_on_save_on(root),
         "workflow.dispatcher": lambda: config.dispatcher_on(root),
+        "workflow.watchdog": lambda: config.watchdog_on(root),
         "workflow.dispatcher_helpers": lambda: config.dispatcher_helpers(root),
+        "workflow.budget_cap_percent": lambda: config.budget_cap_percent(root),
+        "workflow.ready_low": lambda: config.ready_low(root),
+        "workflow.ready_fill": lambda: config.ready_fill(root),
+        **{f"workflow.{k}": lambda k=k: config.work_limit(root, k) for k in config.WORK_LIMITS},
         "workflow.reviewer_answers": lambda: config.reviewer_answers_on(root),
         "workflow.reviewer_look": lambda: config.reviewer_look_on(root),
         "workflow.sort": lambda: config.sort_mode(root) != "off",
@@ -103,7 +139,24 @@ def _current(root: Path, key: str):
         "workspace.protected_machines": lambda: config.protected_machines(root),
         "workspace.ios_builds": lambda: config.ios_builds(root),
         "workspace.helpers_priority": lambda: config.helpers_priority(root),
+        "workflow.copy_setup": lambda: config.copy_setup(root),
+        "workflow.copies": lambda: config.copies_mode(root),
+        "workflow.copies_max": lambda: config.copies_max(root),
+        "github.unblock": lambda: unblock.role(root),
+        "github.unblock_merge": lambda: unblock.merge_on(root),
+        "github.unblock_bases": lambda: ",".join(unblock.bases(root)),
+        "github.dev_expert": lambda: devexpert.role(root),
+        "github.dev_expert_repo": lambda: devexpert.repo(root),
+        "workflow.agents_may_finish": lambda: config.agents_may_finish(root),
+        "workflow.reviewer": lambda: config.reviewer_on(root),
     }
+    if key.startswith("sandbox."):
+        from orch import sandbox
+
+        if key == "sandbox.engine":
+            return sandbox.chosen(root)
+        v = sandbox.workspace(root)[key.split(".", 1)[1]]
+        return ",".join(v) if isinstance(v, list) else v
     if key.startswith("models."):
         return config.model_rule(root, key.split(".", 1)[1])
     if key == "notify.quiet":
@@ -134,9 +187,21 @@ def wider(root: Path, key: str, value: str) -> bool:
     rule, _name, kind = RULES[key]
     if rule != STRICTER:
         return False
+    if kind == "sandbox":
+        from orch import sandbox
+
+        return sandbox.wider(root, key, value)
     v = str(value).strip().lower()
     if kind == "on":
         return v != "off" and not _current(root, key)
+    if kind == "copies":
+        order = config.COPIES_MODES  # off < together < always
+        return v not in order or order.index(v) > order.index(_current(root, key))
+    if kind == "subset":  # fewer or the same entries as now
+        items = {b.strip() for b in str(value).split(",") if b.strip()}
+        return not items <= set(str(_current(root, key)).split(","))
+    if kind == "named":  # the value in force is kept as it is, or switched off
+        return v not in ("off", "none", "") and v != str(_current(root, key) or "").lower()
     old = _current(root, key)
     new = _number(v)
     if kind == "none-more" and old is None:  # no limit now: any number is stricter
@@ -158,7 +223,7 @@ def guard(root: Path, key: str, value: str, who: str) -> None:
     if rule == PERSON:
         raise Refused(f"Only a person changes {name}. Ask the owner on your ticket with orch ask.")
     if rule == STRICTER and wider(root, key, value):
-        verb = "turns on" if kind == "on" else "raises"
+        verb = {"on": "turns on", "named": "sets", "subset": "adds to"}.get(kind, "raises")
         raise Refused(
             f"Only a person {verb} {name}; making it stricter is fine. Ask with a card they apply in one "
             f'click: orch ask <ticket> "Change {name}?" --run '

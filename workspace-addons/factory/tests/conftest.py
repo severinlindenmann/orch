@@ -10,6 +10,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
+# The add-on runs inside orch's own Python: the page server asks the core whether the dashboard vouches (ORCH-4975).
+CORE_SRC = str(Path(__file__).resolve().parents[3] / "workspace" / "src")
+sys.path.insert(0, CORE_SRC)
+# a started `python -m orch_factory` finds it the same way (orch.runfiles, ORCH-4756)
+os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (CORE_SRC, os.environ.get("PYTHONPATH")) if p)
+
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 
 # Tests that plant a symbolic link, a FIFO or a read-only folder; Windows has no FIFOs and no POSIX modes, and a

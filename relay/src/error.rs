@@ -27,6 +27,23 @@ pub fn unauthorized() -> ApiError {
         "Missing or wrong token.",
     )
 }
+/// ORCH-5605: the workspace's access key stopped because the relay unlinked it for silence (idle.rs). Still a
+/// 401, with its own code and the next step, so the workspace can say more than "can't reach".
+pub fn unlinked() -> ApiError {
+    e(
+        StatusCode::UNAUTHORIZED,
+        "unlinked",
+        "The relay unlinked this workspace after a long time without contact. Ask your relay admin for a new access key, then connect again.",
+    )
+}
+/// A pairing code this relay does not know (never made here, or its phone was removed before it was paired).
+pub fn unknown_pair_code() -> ApiError {
+    e(
+        StatusCode::UNAUTHORIZED,
+        "unauthorized",
+        "This relay does not know this pairing code. Ask your relay admin for a new one.",
+    )
+}
 pub fn forbidden(m: impl Into<String>) -> ApiError {
     e(StatusCode::FORBIDDEN, "forbidden", m)
 }

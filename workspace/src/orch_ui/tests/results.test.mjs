@@ -106,6 +106,16 @@ test('markdown hides HTML comments, on one line or over several', () => {
   assert.ok(!t.includes('orch:begin') && !t.includes('orch:end') && !t.includes('inline') && !t.includes('hidden') && !t.includes('<!--'), t);
 });
 
+test('markdown: an escaped start is plain text and the backslash does not show', () => {
+  // the Files page escapes Word paragraphs this way so "# x" is no heading and "- x" no list point
+  const w = UI.result({type: 'md', name: 'letter.docx', text: '\\# not a heading\n\n\\- not a point\n\n1\\. not a point\n\n# Real'}, {size: 'lg'});
+  const tags = []; (function walk(n) { if (n.tag) tags.push(n.tag); (n.children || []).forEach(walk); })(w.find('result-md')[0]);
+  assert.deepEqual(tags.filter(t => /^(h3|h4|ul|li|p)$/.test(t)), ['p', 'p', 'p', 'h3']);
+  const t = w.find('result-md')[0].textContent;
+  assert.ok(!t.includes('\\'), t);
+  assert.ok(t.includes('# not a heading') && t.includes('- not a point') && t.includes('1. not a point') && t.includes('Real'), t);
+});
+
 test('loading is busy, an error says it plainly and offers Try again and Download when big', () => {
   const l = UI.result(ALL[0], {state: 'loading'});
   assert.equal(l.find('result-state-box')[0].attrs['aria-busy'], 'true');
@@ -129,6 +139,10 @@ test('result text is never markup and a web page sits in an empty sandbox', () =
   assert.ok(markup.every(m => !m.includes('onerror')), 'item text went into innerHTML');
   const frame = UI.result({type: 'page', name: 'p.html', src: 'p.html'}, {size: 'lg'}).all(n => n.tag === 'iframe')[0];
   assert.equal(frame.attrs.sandbox, '');
+  // a page handed over as text (the Files add-on, ORCH-6558) is shown the same way, not called empty
+  const own = UI.result({type: 'page', name: 'p.html', size: 20, html: '<h1>Hi</h1>'}, {size: 'sm'}).all(n => n.tag === 'iframe')[0];
+  assert.equal(own.srcdoc, '<h1>Hi</h1>'); assert.equal(own.attrs.sandbox, '');
+  assert.match(UI.result({type: 'page', name: 'p.html', size: 0, html: ''}, {size: 'sm'}).textContent, /This page is empty/);
 });
 
 test('numbers in words use the right singular and plural', () => {
@@ -137,6 +151,18 @@ test('numbers in words use the right singular and plural', () => {
   const pdf = UI.result({type: 'pdf', name: 'o.pdf', src: 'o.pdf', pages: 1}).textContent;
   assert.match(pdf, /1 page/);
   assert.doesNotMatch(pdf, /1 pages/);
+});
+
+test('a PDF opened big: the viewer on a page of orch, its own tab from a closed frame', () => {
+  const big = () => { UI.resultOverlay([{type: 'pdf', name: 'o.pdf', src: 'o.pdf?x', href: 'o.pdf?x'}], 0); return body.lastChild.find('result-ov-body')[0]; };
+  assert.equal(big().all(n => n.tag === 'object').length, 1);
+  window.origin = 'null';  // what a sandboxed page has
+  try {
+    const box = big(), link = box.all(n => n.tag === 'a')[0];
+    assert.equal(box.all(n => n.tag === 'object').length, 0);  // a white box in every browser
+    assert.equal(link.textContent, 'Open in new tab');
+    assert.equal(link.href, 'o.pdf?x'); assert.equal(link.target, '_blank');
+  } finally { delete window.origin; }
 });
 
 test('too big shows only the first part with a plain sentence', () => {
@@ -181,6 +207,16 @@ test('item links allow only http, https, mailto and relative addresses (javascri
     assert.deepEqual(UI.result({type: 'pdf', name: 'o.pdf', src: u}, {size: 'lg'}).all(n => n.data !== undefined), [], u);
   }
   assert.deepEqual(hrefs(UI.result({type: 'link', name: 'l', href: 'https://example.com/'}, {size: 'lg'})), ['https://example.com/']);
+});
+
+test('ORCH-5078: a plain link is its name and where it runs, with nothing to click', () => {
+  for (const size of ['sm', 'lg']) {
+    const n = UI.result({type: 'link', plain: true, name: '127.0.0.1:8765/draft', meta: 'Runs on the workspace\'s computer', href: 'http://127.0.0.1:8765/draft'}, {size});
+    assert.equal(n.tag, 'div');
+    assert.equal(n.dataset.state, 'ready');
+    assert.deepEqual(n.all(x => x.tag === 'a' || x.href !== undefined), []);
+    assert.equal(n.textContent, '127.0.0.1:8765/draftRuns on the workspace\'s computer');
+  }
 });
 
 // ---- ORCH-3275: the Chat's own widgets ----

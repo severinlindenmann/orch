@@ -7,7 +7,15 @@ import types
 
 import pytest
 
-from orch_browse import cli, paths
+from orch_browse import cli, paths, use
+
+
+@pytest.fixture(autouse=True)
+def _locked(monkeypatch):
+    """The ticket's own broker is the walled one. Asking the core for that depends on which test ran before on this
+    worker (a test with `core` leaves orch half unloaded and the temp orch home is then refused: ci run 52386665364)."""
+    monkeypatch.setattr(use, "on", lambda root: False)
+
 
 OLD_LOG = b"Executable doesn't exist at /old/chromium\nRun: playwright install\n"
 

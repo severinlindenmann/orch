@@ -1,10 +1,11 @@
-"""The Manager (ORCH-147): one hidden, always-on helper session per workspace, next to Chat."""
+"""The Manager (ORCH-147): one hidden helper session per workspace, next to Chat."""
 
 import json
 import os
 import time
 
 import pytest
+from fakes import helper_on
 
 from orch import manager, runs, runs_live, tend, tickets
 from orch.errors import Refused
@@ -44,7 +45,7 @@ def test_the_manager_is_never_finished_or_moved(proj, status):
         tickets.set_status(proj, tid, status, "human:t")
 
 
-def test_idle_close_and_the_watcher_leave_the_manager_alone(proj, run, monkeypatch):
+def test_a_quiet_manager_chat_closes_and_the_watcher_leaves_it_alone(proj, run, monkeypatch):
     closed = []
     monkeypatch.setattr(runs_live, "_close", lambda root, rec, interrupt: closed.append(rec["ticket"]))
     monkeypatch.setattr(runs_live, "start_waiting", lambda root: None)
@@ -53,8 +54,8 @@ def test_idle_close_and_the_watcher_leave_the_manager_alone(proj, run, monkeypat
     _live(proj, mid, "idle", 600)
     other = json.loads(run("ticket", "new", "Make a report", "--json", "--by", "human:t")[1])["id"]
     _live(proj, other, "idle", 61)
-    assert runs_live.cleanup(proj) == [other]
-    assert closed == [other]
+    assert sorted(runs_live.cleanup(proj)) == sorted([mid, other])  # ORCH-4696: no endless session
+    assert sorted(closed) == sorted([mid, other])
     assert mid not in [r["ticket"] for r in tend.plan(proj)]
 
 
@@ -78,6 +79,52 @@ def test_the_manager_takes_no_slot_and_never_waits_in_line(proj, run, monkeypatc
     with pytest.raises(RuntimeError, match="stop here"):
         runs_live.start_live(proj, mid, "human:t", "claude", fresh=False, take_over=False, busy_text="x")
     assert reached == [mid]
+
+
+@pytest.mark.parametrize("by", ["human:t", "agent:claude"])
+def test_a_busy_computer_or_a_full_disk_never_holds_the_manager(proj, monkeypatch, by):
+    """ORCH-6797: "Manager did not start: the computer is very busy (41 'xcodebuild' at once)"."""
+    mid = tickets.ensure_manager(proj, "human:t")
+    for why in ("the computer is very busy", "the disk is almost full"):
+        monkeypatch.setattr(runs_live, "_pressure", lambda root, why=why: why)
+        assert runs_live.may_start(proj, mid, by, free=True) is None
+        assert runs_live.may_start(proj, mid, by, line=True) is None
+
+
+@pytest.mark.parametrize("by,starts", [("human:t", True), ("agent:claude", False)])
+def test_an_add_on_wait_holds_only_a_helpers_start_of_the_manager(proj, monkeypatch, by, starts):
+    """A person's own start passes it; a helper never gets past an add-on's rule by starting the Manager."""
+    from orch import startask
+
+    def wait(*a, **k):
+        raise startask.Wait("usage", "Only API keys", None)
+
+    monkeypatch.setattr(startask, "ask", wait)
+    reached = []
+
+    def started(*a, **k):
+        reached.append(a[1])
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(runs_live, "start_live", started)
+    monkeypatch.setattr(runs_live, "available", lambda a: True)
+    mid = tickets.ensure_manager(proj, "human:t")
+    with pytest.raises(RuntimeError if starts else runs.Busy):
+        runs.start(proj, mid, by, mode="live", agent="claude")
+    assert reached == ([mid] if starts else [])
+
+
+def test_a_manager_waiting_in_line_is_looked_at_before_the_tickets(proj, run, monkeypatch):
+    """A held ticket ahead of it ends the pass (whole_line): the Manager must not stand behind it."""
+    other = json.loads(run("ticket", "new", "Make a report", "--json", "--by", "human:t")[1])["id"]
+    mid = tickets.ensure_manager(proj, "human:t")
+    runs_live._queue_for_slot(proj, other, "human:t", "x")
+    runs_live._queue_for_slot(proj, mid, "human:t", "x")
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: "the computer is very busy")
+    started = []
+    monkeypatch.setattr(runs, "start", lambda root, tid, by, **k: started.append(tid) or {"notes": []})
+    runs_live.start_waiting(proj)
+    assert started == [mid]
 
 
 def test_the_manager_works_in_the_workspace_never_a_copy(proj, monkeypatch):
@@ -104,7 +151,7 @@ def test_start_makes_it_and_starts_live_once(proj, monkeypatch):
         return {"run": "r_x", "notes": []}
 
     monkeypatch.setattr(runs, "start", fake_start)
-    monkeypatch.setattr(runs, "running", lambda root, tid: bool(started))
+    helper_on(monkeypatch, lambda root, tid: bool(started))
     stops = []
     monkeypatch.setattr(runs_live, "stop", lambda root, tid, hold=False: stops.append(tid) or True)
     d = manager.start(proj, "human:t")

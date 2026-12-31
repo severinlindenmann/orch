@@ -1,5 +1,5 @@
 // ORCH-4503: speak into the New ticket box. With the relay on (the relay add-on on and connected, as Settings reads
-// it), Speak sits in the box's corner; the strip says Listening with the time inside the box, so Save ticket does not
+// it), Speak sits in the box's corner; the strip says Listening with the time inside the box, so Create ticket does not
 // move; Stop sends the sound to POST /api/voice/words (answered here as the dashboard does with the local relay
 // stand-in) and the words land after what is typed, with the line under the box. Nothing is saved by itself; Save
 // ticket keeps the words, and the ticket is in the list after a reload. With the relay off there is no Speak at all.
@@ -50,11 +50,11 @@ module.exports = {
     must(m.x > b.x + b.width / 2 && m.y > b.y && m.y + m.height <= b.y + b.height + 1, 'Speak is not in the bottom right corner of the box');
     await box.fill('In the space Job Bewerbungen:');
     await shoot(page, 'new-ticket-voice-speak');
-    const saveAt = (await page.getByRole('button', { name: 'Save ticket' }).boundingBox()).y;
+    const saveAt = (await page.getByRole('button', { name: 'Create ticket' }).boundingBox()).y;
     await page.click(mic);
     await page.waitForFunction(s => /Listening \d:\d\d/.test(document.querySelector(s)?.textContent || ''), strip, { timeout: 10000 });
     must(!(await page.isVisible(mic)), 'Speak still shows while listening');
-    must(Math.abs((await page.getByRole('button', { name: 'Save ticket' }).boundingBox()).y - saveAt) < 2, 'Save ticket moved while listening');
+    must(Math.abs((await page.getByRole('button', { name: 'Create ticket' }).boundingBox()).y - saveAt) < 2, 'Create ticket moved while listening');
     await page.waitForTimeout(1300);
     await shoot(page, 'new-ticket-voice-listening');
     await page.click(`${strip} [data-key="voice-field-stop"]`);
@@ -71,7 +71,7 @@ module.exports = {
     await page.waitForSelector(mic, { timeout: 5000 });
     must(heard.length === 1, 'Cancel still sent the sound');
 
-    await act('ticket.new', () => page.getByRole('button', { name: 'Save ticket' }).click());
+    await act('ticket.new', () => page.getByRole('button', { name: 'Create ticket' }).click());
     await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 15000 });
     await open('#tickets');
     await reload();

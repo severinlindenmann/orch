@@ -6,6 +6,8 @@ running session keeps its account. `switch` keeps the old way. A workspace that 
 (written once); a new one gets `start`, used only while the switcher can run one helper alone.
 """
 
+import io
+import json
 import sys
 import textwrap
 from datetime import UTC, datetime, timedelta
@@ -15,7 +17,7 @@ from conftest import jrun, switcher_data
 from test_model_stops import with_models
 from test_routing import req
 
-from orch_usage import route, routing, store, switching
+from orch_usage import computer, picker, route, routing, spread, store, switching
 from orch_usage.readers import cswap
 
 HELP_WITH = "usage: cswap run [-h] [--share-history | --no-share-history] [--require-session] [NUM|EMAIL]\n"
@@ -150,23 +152,74 @@ def test_the_loop_never_switches_on_the_start_route(cli, per_start, ws):
     assert not [h for h in store.history(ws) if h["what"].startswith(("switched", "would switch"))]
 
 
-def test_existing_workspace_keeps_switch_a_new_one_gets_start(cli, per_start, ws, tmp_path):
-    jrun(cli, "list")  # Usage kept accounts here before the setting existed
-    assert route.setting(ws) is None
-    assert route.ensure(ws) == "switch" and route.setting(ws) == "switch"
-    assert "route = " in (ws / ".orch" / "config.toml").read_text(encoding="utf-8")
-    fresh = tmp_path / "fresh"
-    (fresh / ".orch").mkdir(parents=True)
-    store.usage_dir(fresh).mkdir(parents=True, exist_ok=True)
-    for n in ("accounts.json", "settings.json", "switching.json"):  # the computer's folder is shared in tests
-        (store.usage_dir(fresh) / n).unlink(missing_ok=True)
-    assert route.ensure(fresh) == "start" and route.setting(fresh) == "start"
+def _old_entry(root):
+    """The workspace's line in workspaces.json as Usage wrote it before the route setting existed."""
+    p = store.usage_dir(root) / "workspaces.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rows = computer._read(p)
+    rows[computer.key(root)] = {"name": root.name, "seen": "2026-12-01T08:00:00Z"}
+    computer._write(p, rows)
+
+
+@pytest.mark.parametrize("first", ["list", "look", "both"])
+def test_a_new_workspace_gets_start_after_a_list_or_a_look(cli, per_start, ws, first):
+    """ORCH-4910: the accounts are written before the route is asked; that is not "used before"."""
+    if first != "look":
+        jrun(cli, "list")
+    if first != "list":
+        switching.look(ws, switch=_no_switch)
+    assert (store.usage_dir(ws) / "accounts.json").exists()
+    code, d = jrun(cli, "route")
+    assert code == 0 and d == {"route": "start", "per_start": True}
+    assert route.setting(ws) == "start"
+
+
+def test_a_new_workspace_gets_start_next_to_one_that_used_usage_before(cli, per_start, ws, tmp_path):
+    other = tmp_path / "other"
+    (other / ".orch").mkdir(parents=True)
+    _old_entry(other)
+    jrun(cli, "list")
+    switching.look(ws, switch=_no_switch)
+    assert route.ensure(ws) == "start"
+    assert route.ensure(other) == "switch" and route.setting(other) == "switch"
+
+
+def test_a_workspace_that_used_usage_before_keeps_switch(cli, per_start, ws):
+    _old_entry(ws)
+    jrun(cli, "list")
+    switching.look(ws, switch=lambda slot: True)  # writes this version's line over the old one first
+    assert route.setting(ws) == "switch"
+
+
+@pytest.mark.parametrize("name", ["accounts.json", computer.MOVED])
+def test_a_workspace_with_its_own_old_usage_files_keeps_switch(per_start, ws, name):
+    """From before the files moved to the computer's folder (ORCH-943), taken over already or not."""
+    d = computer.local_dir(ws)
+    d.mkdir(parents=True)
+    (d / name).write_text("{}", encoding="utf-8")
+    assert route.ensure(ws) == "switch"
+
+
+def test_a_new_workspace_stays_new_when_the_setting_cannot_be_written(per_start, ws, monkeypatch):
+    from orch import config
+
+    def refuse(*a, **kw):
+        raise OSError("read only")
+
+    monkeypatch.setattr(config, "set_key", refuse)
+    shared = store.usage_dir(ws)
+    computer.note_workspace(ws, shared)
+    rows = computer._read(shared / "workspaces.json")
+    rows[computer.key(ws)]["seen"] = "2026-12-01T08:00:00Z"  # a later look writes the line again
+    computer._write(shared / "workspaces.json", rows)
+    computer.note_workspace(ws, shared)
+    assert route.ensure(ws) == "start" and route.setting(ws) is None
 
 
 def test_route_command_says_and_sets_it(cli, per_start, ws):
     code, d = jrun(cli, "route", "start", "--by", "human:owner")
     assert code == 0 and d == {"route": "start", "per_start": True}
-    assert store.history(ws)[0]["what"] == "helper starts: start"
+    assert store.history(ws)[0]["what"] == "each helper starts on an account with room by itself"
     code, d = jrun(cli, "route", "switch", "--by", "agent:helper")
     assert code == 2  # a person's choice
     code, d = jrun(cli, "route")
@@ -191,3 +244,75 @@ def test_the_probe_is_kept_a_day_for_the_same_program(per_start, ws):
     assert len(runs) == 1
     assert route.probe(ws, now + timedelta(hours=route.PROBE_HOURS + 1), run=run) is True
     assert len(runs) == 2
+
+
+# ---- ORCH-5433: Started today holds the starts that began, on the account the run used -------------------------
+
+
+def _today(ws):
+    rows = spread.build(ws, store.load(ws)["accounts"])["sources"]
+    return {r["label"]: r["helpers"] for r in rows if r["helpers"]}
+
+
+def _told(ws, ans, **kw):
+    return routing.began(
+        ws,
+        {"ticket": "t_aaaaaa", "run": "r_1", "agent": "claude", "account": None, "tell": ans["tell"], **kw},
+    )
+
+
+def test_a_start_that_waited_in_line_counts_once_and_one_that_never_began_not_at_all(cli, per_start, ws):
+    _fable_past_main_stop(cli, per_start)
+    routing.decide(ws, req(model="opus", tells=True), switch=_no_switch)  # every helper place is taken
+    assert _today(ws) == {}
+    ans = routing.decide(ws, req(model="opus", tells=True), switch=_no_switch)
+    assert _told(ws, ans) is True and _today(ws) == {"first": 1}
+    assert _told(ws, ans) is False and _today(ws) == {"first": 1}  # told twice: still one
+
+
+def test_started_today_names_the_account_the_run_used(cli, per_start, ws):
+    _fable_past_main_stop(cli, per_start, third=True)
+    jrun(cli, "limit", "TEAMCO", "50%", "--model", "fable")
+    ans = routing.decide(ws, req(model="fable", tells=True), switch=_no_switch)
+    assert ans["account"] == "second"
+    team = ans["subscriptions"][1]
+    why = "Could not start on second: it did not answer in time."
+    assert _told(ws, ans, account=team["account"], key=team["key"], why=why) is True
+    assert _today(ws) == {"TEAMCO": 1}
+    row = next(r for r in spread.build(ws, store.load(ws)["accounts"])["sources"] if r["label"] == "TEAMCO")
+    assert row["today"][0]["why"] == why
+
+
+def test_none_of_the_accounts_opened_names_the_login_in_use(cli, per_start, ws):
+    _fable_past_main_stop(cli, per_start)
+    ans = routing.decide(ws, req(model="fable", tells=True), switch=_no_switch)
+    assert _told(ws, ans, why="Could not start on second.") is True and _today(ws) == {"first": 1}
+    ans = routing.decide(ws, req(model="fable", tells=True), switch=_no_switch)
+    assert _told(ws, ans, agent="codex") is False  # another tool's login: no account rather than a wrong one
+    assert _today(ws) == {"first": 1}
+
+
+def test_a_second_try_takes_the_place_of_the_start_that_never_came_up(cli, per_start, ws):
+    _fable_past_main_stop(cli, per_start)
+    ans = routing.decide(ws, req(model="opus", tells=True), switch=_no_switch)
+    _told(ws, ans)
+    ans = routing.decide(ws, req(model="opus", tells=True), switch=_no_switch)
+    assert _told(ws, ans, run="r_2", retry_of="r_1") is True and _today(ws) == {"first": 1}
+
+
+def test_a_question_that_began_nothing_goes_after_an_hour(cli, per_start, ws):
+    _fable_past_main_stop(cli, per_start)
+    old = datetime.now(UTC) - timedelta(hours=2)
+    first = routing.decide(ws, req(model="opus", tells=True), at=old, switch=_no_switch)
+    assert picker.asked(ws, first["tell"])
+    routing.decide(ws, req(model="opus", tells=True), switch=_no_switch)
+    assert picker.asked(ws, first["tell"]) is None
+
+
+def test_the_core_says_a_start_began_on_stdin(cli, per_start, ws, monkeypatch):
+    _fable_past_main_stop(cli, per_start)
+    ans = routing.decide(ws, req(model="opus", tells=True), switch=_no_switch)
+    msg = {"ticket": "t_aaaaaa", "run": "r_1", "agent": "claude", "account": None, "tell": ans["tell"]}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(msg)))
+    code, out, _ = cli("start-began", "--json")
+    assert code == 0 and json.loads(out) == {"noted": True} and _today(ws) == {"first": 1}

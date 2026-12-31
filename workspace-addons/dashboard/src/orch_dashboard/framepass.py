@@ -16,7 +16,8 @@ that add-on page offers, nothing else (never settings, keys, updates, add-ons or
 Every pass belongs to the server's page secret and to the address it was minted on (host name, and this
 computer's port or the port for other computers): a revoked sign-in (every pass is then dropped), another host
 name or the other port ends it. A second normal sign-in keeps the same secret, so passes live on until LIFE ends.
-Kept in memory only (a hash of it), LIFE seconds, at most MAX at a time.
+Kept in memory only (a hash of it), LIFE seconds, at most MAX at a time. When they are full, the oldest of the
+sign-in that holds the most goes first: one browser that keeps asking pushes out only its own (ORCH-4981).
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import re
 import secrets
 import threading
 import time
+from collections import Counter
 
 FRAME_HEADER = "X-Orch-Frame"
 FRAME_PARAM = "orch-frame"
@@ -76,22 +78,27 @@ class FramePasses:
         self._lock = threading.Lock()
         self._life = life
         self._limit = limit
-        # digest -> (addon, act, tag, expires, kind)
-        self._passes: dict[str, tuple[str, bool, str, float, str]] = {}
+        # digest -> (addon, act, tag, expires, kind, who)
+        self._passes: dict[str, tuple[str, bool, str, float, str, str]] = {}
         self._owners: dict[str, str] = {}  # digest -> the token login session it was minted for (ORCH-1035)
 
-    def issue(self, addon: str, act: bool, tag: str, owner: str | None = None) -> tuple[str, str]:
+    def issue(
+        self, addon: str, act: bool, tag: str, owner: str | None = None, who: str = ""
+    ) -> tuple[str, str]:
         """(pass, file pass) for one add-on page. `owner`: the token login session it was minted for (the pass
-        then ends with that session, and acts as its profile)."""
+        then ends with that session, and acts as its profile). `who`: the sign-in that asked, of any kind."""
         header, file = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         now = time.time()
         with self._lock:
             self._passes = {k: v for k, v in self._passes.items() if v[3] > now}
-            while len(self._passes) >= self._limit - 1:  # the oldest go first
-                self._passes.pop(min(self._passes, key=lambda k: self._passes[k][3]))
+            while len(self._passes) >= self._limit - 1:  # the oldest of whoever holds the most go first
+                held = Counter(v[5] for v in self._passes.values())
+                most = max(held.values())
+                full = [k for k, v in self._passes.items() if held[v[5]] == most]
+                self._passes.pop(min(full, key=lambda k: self._passes[k][3]))
             self._owners = {k: v for k, v in self._owners.items() if k in self._passes}
-            self._passes[_digest(header)] = (addon, bool(act), tag, now + self._life, "header")
-            self._passes[_digest(file)] = (addon, False, tag, now + self._life, "file")
+            self._passes[_digest(header)] = (addon, bool(act), tag, now + self._life, "header", who)
+            self._passes[_digest(file)] = (addon, False, tag, now + self._life, "file", who)
             if owner:
                 self._owners[_digest(header)] = self._owners[_digest(file)] = owner
         return header, file

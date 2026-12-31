@@ -6,6 +6,7 @@ still carry mac or counter fields load as before (those fields are ignored). Onc
 unreadable local-ext.json means no ticket's automation block is approved (fail closed), and a ticket that shows
 sync's traces is never "locally created"."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -91,6 +92,75 @@ def allowed(root, ticket):
         return False
 
 
+def wait_here(root, tid, wait):
+    """May this time wait start a helper by itself on this computer (ORCH-5175)? Core's rule (history.wait_here):
+    with sync on, only a wait that was set on this computer; one that came through sync starts nothing. Without the
+    core, any trace of sync says no. Never raises (an error is a no)."""
+    try:
+        core = _core()
+        if core is None:
+            return not sync_on(root)
+        return core.wait_here(root, {"id": tid}, wait)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def status_here(root, ticket):
+    """Did this computer put the ticket in the status it has (ORCH-5298)? Core's rule (history.status_here).
+    Without the core, any trace of sync says no. Never raises (an error is a no)."""
+    try:
+        core = _core()
+        return not sync_on(root) if core is None else core.status_here(root, ticket)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def use(root, tid, question, used=True):
+    """With the sandbox on: note out of a helper's reach that this answer is acted on now (ORCH-6679; the
+    ticket's own `acted` list is in a file a helper writes). False: it could not be noted, so start nothing."""
+    if _core() is None:
+        return True
+    from orch import startnote
+
+    return startnote.answer_used(root, tid, question["id"], used)
+
+
+def question_here(root, tid, question):
+    """May this automation question start a run on this computer (ORCH-5175, ORCH-5298)? Core's rules, on the
+    ticket as it is stored: with sync on, an open question only when it was asked on this computer
+    (history.asked_here), an answered one only when its answer was given here (history.answer_proven). With
+    the sandbox on, also without sync, an answer counts only when orch recorded it. A question
+    or an answer that came through sync decides nothing here. Never raises (an error is a no)."""
+    try:
+        core = _core()
+        if core is None:
+            return not sync_on(root)
+        from orch import startnote
+
+        if startnote.was_used(root, tid, question):
+            return False
+        if not core.sync_enabled(root):
+            return core.acted_json(root, {"id": tid, "questions": [question]})["questions"][0] is question
+        from orch import tickets
+
+        raw = tickets.load(root, tid)
+        stored = next(
+            (
+                q
+                for q in raw.get("questions") or []
+                if isinstance(q, dict) and q.get("id") == question.get("id")
+            ),
+            None,
+        )
+        if stored is None or any(stored.get(k) != question.get(k) for k in ("answer", "text", "kind")):
+            return False
+        if stored.get("answer") is None:
+            return core.asked_here(root, raw, stored)
+        return core.answer_proven(root, raw, stored)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def allow_key(ticket):
     """A short key for exactly this ticket's current automation block: what a person confirms with
     `orch automation allow <ticket> --key <key>`. Any change to the block gives a new key."""
@@ -129,9 +199,15 @@ def _write_blocks(root, tid, block):
             raise RuntimeError("The automation settings are busy in another process. Try again in a moment.")
         created = _record(path, BLOCKS_SCHEMA) or {}
         created[tid] = _digest(block)
+        from .runner import _replace
+
         with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as f:
             json.dump({"schema": BLOCKS_SCHEMA, "tickets": created}, f)
-        os.replace(f.name, path)
+        try:
+            _replace(f.name, path)  # Windows: tries again while a reader holds the file
+        finally:  # a replace that still fails must not leave the temp file behind (ORCH-5596)
+            with contextlib.suppress(OSError):
+                os.unlink(f.name)
 
 
 def record_local(root, ticket, block):

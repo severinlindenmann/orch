@@ -8,7 +8,7 @@ const read = f => fs.readFileSync(require('node:path').join(WEB, f), 'utf8');
 const source = [read('app.js'), ...['home', 'tickets', 'ticket', 'newticket', 'settings'].map(p => read('pages/' + p + '.js'))].join('\n');
 const action = source.slice(source.indexOf('async function act('), source.indexOf('async function refresh('));
 function context(fetch, snapshot = false) {
-  const ctx = {snapshot, state:{tickets:[{id:'t_abcdef', status:'ready'}]}, starting:new Set(), startedAt:new Map(), writing:0, mutation:0, refreshAgain:false, fetch, renders:[], toasts:[]};
+  const ctx = {snapshot, state:{tickets:[{id:'t_abcdef', status:'ready'}]}, starting:new Set(), startedAt:new Map(), writing:0, mutation:0, refreshAgain:false, served:null, saving:new Map(), savedOver:false, savingEnd:id => ctx.saving.delete(id), fetch, renders:[], toasts:[]};
   ctx.ticketOf = id => ctx.state.tickets.find(t => t.id === id);
   ctx.render = () => ctx.renders.push({status:ctx.state.tickets[0].status, starting:ctx.starting.has('t_abcdef')});
   ctx.accept = next => { ctx.state = next; };
@@ -53,15 +53,15 @@ test('snapshot actions never fetch or alter tickets', async () => {
   assert.equal(ctx.state.tickets[0].status, 'ready');
 });
 const initSource = read('app.js').slice(read('app.js').lastIndexOf('if (snapshot) accept('));
-const refSource = source.slice(source.indexOf('function referenceRow('), source.indexOf('async function startLinkAdd('));
+const refSource = source.slice(source.indexOf('const oneLine ='), source.indexOf('function refRows('));
 function referenceContext(snapshot) {
-  const ctx = {snapshot, array:x => x || [], ticketOf:() => ({id:'t_other01', title:'Current title', status:'review'}), clean:x => x, statusWord:() => 'Review', href:id => '#ticket/' + id, iconEl:x => x, h:(tag, attrs, ...children) => ({tag, attrs, children})};
+  const ctx = {snapshot, URL, array:x => x || [], ticketOf:() => ({id:'t_other01', title:'Current title', status:'review'}), clean:x => x, statusWord:() => 'Review', href:id => '#ticket/' + id, iconEl:x => x, h:(tag, attrs, ...children) => ({tag, attrs, children})};
   vm.createContext(ctx); vm.runInContext(refSource, ctx); return ctx;
 }
 test('snapshot file and artifact references have no opening action', () => {
   const ctx = referenceContext(true);
   for (const ref of [{kind:'file', path:'docs/a.md'}, {kind:'file', path:'/local/a.md', local:true}, {kind:'artifact', ticket:'t_other01', name:'a.md'}]) {
-    const row = ctx.referenceRow({refs:[ref]}, ref, true);
+    const row = ctx.refRow({refs:[ref]}, ref);
     assert.equal(row.children[0].tag, 'span');
     assert.equal(row.children[0].attrs['data-action'], undefined);
   }
@@ -69,11 +69,11 @@ test('snapshot file and artifact references have no opening action', () => {
 test('live local files stay text, project files use stored indices and tickets resolve current titles', () => {
   const ctx = referenceContext(false);
   const ref = {kind:'file', path:'docs/a.md'};
-  const row = ctx.referenceRow({id:'t_abcdef', refs:[{}, ref]}, ref, false);
+  const row = ctx.refRow({id:'t_abcdef', refs:[{}, ref]}, ref);
   assert.equal(row.children[0].attrs['data-n'], 2);
   assert.equal(row.children[0].attrs['data-action'], 'ref-preview');
-  assert.equal(ctx.referenceRow({refs:[ref]}, {...ref, local:true}, false).children[0].tag, 'span');
-  const ticket = ctx.referenceRow({refs:[]}, {kind:'ticket', ticket:'t_other01'}, false);
+  assert.equal(ctx.refRow({refs:[ref]}, {...ref, local:true}).children[0].tag, 'span');
+  const ticket = ctx.refRow({refs:[]}, {kind:'ticket', ticket:'t_other01'});
   assert.equal(ticket.children[0].attrs.href, '#ticket/t_other01');
   assert.match(JSON.stringify(ticket), /Current title/);
   assert.match(JSON.stringify(ticket), /Review/);
@@ -133,6 +133,18 @@ test('ticket search matches title, key, owner and note; Mine excludes agents', (
   ctx.window = {DashHelpers:{}};
   const linked = ctx.ticketParents([{id:'p', children:['a','b']}, {id:'a'}, {id:'b', parent:'other'}]);
   assert.equal(linked[1].parent, undefined); assert.equal(linked[2].parent, 'other');
+});
+
+// ORCH-5782: people remember what came out, not the title. The same words as search_text in orch/ticketsearch.py.
+test('ticket search finds the words of a result, an outcome, a task and its proof', () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(ticketsSource.slice(ticketsSource.indexOf('function filterTickets'), ticketsSource.indexOf('function filteredTickets')), ctx);
+  const items = [{id:'a', title:'October sales', summary:'Sales up 8%, two new customers.', outcome:{changed:'The chart shows margins'}},
+    {id:'b', title:'Trip', description:'By train', checklist:[null, {text:'Call them', evidence:[null, {type:'note', ref:'Linde agreed'}, {type:'command', ref:'pytest -q', text:'42 passed'}, {type:'file', ref:'x', title:'Offer', summary:'Moved to Friday'}]}]},
+    {id:'c', title:'Bare', checklist:null, outcome:null}];
+  for (const [query, ids] of [['Two New customers', ['a']], ['margins', ['a']], ['linde', ['b']], ['42 passed', ['b']], ['offer', ['b']], ['friday', ['b']], ['call them', ['b']], ['train', ['b']], ['pytest -q', []], ['42', ['b']], ['4', []], ['8', ['a']]]) {
+    assert.deepEqual(Array.from(ctx.filterTickets(items, query, false), t => t.id), ids, query);
+  }
 });
 
 // ORCH-58: typing the number (58, ORCH-58, #58) finds that ticket and only that one; 58 is not ORCH-158.
@@ -218,6 +230,20 @@ test('an add-on page keeps its own slow word, shown only on its page; the worksp
   ctx.slowNote('state', null);
   assert.equal(slow.children[0].children[1].children[0], 'Insights is slow');
 });
+test('the page says which part still loads, and since when an old copy is (ORCH-6428)', () => {
+  const {ctx} = pageContext();
+  const at = '2026-12-27T21:14:00Z';
+  assert.equal(ctx.lateNote([]), null);
+  assert.equal(ctx.lateNote(undefined), null, 'an older copy says nothing');
+  const one = ctx.lateNote([{part:'settings', words:'Settings', since:at}]);
+  assert.equal(one.word, 'Still loading: Settings');
+  assert.match(one.title, /What you see there is from .+\. The rest of the page is up to date\./);
+  assert.equal(ctx.lateNote([{part:'logins', words:'Logins', since:null}, {part:'signins', words:'Logins', since:null}, {part:'runs', words:'Helpers at work', since:null}]).word,
+    'Still loading: Logins and 1 more');
+  const whole = ctx.lateNote([{part:'all', words:'', since:at}]);
+  assert.equal(whole.word, 'Loading new changes');
+  assert.match(whole.title, /^The page is from \S/);
+});
 test('while offline the Start and Try again buttons are off and come back with the connection', () => {
   const {ctx, connection} = pageContext();
   connection.replaceChildren = (...c) => { connection.children = c; };
@@ -281,6 +307,30 @@ test('a failed status save restores the card and says so', async () => {
   assert.equal(ctx.toasts.at(-1).kind, 'error');
   assert.equal(ctx.toasts[0].removed, true);
 });
+// ORCH-5893: Done by hand before the merge asks once, for one ticket and for many
+test('Done before the pull request is merged asks once: Mark Done anyway or nothing changes', async () => {
+  const ctx = moveContext(async () => ({ok:true})), asked = [];
+  ctx.clean = x => String(x);
+  let click = false;
+  ctx.button = (label, cls, fn) => ({label, fn});
+  ctx.dialog = title => { let closed; const d = {addEventListener:(_, f) => { closed = f; }, append:(...k) => { asked.push([title, JSON.stringify(k)]); }, showModal:() => { if (click) go.fn(); closed(); }};
+    let go; return {d, actions:{append:b => { go = b; }}}; };
+  ctx.window.orch.close = () => {};
+  ctx.h = (tag, attrs, ...kids) => ({tag, attrs, kids, addEventListener() {}, remove() {}});
+  ctx.ticketsWord = n => n + ' tickets';
+  Object.assign(ctx.state.tickets[0], {key:'PIL-1', unmerged:{count:1, text:'pull request #12 is not merged yet'}});
+  await ctx.moveTicket('t1', 'done');
+  assert.equal(ctx.state.tickets[0].status, 'review', 'Cancel leaves it');
+  assert.equal(asked[0][0], 'Mark Done before the merge?');
+  assert.match(asked[0][1], /Pull request #12 is not merged yet\. Nobody looks after the merge once the ticket is Done\./);
+  click = true;
+  await ctx.moveTicket('t1', 'done');
+  assert.equal(ctx.state.tickets[0].status, 'done'); assert.equal(asked.length, 2);
+  const u = {count:1, text:'pull request #12 is not merged yet'};
+  assert.match(ctx.unmergedWords([{id:'a', key:'A-1', status:'review', unmerged:u}, {id:'b', key:'A-2', status:'review'}]), /^1 ticket has a pull request that is not merged yet: A-1\. /);
+  assert.match(ctx.unmergedWords([1, 2, 3, 4].map(n => ({id:'t' + n, key:'A-' + n, status:'review', unmerged:u}))), /^4 tickets have a pull request that is not merged yet: A-1, A-2, A-3 and 1 more\. /);
+  assert.equal(ctx.unmergedWords([{id:'b', status:'review'}]), '');
+});
 test('Undo moves the ticket back', async () => {
   const ctx = moveContext(async () => ({ok:true}));
   await ctx.moveTicket('t1', 'done');
@@ -325,6 +375,43 @@ test('a lane move sends the wait date or the replacing ticket, and Undo restores
   await new Promise(r => setTimeout(r, 10));
   assert.deepEqual(sent.at(-1).data, {status:'waiting', waiting_on:{kind:'time', until}});
   assert.deepEqual(JSON.parse(JSON.stringify(ctx.state.tickets[1].waiting_on)), {kind:'time', until});
+});
+// ORCH-5706: the page may patch only a time, an outside wait or a question; every other wait is set with ticket.wait.
+test('Undo of a move sets every wait of the ticket again, in order, and says which ticket it could not put back', async () => {
+  const plain = x => JSON.parse(JSON.stringify(x)), PR = 'https://github.com/o/r/pull/7';
+  const TIME = {kind:'time', until:'2030-01-07T08:00:00Z'}, A = {kind:'ticket', ref:'t_aaaaaa', on:'review', at:'2026-12-24T08:00:00Z'};
+  const undo = async (waiting_on, waits, answer = () => ({ok:true})) => {
+    const sent = [];
+    const ctx = moveContext(async (op, body) => { sent.push([op, plain(body())]); return answer(op, sent.length); });
+    ctx.state.tickets = [{id:'t1', key:'ORCH-7', status:'waiting', revision:3, waiting_on, ...(waits ? {waits} : {})}];
+    await ctx.moveTicket('t1', 'open');
+    await ctx.toasts[0].undo.listeners.click();
+    await new Promise(r => setTimeout(r, 10));
+    return {sent:sent.slice(1), ctx};
+  };
+  let r = await undo(A);
+  assert.deepEqual(r.sent, [['ticket.wait', {ticket:'t1', on:'t_aaaaaa', event:'review'}]]);
+  assert.equal(r.ctx.state.tickets[0].status, 'waiting');
+  r = await undo({...A, workspace:'ws_abcdef0123'});
+  assert.deepEqual(r.sent, [['ticket.wait', {ticket:'t1', on:'t_aaaaaa', event:'review', workspace:'ws_abcdef0123'}]]);
+  r = await undo({kind:'pr', ref:PR});
+  assert.deepEqual(r.sent, [['ticket.wait', {ticket:'t1', kind:'pr', on:PR}]]);
+  // several: the time first (a patch), the others added to it
+  r = await undo(TIME, [A, {kind:'pr', ref:PR}, {kind:'external', ref:'the shop calls'}, TIME]);
+  assert.deepEqual(r.sent.map(([op, a]) => [op, a.data || a]), [['ticket.patch', {status:'waiting', waiting_on:TIME}],
+    ['ticket.wait', {ticket:'t1', on:'t_aaaaaa', event:'review', also:true}], ['ticket.wait', {ticket:'t1', kind:'pr', on:PR, also:true}],
+    ['ticket.wait', {ticket:'t1', kind:'external', on:'the shop calls', also:true}]]);
+  // its own question last: the other waits stay beside it
+  r = await undo({kind:'question', ref:'q1'}, [A]);
+  assert.deepEqual(r.sent.map(([op, a]) => [op, a.data?.waiting_on?.ref || a.on]), [['ticket.wait', 't_aaaaaa'], ['ticket.patch', 'q1']]);
+  // refused (the other ticket is Done meanwhile): back in Backlog, and the notice names the ticket
+  r = await undo(A, null, (op) => op === 'ticket.wait' ? {ok:false, text:'ORCH-1 is in Review already.'} : {ok:true});
+  assert.equal(r.ctx.state.tickets[0].status, 'open');
+  assert.deepEqual([r.ctx.toasts.at(-1).kind, r.ctx.toasts.at(-1).text], ['error', 'ORCH-7 could not be put back as it was. ORCH-1 is in Review already.']);
+  // a wait no page can set (a start orch holds): said, nothing sent
+  r = await undo({kind:'external', ref:'the helper did not start', start:true});
+  assert.deepEqual(r.sent, []);
+  assert.match(r.ctx.toasts.at(-1).text, /^ORCH-7 could not be put back as it was\. What it waited for cannot be set again from here\./);
 });
 // ORCH-235: Done on an epic whose sub-tickets are still open asks once ("Mark Done anyway" or Cancel); with all
 // sub-tickets finished it moves at once.

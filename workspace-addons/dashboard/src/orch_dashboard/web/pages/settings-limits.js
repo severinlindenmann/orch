@@ -11,13 +11,15 @@ const SL_SWITCH_WHO = {person:'Only you turn this on', stricter:'Only you turn t
 const slMinutes = v => v < 60 ? v + ' min' : v % 1440 === 0 ? (v / 1440) + (v === 1440 ? ' day' : ' days') : v % 60 === 0 ? (v / 60) + (v === 60 ? ' hour' : ' hours') : v + ' min';
 // key: n name, say one line, o the choices (num), w the words of a value, sw on/off values (switch), pick [value, words]
 const SL = {
-  'workflow.prepare_daily_limit': {n:'Tickets prepared per day', say:'Stops “Prepare tickets when I save” after this many in one day.', o:[0, 5, 10, 20, 30, 50, 100], w:v => v === 0 ? 'Off' : String(v)},  // 0 = none prepared at all, not no limit
+  'workflow.prepare_daily_limit': {n:'Tickets prepared per day', say:'Stops preparing after this many in one day.', o:[0, 5, 10, 20, 30, 50, 100], w:v => v === 0 ? 'Off' : String(v)},  // 0 = none prepared at all, not no limit
   // ORCH-4530 (owner pick A): one number for everything orch starts by itself, the budget start included
-  'workspace.auto_max': {n:'Helpers working at once', say:'orch starts no more helpers on its own while this many work, yours counted too. Your own Start always goes.', o:[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]},
+  'workspace.auto_max': {n:'Helpers working at once', say:'orch starts no more helpers on its own while this many work, yours counted too. Your own Start always goes.', o:[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]},
   'workspace.background_max': {n:'Background tasks', say:'How many small background tasks run at once. They wait while this computer is busy.', o:[1, 2, 3, 4, 6, 8, 12, 16]},
   'workspace.helpers_priority': {n:'Helpers give way to other programs', say:'When the computer is full, this workspace’s helpers and all they start get the processor last. Counts for helpers that start from now on.', sw:['low', 'normal']},
   'workspace.live_idle_minutes': {n:'Close a quiet live session after', say:'Time without anything happening before a live session closes.', o:[10, 15, 30, 60, 120, 240, 480, 1440], w:slMinutes},
-  'workflow.dispatcher': {n:'Start waiting tickets by budget', say:'orch starts To do tickets on its own, up to the number above, and slower while the week’s budget goes too fast.', sw:['on', 'off']},
+  // ORCH-5017: one name per setting, the same on Tickets > Queue (pages/queue.js) and in docs/wording.md
+  'workflow.budget_cap_percent': {n:'Use of the weekly budget', say:'orch starts no new ticket by itself once this much of the week is used.', o:[50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100], w:v => 'up to ' + v + ' %'},
+  'workflow.dispatcher': {n:'Start tickets by themselves', say:'orch starts To do tickets on its own, up to Helpers working at once, and slower while the week’s budget goes too fast.', sw:['on', 'off']},
   'github.merge_per_hour': {n:'Merges', o:[5, 10, 20, 30, 60, 120]},
   'github.pr_per_hour': {n:'Pull requests', o:[5, 10, 20, 30, 60, 120]},
   'github.comment_per_hour': {n:'Comments', o:[5, 10, 20, 30, 60, 120]},
@@ -33,7 +35,7 @@ const SL = {
   'diag.report_tickets': {n:'Problem reports become tickets', say:'A saved problem report opens a ticket, so a helper looks into it.', sw:['on', 'off']},
   // Notifications: what your phone is told about (orch.notify)
   'notify.questions': {n:'Questions that wait for me', say:'A question a helper asked you.', sw:['on', 'off']},
-  'notify.budget': {n:'Budget nearly used', say:'Usage’s warning when an account runs out soon or every account is at its limit.', sw:['on', 'off']},
+  'notify.budget': {n:'Budget nearly used', say:'Usage’s warning when an account runs out soon or every account is full or at its stop.', sw:['on', 'off']},
   'notify.logins': {n:'Logins that run out', say:'A login, connection or key a helper needs stops working or ends soon.', sw:['on', 'off']},
   'notify.quiet': {n:'Quiet hours', say:'Nothing is sent then, except a login that runs out today. One summary follows.'},
 };
@@ -41,8 +43,13 @@ const slRule = (settings, key) => array(settings?.setting_rules).find(r => r && 
 const slBusy = key => snapshot || settingsBusy.has('set:' + key);
 // The value shown: the one being saved, else the one in force.
 const slNow = (settings, key) => settingsPending.has('set:' + key) ? settingsPending.get('set:' + key) : slRule(settings, key)?.value;
+// ORCH-4802: a page that says once, at its top, who may change its rows (`slSaid`) repeats it on no row; a row with
+// another rule still says so.
+let slSaid = null;
+function slUnder(rule, build) { slSaid = rule; try { return build(); } finally { slSaid = null; } }
 function slWho(settings, key, isSwitch = false) {
   const r = slRule(settings, key);
+  if (r && r.rule === slSaid) return null;
   const words = isSwitch && SL_SWITCH_WHO[r?.rule] ? SL_SWITCH_WHO[r.rule] : SL_WHO[r?.rule] || '';
   return words ? settingsText('p', {className:'meta', 'data-key':'set-who-' + key}, words) : null;
 }
@@ -64,39 +71,64 @@ function slSwitch(settings, key) {
   return [h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'),
     h('button', {type:'button', className:'switch', role:'switch', 'aria-label':d.n, 'aria-checked':on, 'data-action':'setting-switch', 'data-setting':key, 'data-key':'set-switch-' + key, disabled:slBusy(key)})];
 }
-// One row: name, what it does, who may change it, and its control (a switch or a list of numbers).
-function slRow(settings, key, extra = null) {
+// One row: name, what it does, who may change it, and its control (a switch or a list of numbers). Limits says who
+// may change its rows once, in its first line (ORCH-5017): its rows pass who = false.
+function slRow(settings, key, extra = null, who = true) {
   if (!slRule(settings, key)) return null;
   const d = SL[key];
   return h('div', {className:'card-row', 'data-key':'set-row-' + key},
-    h('div', {className:'grow'}, h('h3', {}, d.n, ' ', settingsSaving('set:' + key)), d.say ? settingsText('p', {className:'meta'}, d.say) : null, slWho(settings, key, !!d.sw), extra),
+    h('div', {className:'grow'}, h('h3', {}, d.n, ' ', settingsSaving('set:' + key)), d.say ? settingsText('p', {className:'meta'}, d.say) : null, who ? slWho(settings, key, !!d.sw) : null, extra),
     d.sw ? slSwitch(settings, key) : slSelect(settings, key));
 }
 const slCard = (key, rows) => { const shown = rows.filter(Boolean); return shown.length ? h('div', {className:'card', 'data-key':'settings-card-' + key}, shown) : null; };
 
-// ---- Limits: every cap in one place.
-// Helpers working at once (ORCH-4530): the one number, the line of what it means right now, and the budget start under it.
+// ---- Limits: every cap in one place, in three cards (ORCH-5017): Helpers, Money, This computer. Each setting has
+// the name Tickets > Queue uses for its quick control, and both pages send the same commands.
+const slLimitRow = (settings, key, extra = null) => slRow(settings, key, extra, false);
+// Helpers: the number orch starts by itself (ORCH-4530) with the line of what it means right now, the hard limit
+// for every start (Never more than, settings.js), and the switch that lets orch start tickets.
 function slHelpersCard(settings) {
   const now = settings?.helpers_now;
   const line = now && typeof now.line === 'string' ? settingsText('p', {'data-key':'set-helpers-now'}, now.line) : null;
-  return slCard('helpers', [slRow(settings, 'workspace.auto_max', line), slRow(settings, 'workflow.dispatcher')]);
+  const busy = !/computer is busy|Monitor:/.test(now?.line || '') && typeof state === 'object' && window.DashHelpers.computerBusy(state?.needs);  // the line may say it already
+  const hint = busy ? settingsText('p', {className:'meta', 'data-key':'set-helpers-busy'}, busy) : null;
+  return slCard('helpers', [slLimitRow(settings, 'workspace.auto_max', [line, hint]), neverMoreRow(settings), slLimitRow(settings, 'workflow.dispatcher'), slIdle(settings, 'workflow.dispatcher', 'Nothing starts by itself')]);
+}
+// ORCH-5761: the switch is on and nothing here does what it says: one row under it, with the way out
+function slIdle(settings, key, say) {
+  const on = slNow(settings, key) === true || slNow(settings, key) === 'on';
+  const line = on && typeof switchIdle === 'function' ? switchIdle(settings, settings?.passes_run, [key], say, 'set-idle-' + key) : null;
+  return line ? h('div', {className:'card-row'}, h('div', {className:'grow'}, line)) : null;
+}
+// Money: how much of the week orch uses, where each account stops, and preparing new tickets beside its daily cap.
+// Where each subscription stops is set in one place, Change rules on the Usage page (owner, ORCH-4914): the row links
+// there and holds no field. Only while the Usage add-on is on.
+function slStopsRow(settings) {
+  if (snapshot || !array(settings?.addons).some(a => a.name === 'usage' && a.active)) return null;
+  return h('div', {className:'card-row', 'data-key':'set-row-stops'},
+    h('div', {className:'grow'}, h('h3', {}, 'Where each account stops'),
+      settingsText('p', {className:'meta', 'data-key':'set-stops-line'}, 'Which one helpers use first, and where each one stops taking new helpers, is set on the Usage page with Change rules.')),
+    h('a', {className:'btn outline sm', href:'#addon/usage', 'data-key':'settings-stops-link'}, 'Open Usage'));
+}
+function slMoneyCard(settings) {
+  const b = settings?.budget;
+  const used = b && Number.isFinite(b.used) ? settingsText('p', {'data-key':'set-budget-line'}, b.used + ' % of this week used, ' + b.word + '.') : null;
+  return slCard('money', [slLimitRow(settings, 'workflow.budget_cap_percent', used), slStopsRow(settings),
+    typeof prepareRow === 'function' ? prepareRow(settings) : null, slLimitRow(settings, 'workflow.prepare_daily_limit')]);
 }
 function slGithubCard(settings) {
   const keys = ['github.merge_per_hour', 'github.pr_per_hour', 'github.comment_per_hour', 'github.other_per_hour'].filter(k => slRule(settings, k));
   if (settings?.pull_requests !== true || !keys.length) return null;
   return h('div', {className:'card', 'data-key':'settings-card-github'},
     h('div', {className:'card-row'}, h('div', {className:'grow'}, h('h3', {}, 'Writes to GitHub per hour'),
-      settingsText('p', {className:'meta'}, 'Helpers wait for a free slot when they reach one of these.'), slWho(settings, keys[0]))),
+      settingsText('p', {className:'meta'}, 'Helpers wait for a free slot when they reach one of these.'))),
     keys.map(k => h('div', {className:'card-row', 'data-key':'set-row-' + k}, h('div', {className:'grow'}, h('span', {}, SL[k].n, ' ', settingsSaving('set:' + k))), slSelect(settings, k))));
 }
 function settingsLimitsPage(settings) {
-  return [settingsText('p', {className:'meta'}, 'Every cap in one place. A helper may lower these; only you raise them.'),
-    budgetCard(settings),
-    slHelpersCard(settings),
-    // a hard limit set before (ORCH-4530): shown only while it is set, so it can be taken off; new ones are set in the terminal
-    Number.isInteger(settings?.live_max) ? helpersAtOnceCard(settings) : null,
-    slCard('limits', ['workflow.prepare_daily_limit', 'workspace.background_max', 'workspace.helpers_priority', 'workspace.live_idle_minutes'].map(k => slRow(settings, k))),
-    slGithubCard(settings)];
+  return [settingsText('p', {className:'meta', 'data-key':'set-limits-who'}, 'Every cap in one place. A helper may lower these; only you raise them.'),
+    namedSection('limits-helpers', 'Helpers', slHelpersCard(settings)),
+    namedSection('limits-money', 'Money', slMoneyCard(settings)),
+    namedSection('limits-computer', 'This computer', slCard('limits', ['workspace.background_max', 'workspace.helpers_priority', 'workspace.live_idle_minutes'].map(k => slLimitRow(settings, k))), slGithubCard(settings))];
 }
 
 // ---- Safety rules: what no helper may ever touch. Only a person changes these.
@@ -133,19 +165,24 @@ function slIosRow(settings) {
   return h('div', {className:'card-row', 'data-key':'set-row-' + key},
     h('div', {className:'grow'}, h('h3', {}, d.n, ' ', settingsSaving('set:' + key)), settingsText('p', {className:'meta'}, d.say), slWho(settings, key)), pick);
 }
-function settingsSafetyPage(settings) {
-  return [settingsText('p', {className:'meta'}, 'What no helper may ever touch, whatever else you allow.'),
-    slCard('safety', [slMachinesRow(settings), slIosRow(settings)])];
+// ORCH-4899 (the owner's pick A): both rules matter only for software work, so they sit in one closed line that names
+// them, with how many machines are protected. The page keeps an open line open when it draws again (app.js, details).
+function slSoftwareFold(settings) {
+  const machines = slMachinesRow(settings), ios = slIosRow(settings), rows = [machines, ios].filter(Boolean);
+  if (!rows.length) return null;
+  const n = machines ? array(slNow(settings, 'workspace.protected_machines')).length : 0;
+  const names = [machines ? (n ? n + ' protected machine' + (n === 1 ? '' : 's') : 'protected machines') : '', ios ? 'iPhone app builds' : ''].filter(Boolean);
+  return h('details', {className:'plan-group space-notes-fold', 'data-key':'settings-card-safety'},
+    h('summary', {className:'plan-group-h', 'data-key':'settings-safety-software'}, h('h2', {}, 'For software projects'),
+      settingsText('span', {className:'meta'}, rows.length + (rows.length === 1 ? ' rule: ' : ' rules: ') + names.join(', ')), h('span', {className:'chev', 'aria-hidden':'true'})),
+    rows);
 }
-
-// ---- Budget for this workspace (Limits): read only, the week as the budget start paces it; set in Usage.
-function budgetCard(settings) {
-  const b = settings?.budget, usage = typeof shFind === 'function' ? shFind(settings, 'usage') : null;
-  const where = usage && array(settings?.addons).includes(usage) && usage.active ? h('a', {className:'btn outline sm', href:addonSettingsPlace(usage.name), 'data-key':'set-budget-change'}, 'Change in Usage') : null;
-  const line = b && Number.isFinite(b.used) ? b.used + ' % of this week’s budget used, ' + b.word + '.' : 'Each account has its own limit.';
-  return h('div', {className:'card', 'data-key':'settings-card-budget'}, h('div', {className:'card-row', 'data-key':'set-row-budget'},
-    h('div', {className:'grow'}, h('h3', {}, 'Budget for this workspace'), settingsText('p', {'data-key':'set-budget-line'}, line),
-      settingsText('p', {className:'meta'}, 'Set per account in Usage. Helpers may only propose a change.')), where));
+function settingsSafetyPage(settings) {
+  // "already ask" is true only while Do risky things says Asks first
+  const asks = settings?.permissions !== 'full';
+  return [settingsText('p', {className:'meta'}, 'What no helper may ever touch, whatever else you allow.'),
+    h('p', {'data-key':'settings-safety-say'}, 'Nothing to set here for most workspaces. ', asks ? 'Helpers already ask before anything that cannot be undone.' : null),
+    slSoftwareFold(settings)];
 }
 
 // ---- Model for each kind of work (Your helper): a rule per kind; a person's model on a ticket still wins.
@@ -153,6 +190,11 @@ const SL_MODEL_KEYS = ['small_bug', 'bug', 'small_feature', 'feature', 'draft', 
 function modelKindsCard(settings) {
   const keys = SL_MODEL_KEYS.filter(k => slRule(settings, k));
   if (!keys.length) return null;
+  // ORCH-4891: the helper chosen here takes no model (a person's own command, or a tool without a model choice): one line, the start panel's words
+  if (array(settings?.agents).some(a => a?.chosen === true && a.models === false)) {
+    return namedSection('models', 'Model for each kind of work', h('div', {className:'card', 'data-key':'settings-card-models'},
+      h('div', {className:'card-row'}, settingsText('p', {className:'meta', 'data-key':'set-models-own'}, 'This tool uses its own model.'))));
+  }
   return namedSection('models', 'Model for each kind of work', h('div', {className:'card', 'data-key':'settings-card-models'},
     h('div', {className:'card-row'}, h('div', {className:'grow'},
       settingsText('p', {className:'meta'}, 'A model you pick on a ticket comes first, then this list, then orch’s guess from the ticket. A helper may still move its own ticket up, with a reason.'),
@@ -166,20 +208,23 @@ function askWhenCard(settings) {
   const a = settings?.ask_when;
   if (!a || !Array.isArray(a.lines)) return null;
   const busy = snapshot || settingsBusy.has('askwhen');
-  const body = slAskEditing && !snapshot
+  // ORCH-5451: a file that is there but cannot be read is named, never shown as orch's default list; Save would be refused, so no Edit
+  const bad = typeof a.unreadable === 'string' && a.unreadable;
+  const body = bad ? settingsText('p', {'data-key':'set-ask-unreadable'}, 'orch cannot read .orch/ask-when.md: ' + bad + '. Helpers read that file themselves, so orch’s default list does not count.')
+    : slAskEditing && !snapshot
     ? h('div', {className:'stack', 'data-key':'set-ask-edit'},
       h('textarea', {className:'input', rows:String(Math.max(5, a.lines.length + 1)), 'aria-label':'When helpers ask you, one rule per line', 'data-key':'set-ask-text'}, a.lines.join('\n')),
       settingsText('p', {className:'meta'}, 'One rule per line. Other text in the file stays as it is.'),
       h('div', {className:'acts'}, settingsText('button', {type:'button', className:'btn sm primary', 'data-action':'ask-when-save', 'data-key':'set-ask-save', disabled:busy}, 'Save'),
         settingsText('button', {type:'button', className:'btn sm ghost', 'data-action':'ask-when-cancel', 'data-key':'set-ask-cancel'}, 'Cancel')))
     : h('ul', {className:'stack', 'data-key':'set-ask-list'}, a.lines.map(l => settingsText('li', {}, l)));
+  const reset = a.own && !a.by_hand ? settingsText('button', {type:'button', className:'btn ghost sm', 'data-action':'ask-when-reset', 'data-key':'set-ask-reset', disabled:busy}, 'Back to orch’s default list') : null;
   return namedSection('ask-when', 'When helpers ask you', h('div', {className:'card', 'data-key':'settings-card-ask-when'},
-    h('div', {className:'card-row'}, h('div', {className:'grow'},
-      settingsText('p', {className:'meta', 'data-key':'set-ask-whose'}, a.own ? 'Your list. Helpers ask you before a step that is:' : 'orch’s default list. Helpers ask you before a step that is:'),
+    h('div', {className:'card-row' + (bad ? ' ad-row' : '')}, h('div', {className:'grow'},
+      settingsText('p', {className:'meta', 'data-key':'set-ask-whose'}, bad ? 'Your own list, but it cannot be shown here.' : a.own ? 'Your list. Helpers ask you before a step that is:' : 'orch’s default list. Helpers ask you before a step that is:'),
       body, settingsText('p', {className:'meta'}, 'Only you. A helper may only propose a line.'), settingsSaving('askwhen')),
-      slAskEditing || snapshot ? null : h('div', {className:'acts'},
-        settingsText('button', {type:'button', className:'btn outline sm', 'data-action':'ask-when-edit', 'data-key':'set-ask-open', disabled:busy}, 'Edit'),
-        a.own ? settingsText('button', {type:'button', className:'btn ghost sm', 'data-action':'ask-when-reset', 'data-key':'set-ask-reset', disabled:busy}, 'Back to orch’s default list') : null))));
+      snapshot ? null : bad ? reset : slAskEditing ? null : h('div', {className:'acts'},
+        settingsText('button', {type:'button', className:'btn outline sm', 'data-action':'ask-when-edit', 'data-key':'set-ask-open', disabled:busy}, 'Edit'), reset))));
 }
 function askWhenEdit(on) { slAskEditing = on; render(); document.querySelector(on ? '[data-key="set-ask-text"]' : '[data-key="set-ask-open"]')?.focus(); }
 async function askWhenSave() {
@@ -279,8 +324,12 @@ function quietRow(settings) {
       q ? settingsText('span', {className:'meta'}, 'to') : null, q ? sel('to', q[1], hours) : null));
 }
 function settingsNotifyPage(settings) {
+  return slUnder('person', () => slNotifyParts(settings));
+}
+function slNotifyParts(settings) {
   const rows = SL_NOTIFY_KEYS.map(k => slRow(settings, k)).filter(Boolean);
   return [
+    rows.length ? settingsText('p', {className:'meta', 'data-key':'set-notify-who'}, 'Only you change these.') : null,
     rows.length ? namedSection('notify-what', 'Tell me about', h('div', {className:'card'}, ...rows, notifyWhere(settings))) : null,
     slRule(settings, 'notify.quiet') ? h('div', {className:'stack', 'data-key':'settings-section-notify-quiet'}, h('div', {className:'card'}, quietRow(settings))) : null,
   ];

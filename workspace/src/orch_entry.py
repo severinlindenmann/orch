@@ -219,10 +219,37 @@ def _record_hook(argv: list[str]) -> int:
         dog.cancel()
 
 
-def is_work_check_hook(argv: list[str]) -> bool:
-    """`orch work-check --hook <tool>`: the tool's prompt and stop hook. It only adds a reminder line, so
-    while orch updates it prints nothing and exits 0 (ORCH-3068): exit 3 showed a hook error each turn."""
-    return argv[:1] == ["work-check"] and "--hook" in argv
+def is_tool_hook(argv: list[str]) -> bool:
+    """`orch work-check --hook <tool>` (the tool's prompt and stop hook) and `orch protected-check --hook
+    <tool>` (its before-command hook): both end with exit 0 always. While orch updates they print nothing
+    and exit 0 (ORCH-3068, ORCH-5598): exit 3 showed a hook error each turn. Copied into the stand-in."""
+    return argv[:1] in (["work-check"], ["protected-check"]) and "--hook" in argv
+
+
+NOT_FINISHED = "orch is still updating or its last update did not finish. Try again in a moment; "
+
+PUT_BACK = "The last update did not finish, so orch is the version before again."
+
+
+def put_back_unfinished() -> bool:
+    """orch does not start and no update runs: an update was cut off (power loss, killed) before the new orch
+    had shown that it starts. The version before still lies beside it, with the code that puts it back
+    (orch.keepold; ORCH-6576). True: it is back. Copied into the stand-in."""
+    helper = Path(sys.prefix + ".orch-backup-bin") / "keepold.py"
+    if not helper.is_file():
+        return False
+    import runpy
+
+    try:
+        return runpy.run_path(str(helper))["put_back_unfinished"](sys.prefix) is True
+    except Exception:  # noqa: BLE001 - then the caller says what to do
+        return False
+
+
+def run_again(argv: list[str]):
+    """The same command with the orch that is back. The words go to stderr: stdout stays the command's own."""
+    print(PUT_BACK, file=sys.stderr, flush=True)
+    os.execv(sys.executable, [sys.executable, "-I", "-P", "-m", "orch", *argv])
 
 
 STAND_IN_MAIN = """
@@ -235,16 +262,17 @@ def main():
             return 2
         sys.stderr.write("orch: nothing was recorded.\\n")
         return 0
-    if argv[:1] == ["work-check"] and "--hook" in argv:  # a tool's reminder hook: silent, never an error
+    if is_tool_hook(argv):  # a tool's reminder or before-command hook: silent, never an error
         return 0
     text = "orch is still updating, try again in a moment."
     try:  # the same line as orch_entry while the finisher holds the marker: its step and time (ORCH-4096)
         homes = home_candidates()
         if any(updating(home) for home in homes):
             text = still_updating(homes)
-        else:  # no update runs, yet orch's files are missing: say what to do (R8.4)
-            text = "orch is still updating or its last update did not finish. "
-            text += "Try again in a moment; " + REINSTALL
+        else:  # no update runs, yet orch's files are missing: put them back or say what to do (R8.4)
+            if put_back_unfinished():
+                run_again(argv)
+            text = NOT_FINISHED + REINSTALL
     except Exception:  # noqa: BLE001 - the stand-in never shows a traceback
         pass
     sys.stderr.write(text + "\\n")
@@ -274,6 +302,8 @@ STAND_IN_PARTS = (
     home_candidates,
     alive,
     updating,
+    put_back_unfinished,
+    run_again,
 )
 
 
@@ -287,13 +317,14 @@ def stand_in_source() -> str:
     head = (
         f'"""orch\'s stand-in while a reinstall replaces orch ({STAND_IN_TAG})."""\n'
         "import os\nimport stat\nimport sys\nimport time\nfrom pathlib import Path\n\n"
-        f"MAX_AGE = {MAX_AGE!r}\nREINSTALL = {reinstall!r}\n\n\n"
+        f"MAX_AGE = {MAX_AGE!r}\nREINSTALL = {reinstall!r}\n"
+        f"NOT_FINISHED = {NOT_FINISHED!r}\nPUT_BACK = {PUT_BACK!r}\n\n\n"
     )
-    parts = [inspect.getsource(f) for f in (*STAND_IN_PARTS, is_record_hook)]
+    parts = [inspect.getsource(f) for f in (*STAND_IN_PARTS, is_record_hook, is_tool_hook)]
     return head + "\n\n".join(parts) + STAND_IN_MAIN
 
 
-STAND_IN_TAG = "orch_entry stand-in v5; no package owns it"
+STAND_IN_TAG = "orch_entry stand-in v7; no package owns it"
 STAND_IN_PTH = "zz-orch-stand-in.pth"
 
 
@@ -367,6 +398,25 @@ def refuse_updating(argv: list[str], text: str) -> int:
     return 3
 
 
+def half_installed(e: Exception) -> bool:
+    """orch's own files do not fit together: an update was stopped while uv replaced them, and uv may still
+    be at work although the marker's process is gone (ORCH-4916). Only an error about orch's own modules and
+    files, and only in orch's uv tool folder: a source checkout keeps its traceback."""
+    if not (Path(sys.prefix) / "uv-receipt.toml").is_file():
+        return False
+
+    def own(name) -> bool:
+        return isinstance(name, str) and name.split(".")[0] in ("orch", "orch_ui")
+
+    if isinstance(e, ImportError):
+        return own(e.name)
+    if isinstance(e, AttributeError):  # a new module next to an old one
+        return isinstance(e.obj, type(sys)) and own(e.obj.__name__)
+    if isinstance(e, FileNotFoundError) and isinstance(e.filename, (str, os.PathLike)):
+        return (Path(__file__).resolve().parent / "orch") in Path(e.filename).resolve().parents
+    return False
+
+
 def main():
     ensure_stand_in()
     argv = sys.argv[1:]
@@ -374,13 +424,27 @@ def main():
         return _record_hook(argv)
     homes = home_candidates()
     if any(updating(home) for home in homes):
-        if is_work_check_hook(argv):
+        if is_tool_hook(argv):
             return 0
         # a tool's hook never waits (the tool call would hang); everything else waits out the short swap
         limit = 0.0 if "--hook" in argv else wait_limit()
         tell = "--json" not in argv and sys.stderr.isatty()
         if not wait_out(homes, limit, tell):
             return refuse_updating(argv, still_updating(homes))
-    from orch.cli import main as cli_main
+    cli_main = None
+    try:
+        from orch.cli import main as cli_main
 
-    return cli_main()
+        return cli_main()
+    except Exception as e:
+        half = half_installed(e)
+        if not half and (cli_main is not None or is_tool_hook(argv)):
+            raise
+        if is_tool_hook(argv):
+            return 0
+        if put_back_unfinished():
+            run_again(argv)
+        if not half:
+            raise
+        again = REINSTALL_WIN if sys.platform == "win32" else REINSTALL_POSIX
+        return refuse_updating(argv, NOT_FINISHED + again)

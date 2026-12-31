@@ -1,4 +1,4 @@
-"""The ONE reader for a file inside a ticket's folder (.orch/tickets/<id>/<folder>/<name>).
+"""The ONE reader for a file inside a ticket's folder (.orch/tickets/<id>/<folder>/<name>) or a space's files.
 
 Used wherever a file a person or an agent could have tampered with is read and shown or sent (the phone view
 of proof files, the dashboard's Artifacts tab). The rules are enforced here and nowhere else:
@@ -15,6 +15,7 @@ of proof files, the dashboard's Artifacts tab). The rules are enforced here and 
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import stat
@@ -51,6 +52,15 @@ def read_ticket_file(root: Path, tid: str, folder: str, name, max_bytes: int) ->
     return _read_parts(root, head, parts, max_bytes)
 
 
+def read_space_file(root: Path, sid: str, name, max_bytes: int) -> bytes | None:
+    """The bytes of .orch/spaces/<sid>/files/<name> (a to-do's file), by the same rules. The caller checked
+    `sid` and `name` (spaces._file)."""
+    parts = _parts(name)
+    if parts is None or len(parts) != 1 or _parts(sid) != [sid]:
+        return None
+    return _read_parts(root, [".orch", "spaces", sid, "files"], parts, max_bytes)
+
+
 def open_file_ref(root: Path, path: str, max_bytes: int) -> bytes | None:
     """Read a project file without following symlinks or exposing orch/git state."""
     parts = _parts(path)
@@ -75,6 +85,46 @@ def file_ref_ok(root: Path, path) -> bool:
         if cur.is_symlink():
             return False
     return not _inside_orch(root, cur)
+
+
+def parts_inside(path: Path, *folders: Path) -> tuple[Path, tuple[str, ...]] | None:
+    """The first of `folders` that `path` leads through and the parts below it, None when it leads through
+    none. Followed one link at a time, so a link from outside into the workspace counts; a folder is known by
+    what it is on the disk, not by its spelling (other letters on a Mac)."""
+    at, *todo = Path(os.path.abspath(path)).parts
+    for _ in range(1000):
+        for folder in folders if todo else ():
+            with contextlib.suppress(OSError):
+                if os.path.samefile(at, folder):
+                    return folder, tuple(todo)
+        if not todo:
+            return None
+        step = os.path.join(at, todo.pop(0))
+        if os.path.islink(step):
+            step, *more = Path(os.path.abspath(os.path.join(at, os.readlink(step)))).parts
+            todo = [*more, *todo]
+        at = step
+    return None  # links in a circle: nothing opens it
+
+
+def helpers_place(path: Path, root: Path) -> tuple[Path, tuple[str, ...]] | None:
+    """With the helper sandbox on: the folder limited helpers write in that `path` leads through (this
+    workspace, its tickets' copies of projects, or their test folders ~/.orch-test/<ticket>-... and
+    ~/orch-wt/<ticket>-...) and the parts below it. A helper may have put a link there
+    to a file that is closed to it, so such a file is read without following any. Else None."""
+    from orch import sandbox, worktrees
+
+    if not sandbox.any_on(root):
+        return None
+    copies = worktrees.copies_dir(root)
+    own = [Path.home() / d for d in (".orch-test", "orch-wt")]  # as sandbox_macos opens them (_COPIES)
+    return parts_inside(path, Path(root), *([copies] if copies else []), *own)
+
+
+def read_unlinked(folder: Path, parts: tuple[str, ...], max_bytes: int) -> bytes | None:
+    """A file a person named, `parts` below `folder`: no link is followed. Any name goes, orch's own folders
+    too (a ticket's evidence); what may leave is the caller's check."""
+    return _read_parts(folder, list(parts[:-1]), [parts[-1]], max_bytes)
 
 
 def _inside_orch(root: Path, p: Path) -> bool:

@@ -28,6 +28,10 @@ actions (refused in plain words otherwise):
 | `{"programs": <pattern>, "started_by": "orch" \| "anyone", "ticket": <t_...>}` | `count`, `memory_gb`, `cpu_pct`, `oldest_min`, `leftover` | tell, suggest (`"offer": "stop"` or `"lower"`), lower, stop |
 | `{"service": <name>}` | `down` | tell, suggest |
 
+`when.and` (optional) names a second number of the same target with its own threshold and clear level, e.g.
+`{"metric": "load_per_core", "over": 1.0, "for": "5m", "clear": 0.8, "and": {"metric": "cpu_pct", "over": 70, "clear": 50}}`:
+the rule counts only while both are past their thresholds, and clears as soon as either is back on its safe side.
+
 `computer` is `this` (default), `others` or the name of a computer added with `orch monitor computer add`; on other
 computers a rule watches the computer or its disks and only tells or suggests.
 
@@ -42,7 +46,7 @@ counted per ticket: "more than 2" means more than 2 of one run.
 | tells or suggests | any | `on` | at once |
 | stops programs its own ticket's helper started (`watch.ticket` = its own ticket, `started_by` orch) | the helper of that ticket (the default for a helper's stop rule) | `on` | at once: `allowed_by` = `own run: <helper> <time>` |
 | slows down programs its own ticket's helper started (`lower`) | the helper of that ticket | `on` | at once, as above |
-| cleans `test-homes`, `pytest-temp` or `vm-run-logs` (finished runs' throwaway folders) | any helper with a ticket | `on` | at once, as above |
+| cleans `test-homes`, `pytest-temp` or `vm-run-logs` (finished runs' throwaway folders), or `orch-data` (orch's own old data, which the core also cleans once a day) | any helper with a ticket | `on` | at once, as above |
 | stops or slows down programs of other runs (`orch monitor rule add ... --any-ticket`) or cleans another entry | a helper | `trying` | only the person: the card on the helper's ticket, the Monitor page, or `orch monitor rule on` in their own terminal |
 | may stop or slow down programs helpers did not start (`wide: true`, `started_by: anyone`) | never a helper (`orch monitor rule wide <id>` is a person's act) | `trying` | only the person |
 | holds new helper starts | never a helper; built-in rules only | | |

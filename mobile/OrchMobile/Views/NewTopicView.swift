@@ -9,6 +9,8 @@ struct NewTopicScreen: View {
     @AppStorage(NewTopicRules.lastWorkspaceKey) private var lastUsed = ""
     var workspaceId: String?
     var asSheet = false
+    /// Where the new chat opens. nil = in Workspaces; the Tickets tab opens it in its own stack (ORCH-6217).
+    var open: ((ChatRoute) -> Void)? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -28,6 +30,7 @@ struct NewTopicScreen: View {
     private var selected: WorkspaceSummary? {
         model.workspaceSummaries.first { $0.id == selectedId } ?? model.workspaceSummaries.first
     }
+    private var noWorkspace: String { model.hiddenWorkspaces.isEmpty ? "Add a workspace first." : WorkspaceSwipeRules.allHidden + " Show one first, at the end of Workspaces." }
     private var name: String { selected.map { WorkspaceAlias.name(for: $0.workspace) } ?? "a workspace" }
 
     var body: some View {
@@ -44,7 +47,7 @@ struct NewTopicScreen: View {
             }
         }
         .background(Theme.bg.ignoresSafeArea()).foregroundStyle(Theme.text)
-        .navigationTitle(asSheet || mode != .home ? "" : "New topic").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(asSheet || mode != .home ? "" : "New ticket").navigationBarTitleDisplayMode(.inline)
         .presentationBackground(Theme.surface).presentationDragIndicator(.visible)
         .sensoryFeedback(.success, trigger: success)
         .task {
@@ -76,7 +79,7 @@ struct NewTopicScreen: View {
             VStack(spacing: 20) {
                 header
                 if ids.count > 1 { tileRow } else if selected != nil { Text("To \(name)").themeFont(17, .semibold).frame(maxWidth: .infinity, alignment: .leading) }
-                if selected == nil { Text("Add a workspace first.").themeFont(15).foregroundStyle(Theme.muted) }
+                if selected == nil { Text(noWorkspace).themeFont(15).foregroundStyle(Theme.muted) }
                 else {
                     reviewSwitch
                     Button { Task { await startRecording() } } label: {
@@ -103,7 +106,7 @@ struct NewTopicScreen: View {
     }
     private var header: some View {
         HStack {
-            Text("New topic").themeFont(22, .semibold).accessibilityAddTraits(.isHeader)
+            Text("New ticket").themeFont(22, .semibold).accessibilityAddTraits(.isHeader)
             Spacer()
             if asSheet { ShellCloseButton { dismiss() } }
         }
@@ -119,29 +122,41 @@ struct NewTopicScreen: View {
         let shown = NewTopicRules.tiles(ids: ids, preferred: lastUsed.isEmpty ? workspaceId : lastUsed, selected: selected?.id)
         return VStack(alignment: .leading, spacing: 8) {
             Text("To").themeFont(13, .semibold).foregroundStyle(Theme.muted)
-            HStack(spacing: 8) {
-                ForEach(shown, id: \.self) { id in
-                    if let summary = model.workspaceSummaries.first(where: { $0.id == id }) { tile(summary) }
-                }
-                if NewTopicRules.hasMore(count: ids.count) {
-                    Button { morePicking = true } label: {
-                        VStack(spacing: 6) {
-                            Image(systemName: "ellipsis").themeFont(20).frame(width: 40, height: 40)
-                            Text("More").themeFont(13).lineLimit(2)
-                        }.frame(maxWidth: .infinity, minHeight: 88).background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-                            .foregroundStyle(Theme.text)
-                    }.buttonStyle(PressStyle()).accessibilityIdentifier("nt-more")
-                }
+            // Side by side while every word fits; with large letters one under the other, so no name breaks inside a word.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { tiles(shown, row: false) }
+                VStack(spacing: 8) { tiles(shown, row: true) }
             }
         }
     }
-    private func tile(_ summary: WorkspaceSummary) -> some View {
+    @ViewBuilder private func tiles(_ shown: [String], row: Bool) -> some View {
+        ForEach(shown, id: \.self) { id in
+            if let summary = model.workspaceSummaries.first(where: { $0.id == id }) { tile(summary, row: row) }
+        }
+        if NewTopicRules.hasMore(count: ids.count) {
+            Button { morePicking = true } label: {
+                tileShape(row: row) { Image(systemName: "ellipsis").themeFont(20).frame(width: 40, height: 40) } name: {
+                    if row { Text("More").themeFont(13) } else { Text("More").themeFont(13).fixedSize() }
+                }.background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+                    .foregroundStyle(Theme.text)
+            }.buttonStyle(PressStyle()).accessibilityIdentifier("nt-more")
+        }
+    }
+    @ViewBuilder private func tileShape<Mark: View, Name: View>(row: Bool, @ViewBuilder mark: () -> Mark, @ViewBuilder name: () -> Name) -> some View {
+        if row {
+            HStack(spacing: 12) { mark(); name(); Spacer(minLength: 0) }.padding(.horizontal, 12).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        } else {
+            VStack(spacing: 6) { mark(); name() }.padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 88)
+        }
+    }
+    private func tile(_ summary: WorkspaceSummary, row: Bool) -> some View {
         let on = summary.id == selected?.id, label = WorkspaceAlias.name(for: summary.workspace)
         return Button { choose(summary.id) } label: {
-            VStack(spacing: 6) {
-                WorkspaceBadge(name: label, icon: summary.workspace.icon, color: summary.workspace.color, size: 40)
-                Text(label).themeFont(13, .semibold).lineLimit(2).multilineTextAlignment(.center)
-            }.padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 88)
+            tileShape(row: row) { WorkspaceBadge(name: label, icon: summary.workspace.icon, color: summary.workspace.color, size: 40) } name: {
+                if row { Text(label).themeFont(13, .semibold).lineLimit(LargeLetters.lines(label)).minimumScaleFactor(0.5).multilineTextAlignment(.leading) }
+                else { WholeWords(text: label, size: 13) }
+            }
                 .background(on ? Theme.brand.opacity(0.14) : Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(on ? Theme.brand : .clear, lineWidth: 2))
                 .foregroundStyle(Theme.text)
@@ -165,15 +180,22 @@ struct NewTopicScreen: View {
                 }
                 reviewSwitch
                 Text("Start something with \(name).").themeFont(13).foregroundStyle(Theme.muted)
-                if selected == nil { Text("Add a workspace first.").themeFont(15).foregroundStyle(Theme.muted) }
+                if selected == nil { Text(noWorkspace).themeFont(15).foregroundStyle(Theme.muted) }
                 ModelMessage()
             }.padding(16).padding(.top, asSheet ? 8 : 0)
         }
         // The field sits on the keyboard, like in a chat (owner 29 Nov: no empty space between the two; draft A screen 15).
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Composer(target: selected.map { .newTopic(workspace: $0.id) }, placeholder: "Message…", autoFocus: true,
-                     reply: .constant(nil), onSent: { remember(); opened() }, fieldId: "topic-field", sendId: "topic-start", humanReview: humanReview)
-                .padding(.horizontal, 16).padding(.vertical, 8).background(Theme.bg)
+            VStack(spacing: 0) {
+                Composer(target: selected.map { .newTopic(workspace: $0.id) }, placeholder: "Message…", autoFocus: true,
+                         reply: .constant(nil), onSent: { remember(); opened() }, fieldId: "topic-field", sendId: "topic-start", humanReview: humanReview)
+                if selected != nil {
+                    Button { Task { await startRecording() } } label: {
+                        Text("Talk instead").themeFont(15, .semibold).foregroundStyle(Theme.muted)
+                            .frame(minWidth: 120, minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(PressStyle()).accessibilityIdentifier("nt-talk")
+                }
+            }.padding(.horizontal, 16).padding(.vertical, 8).background(Theme.bg)
         }
     }
     private var reviewSwitch: some View {
@@ -238,11 +260,20 @@ struct NewTopicScreen: View {
     /// workspace acks, the chat turns into the real topic in place. Back goes to the workspace.
     private func opened() {
         guard let ws = selected?.id else { return }
-        model.path = NewTopicRules.pathAfterSend(workspace: ws, topics: model.workspaceSummaries.first { $0.id == ws }?.topics ?? [])
+        let path = NewTopicRules.pathAfterSend(workspace: ws, topics: model.workspaceSummaries.first { $0.id == ws }?.topics ?? [])
+        if let open, let chat = path.last { open(chat) } else { model.path = path }
         if asSheet { dismiss() }
     }
 }
 
+
+/// How many lines a name on a full-width row may take: one long word shrinks on its one line, words break between them.
+enum LargeLetters {
+    static func lines(_ name: String) -> Int {
+        let words = name.split(whereSeparator: \.isWhitespace)
+        return words.contains { $0.count > 14 } ? 1 : max(1, min(words.count, 3))
+    }
+}
 
 /// "Send to": every workspace as a big tile, one tap picks and closes.
 private struct WorkspaceGridPicker: View {
@@ -250,6 +281,7 @@ private struct WorkspaceGridPicker: View {
     let select: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var letters
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
@@ -260,13 +292,13 @@ private struct WorkspaceGridPicker: View {
                 Spacer()
             }
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: letters.isAccessibilitySize ? 1 : 2), spacing: 12) {
                     ForEach(model.workspaceSummaries) { summary in
                         let on = summary.id == selectedId, label = WorkspaceAlias.name(for: summary.workspace)
                         Button { select(summary.id); dismiss() } label: {
                             VStack(spacing: 8) {
                                 WorkspaceBadge(name: label, icon: summary.workspace.icon, color: summary.workspace.color, size: 48)
-                                Text(label).themeFont(15, .semibold).lineLimit(2).multilineTextAlignment(.center)
+                                Text(label).themeFont(15, .semibold).lineLimit(LargeLetters.lines(label)).minimumScaleFactor(0.5).multilineTextAlignment(.center)
                             }.padding(8).frame(maxWidth: .infinity, minHeight: 120)
                                 .background(on ? Theme.brand.opacity(0.14) : Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(on ? Theme.brand : .clear, lineWidth: 2))
@@ -290,15 +322,15 @@ private struct ShellWorkspacePicker: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(model.workspaceSummaries.filter { query.isEmpty || WorkspaceAlias.name(for: $0.workspace).localizedCaseInsensitiveContains(query) }) { summary in
+                ForEach(model.workspaceSummaries.filter { SearchWords(query).isEmpty || SearchWords(query).match(WorkspaceAlias.name(for: $0.workspace)) }) { summary in
                     Button {
                         select(summary.id); dismiss()
                     } label: {
                         HStack(spacing: 12) {
-                            WorkspaceBadge(name: WorkspaceAlias.name(for: summary.workspace), icon: summary.workspace.icon, color: summary.workspace.color, lastSeen: .some(summary.workspace.lastSeen))
+                            WorkspaceBadge(name: WorkspaceAlias.name(for: summary.workspace), icon: summary.workspace.icon, color: summary.workspace.color, lastSeen: .some(model.lastSeen(of: summary.id)))
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(WorkspaceAlias.name(for: summary.workspace)).themeFont(17, .semibold)
-                                PresenceLine(lastSeen: summary.workspace.lastSeen)
+                                PresenceLine(lastSeen: model.lastSeen(of: summary.id))
                             }
                             Spacer()
                             if selectedId == summary.id { Image(systemName: "checkmark").foregroundStyle(Theme.brand) }

@@ -21,6 +21,7 @@ import contextlib
 import json
 import os
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -33,6 +34,8 @@ _streams = threading.BoundedSemaphore(MAX_STREAMS)
 _TID = re.compile(r"^t_[a-z0-9]{4,32}$")
 EVENTS = frozenset({"hello", "control", "tabs", "frame", "clear", "event", "beat", "end"})
 _GEN = re.compile(r"^[0-9a-f]{16}$")
+# a site's name or address, never something that reads as an option of the command
+_SITE = re.compile(r"^[^-\s/][^\s/]{0,252}$")
 ACTIONS = frozenset({"take", "renew", "cancel"})
 MAX_FRAME_SIDE = 4000
 NOT_ON = "The browser add-on is not turned on in this workspace."
@@ -82,7 +85,10 @@ def state(root: Path, ref: str) -> dict:
         st = json.loads((d / "state.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {"open": False}
-    if st.get("state") == "ready" and (d / "channel.json").exists():
+    if not isinstance(st, dict):
+        return {"open": False}
+    # a killed broker leaves "ready" behind: open only while its process runs, as the list says it (listing)
+    if st.get("state") == "ready" and (d / "channel.json").exists() and _alive(st.get("pid")):
         return {"open": True, "generation": str(st.get("generation", ""))[:32]}
     return {"open": False, "why": str(st.get("why", ""))[:200]}
 
@@ -291,8 +297,8 @@ def person(root: Path, cmd: str, body: dict) -> tuple[int, str]:
 # same ones `orch browse sites` and `orch browse open` use); a helper's session never reaches these routes.
 SITES_BODY_MAX = 400 * 1024  # a pasted list of a few thousand addresses
 SITES_TICKETS_MAX = 50
+STAR = "*"  # "All sites", as in `orch browse sites add "*"`
 OPEN_MAX = 2048
-NOT_PERSONS = "Only a person changes the allowed sites."
 
 
 def _part(name: str):
@@ -313,16 +319,83 @@ def _ticket_status(root: Path, tid: str) -> str:
     return str(doc.get("status") or "") if isinstance(doc, dict) else "missing"
 
 
+def _switch(paths, root: Path, tid: str | None) -> bool:
+    """Is "All sites" on in this one list? An older browse add-on has no such switch."""
+    own = getattr(paths, "own_switch", None)
+    return bool(own and own(root, tid)[0])
+
+
+def signins(root: Path) -> dict:
+    """GET /api/browse/signins: {"on", "shared", "locked", "sites"} of the workspace's one browser (ORCH-4537).
+    shared False: this computer has none (Windows). locked: it is off and its logins are kept, so only all of
+    them can be forgotten (ORCH-4538). No sites key when they cannot be read, so the page says so."""
+    if not _on(root):
+        return {"on": False, "shared": False, "sites": []}
+    shared = _part("shared") if sys.platform in ("linux", "darwin") else None
+    if shared is None:
+        return {"on": True, "shared": False, "sites": []}
+    out = {"on": True, "shared": True, "locked": bool(locked(root))}
+    try:
+        return {**out, "sites": shared.signed_in(root)}
+    except Exception:  # noqa: BLE001 - busy, or a file the browser is writing: the next look reads again
+        return out
+
+
+def signins_forget(root: Path, body: dict, orch_bin: str | None = None) -> tuple[int, str]:
+    """POST /api/browse/signins {site, all} (the person's session): one site, or every one. The add-on's own command,
+    run as the person."""
+    import subprocess
+
+    from . import actions
+
+    site, every = body.get("site"), body.get("all")
+    if not _on(root):
+        return 404, NOT_ON
+    if (
+        not isinstance(site, str)
+        or not isinstance(every, bool)
+        or every == bool(site)  # exactly one of the two
+        or (site and not _SITE.match(site))
+    ):
+        return 400, "That request could not be read."
+    if not orch_bin:
+        return 409, "The orch command is not available here."
+    argv = [*actions.argv0(orch_bin), "browse", "signins", "forget", "--all" if every else site, "--json"]
+    try:
+        r = actions._run(
+            argv,
+            check=False,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=120,  # the browser may have to start first
+            env=actions.human_env(root, orch_bin),
+        )
+    except subprocess.TimeoutExpired:
+        return 409, "That took too long. Look at the list again in a minute."
+    except (OSError, actions.Unavailable) as e:
+        return 409, str(e)[:160] or "The orch command could not be started."
+    lines = (r.stdout or r.stderr or "").strip().splitlines()
+    if r.returncode == 0:
+        with contextlib.suppress(ValueError, KeyError, IndexError, TypeError):
+            return 200, json.dumps({"sites": list(json.loads(lines[-1])["sites"])})
+    return 409, (lines[0] if lines else "That did not work.").removeprefix("Refused: ")[:200]
+
+
 def sites(root: Path) -> dict:
-    """GET /api/browse/sites: {"on", "workspace": [site], "tickets": [{ticket, title, sites}], "error"?}. The
-    workspace's list holds for every ticket; a ticket's own extra sites are listed while the ticket is open
-    (not done or dropped). A site on both lists is shown once, as the workspace's."""
+    """GET /api/browse/sites: {"on", "locked", "all", "workspace": [site], "tickets": [{ticket, title, sites, all}],
+    "error"?}. locked: a person has locked mode on (ORCH-4538), so the list counts for helpers; null where the computer
+    has no shared browser and the list always counts. all: a person has "All sites" on (ORCH-6376), for every ticket or
+    for that one; the lists are kept and rest. The workspace's list holds for every ticket; a ticket's own extra sites
+    are listed while the ticket is open (not done or dropped). A site on both lists is shown once, as the workspace's."""
     paths = _part("paths")
     if paths is None or not _on(root):
-        return {"on": False, "workspace": [], "tickets": []}
-    out: dict = {"on": True, "workspace": [], "tickets": [], "max": paths.MAX_SITES}
+        return {"on": False, "locked": None, "all": False, "workspace": [], "tickets": []}
+    out: dict = {"on": True, "locked": locked(root), "all": False, "workspace": [], "tickets": []}
+    out["max"] = paths.MAX_SITES
     try:
         out["workspace"] = paths.load_workspace_sites(root)
+        out["all"] = _switch(paths, root, None)
     except (ValueError, OSError):
         out["error"] = "The workspace's site list is damaged, so no page opens until it is fixed."
     held = set(out["workspace"])
@@ -338,20 +411,42 @@ def sites(root: Path) -> dict:
             continue
         try:
             own = [s for s in paths.load_ticket_sites(root, f.stem) if s not in held]
+            every = _switch(paths, root, f.stem)
         except (ValueError, OSError):
             continue
-        if own:
-            out["tickets"].append({"ticket": f.stem, "title": _title(root, f.stem), "sites": own})
+        if own or every:
+            row = {"ticket": f.stem, "title": _title(root, f.stem), "sites": own, "all": every}
+            out["tickets"].append(row)
         if len(out["tickets"]) >= SITES_TICKETS_MAX:
             break
     return out
+
+
+def locked(root: Path) -> bool | None:
+    """Is locked mode on? None: it changes nothing on this computer (no shared browser), or an older browse add-on."""
+    real, shared = _part("realbrowser"), _part("shared")
+    if real is None or not hasattr(shared, "locked") or not real.supported():
+        return None
+    return shared.locked(root)
+
+
+def locked_change(root: Path, body: dict, orch_bin: str | None = None) -> tuple[int, str]:
+    """POST /api/browse/locked {on} (the person's session): `orch browse locked on|off --by <person>`, the one way it
+    is switched. On answers when the shared browser has ended."""
+    if not _on(root) or locked(root) is None:
+        return 404, NOT_ON
+    if not isinstance(body.get("on"), bool):
+        return 400, "That request could not be read."
+    trouble = _browse_cli(root, orch_bin, ["locked", "on" if body["on"] else "off"], timeout=180)
+    return (409, trouble) if trouble else (200, json.dumps({"locked": locked(root)}))
 
 
 def sites_change(root: Path, body: dict, orch_bin: str | None = None) -> tuple[int, str]:
     """POST /api/browse/sites {scope: "workspace" | "ticket", ticket, add, remove, check} (the person's session).
     add: a pasted text or a list of entries; remove: stored names. check true only reads the paste: what would be
     stored, what the stored name of an entry is when it differs ("*.20min.ch" is 20min.ch), what cannot be a
-    site and why, and how many are on the list already. Without check the same reading is saved, unless an
+    site and why, and how many are on the list already. "*" alone, added or removed, is the switch "All sites"
+    (ORCH-6376); in a paste it is said as "all": true. Without check the same reading is saved, unless an
     entry was refused (nothing is half added). The save is the add-on's own command (`orch browse sites ... --by
     <person>`, run as the person like every other action), so there is one write path and it is written down in the
     rules log."""
@@ -387,24 +482,22 @@ def sites_change(root: Path, body: dict, orch_bin: str | None = None) -> tuple[i
 
 
 def _sites_cli(root: Path, orch_bin: str | None, tid: str | None, verb: str, names: list[str]) -> str | None:
-    """`orch browse sites [--ticket <id> | --workspace] add|remove -` as the person, the sites on stdin. None when
-    it worked, else one plain sentence."""
+    """`orch browse sites [--ticket <id> | --workspace] add|remove -`, the sites on stdin."""
+    args = ["sites", *(["--ticket", tid] if tid else ["--workspace"]), verb, "-"]
+    return _browse_cli(root, orch_bin, args, "\n".join(names) + "\n")
+
+
+def _browse_cli(
+    root: Path, orch_bin: str | None, args: list[str], stdin: str = "", timeout: int = 60
+) -> str | None:
+    """`orch browse <args>` as the person. None when it worked, else one plain sentence."""
     import subprocess
 
     from . import actions
 
     if not orch_bin:
         return "The orch command is not available here."
-    argv = [
-        *actions.argv0(orch_bin),
-        "browse",
-        "sites",
-        *(["--ticket", tid] if tid else ["--workspace"]),
-        verb,
-        "-",
-        "--by",
-        actions.actor(root),
-    ]
+    argv = [*actions.argv0(orch_bin), "browse", *args, "--by", actions.actor(root)]
     try:
         r = actions._run(
             argv,
@@ -412,8 +505,10 @@ def _sites_cli(root: Path, orch_bin: str | None, tid: str | None, verb: str, nam
             cwd=root,
             capture_output=True,
             text=True,
-            input="\n".join(names) + "\n",
-            timeout=60,
+            encoding="utf-8",  # orch reads and writes UTF-8; Windows would use its code page
+            errors="replace",
+            input=stdin,
+            timeout=timeout,
             env=actions.human_env(root, orch_bin),
         )
     except subprocess.TimeoutExpired:
@@ -443,6 +538,7 @@ def _sites_save(
         "refused": read["refused"][:200],
         "refused_count": len(read["refused"]),
         "repeats": read["repeats"],
+        "all": bool(read.get("all")),
         "saved": False,
     }
     if not check and not read["refused"]:
@@ -450,9 +546,12 @@ def _sites_save(
         after = sorted((set(current) | set(new)) - gone)
         if len(after) > paths.MAX_SITES:
             return 409, f"A list holds at most {paths.MAX_SITES} sites. Remove some first."
-        gone_now = sorted(gone & set(current))
+        gone_now = sorted(gone & set(current)) + (
+            [STAR] if STAR in gone and _switch(paths, root, tid) else []
+        )
+        more = [*new, STAR] if read.get("all") else new
         # taking out first: when the second step fails, the list is only narrower, never wider than asked
-        for verb, names in (("remove", gone_now), ("add", new)):
+        for verb, names in (("remove", gone_now), ("add", more)):
             if names:
                 trouble = _sites_cli(root, orch_bin, tid, verb, names)
                 if trouble and verb == "add" and gone_now:
@@ -468,7 +567,8 @@ def _sites_save(
 
 
 def open_own(root: Path, address) -> tuple[int, str]:
-    """POST /api/browse/open {address} (O-20): a browser for the person, on the allowed sites only. It is the
+    """POST /api/browse/open {address} (O-20): a browser for the person, on the allowed sites only, or any site while
+    "All sites" is on. It is the
     browse add-on's own `open` under the person's own run (OWN_RUN, never a ticket), so the same network filter
     holds as for a helper and the workspace's list decides what opens; an address that is not on the list is
     refused here in plain words, before anything starts. Starting may take a moment (the add-on waits until the
@@ -481,14 +581,22 @@ def open_own(root: Path, address) -> tuple[int, str]:
     tid = OWN_RUN
     try:
         site = netcheck.norm_site(address)
-        allowed = paths.load_sites(root, tid)
+        allowed, every = paths.load_sites(root, tid), _switch(paths, root, None)
     except (ValueError, OSError) as e:
         return 409, f"That cannot open: {str(e)[:160]}."
-    if not allowed:
+    if not allowed and not every:
         return 409, "No site is allowed yet. Add one under Allowed sites first."
-    if not netcheck.site_allowed(site, allowed):
+    if not every and not netcheck.site_allowed(site, allowed):
         return 409, f"{site} is not on the allowed sites. Add it under Allowed sites first."
-    url = address.strip() if re.match(r"^https?://", address.strip(), re.IGNORECASE) else "https://" + site
+    typed = address.strip()
+    if re.match(r"^https?://", typed, re.IGNORECASE):
+        url = typed
+    else:
+        # no http(s):// in front: the site as stored, then the path and query as typed (ORCH-5654)
+        rest = re.search(
+            r"[/?#].*", re.sub(r"^[a-z][a-z0-9+.-]*://", "", typed, flags=re.IGNORECASE), re.DOTALL
+        )
+        url = "https://" + site + (rest.group(0) if rest else "")
     try:
         code, out = cli._browser(root, tid, "open", [url])
     except Exception as e:  # noqa: BLE001 - the add-on's own refusal says what to do (not downloaded, still starting)

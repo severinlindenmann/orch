@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-// Page smoke test (CI job `page-smoke`): loads EVERY screen of e2e/focus_insights_shots.cjs (SCREENS: the Insights
-// and dashboard screens) in headless Chromium at 1280 wide against its fixture server, and FAILS on:
+// Page smoke test (CI job `page-smoke`): loads EVERY screen of e2e/focus_insights_shots.cjs (SCREENS: the Work
+// part of Usage and the dashboard screens) in headless Chromium at 1280 wide against its fixture server, and FAILS on:
 //   - any console error or uncaught exception (pageerror),
 //   - any failed request (script, stylesheet, fetch) or HTTP status >= 400,
 // A page that throws at load must never reach develop (#525 lost holdText; nothing caught it).
 // Then it runs the UX checks of the master gallery (workspace/src/orch_ui/tests/ux_checks.cjs: self-test first, then
 // sideways scroll, target size, focus mark, reduced motion, text contrast), and the click-through of the new Focus
-// (e2e/focus_d/clickthrough.cjs: its ready steps at three widths), and the six dashboard browser tests plus the Insights retry test (e2e/dash_*.cjs, e2e/focus_insights_retry.cjs:
+// (e2e/focus_d/clickthrough.cjs: its ready steps at three widths), and the dashboard browser tests (e2e/dash_*.cjs:
 // Lessons, Run now, Allow script, Sync card, page health at 1280/1920/390/320, same numbers on every page, Live bar
-// room, Focus summary label after a reload). They run here
+// room, Focus summary label after a reload, the Work part of Usage). They run here
 // because the CI job `page-smoke` is the one that has Chromium. The dashboard click-throughs (every dashboard feature)
 // have their own job, `dashboard-clickthroughs` (they no longer fit in this job's 10 minutes).
 //
@@ -30,7 +30,7 @@ const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
 process.env.FOCUS_SHOTS_SETTLE_MS = process.env.FOCUS_SHOTS_SETTLE_MS || '2500';
 const FOCUS_PARTS = 2;
 const PARTS = ['all', 'pages', ...Array.from({ length: FOCUS_PARTS }, (_, i) => `focus-${i + 1}`)];
-const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'dash_live_room', 'dash_focus_summary_label', 'dash_more_below', 'focus_insights_retry'];
+const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'dash_live_room', 'dash_focus_summary_label', 'dash_more_below', 'dash_chat_read_once', 'dash_helper_row', 'dash_usage_work', 'dash_at_once'];
 
 const argv = process.argv.slice(2);
 const part = argv[0] === '--part' ? argv[1] : argv.length ? null : 'all';
@@ -125,8 +125,12 @@ async function screens() {
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/toast_room.cjs')]) !== 0) return false;
   at('More below on the page (ORCH-3527): the pill never lies on a Review card action, at 1280, 1440, 1920 and 390');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/more_below_page.cjs')]) !== 0) return false;
+  at('Review by keyboard (ORCH-5119): focus ring, focus after an answer, nothing focused under the answer bar, at 1280, 640x400 and 360');
+  if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/review_keyboard.cjs')]) !== 0) return false;
   at('Split card head (ORCH-3092): the title breaks no word beside wide controls, at 320, 390, 617, 1280 and 1920');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/card_head_split.cjs')]) !== 0) return false;
+  at('The shared components fit (ORCH-6513): nothing cut off or out of reach in the gallery, at 320, 390, 1280 and 1920');
+  if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/gallery_fits.cjs')]) !== 0) return false;
   at('Add-on menu icons (ORCH-2463): every allowed icon name draws');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/icons_draw.cjs')]) !== 0) return false;
   return true;
@@ -143,7 +147,7 @@ async function focus(shard) {
   return code === 0;
 }
 
-// The dashboard tests and the Insights retry test (node --test files). They find Playwright through PW_DIR: the global install of the job.
+// The dashboard tests (node --test files). They find Playwright through PW_DIR: the global install of the job.
 async function dashboard() {
   const PW_DIR = process.env.PW_DIR || execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim();
   const shots = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-e2e-'));

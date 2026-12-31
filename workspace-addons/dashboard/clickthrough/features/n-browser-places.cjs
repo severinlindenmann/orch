@@ -8,14 +8,34 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 module.exports = {
-  name: 'Browser page: ended today as a link, the quiet line on the ticket, the live view opens and hides',
+  name: 'Browser page: ended today as a link, the quiet line on the ticket, the live view opens and hides, Locked mode on and off',
   covers: ['page:ticket'],
-  async run({ page, open, reload, must, text, orch, workspace, addonOn, addonOff, until }) {
+  async run({ page, open, reload, must, text, orch, workspace, addonOn, addonOff, until, shot }) {
     await open('#home');
-    addonOn('browse');
+    await addonOn('browse');
     await until(s => (s.addons || []).some(a => a.dashboard?.panel === 'browser'), 'the Browser tab');
     await open('#addon/browse');
-    await page.getByText('No helper is using a browser right now').waitFor({ timeout: 30000 });
+    // Locked mode (ORCH-4538): on Linux and macOS a workspace has the shared browser, where every site opens; one switch gives each
+    // ticket a browser that only reads the listed sites. Anywhere else the list always counts and there is no switch.
+    await page.locator('[data-key="browse-sites-draft"]').waitFor({ timeout: 30000 });
+    const lock = page.getByRole('switch', { name: 'Locked mode' });
+    const locked = async on => {
+      await page.waitForFunction(v => document.querySelector('[data-key="browse-lock-switch"]')?.getAttribute('aria-checked') === v, String(on), { timeout: 60000 });
+      must(JSON.parse(orch('browse', 'locked', '--json')).locked === on, 'the command does not say locked mode is ' + (on ? 'on' : 'off'));
+    };
+    if (process.platform !== 'win32') {
+      await locked(false);
+      must(!/Which sites may helpers open/.test(await text()), 'the page asks for sites although every site opens');
+      if (shot) await shot('locked-off');
+      await lock.click();
+      await locked(true);
+      await reload();
+      await locked(true);
+      if (shot) await shot('locked-on');
+    } else must(!(await lock.count()), 'the switch shows on a computer without a shared browser');
+    // no site is allowed yet: the page asks for that first, and has no quiet line (ORCH-4802)
+    await page.getByText('Which sites may helpers open?').waitFor({ timeout: 30000 });
+    must(!(await page.getByText('No helper is using a browser right now').count()), 'the quiet line shows with no allowed site');
     must(!(await page.getByRole('button', { name: /Open the helper’s browser/ }).count()), 'a preview shows with no browser');
 
     const tid = JSON.parse(orch('ticket', 'new', 'Look up the opening hours of the bakery', '--json')).id;
@@ -39,6 +59,11 @@ module.exports = {
     await reload();
     must(!(await page.locator('.bview').count()), 'the live view came back after Hide and a reload');
     fs.rmSync(path.join(run, 'state.json'));
+    if (process.platform !== 'win32') {
+      await open('#addon/browse');
+      await lock.click();
+      await locked(false);
+    }
     await addonOff('browse');
   },
 };

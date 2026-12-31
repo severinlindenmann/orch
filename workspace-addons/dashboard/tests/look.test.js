@@ -167,8 +167,8 @@ test('without a relay the card shows and saves the workspace tags', async () => 
 test('Save sends the local fields, then proposes description and tags to the relay', async () => {
   const {L, click, type, acts} = cardEnv({service: 'relay', tags: ['a'], relay_name: 'Finance on relay', waiting: false}, {ws_name: 'Finance', ws_description: 'Old'});
   let text = textOf(L.profileCard());
-  assert.match(text, /Name on phone link: Finance on relay — set by the phone link owner/);
-  assert.match(text, /Live on phone link/);
+  assert.match(text, /Name on Relay: Finance on relay — set by the Relay owner/);
+  assert.match(text, /Live on Relay/);
   click('pf-edit');
   type('name', 'Finance 2'); type('description', 'New line'); type('tag', 'Money Stuff');
   click('tag-add');
@@ -181,7 +181,7 @@ test('Save sends the local fields, then proposes description and tags to the rel
     ['look.profile', {service: 'relay', description: 'New line', tags: ['a', 'money-stuff']}],
   ]);
   text = textOf(L.profileCard());
-  assert.match(text, /Waiting for phone link approval/);
+  assert.match(text, /Waiting for the Relay owner’s OK/);
   assert.match(text, /Proposed: “New line”/);
 });
 
@@ -281,4 +281,14 @@ test('a pending clear says what is proposed in words, not empty quotes', () => {
   assert.match(text, /Proposed: remove all tags/);
   assert.equal(text.includes('“”'), false);
   assert.equal(/Proposed tags: *$/.test(text), false);
+});
+
+// ORCH-6531: the × of a tag was a grey button of the browser, because no style knew its class
+test('the tags and their remove buttons have a style in the master library', async () => {
+  const {L, click} = cardEnv({icon: null, color: null, set_by: null}, {ws_name: '', ws_description: ''}, PROPOSAL);
+  await click('pf-suggest');
+  const x = all(L.profileCard()).find(e => e.attrs['data-lk'] === 'tag-del');
+  assert.equal(x.attrs['aria-label'], 'Remove bills');
+  const css = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  for (const name of ['lk-tags', x.attrs.class || x.attrs.className || x.className]) assert.ok(css.includes('.' + name + '{'), name + ' has no style');
 });

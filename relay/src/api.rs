@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 pub const MAX_BLOB: usize = 100 * 1024 * 1024;
-const MAX_JSON: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_JSON: usize = 2 * 1024 * 1024;
 
 pub fn router(app: AppState) -> Router {
     Router::new()
@@ -45,17 +45,33 @@ pub fn router(app: AppState) -> Router {
             "/mcp/client/:workspace/:server",
             get(crate::mcpclient::serve),
         )
+        .route(
+            "/mcp/return/:workspace/:server",
+            get(crate::mcpreturn::landing),
+        )
+        .route("/v1/mcp/returns", post(crate::mcpreturn::register))
+        .route(
+            "/v1/mcp/returns/:hash",
+            get(crate::mcpreturn::fetch).delete(crate::mcpreturn::remove),
+        )
+        // shared MCP servers (mcp-shared.md): the name is read from the address as it was sent
+        .route(
+            "/v1/mcp/shared/*server",
+            axum::routing::any(crate::mcpcall::route),
+        )
         .merge(crate::partners::router(app.clone()))
         .merge(app_routes())
         .route("/app/frame", get(app_frame))
         .route("/app/frame.js", get(app_frame_js))
         .route("/v1/whoami", get(whoami))
+        .route("/v1/connect", post(crate::connect::redeem))
         .route("/v1/me", axum::routing::patch(patch_me))
         .route(
             "/v1/me/signing-key",
             axum::routing::put(crate::signkeys::put),
         )
         .route("/v1/me/pins", axum::routing::put(crate::pins::put))
+        .route("/v1/me/spaces", axum::routing::put(crate::phonespaces::put))
         .route("/v1/me/web-app", axum::routing::put(put_web_app_veto))
         .route("/v1/me/signing-key/change", post(crate::signgate::change))
         .route(
@@ -108,6 +124,7 @@ pub fn router(app: AppState) -> Router {
         .merge(crate::subs::router())
         .merge(crate::signin::router())
         .merge(crate::mac::router())
+        .merge(crate::reach::router())
         .merge(icon_routes())
         .fallback(not_found_page)
         .layer(DefaultBodyLimit::max(MAX_JSON))
@@ -128,7 +145,7 @@ pub fn parse_body(b: &Bytes) -> Res<Value> {
     serde_json::from_slice(b).map_err(|e| invalid(format!("Body is not valid JSON: {e}")))
 }
 
-fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
+fn whoami_body(app: &AppState, c: &rusqlite::Connection, id: &str) -> Res<Value> {
     let mut card = c.query_row(
         &format!("SELECT {} FROM workspaces WHERE id=?1", store::WS_CARD_COLS),
         [id],
@@ -150,10 +167,13 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
     o.insert("pending".into(), store::pending(c, id));
     o.insert("phones".into(), n.into());
     o.insert("msg".into(), crate::msgv2::caps_or_v1(c, id));
+    o.insert("phone_asks".into(), store::phone_asks(c, id).into());
     o.insert("serves".into(), crate::feed::serves(c)?);
     o.insert("signing_key".into(), crate::signkeys::info(c, id));
     // ORCH-4140: whether the relay admin turned the web app on for it, and its own veto
-    o.insert("web_app".into(), crate::webapp::switch_json(c, id));
+    let mut web_app = crate::webapp::switch_json(c, id);
+    web_app["url"] = crate::admin::web_app_url(app).into();
+    o.insert("web_app".into(), web_app);
     o.insert(
         "signing_key_state".into(),
         crate::signgate::state_info(c, id),
@@ -165,7 +185,7 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
 async fn whoami(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
     let id = auth::workspace(&c, &h)?;
-    Ok(Json(whoami_body(&c, &id)?))
+    Ok(Json(whoami_body(&app, &c, &id)?))
 }
 
 /// `PATCH /v1/me`: a workspace proposes a new description and/or tags. Nothing changes until the owner approves
@@ -181,11 +201,12 @@ async fn put_web_app_veto(
     let Some(off) = v["off"].as_bool() else {
         return Err(invalid("`off` is true or false."));
     };
-    let r = {
+    let mut r = {
         let c = app.db.lock().unwrap();
         let ws = auth::workspace(&c, &h)?;
         crate::webapp::set_veto(&c, &app.key, &ws, off)?
     };
+    r["url"] = crate::admin::web_app_url(&app).into();
     app.notify.notify_waiters();
     Ok(Json(r))
 }
@@ -205,9 +226,31 @@ async fn patch_me(
         }
         let caps = crate::msgv2::parse_caps(caps)?;
         crate::msgv2::set_caps(&c, &me, &caps)?;
-        let mut out = whoami_body(&c, &me)?;
+        let mut out = whoami_body(&app, &c, &me)?;
         out["msg"] = caps;
         return Ok((StatusCode::OK, Json(out)));
+    }
+    // what this workspace answers when a phone asks (ORCH-5923): applied at once, on its own
+    if let Some(asks) = v.get("phone_asks") {
+        if v.as_object().is_some_and(|o| o.len() != 1) {
+            return Err(invalid(
+                "Send `phone_asks` on its own, not with other fields.",
+            ));
+        }
+        let asks: Vec<&str> = asks
+            .as_array()
+            .and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+            .ok_or_else(|| invalid("`phone_asks` must be a list of words, like [\"find\"]."))?;
+        // a word this relay does not know is left out: a newer orch may answer more
+        let asks: Vec<&str> = store::PHONE_ASKS
+            .into_iter()
+            .filter(|a| asks.contains(a))
+            .collect();
+        c.execute(
+            "UPDATE workspaces SET phone_asks=?2 WHERE id=?1",
+            params![me, json!(asks).to_string()],
+        )?;
+        return Ok((StatusCode::OK, Json(whoami_body(&app, &c, &me)?)));
     }
     if crate::look::is_look_body(&v) {
         // Icon and colour: applied at once, not pending (contracts/look.md).
@@ -234,7 +277,7 @@ async fn patch_me(
         if !peers.is_empty() {
             app.notify.notify_waiters();
         }
-        return Ok((StatusCode::OK, Json(whoami_body(&c, &me)?)));
+        return Ok((StatusCode::OK, Json(whoami_body(&app, &c, &me)?)));
     }
     let desc = match v.get("description") {
         None => None,
@@ -266,7 +309,7 @@ async fn patch_me(
         .as_ref()
         .is_none_or(|t| *t == store::parse_list(&cur_tags));
     if same_desc && same_tags {
-        let mut out = whoami_body(&c, &me)?;
+        let mut out = whoami_body(&app, &c, &me)?;
         out["status"] = "unchanged".into();
         return Ok((StatusCode::OK, Json(out)));
     }
@@ -286,7 +329,7 @@ async fn patch_me(
     if n == 0 {
         return Err(unauthorized());
     }
-    let mut out = whoami_body(&c, &me)?;
+    let mut out = whoami_body(&app, &c, &me)?;
     out["status"] = "pending".into();
     Ok((StatusCode::ACCEPTED, Json(out)))
 }
@@ -546,24 +589,79 @@ pub(crate) async fn not_found_page(uri: axum::http::Uri) -> Response {
     page(StatusCode::NOT_FOUND)
 }
 
+/// What the relay already holds under the id of a message a workspace sends.
+pub(crate) enum IdUse {
+    Free,
+    /// The same message of this workspace again.
+    Same,
+    /// Another sender's message.
+    Other,
+}
+
+impl IdUse {
+    /// ORCH-4843: said only after the message passed its own checks, so a workspace cannot probe which message ids
+    /// exist by sending to nobody (phones: ORCH-3731).
+    pub(crate) fn refuse_other(&self) -> Res<()> {
+        match self {
+            IdUse::Other => Err(conflict(ID_USED)),
+            _ => Ok(()),
+        }
+    }
+}
+
+const ID_USED: &str = "This message id was already used for another message.";
+
+/// `old` = digest and sender of the stored message with this id. This workspace's own id with other content is a
+/// `409` at once: it says nothing the workspace does not know.
+fn id_taken(old: Option<(String, String)>, digest: &str, me: &str) -> Res<IdUse> {
+    match old {
+        None => Ok(IdUse::Free),
+        Some((d, f)) if f == me && d == digest => Ok(IdUse::Same),
+        Some((_, f)) if f == me => Err(conflict(ID_USED)),
+        Some(_) => Ok(IdUse::Other),
+    }
+}
+
 async fn post_message(
     State(app): State<AppState>,
     h: HeaderMap,
     body: Bytes,
 ) -> Res<(StatusCode, Json<Value>)> {
-    let mut msg = parse_body(&body)?;
-    if msg["schema"] == crate::msgv2::SCHEMA_V2 {
-        return post_message_v2(app, h, msg).await;
+    let msg = parse_body(&body)?;
+    let me = {
+        // ORCH-4843: the minute's count and the room for messages, before anything is stored
+        let c = app.db.lock().unwrap();
+        let me = auth::workspace(&c, &h)?;
+        crate::wslimits::count_send(&app, &me)?;
+        crate::wslimits::messages_room(&app, &c, &me)?;
+        me
+    };
+    let done = if msg["schema"] == crate::msgv2::SCHEMA_V2 {
+        post_message_v2(app.clone(), h, msg).await
+    } else {
+        post_message_v1(app.clone(), h, msg).await
+    };
+    if matches!(done, Ok((StatusCode::CREATED, _))) {
+        crate::wslimits::messages_stored(&app, &me, body.len() as u64);
     }
+    done
+}
+
+/// `POST /v1/messages` with `orch.msg/1`.
+async fn post_message_v1(
+    app: AppState,
+    h: HeaderMap,
+    mut msg: Value,
+) -> Res<(StatusCode, Json<Value>)> {
     rules::clean_ticket_key(&mut msg);
-    let (stored, push) = {
+    let (stored, push, news) = {
         let c = app.db.lock().unwrap();
         let me = auth::workspace(&c, &h)?;
         if msg["from"].as_str() != Some(&me) {
             return Err(forbidden("`from` must be the authenticated workspace."));
         }
         // signed messages (ORCH-1201): the envelope is checked and taken out before the schema check
-        let gate = crate::signgate::check(&c, &me, &mut msg)?;
+        let checked = crate::signgate::check(&c, &me, &mut msg)?;
         rules::validate_schema(&msg).map_err(invalid)?;
         rules::check_update_title(&msg).map_err(invalid)?;
         let id = msg["id"].as_str().unwrap_or("").to_string();
@@ -575,22 +673,26 @@ async fn post_message(
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if matches!(gate, crate::signgate::Gate::Duplicate) {
+        if matches!(checked, crate::signgate::Gate::Duplicate) {
             return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
         }
-        if let Some((d, f)) = old {
-            if d == digest && f == me {
-                return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
-            }
-            return Err(conflict(
-                "This message id was already used for another message.",
-            ));
+        let taken = id_taken(old, &digest, &me)?;
+        if matches!(taken, IdUse::Same) {
+            return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
+        }
+        // ORCH-3386: to a partner's workspace: the link decides, and the text waits in the partner's outbox
+        if let Some(partner) =
+            crate::fedlinks::send(&app, &c, &me, &msg, &checked, &digest, &taken)?
+        {
+            crate::fed::wake(&app, &partner);
+            return Ok((StatusCode::CREATED, Json(json!({"id": id}))));
         }
         let mut stored = rules::authorize(&c, &app.key, &me, msg)?;
+        taken.refuse_other()?;
         if let crate::signgate::Gate::Signed {
             envelope,
             digest: sd,
-        } = gate
+        } = checked
         {
             // stored as is and handed to the receiver unchanged (an extra field of the payload)
             stored["envelope"] = envelope;
@@ -610,13 +712,15 @@ async fn post_message(
         if to_device(&stored) {
             store::note_phone_path(&c, &me, true); // ORCH-3183: an older workspace, not on the one feed
         }
+        let news = crate::news::kept(crate::news::note(&c, &stored));
         let push = pushed(&stored);
-        (stored, push)
+        (stored, push, news)
     };
     app.notify.notify_waiters();
     if push {
         crate::phone::push_soon(&app, &stored).await;
     }
+    push_news(&app, &news).await;
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
 }
 
@@ -642,12 +746,14 @@ async fn post_message_v2(
     h: HeaderMap,
     mut msg: Value,
 ) -> Res<(StatusCode, Json<Value>)> {
-    let (stored, push) = {
+    let (stored, push, news) = {
         let c = app.db.lock().unwrap();
         let me = auth::workspace(&c, &h)?;
         if msg["from"].as_str() != Some(&me) {
             return Err(forbidden("`from` must be the authenticated workspace."));
         }
+        // ORCH-5809: the workspace's own copy of the push's words rides beside the message, never part of it
+        let copy = msg.as_object_mut().and_then(|o| o.remove("push_envelope"));
         // with an envelope: checked like v1 and handed on (ORCH-2743, msgsig.md); with "envelopes only" on,
         // a message without one is refused as for v1
         let chk = crate::signgate::check_v2(&c, &me, &mut msg)?;
@@ -663,32 +769,35 @@ async fn post_message_v2(
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if let Some((d, f)) = old {
-            if d == digest && f == me {
-                return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
-            }
-            return Err(conflict(
-                "This message id was already used for another message.",
-            ));
+        let taken = id_taken(old, &digest, &me)?;
+        if matches!(taken, IdUse::Same) {
+            return Ok((StatusCode::OK, Json(json!({"id": id, "duplicate": true}))));
         }
         // message-standard.md §12: to `person` or a group chat, stored once and fanned out (feed.rs)
         let to = msg["to"].as_str().unwrap_or("");
         if to == "person" || crate::fanout::is_chat(to) {
-            let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest, &chk)?;
+            let m = crate::feed::accept_ws(&c, &app.key, &me, msg, &digest, &chk, &taken)?;
             store::note_phone_path(&c, &me, false); // ORCH-3183: on the one feed
             if m.get("kept") == Some(&Value::Bool(true)) {
                 drop(c);
                 app.notify.notify_waiters();
                 return Ok((StatusCode::OK, Json(m)));
             }
-            // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1)
-            match crate::msgv2::push_form(&m) {
-                Some(q) => (q, true),
-                None => (m, false),
+            // the person's phones are told (ORCH-2836): the summary only (§4.6); state is never pushed (§6.1).
+            // Only a line the sender's devices show: a member's own line in a group chat goes to the host first
+            // (fanout::reach) and is in no feed until the host sends it on.
+            let news = crate::news::kept(crate::news::note(&c, &m));
+            match crate::msgv2::push_form(&m).filter(|_| crate::feed::on_devices_of(&c, &id, &me)) {
+                Some(mut q) => {
+                    crate::msgv2::add_push_copy(&mut q, &m, copy.as_ref());
+                    (q, true, news)
+                }
+                None => (m, false, news),
             }
         } else {
             match crate::msgv2::accept(&c, &app.key, &me, msg, json!({"by": "workspace"}))? {
                 crate::msgv2::Out::V2(mut m) => {
+                    taken.refuse_other()?;
                     chk.attach(&mut m);
                     // ORCH-3729: the row and its index lines go in together, or a retry is answered as a
                     // duplicate of a row that reaches nobody
@@ -700,18 +809,28 @@ async fn post_message_v2(
                         store::note_phone_path(&c, &me, true); // ORCH-3183: v2, but not to `person`
                     }
                     // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
+                    let news = crate::news::kept(crate::news::note(&c, &m));
                     match crate::msgv2::push_form(&m) {
-                        Some(q) => (q, true),
-                        None => (m, false),
+                        Some(mut q) => {
+                            crate::msgv2::add_push_copy(&mut q, &m, copy.as_ref());
+                            (q, true, news)
+                        }
+                        None => (m, false, news),
                     }
                 }
                 crate::msgv2::Out::V1(v1) => {
                     rules::validate_schema(&v1).map_err(invalid)?;
                     rules::check_update_title(&v1).map_err(invalid)?;
                     let stored = rules::authorize(&c, &app.key, &me, v1)?;
+                    taken.refuse_other()?;
                     chk.store(&c, &app.key, &stored, &digest)?; // a translation goes on without the envelope
+                    if to_device(&stored) {
+                        // ORCH-3183: to `phones` or one phone, as its v1 translation: the old path too
+                        store::note_phone_path(&c, &me, true);
+                    }
+                    let news = crate::news::kept(crate::news::note(&c, &stored));
                     let push = pushed(&stored);
-                    (stored, push)
+                    (stored, push, news)
                 }
             }
         }
@@ -720,7 +839,15 @@ async fn post_message_v2(
     if push {
         crate::phone::push_soon(&app, &stored).await;
     }
+    push_news(&app, &news).await;
     Ok((StatusCode::CREATED, Json(json!({"id": stored["id"]}))))
+}
+
+/// The helper's new lines in tickets whose news are on, one push per person (news.rs).
+async fn push_news(app: &AppState, news: &[Value]) {
+    for q in news {
+        crate::phone::push_soon(app, q).await;
+    }
 }
 
 async fn inbox(
@@ -780,6 +907,8 @@ async fn inbox(
         tokio::select! {
             _ = &mut notified => {}
             _ = tokio::time::sleep_until(deadline.into()) => {}
+            // the relay stops: nothing yet, ask again after the restart
+            _ = app.stopping() => return Ok(Json(json!({"items": [], "next": null}))),
         }
     }
 }
@@ -960,14 +1089,17 @@ async fn post_blob(
         let c = app.db.lock().unwrap();
         auth::workspace(&c, &h)?
     };
-    if let Some(n) = h
+    let announced = h
         .get(header::CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<usize>().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    if announced.is_some_and(|n| n > MAX_BLOB) {
+        return Err(too_large("Files can be at most 100 MB."));
+    }
+    crate::wslimits::count_send(&app, &me)?;
     {
-        if n > MAX_BLOB {
-            return Err(too_large("Files can be at most 100 MB."));
-        }
+        let c = app.db.lock().unwrap();
+        crate::wslimits::files_room(&app, &c, &me, announced.unwrap_or(0) as u64)?;
     }
     let _share = take_share(&app, &me)?;
     let (buf, sha) = read_capped(
@@ -980,6 +1112,11 @@ async fn post_blob(
     .await?;
     let mut buf = buf;
     let size = buf.len();
+    // again with the real size: a body sent without its length was not counted above
+    {
+        let c = app.db.lock().unwrap();
+        crate::wslimits::files_room(&app, &c, &me, size as u64)?;
+    }
     let id = rand_id("b_", 16);
     crypto::seal_in_place(&app.key, &id, &mut buf);
     store_blob(&app.blob_path(&id), &buf)
@@ -1020,7 +1157,7 @@ async fn get_blob(
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> Res<Response> {
-    {
+    let me = {
         let c = app.db.lock().unwrap();
         let me = auth::workspace(&c, &h)?;
         let ok: bool = c.query_row(
@@ -1039,19 +1176,27 @@ async fn get_blob(
         if !ok {
             return Err(not_found("No such file."));
         }
-    }
+        me
+    };
+    let slot = crate::wslimits::download_slot(&app, &me).await?;
     let raw = tokio::fs::read(app.blob_path(&id))
         .await
         .map_err(|_| not_found("No such file."))?;
-    let plain =
-        crypto::open(&app.key, &id, &raw).ok_or_else(|| internal("blob does not decrypt"))?;
+    let plain = crypto::open_in_place(&app.key, &id, raw)
+        .ok_or_else(|| internal("blob does not decrypt"))?;
+    // an Inbox file gives its room back; a mark that cannot be written never stops the download
+    if let Err(e) = crate::webhooks::mark_fetched(&app.db.lock().unwrap(), &id, now()) {
+        tracing::warn!("Inbox file {id} not marked as fetched: {e}");
+    }
+    let size = plain.len().to_string();
     Ok((
         [
-            (header::CONTENT_TYPE, "application/octet-stream"),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::CONTENT_DISPOSITION, "attachment"),
+            (header::CONTENT_TYPE, "application/octet-stream".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::CONTENT_DISPOSITION, "attachment".to_string()),
+            (header::CONTENT_LENGTH, size),
         ],
-        plain,
+        crate::wslimits::held_body(plain, slot),
     )
         .into_response())
 }

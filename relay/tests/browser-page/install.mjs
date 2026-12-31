@@ -131,7 +131,7 @@ await snap('notify');
 await page.getByRole('button', { name: 'Turn on notifications' }).click();
 await page.getByText('Notifications are on for this device.').waitFor();
 must(!(await row.count()), 'the row is gone once notifications are on');
-const me = await (await page.request.get(PUB + '/app/me', { headers: { 'X-Orch-App': '1' } })).json();
+const me = await page.evaluate(async () => (await fetch('/app/me', { headers: { 'X-Orch-App': '1' } })).json()); // asked by the page: a request beside it leaves the Secure cookie out over http
 must(me.push_on === true, 'the relay keeps this browser\'s notification address');
 
 // a new question: the relay sends it, encrypted, to the push service address the browser gave
@@ -157,11 +157,15 @@ const n2 = await waitFor(async () => (await shown(bad.message_id))[0], 'a notifi
 must(n2.body === 'New message from orch development', 'changed words never show: ' + n2.body);
 const badge = await page.evaluate(async () => { const d = await new Promise((ok) => { const r = indexedDB.open('orch.relay.push', 1); r.onsuccess = () => ok(r.result); }); return new Promise((ok) => { const g = d.transaction('k').objectStore('k').get('state'); g.onsuccess = () => ok(g.result); }); });
 must(badge && badge.me && badge.keys[dev.id] && badge.badge >= 1, 'the worker counts the question for the app icon (' + (badge && badge.badge) + ')');
+// the worker counted two pushes, one question waits: the number on the icon goes back to what Needs you says (ORCH-5462)
+const iconCount = () => page.evaluate(async () => { const d = await new Promise((ok) => { const r = indexedDB.open('orch.relay.push', 1); r.onsuccess = () => ok(r.result); }); const n = await new Promise((ok) => { const g = d.transaction('k').objectStore('k').get('state'); g.onsuccess = () => ok(g.result && g.result.badge); }); d.close(); return n; });
+await waitFor(async () => (await iconCount()) === 1, 'the icon number does not stick above what waits', 25000);
+must((await page.locator('[data-needs-count]').textContent()) === '1', 'the icon number is the Needs you count again (1)');
 // a click on it opens the item: the worker tells the open app
 await page.locator('[data-go=new]').first().click();
-await page.getByRole('heading', { name: 'New topic', level: 1 }).waitFor();
+await page.getByRole('heading', { name: 'New ticket', level: 1 }).waitFor();
 await page.evaluate((id) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: { kind: 'chat', id } } })), dev.id);
-await page.getByRole('heading', { name: 'orch development', level: 1 }).waitFor();
+await page.locator('#b-thread .b-thread-h', { hasText: 'orch development' }).waitFor();
 must(true, 'a notification click opens its chat');
 
 // ---- offline: the kept copy, the outbox ----
@@ -179,7 +183,7 @@ await page.getByRole('button', { name: 'Send' }).click();
 await page.locator('[data-queued]').first().waitFor();
 must(true, 'the text shows as "Waits for the connection"');
 const hdr = await page.locator('#b-thread header .meta').first().textContent();
-must(/^Last seen/.test(hdr.trim()), 'without a connection the chat says when the workspace was last seen, not Online: ' + hdr.trim());
+must(/(^|· )Last seen/.test(hdr.trim()), 'without a connection the chat says when the workspace was last seen, not Online: ' + hdr.trim());
 await page.screenshot({ path: OUT + '/offline-waits-1280.png' });
 await page.locator('[data-composer] [type=submit]:not([aria-busy=true]):not([disabled])').waitFor({ timeout: 5000 });
 must(true, 'Send is ready again: a second text may wait too');

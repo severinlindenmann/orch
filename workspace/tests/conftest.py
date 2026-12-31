@@ -15,8 +15,9 @@ import ci_parts
 import proc_guard
 import pytest
 import svc_guard
+import workspace_guard
 
-from orch import adapters, addons, cli, winfinish
+from orch import adapters, addons, addons_tested, cli, winfinish
 
 # never the real claude/codex/copilot, from collection on (a real copilot unpacks ~350 MB into a test's home)
 agent_guard.hide_process_wide()
@@ -137,52 +138,14 @@ def _snapshot_one(base: Path, files: dict) -> None:
 _REAL_AT_START, _TRACE_AT_START = _snapshot_real_tool_home()
 _PYTEST_TMP = Path(tempfile.gettempdir()).resolve()
 
-# What a helper session (orch run) exports: the REAL workspace, run and ticket it works for. ORCH_ROOT beats
-# the current folder in orch's root lookup, so a test that inherited it wrote its tickets into the real list
-# whatever folder it chdir'd into (17 Nov: 'T', 'Do the thing', 'Export' in the owner's workspace). Gone for
-# the whole session, children included; a test that needs one sets it itself.
-_HELPER_VARS = (
-    "ORCH_ROOT", "ORCH_RUN", "ORCH_TICKET", "ORCH_AGENT", "ORCH_ADDON", "ORCH_AUTOMATION_NONCE", "ORCH_JOB",
-    "ORCH_JOB_TOKEN", "ORCH_VIA",
-)  # fmt: skip
-# the controller's list, handed to xdist workers (they start after the pop)
-_OUTER_VAR = "ORCH_TEST_OUTER_WORKSPACES"
-
-
-def _outer_workspaces(env, start: Path) -> list[Path]:
-    """The workspaces this run was started from: ORCH_ROOT's, and the nearest folder with .orch/ above the
-    start folder (the shared clone sits inside the real workspace)."""
-    found = []
-    raw = env.get("ORCH_ROOT")
-    if raw:
-        with contextlib.suppress(OSError, RuntimeError):
-            p = Path(raw).resolve()
-            if (p / ".orch").is_dir():
-                found.append(p)
-    with contextlib.suppress(OSError, RuntimeError):
-        start = start.resolve()
-        up = next((p for p in (start, *start.parents) if (p / ".orch").is_dir()), None)
-        if up is not None and up not in found:
-            found.append(up)
-    return found
-
-
 # no test starts the workspace's permanent process by the way (orch.resident); its own tests take this away
 os.environ["ORCH_NO_RESIDENT"] = "1"
-if _OUTER_VAR not in os.environ:
-    os.environ[_OUTER_VAR] = os.pathsep.join(map(str, _outer_workspaces(os.environ, Path.cwd())))
-_OUTER = [Path(p) for p in os.environ[_OUTER_VAR].split(os.pathsep) if p]
-for _k in _HELPER_VARS:
-    os.environ.pop(_k, None)
+workspace_guard.start()  # the helper's ORCH_ROOT and friends are gone; writes into its workspace are refused
 
 
 def _outer_guard(found: Path, how: str) -> Path:
-    if found in _OUTER:
-        pytest.fail(
-            f"orch resolved {found} ({how}): the workspace this test run was started from. A test must work "
-            "in its own folder (fixture `proj`), never in a real workspace.",
-            pytrace=True,
-        )
+    if found in workspace_guard.outer:
+        workspace_guard.refuse(f"orch resolved {found} ({how})")
     return found
 
 
@@ -197,6 +160,14 @@ def _never_the_outer_workspace():
     history.here = lambda: _outer_guard(here(), "workspace of this command")
     yield
     cli._find_root, history.here = find, here
+
+
+@pytest.fixture(autouse=True)
+def _nothing_refused_was_swallowed():
+    workspace_guard.hits()
+    yield
+    if bad := workspace_guard.hits():
+        pytest.fail("; ".join(bad))
 
 
 def _ours(line: dict) -> bool:
@@ -240,9 +211,21 @@ def _no_source_catalog(monkeypatch):
     """orch update asks the source which add-ons the new orch ships (addons._fetch_source_catalog, a network
     read for a GitHub source): never from a test. None = unknown, the running orch's own catalog is used."""
     monkeypatch.setattr(addons, "_fetch_source_catalog", lambda r, at: None)
+    monkeypatch.setattr(addons_tested, "_fetch_tested", lambda r, at: None)  # the same
     addons._source_catalog_cache.clear()
+    addons_tested._tested_cache.clear()
     yield
     addons._source_catalog_cache.clear()
+    addons_tested._tested_cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _own_debug_log_limit():
+    """The debug log takes 1200 events a minute per process. Many tests share one process, so a busy minute of
+    the ones before left none for a test that reads its own event back."""
+    from orch import diag
+
+    diag._rate.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -264,6 +247,25 @@ def _no_own_terminal_host(request, monkeypatch):
     from orch import runs_live
 
     monkeypatch.setattr(runs_live, "builtin_host", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def _helpers_end_with_their_test(monkeypatch):
+    """A helper's program goes on for a moment after its ticket is free (its output, its session). A test that
+    waits for the ticket only left it running, and at the end of a session the leftover check then failed the
+    whole run (ORCH-6169). Every helper this test started here is waited for, and stopped if it stays."""
+    from orch import runs
+
+    started = []
+    real = runs.set_process
+
+    def noted(root, tid, run, pid, **fields):
+        started.append(pid)
+        return real(root, tid, run, pid, **fields)
+
+    monkeypatch.setattr(runs, "set_process", noted)
+    yield
+    proc_guard.end_own(started)
 
 
 @pytest.fixture(autouse=True)
@@ -289,6 +291,16 @@ def _unsigned_let_in_for_older_tests(request, monkeypatch):
     from orch import msgtrust
 
     monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", False)
+
+
+@pytest.fixture(autouse=True)
+def _tickets_without_init(request, monkeypatch):
+    """`orch ticket new` refuses a folder where `orch init` never ran (ORCH-4888). Most tests make tickets in
+    a bare folder, without the skill and agent files init writes: for them the check is off; the tests of the
+    refusal (marked real_setup_check) keep it on. Child processes always have it on."""
+    if request.node.get_closest_marker("real_setup_check"):
+        return
+    monkeypatch.setattr(cli, "_needs_setup", lambda root: False)
 
 
 @pytest.fixture(autouse=True)
@@ -343,7 +355,6 @@ def _strict_orch_home(monkeypatch, tmp_path_factory):
     from orch import procs
 
     monkeypatch.setattr(procs, "_load_per_core", lambda: None)
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: None)  # nor whether a helper starts (ORCH-2502)
     # a test that turns the fallback trace on writes its own file, never the shared one in the temp folder
     trace = tmp_path_factory.mktemp("trace") / "orch-fallback-trace.log"
     monkeypatch.setattr(addons, "_trace_log_path", lambda: trace)
@@ -481,32 +492,7 @@ def proj(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def install_collector(tmp_path, monkeypatch):
-    """Expose the shipped collector package and its entry point without changing the test interpreter."""
-    import tomllib
-
-    folder = CONTRACTS.parent / "workspace-addons" / "insights"
-    metadata = tomllib.loads((folder / "pyproject.toml").read_text())["project"]
-    [(name, package)] = metadata["entry-points"]["orch.addons"].items()
-
-    def install(root):
-        site = tmp_path / "provider"
-        info = site / f"{package}-{metadata['version']}.dist-info"
-        info.mkdir(parents=True)
-        (info / "entry_points.txt").write_text(f"[orch.addons]\n{name} = {package}\n")
-        for path in (folder / "src", site):
-            monkeypatch.syspath_prepend(str(path))
-        addons._save_registry([{"name": name, "source": "built-in", "version": metadata["version"]}])
-        addons._save_active(root, {name: {}})
-        addons.record_consent(root, name)
-        return os.pathsep.join((str(site), str(folder / "src")))
-
-    return install
-
-
-@pytest.fixture
-def collect_claude(proj, install_collector):
-    install_collector(proj)
+def collect_claude(proj):
     module = adapters.collector("claude", proj)
     assert module is not None
     return module
@@ -584,7 +570,10 @@ def child_trust(proj, tmp_path_factory, monkeypatch):  # after proj, which clear
 
 @pytest.fixture
 def run(capsys):
+    from orch import ticketindex
+
     def _run(*argv):
+        ticketindex._KEPT.clear()  # a command is its own process: it knows only what the files say
         code = cli.main(list(argv))
         cap = capsys.readouterr()
         return code, cap.out, cap.err
@@ -601,7 +590,7 @@ def plant_raw(proj):
     def _plant(tid, **fields):
         t = tickets.load(proj, tid)
         t.update(fields)
-        tickets._write(proj, t)
+        tickets.write(proj, t)
 
     return _plant
 
@@ -674,9 +663,9 @@ LOAD_MODULES = ("test_busy_check", "test_tend", "test_power_limit", "test_helper
 
 @pytest.fixture(autouse=True)
 def _quiet_machine_load(monkeypatch, request):
-    """A start is held while the real machine is busy (runs_live._load_words), so a test that starts a helper
+    """A start is held while the real machine is busy (runs_live.busy_words), so a test that starts a helper
     went red on a loaded computer. The load is fake and low here; a test of the load sets its own. An orch a
-    test starts as its own process reads the real load (a start no person made waits over 1.5 per core,
+    test starts as its own process reads the real load (a start no person made waits over 1.25 per core,
     ORCH-2502): the test runners' switch turns that off for it, except in the modules that test the hold."""
     monkeypatch.setattr("os.getloadavg", lambda: (0.0, 0.0, 0.0), raising=False)
     if request.module.__name__.rpartition(".")[2] not in LOAD_MODULES:
@@ -766,7 +755,9 @@ def stray_tmux(under: str) -> list[str]:
     Windows has neither tmux nor /bin/ps: nothing can be left behind there."""
     if sys.platform == "win32" or not os.path.exists("/bin/ps"):
         return []
-    out = subprocess.run(["/bin/ps", "-axo", "command="], check=False, capture_output=True, text=True).stdout
+    out = subprocess.run(
+        ["/bin/ps", "-axo", "command="], check=False, capture_output=True, text=True, errors="replace"
+    ).stdout
     return sorted(
         {
             m.group(1)

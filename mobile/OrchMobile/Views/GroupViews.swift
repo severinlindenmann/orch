@@ -26,10 +26,10 @@ enum GroupRoomRules {
         -> (workspace: String, ticket: String, label: String, title: String?)? {
         guard workspaces.contains(where: { $0.id == task.ws }), let ticket = task.ticket else { return nil }
         if let local = tickets.first(where: { $0.workspace == task.ws && $0.ticket == ticket }) {
-            return (task.ws, ticket, local.key ?? "topic", local.title)
+            return (task.ws, ticket, local.key ?? "ticket", local.title)
         }
         if let local = updates.first(where: { $0.workspace == task.ws && $0.ticket == ticket }) {
-            return (task.ws, ticket, local.key ?? "topic", local.title)
+            return (task.ws, ticket, local.key ?? "ticket", local.title)
         }
         return nil
     }
@@ -82,7 +82,7 @@ enum GroupRoomRules {
     static func taskLabel(_ status: String, name: String) -> String {
         switch status {
         case "waiting_start": "Waiting for \(name) to start"
-        case "waiting_approval": "Waiting for approval"
+        case "waiting_approval": "Waiting for your OK"
         case "queued": "Queued"
         case "working": "Working"
         case "done": "Done"
@@ -109,7 +109,7 @@ enum GroupRoomRules {
     static func subtitle(_ group: PhoneGroup) -> String { group.members.map { group.name(of: $0.ws) }.joined(separator: ", ") }
 
     static func membersNote(_ group: PhoneGroup) -> String {
-        "Members see the group's messages from when they joined. They do not see the rest of the \(group.hostName) topic. People removed keep the files they already fetched."
+        "Members see the group's messages from when they joined. They do not see the rest of the \(group.hostName) ticket. People removed keep the files they already fetched."
     }
 
     /// The row id ("m-" + message id) of the newest approval card this phone can still answer; the room opens there.
@@ -175,7 +175,7 @@ extension AppModel {
                   $0.kind == "approval_needed" && $0.delegate == delegate
               })?.questionMessage,
               !answeredElsewhere.contains(questionId) else { return nil }
-        return answers[questionId] ?? pendingAnswers[questionId] ?? queuedAnswers[questionId]
+        return answers[questionId] ?? pendingAnswers[questionId] ?? queuedAnswers[questionId] ?? ownFeedAnswer(questionId)
     }
 
     /// Resolve again at send time: every text opts in using the newest host copy.
@@ -263,7 +263,7 @@ struct GroupListRow: View {
     }
 
     private var lastLine: Text {
-        guard let message = group.messages.last(where: { !$0.quiet && $0.event == nil && !$0.text.isEmpty }) else { return Text("Group started") }
+        guard let message = group.messages.last(where: \.showsText) else { return Text("Group started") }
         switch message.sender {
         case .host(let ws), .member(let ws), .person(let ws):
             return group.memberText(ws) + Text(": " + message.text)
@@ -277,7 +277,7 @@ struct GroupHistoryView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("Earlier days").themeFont(15, .semibold).frame(maxWidth: .infinity, alignment: .leading)
                 ForEach(model.workspaceSummaries) { summary in
                     ForEach(ChatDay.split(model.conversationItems(.general(workspace: summary.id)), today: ChatDay.key(for: Date())).past.reversed(), id: \.day) { day in
@@ -285,19 +285,20 @@ struct GroupHistoryView: View {
                             HistoryDayView(workspaceId: summary.id, day: day.day)
                         } label: {
                             Text("\(ChatDay.label(forDay: day.day, today: ChatDay.key(for: Date()))) · \(WorkspaceAlias.name(for: summary.workspace))")
+                                .multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                         }
                     }
                 }
                 Text("Finished groups").themeFont(15, .semibold).frame(maxWidth: .infinity, alignment: .leading)
-                let groups = GroupRoomRules.rows(model.groups, closed: true)
+                let groups = GroupRoomRules.rows(model.groups, closed: true).filter { !model.isHiddenHere($0.key.host) }
                 if groups.isEmpty { Text("No finished groups yet.").foregroundStyle(Theme.muted) }
                 ForEach(groups, id: \.key) { GroupListRow(group: $0, history: true) }
             }.padding(16)
-        }.background(Theme.bg).navigationTitle("Earlier").navigationBarTitleDisplayMode(.inline)
+        }.background(Theme.bg).navigationTitle("Older messages").navigationBarTitleDisplayMode(.inline)
     }
 }
 
-/// A past General day pushed from Earlier: "Back to today" leaves it (like ChatHistoryView's dismiss).
+/// A past General day pushed from Older messages: "Back to chat" leaves it (like ChatHistoryView's dismiss).
 private struct HistoryDayView: View {
     let workspaceId: String
     let day: String

@@ -75,3 +75,17 @@ def test_an_opened_page_counts_as_a_person_but_a_poll_does_not(ws, act_orch, mon
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_the_session_lists_are_asked_as_untouched_only_while_nobody_acts(act_server, monkeypatch):
+    """ORCH-6800: kept lists are only for a page nobody uses."""
+    from orch_dashboard import server, state_cache
+
+    seen = []
+    monkeypatch.setattr(
+        server.sessionlist, "listings", lambda root, b, ids, untouched: seen.append(untouched) or {}
+    )
+    for idle in (True, False):
+        monkeypatch.setattr(state_cache.StateCache, "idle", lambda self, idle=idle: idle)
+        _get(act_server, "/api/sessions/many?ids=t_abcdef")
+    assert seen == [True, False]

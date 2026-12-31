@@ -125,3 +125,20 @@ def test_phone_delivery_http_state(ws, server):
     q = next(t for t in state["tickets"] if t["id"] == "t_7k3f9q")["questions"][0]
     assert q["sent_to_phone"] is True
     assert q["delivered"] == AT
+
+
+def test_the_newest_question_is_found_in_a_sent_log_over_a_megabyte(ws):
+    """The log grows at its end: the first megabyte holds only old messages (ORCH-5067 list, 19)."""
+    qid = question(ws)["id"]
+    old = json.dumps({"id": "m_old", "type": "text", "to": "ws_x", "text": "x" * 20000})
+    new = json.dumps({"id": "m_new", "type": "question", "to": "phones"})
+    save(
+        ws,
+        "secrets/questions-sent.json",
+        {"m_new": {"ticket": "t_7k3f9q", "question_id": qid, "to": "phones"}},
+    )
+    log = ws / ".orch" / "run" / "relay" / "sent.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("\n".join([old] * 60 + [new]) + "\n")  # the newest line is last, as it is written
+    assert log.stat().st_size > 1_000_000
+    assert question(ws)["sent_to_phone"] is True

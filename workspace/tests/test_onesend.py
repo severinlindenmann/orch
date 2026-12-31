@@ -4,6 +4,7 @@ device's signed answer or decision is checked again here before it is used (§12
 above every rev seen. Mobile mode is gone (D3)."""
 
 import base64
+import contextlib
 import json
 from pathlib import Path
 
@@ -11,9 +12,20 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fakes import WS
-from test_phone_proposal import PHONE, conn  # noqa: F401  (the fixture)
+from test_phone_proposal import PHONE, conn, propose  # noqa: F401  (the fixture)
 
-from orch import chatstate, commands, msgsig, msgtrust, onesend, people, relay, tickets
+from orch import (
+    chatstate,
+    commands,
+    keystore,
+    msgsig,
+    msgtrust,
+    onesend,
+    people,
+    phone_view,
+    relay,
+    tickets,
+)
 
 _C = Path(__file__).resolve().parents[2] / "contracts"
 VEC = json.loads((_C / "vectors" / "message-standard-v1.json").read_text(encoding="utf-8"))
@@ -177,8 +189,8 @@ def test_relay_state_is_kept_labelled_and_the_owner_goes_above_its_rev(proj, run
     of = "m_aaaaaaaaaaaaaaaa"
     note = chatstate.apply(proj, _relay_state(of, "answered", 4))
     assert "settled by the relay" in note
-    assert onesend.label(proj, of) == "Answered on the phone · from the relay"
-    assert onesend.from_relay(proj) == {of: "Answered on the phone · from the relay"}
+    assert onesend.label(proj, of) == "Answered on the phone · sent"
+    assert onesend.from_relay(proj) == {of: "Answered on the phone · sent"}
     out = onesend.owner_state(proj, of, "answered", "phone")
     assert out["to"] == "person" and out["state"]["rev"] == 5  # above the relay's 4
     assert onesend.label(proj, of) == "Answered on the phone" and onesend.from_relay(proj) == {}
@@ -291,6 +303,84 @@ def test_a_signed_device_answer_is_checked_applied_and_confirmed(proj, run, conn
     assert st["state"]["value"] == "answered" and st["state"]["rev"] == 4 and st["state"]["where"] == "phone"
 
 
+def test_a_question_takes_own_words_and_they_are_the_answer(proj, run, conn, new_ticket):  # noqa: F811
+    """ORCH-5780: the person may answer a plain question in their own words (`request.free_text`)."""
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    assert req["request"]["free_text"] is True
+    words = "Neither, take the blue ones\nfrom Meier"
+    m = _answer(req, "other")
+    m["answer"]["text"] = words
+    chatstate.apply(proj, _relay_state(req["id"], "answered", 1))
+    note = chatstate.apply(proj, _sign(key, m))
+    assert note.startswith("answered"), note
+    q = _qstate(proj, tid)
+    assert q["answer"] == words and q["via"] == "phone"
+    assert conn.sent[-1]["state"]["value"] == "answered"
+
+
+def test_a_device_discards_a_question(proj, run, conn, new_ticket):  # noqa: F811
+    """ORCH-5780: Discard on the feed is `body.discard` on an own-words answer; the question reads taken back
+    and every place gets the owner's reason."""
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    m = {**_answer(req, "other"), "body": {"discard": True}}
+    m["answer"]["text"] = "Discarded"
+    chatstate.apply(proj, _relay_state(req["id"], "answered", 1))
+    note = chatstate.apply(proj, _sign(key, m))
+    assert note.startswith("discarded"), note
+    q = _qstate(proj, tid)
+    assert q["taken_back"]["reason"] == tickets.DISCARDED
+    st = [x["state"] for x in conn.sent if (x.get("state") or {}).get("of") == req["id"]]
+    assert len(st) == 1  # told once
+    assert (st[0]["value"], st[0]["where"], st[0]["reason"]) == ("taken_back", "phone", tickets.DISCARDED)
+
+
+def test_a_discard_mark_on_a_picked_option_is_the_option(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    chatstate.apply(proj, _sign(key, {**_answer(req), "body": {"discard": True}}))
+    assert _qstate(proj, tid)["answer"] == "Yes"
+
+
+def _question_v1(**body):
+    b = {"question_id": "q1", "text": "Which one?", "options": ["A", "B"], "recommended": "A", **body}
+    return {
+        "schema": "orch.msg/1",
+        "id": "m_aaaaaaaaaaaaaaaa",
+        "from": WS,
+        "to": "phones",
+        "type": "question",
+        "created_at": "2026-12-24T10:00:00Z",
+        "ticket": "t_7k3f9q",
+        "body": b,
+    }
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"question_id": "review-1", "review": True, "options": ["accept", "changes"], "recommended": None},
+        {"options": ["Allow once", "Always", "Ignore"], "recommended": None},
+        {"options": ["once", "always", "no"], "recommended": None, "allow_question": True},
+        {"scope": "Send mail"},
+        {"question_id": "proposal-m_aaaaaaaaaaaaaaaa", "proposal": "make_ticket"},
+    ],
+)
+def test_reviews_permissions_and_proposals_take_no_own_words(proj, body):
+    m = onesend.to_person(proj, _question_v1(**body))
+    assert m is not None and "free_text" not in m["request"]
+
+
+def test_the_pictures_of_the_options_go_with_the_request(proj):
+    pics = {"A": "a_000000000001", "B": "a_000000000002"}
+    m = onesend.to_person(proj, _question_v1(previews=pics))
+    assert m["body"]["previews"] == pics and m["request"]["free_text"] is True
+
+
 def test_an_answer_whose_signature_fails_is_not_used(proj, run, conn, new_ticket):  # noqa: F811
     _serve(proj, conn, run, "fanout")
     key = _phone_key(proj, conn, run)
@@ -354,6 +444,48 @@ def test_an_answer_after_the_workspace_answered_keeps_its_value(proj, run, conn,
     assert _qstate(proj, tid)["answer"] == "No"
     st = conn.sent[-1]["state"]
     assert st["value"] == "answered" and st["where"] == "workspace" and st["rev"] == 3
+    assert st["reason"] == "The answer that counts: No"  # ORCH-5371: the device showed its own Yes
+
+
+def test_the_same_answer_from_both_sides_needs_no_reason(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    tickets.answer(proj, tid, _qstate(proj, tid)["id"], "Yes", "human:tester", "cli")
+    chatstate.apply(proj, _sign(key, _answer(req, "yes")))
+    assert conn.sent[-1]["state"]["value"] == "answered" and "reason" not in conn.sent[-1]["state"]
+
+
+def test_a_person_who_may_not_answer_is_not_told_the_answer(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    tickets.answer(proj, tid, _qstate(proj, tid)["id"], "No", "human:tester", "cli")
+
+    def refuse(*a, **k):
+        raise people.PhoneRefused("Lea may not decide here")
+
+    monkeypatch.setattr(people, "who_sent", refuse)
+    chatstate.apply(proj, _sign(key, _answer(req, "yes")))
+    assert conn.sent[-1]["state"]["value"] == "answered" and "reason" not in conn.sent[-1]["state"]
+
+
+def test_a_password_in_the_answer_that_counts_is_hidden_and_the_state_goes(proj, run, conn, new_ticket):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0" * 2
+    tickets.answer(proj, tid, _qstate(proj, tid)["id"], "x " * 80 + token[:36], "human:tester", "cli")
+    chatstate.apply(proj, _sign(key, _answer(req, "yes")))
+    st = conn.sent[-1]["state"]
+    assert st["value"] == "answered" and st["where"] == "workspace"
+    assert st["reason"].startswith("The answer that counts: ") and "ghp_" not in st["reason"]
+
+
+def test_a_long_answer_that_counts_fits_the_reason(proj):
+    said = onesend.counts(proj, "Take the blue ones\n" + "x" * 5000)
+    assert said.startswith("The answer that counts: Take the blue ones xxx") and said.endswith("…")
+    assert len(said) == 200
 
 
 @pytest.mark.parametrize("fanout", [False, True])
@@ -406,13 +538,13 @@ def test_an_old_mobile_mode_control_from_a_phone_never_crashes_the_inbox(proj, r
 
 
 def test_a_question_the_relay_settled_shows_from_the_relay_until_checked(proj, run, conn, new_ticket):  # noqa: F811
-    """§12.4: views say "· from the relay" for a question a device answered before this workspace checked."""
+    """§12.4: views say "· sent" for a question a device answered before this workspace checked."""
     _serve(proj, conn, run, "fanout")
     key = _phone_key(proj, conn, run)
     tid, req = _asked(proj, run, conn, new_ticket)
     qid = _qstate(proj, tid)["id"]
     chatstate.apply(proj, _relay_state(req["id"], "answered", 1))
-    assert onesend.question_labels(proj) == {(tid, qid): "Answered on the phone · from the relay"}
+    assert onesend.question_labels(proj) == {(tid, qid): "Answered on the phone · sent"}
     chatstate.apply(proj, _sign(key, _answer(req)))
     assert onesend.question_labels(proj) == {}
 
@@ -862,6 +994,21 @@ def test_a_decision_first_card_carries_its_lines_to_the_phone_as_details(proj, r
     ]
 
 
+def test_the_reason_for_a_suggestion_goes_with_the_feed_request(proj, run, conn, new_ticket):  # noqa: F811
+    """ORCH-6361: `orch ask --recommend --because` reaches the phone's request card as body.because, and
+    nothing more: `details` stays as it was, or the notification would lose its answer buttons."""
+    _serve(proj, conn, run, "fanout")
+    run("config", "set", "workflow.decision_first", "off", "--by", "agent:x")
+    tid = new_ticket("Export")
+    n = len(conn.sent)
+    ask = ["Which column type?", "--option", "TIMESTAMP", "--option", "DATE", "--recommend", "TIMESTAMP"]
+    assert run("ask", tid, *ask, "--because", "DATE would lose the time.")[0] == 0
+    assert run("ask", tid, "Ship it?", *ask[1:])[0] == 0
+    why, plain = [m for m in conn.sent[n:] if m.get("kind") == "request"]
+    assert why["body"] == {"question_id": "q1", "because": "DATE would lose the time."}
+    assert "details" not in why and "because" not in plain["body"]
+
+
 def test_a_question_without_decision_first_has_no_extra_details(proj, run, conn, new_ticket):  # noqa: F811
     _serve(proj, conn, run, "fanout")
     run("config", "set", "workflow.decision_first", "off")  # on by default since ORCH-2408
@@ -929,3 +1076,284 @@ def test_an_inbox_pull_notices_the_upgrade_and_a_relay_without_health_is_no_erro
     assert not onesend.serves(proj, onesend.CHAT_SEQ)
     assert run("relay", "inbox")[0] == 0  # the fake has no /health: still a clean pull, serves read once
     assert onesend.serves(proj, onesend.CHAT_SEQ)
+
+
+# ---- a key pasted into a phone's answer (ORCH-5203) --------------------------------------------------------
+
+PASTED_KEY = "sk-ant-" + "oat01-hXcAF5KQxgYUNzxtdje0KeKAF" + "BMYuQ7gJ79yy99aPv3GpIK"
+
+
+def _orch_files(proj) -> str:
+    out = []
+    for p in (proj / ".orch").rglob("*"):
+        if p.is_file():
+            # a background start gives its .slot file back meanwhile
+            with contextlib.suppress(FileNotFoundError):
+                out.append(p.read_text(encoding="utf-8"))
+    return "".join(out)
+
+
+@pytest.mark.parametrize("helper", [False, True])  # `orch relay inbox` at a helper's session start too
+def test_a_pasted_key_leaves_the_saved_phone_answer(proj, run, conn, new_ticket, monkeypatch, helper):  # noqa: F811
+    monkeypatch.setattr(msgtrust, "SIGNED_ONLY_DEFAULT", True)
+    _serve(proj, conn, run, "fanout")
+    signer = _phone_key(proj, conn, run)
+    tid, req = _asked(proj, run, conn, new_ticket)
+    m = _answer(req, "other")
+    m["answer"] = {k: v for k, v in m["answer"].items() if k != "by"}
+    m["answer"]["text"] = f"here is the key {PASTED_KEY} thanks"
+    signed = _sign(signer, m)
+    signed["answer"] = {**signed["answer"], "by": f"human:{PHONE}"}
+    conn.inbox += [signed, _relay_state(req["id"], "answered", 3)]
+    if helper:
+        monkeypatch.setenv("ORCH_RUN", "r_1")
+    out = relay.inbox(proj)
+    assert _qstate(proj, tid)["answer"] == "here is the key [key api-key] thanks"
+    assert keystore.read_profiles(proj)["api-key"]["tickets"] == [tid]
+    assert PASTED_KEY not in _orch_files(proj) and PASTED_KEY not in str(out)
+    saved = (proj / ".orch" / "inbox" / f"{signed['id']}.json").read_text(encoding="utf-8")
+    assert "[key api-key]" in saved and '"signed"' not in saved
+
+
+def test_the_space_of_the_ticket_goes_with_the_request(proj):
+    space = {"id": "s_trip27", "name": "World Trip 2027"}
+    m = onesend.to_person(proj, _question_v1(space=space))
+    assert m["body"]["space"] == space
+    assert "space" not in onesend.to_person(proj, _question_v1())["body"]
+
+
+# ---- ORCH-5607: a review round and a ticket proposal answered on a device ----------------------------
+# Both leave as requests to `person`. onesend._as_v1_answer only knew real ticket questions: a review
+# round (review-N, in no ticket's question list) and a proposal (no ticket) came back as "The workspace did
+# not accept it". The device's message is built as MessageV2.swift V2Build.answer makes it and as the relay
+# hands it on (relay/src/feed.rs settle: `by`, `via`, the envelope).
+
+
+def _tap(key, req, option_id, text=None):
+    o = next(x for x in req["request"]["options"] if x["id"] == option_id)
+    ans = {"option": o["id"], "label": o["label"], "client_id": "8f14e45f-ceea-4e7a-9c3b-1f6c2b3a4d5e"}
+    if text is not None:
+        ans["text"] = text
+    m = {
+        "schema": "orch.msg/2",
+        "id": relay.new_id(),
+        "from": PHONE,
+        "to": req["from"],
+        "chat": req["chat"],
+        "created_at": "2026-12-02T10:01:00Z",
+        "kind": "message",
+        "subtype": "answer",
+        "reply_to": req["id"],
+        "summary": o["label"],
+        "answer": ans,
+    }
+    if "ticket" in req:
+        m["ticket"] = req["ticket"]
+    out = _sign(key, m)  # the device's envelope over exactly these bytes, and the relay's `via`
+    return {**out, "answer": {**ans, "by": f"human:{PHONE}"}}
+
+
+def _deliver(run, conn, *msgs):  # noqa: F811
+    conn.inbox += list(msgs)
+    code, _, err = run("relay", "inbox", "--json")  # the real inbound path
+    assert code == 0, err
+
+
+def _round_states(conn, of):  # noqa: F811
+    return [
+        (m["state"]["value"], m["state"].get("where"), m["state"].get("reason"))
+        for m in conn.sent
+        if m.get("kind") == "state" and m.get("state", {}).get("of") == of
+    ]
+
+
+def _review_round(proj, run, conn, new_ticket):  # noqa: F811
+    """A ticket in Review whose round went out the real way: (ticket id, the request, the device key)."""
+    _serve(proj, conn, run, "fanout", "chat_seq")
+    key = _phone_key(proj, conn, run)
+    tid = new_ticket("Make the html")
+    tickets.set_status(proj, tid, "review", "human:t")
+    n = len(conn.sent)
+    assert phone_view.sync_reviews(proj) == [tid]
+    (req,) = [m for m in conn.sent[n:] if m.get("kind") == "request"]
+    assert req["to"] == "person" and req["subtype"] == "review"
+    assert [o["id"] for o in req["request"]["options"]] == ["accept", "changes"]
+    return tid, req, key
+
+
+def test_accept_on_a_review_round_from_a_device_moves_the_ticket_on(proj, run, conn, new_ticket):  # noqa: F811
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    _deliver(run, conn, _relay_state(req["id"], "answered", 2), _tap(key, req, "accept"))
+    t = tickets.load(proj, tid)
+    assert t["status"] == "done", t["status"]  # as the v1 review answer does (test_phone_review)
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
+
+
+def test_changes_with_the_persons_words_sends_the_ticket_back_with_them(proj, run, conn, new_ticket):  # noqa: F811
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    words = "Make the title bigger"
+    _deliver(run, conn, _relay_state(req["id"], "answered", 2), _tap(key, req, "changes", words))
+    t = tickets.load(proj, tid)
+    assert t["status"] != "review", t["status"]
+    assert words in json.dumps(t), "the person's words are not on the ticket"
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
+
+
+def test_a_bare_changes_sends_nothing_back_and_is_not_called_answered(proj, run, conn, new_ticket):  # noqa: F811
+    # the v1 rule (relay-api.md Review question): the option word alone says nothing to change
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    _deliver(run, conn, _relay_state(req["id"], "answered", 2), _tap(key, req, "changes"))
+    assert tickets.load(proj, tid)["status"] == "review"
+    assert [s[0] for s in _round_states(conn, req["id"])] == ["expired"]
+
+
+def test_an_option_that_is_not_of_the_round_is_refused(proj, run, conn, new_ticket):  # noqa: F811
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    a = _tap(key, req, "accept")
+    assert onesend._as_v1_answer(proj, {**a, "answer": {"option": "make"}}) is None
+    for option in ("make", "bogus"):  # words beside it do not make it "Ask for changes"
+        answer = {"option": option, "text": "rewrite everything"}
+        assert onesend._as_v1_answer(proj, {**a, "answer": answer}) is None
+    assert tickets.load(proj, tid)["status"] == "review"
+
+
+def _proposal(proj, run, conn):  # noqa: F811
+    _serve(proj, conn, run, "fanout")
+    key = _phone_key(proj, conn, run)
+    n = len(conn.sent)
+    propose(proj, "Book the hall")  # the real send path
+    req = next(m for m in conn.sent[n:] if m.get("kind") == "request")
+    assert "ticket" not in req and [o["id"] for o in req["request"]["options"]] == ["make", "not_now"]
+    return req, key
+
+
+def test_make_on_a_ticket_proposal_from_a_device_makes_the_ticket(proj, run, conn):  # noqa: F811
+    req, key = _proposal(proj, run, conn)
+    before = {t["id"] for t in tickets.list_all(proj)}
+    _deliver(run, conn, _tap(key, req, "make"))
+    made = [t for t in tickets.list_all(proj) if t["id"] not in before]
+    assert [t["title"] for t in made] == ["Book the hall"]
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
+
+
+def test_not_now_on_a_ticket_proposal_is_an_answer_and_makes_nothing(proj, run, conn):  # noqa: F811
+    req, key = _proposal(proj, run, conn)
+    before = len(tickets.list_all(proj))
+    _deliver(run, conn, _tap(key, req, "not_now"))
+    assert len(tickets.list_all(proj)) == before
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
+
+
+@pytest.mark.parametrize("option", ["accept", "changes"])
+def test_a_review_answer_before_the_relay_fans_out_is_not_used(proj, run, conn, new_ticket, option):  # noqa: F811
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    conn.snapshot.pop("serves")
+    assert run("relay", "refresh")[0] == 0
+    note, got = onesend.device_answer(proj, _tap(key, req, option, "Make it bigger"))
+    assert got is None and "before the relay fans out" in note
+    assert tickets.load(proj, tid)["status"] == "review"
+
+
+def test_an_agent_session_never_applies_a_person_only_answer(proj, run, conn, new_ticket, monkeypatch):  # noqa: F811
+    # as on the old path (test_phone_review): the person's decision waits for the workspace's own process
+    tid, req, key = _review_round(proj, run, conn, new_ticket)
+    propose(proj, "Book the hall")
+    preq = [m for m in conn.sent if m.get("kind") == "request" and "ticket" not in m][-1]
+    before = len(tickets.list_all(proj))
+    monkeypatch.setenv("CLAUDECODE", "1")
+    _deliver(run, conn, _tap(key, req, "accept"), _tap(key, preq, "make"))
+    assert tickets.load(proj, tid)["status"] == "review" and len(tickets.list_all(proj)) == before
+    assert not _round_states(conn, req["id"]) and not _round_states(conn, preq["id"])
+    monkeypatch.delenv("CLAUDECODE")
+    assert run("relay", "inbox", "--json")[0] == 0  # the workspace's own pull: both are used now
+    assert tickets.load(proj, tid)["status"] == "done" and len(tickets.list_all(proj)) == before + 1
+    assert _round_states(conn, req["id"]) == [("answered", "phone", None)]
+    assert _round_states(conn, preq["id"]) == [("answered", "phone", None)]
+
+
+GROUP = {
+    "id": "grp_t_abc123",
+    "host": WS,
+    "title": "Car tax",
+    "seq": 4,
+    "members": [{"ws": WS, "name": "Pilatus"}, {"ws": "ws_reports001", "name": "Home"}],
+}
+
+
+def _group_copy(**body) -> dict:
+    return {
+        "schema": "orch.msg/1",
+        "id": "m_00000000000000g1",
+        "from": WS,
+        "to": "phones",
+        "type": "text",
+        "ticket": "t_abc123",
+        "created_at": "2026-12-30T10:00:00Z",
+        "body": {"group": GROUP, "by": "ws_reports001", "via": "helper", **body},
+    }
+
+
+def test_a_group_line_keeps_what_the_web_app_makes_the_group_from(proj):
+    """ORCH-6736: these fields were dropped on the way to `person`, so no group ever showed in the web app."""
+    more = {
+        "origin": {"id": "m_00000000000000g2", "from": "ws_reports001", "at": "2026-12-30T10:00:00Z"},
+        "task": {"id": "m_00000000000000g3", "ws": "ws_reports001", "status": "working", "title": "Find it"},
+        "group_event": {"kind": "created", "at": "2026-12-30T10:00:00Z"},
+        "mentions": ["ws_reports001"],
+        "echo_of": "m_00000000000000g2",
+        "phone": "ph_aaaaaaaaaa",
+        "update": {"kind": "note"},
+    }
+    # the envelope of a member and anything not on the list never reach the devices
+    m = onesend.to_person(
+        proj, _group_copy(text="Found it", author={"sig": "x"}, own_seq=True, surprise=1, **more)
+    )
+    assert (m["to"], m["kind"], m["id"], m["summary"]) == (
+        "person", "message", "m_00000000000000g1", "Found it",
+    )  # fmt: skip
+    assert m["body"] == {"group": GROUP, "by": "ws_reports001", "via": "helper", **more}
+
+
+def test_a_groups_file_is_a_line_with_its_file_not_only_a_ticket_page(proj):
+    view = {"title": "Car tax", "attachments": [{"kind": "file", "blob_id": "b_1", "name": "a.pdf"}]}
+    file = {"text": "The offer", "ticket_view": view, "update": {"kind": "note"}, "shared_files": ["b_1"]}
+    m = onesend.to_person(proj, _group_copy(**file))
+    assert (
+        m["kind"] == "message" and m["body"]["shared_files"] == ["b_1"] and m["body"]["ticket_view"] == view
+    )
+    # a page without a group stays the state of its ticket
+    plain = _group_copy(**file)
+    plain["body"].pop("group")
+    assert onesend.to_person(proj, plain)["kind"] == "state"
+
+
+def test_a_text_that_is_no_group_line_carries_no_group_field(proj):
+    m = _group_copy(text="Hi")
+    m["body"].pop("group")
+    assert "by" not in (onesend.to_person(proj, m).get("body") or {})
+
+
+GROUP_FEED = json.loads((_C / "vectors" / "group-feed-v1.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize(
+    "case", [c for c in GROUP_FEED if "v1" in c], ids=[c["name"] for c in GROUP_FEED if "v1" in c]
+)
+def test_a_groups_line_on_the_feed_is_the_contracts_example(proj, case):
+    """ORCH-6756: web app and phone app replay `item`, so it must be what this workspace really sends."""
+    assert onesend.to_person(proj, case["v1"]) == case["item"]
+
+
+GROUP_ASKS = json.loads((_C / "vectors" / "group-feed-v1.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", GROUP_ASKS["questions"], ids=[c["name"] for c in GROUP_ASKS["questions"]])
+def test_a_members_allow_question_names_its_group_on_the_feed(proj, case):
+    """ORCH-6785: without group_ref the phone's group card had no buttons since 2 December."""
+    from orch import chat_groups
+
+    item = onesend.to_person(proj, case["v1"])
+    assert item == case["item"]
+    shown = {**item["body"], "options": [o["label"] for o in item["request"]["options"]]}
+    group = {"host": GROUP_ASKS["host"], "id": GROUP_ASKS["group"]}
+    assert chat_groups.card_kind(shown, group, item["from"], GROUP_ASKS["members"]) == case["expect"]

@@ -10,6 +10,19 @@ skill = "skills/orch-files"
 agents_block = "skills/orch-files/AGENTS-block.md"
 background = true                          # orch files start|stop|status --json (orch start / orch stop)
 gitignore = [".orch/cache/files/", ".orch/addons/files/"]
+# only these are open to a helper of another workspace (contracts/addon-manifest.md)
+read_commands = ["status"]
+
+# What a new ticket can be offered (contracts/addon-manifest.md, ORCH-6421)
+[[offer]]
+id = "find"
+name = "Use files from here"
+say = "Looks in this workspace's files for what it needs."
+when = "The person speaks of a document, list, notes or earlier work that is somewhere in this workspace."
+not_when = "No such file is meant, or it is attached. Code, an app or a website to be changed."
+examples = ["Use the numbers from last year's budget for the new one", "Such die Offerte vom Schreiner und fass sie zusammen"]
+words = ["in our files", "from our files", "find the file", "in unseren dateien", "such die datei"]
+tell = "Search this workspace's files first (orch files search) and say which file you used. When it is not there, ask; never guess what it says."
 
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
 [about]

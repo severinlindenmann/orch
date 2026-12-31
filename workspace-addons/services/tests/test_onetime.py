@@ -34,6 +34,20 @@ TOK = "fa4e0000" * 6
         ("magic=correcthorsebattery", "magic=••••••"),
         ("otp_code=EXAMPLEONLY", "otp_code=••••••"),
         ("Dein Einmal-Passwort: K7P-2QX9", "Dein Einmal-Passwort: ••••••"),
+        # ORCH-5538: a number right after the colon of compact JSON, and eight digits written 4 and 4
+        ('{"code":' + FAKE + "}", '{"code":••••••}'),
+        (
+            '{"to":"a@x.test","otp_code":' + FAKE + ',"ttl":15}',
+            '{"to":"a@x.test","otp_code":••••••,"ttl":15}',
+        ),
+        ("{'code':" + FAKE + "}", "{'code':••••••}"),
+        ("Code: 4242-4242", "Code: ••••••"),
+        ("Code: 4242 4242", "Code: ••••••"),
+        ('{"code":"4242-4242"}', '{"code":"••••••"}'),
+        ("4242-4242 is your sign-in code", "•••••• is your sign-in code"),
+        # JSON logged inside a string keeps its quotes escaped; a quoted name may end in a digit
+        (r'msg="{\"code\":' + FAKE + r'}"', r'msg="{\"code\":••••••}"'),
+        ('{"msg":"your code","step2":' + FAKE + "}", '{"msg":"your code","step2":••••••}'),
     ],
 )
 def test_hidden(line, shown):
@@ -58,6 +72,10 @@ def test_hidden(line, shown):
         "postcode 1011 Amsterdam",
         "/Users/someone/workspace/file.txt",
         "version 1.2.3 build 20261214",
+        # ORCH-5538: an address and its port stay, also on a line that names a code and in compact JSON
+        "sign-in code mailed through 10.0.0.1:8080",
+        '{"host":"10.0.0.1:8080","port":8080}',
+        '{"msg":"code mailed","host":"10.0.0.1:8080"}',
     ],
 )
 def test_plain_lines_stay(line):

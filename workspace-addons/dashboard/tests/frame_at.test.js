@@ -10,14 +10,14 @@ const C1 = 'ab'.repeat(16), P1 = 'p'.repeat(43), F1 = 'f'.repeat(43);
 
 // kit/frame.js in a fake sandboxed frame (the same shape as frame_signin.test.js), with window events.
 function frameEnv(hash, pathname = '/addon/factory/') {
-  const posts = [], asks = [], winListeners = {};
+  const posts = [], asks = [], told = [], winListeners = {};
   const loc = {protocol:'http:', host:'127.0.0.1:8420', pathname, search:'', hash, href:'http://127.0.0.1:8420' + pathname + hash};
   const win = {
     top:{}, origin:'null', location:loc,
     // the one ask every framed page sends first (W-006, is the window wide?) carries no pass and no code; it has its own test in frame_at.test.js
     parent:{postMessage:(m, o) => { if (m?.orch !== 'frame-window') posts.push([m, o]); else asks.push([m, o]); }},
     history:{state:null, replaceState:(s, _t, url) => { win.history.state = s; loc.hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }},
-    fetch:() => Promise.resolve({status:200}),
+    fetch:() => Promise.resolve({status:200}), dispatchEvent:e => { told.push(e.type); },
     addEventListener:(n, f) => { winListeners[n] = f; },
     document:{addEventListener:() => {}},
     URL, Headers, Date, Request:undefined, EventSource:undefined,
@@ -26,7 +26,7 @@ function frameEnv(hash, pathname = '/addon/factory/') {
   new Function('window', 'self', 'location', 'history', 'document', 'URL', 'Headers', 'Request', read('../../../workspace/src/orch_ui/static/frame.js'))
     (win, win, loc, win.history, win.document, URL, Headers, undefined);
   const go = h => { loc.hash = h; (winListeners.hashchange || (() => {}))(); };
-  return {posts, asks, go, loc, winListeners, win};
+  return {posts, asks, told, go, loc, winListeners, win};
 }
 
 test('frame.js tells the dashboard about a move inside its own page, with its code', () => {
@@ -75,11 +75,11 @@ function dashEnv(start) {
   const document = {querySelector:() => env.iframe, querySelectorAll:() => []};
   const body = frameEntryLine + '\n' + chunk + '\nreturn {pageFrame};';
   const api = new Function('globalThis', 'location', 'document', 'route', 'snapshot', 'addons', 'framePass', 'framePasses', 'frameFresh',
-    'pageStopped', 'skeletonFor', 'h', 'fragment', 'shellAddons', 'addonLabel', 'SHIPPED_SANDBOX', 'framesLoaded', 'followAddress', 'render', 'slowNote', body)(
+    'pageStopped', 'skeletonFor', 'h', 'fragment', 'shellAddons', 'addonLabel', 'SHIPPED_SANDBOX', 'framesLoaded', 'followAddress', 'render', 'slowNote', 'heading', body)(
     fakeGlobal, location, document, () => routeOf(loc.hash), false, () => [{name:'factory', shipped:true, page:true}],
     name => framePasses.get(name) || null, framePasses, new Map(), () => null, () => ({dataset:{}}), h,
     (...kids) => kids.filter(Boolean), new Set(), () => 'Factory', 'allow-scripts', new Set([]),
-    hash => { env.followed.push(hash); loc.hash = hash; }, () => { env.renders++; }, () => {});
+    hash => { env.followed.push(hash); loc.hash = hash; }, () => { env.renders++; }, () => {}, () => null);
   env.draw = () => { const out = api.pageFrame(routeOf(loc.hash)); env.iframe = out.find(n => n.tag === 'iframe'); env.iframe.contentWindow = env.win; return env.iframe; };
   env.win = {};
   env.send = (data, opts = {}) => env.listener({origin:opts.origin || 'null', source:opts.source || env.win, data});
@@ -151,7 +151,7 @@ test('a framed page asks whether the window is wide and takes only its parent\'s
   const env = frameEnv('#orch-frame=' + P1 + '&orch-file=' + F1 + '&orch-chan=' + C1);
   assert.deepEqual(env.asks, [[{orch:'frame-window'}, 'http://127.0.0.1:8420']], 'asked once at the start, no pass and no code in it');
   const marks = {};
-  env.win.document.documentElement = {setAttribute:(k, v) => { marks[k] = v; }, removeAttribute:k => { delete marks[k]; }};
+  env.win.document.documentElement = {setAttribute:(k, v) => { marks[k] = v; }, removeAttribute:k => { delete marks[k]; }, hasAttribute:k => k in marks};
   const hear = env.winListeners.message;
   hear({source:{}, data:{type:'orch.window', wide:true}});
   assert.deepEqual(marks, {}, 'another window is not believed');
@@ -159,10 +159,19 @@ test('a framed page asks whether the window is wide and takes only its parent\'s
   assert.deepEqual(marks, {'data-window':'wide'});
   hear({source:env.win.parent, data:{type:'orch.window', wide:false}});
   assert.deepEqual(marks, {}, 'a window at phone width: the touch sizes are back');
+  // ORCH-6586: a person who is not the owner: the page is told, marks itself and draws again; the owner's page is as before
+  hear({source:{}, data:{type:'orch.window', wide:true, owner:false}});
+  assert.deepEqual(marks, {}, 'another window is not believed');
+  const told = env.told.length;
+  hear({source:env.win.parent, data:{type:'orch.window', wide:false, owner:false}});
+  hear({source:env.win.parent, data:{type:'orch.window', wide:false, owner:false}});
+  assert.deepEqual([marks, env.told.slice(told)], [{'data-not-owner':''}, ['orch:owner']], 'told once');
+  hear({source:env.win.parent, data:{type:'orch.window', wide:false}});
+  assert.deepEqual(marks, {}, 'an older dashboard says nothing: as the owner');
   // the dashboard answers only its own add-on frames, with a yes or no
   const app = read('../src/orch_dashboard/web/app.js');
   assert.match(app, /if \(e\.data\?\.orch !== 'frame-window' \|\| !e\.source\) return;\n  if \(embedFrames\(\)\.some\(f => f\.contentWindow === e\.source\)\) postWindowWide\(e\.source\);/);
-  assert.match(app, /win\?\.postMessage\(\{type:'orch\.window', wide:windowWide\(\)\}, '\*'\)/);
+  assert.match(app, /win\?\.postMessage\(\{type:'orch\.window', wide:windowWide\(\), owner\}, '\*'\)/);
   // the kit's touch rules stand down for that mark, with no added weight
   const kit = read('../../../workspace/src/orch_ui/static/components.css');
   assert.match(kit, /:where\(html:not\(\[data-window=wide\]\)\) \.btn,:where\(html:not\(\[data-window=wide\]\)\) \.btn\.sm,[^{]*\{min-height:44px\}/);

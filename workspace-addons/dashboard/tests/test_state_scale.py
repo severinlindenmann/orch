@@ -23,6 +23,13 @@ from pathlib import Path
 
 import pytest
 
+# Not at CI's fake clock (clock.yml, ORCH-6826): these measure time, no date decides them, and libfaketime 0.9.10
+# slows every clock call and can hang a child for good (ORCH-3225). Once at 22:30 the hang test outlived the job's
+# 120 s per test, which kills the worker and hides where it stood. They run at the real clock in addons.yml.
+pytestmark = pytest.mark.skipif(
+    "faketime" in os.environ.get("LD_PRELOAD", ""), reason="a timing test, not run at the fake clock"
+)
+
 N = 10_000
 HEADROOM = 1.3  # fail on more than 30 % slower than the baseline ratio
 # A start reads ticket files on several threads, the yardstick on one: on a runner with few cores the start gains
@@ -38,9 +45,10 @@ BASELINE = {
     "restart": 4.2,
     "warm": 0.12,
 }  # ratios measured 6.8-7.7, 3.7-4.15, 0.10-0.11 (6 runs)
-# seconds at 10,000 tickets, the bar of every test run: 2-4x the slowest shared CI run seen (first 6.1 s, restart
-# 4.7 s, warm 0.04 s), far under the minutes of 9 Dec.
-CEILING = {"first": 20.0, "restart": 15.0, "warm": 1.0}
+# seconds at 10,000 tickets, the bar of every test run: about 2.5x the slowest shared CI run seen (27 Dec, 4 cores
+# next to other test workers: first 17.6 s, restart 15.4 s at a read yardstick of 0.39 s; warm 0.06 s), far under
+# the minutes of 9 Dec.
+CEILING = {"first": 45.0, "restart": 40.0, "warm": 1.0}
 STRICT = os.environ.get("ORCH_STATE_SCALE_STRICT") == "1"
 FLOOR = (
     0.25  # seconds: an answer faster than this always passes, so scheduler noise cannot fail a fast answer
@@ -187,3 +195,73 @@ def test_first_answer_with_ten_thousand_tickets(big_ws):
         f"/api/state with {N} tickets is slower than the baseline allows: {slow} vs {BASELINE} (room {room}) "
         f"(times {got}, read yardstick {yard:.2f} s, {os.cpu_count()} cores)"
     )
+
+
+NEVER_STUCK = """
+import json, sys, threading, time, urllib.request
+from pathlib import Path
+from orch_dashboard import look, server
+from orch_dashboard.data import SELF
+server.Handler._signed_in = lambda self: True
+if sys.argv[2] == "hangs":  # a connected server that never answers, for good
+    look.load_look = lambda *a, **kw: time.sleep(3600)
+srv = server.make_server(Path(sys.argv[1]), 0, SELF)
+server.warm(srv)  # as the real start: the last run's copy first, then the build
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+t = time.perf_counter()
+try:
+    with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/api/state", timeout=60) as r:
+        state = json.loads(r.read())
+except OSError:  # no page within a minute
+    print(json.dumps({"first": 60, "tickets": 0, "built": False}), flush=True)
+    import os
+    os._exit(0)
+first = time.perf_counter() - t
+while not srv.state_cache.built_began and time.perf_counter() - t < 100:
+    time.sleep(0.05)
+built = bool(srv.state_cache.built_began)
+saved = Path(sys.argv[1]) / ".orch" / "run" / "dashboard" / "last-state.gz"
+while not saved.is_file() and time.perf_counter() - t < 110:  # kept beside the page, for the next start
+    time.sleep(0.05)
+print(json.dumps({"first": first, "tickets": len(state["tickets"]), "built": built}), flush=True)
+import os
+os._exit(0)  # the part still hangs
+"""
+
+
+def _first_page(root, part: str) -> dict:
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    done = subprocess.run(
+        [sys.executable, "-c", NEVER_STUCK, str(root), part],
+        capture_output=True,
+        text=True,
+        timeout=240,
+        env=env,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+# ORCH-6428: the owner's limit is 2 s; measured 0.2-0.5 s with 6,300 tickets. The bar leaves a slow shared runner 40x of
+# that. It is no matter of speed: without the limits the page never comes while a part hangs (the request gives up after 60 s).
+FIRST_PAGE_CEILING = 20.0
+
+
+def test_the_first_page_comes_after_a_restart_an_update_and_an_addon_change_while_a_part_hangs(big_ws):
+    import gzip
+
+    saved = big_ws / ".orch" / "run" / "dashboard" / "last-state.gz"
+    on = big_ws / ".orch" / "addons.json"
+    assert _first_page(big_ws, "works")["built"]
+    took = {}
+    took["restart"] = _first_page(big_ws, "hangs")
+    doc = json.loads(gzip.decompress(saved.read_bytes()))
+    saved.write_bytes(gzip.compress(json.dumps({**doc, "code": "the version before"}).encode()))
+    took["update"] = _first_page(big_ws, "hangs")
+    on.write_text('{"active": {}}\n')
+    took["add-on change"] = _first_page(big_ws, "hangs")
+    assert all(x["tickets"] and x["built"] for x in took.values()), took
+    assert max(x["first"] for x in took.values()) < FIRST_PAGE_CEILING, took
+    if os.environ.get("ORCH_STATE_SCALE_PRINT"):
+        print(f"\nfirst page: { {k: round(v['first'], 2) for k, v in took.items()} }")

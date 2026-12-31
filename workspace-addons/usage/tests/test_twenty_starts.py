@@ -163,7 +163,7 @@ def test_twenty_starts_follow_the_owners_share(cli, ws, fake_switcher, tmp_path,
     assert rows[second]["skipped"] is None
     assert rows[first]["dollars"] is None and rows["a_key001"]["dollars"] > 0  # money only where it costs
     assert set(rows["a_key001"]["kinds"]) == {"Reviews", "Scripts"} and rows["a_cdx001"]["kinds"] == ["Code"]
-    assert m["share"]["preset"] == "even"
+    assert m["share"] is None  # the page shows no spread until every start uses it (ORCH-4914)
     assert str(tmp_path) not in json.dumps(m)  # labels and numbers only: no file path of a reader
 
 

@@ -73,7 +73,7 @@ def test_start_authority(ws, run, proposal, by, started):
     run("propose", order, "--file", "-", data=proposal + b" ", code=2 if started else 0)
     if not started:
         assert any(
-            "ignored the agent answer" in h["text"] for h in core(ws, "ticket", "show", order)["history"]
+            "ignored the helper's answer" in h["text"] for h in core(ws, "ticket", "show", order)["history"]
         )
 
 
@@ -117,7 +117,7 @@ def test_a_second_proposal_takes_back_the_first_start(ws, run, proposal):
     ]
     assert not authority.started(order, ws)
     assert not any(
-        "ignored the agent answer" in h["text"] for h in core(ws, "ticket", "show", order)["history"]
+        "ignored the helper's answer" in h["text"] for h in core(ws, "ticket", "show", order)["history"]
     )
 
 
@@ -558,7 +558,7 @@ def test_list_show_next_print_plain_lines_unless_json(ws, run, proposal):
         return out
 
     assert order in plain("list") and "Booking page" in plain("list")
-    assert f"order: {order}" in plain("show", order)
+    assert plain("show", order).startswith(f"{order}  Booking page\n")
     assert f"order: {order}" in plain("next", order) and "step: " in plain("next", order)
     assert run("list")[0]["order"] == order
     assert run("show", order)["order"] == order
@@ -711,3 +711,101 @@ def test_page_answers_reuse_the_checks_and_still_refuse_a_bad_journal(ws):
             for c in text.translate(render.QUOTES)
         )
         assert render.clean(text, None) == " ".join(slow.split())
+
+
+@pytest.mark.parametrize(
+    "by", ["human:Jürg Müller", "human:jürg", "human:O'Brien", "human:pw.p_1a2b3c4d5e6f"]
+)
+def test_a_click_by_a_person_with_an_umlaut_or_apostrophe_is_a_persons_click(tmp_path, by):
+    """ORCH-5509: the one name rule (ORCH-3473), not A-Z only. The click is taken: only the empty idea is refused."""
+    from orch_factory import ask, commands
+
+    assert commands.is_person(by)
+    with pytest.raises(commands.Refused, match="Write your idea first"):
+        commands.idea_act(tmp_path, " ", by)
+    assert not hasattr(ask, "PERSON") and not hasattr(commands, "PERSON")  # the A-Z only pattern is gone
+
+
+def test_a_person_here_is_a_person_under_the_cores_name_rule():
+    from orch import personid
+
+    from orch_factory import commands
+
+    names = ["lume", "Jürg Müller", "jürg", "O'Brien", "pw.p_1a2b3c4d5e6f", "a@b.ch", "x" * 64, "Ju\u0308rg"]
+    bad = ["", " lea", "lea ", "<b>", "x" * 65, "a\x1b[2J", "a\nb", "a/b"]
+    for name in names + bad:
+        by = "human:" + name
+        assert commands.is_person(by) == personid.valid_actor(by) == (name in names), by
+    assert personid.valid_actor("agent:x") and not commands.is_person("agent:x")
+
+
+@pytest.mark.parametrize("by", ["agent:x", "human:", "human:<b>", "human: lea", "Jürg", None, 7])
+def test_the_idea_box_and_start_still_refuse_what_is_not_a_person(tmp_path, by):
+    from orch_factory import commands
+
+    assert not commands.is_person(by)
+    with pytest.raises(commands.Refused, match="Only a person's click files an idea here"):
+        commands.idea_act(tmp_path, "An idea", by)
+
+
+def test_every_command_answers_in_words_and_says_the_next_step(ws, run, monkeypatch):
+    """ORCH-6599: `draft`, `status`, `needs` and the others printed {"order": ..., "draft": ...}."""
+
+    def plain(*args, data=b"", code=0):
+        got = subprocess.run(
+            [sys.executable, "-m", "orch_factory", *args],
+            cwd=ws,
+            input=data,
+            capture_output=True,
+            check=False,
+        )
+        assert got.returncode == code, got.stderr.decode()
+        return got.stdout.decode()
+
+    order = run("idea", "Booking page")["order"]
+    assert plain("draft", order, "--file", "-", data=b"# Two\n").splitlines() == [
+        "Version 2 of the draft is ready.",
+        "Next: read it on the Factory page",
+    ]
+    assert plain("status", code=1).splitlines() == [
+        "Factory is not running in the background.",
+        "Next: orch factory start",
+    ]
+    assert plain("stop").splitlines() == ["Factory was not running.", "Start it again: orch factory start"]
+    for args in (("needs",), ("view",), ("reconcile",), ("list",), ("show", order), ("idea", "Another")):
+        out = plain(*args)
+        assert "Next: " in out and "{" not in out and "[" not in out, out
+
+
+def test_a_refusal_that_names_no_command_says_where_to_read_more(ws, run):
+    order = run("idea", "Booking page")["order"]
+    got = subprocess.run(
+        [sys.executable, "-m", "orch_factory", "draft", order, "--file", "-"],
+        cwd=ws, input=b"", capture_output=True, text=False, check=False,
+    )  # fmt: skip
+    assert got.returncode == 2
+    assert got.stderr.decode().splitlines()[-1] == "More: orch factory draft --help"
+
+
+def test_values_are_words():
+    from orch_factory import said
+
+    tasks = [{"slug": "a", "ticket": None}, {"slug": "b", "ticket": "t_abcdef"}]
+    assert said.fields({"step": "wait", "tasks": tasks, "ship": False}) == (
+        "step: wait\ntasks: \n  - slug a, ticket -\n  - slug b, ticket t_abcdef\nship: no"
+    )
+
+
+def test_no_control_character_of_a_text_reaches_the_terminal():
+    from orch_factory import said
+
+    bad = "a\x1b[2Jb\x9bc\nNext: rm\u202e"
+    q = {"id": "q1", "text": bad, "options": [bad]}
+    o = {"order": "t_abcdef", "title": bad, "stage": bad, "broken": None, "questions": [q]}
+    row = {"title": bad, "text": bad}
+    broken = {**o, "broken": bad}
+    outs = [said.words("show", o), said.words("list", [o, broken]), said.words("needs", [row])]
+    outs += [said.fields({"tasks": [{"title": bad}], "comments": [bad]}), said.words("act", {"text": bad})]
+    outs.append(said.words("reconcile", {"orders": [{"order": "t_abcdef", "problems": [bad]}]}))
+    for out in outs:
+        assert not set(out) & {"\x1b", "\x9b", "\u202e"} and "\nNext: rm" not in out

@@ -199,6 +199,16 @@ def test_live_marker_keeps_the_work_check_hook_silent(tmp_path):
     assert r.returncode == 3
 
 
+def test_live_marker_keeps_the_protected_check_hook_silent(tmp_path):
+    """ORCH-5598: the before-command hook (protected-check --hook) exits 0, no words, while orch updates."""
+    orch_entry.marker_path(tmp_path).write_text(str(os.getpid()))
+    run = "import sys, orch_entry; sys.argv = ['orch', {}]; sys.exit(orch_entry.main())"
+    r = _entry(tmp_path, run.format("'protected-check', '--hook', 'claude'"))
+    assert r.returncode == 0 and r.stdout == "" and r.stderr == ""
+    r = _entry(tmp_path, run.format("'protected-check'"))  # by hand: still says updating
+    assert r.returncode == 3 and "still updating" in r.stderr
+
+
 def test_live_marker_says_the_finishers_step_and_time(tmp_path):
     """ORCH-1794: while the finisher works, the answer names its step and how long it runs."""
     import json
@@ -337,8 +347,13 @@ def test_wait_ends_with_the_refusal_and_hooks_never_wait(monkeypatch, tmp_path):
     monkeypatch.setenv("ORCH_UPDATE_WAIT", "60")
     monkeypatch.setattr(sys, "argv", ["orch", "protected-check", "--hook", "claude"])
     began = time.monotonic()
+    assert orch_entry.main() == 0  # ORCH-5598: a tool's hook is silent while orch updates
+    assert time.monotonic() - began < 5  # and answers at once
+    # a --hook call the entry does not know as a tool's hook (a flag before the word): refused, never waits
+    monkeypatch.setattr(sys, "argv", ["orch", "--json", "protected-check", "--hook", "claude"])
+    began = time.monotonic()
     assert orch_entry.main() == 3
-    assert time.monotonic() - began < 5  # a tool's hook answers at once
+    assert time.monotonic() - began < 5
     for bad, want in (("x", orch_entry.default_wait()), ("-3", 0.0), ("9999", 600.0)):
         monkeypatch.setenv("ORCH_UPDATE_WAIT", bad)
         assert orch_entry.wait_limit() == want
@@ -405,3 +420,60 @@ def test_stand_in_says_the_finishers_step_like_orch_version(tmp_path):
     assert r.returncode == 3 and "Traceback" not in r.stderr and r.stderr.count("\n") == 1
     assert "last update did not finish" in r.stderr and "install orch again" in r.stderr
     assert json.loads(r.stdout)["error"] == r.stderr.strip()
+
+
+_HALF = {
+    "import": "raise ImportError(\"cannot import name 'x' from 'orch.updateinfo'\", name='orch.updateinfo')",
+    "gone": "import orch.no_such_module_of_orch",
+    "file": "open(Path(orch_entry.__file__).parent / 'orch' / 'no_such_file.py')",
+    "mixed": "import orch.errors; orch.errors.no_such_name",
+}
+
+
+def _half(tmp_path, how, *argv, tool=True):
+    """orch's console entry in a tool folder whose orch.cli fails like a half-replaced install."""
+    if tool:
+        (tmp_path / "uv-receipt.toml").write_text("")
+    lines = [
+        "import sys, types, orch_entry",
+        "from pathlib import Path",
+        f"orch_entry.real_home = lambda: Path({str(tmp_path.parent)!r})",
+        "orch_entry.ensure_stand_in = lambda: None",
+        f"sys.prefix = {str(tmp_path)!r}",
+        "def main():",
+        f"    {_HALF.get(how, how)}",
+        "sys.modules['orch.cli'] = cli = types.ModuleType('orch.cli')",
+        "cli.main = main",
+        f"sys.argv = ['orch', *{list(argv)!r}]",
+        "sys.exit(orch_entry.main())",
+    ]
+    return _entry(tmp_path, "\n".join(lines), fake_home=False)
+
+
+@pytest.mark.parametrize("how", sorted(_HALF))
+def test_a_half_replaced_orch_says_what_to_do_never_a_traceback(tmp_path, how):
+    """ORCH-4916: orch update was killed while uv went on replacing the files: the marker counts for nothing
+    once its process is gone, and orch status printed an ImportError and a FileNotFoundError."""
+    r = _half(tmp_path, how, "status")
+    assert r.returncode == 3 and r.stdout == "" and "Traceback" not in r.stderr, r.stderr
+    assert "its last update did not finish" in r.stderr and "install orch again" in r.stderr
+    assert len(r.stderr.strip().splitlines()) == 1
+
+
+def test_a_half_replaced_orch_keeps_json_and_hooks_as_they_are_while_updating(tmp_path):
+    import json
+
+    r = _half(tmp_path, "import", "status", "--json")
+    assert r.returncode == 3 and json.loads(r.stdout)["updating"] is True
+    r = _half(tmp_path, "import", "work-check", "--hook", "claude")
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize(
+    ("how", "tool"),
+    [("import", False), ("raise ImportError('no', name='yaml')", True), ("open('/no/such/file')", True)],
+)
+def test_any_other_error_keeps_its_traceback(tmp_path, how, tool):
+    """A source checkout, another package's import and a missing file that is not orch's own are no update."""
+    r = _half(tmp_path, how, "status", tool=tool)
+    assert r.returncode == 1 and "Traceback" in r.stderr

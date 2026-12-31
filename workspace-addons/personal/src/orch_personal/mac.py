@@ -8,8 +8,8 @@ mac.md §2, relay-api.md "A person's Mac", mac.md §1, msgsig.md "Version 2".
 Rules built here (the relay and the Mac check theirs):
 - Off until the person turns This Mac on (`orch personal add mac`); a second lock per action, both must say yes.
 - Only a Mac whose sign key the person checked with the two codes is ever sent anything or believed.
-- `ticket` and `run` in the sealed part come from the helper's own run (ORCH_TICKET, ORCH_RUN), never from its
-  arguments.
+- `ticket` and `run` in the sealed part come from the helper's own run, never from its arguments: ORCH_TICKET and
+  ORCH_RUN only say which run it is, and the claim orch keeps must be of the session this command runs in (ORCH-5174).
 - Every request is stored with its final signed bytes (and sealed file) before the first send; a retry resends
   exactly those bytes.
 - The relay's `not_delivered` is a hint only; a request stays open for a signed answer for 10 minutes.
@@ -43,6 +43,7 @@ CARD_MS = 5 * 60_000  # an ask card on the Mac waits at most this long once take
 ROUND_MS = 10 * 60_000  # a key check, from its first step to code B, takes at most 10 minutes
 CHECKS_PER_HOUR = 5  # key checks started for this workspace, whatever Mac the relay names (mac.md §1.2)
 HOUR_MS = 3600 * 1000
+RETRY_SECS = 5  # between two tries to fetch a result's file
 RESULTS_MAX = 50  # answers in one list (relay-api.md)
 RESULTS_BYTES = 16 * 1024 * 1024  # 50 answers with an inline part each stay well under this
 PER_MINUTE, PER_DAY = 30, 300  # counted here too (relay-api.md limits)
@@ -591,6 +592,18 @@ def _out_path(root: Path, rid: str) -> Path:
     return d / f"{rid}.oms"
 
 
+def _sweep_out(root: Path, st: dict) -> None:
+    """Remove sealed request files no stored request names (the upload or the relay refused it). Only under the
+    state lock: a file is written there, just before its request is stored."""
+    d = _dir(root) / "out"
+    if not d.is_dir():
+        return
+    for p in d.glob("*.oms"):
+        if p.stem not in st["requests"]:
+            with contextlib.suppress(OSError):
+                p.unlink()
+
+
 def _send_locked(
     root: Path,
     st: dict,
@@ -632,7 +645,7 @@ def _send_locked(
     if len(sealed) <= mc.INLINE_MAX + 4 + mc.ENC_LEN + mc.TAG_LEN:
         sealed_field: dict = {"inline": mc.msgsig.b64url(sealed)}
     else:
-        p = _out_path(root, rid)
+        p = _out_path(root, rid)  # when a step below refuses, no request is stored and _sweep_out removes it
         p.write_bytes(sealed)  # kept before the first send: a retry uploads the same bytes
         up = _call(root, "POST", "/v1/mac/blobs", sealed, 300)[1] or {}
         if up.get("sha256") != hashlib.sha256(sealed).hexdigest() or up.get("size") != len(sealed):
@@ -673,6 +686,18 @@ def _post(root: Path, st: dict, rid: str) -> None:
         raise
 
 
+NOT_YOUR_RUN = (
+    "This is not the ticket this helper works on, so your Mac is not asked. Ask from the helper that orch "
+    "started on the ticket."
+)
+
+
+def _own_run(root: Path, tid: str, run: str, helper: bool) -> str:
+    from orch import ownrun
+
+    return ownrun.own_run(root, tid, run, helper, NOT_YOUR_RUN, Refused)
+
+
 def _ticket_of(root: Path, who) -> tuple[dict, str]:
     """(ticket {id, title}, run) from the helper's own run, never from its arguments."""
     tid = os.environ.get("ORCH_TICKET") or (who.ticket if who else None)
@@ -688,6 +713,7 @@ def _ticket_of(root: Path, who) -> tuple[dict, str]:
         t = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise Refused(f"Ticket {tid} doesn't exist.") from None
+    run = _own_run(root, tid, run, bool(who and who.helper))
     return {"id": tid, "title": str(t.get("title") or "")[:200]}, run
 
 
@@ -697,9 +723,8 @@ def send(root: Path, who, action: str, args: dict, *, file: bytes = b"", mac: st
         raise Refused(f"There is no Mac action {action}.")
     p = part(root)
     feat = feature_of(action)
-    # a session can always be ended, unless the person turned the switch off themselves
-    never_set = feat not in (p.get("features") or {})
-    if not feature_on(p, feat) and not (never_set and action == "mac.session_end"):
+    # a session can always be ended, also after the person turned the switch off: ending only takes control away
+    if not feature_on(p, feat) and action != "mac.session_end":
         raise Refused(
             f"{ACTIONS[action][0]} is turned off for helpers in This Mac. The person turns it on: "
             f"orch personal mac allow {feat} on"
@@ -717,7 +742,11 @@ def send(root: Path, who, action: str, args: dict, *, file: bytes = b"", mac: st
     with locked(root) as st:
         refresh_devices(root, st)
         mid, _m = _pick(st, mac)
-        out = _send_locked(root, st, mid, action, args, ticket=ticket, run=run, file=file)
+        try:
+            out = _send_locked(root, st, mid, action, args, ticket=ticket, run=run, file=file)
+        except BaseException:
+            _sweep_out(root, load(root))  # the state is not saved now, so neither may the sealed file stay
+            raise
     store.log(root, "mac", f"asked the Mac: {ACTIONS[action][0]}", who.by if who else "", ticket["id"])
     return out
 
@@ -725,13 +754,30 @@ def send(root: Path, who, action: str, args: dict, *, file: bytes = b"", mac: st
 # ---------------------------------------------------------------- answers
 
 
-def _fetch_blob(root: Path, blob_id: str, size: int) -> bytes:
-    from orch import net
+BLOB_ID = re.compile(r"b_[a-z0-9]{16}")  # as the relay makes them (relay/src/mac.rs)
 
+
+class _Later(Exception):
+    """The relay did not hand out a result's file now (no answer, busy): the answer stays there for the next collect."""
+
+
+def _fetch_blob(root: Path, blob_id: str, size: int) -> bytes:
+    """The sealed file. `_Later` when trying again can help, `mc.Bad` when the relay says it is not there."""
+    from orch import net
+    from orch.errors import Refused as CoreRefused
+
+    if not isinstance(blob_id, str) or not BLOB_ID.fullmatch(blob_id):
+        raise mc.Bad("bad_field", "sealed.blob_id")  # it goes into the relay's address
     cfg = _relay()._cfg(root)
-    _, raw = net.call(
-        "GET", f"{cfg['url']}/v1/mac/blobs/{blob_id}", net.auth_headers(cfg), timeout=300, limit=size
-    )
+    try:
+        _, raw = net.call(
+            "GET", f"{cfg['url']}/v1/mac/blobs/{blob_id}", net.auth_headers(cfg), timeout=300, limit=size
+        )
+    except CoreRefused as e:
+        status = getattr(e, "status", None)
+        if status is None or status >= 500 or status in (401, 408, 429):
+            raise _Later(str(e)) from None
+        raise mc.Bad("download_refused") from None
     return raw
 
 
@@ -889,7 +935,7 @@ def _keep(root: Path, rec: dict, obj: dict, file: bytes) -> dict:
 def collect(root: Path, wait: int = 0) -> dict:
     """Fetch the waiting answers once (long-poll up to `wait` s), act on them, ack them; resend requests that got
     no answer from the relay (same bytes); close requests older than 10 minutes. Returns counts."""
-    done, bad, acks = [], 0, []
+    done, bad, later, acks = [], 0, 0, []
     with locked(root) as st:
         for rid, rec in st["requests"].items():
             if rec.get("state") == "open" and rec.get("posted") is False:
@@ -918,6 +964,9 @@ def collect(root: Path, wait: int = 0) -> dict:
                         rec = st["requests"].get(it.get("reply_to"))
                         if rec and rec.get("state") == "open":
                             rec["state"] = "not_delivered"  # a hint: a signed answer still counts
+                except _Later:
+                    later += 1
+                    continue  # no ack: the relay hands this answer out again, the others are settled now
                 except (mc.Bad, ValueError, Refused):
                     bad += 1
                 if isinstance(it.get("id"), str):
@@ -936,11 +985,12 @@ def collect(root: Path, wait: int = 0) -> dict:
             del st["requests"][rid]
             with contextlib.suppress(OSError):
                 _out_path(root, rid).unlink()
+        _sweep_out(root, st)
         for rid in [r for r, x in st["rounds"].items() if now - (x.get("at_ms") or 0) > DAY_MS]:
             del st["rounds"][rid]
     with contextlib.suppress(Refused):
         ensure_seal_key(root)
-    return {"settled": done, "ignored": bad}
+    return {"settled": done, "ignored": bad, "later": later}
 
 
 def request(root: Path, rid: str) -> dict:
@@ -960,7 +1010,9 @@ def wait_for(root: Path, rid: str, seconds: int) -> dict:
         left = end - time.monotonic()
         if left <= 0:
             return rec
-        collect(root, wait=int(min(25, max(1, left))))
+        if collect(root, wait=int(min(25, max(1, left)))).get("later"):
+            # the relay hands the same answer out at once again: wait a little before the next try
+            time.sleep(min(RETRY_SECS, max(0, end - time.monotonic())))
 
 
 def explain(rec: dict) -> str:
@@ -979,10 +1031,24 @@ def explain(rec: dict) -> str:
             "busy": " The Mac has too many open questions.",
             "locked": " The Mac is locked.",
             "session_busy": " A session is already running on the Mac.",
+            "front_never_listed": " An app no helper may use (like Finder or Terminal) is in front on the Mac. "
+            "Ask the person to bring the app of the session to the front, then start again.",
+            "no_listener": " Companion could not watch the mouse and keyboard on the Mac. "
+            "Ask the person to open orch Companion again there.",
             "needs_permission": " Companion needs Accessibility on the Mac; the person gives it there.",
             "no_session": " No session runs: start one with orch personal mac session start.",
             "never_listed": " That app can never be used by a helper.",
             "needs_sites": " A browser needs --site.",
+            "bad_sites": " Name one site, not an ending many sites share (github.io, co.uk).",
+            "concealed": " A password manager marked what is on the clipboard as secret.",
+            "app_not_in_list": " Companion cannot open apps for a helper yet. Ask the person to open it.",
+            "unknown_folder": " That is not a folder the person picked: see orch personal mac files folders.",
+            "blocked_path": " That path is private or outside the folders the person picked.",
+            "alias": " An alias is not followed: name the file itself.",
+            "not_https": " Only plain https addresses open.",
+            "not_a_plain_document": " Only PDF, pictures and text files open from orch.",
+            "bad_name": " The Mac does not take that file name: use a plain one of at most 120 characters.",
+            "not_readable_kind": " Only text, PDF and pictures can be read; get copies the file.",
         }.get(reason, "")
         if reason.startswith("stopped_"):
             return f"{label}: the session ended ({reason[8:].replace('_', ' ')}). Do not start a new one on your own."
@@ -990,6 +1056,17 @@ def explain(rec: dict) -> str:
             "The rule on the Mac said no." if rec.get("decided") in ("rule", "off") else "The person said no."
         )
         return f"{label}: refused. {who}{why}"
+    if s == "failed" and rec.get("reason") == "upload_failed":
+        return f"{label}: it ran on the Mac, but its file did not reach the relay." + (
+            DONT_RESEND if changes else " Ask again."
+        )
+    if s == "failed" and rec.get("reason") == "no_card":
+        return f"{label}: Companion on the Mac cannot show messages yet. Ask on the ticket: orch ask."
+    if s == "failed" and rec.get("reason") == "no_screen_permission":
+        return (
+            f"{label}: Companion may not record the screen on the Mac. The person allows it in "
+            "System Settings, Privacy & Security, Screen & System Audio Recording."
+        )
     if s == "failed":
         return (
             f"{label}: it was allowed but did not work on the Mac ({rec.get('reason') or 'no reason given'})."

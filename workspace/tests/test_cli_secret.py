@@ -1212,6 +1212,55 @@ def test_secret_change_by_must_be_a_person_or_reset():
         assert not v.is_valid({**ev, "data": {**ev["data"], "by": by}}), by
 
 
+def test_every_refusal_code_the_secret_commands_write_is_in_the_record_contract(ws):
+    """A refusal is recorded too (secrets.md). The code `get_agent` (a helper asked to print a key) was
+    missing from the record's list, so its line was refused by the record itself and dropped silently."""
+    import inspect
+    import re
+
+    from orch import record
+
+    src = inspect.getsource(secretrun)
+    codes = set(re.findall(r'\brefuse\(\s*"([a-z_]+)"', src)) | set(
+        re.findall(r'\brecorder\.record\(\s*\w+,\s*"([a-z_]+)"', src)
+    )
+    assert {"get_agent", "get_off", "missing", "agent_command"} <= codes  # the search finds them
+    contract = json.loads(
+        (Path(__file__).resolve().parents[2] / "contracts" / "activity.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    listed = None
+
+    def find(node):
+        nonlocal listed
+        if isinstance(node, dict):
+            if isinstance(node.get("refused"), dict) and "enum" in node["refused"]:
+                listed = set(node["refused"]["enum"])
+            for v in node.values():
+                find(v)
+        elif isinstance(node, list):
+            for v in node:
+                find(v)
+
+    find(contract)
+    assert listed and codes <= listed, sorted(codes - (listed or set()))
+    for code in sorted(codes):
+        ev = {
+            "kind": "key.use",
+            "key": "api-token",
+            "action": "get",
+            "profile": "plain",
+            "command": "",
+            "skill": None,
+            "outcome": {"ok": False},
+            "refused": code,
+        }
+        line = secretrun._record_event(ws, ev)
+        line.update(v=1, seq=1, id=f"{line['run']}:1")
+        record._validate(line)  # raises RecordRefused when the record would not take the line
+
+
 # --------------------------------------------------------------------------- agents need a live run
 
 
@@ -2104,3 +2153,65 @@ def test_an_admin_key_no_profile_uses_lists_as_unused_not_managed(store, run):
     keystore.set_admin(store, {"shared-one": TOKEN})
     items = {i["name"]: i for i in json.loads(run("secret", "list", "--json")[1])["items"]}
     assert items["shared-one"]["state"] == "unused" and items["shared-one"]["source"] == "admin"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a pseudo terminal")
+def test_a_key_typed_at_a_terminal_is_not_shown(tmp_path):
+    """Full test: a key could be read while a person pasted it. Two lines go in, as a PEM key does."""
+    import pty
+    import subprocess
+
+    script = (
+        "import sys\n"
+        "from orch import cli_secret, term\n"
+        "with term.hidden(sys.stdin) as unseen:\n"
+        "    cli_secret._typed_here('the key', unseen)\n"
+        "    got = sys.stdin.read()\n"
+        "print('GOT', len(got), flush=True)\n"
+    )
+    main, side = pty.openpty()
+    p = subprocess.Popen([PY, "-c", script], stdin=side, stdout=side, stderr=side)
+    os.close(side)
+    seen = b""
+
+    def until(words):
+        nonlocal seen
+        while words not in seen:
+            more = os.read(main, 1000)
+            assert more, seen  # it ended early
+            seen += more
+
+    try:
+        until(b"Ctrl-D.")
+        os.write(main, b"tok-line-one\ntok-line-two\n\x04")
+        until(b"GOT 26")
+        assert p.wait(20) == 0
+    finally:
+        p.kill()
+        os.close(main)
+    assert b"(it is not shown)" in seen
+    assert b"tok-line" not in seen
+
+
+def test_secret_add_reads_the_key_with_the_echo_off(ws, run, monkeypatch):
+    from contextlib import contextmanager
+
+    from orch import term
+
+    now = []
+
+    @contextmanager
+    def hidden(stream):
+        now.append("off")
+        yield True
+        now.append("on")
+
+    class Typed(io.StringIO):
+        def read(self, *a):
+            now.append("read")
+            return super().read(*a)
+
+    monkeypatch.setattr(term, "hidden", hidden)
+    monkeypatch.setattr(sys, "stdin", Typed(TOKEN))
+    run("secret", "add", "MY_KEY", "--type", "token")
+    assert now[:3] == ["off", "read", "on"]

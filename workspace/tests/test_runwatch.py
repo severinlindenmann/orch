@@ -205,7 +205,9 @@ def test_list_shows_every_run_without_writing(proj, new_ticket, run, monkeypatch
     monkeypatch.setattr(runwatch, "_table", lambda: TABLE)
     # The ticket index is a cache `run list` may bring up to date. Whether ticket B's own command already did
     # depends on the clock: history.sync_enabled keeps its "no" while the .orch folder times stay put, and
-    # where file times move in 4 ms steps (orch edge, Linux 6.12) B can land in A's step. Refresh it first.
+    # where file times move in 4 ms steps (orch edge, Linux 6.12) B can land in A's step. Refresh it first,
+    # as a new process does (one that lives on writes it only now and then, ORCH-5741).
+    ticketindex._KEPT.clear()
     ticketindex.rows(proj, include_hidden=True)
     before = _files(proj)
     code, out, err = run("run", "list", "--json")
@@ -287,17 +289,17 @@ def test_screen_returns_the_last_lines_read_only(proj, new_ticket, run, monkeypa
         ("waiting", [{"kind": "person", "what": "x", "ref": "q1"}, {"kind": "person", "what": "y"}], None,
          ("you", "Needs you", "Your answer and your OK on the screen")),
         ("waiting", [{"kind": "command", "label": "pr-green.sh", "seconds": 360, "what": "x"}], 60,
-         ("waiting", "On hold", "Waiting for its own command: running a script · 6 min")),
+         ("waiting", "Waiting", "Waiting for its own command: running a script · 6 min")),
         ("waiting", [{"kind": "command", "label": "ls", "seconds": 2040, "what": "x"}], 60,
-         ("waiting", "On hold", "Waiting for its own command · 34 min")),
+         ("waiting", "Waiting", "Waiting for its own command · 34 min")),
         ("waiting", [{"kind": "command", "label": "sleep", "seconds": 240, "what": "x"}], 60,
-         ("waiting", "On hold", "Waiting · 4 min")),
+         ("waiting", "Waiting", "Waiting · 4 min")),
         ("waiting", [{"kind": "command", "label": "the pull request checks", "seconds": 1080, "what": "x"}],
          60,
-         ("waiting", "On hold", "Waiting for the pull request checks · 18 min")),
+         ("waiting", "Waiting", "Waiting for the pull request checks · 18 min")),
         # r-1130-1252-ws: the screen says working, the ticket waits: Home, Live and the ticket page say so too
         ("working", [{"kind": "ticket", "what": "ticket ORCH-2517", "ref": "t_x"}], None,
-         ("waiting", "On hold", "Waiting for ticket ORCH-2517")),
+         ("waiting", "Waiting", "Waiting for ticket ORCH-2517")),
         ("working", [{"kind": "person", "what": "an answer from the person", "ref": "q1"},
                      {"kind": "command", "label": "pytest", "doing": "Running tests", "what": "x"}], None,
          ("you", "Needs you", "Your answer")),
@@ -535,11 +537,12 @@ def test_helpers_that_only_wait_for_checks_leave_their_slot_free(proj, new_ticke
             p.wait()
 
 
-def test_the_idle_close_never_kills_a_wait_for_checks(proj, new_ticket, monkeypatch):
+def test_the_idle_close_never_kills_a_running_command(proj, new_ticket, monkeypatch):
     """ORCH-221: six helpers idle at their prompt while `orch ref wait --merge` ran for them in the
     background (CI took 30-50 min plus re-runs) were closed after the idle hour; the close killed the wait,
     so their green pull requests stayed unmerged and nobody was told. A session running a wait on checks
-    stays open; one with nothing running, or only real work, still closes after the limit."""
+    stays open. ORCH-5918: so does one running real work (a video render was killed with its helper); only a
+    session with nothing running closes after the limit."""
     from orch import runs_live
 
     wait = f"{ORCH} ref wait t_abc --merge"
@@ -548,7 +551,7 @@ def test_the_idle_close_never_kills_a_wait_for_checks(proj, new_ticket, monkeypa
         + _waiter_table(22, wait, "uv run pytest")  # a wait and tests: stays (the wait would die too)
         + _waiter_table(23, f"{ORCH} github wait merge --for o/r#1")  # write-limit wait before a merge: stays
         + _waiter_table(24)  # idle, nothing running: closes
-        + _waiter_table(25, "uv run pytest")  # no wait on checks: closes as before
+        + _waiter_table(25, "uv run pytest")  # real work in the background: stays
     )
     monkeypatch.setattr(runwatch, "_table", lambda: table)
     monkeypatch.setattr(runs_live, "_close", lambda root, rec, interrupt: None)
@@ -565,7 +568,7 @@ def test_the_idle_close_never_kills_a_wait_for_checks(proj, new_ticket, monkeypa
             rec = _live(proj, tid, "idle", procs_[agent - 21].pid, since=_since(2 * 3600), agent_pid=agent)
             rec["run"] = f"r_test{agent:04d}"
             runs._write(proj, rec)
-        assert sorted(runs_live.cleanup(proj)) == sorted([ids[24], ids[25]])
+        assert sorted(runs_live.cleanup(proj)) == [ids[24]]
     finally:
         for p in procs_:
             p.kill()

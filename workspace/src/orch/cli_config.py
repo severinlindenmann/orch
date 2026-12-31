@@ -27,10 +27,13 @@ from orch import (
     history,
     mcplist,
     nextstep,
+    ownerpick,
+    ownpasses,
     ownskills,
     procs,
     releasekeeper,
     report_tickets,
+    sandbox,
     settingrules,
     tickets,
     unblock,
@@ -73,8 +76,12 @@ KEYS = (
     "workflow.prepare_on_save",
     "workflow.prepare_daily_limit",
     "workflow.dispatcher",
+    "workflow.watchdog",
     "workflow.dispatcher_helpers",
     "workflow.budget_cap_percent",
+    "workflow.ready_low",
+    "workflow.ready_fill",
+    *(f"workflow.{k}" for k in config.WORK_LIMITS),
     "spaces.max_helpers",
     "workflow.copies",
     "workflow.copies_max",
@@ -85,6 +92,7 @@ KEYS = (
     "focus.terminal_typing",
     "update.auto",
     *config.INSIGHTS_KEYS,
+    *config.DATA_KEYS,
     *ghlimit.SETTING_KEYS,
     "github.accounts",
     "github.dev_expert",
@@ -92,6 +100,7 @@ KEYS = (
     "github.unblock",
     "github.unblock_merge",
     "github.unblock_bases",
+    *sandbox.KEYS,
     *releasekeeper.SETTING_KEYS,
     *config.MODEL_KEYS,
     *config.NOTIFY_KEYS,
@@ -118,18 +127,22 @@ def add_parsers(sub, common) -> None:
     )
     g = c.add_parser("get", parents=[common], help="show a setting, or all of them")
     g.add_argument("key", nargs="?", choices=(*KEYS, *GET_ALIASES))
+    g.add_argument("--ticket", help="sandbox.*: what is in force for this ticket")
     s = c.add_parser("set", parents=[common], help="change a setting")
     s.add_argument("key", choices=KEYS)
     s.add_argument("value")
     s.add_argument(
         "--if-current", dest="if_current", metavar="OLD", help="insights.*: refuse unless it is OLD"
     )
+    s.add_argument("--ticket", help="sandbox.mode, sandbox.network: narrow it for this ticket only")
     ch = c.add_parser("changes", parents=[common], help="who changed what helpers may do, newest first")
     ch.add_argument("--area", help="only this area (its id, as --json lists them)")
     ch.add_argument("--who", choices=("people", "helpers"), help="only changes by people, or by helpers")
     ch.add_argument("--did", action="store_true", help="also what the rules did by themselves")
     ch.add_argument("--before", metavar="TIME", help="only changes older than this time (the next page)")
-    ch.add_argument("--limit", type=int, default=200)
+    ch.add_argument(
+        "--limit", type=int, default=200, help="how many changes, and with --did as many rows of those"
+    )
     c.add_parser("propose", parents=[common], help="a proposal for the workspace name, description and tags")
     aw = c.add_parser("ask-when", parents=[common], help="the list helpers read before they ask you")
     aw.add_argument("action", nargs="?", choices=("show", "set", "reset"), default="show")
@@ -144,9 +157,9 @@ def add_parsers(sub, common) -> None:
 
 def _actor(args) -> str:
     """Who runs this: --by, else the agent tool seen in the environment, else the person. An agent in the
-    environment counts as an agent whatever --by says."""
-    who = tickets.current_actor(getattr(args, "by", None))
-    return "agent:" + str(tickets.agent_tool()) if tickets.agent_tool() else who
+    environment, or anything inside an orch run (its tool may be one orch does not know), counts as an agent
+    whatever --by says."""
+    return tickets.acting_by(args)
 
 
 def _out(args, data, text: str) -> None:
@@ -205,6 +218,7 @@ def agents_rows(root: Path) -> list[dict]:
                 "can": adapters.describe(name, root) if status != "not found" else "",
                 "status": status,
                 "chosen": name == chosen,
+                "install_url": a.get("install_url"),  # the tool's own install page, None = not known
                 "models": bool(a.get("model_args")),  # orch passes the ticket's model to this tool
             }
         )
@@ -360,10 +374,15 @@ def _ask_when(args, root: Path) -> None:
         )
     lines = "\n".join(f"- {ln}" for ln in now["lines"])
     head = "Your list:" if now["own"] else "orch's default list:"
+    if now.get("unreadable"):  # ORCH-5451: never shown as the default list, helpers read the file themselves
+        head = f"Your own list is there, but orch cannot read .orch/{askwhen.FILE}: {now['unreadable']}."
+        lines = "orch's default list does not count while that file is there."
     _out(args, {**now, "changed": changed}, (text + "\n" if text else "") + head + "\n" + lines)
 
 
 def _points(d: dict) -> str:
+    if d.get("unreadable"):
+        return "a list orch could not read"
     n = len(d.get("lines") or [])
     return f"{n} point{'' if n == 1 else 's'}" + ("" if d.get("own") else " (orch's own list)")
 
@@ -430,12 +449,45 @@ def _rule_value(root: Path, key: str):
         return None
 
 
+def _nobody_runs_it(root: Path, on: bool) -> str:
+    """ORCH-5761: a Reviewer switch was turned on, but nothing here runs its pass yet: the next step."""
+    why = ownpasses.missing(root) if on else None
+    return f" {why}" if why else ""
+
+
+def _sandbox(args, root: Path) -> None:
+    """ORCH-4379: sandbox.* for the workspace, or narrowed for one ticket (--ticket)."""
+    tid = tickets.resolve(root, args.ticket) if args.ticket else None
+    name = args.key.split(".", 1)[1]
+    ref = {"ticket": tid} if tid else {}
+    if args.sub == "get":
+        v = sandbox.chosen(root) if name == "engine" else sandbox.effective(root, tid)[name]
+        _out(args, {args.key: v, **ref}, _shown(v) or "(none)")
+        return
+    who = _actor(args)
+    person = ownerpick.person_here(root, who)
+    now = sandbox.set_value(root, args.key, args.value, person, tid)
+    v = sandbox.chosen(root) if name == "engine" else now[name]
+    line = sandbox.start_line(root, tid)
+    where = f"for {args.ticket}" if tid else "for this workspace"
+    _out(
+        args,
+        {args.key: v, **ref, "start_line": line},
+        f"Saved {where}: {args.key} = {_shown(v) or 'none'}. It applies to the next helper start.\n{line}",
+    )
+
+
 def _config(args, root: Path) -> None:
     from orch import rulelog
 
     if args.sub == "changes":
         _changes(args, root)
         return
+    if args.sub in ("get", "set") and args.key in sandbox.KEYS:
+        _sandbox(args, root)
+        return
+    if getattr(args, "ticket", None):
+        raise Refused("--ticket works only with the sandbox settings.")
     if args.sub == "set" and args.key in rulelog.CONFIG_KEYS:  # ORCH-4334: who changed a rule
         before = _rule_value(root, args.key)
         _config_rest(args, root)
@@ -500,8 +552,15 @@ def _config_rest(args, root: Path) -> None:
             "workflow.prepare_on_save": lambda: config.prepare_on_save_on(root),
             "workflow.prepare_daily_limit": lambda: config.prepare_daily_limit(root),
             "workflow.dispatcher": lambda: config.dispatcher_on(root),
+            "workflow.watchdog": lambda: config.watchdog_on(root),
             "workflow.dispatcher_helpers": lambda: config.dispatcher_helpers(root),
             "workflow.budget_cap_percent": lambda: config.budget_cap_percent(root),
+            "workflow.ready_low": lambda: config.ready_low(root),
+            "workflow.ready_fill": lambda: config.ready_fill(root),
+            **{
+                f"workflow.{k}": lambda k=k: "none" if (v := config.work_limit(root, k)) is None else v
+                for k in config.WORK_LIMITS
+            },
             "spaces.max_helpers": lambda: config.space_max_helpers(root),
             "workflow.copies": lambda: config.copies_mode(root),
             "workflow.copies_max": lambda: config.copies_max(root),
@@ -515,6 +574,7 @@ def _config_rest(args, root: Path) -> None:
             "insights.share_names": lambda: config.insights_share_names(root),
             "insights.keep_days": lambda: config.record_keep_days(root),
             "insights.max_mb": lambda: config.record_max_mb(root),
+            **{key: (lambda k=key: config.data_limit(root, k)) for key in config.DATA_KEYS},
             **{key: (lambda k=k: ghlimit.limits()[k]) for key, k in ghlimit.SETTING_KEYS.items()},
             "github.accounts": lambda: ",".join(f"{o}={x}" for o, x in sorted(ghmerge.accounts().items())),
             "github.dev_expert": lambda: devexpert.role(root),
@@ -531,6 +591,8 @@ def _config_rest(args, root: Path) -> None:
             },
             "notify.quiet": lambda: settingrules._current(root, "notify.quiet"),
         }
+        if not args.key:  # one other setting never depends on the sandbox file
+            getters.update({k: (lambda v=v: v) for k, v in sandbox.listed(root).items()})
         if args.key:
             key = args.key
             value = getters[GET_ALIASES.get(key, key)]()
@@ -643,7 +705,7 @@ def _config_rest(args, root: Path) -> None:
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")
         value = config.set_agents_may_finish(root, args.value == "on", _actor(args))
-        _out(args, {"workflow.agents_may_finish": value}, f"Agents may mark tickets Done: {args.value}.")
+        _out(args, {"workflow.agents_may_finish": value}, f"Helpers may mark tickets Done: {args.value}.")
     elif args.sub == "set" and args.key == "workflow.reviewer":
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")
@@ -651,7 +713,7 @@ def _config_rest(args, root: Path) -> None:
         _out(
             args,
             {"workflow.reviewer": value},
-            f"The Reviewer accepts small finished work for you: {args.value}.",
+            f"The Reviewer accepts small finished work for you: {args.value}." + _nobody_runs_it(root, value),
         )
     elif args.sub == "set" and args.key == "workflow.reviewer_answers":
         if args.value not in ("on", "off"):
@@ -766,6 +828,8 @@ def _config_rest(args, root: Path) -> None:
         # ORCH-3063: sure guesses go on the ticket by themselves for these sources. Only a person adds a
         # source (it moves items); anyone may take one away (back to suggest only).
         who = _actor(args)
+        from orch import inbox_drop
+
         want = config._parse_sort_on(args.value)
         if set(want) - set(config.sort_on(root)) and not who.startswith("human:"):
             raise Refused("Only a person turns sorting on: orch config set in their own terminal.")
@@ -779,6 +843,8 @@ def _config_rest(args, root: Path) -> None:
             )
             if config.sort_mode(root) != "suggest":
                 text += " It works once guessing is on: orch config set workflow.sort suggest"
+            if set(value) & set(inbox_drop.OUTSIDE):  # ORCH-4547: the same note as Settings > Inbox
+                text += "\n" + inbox_drop.OUTSIDE_NOTE
         _out(args, {"workflow.sort_on": value}, text)
     elif args.sub == "set" and args.key == "workflow.sort_sure":
         # ORCH-4001: how sure a guess must be to go on its ticket by itself, per source (default 80). Only a
@@ -812,7 +878,7 @@ def _config_rest(args, root: Path) -> None:
         _out(
             args,
             {"workflow.prepare_on_save": value},
-            "Saved: Save ticket "
+            "Saved: saving a ticket "
             + ("prepares the ticket with a helper." if value else "keeps the ticket as written until Start."),
         )
     elif args.sub == "set" and args.key == "workflow.prepare_daily_limit":
@@ -843,7 +909,28 @@ def _config_rest(args, root: Path) -> None:
             args,
             {"workflow.auto_reviewer": value},
             "Saved: new tickets start with “I review the result” "
-            + ("off (the Auto Reviewer checks them)." if value else "on."),
+            + ("off (the Auto Reviewer checks them)." if value else "on.")
+            + _nobody_runs_it(root, value),
+        )
+    elif args.sub == "set" and args.key == "workflow.watchdog":
+        if args.value not in ("on", "off"):
+            raise Refused("Choose on or off.")
+        if args.value == "on" and not _actor(args).startswith("human:"):  # it starts paid helpers by itself
+            raise Refused(
+                "Only a person turns this on. Ask them with a card they run in one click: "
+                'orch ask <ticket> "Turn on the watchdog?" --run "orch config set workflow.watchdog on"'
+            )
+        from orch import managerservice
+
+        value = args.value == "on"
+        managerservice.set_watchdog(root, value, _actor(args))
+        _out(
+            args,
+            {"workflow.watchdog": value},
+            "The watchdog is on: when something orch depends on fails, one ticket opens and a helper "
+            "starts on it. It looks every few minutes while automation runs here."
+            if value
+            else "The watchdog is off: a failure opens no ticket by itself.",
         )
     elif args.sub == "set" and args.key == "workflow.dispatcher":
         if args.value not in ("on", "off"):
@@ -862,7 +949,7 @@ def _config_rest(args, root: Path) -> None:
             (
                 f"The dispatcher keeps up to {config.auto_max(root)} helpers working (Helpers working at "
                 "once), fewer while the weekly budget runs ahead of pace or the computer is busy. "
-                "It works in each orch run tend pass."
+                + (ownpasses.missing(root) or "It looks for the next ticket every minute.")
             )
             if value
             else "The dispatcher is off: tickets start only when someone starts them.",
@@ -870,7 +957,7 @@ def _config_rest(args, root: Path) -> None:
     elif args.sub == "set" and args.key == "workflow.dispatcher_helpers":
         v = args.value.strip()
         if not (v.isascii() and v.isdigit()):
-            raise Refused("Give a number of helpers from 1 to 10.")
+            raise Refused(f"Give a number of helpers from 1 to {config.HELPERS_MOST}.")
         # more helpers spend more: raising is the owner's choice
         if int(v) > config.dispatcher_helpers(root) and not _actor(args).startswith("human:"):
             raise Refused(
@@ -911,6 +998,32 @@ def _config_rest(args, root: Path) -> None:
             args,
             {"workflow.budget_cap_percent": n},
             f"Saved: the dispatcher aims to use {n} % of the weekly budget by each reset.",
+        )
+    elif args.sub == "set" and args.key in ("workflow.ready_low", "workflow.ready_fill"):
+        # who may raise it: settingrules.guard
+        if args.key == "workflow.ready_low":
+            n = config.set_ready_low(root, args.value)
+        else:
+            n = config.set_ready_fill(root, args.value)
+        low, fill = config.ready_low(root), config.ready_fill(root)
+        _out(
+            args,
+            {args.key: n},
+            (
+                f"Saved: with fewer than {low} tickets ready to start, the dispatcher moves up to {fill} "
+                "from Backlog to To do in each pass."
+                + ("" if config.dispatcher_on(root) else " It does nothing while the dispatcher is off.")
+            )
+            if low
+            else "Saved: filling To do from Backlog is off (workflow.ready_low is 0).",
+        )
+    elif args.sub == "set" and args.key.removeprefix("workflow.") in config.WORK_LIMITS:
+        # who may raise it: settingrules.guard
+        n = config.set_work_limit(root, args.key.removeprefix("workflow."), args.value)
+        _out(
+            args,
+            {args.key: "none" if n is None else n},
+            f"Saved: {settingrules.RULES[args.key][1]}: {'no limit' if n is None else f'at most {n}'}.",
         )
     elif args.sub == "set" and args.key == "workflow.away":
         if args.value not in ("on", "off"):
@@ -955,6 +1068,9 @@ def _config_rest(args, root: Path) -> None:
             "Saved: a release merges "
             + ("by itself once every check is green." if value else "only when you click Merge."),
         )
+    elif args.sub == "set" and args.key in config.DATA_KEYS:
+        v = config.set_data_limit(root, args.key, args.value)
+        _out(args, {args.key: v}, f"Saved: {args.key} = {v}. The next daily clean-up uses it.")
     elif args.sub == "set" and args.key in ("workflow.copies", "workflow.copies_max", "workflow.copy_setup"):
         if args.key == "workflow.copies":
             v = config.set_copies_mode(root, args.value)
@@ -1038,7 +1154,8 @@ def _config_rest(args, root: Path) -> None:
         v = config.set_protected_machines(root, args.value)
         text = (
             f"Saved: protected machines are {', '.join(v)}. "
-            "Helpers cannot connect to them outside a release or deploy step."
+            "Outside a release or deploy step a helper is stopped from connecting to them by mistake, when "
+            "its tool shows orch each command first; a helper with another tool is not stopped."
             if v
             else "Saved: no protected machines."
         )
@@ -1104,10 +1221,14 @@ def _config_rest(args, root: Path) -> None:
     elif args.sub == "set" and args.key == "workspace.permissions":
         who = _actor(args)
         mode = config.set_permissions(root, args.value, who)
+        from orch import init as init_mod
+
+        reach = init_mod.reach_note(root)  # ORCH-4460: "auto" can mean no network for the helper chosen here
         _out(
             args,
-            {"workspace.permissions": mode},
-            f"Saved: workspace.permissions = {mode}. It applies to the next agent start.",
+            {"workspace.permissions": mode, **({"note": reach} if reach else {})},
+            f"Saved: workspace.permissions = {mode}. It applies to the next agent start."
+            + (f"\n{reach}" if reach else ""),
         )
     elif args.sub == "set" and args.key == "workspace.live_max":
         n = config.set_live_max(root, args.value)
@@ -1256,6 +1377,7 @@ def _private(args, root: Path) -> None:
         return
     if args.state == "move":
         who = _actor(args)
+        config.person_only(who, "takes files out of the team repo")
         moved = harness.move_to_private(root, who)
         if args.json:
             print(json.dumps({"moved": len(moved)}))

@@ -1,6 +1,7 @@
 """A rule's end can be a day with a time (ORCH-599): typed or clicked, in the workspace's time zone, to the minute,
 and the rule ends at that minute (fixed clock)."""
 
+import json
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -177,3 +178,17 @@ def test_the_rule_ends_at_that_minute(cli, fake_switcher, zurich):
     assert page.history_rows(zurich, datetime(2026, 11, 19, 7, tzinfo=UTC))[0]["text"] == (
         "TEAMCO: rule ended 19 Nov 2026, 07:59 CET"
     )
+
+
+def test_a_refusal_goes_to_the_count_with_its_words_and_command(cli, ws, tmp_path, monkeypatch):
+    """A repeated-refusal report names the refused command (#6821)."""
+    from orch import refusals
+
+    left = tmp_path / "refusal"
+    left.touch()
+    monkeypatch.setenv(refusals.HAND, str(left))
+    monkeypatch.setenv("ORCH_ADDON", "usage")
+    assert cli("show", "anna", "maybe")[0] == 2
+    said = json.loads(left.read_text(encoding="utf-8"))
+    assert said["typed"] == "orch usage show …" and "is not on or off" in said["text"]
+    assert "anna" not in str(said)

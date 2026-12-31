@@ -15,6 +15,21 @@
     return 'Question' + (parts.length ? ' · ' + parts.join(' · ') : '');
   }
 
+  // why the suggested answer is suggested (ORCH-6361)
+  function whyLine(option, because) {
+    const s = R.suggestion(option, because);
+    return s ? `<p class="meta" data-because><strong>${esc(s.lead)}</strong> ${esc(s.reason)}</p>` : '';
+  }
+  // A result that is one picture or page stands on its card, and a click opens it in full (ORCH-6361). Only the whole file
+  // list says so, and only one as new as the question: the computer is asked for it once, for the first three results.
+  const ONE_ASKED = new Set();
+  function oneResult(t, id, asked) {
+    if (!t) return '';
+    const p = pageOf(t), file = R.oneFile(withFiles(t), p ? p.listAt : t.at, asked);
+    if (file && viewOf(file, t)) return `<div class="result-grid" data-one-result>${resultCard(file, t, 0)}</div>`;
+    if (!file && !ONE_ASKED.has(id) && needsItems().filter((it) => (it.q ? isReviewQ(it.q) : it.m.subtype === 'review')).slice(0, 3).some((it) => it.id === id)) { ONE_ASKED.add(id); loadPage(t); }
+    return '';
+  }
   function questionCard(q, where) {
     const m = q.message, qb = qbOf(q), id = m.id;
     if (isReviewQ(q)) return reviewCard(q, where);
@@ -39,8 +54,9 @@
       body = `<div class="qoptions x-qoptions">${opts.map((o) => `<button type="button" class="btn outline qoption${o === qb.recommended ? ' suggested' : ''}" data-answer="${esc(o)}" data-q="${esc(id)}"${dis}><span>${esc(QWORD[o] || o)}</span>${o === qb.recommended ? '<span class="suggested-label">Suggested</span>' : ''}</button>`).join('')}
         ${own ? `<button type="button" class="btn outline qoption x-own" data-own-open="${esc(id)}"${dis}>${ic('pencil', 14)}<span>Write your own</span></button>` : ''}</div>`;
     }
+    const why = !V.own[id] && opts.includes(qb.recommended) && !qb.request_card ? whyLine(QWORD[qb.recommended] || qb.recommended, qb.because) : '';
     const busy = V.answering[id] ? `<p class="qstatus pending" role="status"><span class="spinner x-spin" aria-hidden="true"></span> Sending…</p>` : '';
-    return `<article class="qcard" aria-label="Question" data-qcard="${esc(id)}"><p class="qmeta meta">${esc(qHead(q, where))}</p>${title}${qb.scope ? `<p class="meta">Always covers: ${esc(qb.scope)}</p>` : ''}${body}${busy}${link ? `<div class="row">${link}</div>` : ''}</article>`;
+    return `<article class="qcard" aria-label="Question" data-qcard="${esc(id)}"><p class="qmeta meta">${esc(qHead(q, where))}</p>${title}${qb.scope ? `<p class="meta">Always covers: ${esc(qb.scope)}</p>` : ''}${why}${body}${busy}${link ? `<div class="row">${link}</div>` : ''}</article>`;
   }
 
   // ---- review cards ----
@@ -62,14 +78,24 @@
     if (!u) { loadBlob(id); return ''; }
     return u === 'loading' ? '' : u === 'failed' ? null : u;
   }
-  async function loadBlob(id) {
-    blobUrls.set(id, 'loading');
+  // One that failed on a bad line is asked for again by itself, after 5 s, then 10, 20, 40 and every minute (ORCH-6537:
+  // it stayed a name until the page was loaded again); one the relay does not have or give is not.
+  const BLOB_AGAIN = 5000;
+  async function loadBlob(id, tries = 0) {
+    if (!tries) blobUrls.set(id, 'loading');
     try {
       const h = DEV.web ? webHeaders() : { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token };
       const r = await fetch('/v1/phone/blobs/' + encodeURIComponent(id), { headers: h, credentials: DEV.web ? 'same-origin' : 'omit', cache: 'no-store' });
-      if (!r.ok) throw new Error(String(r.status));
-      blobUrls.set(id, URL.createObjectURL(await r.blob()));
-    } catch (_) { blobUrls.set(id, 'failed'); }
+      if (!r.ok) throw Object.assign(new Error(String(r.status)), { status: r.status });
+      const got = await r.blob();
+      if (!blobUrls.has(id)) return; // signed out meanwhile
+      blobUrls.set(id, URL.createObjectURL(got));
+    } catch (x) {
+      if (!blobUrls.has(id)) return;
+      blobUrls.set(id, 'failed');
+      if (![400, 401, 403, 404, 410].includes(x.status)) setTimeout(() => { if (blobUrls.get(id) === 'failed') loadBlob(id, tries + 1); }, Math.min(60000, BLOB_AGAIN * 2 ** Math.min(tries, 6)));
+      if (tries) return; // it is drawn as failed already
+    }
     redraw();
   }
   function leafHtml(leaf, files) {
@@ -106,7 +132,7 @@
     return `<section class="card pad attention x-review" aria-labelledby="rv-${esc(id)}" data-qcard="${esc(id)}">
       <p class="eyebrow">${esc(eyebrow)}</p><h2 class="x-h2" id="rv-${esc(id)}">${esc(title)}</h2>${top}
       ${why.map((x) => `<p class="muted">${rich(x)}</p>`).join('')}
-      ${card ? previewHtml(card, files, id) : ''}
+      ${card ? previewHtml(card, files, id) : where !== 'ticket' ? oneResult(t, id, m.created_at) : ''}
       <div class="field"><label for="rvc-${esc(id)}">Comment (optional)</label><textarea class="input x-comment" id="rvc-${esc(id)}" data-comment="${esc(id)}" placeholder="What should change?" maxlength="2000"></textarea></div>
       <div class="actions">${btns.map((b) => `<button type="button" class="btn ${b.primary ? 'primary' : 'outline'}" data-q="${esc(id)}" ${b.verdict ? `data-verdict="${esc(b.verdict)}"` : `data-answer="${esc(b.answer)}"`}${dis}>${esc(b.label)}</button>`).join('')}${open}${link}</div>
       ${V.answering[id] ? `<p class="qstatus pending" role="status"><span class="spinner x-spin" aria-hidden="true"></span> Sending…</p>` : ''}
@@ -119,11 +145,13 @@
     V.answering[qid] = true; redraw();
     try {
       const id = (V.answerIds[qid] = V.answerIds[qid] || cid()); // a retry of the same answer is not a second one
+      const q = D.questions.find((x) => x.message.id === qid); // now: a refresh meanwhile takes the answered one off the list
       await api('POST', '/v1/phone/answer', { question_message_id: qid, client_id: id, ...body });
       V.answered[qid] = shown;
-      const q = D.questions.find((x) => x.message.id === qid); if (q) V.answeredQ[qid] = q;
+      if (q) { V.answeredQ[qid] = q; reviewedPut(q, body); }
       delete V.own[qid];
-      toast('Answer sent.');
+      if (q) walked(q.message.from, q.message.ticket);
+      if (!nextBar()) toast('Answer sent.'); // the bar to the next one says it, and nothing covers it
       refresh();
     } catch (x) {
       if (x instanceof Cut) return cut();
@@ -131,18 +159,20 @@
       if (x.status === 409) refresh();
     } finally { delete V.answering[qid]; redraw(); }
   }
-  function answerVerdict(qid, verdict) {
+  function answerVerdict(qid, verdict, el) {
     const q = D.questions.find((x) => x.message.id === qid); if (!q) return;
-    const qb = qbOf(q), box = document.querySelector(`[data-comment="${CSS.escape(qid)}"]`), note = box ? box.value.trim() : '';
+    const qb = qbOf(q), box = wordsBox(qid, el), note = box ? box.value.trim() : '';
     if (verdict === 'talk' && !note) { if (box) { box.focus(); box.setAttribute('aria-invalid', 'true'); } return toast('Write what should change, then press Ask for changes.', true); }
     const card = qb.card || {}, picked = card.preview && card.preview.type === 'options' ? V.picked[qid] || null : null;
     if (verdict === 'ok' && card.kind === 'choice' && card.preview && card.preview.type === 'options' && !picked) return toast('Pick one first.', true);
     const btn = R.reviewButtons(card).find((b) => b.verdict === verdict) || { label: verdict };
     const pickTitle = picked ? ((card.preview.options.find((o) => o.id === picked) || {}).title || picked) : '';
-    const words = verdict === 'talk' ? 'Ask for changes: ' + note : pickTitle ? btn.label + ': ' + pickTitle : btn.label;
+    const said = (label) => (verdict === 'talk' ? 'Ask for changes: ' + note : pickTitle ? label + ': ' + pickTitle : label);
+    // the page shows the button's word; the answer that is sent keeps the card's own label (ORCH-5400)
+    const shown = said(btn.label), words = verdict === 'ok' ? said(card.ok_label || 'Looks good') : shown;
     const v = { verdict, digest: qb.digest };
     if (verdict !== 'no' && picked) v.picked = picked;
     if (note && verdict !== 'no') v.note = { words: { text: note } };
-    if (!qb.digest) return answerQ(qid, { answer: verdict === 'talk' ? 'changes' : 'accept' }, words); // an old review question
-    return answerQ(qid, { answer: words.slice(0, 2000), verdict: v }, words);
+    if (!qb.digest) return answerQ(qid, { answer: verdict === 'talk' ? 'changes' : 'accept' }, shown); // an old review question
+    return answerQ(qid, { answer: words.slice(0, 2000), verdict: v }, shown);
   }

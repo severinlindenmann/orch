@@ -32,13 +32,78 @@ def _env_bin() -> str | None:
     return procs.SELF if procs.orch_cmd(env) == procs.orch_python_argv() else env
 
 
+# ORCH-5505: the pages of one long list a copy holds. Each page above 1 is one more `orch <name> view` run when the
+# copy is made, and all of them sit in the one file; the page says so when the list has more.
+MAX_COPY_PAGES = 20
+
+
+def _later_pages(puller: ViewPuller, name: str, first: dict) -> dict[str, dict]:
+    """Pages 2 to n of a list the add-on keeps in pages (list `page`), by page number. A copy makes no requests, so
+    Next can only show what is in it. It ends at the cap or at the first page that does not come: never a hole."""
+    blocks = (first.get("view") or {}).get("blocks") or []
+    of = next((b["page"]["of"] for b in blocks if b.get("type") == "list" and b.get("page")), 1)
+    pages: dict[str, dict] = {}
+    for k in range(2, min(of, MAX_COPY_PAGES) + 1):
+        got = puller.pull(name, k)
+        at = [b["page"]["at"] for b in (got.get("view") or {}).get("blocks", []) if b.get("page")]
+        if got["state"] != "ok" or at[:1] != [k]:  # the list got shorter meanwhile, or the page failed
+            break
+        pages[str(k)] = _shown(got)
+    return pages
+
+
+def _shown(pulled: dict) -> dict:
+    """An own page or piece never opens in a copy (ORCH-4744), so its data, which nobody would see, stays here."""
+    v = pulled.get("view")
+    if not isinstance(v, dict):
+        return pulled
+    view = {k: x for k, x in v.items() if k not in ("data", "own_page")}
+    view["blocks"] = [b for b in v["blocks"] if b["type"] != "own"]
+    return {**pulled, "view": view}
+
+
+def _mask_chat(state: dict) -> None:
+    """A copy can leave this computer (publish): the Chat's previews, History lines and link cards stay masked
+    there (ORCH-6743), wherever in the chat data they sit (the chats list and the days carry their own)."""
+    try:
+        from orch import phone_view
+    except ImportError:
+        return
+
+    def walk(v) -> None:
+        if isinstance(v, list):
+            for x in v:
+                walk(x)
+            return
+        if not isinstance(v, dict):
+            return
+        if v.get("kind") == "reference" and "url" in v:
+            url = str(v.get("url") or "")
+            v["url"] = phone_view.safe_url(url) or ""
+            v["title"] = phone_view._clip(str(v.get("title") or url), 120)
+        for key in ("preview", "last"):  # one-line cuts of a message
+            if isinstance(v.get(key), str):
+                v[key] = phone_view._clip(v[key], 120)
+        for x in v.values():
+            walk(x)
+
+    walk(state.get("chat"))
+    walk(state.get("ticket_chats"))
+
+
 def render_snapshot(root: Path, with_addons: bool = False, orch_bin: str | None = None) -> str:
     """Return the snapshot as one HTML string (css, js, logo and data inline)."""
     orch_bin = orch_bin or _env_bin()
     state = load_state(root, orch_bin=orch_bin, with_addons=with_addons)
-    if with_addons:  # the user asked: add-on tabs go along, each with one pulled view
+    _mask_chat(state)
+    if with_addons:  # the user asked: add-on tabs go along, each with its pulled view
         puller = ViewPuller(root, orch_bin)
-        state["views"] = {a["name"]: puller.pull(a["name"]) for a in state["addons"] if a["dashboard"]}
+        state["views"] = {
+            a["name"]: _shown(puller.pull(a["name"])) for a in state["addons"] if a["dashboard"]
+        }
+        later = {name: _later_pages(puller, name, first) for name, first in state["views"].items()}
+        if any(later.values()):
+            state["view_pages"] = {name: pages for name, pages in later.items() if pages}
     html = web_file("index.html").decode()
     logo = base64.b64encode(web_file("logo.svg")).decode()
     html = html.replace('src="logo.svg"', f'src="data:image/svg+xml;base64,{logo}"')

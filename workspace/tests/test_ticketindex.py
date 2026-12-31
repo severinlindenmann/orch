@@ -5,6 +5,8 @@ import json
 import os
 import time
 
+import pytest
+
 from orch import history, needs, reads, ticketindex, tickets
 
 # File times move in kernel ticks: 4 ms on a Linux kernel with HZ=250 and no fine-grained times
@@ -73,11 +75,14 @@ def test_broken_or_missing_index_is_rebuilt(proj, run):
     ticketindex.rows(proj)
     p = ticketindex.index_path(proj)
     p.write_text('{"version": 1, "files": {"t_', encoding="utf-8")  # a crash mid-write of an older orch
+    ticketindex._KEPT.clear()  # as a new process, three times
     assert [r["id"] for r in ticketindex.rows(proj)] == [tid]
     assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION
     p.write_text(json.dumps({"version": 999, "files": {}}), encoding="utf-8")
+    ticketindex._KEPT.clear()
     assert [r["id"] for r in ticketindex.rows(proj)] == [tid]
     p.unlink()
+    ticketindex._KEPT.clear()
     assert [r["id"] for r in ticketindex.rows(proj)] == [tid]
 
 
@@ -121,6 +126,7 @@ def test_a_ticket_file_held_for_a_moment_is_read_again(proj, run, monkeypatch):
     run("init")
     a = _new(run, "First ticket")
     ticketindex.index_path(proj).unlink(missing_ok=True)
+    ticketindex._KEPT.clear()  # as a new process
     real = tickets.read_text
 
     def held(p):
@@ -145,6 +151,7 @@ def test_unwritable_index_still_answers(proj, run, monkeypatch):
         raise PermissionError("held open by a reader (Windows)")
 
     ticketindex.index_path(proj).unlink(missing_ok=True)  # so the next call has to write it
+    ticketindex._KEPT.clear()  # as a new process
     monkeypatch.setattr(ticketindex.os, "replace", refuse)
     assert [r["id"] for r in ticketindex.rows(proj)] == [a]
     assert tries == [1]  # one try, no waiting for the file to come free: the index is only a cache
@@ -281,6 +288,45 @@ def test_load_where_reads_only_the_matching_files(proj, run, monkeypatch):
     assert first["title"] == "Invoice export" and "history" in first  # the whole stored ticket
 
 
+def test_sessions_without_a_ticket_read_only_the_hidden_files(proj, run, monkeypatch):
+    """ORCH-5299: `orch session list` read every ticket file once per kind and once per id (3 s at 5,000
+    tickets), and the dashboard asks it before it opens a terminal's screen, so the screen came seconds
+    late. Like the Chat and the Manager, the sessions are found among the hidden tickets alone."""
+    from orch import sessions
+
+    run("init")
+    _new(run, "Invoice export")
+    _new(run, "Monthly report")
+    term = tickets.ensure_session(proj, "terminal", "human:test")
+    second = tickets.ensure_session(proj, "terminal", "human:test", 2)
+    empty = tickets.ensure_session(proj, "empty", "human:test")
+    read = []
+    real = tickets.load
+    monkeypatch.setattr(tickets, "load", lambda root, tid: read.append(tid) or real(root, tid))
+    _no_full_list(monkeypatch)
+    assert [t["id"] for t in tickets.sessions_of(proj, "terminal")] == [term, second]
+    assert tickets.session_id(proj, "terminal", 2) == second
+    assert tickets.session_id(proj, "empty") == empty
+    assert set(read) == {term, second, empty}  # no other ticket's file was opened
+    rows = {r["id"]: r for r in sessions.listing(proj)}
+    assert {term, second, empty} <= set(rows) and rows[second]["number"] == 2
+
+
+def test_session_listing_looks_at_the_ticket_files_once(proj, run, monkeypatch):
+    """ORCH-5299: one listing is one look at the ticket folder, however many sessions there are."""
+    from orch import sessions
+
+    run("init")
+    _new(run, "Invoice export")
+    for n in (1, 2, 3):
+        tickets.ensure_session(proj, "terminal", "human:test", n)
+    looks = []
+    real = ticketindex._look
+    monkeypatch.setattr(ticketindex, "_look", lambda *a, **k: looks.append(1) or real(*a, **k))
+    assert len(sessions.listing(proj)) >= 3
+    assert len(looks) == 1
+
+
 def test_load_where_without_an_index_gives_the_same_answer(proj, run, monkeypatch):
     run("init")
     a = _new(run, "Invoice export")
@@ -360,6 +406,41 @@ def test_needs_and_the_lists_look_at_the_ticket_files_once(proj, run, monkeypatc
         looks.clear()
         reads.answer(proj, [*argv, "--json"])
         assert len(looks) == 1, argv
+
+
+def test_live_helpers_share_one_look_at_the_ticket_files(proj, run, monkeypatch):
+    """Every live helper asks for its sub-tickets, and each question looked at every ticket file again:
+    `orch counts` took 3 s with 15 helpers and 5,400 tickets."""
+    from orch import counts, runs, runs_live, runwatch, stuck
+
+    run("init")
+    ids = [_new(run, f"Invoice export {n}") for n in range(3)]
+    for tid in ids:
+        run("ticket", "status", tid, "active", "--by", "agent:test")
+    recs = {
+        tid: {"ticket": tid, "run": f"r_{tid}", "agent": "claude", "mode": "live", "live": {"state": "idle"}}
+        for tid in ids
+    }
+    monkeypatch.setattr(runs_live, "records", lambda root: list(recs.values()))
+    monkeypatch.setattr(runs, "read", lambda root, tid: recs.get(tid))
+    monkeypatch.setattr(runs, "state", lambda rec: "alive")
+    monkeypatch.setattr(runwatch, "tool_commands", lambda pid, table=None: [])
+    asked, looks = [], []
+    kids, look = ticketindex.children, ticketindex._look
+    monkeypatch.setattr(ticketindex, "children", lambda root, tid: asked.append(tid) or kids(root, tid))
+    monkeypatch.setattr(ticketindex, "_look", lambda root: looks.append(1) or look(root))
+    all_ = tickets.list_all(proj)
+    for name, read in (
+        ("run list", lambda: runwatch.list_runs(proj)),
+        ("stuck", lambda: stuck.rows(proj, all_)),
+        ("counts", lambda: counts.now(proj)),
+        ("run list again", lambda: runwatch.list_runs(proj)),  # the next read looks again: a change is seen
+    ):
+        asked.clear()
+        looks.clear()
+        read()
+        assert set(asked) == set(ids), name  # every helper did ask
+        assert len(looks) == 1, name
 
 
 def test_hidden_ids_chats_picks_and_accepted_never_read_every_ticket(proj, run, monkeypatch):
@@ -531,16 +612,17 @@ def test_index_of_the_older_version_is_rebuilt_with_done_times(proj, run):
         if isinstance(f.get("row"), dict):
             f["row"].pop("done_at", None)
     p.write_text(json.dumps(data), encoding="utf-8")
+    ticketindex._KEPT.clear()  # as a new process
     rows = {r["id"]: r for r in ticketindex.rows(proj)}
     assert "done_at" in rows[a] and "closed_at" in rows[a]
-    assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION == 8
+    assert json.loads(p.read_text(encoding="utf-8"))["version"] == ticketindex.VERSION == 16
 
 
 def test_index_of_version_7_is_rebuilt_with_the_space(proj, run):
     """ORCH-4222: rows carry the ticket's space; an index made before it is rebuilt."""
     assert run("init")[0] == 0
     a = _new(run, "Look at me")
-    tickets._write(proj, {**tickets.load(proj, a), "space": "s_abc123"})
+    tickets.write(proj, {**tickets.load(proj, a), "space": "s_abc123"})
     p = ticketindex.index_path(proj)
     ticketindex.rows(proj)
     data = json.loads(p.read_text(encoding="utf-8"))
@@ -549,4 +631,186 @@ def test_index_of_version_7_is_rebuilt_with_the_space(proj, run):
         if isinstance(f.get("row"), dict):
             f["row"].pop("space", None)
     p.write_text(json.dumps(data), encoding="utf-8")
+    ticketindex._KEPT.clear()  # as a new process
     assert {r["id"]: r for r in ticketindex.rows(proj)}[a]["space"] == "s_abc123"
+
+
+def test_what_a_killed_writer_left_is_swept_and_a_live_one_is_not(tmp_path):
+    """ORCH-4703: a process killed while it wrote the index left its temp file for good (39 files, 36 MB)."""
+    p = ticketindex.index_path(tmp_path)
+    p.parent.mkdir(parents=True)
+    old, new = p.with_name(p.name + ".0a1b2c3d.tmp"), p.with_name(p.name + ".4e5f6a7b.tmp")
+    other = p.with_name("other.json.0a1b2c3d.tmp")
+    for f in (old, new, other):
+        f.write_text("{}")
+    for f in (old, other):
+        os.utime(f, (1, 1))
+    ticketindex._write_index(tmp_path, {})
+    assert not old.exists() and new.exists() and other.exists()
+    assert json.loads(p.read_text())["files"] == {}
+
+
+def test_a_process_that_lives_on_opens_only_what_changed(proj, run, monkeypatch):
+    """ORCH-5741: at 10,000 tickets every look of the dashboard, its workers and the automation loop parsed
+    the whole index again, and each of them wrote all of it back for every changed ticket."""
+    run("init")
+    a, b = _new(run, "Invoice export"), _new(run, "Price list")
+    ticketindex.rows(proj)
+    before = ticketindex.index_path(proj).read_bytes()
+    disk, opened, real = [], [], ticketindex._parse
+    monkeypatch.setattr(ticketindex, "_read_index", lambda root: disk.append("read") or {})
+    monkeypatch.setattr(ticketindex, "_write_index", lambda root, files: disk.append("write"))
+    monkeypatch.setattr(ticketindex, "_parse", lambda p, tid, size: opened.append(tid) or real(p, tid, size))
+    assert {r["id"] for r in ticketindex.rows(proj)} == {a, b}
+    t = json.loads((proj / ".orch" / "tickets" / f"{a}.json").read_text(encoding="utf-8"))
+    t["title"] = "Invoice export, second try"
+    (proj / ".orch" / "tickets" / f"{a}.json").write_text(json.dumps(t), encoding="utf-8")
+    assert {r["id"]: r["title"] for r in ticketindex.rows(proj)}[a] == "Invoice export, second try"
+    (proj / ".orch" / "tickets" / f"{b}.json").unlink()
+    assert [r["id"] for r in ticketindex.rows(proj)] == [a]
+    assert opened == [a] and disk == []
+    assert ticketindex.index_path(proj).read_bytes() == before
+    ticketindex._KEPT.clear()  # a new process does not trust a copy it does not have: it reads the file
+    ticketindex.rows(proj)
+    assert disk == ["read", "write"]
+
+
+def test_a_copy_far_ahead_of_the_file_writes_it_once(proj, run, monkeypatch):
+    run("init")
+    a = _new(run, "Invoice export")
+    ticketindex.rows(proj)
+    writes = []
+    monkeypatch.setattr(ticketindex, "_write_index", lambda root, files: writes.append(len(files)))
+    monkeypatch.setattr(ticketindex, "WRITE_BEHIND", 2)
+    folder = proj / ".orch" / "tickets"
+    t = json.loads((folder / f"{a}.json").read_text(encoding="utf-8"))
+    for n in range(4):
+        tid = f"t_behind{n}"
+        (folder / f"{tid}.json").write_text(json.dumps({**t, "id": tid}), encoding="utf-8")
+        ticketindex.rows(proj)
+    assert writes == [4]  # with the third one, then not again for the fourth
+
+
+def test_a_caller_that_changes_a_row_changes_only_its_copy(proj, run):
+    run("init")
+    a = _new(run, "Invoice export")
+    row = ticketindex.rows(proj)[0]
+    row["steps"]["total"], row["title"] = 99, "x"
+    row["ext"].append("x")
+    again = ticketindex.rows(proj)[0]
+    assert (again["id"], again["title"]) == (a, "Invoice export")
+    assert (again["steps"]["total"], again["ext"]) == (0, [])
+
+
+def test_a_read_only_pass_asks_once_whether_sync_is_on(proj, run, monkeypatch):
+    """ORCH-5741: asked for every ticket whose lines are read, 8% of what the dashboard used."""
+    run("init")
+    asked = []
+    monkeypatch.setattr(history, "_sync_enabled", lambda root: asked.append(root) or False)
+    with ticketindex.reuse():
+        assert [history.sync_enabled(proj) for _ in range(3)] == [False] * 3
+    assert len(asked) == 1
+    history.sync_enabled(proj)
+    history.sync_enabled(proj)
+    assert len(asked) == 3  # outside a pass it is looked at each time, as before
+
+
+def test_sub_tickets_of_many_cards_come_from_one_pass_over_the_rows(proj, run, monkeypatch):
+    """ORCH-5741: 200 Review cards each went through all 10,000 rows for their sub-tickets."""
+    run("init")
+    epic = _new(run, "Autumn campaign")
+    kid = _new(run, "Write the post", "--parent", epic)
+    passes, real = [], ticketindex._by_parent
+    monkeypatch.setattr(ticketindex, "_by_parent", lambda root: passes.append(1) or real(root))
+    with ticketindex.reuse():
+        for _ in range(5):
+            assert [r["id"] for r in ticketindex.children(proj, epic)] == [kid]
+        assert ticketindex.children(proj, kid) == []
+    assert passes == [1]
+
+
+def test_what_a_loop_keeps_of_a_ticket_is_read_again_only_when_its_file_changed(proj, run, monkeypatch):
+    """ORCH-5790: the pull requests watcher parsed every open ticket with its history once a minute."""
+    run("init")
+    a, b, done = (_new(run, x) for x in ("Invoice export", "Monthly report", "Old one"))
+    assert run("ticket", "status", done, "dropped")[0] == 0
+    read, real = [], tickets.load
+    monkeypatch.setattr(tickets, "load", lambda root, tid: read.append(tid) or real(root, tid))
+    kept = ticketindex.Kept(lambda t: {"id": t["id"], "title": t["title"]})
+
+    def look():
+        read.clear()
+        return sorted(t["title"] for t in kept.read(proj, lambda r: r["status"] != "dropped"))
+
+    assert look() == ["Invoice export", "Monthly report"] and sorted(read) == sorted([a, b])
+    assert look() == ["Invoice export", "Monthly report"] and read == []
+    time.sleep(_TICK)
+    p = proj / ".orch" / "tickets" / f"{b}.json"
+    p.write_text(p.read_text().replace("Monthly report", "Weekly report"))  # by hand, in place
+    assert look() == ["Invoice export", "Weekly report"] and read == [b]
+    p.unlink()
+    assert look() == ["Invoice export"] and read == [] and list(kept.have) == [a]
+
+
+def _still(d):
+    """As if the folder had last changed a minute ago (a folder that just changed is not trusted)."""
+    old = time.time_ns() - 60_000_000_000
+    os.utime(d, ns=(old, old))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="on Windows every look is a whole one")
+def test_a_background_process_rests_while_the_folder_stands_still(proj, monkeypatch):
+    tid = tickets.create(proj, "Monthly report", by="agent:a")["id"]
+    d = proj / ".orch" / "tickets"
+    p = d / f"{tid}.json"
+    monkeypatch.setattr(ticketindex, "_STOOD", {})
+    monkeypatch.setattr(ticketindex, "_rest", 0.0)
+    clock = [1000.0]
+    monkeypatch.setattr(ticketindex.time, "monotonic", lambda: clock[0])
+    ticketindex.rest_between_full_looks()
+    _still(d)
+    assert [r["title"] for r in ticketindex.rows(proj)] == ["Monthly report"]
+
+    p.write_text(p.read_text().replace("Monthly report", "Weekly report"))  # by hand, in place
+    clock[0] += ticketindex.REST_MOST - 1
+    assert ticketindex.rows(proj)[0]["title"] == "Monthly report"  # the last look still holds
+    clock[0] += 2
+    assert ticketindex.rows(proj)[0]["title"] == "Weekly report"  # seen by the next whole look
+
+
+@pytest.mark.skipif(os.name == "nt", reason="on Windows every look is a whole one")
+def test_a_write_by_orch_is_seen_at_once_while_resting(proj, monkeypatch):
+    tickets.create(proj, "Monthly report", by="agent:a")
+    d = proj / ".orch" / "tickets"
+    monkeypatch.setattr(ticketindex, "_STOOD", {})
+    monkeypatch.setattr(ticketindex, "_rest", ticketindex.REST_MOST)
+    _still(d)
+    assert len(ticketindex.rows(proj)) == 1
+    tickets.create(proj, "Yearly report", by="agent:a")
+    assert len(ticketindex.rows(proj)) == 2
+
+
+def test_a_command_looks_at_every_file(proj):
+    tid = tickets.create(proj, "Monthly report", by="agent:a")["id"]
+    d = proj / ".orch" / "tickets"
+    p = d / f"{tid}.json"
+    _still(d)
+    ticketindex.rows(proj)
+    p.write_text(p.read_text().replace("Monthly report", "Weekly report"))  # by hand, in place
+    assert ticketindex.rows(proj)[0]["title"] == "Weekly report"
+
+
+def test_one_pass_works_the_orch_folder_out_once(proj, monkeypatch):
+    """A page build asks "is an answer's note needed" for every ticket it shows; each ask looked the orch
+    folder up again (ORCH-6800)."""
+    from orch import addons, sandbox_allow, startnote
+
+    asked, real = [], addons.home
+    monkeypatch.setattr(addons, "home", lambda *a: asked.append(1) or real(*a))
+    with ticketindex.reuse():
+        for _ in range(50):
+            assert startnote.shown_counts(proj) is False
+            assert sandbox_allow.allowed(proj, "t_abc123") == []
+    assert len(asked) == 1
+    startnote.shown_counts(proj)  # outside a pass: asked again, nothing is kept
+    assert len(asked) == 2

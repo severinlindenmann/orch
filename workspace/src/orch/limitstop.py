@@ -602,11 +602,8 @@ def switched_text() -> str:
     )
 
 
-def clock(ts: object) -> str:
-    """The reset time a person reads: 08:40, or a date when it is not today."""
-    ts = _num(ts)
-    if ts is None:
-        return "in about an hour"
+def clock(ts: float) -> str:
+    """The reset time a person reads, on this computer's clock: 08:40, or a date when it is not today."""
     lt, today = time.localtime(ts), time.localtime()
     if (lt.tm_year, lt.tm_yday) == (today.tm_year, today.tm_yday):
         return time.strftime("%H:%M", lt)
@@ -616,13 +613,17 @@ def clock(ts: object) -> str:
 def held_words(root: Path, src: dict | None = None) -> str | None:
     """Why an automatic start (on `src`; without it: any) waits in line now, or None (runs_live._held)."""
     a = active(root, None, src)
-    return f"the usage limit is reached until {clock(a.get('until'))}" if a else None
+    if not a:
+        return None
+    at = _num(a.get("until"))
+    return "the usage limit is reached" + (f" until {clock(at)}" if at else "; no reset time is known")
 
 
 def stopped_text(info: dict) -> str:
-    return (
-        f"Stopped on the usage limit; it continues by itself after the reset at {clock(info.get('until'))}."
-    )
+    """The one line of a stop on the limit. No reset time known: the start is tried after UNKNOWN_WAIT."""
+    at = _num(info.get("until"))
+    when = f"after the reset at {clock(at)}" if at else "in about an hour"
+    return f"Stopped on the usage limit; it continues by itself {when}."
 
 
 def why_words(data: dict, tid: str, why: str) -> str:
@@ -633,7 +634,8 @@ def why_words(data: dict, tid: str, why: str) -> str:
         return "the account was switched"
     if why == "elsewhere":
         return "its account is used up, so it goes on where there is room"
-    return f"the usage limit reset at {clock((_hold_of(data, tid) or {}).get('until'))}"
+    at = _num((_hold_of(data, tid) or {}).get("until"))
+    return f"the usage limit reset at {clock(at)}" if at else "the wait for the usage limit is over"
 
 
 def resume_text(key: str, words: str) -> str:

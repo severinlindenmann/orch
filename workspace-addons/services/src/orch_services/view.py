@@ -21,8 +21,8 @@ from pathlib import Path
 from . import store
 
 LOG_LINES = 100  # the page shows the last 6 and Open log shows all of these (ORCH-639)
-WORD = {"running": "Running", "stopped": "Stopped", "failing": "Failing"}
-TONE = {"running": "good", "stopped": "neutral", "failing": "bad"}
+WORD = {"running": "Running", "stopped": "Stopped", "failing": "Failing", "unknown": "Unknown"}
+TONE = {"running": "good", "stopped": "neutral", "failing": "bad", "unknown": "neutral"}
 AUTO_WORDS = {
     True: "Yes, after this computer restarts",
     False: "Only after a crash, not after this computer restarts",
@@ -117,7 +117,7 @@ def _log(root: Path, r: dict) -> list[str]:
         else:
             log = store.read_log_path(root, r["id"], _workspace_id_or_none(root))
             lines = tail_masked(root, log, LOG_LINES * 2)
-    except store.Refused:
+    except (store.Refused, OSError):  # a log this person may not read: no lines, the page stays
         return []
     return [_plain(ln) for ln in lines if ln.strip()][-LOG_LINES:]
 
@@ -127,13 +127,10 @@ def _empty_log(root: Path, r: dict) -> str:
 
     try:
         rec = store.get(root, r["id"])
-        text = no_log_text(rec)
     except store.Refused:
-        rec, text = None, f"{r['name']} has not written anything yet."
-    if r.get("state") == "failing" and not (rec and _adopted(rec)):
-        # a failing job with an empty log gives no reason: say so and what to try (ORCH-2525)
-        return f"{r['name']} is not running and wrote no log, so no reason is known. Try Restart."
-    return text
+        rec = {"id": r["id"], "name": r["name"]}
+    # one text with `orch services log` (ORCH-5664); the row's name, as everywhere on the page
+    return no_log_text({**rec, "name": r["name"]}, r.get("state") == "failing", page=True)
 
 
 def _remove_lines(r: dict, depends: list[str]) -> list[str]:
@@ -188,10 +185,11 @@ def _service_item(root: Path, r: dict) -> dict:
     # relied on by the person: it keeps Stop with its one question (ORCH-641).
     alone = _alone(r, depends)
     restart = _btn("Restart", "restart", sid)
+    unknown = state == "unknown"  # running or not is not known, and no button could reach it
     main = _btn("Start", "start", sid) if stopped else restart if alone else _stop(r, name, depends)
     auto, important = bool(r.get("auto")), bool(r.get("important"))
     facts: list[dict] = [
-        {"label": "State", "value": f"{word} since {since}" if since else word, "tone": tone},
+        {"label": "State", "value": f"{word} since {since}" if since and not unknown else word, "tone": tone},
     ]
     if depends:  # the effect comes before the switches, the health check and the log
         facts.append({"label": "Depends on it", "value": _plain(", ".join(depends))})
@@ -240,7 +238,7 @@ def _service_item(root: Path, r: dict) -> dict:
                 "label": "Health check",
                 "value": _plain(health["text"]),
                 "tone": "neutral"
-                if stopped or health.get("starting")
+                if stopped or unknown or health.get("starting")
                 else ("good" if health.get("ok") else "bad"),
             }
         )
@@ -248,9 +246,11 @@ def _service_item(root: Path, r: dict) -> dict:
         "id": sid,
         "title": name,
         "state": list_state,
-        "action": main,
+        **({} if unknown else {"action": main}),
         "panel": {
-            "buttons": [main]
+            "buttons": []
+            if unknown
+            else [main]
             if stopped
             else [restart, _stop(r, name, depends)]
             if alone
@@ -341,7 +341,9 @@ def _found_item(f: dict) -> dict | None:
 
 def _summary(rows: list[dict]) -> str:
     n = {s: sum(1 for r in rows if r["state"] == s) for s in WORD}
-    return " · ".join([f"{n['running']} running"] + [f"{n[s]} {s}" for s in ("stopped", "failing") if n[s]])
+    return " · ".join(
+        [f"{n['running']} running"] + [f"{n[s]} {s}" for s in ("stopped", "failing", "unknown") if n[s]]
+    )
 
 
 def _recovered_notice(rows: list[dict]) -> str | None:
