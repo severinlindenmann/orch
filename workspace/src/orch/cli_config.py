@@ -1076,6 +1076,10 @@ def _config_rest(args, root: Path) -> None:
         elif args.key == "workflow.copies_max":
             v = config.set_copies_max(root, args.value)
             text = f"Saved: at most {v} separate copies at once."
+            if v is None:
+                v = "auto"
+                now = config.copies_max(root)
+                text = f"Saved: the number of separate copies is automatic again ({now} now)."
         else:
             v = config.set_copy_setup(root, args.value)
             text = f"Saved: a new copy is prepared with: {v}." if v else "Saved: nothing runs in a new copy."

@@ -515,7 +515,7 @@ def make(
         w.put_json("checks.json", checks)
         w.put_lines("timeline.jsonl", timeline)
         w.put_json("errors.json", errors)
-        for name in ("tickets", "runs", "services", "queues", "locks", "env", "disk", "diag"):
+        for name in ("tickets", "runs", "services", "queues", "locks", "copies", "env", "disk", "diag"):
             w.put_json(f"state/{name}.json", collected[name])
         by_src: dict[str, list[str]] = {}
         for e in diag_collect.recent_events(root, lo, hi):

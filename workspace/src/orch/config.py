@@ -511,9 +511,13 @@ def set_copies_mode(root: Path, value: str) -> str:
     return value
 
 
-def set_copies_max(root: Path, value: str) -> int:
+def set_copies_max(root: Path, value: str) -> int | None:
+    """A number, or "auto" to remove the person's number (None): the limit follows the helpers again."""
+    if value == "auto":
+        _copies_set(root, "copies_max", None)
+        return None
     if not value.isdigit() or not 1 <= int(value) <= MAX_COPIES_MAX:
-        raise Refused(f"Give a whole number of copies, from 1 to {MAX_COPIES_MAX}.")
+        raise Refused(f"Give a whole number of copies, from 1 to {MAX_COPIES_MAX}, or auto.")
     _copies_set(root, "copies_max", int(value))
     return int(value)
 

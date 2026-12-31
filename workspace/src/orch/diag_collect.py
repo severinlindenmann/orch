@@ -402,6 +402,12 @@ def locks_data(root: Path, scope: dict, now: float) -> tuple[dict, list[str]]:
     return {"locks": found}, gaps
 
 
+def copies_data(root: Path, scope: dict, now: float) -> tuple[dict, list[str]]:
+    from orch import copy_places
+
+    return copy_places.report(root), []
+
+
 def env_data(root: Path, scope: dict, now: float) -> tuple[dict, list[str]]:
     gaps: list[str] = []
     cfg: dict = {}
@@ -495,6 +501,7 @@ COLLECTORS = {
     "services": services_data,
     "queues": queues_data,
     "locks": locks_data,
+    "copies": copies_data,
     "env": env_data,
     "disk": disk_data,
     "diag": diag_data,

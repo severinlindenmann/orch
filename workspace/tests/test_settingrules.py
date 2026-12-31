@@ -40,6 +40,16 @@ def test_helper_may_only_lower_a_number(proj, run, key, wide, narrow):
     assert run("config", "set", key, wide, *P)[0] == 0
 
 
+def test_only_a_person_sets_the_copy_limit_back_to_automatic(proj, run):
+    assert run("config", "set", "workflow.copies_max", "2", *P)[0] == 0
+    code, _, err = run("config", "set", "workflow.copies_max", "auto", *H)
+    assert code == 2 and "Only a person" in err
+    assert config.copies_max_set(proj)
+    code, out, _ = run("config", "set", "workflow.copies_max", "auto", *P)
+    assert code == 0 and "automatic" in out
+    assert not config.copies_max_set(proj)
+
+
 def test_helpers_at_once_no_limit_is_the_widest(proj, run):
     assert config.live_max(proj) is None
     assert run("config", "set", "workspace.live_max", "3", *H)[0] == 0  # from no limit to 3: stricter
