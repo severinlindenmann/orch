@@ -421,7 +421,7 @@
     return it;
   }
   function getPreview(f) {
-    if (!previews.has(f.path)) previews.set(f.path, api('/api/preview?p=' + encodeURIComponent(f.path)).catch(() => ({type: widgetType(f.kind), state: 'error'})));
+    if (!previews.has(f.path)) previews.set(f.path, api('/api/preview?p=' + encodeURIComponent(f.path)).catch(e => ({type: widgetType(f.kind), state: e.status === 404 ? 'gone' : 'error'})));
     return previews.get(f.path);
   }
   // A small card whose content arrives when it scrolls into sight (four at a time)
@@ -538,7 +538,7 @@
     const card = UI.result(item, {size: 'lg'});
     if (S.q.trim()) markInside(card.querySelector('.result-body'), words());
     const acts = el('div', 'files-acts');
-    const open = btn('btn outline sm', 'Open'); open.onclick = openBig; acts.append(open);
+    const open = btn('btn outline sm', 'Open'); open.onclick = openBig; if (got.state !== 'gone') acts.append(open);
     if (item.download) { const dl = el('a', 'btn ghost sm'); dl.href = item.download; dl.setAttribute('download', ''); dl.append(kitIcon('download'), el('span', '', 'Download')); acts.append(dl); }
     if (got.too_big) acts.append(el('p', 'meta', 'Over 4 MB: open it from its folder on your computer.'));
     if (f.ticket) { const a = el('a', 'btn ghost sm', 'Open ticket'); a.href = '/#ticket/' + encodeURIComponent(f.ticket); a.target = '_blank'; a.rel = 'noopener'; acts.append(a); }
@@ -723,17 +723,29 @@
     inPoll = true;
     try { await pollOnce(); } finally { inPoll = false; }
   }
+  // Its own server does not answer: a sentence and Try again, as the search has, not grey bars for ever (ORCH-6751)
+  let misses = 0, away = false;
+  function drawAway() {
+    if (S.loaded || away) return;
+    away = true;
+    $('#files').hidden = true;
+    $('#files-notice').replaceChildren(UI.state({title: 'This could not be opened', text: 'Orch could not read it just now. Try again in a moment.',
+      action: {label: 'Try again', onClick: () => { if (!inPoll) { clearTimeout(pollTimer); poll(); } }}}));
+    $('#files-notice').hidden = false;
+  }
   async function pollOnce() {
     let st;
-    try { st = await api('/api/status'); } catch (e) {
+    const slow = setTimeout(drawAway, 5000);
+    try { st = await api('/api/status', {signal: AbortSignal.timeout(15000)}); misses = 0; away = false; } catch (e) {
       if (e.status === 401 || e.status === 403) {  // another computer without the sign-in: nothing of the workspace shows
         $('#files').hidden = true;
         $('#files-notice').replaceChildren(UI.state({title: 'Sign in to see your files', text: 'Open Files from the orch dashboard with your sign-in link.'}));
         $('#files-notice').hidden = false;
         return;
       }
-      pollTimer = setTimeout(poll, 10000); return;
-    }
+      if (++misses > 1) drawAway();  // one miss can be a restart: asked again soon
+      pollTimer = setTimeout(poll, misses > 1 ? 10000 : 3000); return;
+    } finally { clearTimeout(slow); }
     // rev moves only when what is listed changed; a quiet re-check every 30 s no longer redraws the page (ORCH-4414)
     const changed = (st.rev != null ? st.rev !== S.rev : st.checked_at !== lastChecked) || st.total !== S.status.total || !S.loaded;
     S.status = Object.assign(S.status, st);
