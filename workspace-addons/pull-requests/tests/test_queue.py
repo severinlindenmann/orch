@@ -271,7 +271,7 @@ def make(ws, gh, git, bad=(), log=None, red_on_base=(), ask=None):
     def sleep(secs):
         t[0] += secs
 
-    def waiter(u, before_merge=None, merge=True):
+    def waiter(u, before_merge=None, merge=True, stop=None):  # stop: a group beside or on top of one
         (calls if u in gh.groups else gh.direct).append(u)  # calls: group runs; direct: a member's own look
         members = gh.groups.get(u) or [int(u.rsplit("/", 1)[1])]
         if any(m in bad for m in members) or (u in gh.groups and any(m in red_on_base for m in members)):

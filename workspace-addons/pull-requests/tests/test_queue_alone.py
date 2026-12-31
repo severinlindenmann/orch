@@ -429,7 +429,7 @@ def _keep_coming(ws, gh, r, first: int):
     that was not merged do) and one new one is added at the end: there is always an ordinary one to take."""
     inner, n = r.waiter, [first]
 
-    def waiter(u, before_merge=None, merge=True):
+    def waiter(u, before_merge=None, merge=True, stop=None):
         if n[0] < first + 40:  # an end for the test
             for _ in range(2):
                 gh.prs[n[0]] = {}
@@ -439,7 +439,7 @@ def _keep_coming(ws, gh, r, first: int):
             gh.prs[n[0]] = {}
             add(ws, n[0])
             n[0] += 1
-        return inner(u, before_merge, merge)
+        return inner(u, before_merge, merge, stop)
 
     r.waiter = waiter
 
