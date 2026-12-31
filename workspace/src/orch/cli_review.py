@@ -1332,9 +1332,14 @@ def _challenge(args, root: Path) -> None:
             "was sent or paid. To only see the points, run it with --dry-run (that call is paid too).",
         )
     res = challenger.challenge(root, t)
+    note = ""
     if not args.dry_run:
-        _guard(challenger.record, root, t["id"], res)
-    _out(args, res, res["line"] + ("" if args.dry_run else " (written on the ticket)"))
+        try:
+            challenger.record(root, t["id"], res)
+            note = " (written on the ticket)"
+        except Refused as ex:  # paid already: the person still sees the points
+            note = f" (not written on the ticket: {ex})"
+    _out(args, res, res["line"] + note)
 
 
 def dispatch(args, root: Path) -> bool:

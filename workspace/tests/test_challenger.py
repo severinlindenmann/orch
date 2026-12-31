@@ -349,3 +349,21 @@ def test_a_start_removes_old_cooldown_files_and_keeps_the_fresh_ones(proj, run, 
     assert challenger.start(proj, tid) is True
     assert not old.exists() and fresh.exists() and other.exists()
     assert (folder / f"challenger.{tid}.lock").exists()
+
+
+def test_points_already_paid_for_are_shown_when_the_ticket_left_review_meanwhile(
+    proj, run, new_ticket, monkeypatch
+):
+    tid = _ticket(proj, run, new_ticket, "Fix the counter", "The counter counts")
+    run("check", "done", tid, "c1", "--note", "counted", "--by", "human:tester")
+    tickets.set_status(proj, tid, "review", "human:tester")
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+
+    def call(root, ticket):  # the person moves it on while the call runs
+        tickets.set_status(proj, tid, "active", "human:tester")
+        return {"at": "x", "state": "checked", "parts": [], "line": "1 of 1 seen"}
+
+    monkeypatch.setattr(challenger, "challenge", call)
+    code, out, _err = run("review", "challenge", tid)
+    assert code == 0 and "1 of 1 seen" in out and "not written on the ticket" in out
+    assert "challenge" not in tickets.load(proj, tid)

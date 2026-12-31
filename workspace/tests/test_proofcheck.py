@@ -321,7 +321,7 @@ def test_a_part_past_the_cards_twelve_is_checked_too(proj, run, new_ticket):
 def test_a_written_note_needs_no_rendered_view_and_the_word_report_makes_no_data_work(proj, run, new_ticket):
     """31 Dec count over 1,230 tickets: every yellow hint on documents (33 of 33) was a plain .md note, and
     the data hints (18) came from words like "report" on tickets with no data file."""
-    tid = _ticket(proj, run, new_ticket, "Find why the backup stopped")
+    tid = _ticket(proj, run, new_ticket, "Find why the morning mail stopped")
     folder = tickets.artifacts_dir(proj, tid)
     (folder / "diagnosis.md").write_text("# Cause\nThe disk was full.\n")
     _done(run, tid, "--file", str(folder / "diagnosis.md"))
@@ -337,6 +337,17 @@ def test_a_written_note_needs_no_rendered_view_and_the_word_report_makes_no_data
     _done(run, tid, "--note", "exported")
     res = proofcheck.check(proj, tickets.load(proj, tid))
     assert res["kind"] == "data" and proofcheck.PROOFS["file"] in res["unsure"]
+    for title, kind in (
+        ("Import the old contacts", "data"),
+        ("Set up the DNS records", "ops"),
+        ("Make the start page faster", "speed"),
+    ):  # a note beside the work does not stand in for the check that ran
+        tid = _ticket(proj, run, new_ticket, title)
+        folder = tickets.artifacts_dir(proj, tid)
+        (folder / "notes.md").write_text("# Notes\n")
+        _done(run, tid, "--file", str(folder / "notes.md"))
+        res = proofcheck.check(proj, tickets.load(proj, tid))
+        assert res["kind"] == kind and proofcheck.PROOFS["check"] in res["unsure"]
     tid = _ticket(proj, run, new_ticket, "Slides for the Friday meeting")
     folder = tickets.artifacts_dir(proj, tid)
     (folder / "outline.md").write_text("# Outline\n")
