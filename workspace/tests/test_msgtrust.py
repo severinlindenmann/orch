@@ -1390,7 +1390,7 @@ def test_a_later_member_gets_a_members_file_only_with_its_own_signature(three, r
 
 
 @pytest.mark.parametrize(("origin", "shown"), [("helper", "helper"), ("person", "dashboard")])
-def test_the_host_passes_the_persons_mark_on_only_when_the_member_signed_it(proj, run, rel, person, origin, shown):
+def test_the_host_keeps_the_persons_mark_only_if_the_member_signed_it(proj, run, rel, person, origin, shown):
     """A mark the member did not sign would make every receiver refuse the copy, and blame the host."""
     from orch import tickets
 
