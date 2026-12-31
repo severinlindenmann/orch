@@ -98,6 +98,21 @@ def login_actor(user) -> str:
     return personid.login_actor(user)
 
 
+def look_alikes(text: str) -> str:
+    """< and > as look-alikes: the dashboard page takes neither (addon-view.schema.json). ORCH-6861: helpers write
+    placeholders and arrows, so they are swapped, not refused. Placeholders go first, so `<id>=5` keeps its `=`."""
+    text = re.sub(r"<([^\W\d_][^<>=]*)(?<!-)>", "\u2039\\1\u203a", text)
+    for typed, saved in (
+        ("->", "\u2192"),
+        (">=", "\u2265"),
+        ("<=", "\u2264"),
+        ("<", "\u2039"),
+        (">", "\u203a"),
+    ):
+        text = text.replace(typed, saved)
+    return text
+
+
 def clean_text(text: str) -> str:
     """The text of a lesson, trimmed; refused when it is not one plain line of 1-200 characters."""
     text = (text or "").strip()
@@ -105,8 +120,7 @@ def clean_text(text: str) -> str:
         raise Refused("A lesson is one plain line, with no line breaks. Shorten it and try again.")
     if not text:
         raise Refused('Say what the lesson is: orch lessons add "<one line>"')
-    if "<" in text or ">" in text:  # the dashboard shows only plain text (addon-view.schema.json)
-        raise Refused("Leave out < and > in a lesson. Rephrase it and try again.", hint=AGAIN)
+    text = look_alikes(text)
     if len(text) > MAX_TEXT:
         raise Refused(
             f"A lesson is at most {MAX_TEXT} characters (this one has {len(text)}). "
@@ -149,7 +163,7 @@ def _parse(path: Path) -> dict | None:
     text = "\n".join(lines[end + 1 :]).strip()
     if not text or len(text) > MAX_TEXT or _CONTROL.search(text):
         return None
-    # as clean_text: a hand edit with < or > would blank the whole dashboard page (ORCH-3807)
+    # clean_text never saves them; a hand edit with < or > would blank the whole dashboard page (ORCH-3807)
     if "<" in text or ">" in text:
         return None
     if not (stored_actor(meta.get("by", "")) and _TIME.fullmatch(meta.get("at", ""))):
