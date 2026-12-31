@@ -752,7 +752,7 @@ def test_ticket_details_hide_raw_id_and_home_badge_is_named():
     assert "needsYou(needCount)" in js
 
 
-def test_settings_wording_and_one_toast_at_a_time():
+def test_settings_wording_and_one_notification_builder():
     js = webjs.all_js()
     for text in (
         "'What helpers may do'",
@@ -766,7 +766,7 @@ def test_settings_wording_and_one_toast_at_a_time():
     assert "'Workflow'" not in js  # a plain word for the heading
     assert "AGENTS.md has the orch entry" not in js.split("settings-share")[1][:400]
     motion = (KITDIR / "motion.js").read_text()
-    assert "toastQueue" not in motion and "host.replaceChildren()" in motion and "remaining=4000" in motion
+    assert "window.UI?.toast?.(" in motion and "createElement('div');item" not in motion  # one builder: UI.notify (ORCH-6881)
     assert ".mm-hours" not in (WEBDIR / "style.css").read_text(
         encoding="utf-8"
     )  # Mobile mode and its hours are gone (ORCH-2833)
