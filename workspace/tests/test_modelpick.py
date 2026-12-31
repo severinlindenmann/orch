@@ -305,9 +305,11 @@ def test_a_live_session_switches_model_at_its_next_turn_end(proj, monkeypatch):
     rec = runs.read(proj, tid)
     rec["live"] = {"state": "idle", "since": tickets.now()}
     runs._write(proj, rec)
-    assert runs_live.deliver(proj, tid) == 0  # the change alone, the notice on a later look
+    assert (
+        sum(runs_live.deliver(proj, tid, watcher=True) for _ in range(2)) == 0
+    )  # the change alone, the notice on a later look
     assert sent == ["/model", "Enter", "Opus"]
-    assert sum(runs_live.deliver(proj, tid) for _ in range(2)) == 1
+    assert sum(runs_live.deliver(proj, tid, watcher=True) for _ in range(2)) == 1
     assert sent[3:] == [runs_live.notice_line(tid, False), "Enter"]
     rec = runs.read(proj, tid)
     assert rec["model"] == "opus" and "model_switch" not in rec
@@ -315,7 +317,7 @@ def test_a_live_session_switches_model_at_its_next_turn_end(proj, monkeypatch):
     rec["live"] = {"state": "idle", "since": tickets.now()}
     rec.pop("submit", None)
     runs._write(proj, rec)
-    runs_live.deliver(proj, tid)
+    runs_live.deliver(proj, tid, watcher=True)
     assert "/model" not in sent  # switched once
 
 

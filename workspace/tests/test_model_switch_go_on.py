@@ -13,7 +13,13 @@ from test_modelpick import _sonnet_ticket
 
 from orch import runs, runs_live, tickets
 
-ROWS = ["Default (recommended)  Opus 5.6 · x", "Opus 5.6   x", "Fable 5.2   x", "Sonnet 5.6 ✔   x", "Haiku 5.5   x"]
+ROWS = [
+    "Default (recommended)  Opus 5.6 · x",
+    "Opus 5.6   x",
+    "Fable 5.2   x",
+    "Sonnet 5.6 ✔   x",
+    "Haiku 5.5   x",
+]
 
 
 def _picker(cursor):
@@ -22,7 +28,7 @@ def _picker(cursor):
     return "\n".join(["  Select model", *rows, foot])
 
 
-def _claude(proj, monkeypatch, picker=True, confirm=False):
+def _claude(proj, monkeypatch, picker=True, confirm=False, cursor=3):
     """A fake tmux that behaves like Claude Code's prompt and model picker."""
     tid = _sonnet_ticket(proj)
     rec = runs.claim(proj, tid, "human:t", "claude", "live", pid=os.getpid())
@@ -30,7 +36,7 @@ def _claude(proj, monkeypatch, picker=True, confirm=False):
     rec["up"] = True
     rec["model_switch"] = {"to": "opus", "at": tickets.now()}
     runs._write(proj, rec)
-    sent, ui = [], {"typed": "", "open": False, "cursor": 3}
+    sent, ui = [], {"typed": "", "open": False, "cursor": cursor}
 
     def fake(root, *a, **k):
         if a[0] == "send-keys":
@@ -66,9 +72,14 @@ def _claude(proj, monkeypatch, picker=True, confirm=False):
     return tid, sent
 
 
+def _switch(proj, tid):
+    """The watcher's two looks: the screen stands still, then the model changes. Nothing else goes in."""
+    return [runs_live.deliver(proj, tid, watcher=True) for _ in range(2)]
+
+
 def _deliver_until_sent(proj, tid):
     for _ in range(4):
-        if runs_live.deliver(proj, tid):
+        if runs_live.deliver(proj, tid, watcher=True):
             return True
     return False
 
@@ -76,7 +87,7 @@ def _deliver_until_sent(proj, tid):
 def test_the_model_changes_for_this_session_only_and_the_go_on_message_follows(proj, monkeypatch):
     tid, sent = _claude(proj, monkeypatch)
     line = runs_live.notice_line(tid, False)
-    assert runs_live.deliver(proj, tid) == 0  # the change alone: the notice never goes in on its heels
+    assert _switch(proj, tid) == [0, 0]  # the change alone: the notice never goes in on its heels
     assert sent == ["/model", "Enter", "Up", "Up", "s"]  # "s": this session only, no saved default
     assert runs.read(proj, tid)["model"] == "opus"
     assert _deliver_until_sent(proj, tid)
@@ -87,10 +98,32 @@ def test_the_question_whether_to_switch_is_answered_before_the_go_on_message(pro
     """A conversation with history: Claude Code asks "Switch model?" after the choice (seen on 2.1.358)."""
     tid, sent = _claude(proj, monkeypatch, confirm=True)
     monkeypatch.setattr(runs_live, "PICKER_WAIT", 2)
-    assert runs_live.deliver(proj, tid) == 0
+    assert _switch(proj, tid) == [0, 0]
     assert sent == ["/model", "Enter", "Up", "Up", "s", "Enter"]
     assert runs.read(proj, tid)["model"] == "opus"
     assert _deliver_until_sent(proj, tid)
+
+
+def test_the_cursor_may_start_on_the_default_row(proj, monkeypatch):
+    tid, sent = _claude(proj, monkeypatch, cursor=0)
+    assert _switch(proj, tid) == [0, 0]
+    assert sent == ["/model", "Enter", "Down", "s"] and runs.read(proj, tid)["model"] == "opus"
+
+
+def test_a_hook_never_drives_the_model_list(proj, monkeypatch):
+    """The tool waits for its own end-of-turn hook: only the wrapper's watcher changes the model."""
+    tid, sent = _claude(proj, monkeypatch)
+    assert runs_live.deliver(proj, tid) == 0 and sent == []
+    assert runs.read(proj, tid)["model_switch"]["to"] == "opus"
+
+
+def test_a_working_screen_that_keeps_drawing_is_never_typed_into(proj, run, monkeypatch):
+    tid, rn, item, sent, screen = _stuck(proj, run, monkeypatch, pane=_screen(""))
+    seen, before = iter(range(1000)), list(sent)
+    screen["pane"] = lambda: _screen("", above=f"working {next(seen)}")
+    for sec in range(100, 900, 50):
+        assert _at(proj, tid, rn, sec) is None
+    assert sent == before
 
 
 def test_a_picker_that_never_shows_does_not_hold_the_go_on_message(proj, monkeypatch):
@@ -124,7 +157,7 @@ def test_the_same_line_from_the_turn_before_does_not_hide_a_lost_notice(proj, ru
     monkeypatch.setattr(runs_live, "PASTE_DELAY", 0)
     monkeypatch.setattr(runs_live, "_hold_reason", lambda *a, **k: None)
     runs.pending_add(proj, tid, "human:lume", "message", "go on")
-    assert runs_live.deliver(proj, tid) == 1
+    assert runs_live.deliver(proj, tid, watcher=True) == 1
     did = [_at(proj, tid, rec["run"], s) for s in (3, 5)]
     assert did == [None, "typed_again"] and sent.count(runs_live.notice_line(tid, False)) == 2
 

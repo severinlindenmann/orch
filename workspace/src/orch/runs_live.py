@@ -94,7 +94,7 @@ SUBMIT_GIVE_UP_SECONDS = 90.0  # still unsent: end the session; the input waits 
 SUBMIT_QUIET_SECONDS = 30.0  # ... but only once the pane has not changed for this long
 SUBMIT_POLL = 0.5
 NOT_TAKEN_SECONDS = 120.0  # no prompt hook, the box empty, the screen still: the notice never arrived
-NOT_TAKEN_LONG = 240.0  # ... also on a screen that never stands still; both inside the five minutes
+NOT_TAKEN_LONG = 240.0  # "working" with no notice out: the same screen this long; inside the five minutes
 STILL_LOOK = 10.0  # how often a "working" run with input in line is looked at for an empty, still prompt
 KINDS = ("session", "idle", "working", "attention")
 
@@ -1459,7 +1459,7 @@ def _calm(root: Path, tid: str, rec: dict) -> bool:
     return t - float(last.get("at", t)) >= CALM_SECONDS
 
 
-def deliver(root: Path, tid: str, stop=None) -> int:
+def deliver(root: Path, tid: str, stop=None, watcher: bool = False) -> int:
     """Tell the agent input waits, once, if (and only if) it said it is idle: type the notice line. Returns
     how many items wait. The items stay undelivered until the agent reads them (read_input). stop: the
     wrapper's stop flag; once set (or the run is being stopped) no key goes out."""
@@ -1483,6 +1483,13 @@ def deliver(root: Path, tid: str, stop=None) -> int:
             return 0
         line = notice_line(tid, any(i.get("via") == "start" for i in items))
         switch = _model_line(rec, root)
+        if switch and not watcher:
+            # a hook or a sender: the tool may still wait for its own hook, so keys for its model list could
+            # go nowhere. The wrapper's watcher changes the model; no older notice may keep it waiting.
+            if rec.pop("submit", None) is not None:
+                rec["nudges"] = nudges
+                runs._write(root, rec)
+            return 0
         why = _hold_reason(root, tid, _dialog_rule(rec["agent"], root), _prompt_box(rec["agent"], root))
         _note_hold(root, tid, rec, why)
         if why:
@@ -1493,7 +1500,9 @@ def deliver(root: Path, tid: str, stop=None) -> int:
             return 0
         if rec.get("switched_at") and time.time() - rec["switched_at"] < MODEL_SWITCH_DELAY:
             return 0
-        if (rec.get("switched_at") or any(i.get("via") == "start" for i in items)) and not _calm(root, tid, rec):
+        if (switch or rec.get("switched_at") or any(i.get("via") == "start" for i in items)) and not _calm(
+            root, tid, rec
+        ):
             return (
                 0  # the first task waits until the tool has stopped drawing notices (the watcher asks again)
             )
@@ -1526,6 +1535,7 @@ def deliver(root: Path, tid: str, stop=None) -> int:
 
 MODEL_SWITCH_DELAY = 1.0  # the tool redraws after a model change: the notice waits this long
 PICKER_WAIT = 5.0  # the tool's model list must show within this
+CLEAR_LOOKS = 5  # looks in a row (PASTE_DELAY apart) with neither list nor question: the change is through
 
 
 def _on_screen(pane: str, line: str) -> int:
@@ -1544,7 +1554,12 @@ def _switch_locked(root: Path, rec: dict, line: str) -> None:
         return  # nothing went in: the change still waits
     done = True
     if pick:
-        done = _pick_in_list(root, tid, pick, modelpick.LABELS[to])
+        try:
+            done = _pick_in_list(root, tid, pick, modelpick.LABELS[to])
+        except (subprocess.TimeoutExpired, OSError):  # a slow computer: never leave the list open
+            done = False
+            with contextlib.suppress(subprocess.TimeoutExpired, OSError):
+                tmux(root, "send-keys", "-t", target(tid), pick["close_press"], timeout=QUICK)
     rec.pop("model_switch", None)
     rec.pop("calm", None)
     rec["switched_at"] = time.time()
@@ -1566,16 +1581,16 @@ def _pick_in_list(root: Path, tid: str, pick: dict, label: str) -> bool:
     """Walk the tool's model list to the row of `label` and press its "this session only" key. Never presses
     it unless the cursor is seen on that row."""
     row = re.compile(pick["row"].replace("{label}", re.escape(label)))
-    any_row = re.compile(pick["row"].replace("{label}", r"\S+"))
+    any_row = re.compile(pick["cursor_row"])  # any row, whatever its words ("Default (recommended)")
     end = time.monotonic() + PICKER_WAIT
     while True:
         lines = _pane_text(root, tid).split("\n")
         want = next((n for n, ln in enumerate(lines) if row.match(ln)), None)
-        at = next((n for n, ln in enumerate(lines) if (m := any_row.match(ln)) and m.group(1)), None)
+        at = next((n for n, ln in enumerate(lines) if any_row.match(ln)), None)
         if want is not None and at is not None:
             break
         if time.monotonic() >= end:
-            tmux(root, "send-keys", "-t", target(tid), pick["close_key"], timeout=QUICK)
+            tmux(root, "send-keys", "-t", target(tid), pick["close_press"], timeout=QUICK)
             return False
         time.sleep(0.2)
     for _ in range(abs(want - at)):
@@ -1583,9 +1598,9 @@ def _pick_in_list(root: Path, tid: str, pick: dict, label: str) -> bool:
         time.sleep(PASTE_DELAY)
     on = next((ln for ln in _pane_text(root, tid).split("\n") if row.match(ln)), "")
     if pick["cursor"] not in on:
-        tmux(root, "send-keys", "-t", target(tid), pick["close_key"], timeout=QUICK)
+        tmux(root, "send-keys", "-t", target(tid), pick["close_press"], timeout=QUICK)
         return False
-    if tmux(root, "send-keys", "-t", target(tid), pick["session_key"], timeout=QUICK).returncode != 0:
+    if tmux(root, "send-keys", "-t", target(tid), pick["this_time_press"], timeout=QUICK).returncode != 0:
         return False
     return _confirm_switch(root, tid, pick)
 
@@ -1593,7 +1608,7 @@ def _pick_in_list(root: Path, tid: str, pick: dict, label: str) -> bool:
 def _confirm_switch(root: Path, tid: str, pick: dict) -> bool:
     """After the choice: a conversation with history is asked once more whether to switch. Answer only with
     the cursor seen on "yes"; True once neither the list nor the question shows."""
-    end = time.monotonic() + PICKER_WAIT
+    end, clear = time.monotonic() + PICKER_WAIT, 0
     while True:
         time.sleep(PASTE_DELAY)
         pane = _pane_text(root, tid)
@@ -1601,9 +1616,12 @@ def _confirm_switch(root: Path, tid: str, pick: dict) -> bool:
             tmux(root, "send-keys", "-t", target(tid), "Enter", timeout=QUICK)
             return True
         gone = not re.search(pick["open"], pane)
+        clear = clear + 1 if gone else 0
+        if clear >= CLEAR_LOOKS:
+            return True  # no question came: the lock is not held for the whole wait
         if time.monotonic() >= end:
             if not gone:
-                tmux(root, "send-keys", "-t", target(tid), pick["close_key"], timeout=QUICK)
+                tmux(root, "send-keys", "-t", target(tid), pick["close_press"], timeout=QUICK)
             return gone  # no question came
 
 
@@ -1804,7 +1822,9 @@ def _box_rows(lines: list[str], cy: int) -> tuple[int, int]:
     return max(0, cy - 2), cy + 1
 
 
-def _look(root: Path, tid: str, line: str, dialog: str | None, shown: int = 0) -> tuple[bool | None, str, bool]:
+def _look(
+    root: Path, tid: str, line: str, dialog: str | None, shown: int = 0
+) -> tuple[bool | None, str, bool]:
     """(unsent, pane hash, lost). lost: the notice is nowhere on the visible pane (not in the box, not
     echoed above it): the tool dropped the typed keys. unsent: True when the notice line still sits in
     the prompt box, False when it does not, None when that cannot be told safely: copy mode, the tool's
@@ -1840,8 +1860,8 @@ def _hooked(root: Path, rec: dict) -> bool:
 def _not_taken(root: Path, rec: dict, s: dict, age: float, quiet: float, dialog: str | None) -> bool:
     if s.get("stale") or s.get("taken") or age < NOT_TAKEN_SECONDS or not _hooked(root, rec):
         return False
-    if quiet < SUBMIT_QUIET_SECONDS and age < NOT_TAKEN_LONG:
-        return False
+    if quiet < SUBMIT_QUIET_SECONDS:
+        return False  # a working tool keeps drawing, its empty box says nothing
     tid = rec["ticket"]
     return bool(runs.undelivered(root, tid)) and (
         _hold_reason(root, tid, dialog, _prompt_box(rec["agent"], root)) is None
@@ -2065,9 +2085,20 @@ def _stands_still(root: Path, rec: dict, memo: dict, t: float) -> bool:
     digest = hashlib.sha256(_pane_text(root, tid).encode()).hexdigest()[:16]
     since = last[1] if last and last[0] == digest else t
     memo["still"] = (digest, since, t)
-    return t - since >= NOT_TAKEN_LONG and (
-        _hold_reason(root, tid, _dialog_rule(rec["agent"], root)) is None
-    )
+    return t - since >= NOT_TAKEN_LONG and (_hold_reason(root, tid, _dialog_rule(rec["agent"], root)) is None)
+
+
+def _idle_if_unchanged(root: Path, seen: dict) -> bool:
+    """Set the run idle only if it is still as judged: a prompt that went in meanwhile wins."""
+    tid = seen["ticket"]
+    with runs.locked(root, tid):
+        rec = runs.read(root, tid)
+        if not rec or rec["run"] != seen["run"] or rec.get("live") != seen.get("live") or rec.get("submit"):
+            return False
+        rec["live"] = {"state": "idle", "since": tickets.now()}
+        runs._write(root, rec)
+    diag.log("run.live_state", "info", root=root, ticket=tid, run=seen["run"], state="idle", why="still")
+    return True
 
 
 def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None = None, end=None, stop=None):
@@ -2083,7 +2114,7 @@ def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None 
         memo.pop("blocked", None)
         return None
     state = (rec.get("live") or {}).get("state", "starting")
-    if state == "working" and _stands_still(root, rec, memo, t) and _set_state(root, tid, run, "idle"):
+    if state == "working" and _stands_still(root, rec, memo, t) and _idle_if_unchanged(root, rec):
         rec = runs.read(root, tid) or rec
         state = "idle"
     if not (state in ("idle", "starting") or (state == "attention" and not rec.get("up"))):
@@ -2093,7 +2124,7 @@ def retry_deliver(root: Path, tid: str, run: str, memo: dict, now: float | None 
         _prompt_reached(root, rec, stop)  # orch answered first-run screens: is the tool at its prompt now?
         rec = runs.read(root, tid) or rec
         state = (rec.get("live") or {}).get("state", "starting")
-    if state == "idle" and deliver(root, tid, stop=stop):
+    if state == "idle" and deliver(root, tid, stop=stop, watcher=True):
         memo.pop("blocked", None)
         return "sent"
     since = memo.setdefault("blocked", t)
