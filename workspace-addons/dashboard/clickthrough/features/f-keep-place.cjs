@@ -3,6 +3,6 @@
 const chat = require('./f-stay-at-end.cjs');
 module.exports = {
   name: 'Scrolled up in a chat, the line you read stays where it is while the chat loads and changes',
-  covers: [],
+  covers: ['page:home'],
   run: tools => chat.run(tools, [[1280, 800], [390, 844]], 'place'),
 };
