@@ -40,10 +40,10 @@ Everything is **off** until a person in the workspace and the person at that com
 4. **One ticket at a time**, in the workspace: `orch network-reach allow <ticket>`, or **Allow a ticket** on the customer's card on the dashboard (7 days at most). Its helper can then run
    `orch network-reach run --address db.intern:5432 "<command>"`.
 
-**On the dashboard:** Settings > Computers shows each customer there once the first one was added: whether the computer
-is on, the ticket it is allowed for, the ok with its last day, and the last commands. There a person also adds another
-customer or a new ok, compares the codes, allows a ticket, ends its reach and removes a computer. The first customer
-still comes from the command line. That page shows what the customer's computer last told the relay; only that computer decides.
+**On the dashboard:** Settings > Computers shows each customer there while network reach is on: whether the computer
+is on, the ticket it is allowed for, the ok with its last day, and the last commands. There a person also adds the
+first customer, another one or a new ok, compares the codes, allows a ticket, ends its reach and removes a computer. The
+relay must be connected first. That page shows what the customer's computer last told the relay; only that computer decides.
 
 What comes back is checked for secrets, kept on the workspace's computer and not sent on. A helper gets it as data, never as
 instructions. No answer after the time limit means: it is **not known whether the command ran**.

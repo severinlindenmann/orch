@@ -83,7 +83,7 @@ module.exports = {
       }
     };
 
-    // before: the page names no customer network, with the add-on off and with it on
+    // before: the page names no customer network, with the add-on off
     await open('#settings/computers');
     await k('spare-add').waitFor();
     must(!/customer/i.test(await k('settings-root').innerText()), 'the page names customers although network reach is off');
@@ -95,20 +95,25 @@ module.exports = {
     await reload();
     must((await asked).ok(), 'the list of customers could not be read');
     await k('spare-add').waitFor();
-    must(!await k('reach-list').count(), 'the section shows before a customer was added');
+    await says('reach-none', /No customer computer yet.*Add customer computer/);
+    await shot('none', k('reach-list'));
 
-    // the first customer comes from the command line, every other from this page
-    orchAsPerson('network-reach', 'add', 'Nordhaus GmbH', '--ok', letter, '--from', 'Jan Peters', '--date', day(-3), '--until', day(90), '--address', 'files.nord.lan:445');
-    await reload();
+    // the first customer and the second, both from this page (ORCH-6705)
+    const add = async (name, from, given, until, addresses) => {
+      await k('reach-add').click();
+      await dlg.getByLabel('Customer', { exact: true }).fill(name);
+      await dlg.getByLabel('Written ok').setInputFiles(letter);
+      await dlg.getByLabel('Who gave it').fill(from);
+      await dlg.getByLabel('Given on').fill(given);
+      await dlg.getByLabel('Last day').fill(until);
+      await dlg.getByLabel('Addresses it names').fill(addresses);
+      await act('reach.add', () => dlg.getByRole('button', { name: 'Add customer' }).click());
+      await k('reach-join').waitFor();
+    };
+    await add('Nordhaus GmbH', 'Jan Peters', day(-3), day(90), 'files.nord.lan:445');
+    await dlg.getByRole('button', { name: 'Close' }).click();
     await says('reach-Nordhaus GmbH', /Not connected yet.*New code/);
-    await k('reach-add').click();
-    await dlg.getByLabel('Customer', { exact: true }).fill('Muster AG');
-    await dlg.getByLabel('Written ok').setInputFiles(letter);
-    await dlg.getByLabel('Who gave it').fill('Petra Keller');
-    await dlg.getByLabel('Given on').fill(day(-1));
-    await dlg.getByLabel('Last day').fill(day(200));
-    await dlg.getByLabel('Addresses it names').fill('db.intern:5432\nwiki.intern:443');
-    await act('reach.add', () => dlg.getByRole('button', { name: 'Add customer' }).click());
+    await add('Muster AG', 'Petra Keller', day(-1), day(200), 'db.intern:5432\nwiki.intern:443');
     const lines = await k('reach-join').innerText();
     there('join', lines.match(/orch-reach join \S+ (\S+)/)[1]);
     await dlg.getByRole('button', { name: 'Close' }).click();
@@ -173,7 +178,7 @@ module.exports = {
     }
     await reload();
     await k('spare-add').waitFor();
-    must(!await k('reach-list').count(), 'the section is still there without a customer');
+    await says('reach-none', /No customer computer yet/);
     await addonOff('network-reach');
     await addonOff('relay');
   },
