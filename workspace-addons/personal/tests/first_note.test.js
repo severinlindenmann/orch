@@ -19,13 +19,13 @@ function node(tag) {
 }
 const all = (n, ok, out = []) => { if (n && typeof n === 'object') { if (ok(n)) out.push(n); (n.children || []).forEach(c => all(c, ok, out)); } return out; };
 
-async function home(parts) {
+async function home(parts, answer = null) {
   const ids = {}, posts = [];
   const document = {documentElement: {dataset: {prefix: ''}}, getElementById: id => ids[id] || (ids[id] = node(id)), createElement: node};
   const today = {parts, can_add: ['notes', 'meetings', 'mail', 'messages', 'calendar'].filter(part => !parts.some(p => p.part === part)).map(part => ({part})), needs_you: [], activity: [], ways: [], soon: [], later: []};
   const fetch = async (url, init) => {
     if (init && init.method === 'POST') posts.push(init.body);
-    return {ok: true, status: 200, json: async () => today};
+    return {ok: true, status: 200, json: async () => init && init.method === 'POST' ? {result: answer ? answer(JSON.parse(init.body)) : {}} : today};
   };
   const ctx = vm.createContext({document, fetch, addEventListener() {}, location: {pathname: '/', hash: ''},
     AbortSignal: {timeout: () => undefined}, Node: Object, window: {}, decodeURIComponent, matchMedia: () => ({matches: true})});
@@ -60,4 +60,26 @@ test('W-058b: all available parts added: no unavailable tile, header action or c
   assert.equal(all(view, n => /part-tile-add/.test(n.className)).length, 0);
   assert.equal(ids['add-link'].hidden, true);
   assert.doesNotMatch(view.text, /orch personal|come later/);
+});
+
+test('ORCH-6912: a notes folder in the workspace: said first, back to the form, or used anyway', async () => {
+  const text = 'This folder lies in the workspace. Everybody here can read these notes under Files.';
+  const {view, ids, posts} = await home([], b => b.args.anyway ? {folder: '/w/Notes'} : {inside: 'Studio / Notes', text});
+  const tick = () => new Promise(r => setTimeout(r, 10));
+  all(view, n => n.tag === 'button' && /primary/.test(n.className))[0].on.click();
+  ids['folder-dialog'].close = function () { this.open = false; };
+  assert.equal(ids['folder-inside'].hidden, true);
+  ids['folder-path'].value = '/w/Notes';
+  ids['folder-ok'].on.click(); await tick();
+  assert.equal(ids['folder-dialog'].open, true);
+  assert.equal(ids['folder-form'].hidden, true);
+  assert.equal(ids['folder-inside'].hidden, false);
+  assert.equal(ids['folder-inside-where'].textContent, 'Studio / Notes');
+  assert.equal(ids['folder-inside-text'].textContent, text);
+  ids['folder-another'].on.click();
+  assert.equal(ids['folder-form'].hidden, false);
+  ids['folder-ok'].on.click(); await tick();
+  ids['folder-anyway'].on.click(); await tick();
+  assert.equal(ids['folder-dialog'].open, false);
+  assert.deepEqual(posts.map(p => JSON.parse(p).args), [{path: '/w/Notes'}, {path: '/w/Notes'}, {path: '/w/Notes', anyway: true}]);
 });

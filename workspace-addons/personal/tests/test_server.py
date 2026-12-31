@@ -72,6 +72,24 @@ def test_person_adds_notes_chooses_folder_and_reads(server, vault, ws):
     assert code == 200 and json.loads(body)["result"]["read"] == "all"
 
 
+def test_orch_6912_a_notes_folder_in_the_workspace_is_said_before_it_is_chosen(server, ws):
+    notes = ws / "Notizen Büro"
+    notes.mkdir()
+
+    def choose(**more):
+        code, body = call(server, "POST", "/api/act", {"op": "folder", "args": {"path": str(notes), **more}})
+        assert code == 200, body
+        return json.loads(body)["result"]
+
+    said = choose()
+    assert said == {
+        "inside": "ws / Notizen Büro",
+        "text": "This folder lies in the workspace. Everybody here can read these notes under Files.",
+    }
+    assert json.loads(call(server, "GET", "/api/today")[1])["parts"] == []  # nothing chosen yet
+    assert choose(anyway=True)["folder"] == str(notes.resolve())
+
+
 def test_page_is_the_person_even_when_started_by_a_helper(server, vault, monkeypatch):
     as_helper(
         monkeypatch
