@@ -2,8 +2,11 @@
 read and write of a pass simulated. The pass-level tests are the script's 52 tests, carried over."""
 
 import json
+import os
 import re
+import shutil
 import subprocess
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -2471,6 +2474,87 @@ def test_a_leftover_worktree_with_work_on_github_or_of_another_release_stays(rea
     with pytest.raises(Refused, match="exists already"):
         w.cut(35, sha, "Release 35")
     assert wt.exists() and br in _cut_git("branch", "--list", "release/*", cwd=clone)
+
+
+def _half_made(clone, sha, wt, br="release/part35-0101"):
+    """What a stopped `git worktree add` leaves: locked "initializing", no index, only some files."""
+    _leftover(clone, sha, wt, br)
+    admin = clone / ".git" / "worktrees" / wt.name
+    (admin / "locked").write_text("initializing")
+    (admin / "index").unlink()
+    (admin / "index.lock").write_text("")
+    return br
+
+
+@pytest.mark.parametrize("state", ["whole", "missing", "cut off", "no folder"])
+def test_a_half_made_locked_worktree_does_not_stop_the_next_cut(real_clone, monkeypatch, state):
+    w, clone, sha, wt = real_clone
+    old = _half_made(clone, sha, wt)
+    if state == "missing":
+        (wt / "a.txt").unlink()
+    if state == "cut off":
+        (wt / "a.txt").write_text("")
+    if state == "no folder":
+        shutil.rmtree(wt)
+    _no_pr(monkeypatch)
+    with pytest.raises(Refused, match="pr create"):  # past the folder
+        w.cut(35, sha, "Release 35\n- plain work (#1)")
+    assert not wt.exists()
+    assert old not in _cut_git("branch", "--list", "release/*", cwd=clone)
+
+
+@pytest.mark.parametrize("why", ["new file", "changed file", "own commit", "other lock"])
+def test_a_locked_worktree_with_a_persons_work_or_another_lock_stays(real_clone, why):
+    w, clone, sha, wt = real_clone
+    br = _leftover(clone, sha, wt)
+    if why == "own commit":
+        (wt / "a.txt").write_text("mine\n")
+        _cut_git("commit", "-q", "-am", "mine", cwd=wt)
+    reason = "keep" if why == "other lock" else "initializing"
+    _cut_git("worktree", "lock", "--reason", reason, str(wt), cwd=clone)
+    if why == "new file":
+        (wt / "note.txt").write_text("a person's work\n")
+    if why == "changed file":
+        (wt / "a.txt").write_text("a person's work\n")
+    with pytest.raises(Refused, match="exists already"):
+        w.cut(35, sha, "Release 35")
+    assert wt.exists() and br in _cut_git("branch", "--list", "release/*", cwd=clone)
+
+
+def test_a_worktree_add_that_runs_out_of_time_leaves_nothing_behind(real_clone, monkeypatch):
+    w, clone, sha, wt = real_clone
+    real_run = rk.World._run
+
+    def fake(self, argv, cwd=None, timeout=120):
+        if "add" in argv and "worktree" in argv:
+            assert timeout == rk.WORKTREE_ADD_SECS
+            br = argv[argv.index("-b") + 1]
+            _half_made(clone, sha, wt, br)
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return real_run(self, argv, cwd=cwd, timeout=timeout)
+
+    monkeypatch.setattr(rk.World, "_run", fake)
+    with pytest.raises(subprocess.TimeoutExpired):
+        w.cut(35, sha, "Release 35")
+    assert not wt.exists() and _cut_git("branch", "--list", "release/*", cwd=clone) == ""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a POSIX shell filter")
+def test_a_stopped_worktree_add_stops_its_checkout_too(real_clone, monkeypatch, tmp_path):
+    # the real thing: git's checkout is a child of `worktree add` and must not go on after the limit
+    w, clone, _sha, wt = real_clone
+    late = tmp_path / "late"
+    (clone / ".gitattributes").write_text("a.txt filter=slow\n")
+    _cut_git("add", ".gitattributes", cwd=clone)
+    _cut_git("commit", "-q", "-m", "slow", cwd=clone)
+    sha = _cut_git("rev-parse", "HEAD", cwd=clone)
+    _cut_git("config", "filter.slow.smudge", f"sleep 4; touch '{late}'; cat", cwd=clone)
+    monkeypatch.setattr(rk, "WORKTREE_ADD_SECS", 2)
+    with pytest.raises(subprocess.TimeoutExpired):
+        w.cut(35, sha, "Release 35")
+    time.sleep(4)
+    assert not late.exists() and not wt.exists()
+    assert _cut_git("branch", "--list", "release/*", cwd=clone) == ""
 
 
 def test_the_same_cut_failure_twice_opens_one_top_ticket(tmp_path, monkeypatch):
