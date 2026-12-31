@@ -922,13 +922,14 @@ def test_what_macos_keeps_in_the_registered_home_is_noted_once_not_a_stop(tmp_pa
     """Live 22 Nov (root check 4): trustd, CoreSimulator and ContainerManager write into the registered home right
     after the clean-up. That is noted (only when it changed), never a reason to keep the runner off."""
     lib = _loop_functions(tmp_path)
-    base = tmp_path / "orch-ci"
+    base = tmp_path / ("long-" * 30) / "orch-ci"  # the note is cut at a fixed length: the folder's own path must not count
     home = base / "home"
     for d in ("Library/Caches/com.apple.trustd", "Library/Logs/CoreSimulator", "Library/Keychains"):
         (home / d).mkdir(parents=True)
     r = _run_fresh_home(lib, base, user_clean=False)  # nothing removed: as if macOS kept all of it
     assert r.returncode == 0, r.stderr
-    assert "macOS keeps" in r.stderr and "Keychains" in r.stderr
+    # every name, below the folder the line already names, in one order whatever order the disk lists them in
+    assert "macOS keeps" in r.stderr and ": Library/Caches Library/Keychains Library/Logs \n" in r.stderr, r.stderr
     r = _run_fresh_home(lib, base, user_clean=False)  # the same again: not noted a second time
     assert r.returncode == 0 and "macOS keeps" not in r.stderr, r.stderr
 
