@@ -67,6 +67,11 @@ final class GroupFeedUITests: XCTestCase {
         XCTAssertTrue(once.waitForExistence(timeout: Self.slow), "the room opens at the open question, with its answers")
         XCTAssertTrue(app.buttons["Always"].exists); XCTAssertTrue(app.buttons["No"].exists)
         try snap(app, name + "-permission-card")
+        // ORCH-6821: the button exists also when the room stayed at the newest lines; at the normal size it must be on screen
+        if size == nil {
+            let onScreen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: once)
+            XCTAssertEqual(XCTWaiter.wait(for: [onScreen], timeout: Self.slow), .completed, "the room opens at the open question")
+        }
         app.revealWhole(once); once.tap()
         XCTAssertTrue(app.staticTexts["You allowed Bank once"].firstMatch.waitForExistence(timeout: Self.slow))
         XCTAssertFalse(once.exists)
