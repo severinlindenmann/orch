@@ -122,6 +122,37 @@ def own_note(root: Path, j: dict | None, m: dict, res: dict) -> None:
     res["note"] = _renamed(head, names, known_names(root)) + colon + words
 
 
+def member_marker(root: Path, ticket: dict):
+    """(line, entry) -> the line of a ticket page for the person's devices, with `member` {ws, name} when a
+    member of the ticket's group wrote it: a push can then say who (ORCH-6914). Only for a relay that takes
+    it: an older one refuses a page with a field it does not know."""
+    from orch import chat_groups, onesend
+
+    def plain(line: dict, entry: dict) -> dict:
+        return line
+
+    rel = (ticket.get("ext") or {}).get("relay") if isinstance(ticket.get("ext"), dict) else None
+    if not (isinstance(rel, dict) and rel.get("group")) or not onesend.serves(root, onesend.PUSH_GROUP):
+        return plain
+    g = chat_groups._load(root)["hosted"].get(f"grp_{ticket.get('id')}")
+    if not isinstance(g, dict):
+        return plain
+    writers: dict[str, list[dict]] = {}
+    for ws, m in g["members"].items():
+        if ws != g["host"]:
+            name = chat_groups._line(m.get("name") or ws, 60) or ws
+            writers.setdefault(chat_groups._by_name(g, ws), []).append({"ws": ws, "name": name})
+
+    def named(line: dict, entry: dict) -> dict:
+        who = writers.get(str(entry.get("by")), [])
+        from_group = str(entry.get("text") or "").startswith(("Group: ", "Group file: "))
+        if len(who) == 1 and from_group and line.get("chat") is True and line.get("role") == "agent":
+            line["member"] = who[0]  # two members with one name: nobody is named
+        return line
+
+    return named
+
+
 def no_secret(root: Path, body: dict, what: str) -> None:
     """R5.2: a key or password in what is written into a group stops the send and the writer is told, as for
     one workspace. It is not sent with the key hidden: the others would read [hidden] and the writer never

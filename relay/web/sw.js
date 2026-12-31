@@ -58,7 +58,7 @@ async function kv(mode, fn) {
 const stateGet = () => kv('readonly', (s) => s.get('state')).catch(() => null);
 
 // ---- the check (the phone's PushCheck.decide) ----
-const MAX_CHARS = 120, MAX_NAME = 40, FUTURE_MS = 5 * 60 * 1000, MAX_AGE_MS = 30 * 864e5;
+const MAX_CHARS = 120, MAX_NAME = 40, MAX_GROUP = 60, FUTURE_MS = 5 * 60 * 1000, MAX_AGE_MS = 30 * 864e5;
 const enc = (s) => new TextEncoder().encode(s);
 const cat = (...p) => { const out = new Uint8Array(p.reduce((a, x) => a + x.length, 0)); let i = 0; for (const x of p) { out.set(x, i); i += x.length; } return out; };
 function unb64u(s) {
@@ -83,14 +83,14 @@ function newsLine(n, key) {
   return n === 1 ? 'News in ' + key : n + ' new lines in ' + key;
 }
 
-// The envelope's message, when the workspace's key made its mark over exactly those bytes (msgsig.md, purpose msg).
-async function opened(env, pk) {
+// The envelope's message, when the workspace's key made its mark over exactly those bytes (msgsig.md, purpose msg; `push` for the copy of the words alone)
+async function opened(env, pk, purpose = 'msg') {
   try {
     if (!env || env.sig_v !== 1) return null;
     const bytes = unb64u(env.signed), mark = unb64u(env.sig), raw = unb64u(pk);
     if (!bytes || !mark || mark.length !== 64 || !raw || raw.length !== 32) return null;
     const key = await crypto.subtle.importKey('raw', raw, { name: 'Ed25519' }, false, ['verify']);
-    const good = await crypto.subtle.verify({ name: 'Ed25519' }, key, mark, cat(enc('orch-sig-v1'), [0], enc('msg'), [0], bytes));
+    const good = await crypto.subtle.verify({ name: 'Ed25519' }, key, mark, cat(enc('orch-sig-v1'), [0], enc(purpose), [0], bytes));
     if (!good) return null;
     const m = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     return m && typeof m === 'object' && !Array.isArray(m) ? m : null;
@@ -120,6 +120,28 @@ function v2Text(m, ws, id, type, key, now) {
   return line(m.summary, m.body && m.body.update && m.body.update.title, key);
 }
 
+// The workspace's copy for a push (orch.push/1, msgsig.md "Push copy"): its words, or for the news of a ticket the fixed
+// words, and who wrote in which group (ORCH-6914). null = it is not for this push.
+function copyShown(m, ws, id, type, p, now) {
+  if (m.schema !== 'orch.push/1' || m.from !== ws || m.id !== id || !fresh(Date.parse(m.created_at), NaN, now)) return null;
+  if (m.kind === 'state') return type !== 'question' && m.group ? newsLine(p.news, p.key) : null;
+  if (m.kind !== (type === 'question' ? 'request' : 'message')) return null;
+  return line(m.summary, m.update_title, p.key);
+}
+// A name on one line, without marks that hide or turn text, cut to n characters.
+function clean(s, n) {
+  if (typeof s !== 'string') return '';
+  const one = Array.from(s.normalize('NFKC').replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').replace(/[\p{Cf}\p{Co}\p{Cn}]/gu, '').trim());
+  return one.length > n ? one.slice(0, n - 1).join('') + '…' : one.join('');
+}
+// "Archive in “Market day”", with this browser's own name for the writer where it knows the workspace.
+function groupTitle(g, keys) {
+  if (!g || typeof g !== 'object') return null;
+  const own = typeof g.ws === 'string' && Object.hasOwn(keys, g.ws) ? keys[g.ws].name : '';
+  const who = clean(own || g.name, MAX_NAME), title = clean(g.title, MAX_GROUP);
+  return who && title ? who + ' in “' + title + '”' : null;
+}
+
 // ORCH-5605: the relay's warning before it removes a silent browser. The words are fixed here; only the day
 // comes from the relay (and only when it reads as a day).
 function idleWarning(p) {
@@ -140,7 +162,10 @@ async function decide(p, st, now) {
   else if (typeof p.text_id === 'string') { id = p.text_id; type = typeof p.msg_type === 'string' ? p.msg_type : 'text'; }
   else return plain;
   const m = await opened(p.envelope, k.pk);
-  if (!m) return plain;
+  if (!m) {
+    const c = await opened(p.envelope, k.pk, 'push'), said = c && copyShown(c, ws, id, type, p, now);
+    return said ? { title: groupTitle(c.group, st.keys) || plain.title, body: said, checked: true } : plain;
+  }
   const text = m.schema === 'orch.msg/2' ? v2Text(m, ws, id, type, p.key, now) : v1Text(m, ws, id, type, me, p.key, now);
   return text ? { title: plain.title, body: text, checked: true } : plain;
 }

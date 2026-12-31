@@ -27,7 +27,7 @@ def is_picture(data: bytes, name: str) -> bool:
 
 
 def locked(data: bytes) -> bool:
-    """A zip or an Office file with a password: nobody can look inside (as a locked PDF)."""
+    """A zip or an Office file with a password, or a broken zip: nobody can look inside (as a locked PDF)."""
     if data.startswith(b"\xd0\xcf\x11\xe0"):
         return "EncryptedPackage".encode("utf-16-le") in data
     if not data.startswith(b"PK"):
@@ -36,4 +36,4 @@ def locked(data: bytes) -> bool:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             return any(i.flag_bits & 1 for i in z.infolist())
     except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError):
-        return False
+        return True

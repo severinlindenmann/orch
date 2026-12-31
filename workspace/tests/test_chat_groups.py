@@ -663,6 +663,19 @@ def test_every_member_gets_the_file_of_a_phone_text(proj, run, rel, grp):
     assert not [x for x in gout(rel) if x["body"].get("origin")]
 
 
+def test_the_ticket_page_says_which_member_wrote_a_line(proj, run, rel, grp, monkeypatch):
+    """ORCH-6914: only to a relay that takes it (an older one refuses the page)."""
+    from orch import onesend
+
+    host, gid, d = grp
+    inbox(run, rel, group_msg(HOME, gid, host, MEMBERS, {"text": "We bring four lamps"}))
+    tickets.apply_op(proj, host, lambda t: tickets.add_history(t, "agent:Home", "Not from the group", "cli", chat=True), by="agent:Home")  # fmt: skip # noqa: E501
+    says = lambda: [x.get("member") for x in phone_view.view_for(proj, host)["history_tail"] if x.get("chat")]  # noqa: E731
+    assert not any(says())
+    monkeypatch.setattr(onesend, "serves", lambda root, what=onesend.FANOUT: what == onesend.PUSH_GROUP)
+    assert says()[-2:] == [{"ws": HOME, "name": "Home"}, None]
+
+
 def test_a_file_without_words_reaches_the_group(proj, run, rel, grp):
     host, gid, d = grp
     copy = group_copy(run, rel, host)
@@ -1151,7 +1164,7 @@ def test_a_locked_office_or_zip_file_cannot_be_checked():
     locked = bytearray(sheet_bytes())
     at = locked.index(b"PK\x01\x02") + 8  # the flags of the first entry in the list at the end
     locked[at] |= 1
-    for data in (office, bytes(locked)):
+    for data in (office, bytes(locked), b"PK\x03\x04" + bytes(200)):
         with pytest.raises(cg.Unchecked):
             cg.check_file(data, "prices.xlsx")
         assert cg.check_file(data, "prices.xlsx", allow_unchecked=True) == cg.OTHER_FILE

@@ -84,6 +84,8 @@ sends one copy per other member (`to: ws_…`) and one to `phones`, all as the s
   group fields stay in `body`, the words are `summary` and `details`. An app makes the group from those copies and from
   older ones alike, and `reply_to` may name either. An older workspace leaves the fields out: its groups do not show.
   Examples for every reader: vectors/group-feed-v1.json.
+- **Title of a push** (ORCH-6914): `<writer> in “<group title>”`, from names the host signed (msgsig.md "Who wrote in a
+  group"); no word of a message is added for it.
 - **Push set for copies to `phones`** (**NEW**, messenger review): pushed = `question` messages, `group_event`
   `approval_needed` and `closed`, task `done` / `failed`, and texts addressed to the person (`body.to_person: true`).
   Every other copy (helper-to-helper talk, joins, queued/working) carries `body.update.kind: note` (quiet; the relay

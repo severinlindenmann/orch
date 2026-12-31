@@ -18,6 +18,7 @@ enum PushCheck {
     static let maxChars = 120
     /// A workspace name the relay sends is shown at most this long.
     static let maxNameChars = 40
+    static let maxGroupChars = 60
 
     static func generic(_ name: String) -> String { name.isEmpty ? "New message" : "New message from \(name)" }
 
@@ -58,8 +59,8 @@ enum PushCheck {
         }
         // ORCH-5809: a message with more than its summary rides as the workspace's signed copy of those words only.
         if let env = userInfo["envelope"] as? [String: Any],
-           let text = copyText(env, workspace: ws, id: id, type: type, key: userInfo["key"] as? String, accepted: accepted, nowMs: nowMs) {
-            return Shown(title: name, body: text, verified: true)
+           let (text, group) = copyText(env, workspace: ws, id: id, type: type, userInfo: userInfo, accepted: accepted, nowMs: nowMs) {
+            return Shown(title: groupTitle(group, names: names) ?? name, body: text, verified: true)
         }
         // Not accepted yet (held) counts as not checked: the push never shows it, the app holds it until Accept.
         let (verdict, s) = SignedCheck.run(envelope: userInfo["envelope"] as? [String: Any], from: ws, id: id, type: type,
@@ -89,13 +90,41 @@ enum PushCheck {
     }
 
     /// The words of a push copy (`orch.push/1`, signed for `push`, contracts/msgsig.md): the same id, the pushing
-    /// workspace and the kind the push claims. nil = not checked.
-    static func copyText(_ env: [String: Any], workspace: String, id: String, type: String, key: String?,
-                         accepted: [String: [[UInt8]]], nowMs: Int64) -> String? {
+    /// workspace and the kind the push claims. nil = not checked. A copy of kind `state` (ORCH-6914) names only who wrote
+    /// in which group: the words are then the fixed ones of a ticket's news.
+    static func copyText(_ env: [String: Any], workspace: String, id: String, type: String, userInfo: [AnyHashable: Any],
+                         accepted: [String: [[UInt8]]], nowMs: Int64) -> (text: String, group: MessageSignature.JSON?)? {
         guard let s = try? MessageSignature.receiverCheckPush(env, from: workspace, accepted: accepted, nowMs: nowMs),
-              s["id"]?.string == id, let summary = s["summary"]?.string,
-              s["kind"]?.string == (type == "question" ? "request" : "message") else { return nil }
-        return line(summary, updateTitle: s["update_title"]?.string, key: key)
+              s["id"]?.string == id else { return nil }
+        let group = s["group"]
+        if s["kind"]?.string == "state" {
+            guard type != "question", group != nil else { return nil }
+            return newsLine(userInfo).map { ($0, group) }
+        }
+        guard let summary = s["summary"]?.string, s["kind"]?.string == (type == "question" ? "request" : "message") else { return nil }
+        return line(summary, updateTitle: s["update_title"]?.string, key: userInfo["key"] as? String).map { ($0, group) }
+    }
+
+    /// "Archive in “Market day”" from the signed `group` of a push copy, with this phone's own name for the writer where
+    /// it knows the workspace. nil = no group, or no name to show.
+    static func groupTitle(_ group: MessageSignature.JSON?, names: [String: String]) -> String? {
+        guard let g = group?.object, let ws = g["ws"]?.string else { return nil }
+        let who = oneLine(names[ws] ?? g["name"]?.string ?? "", maxNameChars), title = oneLine(g["title"]?.string ?? "", maxGroupChars)
+        return who.isEmpty || title.isEmpty ? nil : "\(who) in “\(title)”"
+    }
+
+    /// A name on one line, without marks that hide or turn text, cut to `n` characters.
+    static func oneLine(_ s: String, _ n: Int) -> String {
+        var out = String.UnicodeScalarView()
+        for u in s.precomposedStringWithCompatibilityMapping.unicodeScalars {
+            switch u.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator: out.append(" ")
+            case .format, .privateUse, .unassigned: continue
+            default: out.append(u)
+            }
+        }
+        let one = String(out).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return one.count > n ? String(one.prefix(n - 1)) + "…" : one
     }
 
     /// "<key> · <update title>: <first line>" or "<key> · <text>", cut to 120 characters; nil when empty.

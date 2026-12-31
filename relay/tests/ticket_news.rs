@@ -289,6 +289,55 @@ async fn the_helpers_new_lines_are_one_notification_that_sounds_once() {
     );
 }
 
+fn b64(b: &[u8]) -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    URL_SAFE_NO_PAD.encode(b)
+}
+
+/// ORCH-6914: a member's plain line in a group rings with the names the workspace signed, never with its words.
+/// Without that copy (an older workspace), or with other names in it, it rings as before.
+#[tokio::test]
+async fn a_members_line_rings_with_the_signed_names() {
+    use ed25519_dalek::Signer;
+    let k = ed25519_dalek::SigningKey::from_bytes(&[23; 32]);
+    let seal = |purpose: &str, m: &Value| {
+        let signed = serde_json::to_vec(m).unwrap();
+        let sig = k.sign(&orch_relay::msgsig::signature_input(purpose, &signed));
+        json!({"sig_v": 1, "key_id": orch_relay::msgsig::key_id(k.verifying_key().as_bytes()),
+            "signed": b64(&signed), "sig": b64(&sig.to_bytes())})
+    };
+    for (said, rides) in [(Some("Archive"), true), (Some("Your bank"), false), (None, false)] {
+        let x = setup().await;
+        let key = json!({"alg": "ed25519", "public_key": b64(k.verifying_key().as_bytes())});
+        let (s, v) =
+            x.t.call(&x.ws, "PUT", "/v1/me/signing-key", Some(key))
+                .await;
+        assert_eq!(s, 201, "{v}");
+        x.write(Some(TICKET)).await;
+        let mut a = line("agent", "m_aaa0000000000001", util::now() + 1);
+        a["member"] = json!({"ws": "ws_archive001", "name": "Archive"});
+        let mut m = snapshot(&x.ws, 2, "active", json!([a]));
+        m["created_at"] = util::fmt_time(util::now()).into();
+        let copy = said.map(|name| {
+            seal("push", &json!({"schema": "orch.push/1", "id": m["id"], "from": m["from"],
+                "created_at": m["created_at"], "kind": "state",
+                "group": {"title": "Pots", "ws": "ws_archive001", "name": name}}))
+        });
+        m["envelope"] = seal("msg", &m);
+        if let Some(c) = &copy {
+            m["push_envelope"] = c.clone();
+        }
+        x.post(&m).await;
+        let sent = x.sent();
+        assert_eq!(sent.len(), 1, "{said:?}");
+        assert_eq!(sent[0]["news"], 1);
+        let want = if rides { copy.unwrap() } else { Value::Null };
+        assert_eq!(sent[0]["envelope"], want, "{said:?}");
+        assert_eq!(sent[0]["aps"]["alert"]["title"], "Pilatus", "the relay's own title stays");
+        assert!(!sent[0].to_string().contains("supplier"));
+    }
+}
+
 #[tokio::test]
 async fn an_older_page_after_my_line_is_no_news() {
     let x = setup().await;
