@@ -210,6 +210,16 @@ def test_in_the_sandbox_a_stop_holds_whatever_the_record_says(
     runs_live.stop(proj, tid, hold=True)
     runs._write(proj, rec)
     assert restartcut.find(proj, tid) is None
+    # the phone's Stop names the run: that one only, never another
+    startnote._change(proj, tid, run={"run": rec["run"], "at": time.time() - 600, "mode": "oneshot"})
+    for named, cut in (("r_other0001", True), (rec["run"], False)):
+        if record == "gone":
+            runs._delete(proj, tid)
+        else:
+            runs._write(proj, {**rec, "run": "r_forged001"})
+        assert runs_live.stop(proj, tid, hold=True, run=named) is False
+        runs._write(proj, rec)
+        assert (restartcut.find(proj, tid) is not None) is cut
 
 
 def test_a_stop_and_a_normal_end_leave_no_note(proj, run, new_ticket):
