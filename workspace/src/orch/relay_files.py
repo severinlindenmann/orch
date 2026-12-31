@@ -261,14 +261,19 @@ def _result_files(root: Path, t: dict, asked: bool = False) -> list[tuple[str, b
     from orch import safefile
 
     out: list[tuple[str, bytes]] = []
+    read: dict[str, bytes | None] = {}  # one file may prove two steps: what is checked is all that goes
     for ev in reversed(_result_evidence(t, asked)):
         parts = str(ev.get("ref", "")).split("/")
         if len(parts) != 5 or parts[:4] != [".orch", "tickets", t["id"], "evidence"]:
             continue
-        with contextlib.suppress(safefile.TooLarge):
-            data = safefile.read_ticket_file(root, t["id"], "evidence", parts[4], PEER_RESULT_FILE_BYTES)
-            if data is not None:
-                out.append((parts[4], data))
+        if parts[4] not in read:
+            read[parts[4]] = None
+            with contextlib.suppress(safefile.TooLarge):
+                read[parts[4]] = safefile.read_ticket_file(
+                    root, t["id"], "evidence", parts[4], PEER_RESULT_FILE_BYTES
+                )
+        if (data := read[parts[4]]) is not None:
+            out.append((parts[4], data))
         if len(out) == PEER_RESULT_FILES:
             break
     return out[::-1]

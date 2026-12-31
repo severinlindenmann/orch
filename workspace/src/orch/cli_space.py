@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 from pathlib import Path
 
 from orch import history, nextstep, spacelead, spaces, tickets
@@ -305,7 +306,13 @@ def dispatch(args, root: Path) -> bool:
         _out(args, {"ok": True, "space": sp}, f"Saved the notes of {sp['name']}")
         return True
     if cmd == "finish":
-        sp = spaces.finish(root, args.space, by)
+        try:
+            sp = spaces.finish(root, args.space, by)
+        except Refused as e:  # the page (--json) has its own way to the helper (ORCH-6731)
+            m = re.match(r"A helper works on (\S+) in this space", str(e))
+            if m is None or getattr(args, "json", False):
+                raise
+            raise Refused(f"{e} See it: orch run status {m[1]}") from None
         _out(
             args,
             {"ok": True, "space": sp},

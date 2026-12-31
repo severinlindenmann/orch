@@ -217,6 +217,17 @@ def any_on(root: Path) -> bool:
     return _on_somewhere(_mine(root))
 
 
+def off_commands(root: Path) -> list[str]:
+    """The commands that turn off everything any_on counts: the workspace's own setting and each ticket's."""
+    mine = _mine(root)
+    out = ["orch config set sandbox.mode off"] if mine.get("mode", "off") != "off" else []
+    return out + [
+        f"orch config set sandbox.mode {CLEAR} --ticket {tid}"
+        for tid, d in sorted(mine.get("tickets", {}).items())
+        if _TID.match(tid) and d.get("mode", "off") != "off"  # printed to be copied: only a real id
+    ]
+
+
 def _on_somewhere(mine: dict) -> bool:
     return any(d.get("mode", "off") != "off" for d in (mine, *mine.get("tickets", {}).values()))
 
@@ -355,7 +366,9 @@ def set_value(root: Path, key: str, value: str, person: bool, tid: str | None = 
     if key not in KEYS:
         raise Refused(f"Unknown sandbox setting {key}.")
     if tid:
-        tid = _check_tid(root, tid)
+        # taking a ticket's own setting away works also when the ticket is gone, else it would stay for good
+        if str(value).strip().lower() != CLEAR or tid not in _mine(root).get("tickets", {}):
+            tid = _check_tid(root, tid)
         if key not in TICKET_KEYS:
             raise Refused("A ticket narrows only sandbox.mode and sandbox.network.")
     if (

@@ -98,7 +98,7 @@
     };
     const ctx = extra => {
       const p = S.places(o.runs, o.settings, o.line);
-      return Object.assign({starting: starter.starting(o.ticket), running: !!o.running, inLine: !!S.inLine(p, o.ticket), tools: pickOf().tools, unavailable:unavailable(extra?.how, extra?.row)}, extra || {});
+      return Object.assign({starting: starter.starting(o.ticket), running: !!o.running, inLine: !!S.inLine(p, o.ticket), lineWords: S.lineWords(p), tools: pickOf().tools, unavailable:unavailable(extra?.how, extra?.row)}, extra || {});
     };
     let fixedNow = new Set(); /* the reasons whose way out this draw of the inline choice already shows: once each */
     function inlineFix(reason, box) {
@@ -173,11 +173,11 @@
       if (!waits) head.append(el('h3', 'live-start-h', 'Start a helper'));
       const pl = el('span', 'meta live-places', S.placesShort(p));
       if (p.full) pl.dataset.full = '';
-      if (pl.textContent) head.append(pl);
+      if (pl.textContent && !(at && p.why)) head.append(pl); /* in line: its reason below says more than the free places (ORCH-6731) */
       if (waits) box.append(whyBox(waits));
       if (head.children.length) box.append(head);
       if (at) {
-        box.append(el('p', 'meta', name + ' is number ' + at.at + ' of ' + at.of + ' in line. It starts by itself when a place is free.'));
+        box.append(el('p', 'meta', name + ' is number ' + at.at + ' of ' + at.of + ' in line. ' + S.lineWords(p)));
         /* ORCH-2295: a way out of the line, one click (the same path as `orch run stop`; nothing runs, so nothing is lost) */
         const lb = attr(el('button', 'btn outline sm', 'Take out of the line'), {type: 'button', 'aria-label': 'Take ' + name + ' out of the line'});
         lb.dataset.start = 'leave';
