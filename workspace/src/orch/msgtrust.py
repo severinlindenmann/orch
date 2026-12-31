@@ -868,8 +868,8 @@ def _refuse(
 def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: bool = False) -> Verdict | None:
     """A group copy the host passed on from a member: the member's own envelope rides in body.author and must
     verify with a key we accepted for that member (or, for its first line, the listed key of a member linked
-    with us: _first_line_key), name the host as `to`, carry the same group, text and id, and the member must be
-    in the member list the host signed. None = fine (or not a member's copy)."""
+    with us: _first_line_key), name the host as `to`, carry the same group, text and id, and the member must
+    be in the member list the host signed. None = fine (or not a member's copy)."""
     from orch import chat_groups, phone_view
 
     b = m.get("body") or {}
