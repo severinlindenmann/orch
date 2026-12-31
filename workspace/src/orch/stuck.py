@@ -319,26 +319,28 @@ def open_tasks(t: dict) -> int:
     )
 
 
-def gone(root: Path, t: dict, now: float, limited=None) -> str | None:
+def gone(root: Path, t: dict, now: float, limited=None, cut: bool = False) -> str | None:
     """ORCH-5709: since when this ticket's helper is gone with work left, else None. A ticket a helper
     started (`started`: a person moving it back by hand takes that off), in To do or still marked Working,
     with a task open, no open question and no wait, and nothing that works on it or is about to: no helper
     (a record of one that was killed counts as none), no session of its own, no place in the line, no
     schedule of an add-on, no usage-limit stop that starts it again (limited: those tickets, read once by
-    the caller), and not stopped by a person (their Stop is their choice)."""
+    the caller), and not stopped by a person (their Stop is their choice).
+    cut: a restart of the computer cut its run (restartcut.find): also with no task open (none written yet, or
+    only the end was missing) and on an add-on's schedule, where the cut run would else be lost."""
     from orch import holders, limitstop, runs_live, tickets
 
     if t.get("started") is not True or t.get("status") not in ("ready", "active"):
         return None
-    if t.get("general") is True or tickets.is_hidden(t) or not open_tasks(t):
+    if t.get("general") is True or tickets.is_hidden(t) or not (cut or open_tasks(t)):
         return None
-    if t.get("waiting_on") or _open_question(t) or addons.scheduled_by_addon(t):
+    if t.get("waiting_on") or _open_question(t) or (not cut and addons.scheduled_by_addon(t)):
         return None
     tid = t["id"]
     rec = runs.read(root, tid)
     if runs.snapshot(root, rec=rec).held:
         return None
-    if t["status"] == "active" and not rec:
+    if t["status"] == "active" and not rec and not cut:
         return None  # no helper ever held it or a start is on its way: `orch run status` settles that
     since = t.get("updated_at")
     try:
