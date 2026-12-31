@@ -719,3 +719,97 @@ def test_a_setup_that_exits_with_a_try_later_code_is_still_a_failure(tmp_path):
     # ORCH-6493: setup runs the tested source in the VM; its exit code never reaches the dispatcher as 75-78.
     r, _ = _guard_run(tmp_path, SETUP_RC="75")
     assert r.returncode == 1, r.stdout + r.stderr
+
+
+FAKE_WINVM_HANG = r"""#!/usr/bin/env bash
+# Fake winvm: the call named in HANG never returns; its child (like winvm's ssh) holds the output open.
+echo "$*" >> "$HOME/calls"
+case "$HANG:$*" in
+  create:create\ *|start:start\ *|push:push\ *|setup:run\ *setup.ps1*) sleep 60; exit 0 ;;
+  wait:wait\ *|pull:pull\ *|smoke:run\ *smoke.ps1*|standard-user:run\ *standard-user.ps1*) sleep 60; exit 0 ;;
+  stop-tests:ssh\ *Stop-Process*) sleep 60; exit 0 ;;
+  stop-tests:wait\ *) sleep 1; echo "....... [ 91%]"; exit 124 ;;
+esac
+case $1 in
+  ls) [ "$HANG" != ls ] || sleep 60
+      [ -z "${KEPT:-}" ] || ! grep -q "^start " "$HOME/calls" || echo "o1127 ${KEPT} 4 8G" ;;
+  rm) [ -z "${KEPT:-}" ] || exit 1 ;;
+  run) case " $* " in *" --detach "*) echo "job j42 started" ;; esac ;;
+  wait) echo "42 passed" ;;
+esac
+exit 0
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+@pytest.mark.parametrize(
+    "hang, limit", [("create", "WINVM_CLONE_MAX"), ("start", "WINVM_CLONE_MAX"),
+                    ("push", "WINVM_SETUP_MAX"), ("setup", "WINVM_SETUP_MAX")]
+)
+def test_a_hung_step_before_the_tests_ends_as_host_busy_and_frees_the_slot(tmp_path, hang, limit):
+    # ORCH-6848: only the tests had a time limit; a setup that hung held the only clone slot without end.
+    bin_dir = tmp_path / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    fake = bin_dir / "winvm"
+    fake.write_text(FAKE_WINVM_HANG, encoding="utf-8")
+    fake.chmod(0o755)
+    out = tmp_path / "out"
+    env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp_path), "HANG": hang, limit: "3",
+           "WINVM_SLOT_DIR": str(tmp_path / "slot"), "WINVM_REPO": str(ROOT)}
+    r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(out)],
+                       env=env, capture_output=True, text=True, timeout=40)
+    assert r.returncode == 78, r.stdout + r.stderr
+    assert "still running at its time limit" in (out / "host-full.txt").read_text()
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls[-1] == "rm o1127" and "clone o1127 removed" in r.stdout
+    assert not any("tests.ps1" in c for c in calls)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+@pytest.mark.parametrize(
+    "extra", [{"HANG": "ls", "WINVM_LS_MAX": "2"},  # the host does not answer at all
+              {"HANG": "setup", "WINVM_SETUP_MAX": "3", "KEPT": "running"},  # and the clone cannot be removed
+              {"HANG": "start", "WINVM_CLONE_MAX": "3", "KEPT": "stopped"}]  # not started is not "guard stopped"
+)
+def test_a_time_limit_stays_try_later_on_a_host_that_answers_badly(tmp_path, extra):
+    bin_dir = tmp_path / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    fake = bin_dir / "winvm"
+    fake.write_text(FAKE_WINVM_HANG, encoding="utf-8")
+    fake.chmod(0o755)
+    out = tmp_path / "out"
+    env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp_path),
+           "WINVM_SLOT_DIR": str(tmp_path / "slot"), "WINVM_REPO": str(ROOT), **extra}
+    r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(out)],
+                       env=env, capture_output=True, text=True, timeout=40)
+    assert r.returncode == 78, r.stdout + r.stderr
+    assert ("could not be removed" in r.stdout) == ("KEPT" in extra)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+@pytest.mark.parametrize(
+    "hang, extra",
+    [("wait", {"WINVM_WAIT_CALL_MAX": "2", "WINVM_SSH_DROPS": "1"}),
+     ("stop-tests", {"WINVM_CLONE_MAX": "3", "WINVM_TEST_MAX": "3"}),
+     ("pull", {"WINVM_CLONE_MAX": "3"}),
+     ("smoke", {"WINVM_SMOKE_MAX": "3"}),
+     ("standard-user", {"WINVM_STANDARD_USER_MAX": "3"})],
+)
+def test_a_hung_step_from_the_tests_on_ends_as_host_busy_and_frees_the_slot(tmp_path, hang, extra):
+    # ORCH-6899: waiting for the tests, stopping them, pull, smoke and standard user could still hang without end.
+    bin_dir = tmp_path / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    fake = bin_dir / "winvm"
+    fake.write_text(FAKE_WINVM_HANG, encoding="utf-8")
+    fake.chmod(0o755)
+    out = tmp_path / "out"
+    env = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp_path), "HANG": hang,
+           "WINVM_SLOT_DIR": str(tmp_path / "slot"), "WINVM_DROP_PAUSE": "0", "WINVM_REPO": str(ROOT), **extra}
+    r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(out)],
+                       env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 78, r.stdout + r.stderr
+    assert "at its time limit" in (out / "host-full.txt").read_text()
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls[-1] == "rm o1127" and "clone o1127 removed" in r.stdout
+    if hang == "wait":
+        assert sum(c.startswith("wait ") for c in calls) == 2  # tried again once, as after a dropped connection

@@ -36,6 +36,7 @@ RULES: dict[str, tuple[str, str, str]] = {
     # Safety rules
     "workspace.protected_machines": (PERSON, "the protected machines", ""),
     "workspace.ios_builds": (PERSON, "where iPhone apps are built", ""),
+    "workspace.helpers_priority": (PERSON, "whether helpers give way to other programs", ""),
     "github.accounts": (PERSON, "which GitHub login merges for you", ""),
     "sandbox.mode": (STRICTER, "the helper sandbox", "sandbox"),
     "sandbox.network": (STRICTER, "the network of helpers", "sandbox"),
@@ -137,6 +138,7 @@ def _current(root: Path, key: str):
         "diag.report_tickets": lambda: report_tickets.enabled(root),
         "workspace.protected_machines": lambda: config.protected_machines(root),
         "workspace.ios_builds": lambda: config.ios_builds(root),
+        "workspace.helpers_priority": lambda: config.helpers_priority(root),
         "workflow.copy_setup": lambda: config.copy_setup(root),
         "workflow.copies": lambda: config.copies_mode(root),
         "workflow.copies_max": lambda: config.copies_max(root),

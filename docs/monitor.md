@@ -20,7 +20,7 @@ more `computers` (section "Other computers").
 | `computer` | this one, and every computer added with `orch monitor computer add` | `cpu_pct` processor busy, `memory_pct` memory pressure, `load_per_core`, `helpers`, `swap_gb`, `down` (other computers: 1 when it does not answer) | tell, suggest, hold_starts (this one only) |
 | `disk` | every mounted volume (`df -kP`, Windows drives); `orch` = the one the workspace is on | `free_gb`, `free_pct`, `days_to_full` (only when it shrinks steadily over 6 h; a "full in N days" warning ends once the disk is roomy again or stops filling) | tell, suggest, hold_starts |
 | `folders` | a catalogue entry (below) | `size_gb`, `count` (that can go), `can_go_gb` | tell, suggest, clean |
-| `programs` | a pattern; `started_by: orch` = only programs with a launch record of a helper run | `count`, `memory_gb`, `cpu_pct`, `oldest_min`, `leftover` (a finished run left them, or they run from a deleted helper copy or test folder as a child of launchd; 10 min) | tell, suggest, stop |
+| `programs` | a pattern; `started_by: orch` = only programs with a launch record of a helper run | `count`, `memory_gb`, `cpu_pct`, `oldest_min`, `leftover` (a finished run left them, or they run from a deleted helper copy or test folder as a child of launchd; 10 min) | tell, suggest, lower (macOS), stop |
 | `service` | `[monitor] services` in `.orch/config.toml`: a port or a process pattern | `down` | tell, suggest |
 
 Memory is **pressure** (memory that is not available; cache counts as free: macOS memorystatus level, Linux
@@ -44,7 +44,8 @@ One plain JSON file per rule in `.orch/addons/monitor/rules/<id>.json` (schema
 - `when`: a threshold (`over` or `under`) that must hold `for` a while, a `clear` level on the safe side
   (hysteresis: it never flaps) and an optional `trend` (`rising` / `falling`, last 30 minutes). `and` names a second number that must be past its threshold too.
 - `then.do`: `tell` (Home, the ticket), `suggest` (a card with one button), `hold_starts` (new helpers wait; built-in
-  rules only), `stop` (programs), `clean` (a catalogue entry, never a path).
+  rules only), `lower` (programs, macOS: less processor, they go on running; `suggest` with `"offer": "lower"` puts
+  it on a button), `stop` (programs), `clean` (a catalogue entry, never a path).
 - `tell`: `starter` (the ticket whose helper started the programs), `home`, or a ticket id.
 - A helper's rule ends with its ticket (`ends: ticket_done`), so rules never pile up.
 
@@ -57,6 +58,7 @@ One plain JSON file per rule in `.orch/addons/monitor/rules/<id>.json` (schema
 | b-disk-reserve | orch disk < 10 GB free for 1 min (clear 12) | new helpers wait (also while `orch pause`) | on |
 | b-disk-low | orch disk < 20 GB free for 5 min | suggest | on |
 | b-disk-full-soon | orch disk full within 2 days for 30 min (never while more than 25% of it is free) | suggest | on |
+| b-load-lower | load per core over 1.5 for 5 min (clear 1.0), macOS | suggest: Slow down the programs of the ticket that uses the most processor (ORCH-6863) | on |
 | b-leftover-programs | programs a finished helper run left behind, or programs of a deleted helper copy or test folder (`~/.orch-test`, `~/orch-wt`, orch's copies), 10 min | stop, politely, children first (owner 12 Dec, ORCH-4025) | **on** |
 | b-heavy-programs | more than 12 Simulator/xcodebuild/pytest/node/browser programs from helpers, 10 min | suggest | on |
 | b-test-homes | finished test folders in `~/.orch-test` | clean | **on** (q4) |
@@ -119,7 +121,11 @@ are made writable first. This takes over the hand-made bridge `~/orch-dev/script
   episodes in a row goes back to `trying` and says so on Home (self-brake).
 - **Suggestions** (the one-button cards) are dropped when their rule stops firing and after 24 hours; pressing one runs the same pause and limit checks as a rule's own action.
 - **Time budget**: all system tools (`ps`, `df`, `sysctl` ...) of one look share 20 seconds; a tool that does not answer is left out of that look and named by `orch monitor doctor`.
-- **`orch pause`** stops every stop and clean. It never lifts a hold (a full disk must still hold new starts).
+- **Slow down** (`lower`, ORCH-6863): the background priority of macOS, the one way a normal user can undo from outside.
+  Undone by hand (`orch monitor raise`), when the rule goes and when Monitor stops, never by the rule's own number. No
+  limit an hour: new matching programs follow on every look. What is low is saved first (`lowered` in state.json).
+  Contract: contracts/addons/monitor/rule.md.
+- **`orch pause`** stops every stop, slow down and clean. It never lifts a hold (a full disk must still hold new starts).
 - **One action at a time** on the computer (a lock in the orch folder, across workspaces).
 - **Audit**: `.orch/addons/monitor/actions.jsonl`: the intent before, the result after, then a post-check. Program
   names only (never command lines); every text goes through the secret hider (R5.2). Capped at 1 MB (one old file).
@@ -149,6 +155,8 @@ orch monitor log [--rule R] [--ticket T] [--limit N]
 orch monitor history [--span 1h|1d|30d]
 orch monitor clean --list | clean <entry|suggestion>
 orch monitor stop <suggestion>
+orch monitor lower <suggestion>              slow its programs down
+orch monitor raise <ticket>|other|all        full speed again
 orch monitor start | stop | status | run      the background loop (orch start runs it)
 orch monitor doctor                   why it looks wrong: last failed look, size of its log and files
 orch monitor computers                other computers and their numbers
@@ -263,7 +271,7 @@ Bad query values answer 400 `{"error": "<plain words>"}`; any other method 405.
 ### `orch.monitor.actions/1`
 
 `{"schema", "generated_at", "actions": [...]}`, newest first. Each entry has `at`, `rule`, `target`, `do`
-(`tell`, `suggest`, `hold_starts`, `stop`, `clean`, `clear`, `post-check`, `force`, `added`, `on`, `off`, `wide`,
+(`tell`, `suggest`, `hold_starts`, `lower`, `raise`, `stop`, `clean`, `clear`, `post-check`, `force`, `added`, `on`, `off`, `wide`,
 `removed`, `ended`) and what it was about: `try: true` + what it would do (`names`, `count`, `memory_gb` or `entry`,
 `gb`, `paths`), `intent: true` before an action, the result after (`stopped`, `names`, `memory_gb`, `pids` /
 `cleaned`, `freed_gb`, `refused`), `skipped` (`limit`, `machine limit`, `orch pause is on`, `another action runs`),
@@ -280,6 +288,8 @@ oldest first, at most 500 points: the minute tier for `1h` and `1d`, the 15-minu
 |---|---|---|
 | `on` / `off` | a rule id | turn a rule on / off (a person's act) |
 | `stop` | a suggestion id `s_...` | stop the programs it names (checked again first) |
+| `lower` | a suggestion id `s_...` | slow the programs it names down (checked again first) |
+| `raise` | a ticket, `other` or `all` | full speed again; those programs are not slowed down again |
 | `clean` | a suggestion id or a catalogue entry | clean it |
 | `seen` | an alert id | hide it until it comes back |
 

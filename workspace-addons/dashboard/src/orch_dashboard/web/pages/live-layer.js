@@ -195,7 +195,7 @@ function liveLayerRead(store, ws = '', first = 'bottom') {
   // ORCH-1661: full screen is kept after a reload too, as every other place; Esc still goes back to where it was
   if (['bar', 'side', 'bottom', 'right', 'full'].includes(saved.mode)) s.mode = saved.mode;
   if (LIVE_PLACES.includes(saved.last)) s.last = saved.last;
-  s.back = s.mode === 'full' && LIVE_PLACES.includes(saved.back) ? saved.back : s.last;
+  s.back = s.mode === 'full' && (LIVE_PLACES.includes(saved.back) || ['bar', 'side'].includes(saved.back)) ? saved.back : s.last;
   for (const k of ['height', 'width']) if (Number.isFinite(saved[k]) && saved[k] > 0) s[k] = Math.round(saved[k]);
   if (Array.isArray(saved.panes)) s.panes = saved.panes.filter((k, i, a) => typeof k === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(k) && !k.startsWith(LIVE_BOOT_PRE) && a.indexOf(k) === i).slice(0, LIVE_MAX);
   s.tree = liveTreeSync(saved.tree || liveTreeFrom(s.panes, s.last), s.panes, s.last);  // ORCH-2200: the layout survives a reload
@@ -286,7 +286,9 @@ function liveLayerStep1(s, act, phone = false) {
       return n;
     case 'place':
       if (act.mode === 'bar' || act.mode === 'side') { if (n.mode === 'full') n.back = n.back || n.last; n.mode = act.mode; return n; }
-      if (act.mode === 'full') { if (!n.panes.length) return s; if (n.mode !== 'full') n.back = LIVE_PLACES.includes(n.mode) ? n.mode : liveLayerOpenAt(n, phone); n.mode = 'full'; return n; }
+      if (act.mode === 'full') { if (!n.panes.length) return s; if (n.mode !== 'full') n.back = LIVE_PLACES.includes(n.mode) ? n.mode : liveLayerOpenAt(n, phone);
+        if (act.from === 'bar' || act.from === 'side') n.back = act.from;  // ORCH-6882: it was put away before, so it goes away again
+        n.mode = 'full'; return n; }
       if (!LIVE_PLACES.includes(act.mode)) return s;
       if (!n.panes.length) return s;
       n.mode = phone ? 'bottom' : act.mode;
@@ -299,7 +301,7 @@ function liveLayerStep1(s, act, phone = false) {
       return n;
     case 'leave-full':
       if (n.mode !== 'full') return s;
-      n.mode = phone ? 'bottom' : (LIVE_PLACES.includes(n.back) ? n.back : n.last);
+      n.mode = n.back === 'bar' || n.back === 'side' ? n.back : phone ? 'bottom' : (LIVE_PLACES.includes(n.back) ? n.back : n.last);
       return n;
     case 'min':
       if (n.mode === 'full') n.back = n.back || n.last;
@@ -1567,7 +1569,7 @@ window.LiveLayer = {
     if (liveLayerModel().panes.includes(key)) liveLayerPaint(); else this.open(key);
     document.querySelector('#live-dock ' + liveSel(key, 'pane-starting-again'))?.focus({preventScroll:true});
   },
-  place(mode) { liveLayerDo({type:'place', mode}); },
+  place(mode, from) { liveLayerDo({type:'place', mode, from}); },
   beside(key) { const id = liveLayerSession(key)?.id || key; liveLayerFromTile(id); liveLayerDo({type:liveLayerPhone() ? 'open' : 'beside', key:id}); },  // a wall tile's Add beside
   pin(key) { return liveLayerPin(liveLayerSession(key)?.id || key); },
   get mode() { return liveLayerAt(liveLayerModel()); },

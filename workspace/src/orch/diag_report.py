@@ -327,7 +327,7 @@ def summary(
             "- checks.json: every check with its evidence",
             "- timeline.jsonl: all sources merged by time (per source in seq order)",
             "- errors.json: errors grouped by fingerprint",
-            "- state/: tickets, runs, services, queues, locks, env as they were when the report was made",
+            "- state/: tickets, runs, services, queues, locks, copies, env at report time",
             "- logs/: the raw debug log lines of the window; record/: the activity events, normalized",
             "- logs/finish.log (when present): the end of the background install log, with uv's own words",
             "- manifest.json: versions, OS, what was collected and what was skipped",
@@ -515,7 +515,7 @@ def make(
         w.put_json("checks.json", checks)
         w.put_lines("timeline.jsonl", timeline)
         w.put_json("errors.json", errors)
-        for name in ("tickets", "runs", "services", "queues", "locks", "env", "disk", "diag"):
+        for name in ("tickets", "runs", "services", "queues", "locks", "copies", "env", "disk", "diag"):
             w.put_json(f"state/{name}.json", collected[name])
         by_src: dict[str, list[str]] = {}
         for e in diag_collect.recent_events(root, lo, hi):

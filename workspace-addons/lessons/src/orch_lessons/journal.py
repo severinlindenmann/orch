@@ -3,7 +3,7 @@
 never overwrite each other's count. A line that cannot be read is skipped; a line that cannot be written is no loss.
 
 Kinds (`k`): fit (a ticket's start text: the ids that fitted), again (a lesson was learned once more), asked (a ticket
-was asked for a lesson), sent (went to the people who build orch), refusal (a repeated refusal was reported)."""
+was asked for a lesson), sent (went to the people who build orch), refusal (a repeated refusal was reported), unsent (its report is saved here, sending it failed)."""
 
 from __future__ import annotations
 

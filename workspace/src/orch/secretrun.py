@@ -179,6 +179,10 @@ def _shared_link_needles(root) -> dict:
         values = sorted({v for v in saved.values() if isinstance(v, str) and len(v) >= 8})
         if values:
             out[name] = values
+    from orch import linkkeys
+
+    if others := linkkeys.values(root):
+        out["link key of another workspace"] = others
     return out
 
 

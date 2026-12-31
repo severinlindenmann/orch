@@ -165,6 +165,8 @@ def scan(root: Path, folder: Path, without_content: bool = False, files: list | 
                         if line.strip()
                     ]
                 )
+                if rel.startswith("state/"):
+                    doc = _no_id_names(doc)
                 _check(
                     root,
                     folder.name,
@@ -236,6 +238,29 @@ def _swap(root: Path, text: str) -> str:
         return _PLACE if _names_ok[names] else m.group(0)
 
     return _CODE_PLACE.sub(one, text)
+
+
+# the tables of a report's state files that are keyed by ticket or run ids (diag_collect)
+_ID_KEYED = ("tickets", "runs", "pending_input", "pending_record_writes")
+
+
+def _no_id_names(doc):
+    """A state file for the check, its id-keyed tables without the ids as field names: an id that ends in pw
+    (`t_06f8pw`) is no password field (ORCH-6875). Every value and every other name is checked as before."""
+    from orch import tickets
+
+    def table(rows):
+        if not isinstance(rows, dict):
+            return rows
+        ids = {k for k in rows if tickets.ID_RE.fullmatch(k) or tickets.RUN_ID_RE.fullmatch(k)}
+        return [[rows[k] for k in rows if k in ids], {k: v for k, v in rows.items() if k not in ids}]
+
+    if not isinstance(doc, dict):
+        return doc
+    out = {k: table(v) if k == "revision" else v for k, v in doc.items()}
+    if isinstance(data := doc.get("data"), dict):
+        out["data"] = {k: table(v) if k in _ID_KEYED else v for k, v in data.items()}
+    return out
 
 
 def _no_code_places(root: Path, doc):

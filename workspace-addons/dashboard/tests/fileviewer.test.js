@@ -95,6 +95,8 @@ test('ORCH-2512: safe bare and Markdown links preserve query strings, fragments,
   assert.equal(kept.all('a')[0].textContent, 'https://shop.test/hook?token=[key shop-hook]');
   assert.ok(kept.textContent.endsWith(' now. Or [key x] alone.'));
   assert.equal(v.linkText('https://a.test/?k=[key Bad Name]').all('a')[0].textContent, 'https://a.test/?k=[key');
+  // ORCH-6867: the ** of a bold link is not part of its key
+  assert.equal(v.linkText('**https://pub.test/f/f_1#k=Ab_-9**').all('a')[0].href, 'https://pub.test/f/f_1#k=Ab_-9');
   assert.equal(v.webUrl('javascript:alert(1)'), null);
   assert.equal(v.webUrl('https://user:password@example.org/'), null);
 });

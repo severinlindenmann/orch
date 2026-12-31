@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import addons, config, publish, runs, sandbox_copies, spare_ticket, tickets, worktrees
+from orch import addons, config, copy_start, publish, runs, sandbox_copies, spare_ticket, tickets, worktrees
 from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="uses POSIX links")
@@ -800,3 +800,123 @@ def test_a_copy_made_again_in_the_sandbox_records_its_new_git_name(ws):
     sandbox_copies.keep_copy(ws, a, "app")
     notes = [worktrees.registry(ws)[t]["paths"][0]["note"] for t in (a, b)]
     assert notes[0] != notes[1] and notes[0] == sandbox_copies._note_name(ws / "app", folder)
+
+
+# ---------------------------------------------------------------- ORCH-6850: a new copy starts from origin
+
+
+def _origin(ws, tmp_path) -> Path:
+    """An origin for the app project, and a newer commit there that the person's folder has not got."""
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(ws / "app", "remote", "add", "origin", str(origin))
+    git(ws / "app", "push", "-q", "-u", "origin", "main")
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(origin), str(other))
+    _commit(other, "newer.txt")
+    git(other, "push", "-q", "origin", "main")
+    return origin
+
+
+def _commit(d: Path, name: str) -> str:
+    (d / name).write_text("x\n")
+    git(d, "add", "-A")
+    git(d, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", name)
+    return git(d, "rev-parse", "HEAD")
+
+
+def _make(ws, t):
+    return worktrees.make_project_copy(ws, t, "app")
+
+
+def test_a_new_copy_starts_from_the_newest_version_on_origin(ws, tmp_path):
+    origin = _origin(ws, tmp_path)
+    mine = _commit(ws / "app", "mine.txt")  # only in the person's folder: never in a copy
+    folder, made, notes = _make(ws, ws.tids[0])
+    assert made and notes == []
+    assert git(folder, "rev-parse", "HEAD") == git(origin, "rev-parse", "main")
+    assert not (folder / "mine.txt").exists()
+    assert git(ws / "app", "rev-parse", "HEAD") == mine  # the person's folder stays as it is
+
+
+def test_a_folder_on_a_branch_only_it_has_gets_origins_default_branch(ws, tmp_path):
+    origin = _origin(ws, tmp_path)
+    git(ws / "app", "checkout", "-qb", "local-only")
+    _commit(ws / "app", "mine.txt")
+    folder, _, _ = _make(ws, ws.tids[0])
+    assert git(folder, "rev-parse", "HEAD") == git(origin, "rev-parse", "main")
+
+
+@pytest.mark.parametrize("own_commit", [False, True])
+def test_with_origin_out_of_reach_the_copy_is_made_and_says_how_old_it_is(ws, tmp_path, own_commit):
+    origin = _origin(ws, tmp_path)
+    known = git(ws / "app", "rev-parse", "origin/main")
+    if own_commit:
+        _commit(ws / "app", "mine.txt")
+    origin.rename(tmp_path / "gone.git")
+    folder, made, notes = _make(ws, ws.tids[0])
+    assert made and git(folder, "rev-parse", "HEAD") == known
+    day = git(folder, "log", "-1", "--format=%cs")
+    assert len(notes) == 1 and "could not be reached" in notes[0] and day in notes[0]
+
+
+def test_an_old_branch_without_commits_of_its_own_is_brought_up_to_date(ws, tmp_path):
+    origin = _origin(ws, tmp_path)
+    t = ws.tids[0]
+    git(ws / "app", "branch", f"orch/{t}")
+    folder, _, notes = _make(ws, t)
+    assert git(folder, "rev-parse", "HEAD") == git(origin, "rev-parse", "main") and notes == []
+
+
+def test_a_branch_with_its_own_commits_stays_and_says_how_far_behind_it_is(ws, tmp_path):
+    _origin(ws, tmp_path)
+    t = ws.tids[0]
+    git(ws / "app", "checkout", "-qb", f"orch/{t}")
+    work = _commit(ws / "app", "work.txt")
+    git(ws / "app", "checkout", "-q", "main")
+    folder, _, notes = _make(ws, t)
+    assert git(folder, "rev-parse", "HEAD") == work
+    assert len(notes) == 1 and "1 commit behind" in notes[0]
+    assert _make(ws, t) == (folder, False, [])  # the copy that is there is left alone
+
+
+def test_a_helper_in_the_sandbox_gets_the_newest_version_too(ws, tmp_path, monkeypatch):
+    from orch import sandbox_door
+
+    origin = _origin(ws, tmp_path)
+    t = ws.tids[0]
+
+    def ask(what, project):
+        if what == "copy-place":
+            return sandbox_copies.place_for_copy(ws, t, project)
+        return {"notes": sandbox_copies.keep_copy(ws, t, project)}
+
+    monkeypatch.setattr(sandbox_door, "inside", lambda: True)
+    monkeypatch.setattr(sandbox_door, "ask", ask)
+    folder, made, notes = _make(ws, t)
+    assert made and notes == []
+    assert git(folder, "rev-parse", "HEAD") == git(origin, "rev-parse", "main")
+
+
+def test_an_origin_that_does_not_answer_is_waited_for_only_once(ws, tmp_path, monkeypatch):
+    _origin(ws, tmp_path)
+    calls = []
+
+    def slow(what, branch, cwd, timeout):
+        calls.append(branch)
+        time.sleep(timeout)
+        return 128, "no route to host"
+
+    monkeypatch.setattr(copy_start, "FETCH_S", 0.2)
+    monkeypatch.setattr(copy_start.safegit, "origin", slow)
+    assert _make(ws, ws.tids[0])[1] and calls == ["main"]
+
+
+def test_offline_on_a_branch_only_the_folder_has_the_known_main_is_used(ws, tmp_path):
+    origin = _origin(ws, tmp_path)
+    known = git(ws / "app", "rev-parse", "origin/main")
+    git(ws / "app", "checkout", "-qb", "local-only")
+    _commit(ws / "app", "mine.txt")
+    origin.rename(tmp_path / "gone.git")
+    folder, made, _ = _make(ws, ws.tids[0])
+    assert made and git(folder, "rev-parse", "HEAD") == known
