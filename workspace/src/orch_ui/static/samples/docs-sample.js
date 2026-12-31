@@ -604,6 +604,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "orch",
      "text": "Fewer helpers than your limit, and the computer not too busy?",
+     "detail": "A message from your iPhone need not wait for the limit: up to 4 more may start, and it is first in line.",
      "decision": true,
      "branch": [
       {

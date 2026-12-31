@@ -52,6 +52,7 @@ from orch import (
     holders,
     modelpick,
     people,
+    phone_first,
     procs,
     runhooks,
     runs,
@@ -63,6 +64,7 @@ from orch import (
 from orch.errors import Refused
 from orch.launchenv import TMUX_DIRS, person_dirs  # where a person's tmux sits (Homebrew, /usr/local)
 from orch.lazy import lazy
+from orch.runs_cut import stop_not_allowed  # noqa: F401  (runs_live.stop_not_allowed, as before)
 
 confirmscreen = lazy("orch.confirmscreen")
 
@@ -861,7 +863,7 @@ def line_hold(root: Path, tid: str) -> str | None:
         by = line_by(items[0])
         if brake.is_person(by):
             return None
-        why = auto_hold(root, tid, by)
+        why = None if phone_first.line_first(root, tid, items) else auto_hold(root, tid, by)
         if why is None and _start_held_by(root, tid):
             why = str(tickets.load(root, tid)["waiting_on"].get("ref") or "").rstrip(".") or None
         return why
@@ -883,7 +885,8 @@ def line_why(root: Path, tid: str) -> Hold | None:
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items:
             return None
-        hold = may_start(root, tid, line_by(items[0]), line=True)
+        free = phone_first.line_first(root, tid, items)
+        hold = may_start(root, tid, line_by(items[0]), line=True, free=free)
         if hold is None and (why := _line_limit(root, tid)):  # ORCH-4784: its account is used up
             hold = Hold(why, whole_line=False)
         if hold is None and (why := line_hold(root, tid)):
@@ -893,11 +896,16 @@ def line_why(root: Path, tid: str) -> Hold | None:
 
 
 @contextlib.contextmanager
-def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False):
+def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False, phone: bool = False):
     """Around the claim of a start: for a start no person made, one process at a time looks at auto_hold
     and takes its place, so two starts at the same moment never both pass a limit of 2 (a hard limit).
     `queue(why)` puts the start in line; then runs.Busy says why it waits. A person's start passes, and so
-    does one with `skip` (more input for a helper already at work, the Chat, the Manager, a red develop)."""
+    does one with `skip` (more input for a helper already at work, the Chat, the Manager, a red develop).
+    phone (ORCH-6910): phone_first.place instead."""
+    if phone:
+        with phone_first.place(root, tid, by, queue):
+            yield
+        return
     if skip or brake.is_person(by):
         yield
         return
@@ -998,6 +1006,7 @@ def _queue_for_slot(
     start: how it starts (again()); queued again, the newer choices are added to the kept ones.
     A closed ticket never starts from the line (waiting_line), so it is refused in plain words (ORCH-4787)."""
     refuse_closed(root, tid)
+    first = not prepare and phone_first.waiting(root, tid)  # ORCH-6910: the person's phone goes first
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
         mine = [i for i in items if i.get("via") == "slots" and not i.get("delivered_at")]
@@ -1040,6 +1049,8 @@ def _queue_for_slot(
                 changed = True
             if _rank(i) != want or (want != 1 and "priority" not in i):
                 i["priority"], changed = PRIORITIES[want], True
+            if first and not i.get("first"):
+                i["first"], changed = True, True
             if start:
                 kept = i.get("start") if isinstance(i.get("start"), dict) else {}
                 if {**kept, **start} != i.get("start"):
@@ -1069,6 +1080,7 @@ def start_live(
     priority: str = "normal",
     model_hint: str | None = None,
     over_limit: bool = False,
+    phone: bool = False,
     start: dict | None = None,
     start_opts: dict | None = None,
     retry_of: str | None = None,
@@ -1082,7 +1094,7 @@ def start_live(
     mine = runs.snapshot(root, rec=cur).alive
     # an urgent start (red develop, ORCH-699) takes no new place; the Chat and the Manager never wait, not
     # for a busy computer or a limit, whoever started them (may_start)
-    free = over_limit or tickets.is_manager(root, tid)
+    free = over_limit or phone or tickets.is_manager(root, tid)
     slot_text = busy_text or f"{by} asked for more work on this ticket."
     hold = None if mine else may_start(root, tid, by, free=free)
     if hold:
@@ -1093,7 +1105,8 @@ def start_live(
     with auto_place(
         root, tid, by,
         lambda why: _queue_for_slot(root, tid, by, slot_text, priority, start=start),
-        skip=mine or free or tickets.is_general(root, tid),
+        skip=mine or (free and not phone) or tickets.is_general(root, tid),
+        phone=phone and not mine,
     ):  # fmt: skip
         before = tickets.load(root, tid)
         rec, copy_notes = runs.claim_routed(
@@ -3175,37 +3188,6 @@ def stop_closed(root: Path, tid: str, by: str | None) -> bool:
     return False
 
 
-def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
-    """After the owner removed a person or cut a phone (ORCH-1162): stop the running helpers that this change
-    concerns and that could not be started now (people.start_allowed with the run's own `by`): one a removed
-    person (`people_ids`) started, and one for a ticket a cut phone (`phones`) made. Other runs are left
-    alone. The run this command runs inside is never stopped from within; stop() is the identity-checked path.
-    Returns the tickets stopped; never raises."""
-    done: list[str] = []
-    try:
-        mine = {f"human:{p}" for p in people_ids}
-        for rec in records(root):
-            tid = rec.get("ticket")
-            try:
-                if not isinstance(tid, str) or not runs.snapshot(root, rec=rec).held:
-                    continue
-                by = str(rec.get("by") or "")
-                origin = ((tickets.load(root, tid).get("ext") or {}).get("relay")) or {}
-                from_cut = origin.get("origin") == "phone" and origin.get("from") in phones
-                if by not in mine and not from_cut:
-                    continue
-                ok, _ = people.start_allowed(root, tid, by)
-                if ok or os.environ.get("ORCH_TICKET") == tid or _inside_run(rec):
-                    continue
-                if stop(root, tid):
-                    done.append(tid)
-            except Exception:  # noqa: BLE001 - one stuck run never keeps the others running
-                continue
-    except Exception:  # noqa: BLE001 - unreadable run folder: nothing stopped, the cut holds
-        pass
-    return done
-
-
 ENV_FILE_SECONDS = (
     600  # the wrapper reads and removes its environment file first thing; past this nobody will
 )
@@ -3584,7 +3566,8 @@ def _pending_files(root: Path) -> list[os.DirEntry]:
 def waiting_line(
     root: Path, closed: list[str] | None = None, only: set[str] | None = None
 ) -> list[tuple[str, str]]:
-    """Tickets whose live start waits for a free slot, in the order they start: priority (high, normal,
+    """Tickets whose live start waits for a free slot, in the order they start: those for a message from
+    the person's phone first (ORCH-6910), then by priority (high, normal,
     low; _line_rank), then the ticket's own priority (two repairs at high: the more important ticket first),
     then the oldest first. [(ticket id, priority)]. A Done or Dropped ticket is never in it; `closed`
     collects those. `only`: these tickets and no others (an answer kept from before may name more)."""
@@ -3603,6 +3586,7 @@ def waiting_line(
         with contextlib.suppress(OSError):
             waiting.append(
                 (
+                    0 if phone_first.is_first(root, tid, items) else 1,
                     rank,
                     _own_rank(root, tid),
                     items[0]["at"],
@@ -3611,7 +3595,7 @@ def waiting_line(
                     tid,
                 )
             )
-    return [(w[-1], PRIORITIES[w[0]]) for w in sorted(waiting)]
+    return [(w[-1], PRIORITIES[w[1]]) for w in sorted(waiting)]
 
 
 def leave_line(root: Path, tid: str, unnoted: bool = False) -> bool:
@@ -3701,7 +3685,7 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
 
             if managerservice.leave_if_over(root, tid):
                 continue
-        hold = may_start(root, tid, by, line=True)
+        hold = may_start(root, tid, by, line=True, free=phone_first.line_first(root, tid, items))
         if hold and hold.whole_line:
             break
         if hold:
