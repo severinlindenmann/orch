@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 
 from . import poll, service, settings, store
 from . import prread as gh
-from .picture import CHECKED, DEFAULT_WHY, NO_RUNNER, START_GRACE, STOPPED, paused_words, picture  # noqa: F401 - START_GRACE: tests
+from .picture import CHECKED, DEFAULT_WHY, NO_RUNNER, STOPPED, STOPPED_PAGE, paused_words, picture
 from .runner import pr_key
 
 # D5: the notice when GitHub is not set up or not signed in (no command, nothing about "this computer")
@@ -20,6 +20,12 @@ NOT_CONNECTED_EMPTY = (
 )
 # ORCH-3736 (B2): the not-connected page's one filled button starts the connection: Chat, where a helper connects it
 ASK_HELPER = {"label": "Ask in Chat", "to": "app:chat"}
+
+# ORCH-6915: a stopped merge queue starts with one click. An act needs a target; this one stands for the queue
+START_AGAIN = {
+    "label": "Start it again",
+    "action": {"op": "addon.act", "args": {"verb": "start-queue", "target": "q_runner"}},
+}
 
 MOST_ROWS = 100
 MERGE_TEXT = {
@@ -237,7 +243,8 @@ def _queue_state(root, rows: list[dict], alive: bool, now: float) -> dict[str, d
     picture (picture.py: the same words as `queue list`)."""
     out = {}
     for r, p in zip(rows, picture(root, alive, rows, now), strict=True):
-        why, place, paused = _plain_why(p["why"]), p["place"], p["again_at"] is not None
+        why = STOPPED_PAGE if p["why"] == STOPPED else _plain_why(p["why"])
+        place, paused = p["place"], p["again_at"] is not None
         if p["state"] == CHECKED:
             order, state = CHECKING, "Being checked"
             where = "In the group being checked"
@@ -405,7 +412,7 @@ def queue_blocks(root, data: dict, alive: bool, now: float, tz: tzinfo | None = 
         # at it, however long ago and with nobody in line (ORCH-5367)
         if (running and not alive) or any(pic[r["url"]]["state"] == NO_RUNNER for r in waiting):
             check["tone"] = "warn"
-            check["text"] = STOPPED
+            check["text"], check["button"] = STOPPED_PAGE, START_AGAIN
             check.pop("progress", None)  # nothing is checked now: no bar that counts on, no live edge
             check.pop("active", None)
         # 2. in line

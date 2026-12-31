@@ -63,6 +63,9 @@ merges, so sync holds a changed block until a person allows it.
   changed, next}`. The Merge queue card on the add-on's Settings page runs the same through the acts `group-size`
   (`orch pull-requests act group-size --by X --json -- <1-20>`) and `group-check` (`-- <github|shadow|local>`), both
   `who = "people"`.
+- `orch pull-requests act start-queue --by X --json -- q_runner` (`who = "people"`, ORCH-6915): "Start it again" on the
+  Pull requests page below "The merge queue has stopped.". Starts the runner and answers `{started, next}` once it
+  lives; exit 2 and why when it does not (no sign-in for the set `login`, or it did not start).
 - `orch pull-requests queue audit [--hours H] [--json]` (default 14 hours, one night): for each repository in
   the queue file and each base branch, the merges GitHub lists in that time, sorted into checked in a queue group
   (a group pull request on an `orch-queue/` branch or a member named in its title), checked alone and merged by a

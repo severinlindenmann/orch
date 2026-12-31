@@ -115,6 +115,12 @@ test('one short sentence stands where a grey button was; a switch stays and gets
   c.changed();
   assert.equal(start.nextElementSibling, first, 'said once');
 });
+test('Start it again of a stopped merge queue: who to ask stands there at once (ORCH-6915)', () => {
+  const again = control({dataset:{verb:'start-queue'}});
+  const c = page({'[data-verb="start-queue"]':[again], '[data-addon-act], [data-addon-prompt]':[again]});
+  c.ownerOnlySet(MAY);
+  assert.deepEqual([again.disabled, again.hidden, again.nextElementSibling.textContent], [true, true, 'Ask the owner to start it again.']);
+});
 test('the open add-on pages hear it too, and the page draws again with it', () => {
   const c = page({}), told = [];
   Object.assign(c, {embedFrames:() => [{contentWindow:'frame'}], postWindowWide:w => told.push(w), render:() => told.push('render')});

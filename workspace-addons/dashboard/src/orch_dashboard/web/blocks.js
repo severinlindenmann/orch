@@ -973,6 +973,7 @@ const OrchBlocks = (() => {
         const box = el('div', 'flow-stage' + (st.active ? ' active' : '') + (st.tone && st.tone !== 'neutral' ? ' t-' + tone(st.tone) : ''));
         const h = el('div', 'flow-head'); h.append(el('span', 'meta', st.label), el('strong', 'flow-value', st.value)); box.append(h);
         if (st.text) box.append(el('span', 'flow-text', st.text));
+        const go = st.button && rowButton(st.button); if (go) box.append(go);
         const items = arr(st.items);
         if (items.length) {
           const chips = el('div', 'flow-items');
