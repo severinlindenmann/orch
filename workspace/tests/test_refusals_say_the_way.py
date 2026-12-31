@@ -5,9 +5,10 @@ import json
 import re
 import shlex
 
+import test_secret_ticket_keys as keys
+from test_secret_ticket_keys import OTHER, POSIX, PY, TICKET, TOKEN
+
 from orch import keystore, tickets
-from tests import test_secret_ticket_keys as keys
-from tests.test_secret_ticket_keys import OTHER, POSIX, PY, TICKET, TOKEN
 
 ws, run, events = keys.ws, keys.run, keys.events  # the same workspace, runner and use record
 SHOW = "import os;print(len(os.environ['HOOK_URL']))"
