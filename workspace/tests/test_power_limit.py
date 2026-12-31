@@ -478,10 +478,10 @@ def _doctorpass_soon(ws):
 
 
 def _renew_start(ws, monkeypatch):
-    from orch import renew
+    from orch import adapters, renew
     from orch.errors import Refused
 
-    monkeypatch.setattr(renew.shutil, "which", lambda name: f"/opt/tools/{name}")  # the tool is installed
+    monkeypatch.setattr(adapters.shutil, "which", lambda name: f"/opt/tools/{name}")  # the tool is installed
     monkeypatch.setattr(renew, "_real_tool_in_test", lambda found: False)
     monkeypatch.setattr(
         renew, "person_only", lambda root, by=None, reading=False: None
