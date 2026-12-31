@@ -268,8 +268,8 @@ CUT_TEXT = (
 
 def restart_cut(root: Path, t: dict, state: dict, now: float) -> dict | None:
     """ORCH-6868: the run a restart of the computer cut on this ticket (restartcut.find) when it still has its
-    own automatic Continue, else None. Each cut run has one. The next one within CONTINUE_WITHIN has none unless a
-    task was finished since, so work that brings the computer down is not started again and again."""
+    own automatic Continue, else None. Each cut run has one. The next one within CONTINUE_WITHIN has none unless
+    a task was finished since, so work that brings the computer down is not started again and again."""
     try:
         cut = restartcut.find(root, t["id"], now)
     except Exception:  # noqa: BLE001 - not known: the ticket follows the usual rules
