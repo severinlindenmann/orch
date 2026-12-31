@@ -220,6 +220,12 @@ def test_in_the_sandbox_a_stop_holds_whatever_the_record_says(
         assert runs_live.stop(proj, tid, hold=True, run=named) is False
         runs._write(proj, rec)
         assert (restartcut.find(proj, tid) is not None) is cut
+    # the record and the Stop both name a forged run: the Stop goes on, and the real run is over
+    startnote._change(proj, tid, run={"run": rec["run"], "at": time.time() - 600, "mode": "oneshot"})
+    runs._write(proj, {**rec, "run": "r_forged001"})
+    assert runs_live.stop(proj, tid, hold=True, run="r_forged001") is True
+    runs._write(proj, rec)
+    assert restartcut.find(proj, tid) is None
 
 
 def test_a_stop_and_a_normal_end_leave_no_note(proj, run, new_ticket):
