@@ -820,11 +820,12 @@ def may_start(root: Path, tid: str, by: str, *, line: bool = False, free: bool =
     `orch run status` show. In this order: the helper limit, the computer (busy, disk), a usage limit and the
     pace, then orch's own limits for the starts no person made (auto_hold).
     line: a place in the line; the line starts one after the other, a person's start in it too.
-    free: a start that takes no new place (the Manager, an urgent start): only the computer and a usage limit
-    hold it. The Chat never waits, whoever started it: a person waits there for an answer (ORCH-4785).
+    free: a start that takes no new place (an urgent start): only the computer and a usage limit hold it.
+    The Chat and the Manager's chat never wait, whoever started them: a person waits at the Chat for an answer
+    (ORCH-4785), and the Manager is how a person looks into a busy computer or a full disk (ORCH-6797).
     The used-up limit of the one account a start would run on is asked where that account is known
     (ORCH-4784): in runs.start, and for a place in line in line_why and start_waiting (_line_limit)."""
-    if tickets.is_general(root, tid):
+    if tickets.is_general(root, tid) or tickets.is_manager(root, tid):
         return None
     limit = None if free else _full(root)
     if limit:
@@ -1079,8 +1080,8 @@ def start_live(
     hands it to the tool's process alone, never to tmux."""
     cur = runs.read(root, tid)
     mine = runs.snapshot(root, rec=cur).alive
-    # the Manager and an urgent start (red develop, ORCH-699) never wait in line; the Chat (ORCH-4785) never
-    # waits either, not for a busy computer or a limit, whoever started it (may_start)
+    # an urgent start (red develop, ORCH-699) takes no new place; the Chat and the Manager never wait, not
+    # for a busy computer or a limit, whoever started them (may_start)
     free = over_limit or tickets.is_manager(root, tid)
     slot_text = busy_text or f"{by} asked for more work on this ticket."
     hold = None if mine else may_start(root, tid, by, free=free)
@@ -2753,6 +2754,12 @@ def send(
     the next turn end or start. The answer says which: delivered (n > 0, queued False) or queued.
     starts=False: waiting, it never starts a helper (runs.pending_add)."""
     tickets.load(root, tid)
+    if tickets.is_manager(root, tid) and (tickets.acting_by_helper() or not brake.is_person(by)):
+        from orch import managercost
+
+        # a chat a person opened past the limit stays open (ORCH-6797): only a person gives it work
+        if (now := managercost.today(root))["state"] == "full":
+            raise Refused(managercost.words(now))
     if kind == "answer":
         text = _fit_answer(text, tid)
     item = runs.pending_add(root, tid, by, kind, text, pid=pid, starts=starts)
@@ -3661,7 +3668,8 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
     for tid in closed:  # a place an older orch left for a ticket that is Done: it goes (ORCH-2295)
         with contextlib.suppress(Exception):
             leave_line(root, tid)
-    chats = {tid for tid, _ in line if tickets.is_general(root, tid)}
+    # never held by the computer (may_start): first, so a held ticket ahead never ends the pass before them
+    chats = {tid for tid, _ in line if tickets.is_general(root, tid) or tickets.is_manager(root, tid)}
     for tid in sorted((tid for tid, _ in line), key=lambda t: t not in chats):
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.snapshot(root, tid).held:
