@@ -171,7 +171,9 @@ def test_a_blocked_sandbox_is_said_with_what_to_do(ws, folder, core, capsys, mon
 def test_the_admin_fix_is_named_for_the_browser_that_did_not_start(folder, core, monkeypatch):
     from orch import chromium_sandbox
 
-    monkeypatch.setattr(chromium_sandbox, "_restricted", lambda: True)
+    monkeypatch.setattr(chromium_sandbox, "restricted", lambda: True)
+    monkeypatch.setattr(chromium_sandbox, "_container", lambda: False)
+    monkeypatch.setattr(chromium_sandbox, "_home", lambda: "/home/v")
     monkeypatch.setattr(chromium_sandbox.os.path, "realpath", lambda p: p)
     (folder / "browser.log").write_text(BLOCKED)
     program = "/home/v/.cache/ms-playwright/chromium-1/chrome-linux/chrome"
@@ -185,9 +187,18 @@ def test_the_health_check_says_the_browser_cannot_start(core, monkeypatch):
     monkeypatch.setattr(cli, "_downloaded", lambda: True)
     monkeypatch.setattr(realbrowser, "supported", lambda: True)
     monkeypatch.setattr(realbrowser, "find_browser", lambda: "/c")
-    monkeypatch.setattr(chromium_sandbox, "blocked", lambda _p: "Run this: sudo x")
+    monkeypatch.setattr(chromium_sandbox, "restricted", lambda: True)
+    monkeypatch.setattr(chromium_sandbox, "blocked", lambda _p: "It is blocked.\nsudo x\n")
     row = cli._setup_row()
-    assert row["ok"] is False and "sandbox" in row["fact"] and row["next"] == "Run this: sudo x"
+    assert row["ok"] is False and "sandbox" in row["fact"] and "orch browse setup" in row["next"]
+    from orch import setupcheck
+
+    assert setupcheck._words(row["fact"]) and setupcheck._words(row["next"])  # else the page drops it
+    monkeypatch.setattr(cli, "_person_refusal", lambda: None)
+    monkeypatch.setattr(cli, "_real_missing", lambda: False)
+    monkeypatch.setattr(cli.subprocess, "run", lambda *_a, **_k: types.SimpleNamespace(returncode=0))
+    code, out = cli._setup([])
+    assert code == 0 and "sudo x" in out and "ready" not in out
     monkeypatch.setattr(chromium_sandbox, "blocked", lambda _p: None)
     assert cli._setup_row() == {"ok": True, "fact": "Its program is downloaded.", "next": None}
 
