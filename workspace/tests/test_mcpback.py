@@ -153,7 +153,8 @@ def test_the_https_name_takes_one_answer_for_the_sign_in_that_waits(page, web):
     st = _start(page, NAME)
     q = _q(st["link"])
     assert q["redirect_uri"] == f"{NAME}/mcp/return/{SERVER_ID}" and st["direct"] is True
-    good = f"code=c0de&state={q['state']}"
+    # not hex: the sign-in's random id holds four hex letters in a row now and then
+    good = f"code=one-time-code&state={q['state']}"
     for server, query in (
         ("0" * 32, good),  # another sign-in server's address
         (SERVER_ID, "code=c0de&state=forged"),
@@ -168,7 +169,7 @@ def test_the_https_name_takes_one_answer_for_the_sign_in_that_waits(page, web):
     st = _until(page, "confirm")
     assert mcpback.arrive(page, SERVER_ID, good) is False
     assert not (mcpweb._dir(page, "docs") / mcpback.ANSWER).exists()
-    assert "c0de" not in json.dumps(st)
+    assert "one-time-code" not in json.dumps(st)
 
 
 def test_a_replay_before_the_exchange_and_a_dead_worker_leave_nothing(page, web, monkeypatch):
