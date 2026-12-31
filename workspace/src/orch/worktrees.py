@@ -1157,77 +1157,6 @@ def _register_copy(root: Path, ticket: str, project: str, entry: dict) -> None:
     _save_registry(root, reg)
 
 
-FETCH_S = 60  # all of one `orch copy make`'s waiting for origin: under an agent shell's usual 120 s
-
-
-def _newest(top: Path, project: str) -> tuple[str | None, str]:
-    """ORCH-6850: (the commit a new copy of the project at `top` starts from, "" or a note that it may be
-    old). The same rule as for a spare computer (spare_ticket.new_start): the newest of the branch the folder
-    is on, else of origin's default branch, so no commit that is only in the person's folder gets into a
-    copy. With origin out of reach the last fetched one is used. (None, ""): no origin, as the folder is."""
-    from orch import spare_ticket
-
-    def git(*args: str) -> str:
-        rc, out, _ = _git(list(args), top, read_only=True)
-        return out if rc == 0 else ""
-
-    if not git("config", "--get", "remote.origin.url"):
-        return None, ""
-    current = spare_ticket.current_branch(top)
-    until = time.monotonic() + FETCH_S
-    for branch in filter(None, (current, "HEAD")):
-        left = until - time.monotonic()
-        if left <= 0:  # no answer: do not wait a second time
-            break
-        rc, _ = safegit.origin("fetch", branch, top, left)
-        if rc == 0:
-            ref = safegit.ORIGIN_HEAD if branch == "HEAD" else f"refs/remotes/origin/{branch}"
-            return git("rev-parse", "--verify", ref), ""
-    refs = [f"refs/remotes/origin/{current}"] if current else []
-    refs += ["refs/remotes/origin/HEAD", safegit.ORIGIN_HEAD]
-    refs += ["refs/remotes/origin/main", "refs/remotes/origin/master"]  # not cloned: no origin/HEAD
-    last = next(filter(None, (git("rev-parse", "--verify", "-q", ref) for ref in refs)), "")
-    pushed = not git("log", "-n1", "--format=%H", "HEAD", "--not", "--remotes=origin")
-    if pushed and (
-        not last or _git(["merge-base", "--is-ancestor", last, "HEAD"], top, read_only=True)[0] == 0
-    ):
-        last = git("rev-parse", "HEAD")  # all of it is on origin, and it is newer than what was fetched
-    if not last:
-        raise Refused(
-            f"{project}: origin gave no version to start from (out of reach, or empty), and this folder has "
-            "commits that are not on origin: no copy is made."
-        )
-    day = git("log", "-1", "--format=%cs", last)
-    return last, (
-        f"Origin could not be reached, so the copy of {project} may be old: the newest version known here "
-        f"is from {day}."
-    )
-
-
-def _catch_up(top: Path, project: str, ticket: str, dest: Path, start: str) -> list[str]:
-    """ORCH-6850: a branch orch/<ticket> left from before. Without commits of its own it moves up to `start`;
-    with them it stays as it is, and the note says how far behind it is."""
-    branch = f"orch/{ticket}"
-
-    def count(range_: str) -> int | None:
-        rc, out, _ = _git(["rev-list", "--count", range_], top, read_only=True)
-        return int(out) if rc == 0 else None
-
-    own, behind = count(f"{start}..refs/heads/{branch}"), count(f"refs/heads/{branch}..{start}")
-    if own is None or behind is None:
-        return []  # no such branch
-    if not behind:
-        return []
-    if not own:
-        if not os.path.lexists(dest) and _git_has_worktree(top, dest, branch):
-            _git(["worktree", "remove", "--force", str(dest)], top)  # git's note of a gone copy
-        # `branch -f` refuses a branch that is checked out somewhere
-        if _git(["branch", "-f", branch, start], top)[0] == 0:
-            return []
-    why = "keeps its own commits" if own else "is checked out elsewhere, so it stays as it is"
-    return [f"The copy of {project} {why}: it is {behind} commit{'s' * (behind != 1)} behind origin."]
-
-
 def make_project_copy(
     root: Path, ticket: str, project: str, spare: bool = False, start: str | None = None
 ) -> tuple[Path, bool, list[str]]:
@@ -1235,26 +1164,22 @@ def make_project_copy(
     it is not there: (its folder, made now, notes of the setup command). Refused with a plain reason
     otherwise. A new copy counts against workflow.copies_max; an existing one is found with copies off.
     `spare`: for a helper on a spare computer (sandbox_copies._copy_due). `start`: see _add_copy. Without
-    `spare` a new copy starts from the newest version on origin (_newest); a spare computer brings its own."""
-    from orch import sandbox_copies, sandbox_door
+    `spare` a new copy starts from origin's newest version (copy_start); a spare computer brings its own."""
+    from orch import copy_start, sandbox_copies, sandbox_door
 
     if sandbox_door.inside():
         return sandbox_copies._make_inside(root, ticket, project)
     said: list[str] = []
     if not spare:
-        with _scoped(root), start_lock(root):
-            dest, top, _ = sandbox_copies._copy_due(root, ticket, project)
-        if top is None:
-            return dest, False, []
-        with _scoped(root):  # outside the lock: a fetch is slow
-            start, old = _newest(top, project)
-        said = [old] if old else []
+        there, start, said = copy_start.before(root, ticket, project)
+        if there:
+            return there, False, []
     with _scoped(root), start_lock(root):
         dest, top, head = sandbox_copies._copy_due(root, ticket, project, spare=spare)
         if top is None:
             return dest, False, []
         if start and not spare:
-            said += _catch_up(top, project, ticket, dest, start)
+            said += copy_start.catch_up(top, project, ticket, dest, start)
         entry, why = _add_copy(root, ticket, top, "", head, dest, bring_back=False, start=start)
         if entry is None:
             raise Refused(f"{project}: {why}")

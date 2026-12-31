@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import addons, config, publish, runs, sandbox_copies, spare_ticket, tickets, worktrees
+from orch import addons, config, copy_start, publish, runs, sandbox_copies, spare_ticket, tickets, worktrees
 from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="uses POSIX links")
@@ -907,8 +907,8 @@ def test_an_origin_that_does_not_answer_is_waited_for_only_once(ws, tmp_path, mo
         time.sleep(timeout)
         return 128, "no route to host"
 
-    monkeypatch.setattr(worktrees, "FETCH_S", 0.2)
-    monkeypatch.setattr(worktrees.safegit, "origin", slow)
+    monkeypatch.setattr(copy_start, "FETCH_S", 0.2)
+    monkeypatch.setattr(copy_start.safegit, "origin", slow)
     assert _make(ws, ws.tids[0])[1] and calls == ["main"]
 
 
