@@ -52,11 +52,11 @@ Each CI run starts on a fresh Mac with no build identity, so the archive makes X
 snapshot`) and at the end revokes the one that is new and in that Mac's keychain (`revoke-new`). They only serve the
 CI archive; the upload gets Apple's cloud distribution identity at export.
 
-Every tool that signs with an API key of the team gets the same name, also another workspace's (ORCH-6900), so the
+Every tool that builds with an API key of the team gets the same name, also another workspace's (ORCH-6900), so the
 name alone never decides. The serials in `KEEP` in `tf_certs.py` are never revoked. If a run warns that it could not
-revoke, or archive.log says the account reached its maximum number of certificates, list the CI-made dev certs, then
+revoke, or archive.log says the account reached its maximum number of them, list the CI-made dev certs, then
 revoke only those you know are ours, by serial. The run's log says which it made and could not revoke ("revoking
-failed for"); one it calls "left alone" is not ours. A certificate expires one year after it was made:
+failed for"); one it calls "left alone" is not ours. A dev cert expires one year after it was made:
 
     uv run --with pyjwt --with cryptography python mobile/scripts/tf_certs.py prune
     uv run --with pyjwt --with cryptography python mobile/scripts/tf_certs.py prune <serial> <serial>
