@@ -169,26 +169,40 @@ def test_a_blocked_sandbox_is_said_with_what_to_do(ws, folder, core, capsys, mon
 
 
 def test_the_admin_fix_is_named_for_the_browser_that_did_not_start(folder, core, monkeypatch):
-    from orch import chromium_sandbox
+    from orch import procs
 
-    monkeypatch.setattr(chromium_sandbox, "restricted", lambda: True)
-    monkeypatch.setattr(chromium_sandbox, "_container", lambda: False)
-    monkeypatch.setattr(chromium_sandbox, "_home", lambda: "/home/v")
-    monkeypatch.setattr(chromium_sandbox.os.path, "realpath", lambda p: p)
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    monkeypatch.setattr(procs, "_in_container", lambda: False)
+    monkeypatch.setattr(procs, "_user_home", lambda: "/home/v")
+    monkeypatch.setattr(procs.os.path, "realpath", lambda p: p)
     (folder / "browser.log").write_text(BLOCKED)
     program = "/home/v/.cache/ms-playwright/chromium-1/chrome-linux/chrome"
     why = realbrowser.Browser._why(folder / "browser.log", program)
     assert "sudo apparmor_parser -r" in why and "orch browse locked on" in why
 
 
+@pytest.mark.parametrize(("body", "stopped"), [(f"echo '{BLOCKED}' >&2; exit 1", True), ("exit 0", False)])
+def test_the_probe_starts_the_browser_only_where_it_is_restricted(tmp_path, core, monkeypatch, body, stopped):
+    from orch import procs
+
+    browser, ran = tmp_path / "chrome", tmp_path / "ran"
+    browser.write_text(f"#!/bin/sh\ntouch '{ran}'\n{body}\n")
+    browser.chmod(0o755)
+    monkeypatch.setattr(realbrowser, "PROBE_SECONDS", 30)  # a loaded machine
+    monkeypatch.setattr(procs, "userns_restricted", lambda: False)
+    assert realbrowser.sandbox_blocked(str(browser)) is None and not ran.exists()
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    assert bool(realbrowser.sandbox_blocked(str(browser))) is stopped and ran.exists()
+
+
 def test_the_health_check_says_the_browser_cannot_start(core, monkeypatch):
-    from orch import chromium_sandbox
+    from orch import procs
 
     monkeypatch.setattr(cli, "_downloaded", lambda: True)
     monkeypatch.setattr(realbrowser, "supported", lambda: True)
     monkeypatch.setattr(realbrowser, "find_browser", lambda: "/c")
-    monkeypatch.setattr(chromium_sandbox, "restricted", lambda: True)
-    monkeypatch.setattr(chromium_sandbox, "blocked", lambda _p: "It is blocked.\nsudo x\n")
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    monkeypatch.setattr(realbrowser, "sandbox_blocked", lambda _p: "It is blocked.\nsudo x\n")
     row = cli._setup_row()
     assert row["ok"] is False and "sandbox" in row["fact"] and "orch browse setup" in row["next"]
     from orch import setupcheck
@@ -199,7 +213,7 @@ def test_the_health_check_says_the_browser_cannot_start(core, monkeypatch):
     monkeypatch.setattr(cli.subprocess, "run", lambda *_a, **_k: types.SimpleNamespace(returncode=0))
     code, out = cli._setup([])
     assert code == 0 and "sudo x" in out and "ready" not in out
-    monkeypatch.setattr(chromium_sandbox, "blocked", lambda _p: None)
+    monkeypatch.setattr(realbrowser, "sandbox_blocked", lambda _p: None)
     assert cli._setup_row() == {"ok": True, "fact": "Its program is downloaded.", "next": None}
 
 

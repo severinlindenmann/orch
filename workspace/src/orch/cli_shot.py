@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from orch import chromium_sandbox
+from orch import procs
 from orch.errors import Refused
 
 # The two options that keep the macOS keychain (and its password window) out of it, plus a clean headless run.
@@ -490,7 +490,7 @@ def _why_closed(cmd: list[str], proc: subprocess.Popen | None) -> str:
         said = log.read_bytes()
     except OSError:
         return ""
-    return chromium_sandbox.message(cmd[0]) if chromium_sandbox.SAID.encode() in said else ""
+    return procs.browser_sandbox_message(cmd[0]) if procs.NO_SANDBOX_SAID.encode() in said else ""
 
 
 def shoot(

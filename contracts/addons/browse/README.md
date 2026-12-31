@@ -269,7 +269,7 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   refuse it (ORCH-4533). Its own screen: `Xvfb -displayfd`, no network, own access cookie; no Xvfb = headless, and
   `status` says some sites refuse it. Never `--no-sandbox`, never as root, no key or token in its environment.
   Where Linux blocks its sandbox (Ubuntu 23.10+: only programs with an AppArmor profile), it does not start; the reason
-  names that and the one-time admin command (`orch.chromium_sandbox`, shared with `orch shot`; `orch doctor workspace` says
+  names that and the one-time admin command (`orch.procs`, shared with `orch shot`; `orch doctor workspace` says
   it too). When the browser cannot start, the door still answers `/json/version` and gives the reason (503) on the
   WebSocket: Playwright shows only that one's text (ORCH-6820).
   `--restore-last-session` keeps session cookies; tabs of an earlier run are closed at the start. It is asked to close

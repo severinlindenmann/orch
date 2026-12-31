@@ -26,6 +26,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -53,6 +54,7 @@ SCREEN = "1280x800x24"
 # person's own Chromium. "devtools.availability" stays alone: it locks the helpers out as well.
 BLOCKED = ("file://*", "chrome://*", "view-source:*", "devtools://*")
 STILL_OPEN = ("chrome://newtab", "chrome://new-tab-page", "chrome://new-tab-page-third-party")
+PROBE_SECONDS = 4  # the setup check gives an add-on 8 in all
 START_SECONDS = 30
 CLOSE_SECONDS = 10
 # What the browser gets of orch's environment: never a key or a token.
@@ -146,6 +148,33 @@ def find_browser() -> str:
     if not found:
         raise NoBrowser("The real browser is not downloaded yet. A person runs once: orch browse setup")
     return found
+
+
+def sandbox_blocked(program: str) -> str | None:
+    """For the health check: the reason and the admin fix when this browser cannot start here (ORCH-6820). Only where
+    Ubuntu's restriction is on is it started, with a throwaway profile."""
+    from orch import procs
+
+    if not procs.userns_restricted():
+        return None
+    with tempfile.TemporaryDirectory(prefix="orch-probe-", ignore_cleanup_errors=True) as profile:
+        argv = [
+            program,
+            "--headless=new",
+            "--use-mock-keychain",
+            "--password-store=basic",
+            "--no-first-run",
+            f"--user-data-dir={profile}",
+            "--dump-dom",
+            "about:blank",
+        ]
+        try:
+            r = subprocess.run(
+                argv, capture_output=True, timeout=PROBE_SECONDS, stdin=subprocess.DEVNULL, check=False
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None  # no answer either way: the page says it then
+    return procs.browser_sandbox_message(program) if procs.NO_SANDBOX_SAID.encode() in r.stderr else None
 
 
 # ------------------------------------------------------------------ processes of an earlier run
@@ -422,10 +451,10 @@ class Browser:
         except OSError:
             text = ""
         if "No usable sandbox" in text:
-            from orch import chromium_sandbox
+            from orch import procs
 
             return (
-                f"{chromium_sandbox.message(program).rstrip()}\nWithout admin rights, locked mode works here: "
+                f"{procs.browser_sandbox_message(program).rstrip()}\nWithout admin rights, locked mode works here: "
                 "orch browse locked on."
             )
         return f"The browser did not start. Its log: {log}"

@@ -710,11 +710,11 @@ def _blocked() -> str | None:
     if not realbrowser.supported():
         return None
     try:
-        from orch import chromium_sandbox
+        from orch import procs
 
-        if not chromium_sandbox.restricted():
+        if not procs.userns_restricted():
             return None  # before the browser is looked for, which takes a second
-        return chromium_sandbox.blocked(realbrowser.find_browser())
+        return realbrowser.sandbox_blocked(realbrowser.find_browser())
     except (ImportError, realbrowser.NoBrowser):
         return None
 
