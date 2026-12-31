@@ -86,8 +86,9 @@ def _table() -> dict[int, tuple[int, str]]:
         return out
     try:
         text = subprocess.run(
-            ["ps", "-A", "-o", "pid=,ppid=,comm="], capture_output=True, text=True, timeout=5, check=True
-        ).stdout
+            ["ps", "-A", "-o", "pid=,ppid=,comm="],
+            capture_output=True, text=True, errors="replace", timeout=5, check=True,
+        ).stdout  # fmt: skip
     except (OSError, subprocess.SubprocessError):
         return {}
     for row in text.splitlines():

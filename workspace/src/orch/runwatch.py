@@ -66,6 +66,7 @@ def _ps_rows() -> list[tuple[int, int, int | None, str]]:
             ["ps", "-A", "-o", "pid=,ppid=,etime=,command="],
             capture_output=True,
             text=True,
+            errors="replace",  # any program's arguments may hold bytes that are not UTF-8
             timeout=5,
             check=True,
         ).stdout
