@@ -271,6 +271,34 @@ def test_a_ticket_orch_cannot_judge_is_left_out_and_the_others_keep_their_notes(
     assert not _counts(empty, tid)[forged] and not tickets.ticket_path(empty, odd).exists()
 
 
+def test_a_held_ticket_keeps_the_notes_of_the_version_that_stays_in_the_copy(
+    work, empty, ticket, monkeypatch
+):
+    """ORCH-6783: another program holds the file shut, so the copy keeps the version before, forged answer too."""
+    root, tid, real, forged = ticket
+    _on(root)
+    tickets.answer(root, tid, real, "Yes", ME, "dashboard")
+    _forge(root, tid, forged)
+    made(work)
+    before = safecopy.status(root)["left_out_names"]
+    _edit(root, tid, lambda t: t["questions"].pop())
+    send = safecopy._send
+
+    def held(box, target, path, have, seen=None):
+        if path.stem != tid:
+            return send(box, target, path, have, seen)
+        seen.append(path.read_bytes()[:9])
+        raise PermissionError(13, "held", str(path))
+
+    monkeypatch.setattr(safecopy, "_send", held)
+    result = safecopy.run(root, NOW + DAY)
+    assert result["held_names"] == [f"{tid}.json"] and result["last_error"] is None
+    assert result["left_out_names"] == before
+    safecopy.restore(empty, work[2], safecopy.recovery_code(root))
+    _on(empty)
+    assert _counts(empty, tid) == {real: True, forged: False}
+
+
 def test_what_the_copy_says_wins_over_an_older_note_of_the_same_folder(empty):
     key = startnote.ASKED + "q1"
     startnote._answers_change(empty, lambda mine: mine.update(t_abc123={key: {"value": "a"}, "+plan": {}}))

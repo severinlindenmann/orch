@@ -3353,9 +3353,12 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
 
 def _start_detached(root: Path, name: str, cmd: list[str], env: dict[str, str]) -> int:
     """`orch <add-on> start`: like `orch start`, never with the terminal's environment and, where the computer
-    has one, under its service manager, so the add-on outlives the terminal (ORCH-3317)."""
+    has one, under its service manager, so the add-on outlives the terminal (ORCH-3317). The add-on's command
+    gets no key handed to a helper; it keeps the helper's names, which say what that helper may do, and the
+    program it leaves running loses those too (procs.service_start)."""
     from orch import detach, launchenv
 
+    env = launchenv.without_handed(env)
     env = launchenv.service_env(env, launchenv.own_dirs(env.get("ORCH_BIN", "")))
     try:
         done = detach.run(cmd, root, env, 120)
@@ -4358,7 +4361,8 @@ def _release_title() -> str | None:
 
 
 SHA_RE = re.compile(r"[0-9a-f]{40}")
-SNAPSHOT_MAX_AGE = 600  # seconds: an older update-before.json belongs to an update that never finished
+# above the Windows finisher's uv limit (ORCH-6783)
+SNAPSHOT_MAX_AGE = 2700  # seconds: an older update-before.json belongs to an update that never finished
 
 
 def _sha_or_none(v: object) -> str | None:

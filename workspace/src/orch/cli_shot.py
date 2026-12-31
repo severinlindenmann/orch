@@ -5,6 +5,7 @@ window appears on the person's screen."""
 from __future__ import annotations
 
 import base64
+import contextlib
 import glob
 import json
 import os
@@ -18,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+from orch import procs
 from orch.errors import Refused
 
 # The two options that keep the macOS keychain (and its password window) out of it, plus a clean headless run.
@@ -455,17 +457,40 @@ def _launch(cmd: list[str]) -> tuple[subprocess.Popen, _Pipe]:
         os.dup2(a, 3)  # dup2 makes the new fd inherited by the browser
         os.dup2(b, 4)
 
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        preexec_fn=fds,
-        close_fds=False,  # os.pipe() fds are not inherited; dup2 makes only 3 and 4 inherited
-    )
+    log = _error_output(cmd)
+    with open(log, "wb") if log else contextlib.nullcontext(subprocess.DEVNULL) as said:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=said,
+            preexec_fn=fds,
+            close_fds=False,  # os.pipe() fds are not inherited; dup2 makes only 3 and 4 inherited
+        )
     os.close(to_browser_r)
     os.close(from_browser_w)
     return proc, _Pipe(to_browser_w, from_browser_r)
+
+
+def _error_output(cmd: list[str]) -> Path | None:
+    """Where this browser's error output is kept: in its own profile, removed with it."""
+    profile = next((a.partition("=")[2] for a in cmd if a.startswith("--user-data-dir=")), "")
+    return Path(profile, "orch-shot-errors.log") if os.path.isdir(profile) else None
+
+
+def _why_closed(cmd: list[str], proc: subprocess.Popen | None) -> str:
+    """The sentence for a browser that ended by itself over its blocked sandbox (ORCH-6820), else ""."""
+    log = _error_output(cmd)
+    if log is None:
+        return ""
+    if proc is not None:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)  # its last words are written by the time it is gone
+    try:
+        said = log.read_bytes()
+    except OSError:
+        return ""
+    return procs.browser_sandbox_message(cmd[0]) if procs.NO_SANDBOX_SAID.encode() in said else ""
 
 
 def shoot(
@@ -493,7 +518,9 @@ def shoot(
         if pages and "#launch=" in url:  # sign in once; the cookie carries every page after it
             try:
                 capture(pipe, url, widths[0], _height(widths[0], height), wait, scale)
-            except (TimeoutError, EOFError, RuntimeError, KeyError, ValueError) as e:
+            except (TimeoutError, EOFError, OSError, RuntimeError, KeyError, ValueError) as e:
+                if why := _why_closed(cmd, proc):
+                    raise Refused(f"No picture was made. {why}") from None
                 raise Refused(f"The sign-in link did not open ({e}).") from None
         shown = _no_token(url)
         for pname, part in pages or [("", "")]:
@@ -528,6 +555,8 @@ def shoot(
                             proc, pipe = _launch(cmd)
                         data = capture(pipe, page, w, _height(w, height), wait, scale)
                 except (TimeoutError, EOFError, OSError, RuntimeError, KeyError, ValueError) as e:
+                    if why := _why_closed(cmd, proc):
+                        raise Refused(f"No picture was made for {where} at {w} wide. {why}") from None
                     hint = ""
                     if str(e) == STILL_LOADING and "#launch=" not in url and url.startswith("http"):
                         hint = " If it waits for a sign-in, pass a link made in Settings > Sign-in."

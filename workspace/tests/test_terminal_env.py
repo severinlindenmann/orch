@@ -6,6 +6,7 @@ came first on PATH, so helper runs got cmux's hooks and tools, and quitting cmux
 
 from __future__ import annotations
 
+import json
 import os
 import plistlib
 import subprocess
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import adapters, addons, cli, detach, launchenv, runs, services
+from orch import adapters, addons, cli, detach, launchenv, procs, runs, services
 from orch.diag_checks import addon_terminal_env
 
 posix = pytest.mark.skipif(os.name == "nt", reason="Windows keeps the caller's environment")
@@ -142,7 +143,26 @@ def test_an_addons_own_command_still_sees_the_helper(tmp_path, monkeypatch):
     monkeypatch.setattr(detach, "run", run)
     env = {"PATH": os.environ["PATH"], **HELPER}
     assert addons._start_detached(tmp_path, "services", ["x"], env) == 0
-    assert set(HELPER) <= set(seen)
+    assert {k for k in HELPER if k in seen} == set(HELPER) - {"SOME_KEY", "ORCH_HANDED_ENV"}  # no handed key
+
+
+@pytest.mark.parametrize("given", [True, False])
+def test_a_program_that_stays_carries_no_helper(tmp_path, monkeypatch, given):
+    """ORCH-6761: `orch <add-on> start` from a helper keeps the names for the add-on's own check; the program
+    it leaves running (procs.service_start, the one door) holds neither them nor the handed keys."""
+    handed = {**HELPER, "ORCH_MCP_KEY": "x", "ORCH_RUN_TOKEN_FILE": "/x/token"}
+    for k, v in {**handed, "HTTPS_PROXY": "http://proxy:3128"}.items():
+        monkeypatch.setenv(k, v)
+    env = {**os.environ, "ORCH_ROOT": str(tmp_path)} if given else None
+    out = tmp_path / "env.json"
+    code = "import json, os, sys; open(sys.argv[1], 'w').write(json.dumps(dict(os.environ)))"
+    kw = {"env": env} if given else {}
+    assert procs.service_start(tmp_path, [sys.executable, "-c", code, str(out)], **kw).wait(60) == 0
+    seen = json.loads(out.read_text(encoding="utf-8"))
+    assert not set(handed) & set(seen)
+    assert adapters.helper_mark(seen) is None
+    assert seen["HTTPS_PROXY"] == "http://proxy:3128"
+    assert os.environ["ORCH_TICKET"] == "t_1"  # this command keeps its own
 
 
 @posix

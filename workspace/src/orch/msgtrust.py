@@ -60,6 +60,9 @@ NOT_LISTED = "not_listed"
 # this side is old, nothing was forged; counted as such, never as Not valid
 NEWER_FORMAT = "newer_format"
 NO_ENVELOPE = "missing_signature"  # the message carries no envelope of its author
+# a sender we know wrote it, but its form breaks the check (ORCH-6807): put aside, never counted as Not valid
+UNREADABLE = "unreadable"
+_BAD_FORM = (KeyError, TypeError, ValueError, AttributeError, RecursionError)
 REFUSED_KEEP = 100
 # Made by the relay itself, never signed: a closed list (relay-api.md). None of them is an allow, a person's
 # answer, a start or a trust change (test_msgtrust.py checks each).
@@ -165,7 +168,9 @@ def _load(root: Path) -> dict:
     if not isinstance(st, dict) or st.get("schema") != SCHEMA:
         raise Refused("The list of accepted workspaces is damaged. Fix: orch doctor")
     for k, v in _empty().items():
-        st.setdefault(k, v)
+        # one of ours in the wrong shape is never taken for a fault of the message that is checked
+        if type(st.setdefault(k, v)) is not type(v):
+            raise Refused("The list of accepted workspaces is damaged. Fix: orch doctor")
     return st
 
 
@@ -194,6 +199,7 @@ def _contact(st: dict, peer: str) -> dict:
 REFUSED_WORDS = {
     "missing_signature": "unsigned: the sender needs an orch update",
     NEWER_FORMAT: "from a newer orch: update orch on this computer",
+    UNREADABLE: "not in a form orch can read",
 }
 
 # The shipped default (ORCH-2764). tests/conftest.py turns it off for the older tests that hand over unsigned
@@ -788,8 +794,10 @@ def _refuse(
         c["newer"] = int(c.get("newer", 0)) + 1
         c["last_newer"] = rec["at"]
         return Verdict("refused", code, m, who)
-    if code in NOT_VALID_CODES and _PEER.fullmatch(who):
-        c = _contact(st, who)
+    if code in NOT_VALID_CODES and _PEER.fullmatch(frm):
+        # a group's line that does not fit its writer's envelope: the owner signed that line, so it counts
+        # against the owner, never against the member it names (ORCH-6807)
+        c = _contact(st, frm)
         c["not_valid"] = int(c.get("not_valid", 0)) + 1
         c["last_bad"] = {"at": rec["at"], "code": code}
     return Verdict("refused", code, m, who)
@@ -812,6 +820,8 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
     # a copy cannot drop `origin` to dodge the author check
     if isinstance(by, str) and _WS.fullmatch(by) and by != host and (o is None or o.get("from") != by):
         return _refuse(st, m, "author_mismatch", by)
+    if "members" in g and not _members_readable(g["members"]):
+        return _refuse(st, m, UNREADABLE)
     if o is None:
         return None
     author = o.get("from")
@@ -863,6 +873,18 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
     st["seen"][akey] = [s["created_ms"], m.get("id"), now_ms]
     _read_fine(st, author, "unsigned", "newer")
     return None
+
+
+def from_person(m: dict) -> bool:
+    """Whether a checked message was signed as its sender's person's own words (`signed` is set only by
+    check_incoming)."""
+    return (m.get("signed") or {}).get("origin") == "person"
+
+
+def _members_readable(members) -> bool:
+    return isinstance(members, list) and all(
+        isinstance(x, dict) and isinstance(x.get("ws"), str) for x in members
+    )
 
 
 def _author_stale(s: dict, now_ms: int) -> str | None:
@@ -1036,7 +1058,22 @@ def check_incoming(
     hold_unlisted: bool = False,
     relay_ms: int | None = None,
 ) -> Verdict:
-    """The receiver's whole decision for one message from the relay (see the module text).
+    """The receiver's whole decision for one message from the relay (`_check_incoming`). A message whose form
+    breaks the check is refused as UNREADABLE: it never stops the ones behind it (ORCH-6807)."""
+    try:
+        return _check_incoming(root, m, now_ms, hold_unlisted=hold_unlisted, relay_ms=relay_ms)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise  # a damaged file on this computer, never the message
+    except _BAD_FORM as e:
+        diag.error("relay.message_unreadable", e, root=root, id=str(m.get("id")))
+        with _state(root) as st:
+            return _refuse(st, {k: v for k, v in m.items() if k != "refused"}, UNREADABLE)
+
+
+def _check_incoming(
+    root: Path, m: dict, now_ms: int | None, *, hold_unlisted: bool, relay_ms: int | None
+) -> Verdict:
+    """The decision itself (see the module text).
     hold_unlisted (the relay pull only): a message whose key our copy of the relay's list does not vouch for
     yet is held as `not_listed` instead of refused. The sender may have joined after our last refresh
     (ORCH-2749): the pull refreshes at once and the refresh checks it again from the start (`keep_listed`),
@@ -1137,7 +1174,13 @@ def check_incoming(
                 # the relay sent it again (a lost ack); "dropped": a held person action that is never run
                 return Verdict("duplicate", "dropped" if old[3:] == ["dropped"] else "seen", out, frm)
             return _refuse(st, m, "replayed")
-        ga = _group_author(root, st, m, judged_ms, hold_unlisted)
+        try:
+            ga = _group_author(root, st, m, judged_ms, hold_unlisted)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise
+        except _BAD_FORM as e:  # the owner's envelope checked out: the line's number in the group counts
+            diag.error("relay.message_unreadable", e, root=root, id=str(m.get("id")))
+            ga = _refuse(st, m, UNREADABLE)
         if ga is not None:
             ga.group_copy = ga.kind == "refused"
             return ga
@@ -1221,8 +1264,8 @@ def release(root: Path, peer: str, only: str | None = None, notes: list[dict] | 
     replay). The ones that pass are saved to .orch/inbox for the normal handling; a held person action (an
     allow or an answer) is dropped, never run by itself: the sender sends it again. Returns notes.
     only: just the ones held for this reason (a refresh settles first contacts, nothing a person must see)."""
+    from orch import group_authors, net
     from orch import home as orch_home
-    from orch import net
 
     notes = [] if notes is None else notes
     d = _held_dir(root)
@@ -1270,6 +1313,11 @@ def release(root: Path, peer: str, only: str | None = None, notes: list[dict] | 
         else:
             f.unlink(missing_ok=True)
             notes.append({"id": x["id"], "result": v.kind, "why": v.code})
+            notice = group_authors.notice_for(root, m, v)
+            dest = root / ".orch" / "inbox" / f"{x['id']}.json"
+            if notice is not None and not dest.exists():  # its number is used up, as on arrival (ORCH-6807)
+                net.write_json(dest, notice)
+                notes[-1]["notice"] = True
             if only is not None and v.kind == "refused" and v.code == "expired":
                 notes[-1]["message"] = m  # the refresh tells its sender Not started (relay._after_release)
     return notes
