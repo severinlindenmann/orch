@@ -115,7 +115,13 @@ def _make_inside(root: Path, ticket: str, project: str) -> tuple[Path, bool, lis
             f"no way to it. Start the ticket again: orch run start {ticket}"
         )
     with worktrees._scoped(root):
-        entry, why = worktrees._add_copy(root, ticket, top, "", at["head"], dest, bring_back=False)
+        start, old = worktrees._newest(top, project)  # ORCH-6850
+        said = [old] if old else []
+        if start:
+            said += worktrees._catch_up(top, project, ticket, dest, start)
+        entry, why = worktrees._add_copy(
+            root, ticket, top, "", at["head"], dest, bring_back=False, start=start
+        )
         if entry is None:
             raise Refused(f"{project}: {why}")
         try:
@@ -123,7 +129,7 @@ def _make_inside(root: Path, ticket: str, project: str) -> tuple[Path, bool, lis
         except Refused:
             worktrees._drop_partial(top, dest, entry["branch"], entry["_made"], entry["base"])
             raise
-    return dest, True, notes
+    return dest, True, said + notes
 
 
 def place_for_copy(root: Path, ticket: str, project: str) -> dict:
