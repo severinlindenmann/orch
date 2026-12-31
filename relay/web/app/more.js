@@ -206,7 +206,8 @@
   // what needs them there, Open dashboard, its pins; Offline and Address not set say why it does not open.
   function placesHtml() {
     const { rows, summary } = R.placeRows(D.places, (id) => (wsById(id) && !isHiddenHere(id) ? wsNeeds(id) : null));
-    if (!rows.length) return `<div class="empty-state"><span class="ico">${ic('pinned', 20)}</span><strong>No workspace yet</strong><p>Your relay admin gives you the workspaces you may open.</p></div>`;
+    const none = R.noWorkspace([]);
+    if (!rows.length) return `<div class="empty-state"><span class="ico">${ic('pinned', 20)}</span><strong>${none.title}</strong><p>${none.text}</p></div>`;
     const at = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
     const badge = (r) => {
       const w = wsById(r.id) || { name: r.name, c: COLORS[rows.indexOf(r) % COLORS.length], last_seen: r.state === 'open' ? new Date().toISOString() : r.last_seen };

@@ -7,7 +7,7 @@ const path = require('node:path');
 module.exports = {
   name: 'Encrypted copy: choose a folder, write down the code, see the last good copy, turn it off',
   covers: ['addon.set'],
-  async run({ page, open, reload, act, must, orchAsPerson, addonOff, home }) {
+  async run({ page, open, reload, act, must, orchAsPerson, addonOff, home, shot }) {
     const folder = path.join(home, 'my-copies');
     fs.mkdirSync(folder, { recursive: true });
     const key = k => page.locator(`[data-key="${k}"]`);
@@ -36,6 +36,8 @@ module.exports = {
       must(fs.readdirSync(folder).some(n => n.startsWith('orch-copy-')), 'no copy in the chosen folder');
       await reload();
       await key('copy-last').filter({ hasText: 'Last good copy' }).waitFor();
+      await shot('off-with-copy', key('sync-where-says-off'), [[1280, 900], [390, 844]]);
+      must(await key('sync-where-says-off').textContent() === 'Only the encrypted copy is kept.', 'Off says no copy is kept while the encrypted copy is on');
       await key('copy-code-show').click();
       await key('copy-code-value').waitFor();
       await page.locator('dialog[open]').getByRole('button', { name: 'Done' }).click();

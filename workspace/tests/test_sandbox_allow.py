@@ -190,6 +190,22 @@ def test_with_the_sandbox_off_there_is_nothing_to_ask(proj, tid):
         ask(proj, tid, host="photos.example.com")
 
 
+def test_what_is_allowed_shows_only_while_the_sandbox_is_on(proj, tid):
+    """ORCH-6781: with the sandbox off nothing is closed, so no list says what is open."""
+    q = ask(proj, tid, host="photos.example.com")
+    say(proj, tid, q)
+
+    def shown():
+        seen = sandbox_allow.view(proj, tickets.load(proj, tid))
+        return [r["what"] for r in (seen or {}).get("allowed", [])]
+
+    assert shown() == ["photos.example.com"]
+    sandbox.set_value(proj, "sandbox.mode", "off", person=True)
+    assert shown() == []
+    sandbox.set_value(proj, "sandbox.mode", "on", person=True)
+    assert shown() == ["photos.example.com"]
+
+
 def test_an_allowed_address_opens_and_closes_while_the_helper_works(proj, tid, monkeypatch):
     srv = socket.create_server(("127.0.0.1", 0))
     port = srv.getsockname()[1]
