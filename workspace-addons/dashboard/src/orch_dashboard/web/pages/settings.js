@@ -2579,6 +2579,9 @@ function repeatsDialog(only = null, addonName = null) {
   const {d, actions} = dialog(had ? 'Edit repeat' : 'New repeat', 'dialog repeat-dialog');
   const ticket = h('select', {className:'input', name:'ticket', id:'repeat-ticket'});
   tickets().filter(t => only ? t.id === only : !['done', 'dropped'].includes(t.status)).forEach(t => ticket.append(new Option(repeatTicketName(t) + (!only && repeatOf(t.id) ? ' · already repeats' : ''), t.id)));
+  const none = !ticket.options.length;
+  // ORCH-6918: a new repeat starts with no ticket chosen, so one quick press never replaces a plan that works
+  if (!only && !none) { ticket.prepend(new Option('Choose a ticket', '')); ticket.value = ''; }
   const nameOf = id => { const t = tickets().find(t => t.id === id) || {id}; return t.title || t.id; };  // as its row says it (ORCH-1697: no key)
   const choice = had || {freq:'weekly', days:[1], monthday:1, every:2, time:'08:00', unit:'minutes'};
   const outside = !had && saved?.recurring === true && saved.cron ? cronWords(saved.cron) : null;  // set by the helper: shown, never overwritten silently
@@ -2610,11 +2613,11 @@ function repeatsDialog(only = null, addonName = null) {
     save.textContent = old ? 'Replace repeat' : 'Save repeat';
     showZone();
   };
-  ticket.onchange = refreshReplace;
+  ticket.onchange = () => { refreshReplace(); refreshSummary(); };
   const refreshSummary = () => {
     const plan = repeatPlan(choice);
     summary.textContent = plan.summary; hint.textContent = plan.hint;
-    hint.hidden = !plan.hint; save.disabled = !plan.phrase || !ticket.options.length;
+    hint.hidden = !plan.hint; save.disabled = !plan.phrase || !ticket.value; once.disabled = !ticket.value;
   };
   const draw = () => {
     const plan = repeatPlan(choice), kids = [];
@@ -2662,7 +2665,7 @@ function repeatsDialog(only = null, addonName = null) {
   const fields = h('div', {className:'form-fields'}, h('label', {className:'field'}, 'Ticket', ticket), replaces,
     h('fieldset', {className:'repeat-block'}, h('legend', {}, 'How often'), freq, rowsHost, summary,
       outside ? h('p', {className:'meta', 'data-key':'repeat-set-by-helper'}, 'Set by your helper: ' + outside + '. Change it with the options above.') : null));
-  if (!ticket.options.length) fields.append(stateNote('No open tickets yet', 'A repeat needs a ticket to start from. Make one first.', 'empty', {label:'New ticket', onClick:async () => { await window.orch.close(d); location.hash = '#new'; }}));
+  if (none) fields.append(stateNote('No open tickets yet', 'A repeat needs a ticket to start from. Make one first.', 'empty', {label:'New ticket', onClick:async () => { await window.orch.close(d); location.hash = '#new'; }}));
   // ORCH-6418: Start now, as on the page of the repeats and on the ticket, and it does the same (before: Run once now, a copy)
   const once = button('Start now', 'ghost', async () => {
     if (!ticket.value) return;

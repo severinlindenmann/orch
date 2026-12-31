@@ -368,6 +368,18 @@ def test_the_list_of_computers(world, capsys):
     assert [c["name"] for c in got] == ["ok"] and len(notes) == 1
 
 
+def test_a_name_on_the_list_is_taken(world, capsys, monkeypatch):
+    """ORCH-6918: the same short name again never replaces the address of the first computer."""
+    from orch import msgtrust
+
+    monkeypatch.setattr(msgtrust, "require_person", lambda *a, **kw: None)
+    before = spare.path().read_bytes()
+    assert spare.main(["add", "one", "another.example"]) == spare.RC_HOLD
+    got = capsys.readouterr()
+    assert "one is on the list already. Pick another name or remove it first." in got.err
+    assert "Added" not in got.out and spare.path().read_bytes() == before
+
+
 LEAKS = """#!/bin/sh
 printf 'the key is %s' "$SPARE_TEST_KEY"; echo " and again"
 printf '%s\\n' "$SPARE_TEST_KEY" >&2
