@@ -866,6 +866,12 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
     return None
 
 
+def from_person(m: dict) -> bool:
+    """Whether a checked message was signed as its sender's person's own words (`signed` is set only by
+    check_incoming)."""
+    return (m.get("signed") or {}).get("origin") == "person"
+
+
 def _author_stale(s: dict, now_ms: int) -> str | None:
     if s["created_ms"] > now_ms + msgsig.FUTURE_SKEW_MS:
         return "future"

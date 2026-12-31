@@ -2996,8 +2996,10 @@ def _host_receive(root: Path, st: dict, g: dict, m: dict) -> dict:
         if "title" in update:
             update["title"] = _line(update["title"], TITLE_MAX)
         update = update if update.get("kind") else None
-    # "written by the person" goes on only when the member signed it so: every receiver refuses the copy otherwise
-    by_person = b.get("via") == tickets.PERSON_VIA and (m.get("signed") or {}).get("origin") == "person"
+    from orch import msgtrust
+
+    # "written by the person" goes on only when it is proven: every receiver refuses the copy otherwise
+    by_person = b.get("via") == tickets.PERSON_VIA and msgtrust.from_person(m)
     _publish(
         root,
         g,
