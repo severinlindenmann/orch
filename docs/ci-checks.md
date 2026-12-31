@@ -627,7 +627,7 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   there. `orch-edge-queue` builds no Rust; its jobs have not been measured at 4 GB. That setting needs EVERY
   signed-up runner online, so remove the two switched-off runners under Settings > Actions > Runners first (GitHub
   also drops them by itself after 14 days offline). Before raising the count again, delete their folders
-  `/usr/local/orch-edge-runner/creds-2` and `creds-3`, so `register` signs them up anew.
+  `/usr/local/orch-edge-runner/creds-2` and `creds-3`, so `register` adds them again.
 - **Several runners, a develop push only when all are idle**: a bigger machine can run several runners side by side
   (each one job at a time), so one run's 12 jobs share them. A develop push goes to orch edge only when EVERY runner there is idle;
   one busy runner means an earlier run is still there and the push goes to GitHub's machines, which run its jobs
