@@ -4,13 +4,14 @@ only when nothing in it would be lost."""
 
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
 
 import pytest
 
-from orch import addons, config, publish, runs, spare_ticket, tickets, worktrees
+from orch import addons, config, publish, runs, sandbox_copies, spare_ticket, tickets, worktrees
 from orch.errors import Refused
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="uses POSIX links")
@@ -740,3 +741,62 @@ def test_a_spare_copy_of_a_project_starts_on_origin(ws, tmp_path):
     folder = spare_ticket.own_copy(ws, t, name)
 
     assert git(folder, "rev-parse", "HEAD") == pushed
+
+
+def _copy_then_remove(ws, t, how):
+    """A project copy of `t` with one commit, then taken away outside orch: its folder of copies stays."""
+    _start(ws, t)
+    folder, _, _ = worktrees.make_project_copy(ws, t, "app")
+    (folder / "new.txt").write_text("work\n")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", "work")
+    if how == "git":
+        git(ws / "app", "worktree", "remove", str(folder))
+    else:
+        shutil.rmtree(folder)
+    assert folder.parent.is_dir() and not folder.exists()
+    return folder
+
+
+def test_an_empty_copy_folder_takes_no_place(ws, monkeypatch):
+    """ORCH-6825: the ticket's folder of copies stayed counted when no project copy was left in it."""
+    a, b = ws.tids
+    monkeypatch.setattr(config, "copies_max", lambda root: 1)
+    _copy_then_remove(ws, a, "git")
+    assert worktrees.count(ws, places=True) == 0
+    _start(ws, b)
+    assert worktrees.make_project_copy(ws, b, "app")[1]
+
+
+@pytest.mark.parametrize("how", ["git", "rm"])
+def test_a_removed_project_copy_is_made_again_with_its_commits(ws, how):
+    a = ws.tids[0]
+    folder = _copy_then_remove(ws, a, how)
+    again, made, _ = worktrees.make_project_copy(ws, a, "app")
+    assert made and again == folder and (folder / "new.txt").read_text() == "work\n"
+    assert git(folder, "branch", "--show-current") == f"orch/{a}"
+    assert [e["project"] for e in worktrees.registry(ws)[a]["paths"]] == ["app"]
+
+
+def test_making_a_removed_copy_again_needs_a_free_place(ws, monkeypatch):
+    a, b = ws.tids
+    monkeypatch.setattr(config, "copies_max", lambda root: 1)
+    _copy_then_remove(ws, a, "git")
+    _start(ws, b)
+    worktrees.make_project_copy(ws, b, "app")
+    with pytest.raises(worktrees.Refused, match="the most at once"):
+        worktrees.make_project_copy(ws, a, "app")
+
+
+def test_a_copy_made_again_in_the_sandbox_records_its_new_git_name(ws):
+    """git's note names are shared by all tickets' copies of a project: a stale one on orch's list would let
+    sandbox_copies.mend_notes rewrite another ticket's note."""
+    a, b = ws.tids
+    folder = _copy_then_remove(ws, a, "git")
+    _start(ws, b)
+    worktrees.make_project_copy(ws, b, "app")  # takes the freed name
+    at = sandbox_copies.place_for_copy(ws, a, "app")
+    git(ws / "app", "worktree", "add", at["dest"], f"orch/{a}")
+    sandbox_copies.keep_copy(ws, a, "app")
+    notes = [worktrees.registry(ws)[t]["paths"][0]["note"] for t in (a, b)]
+    assert notes[0] != notes[1] and notes[0] == sandbox_copies._note_name(ws / "app", folder)
