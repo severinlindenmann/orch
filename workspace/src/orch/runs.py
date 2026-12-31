@@ -1247,6 +1247,7 @@ def _end_locked(
     new: dict | None = None,
     sessions: bool = False,
     failed: bool = False,
+    cut: bool = False,
 ) -> None:
     """This run is over (the caller holds the run lock). ended: when it ended, when that is not now. new: the
     claim that takes its place, written over the old one: nobody ever sees the ticket free in between, and
@@ -1255,7 +1256,10 @@ def _end_locked(
     claim gone reads a finished record (ORCH-2215). The ticket write waits 5 s at most for its own lock and
     nothing that holds that lock waits for this one.
     sessions: the helper itself ended the run (release); on a finished ticket its conversations are over too
-    (ORCH-4721)."""
+    (ORCH-4721).
+    cut: a signal nobody asked for ended it, maybe the computer shutting down (restartcut, ORCH-6868)."""
+    if not cut:
+        startnote.ended(root, tid, rec["run"])
     with contextlib.suppress(Exception):
         tickets.run_ended(root, tid, rec["run"], None if ended is None else _iso(ended), failed)
     if sessions:
@@ -1335,6 +1339,8 @@ def release(
     with locked(root, tid):
         rec = read(root, tid)
         if not rec or (run and rec["run"] != run):
+            if run and not signalled:
+                startnote.ended(root, tid, run)  # its record is gone or another's: it ended all the same
             return {"released": False, "pending": bool(undelivered(root, tid))}
         waiting = bool(undelivered(root, tid))
         if keep_if_pending and waiting:
@@ -1343,9 +1349,8 @@ def release(
             from orch import restartcut
 
             restartcut.note(root, rec)
-        if not signalled or rec.get("stop_requested") or rec.get("closing"):
-            startnote.ended(root, tid, rec["run"])
-        _end_locked(root, tid, rec, sessions=True, failed=failed)
+        cut = signalled and not (rec.get("stop_requested") or rec.get("closing"))
+        _end_locked(root, tid, rec, sessions=True, failed=failed, cut=cut)
     _say_ended(root, tid, rec, "failed" if failed else "stopped" if stopped else "done")
     from orch import spacefolder, worktrees
 

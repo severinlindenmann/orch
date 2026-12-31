@@ -186,6 +186,11 @@ def test_in_the_sandbox_a_run_that_ended_is_never_cut(proj, run, new_ticket, res
     runs.release(proj, tid, rec["run"])
     runs._write(proj, rec)  # a helper puts the old record back
     assert restartcut.find(proj, tid) is None
+    startnote._change(proj, tid, run={"run": rec["run"], "at": time.time() - 600, "mode": "oneshot"})
+    runs._delete(proj, tid)  # it took its record away first: the end is noted all the same
+    runs.release(proj, tid, rec["run"])
+    runs._write(proj, rec)
+    assert restartcut.find(proj, tid) is None
 
 
 def test_a_stop_and_a_normal_end_leave_no_note(proj, run, new_ticket):

@@ -3021,6 +3021,7 @@ def stop(root: Path, tid: str, hold: bool = False, run: str | None = None) -> bo
                     pass
             rec["stop_requested"] = tickets.now()
             runs._write(root, rec)
+            startnote.ended(root, tid, rec["run"])  # noted before the helper hears of it (ORCH-6868)
     if not rec:
         if session_exists(root, tid):  # a session without a claim: nothing may be left running
             tmux(root, "kill-session", "-t", target(tid))
