@@ -1317,7 +1317,7 @@ function addTaskRow(t, scope) {
     }
     if (!input.value.trim() && addTaskWaits === 1) locks.delete(key);  // nothing typed since, no other in line
     render();
-    window.orch.toast('Added: ' + (text.length > 40 ? text.slice(0, 40) + '…' : text), 'ok');
+    window.orch.toast('Added: ' + text, 'ok', undefined, {name:text});
   };
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -3777,7 +3777,7 @@ async function saveField(t, field, value) {
     const mine = () => actRetry('ticket.edit', () => ({ticket:t.id, [field]:value, if_revision:(ticketOf(t.id) || t).revision}), () => true)
       .then(r => { if (!r.ok) window.orch.toast(changeError(r), 'error'); });
     mine.label = 'Use mine';
-    window.orch.toast('Someone just changed ' + FIELD_LABEL[field] + ' to "' + shown(theirs) + '". You typed "' + shown(value) + '".', 'error', mine);
+    window.orch.toast('Someone just changed ' + FIELD_LABEL[field] + ' to “' + shown(theirs) + '”', 'error', mine, {name:shown(theirs), detail:'You typed “' + shown(value) + '”.'});
     return;
   }
   window.orch.toast(changeError(result), 'error');

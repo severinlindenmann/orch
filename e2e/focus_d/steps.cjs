@@ -1096,7 +1096,7 @@ async function messageBox(page, dash) {
   await page.waitForSelector('#ui-toasts .ui-toast button:text-is("Try again")', { timeout: 3000 });
   const covers = await toastCovers(page);
   if (covers) throw new Error(covers);
-  await page.click('#ui-toasts .ui-toast button:text-is("Dismiss")');
+  await page.click('#ui-toasts .ui-toast .ui-toast-x');
   await page.waitForSelector('#ui-toasts .ui-toast', { state: 'detached', timeout: 3000 });
 }
 

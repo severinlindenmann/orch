@@ -51,7 +51,7 @@
   };
   const KIND = {workspace: 'Workspace', relay: 'Relay', publish: 'Publish'};
   const UI = () => window.UI || {};
-  const toast = (text, undo) => (UI().toast ? UI().toast(text, undo) : null);
+  const toast = (text, undo, more, kind = 'ok') => (UI().toast ? UI().toast(text, undo, kind, more) : null);
   const now = () => Date.now();
   const here = () => location.origin + location.pathname.replace(/\/+$/, '');
 
@@ -59,7 +59,7 @@
   const load = () => (P ? P.load(null, now()) : []);
   // save() is false when this browser refuses to keep anything (storage off, private window): say so, never "Saved".
   const save = list => !!(P && P.save(null, list, now()));
-  const refused = () => toast('This browser does not keep saved places. Allow this site to store data and try again.');
+  const refused = () => toast('This browser does not keep saved places. Allow this site to store data and try again.', null, null, 'error');
   // This dashboard itself, as a place: passed on in a link so the next dashboard can come back here.
   function self() {
     if (!P || !look || P.isLocal(here())) return null;
@@ -204,12 +204,11 @@
     if (why) {
       mark(r, !hidden);
       draw();
-      toast(why);
+      toast(why, null, null, 'error');
       return;
     }
     if (hidden) {
-      const box2 = toast('Hidden: ' + r.name, () => setHidden(r, false));
-      if (box2) box2.querySelector('.btn.ghost')?.remove();  // Undo only; the toast hides by itself
+      toast('Hidden: ' + r.name, () => setHidden(r, false), {name:r.name});
     }
   }
   const hideLast = {};  // relay id -> the newest press
@@ -385,8 +384,7 @@
     if (!save(P.remove(load(), p.id, now()))) { refused(); return; }
     S.rowMenu = null;
     draw(); land();
-    const box2 = toast('Removed ' + p.name, () => { save(P.restore(load(), p, now())); draw(); });
-    if (box2) box2.querySelector('.btn.ghost')?.remove();  // Undo only; the toast hides by itself
+    toast('Removed ' + p.name, () => { save(P.restore(load(), p, now())); draw(); }, {name:p.name});
   }
 
   function renameRow(p) {
@@ -455,7 +453,7 @@
     // false when nothing could be kept (storage off, or 50 places already): the places stay in the question
     const keep = list => {
       const before = P.live(load()).length, next = P.keep(load(), list, now()), added = P.live(next).length - before;
-      if (added < list.length) { toast('You can keep up to ' + P.MAX + ' places. Remove one first.'); if (!added) return false; }
+      if (added < list.length) { toast('You can keep up to ' + P.MAX + ' places. Remove one first.', null, null, 'warn'); if (!added) return false; }
       if (!save(next)) { refused(); return false; }
       const kept = list.slice(0, added);
       S.arrived = S.arrived.filter(p => !kept.includes(p)); keepPending();

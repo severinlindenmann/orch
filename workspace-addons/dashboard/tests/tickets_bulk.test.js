@@ -81,7 +81,7 @@ test('Status: every picked ticket moves through moveTicket (quietly), one notice
   assert.deepEqual(moves.map(m => [m[0], m[1], m[3].quiet]).sort(), [['a', 'ready', true], ['c', 'ready', true]], 'b is in To do already');
   assert.deepEqual(toasts, [['ok', 'Moved 2 tickets to To do']]);
   let undo;
-  c.window.orch.toast = () => ({querySelector:() => null, querySelectorAll:() => [{textContent:'Dismiss', getAttribute:() => null, before(n) { undo = n; }}], remove() {}});  // the master toast (ORCH-2149)
+  c.window.orch.toast = () => ({querySelector:() => null, addAction(n) { undo = n; }, remove() {}});  // the master toast (ORCH-2149)
   c.pickTicket('a', true);
   await c.bulkAction({dataset:{field:'status', value:'done'}});
   assert.ok(undo, 'the notice carries Undo');
@@ -92,7 +92,7 @@ test('ORCH-5706: Undo for several hands moveTicket every wait of each ticket, no
   const on = {kind:'ticket', ref:'t_aaaaaa', on:'done'}, time = {kind:'time', until:'2030-01-07T08:00:00Z'};
   c.state.tickets = c.state.tickets.map(t => t.id === 'a' ? {...t, status:'waiting', waiting_on:on} : t.id === 'c' ? {...t, status:'waiting', waiting_on:time, waits:[on, time]} : t);
   let undo;
-  c.window.orch.toast = () => ({querySelector:() => null, querySelectorAll:() => [{textContent:'Dismiss', getAttribute:() => null, before(n) { undo = n; }}], remove() {}});
+  c.window.orch.toast = () => ({querySelector:() => null, addAction(n) { undo = n; }, remove() {}});
   const real = c.h; c.h = (...a) => { const n = real(...a); n.addEventListener = (t, f) => { n.click = f; }; return n; };
   c.pickTicket('a', true); c.pickTicket('c', true);
   await c.bulkAction({dataset:{field:'status', value:'open'}});
@@ -108,7 +108,7 @@ test('ORCH-6729: Undo sets a start held until a time again as a wait for that ti
   const held = {kind:'time', until:'2030-01-07T08:00:00Z', ref:'No room for Helpers', hold:'usage', at:'2030-01-01T08:00:00Z', was:'open'};
   c.state.tickets = c.state.tickets.map(t => t.id === 'a' ? {...t, status:'waiting', waiting_on:held} : t);
   let undo;
-  c.window.orch.toast = () => ({querySelector:() => null, querySelectorAll:() => [{textContent:'Dismiss', getAttribute:() => null, before(n) { undo = n; }}], remove() {}});
+  c.window.orch.toast = () => ({querySelector:() => null, addAction(n) { undo = n; }, remove() {}});
   const real = c.h; c.h = (...a) => { const n = real(...a); n.addEventListener = (t, f) => { n.click = f; }; return n; };
   c.pickTicket('a', true);
   await c.bulkAction({dataset:{field:'status', value:'open'}});
