@@ -3,8 +3,8 @@
 A workspace the admin links again gets a new id. What still waits in .orch/outbox/ names the old one, and the
 relay takes a message only from the workspace that sends it: every waiting message was lost with "`from` must
 be the authenticated workspace". `connect` notes the id it had on the same relay, and the flush makes such a
-message again with the new id: the same message id and words, signed again only when our own current key
-signed it before. A message written for another relay never goes to this one, and a group's line belongs to
+message again with the new id: the same message id and words, sealed again only when our own current key
+sealed it before. A message written for another relay never goes to this one, and a group's line belongs to
 the old member."""
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ MAYBE = (
     "It was sent just before this workspace was linked again and may have arrived. "
     "Look there before you repeat it."
 )
-NO_KEY = "This workspace's signing key could not be read right now. orch tries again."
+NO_KEY = "This workspace's own key could not be read right now. orch tries again."
 NOT_OURS = (
     "This workspace was linked again while it waited, and orch could not check who wrote it. Send it again."
 )

@@ -767,6 +767,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-31 (ORCH-6634, owner's yes on the list proposals-1-jan, points 28, 29, 31, 32, 35): **workspaces that work
   together.** The admin's link is the trust basis for a group's writer too: its first line is let in like a direct first
   message (RP3 A), only when the guarded copy of the list says this workspace takes its texts and has that key. Messages
-  that waited while the workspace was linked again go out under the new link, signed again only if our own key signed them.
+  that waited while the workspace was linked again go out under the new link, sealed again only if our own key sealed them.
   A ticket that waits on a removed workspace asks its person at once. A new device reads the questions still open. An
   invited workspace sees its own group lines as "You".
