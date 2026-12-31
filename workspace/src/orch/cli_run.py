@@ -297,6 +297,7 @@ def _wrap_cmd(root: Path, rest: list[str]) -> None:
     from orch import normalprio
 
     normalprio.lift_self()
+    normalprio.step_back(root)  # ORCH-6863: helpers_priority = low; the agent and all it starts inherit it
     if "--" not in rest:
         raise Refused("orch run _wrap is internal.")
     i = rest.index("--")

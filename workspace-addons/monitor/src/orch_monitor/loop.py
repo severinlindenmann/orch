@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import act, api, catalogue, config, judge, owned, remote, sample, spikes, store, targets, trycard
+from . import act, api, catalogue, config, judge, lower, owned, remote, sample, spikes, store, targets, trycard
 
 FOLDERS_EVERY_S = 900
 HEARTBEAT_S = 30
@@ -172,6 +172,8 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
     if len(episodes) > EPISODES_MAX:
         for k in sorted(episodes, key=lambda k: episodes[k].get("since") or 0)[:-EPISODES_MAX]:
             episodes.pop(k)
+    if smp.procs_ok:
+        lower.tend(root, st, store.all_rules(root)[0], smp.procs, now)  # read again: a rule may have ended above
     trycard.tend(root, st, all_rules, now)  # a wider rule's try run asks the person once; their yes turns it on
     lift_waits(root, st)
     act.drop_proposals(root, st, now)  # a rule that stopped firing, or a suggestion older than 24 h
@@ -270,9 +272,16 @@ def run_forever(root: Path, stop=None) -> None:
     of its own: the process is started only by `orch monitor start` / `orch start`, ORCH-2372). Raises Updated
     when the add-on's code changed under it (the caller starts the new code)."""
     mem = Memory()
+    updated = False
     try:
         _forever(root, mem, stop)
+    except Updated:  # the same process goes on with the new code: what is low stays low
+        updated = True
+        raise
     finally:
+        if not updated:
+            with contextlib.suppress(Exception), store.state_lock(root):
+                lower.lift_all(root, sample.take().procs, "Monitor stopped")
         store.drop_alive(root)
         mem.board.close()
 

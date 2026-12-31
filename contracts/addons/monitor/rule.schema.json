@@ -40,7 +40,8 @@
       "type": "object",
       "required": ["do"],
       "properties": {
-        "do": { "enum": ["tell", "suggest", "hold_starts", "stop", "clean"] },
+        "do": { "enum": ["tell", "suggest", "hold_starts", "lower", "stop", "clean"] },
+        "offer": { "enum": ["stop", "lower"], "description": "With suggest: what the button does (default stop). On the computer only lower: the programs of the ticket that uses the most processor." },
         "pick": { "enum": ["all", "oldest", "newest", "biggest"] },
         "keep": { "type": "integer", "minimum": 0, "maximum": 1000 },
         "entry": { "type": "string", "description": "With clean: a catalogue entry, never a path." }

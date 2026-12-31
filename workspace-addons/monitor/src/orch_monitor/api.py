@@ -16,7 +16,7 @@ import socket
 import time
 from pathlib import Path
 
-from . import catalogue, rules, store
+from . import catalogue, lower, rules, store
 
 SCHEMA_STATUS = "orch.monitor.status/1"
 FRESH_FACTOR = 3  # now.json counts as live while younger than 3 looks
@@ -191,6 +191,7 @@ def status_doc(
         "holding": holding,
         "alerts": alerts[:50],
         "helpers": helpers_by_ticket(root, ctx),
+        "lowered": [{**g, "since": iso(g["since"])} for g in lower.groups(st)],
         "folders": [
             {
                 "entry": e,

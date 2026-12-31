@@ -15,6 +15,7 @@ const SL = {
   // ORCH-4530 (owner pick A): one number for everything orch starts by itself, the budget start included
   'workspace.auto_max': {n:'Helpers working at once', say:'orch starts no more helpers on its own while this many work, yours counted too. Your own Start always goes.', o:[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]},
   'workspace.background_max': {n:'Background tasks', say:'How many small background tasks run at once. They wait while this computer is busy.', o:[1, 2, 3, 4, 6, 8, 12, 16]},
+  'workspace.helpers_priority': {n:'Helpers give way to other programs', say:'When the computer is full, this workspace’s helpers and all they start get the processor last. Counts for helpers that start from now on.', sw:['low', 'normal']},
   'workspace.live_idle_minutes': {n:'Close a quiet live session after', say:'Time without anything happening before a live session closes.', o:[10, 15, 30, 60, 120, 240, 480, 1440], w:slMinutes},
   'workflow.dispatcher': {n:'Start waiting tickets by budget', say:'orch starts To do tickets on its own, up to the number above, and slower while the week’s budget goes too fast.', sw:['on', 'off']},
   'github.merge_per_hour': {n:'Merges', o:[5, 10, 20, 30, 60, 120]},
@@ -94,7 +95,7 @@ function settingsLimitsPage(settings) {
     slHelpersCard(settings),
     // a hard limit set before (ORCH-4530): shown only while it is set, so it can be taken off; new ones are set in the terminal
     Number.isInteger(settings?.live_max) ? helpersAtOnceCard(settings) : null,
-    slCard('limits', ['workflow.prepare_daily_limit', 'workspace.background_max', 'workspace.live_idle_minutes'].map(k => slRow(settings, k))),
+    slCard('limits', ['workflow.prepare_daily_limit', 'workspace.background_max', 'workspace.helpers_priority', 'workspace.live_idle_minutes'].map(k => slRow(settings, k))),
     slGithubCard(settings)];
 }
 

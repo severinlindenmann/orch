@@ -114,7 +114,7 @@ def own_run_only(r: dict) -> bool:
     if r.get("ends", "ticket_done") != "ticket_done":  # an own-run rule ends with its run's ticket
         return False
     w, do = r["watch"], r["then"]["do"]
-    if do == "stop":
+    if do in rules.PROGRAM_ACTS:
         return w.get("started_by", "orch") == "orch" and w.get("ticket") == own_ticket()
     if do == "clean":
         return r["then"].get("entry") in HELPER_CLEANS
@@ -375,12 +375,12 @@ def rule_on(args, root: Path, r: dict, who: str) -> int:
                 f"Rule {r['id']} acted too often and went back to a try run. Only the person turns it on again."
             )
         # ORCH-3990: its own run's programs only, and only the cleans a helper may run by hand
-        if r["then"]["do"] == "stop" and r["watch"].get("ticket") != own_ticket():
+        if r["then"]["do"] in rules.PROGRAM_ACTS and r["watch"].get("ticket") != own_ticket():
             raise Refused(
-                f"Rule {r['id']} would stop other tickets' programs too. Add one without --any-ticket, "
+                f"Rule {r['id']} would {r['then']['do']} other tickets' programs too. Add one without --any-ticket, "
                 "or ask the person to turn this one on (its try run puts a card on your ticket)."
             )
-        if r["then"]["do"] in ("stop", "clean") and not own_run_only(r):
+        if r["then"]["do"] in rules.ACTS and not own_run_only(r):
             raise Refused(WHO_PERSON)
         act.set_state(root, r, "on", {**_own_run_mark(who), "allowed_hash": rules.content_hash(r)})
     store.audit(root, {"rule": r["id"], "do": "on", "by": who})
@@ -399,7 +399,14 @@ def rule_add(args, root: Path, who: str) -> int:
         raise Refused(str(e)) from None
     if args.started_by and "programs" in watch:
         watch["started_by"] = args.started_by
+    if args.then == "lower" or args.offer == "lower":
+        from . import lower
+
+        if lower.cannot():
+            raise Refused(lower.cannot())
     then: dict = {"do": args.then}
+    if args.offer:
+        then["offer"] = args.offer
     if args.pick:
         then["pick"] = args.pick
     if args.keep is not None:
@@ -416,7 +423,7 @@ def rule_add(args, root: Path, who: str) -> int:
             raise Refused(f"There is no ticket {ticket}. See your tickets: orch ticket list") from None
     # ORCH-3990: the resolved id (t_...), also for the own ticket a helper gets by default. A helper's stop rule
     # watches its own run's programs unless it asks for more (--any-ticket: then a try run and a person's yes).
-    helper_stop = not is_person(who) and args.then == "stop" and not args.any_ticket
+    helper_stop = not is_person(who) and args.then in rules.PROGRAM_ACTS and not args.any_ticket
     if ticket and "programs" in watch and (args.only_ticket or helper_stop):
         watch["ticket"] = ticket
     raw = {
@@ -445,7 +452,7 @@ def rule_add(args, root: Path, who: str) -> int:
     except RuleError as e:
         raise Refused(str(e)) from None
     own = (
-        r["then"]["do"] in ("stop", "clean")
+        r["then"]["do"] in rules.ACTS
         and not is_person(who)
         and own_run_only(r)
         and not ticket_held(root, r.get("ticket"))
@@ -454,7 +461,7 @@ def rule_add(args, root: Path, who: str) -> int:
         r["state"] = "on"
         r.update(_own_run_mark(who))
         r["allowed_hash"] = rules.content_hash(r)
-    elif r["then"]["do"] in ("stop", "clean"):
+    elif r["then"]["do"] in rules.ACTS:
         r["state"] = "trying"  # a wider rule (or a person's): a try run first
     store.save_rule(root, r)
     store.audit(root, {"rule": r["id"], "do": "added", "by": who, "ticket": ticket, "state": r["state"]})
@@ -509,9 +516,11 @@ def cmd_dry_run(args, root: Path) -> int:
             hit = v is not None and met(r["when"], v)
             would = None
             if hit:
-                if r["then"]["do"] == "stop":
+                if r["then"]["do"] in rules.PROGRAM_ACTS:
                     vs = pick(tg.get("members") or [], r["then"].get("pick", "all"), r["then"].get("keep", 0))
-                    would = {"stop": [{"pid": m["pid"], "name": m["name"], "ticket": m.get("ticket")} for m in vs]}
+                    would = {
+                        r["then"]["do"]: [{"pid": m["pid"], "name": m["name"], "ticket": m.get("ticket")} for m in vs]
+                    }
                 elif r["then"]["do"] == "clean":
                     cands = catalogue.find(r["then"]["entry"], root, now=smp.t, cwds=catalogue.process_dirs())
                     would = {
@@ -541,8 +550,8 @@ def cmd_dry_run(args, root: Path) -> int:
         if x["hit"]:
             w = x["would"]
             what = (
-                f"stop {len(w['stop'])}: " + ", ".join(m["name"] for m in w["stop"][:5])
-                if "stop" in w
+                f"{k} {len(w[k])}: " + ", ".join(m["name"] for m in w[k][:5])
+                if (k := next(iter(w))) in rules.PROGRAM_ACTS
                 else f"clean {len(w['clean'])} ({w['gb']} GB)"
                 if "clean" in w
                 else next(iter(w))
@@ -626,8 +635,8 @@ def _run_proposal(args, root: Path, verb: str, target: str, who: str) -> int:
         raise Refused(f"There is no Monitor suggestion {target} to {verb}. See what is open: orch monitor")
     if not is_person(who):
         mine = own_ticket()
-        if verb != "stop" or not mine or any(m.get("ticket") != mine for m in prop.get("members", [])):
-            raise Refused(WHO_PERSON + " (A helper may stop only programs its own run started.)")
+        if verb not in rules.PROGRAM_ACTS or not mine or any(m.get("ticket") != mine for m in prop.get("members", [])):
+            raise Refused(WHO_PERSON + " (A helper may stop or slow down only programs its own run started.)")
     from . import owned, sample
 
     smp = sample.take()
@@ -641,9 +650,33 @@ def _run_proposal(args, root: Path, verb: str, target: str, who: str) -> int:
     word = (
         f"Stopped {res.get('stopped', 0)} program(s)"
         if verb == "stop"
+        else f"Slowed down {res.get('count', 0)} program(s)"
+        if verb == "lower"
         else f"Cleaned {res.get('cleaned', 0)} ({res.get('freed_gb', 0)} GB)"
     )
     return emit(args, res, f"{word}. Next: orch monitor log")
+
+
+def cmd_raise(args, root: Path, target: str, who: str) -> int:
+    """Full speed again for what Monitor slowed down: one ticket's programs, the ones without a ticket, or all."""
+    from . import lower, sample
+
+    ticket = None
+    if target not in ("all", "other"):
+        try:
+            from orch import tickets
+
+            ticket = tickets.resolve(root, target)
+        except Exception:  # noqa: BLE001
+            raise Refused(f"There is no ticket {target}. Use a ticket, other or all.") from None
+    if not is_person(who) and (ticket is None or ticket != own_ticket()):
+        raise Refused(WHO_PERSON + " (A helper may do this only for programs its own run started.)")
+    with _state_locked(root):
+        st = store.state(root)
+        done = lower.by_hand(root, st, ticket, target == "all", sample.take().procs, who)
+        store.save_state(root, st)
+    text = f"{len(done)} program(s) run at full speed again." if done else "Nothing is slowed down there."
+    return emit(args, {"do": "raise", **lower.what(done)}, f"{text} Next: orch monitor")
 
 
 def _size(p: Path) -> int:
@@ -724,6 +757,9 @@ def _hash(s: str) -> str:
     return hashlib.sha1(s.encode()).hexdigest()[:12]
 
 
+VERB_WORDS = {"stop": "Stop them", "lower": "Slow down", "clean": "Clean up"}
+
+
 def needs_rows(root: Path) -> list[dict]:
     doc = api.status(root)
     rows = []
@@ -757,7 +793,7 @@ def needs_rows(root: Path) -> list[dict]:
             "cli": "orch monitor",
         }
         if a.get("proposal"):
-            label = "Stop them" if a["verb"] == "stop" else "Clean up"
+            label = VERB_WORDS.get(a["verb"], "Clean up")
             row["actions"] = [{"label": label, "verb": a["verb"], "target": a["proposal"]}]
             row["cli"] = f"orch monitor {a['verb']} {a['proposal']}"
         if "disk" in a.get("target", "") and not row["ticket"]:
@@ -796,7 +832,7 @@ def view_doc(root: Path) -> dict:
         if a.get("proposal"):
             it["actions"] = [
                 {
-                    "label": "Stop them" if a["verb"] == "stop" else "Clean up",
+                    "label": VERB_WORDS.get(a["verb"], "Clean up"),
                     "op": "addon.act",
                     "args": {"verb": a["verb"], "target": a["proposal"]},
                 }
@@ -920,7 +956,9 @@ def _restart_loop(root: Path, now: float) -> None:
 def cmd_act(args, root: Path) -> int:
     who = actor(args.by)
     verb, target = args.verb, (args.target or [""])[0]
-    if verb in ("stop", "clean"):
+    if verb == "raise":
+        return cmd_raise(args, root, target, who)
+    if verb in rules.ACTS:
         return cmd_stop_or_clean(args, root, verb, target, who)
     if verb in ("on", "off"):
         ns = argparse.Namespace(**{**vars(args), "sub": verb, "id": target})
@@ -931,7 +969,7 @@ def cmd_act(args, root: Path) -> int:
             st.get("alerts", {}).pop(target, None)
             store.save_state(root, st)
         return emit(args, {"seen": target}, "Hidden until it comes back.")
-    raise Refused("Monitor knows these clicks: on, off, stop, clean, seen.")
+    raise Refused("Monitor knows these clicks: on, off, stop, lower, raise, clean, seen.")
 
 
 # ---------------------------------------------------------------- loop
@@ -995,6 +1033,11 @@ def cmd_loop(args, root: Path) -> int:
         except RuntimeError as e:
             emit(args, {"stopped": False, "error": str(e)}, str(e))
             return 1
+        if store.state(root)["lowered"] and res != "not verified":  # a loop that was killed could not do it itself
+            from . import lower, sample
+
+            with _state_locked(root):
+                lower.lift_all(root, sample.take().procs, "Monitor stopped")
         if res == "not verified":
             return emit(
                 args,
@@ -1039,6 +1082,7 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--watch", help="programs:<pattern> | disk:orch | folders:<entry> | service:<name> | computer")
     r.add_argument("--when", help='"count>2 for 10m", "free_gb<20 for 5m clear 25", "memory_pct>90 for 5m"')
     r.add_argument("--then", choices=list(rules.DOS), default="tell")
+    r.add_argument("--offer", choices=list(rules.OFFERS), help="with --then suggest: what its button does")
     r.add_argument("--pick", choices=list(rules.PICKS))
     r.add_argument("--keep", type=int)
     r.add_argument("--entry", help="with --then clean: a catalogue entry (orch monitor clean --list)")
@@ -1069,6 +1113,10 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--list", action="store_true")
     st = s("stop", "stop the loop, or the programs of one suggestion")
     st.add_argument("target", nargs="?")
+    lo = s("lower", "slow down the programs of one suggestion (they go on running)")
+    lo.add_argument("target")
+    ra = s("raise", "full speed again for a ticket's programs, or for all")
+    ra.add_argument("target", help="a ticket, other (programs without a ticket) or all")
     s("start", "start the background loop")
     s("status", "is the loop running, and the numbers")
     rn = s("run", "run the loop in this window")
@@ -1142,6 +1190,10 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_log(args, root)
         if args.cmd == "history":
             return cmd_history(args, root)
+        if args.cmd == "lower":
+            return cmd_stop_or_clean(args, root, "lower", args.target, actor(args.by))
+        if args.cmd == "raise":
+            return cmd_raise(args, root, args.target, actor(args.by))
         if args.cmd == "clean":
             if args.list or not args.target:
                 return cmd_clean_list(args, root)

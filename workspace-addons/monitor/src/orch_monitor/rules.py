@@ -22,7 +22,10 @@ from copy import deepcopy
 
 SCHEMA = "orch.monitor.rule/1"
 STATES = ("trying", "on", "off")
-DOS = ("tell", "suggest", "hold_starts", "stop", "clean")
+DOS = ("tell", "suggest", "hold_starts", "lower", "stop", "clean")
+ACTS = ("lower", "stop", "clean")  # change something: a try run first, unless it is a helper's rule for its own run
+PROGRAM_ACTS = ("lower", "stop")
+OFFERS = ("stop", "lower")  # what the button of a suggestion about programs does
 LIVE_AT_ONCE = ("tell", "suggest", "hold_starts")  # reversible: live at once; stop/clean start as a try run
 PICKS = ("all", "oldest", "newest", "biggest")
 ID_RE = re.compile(r"^(?:r_[a-z0-9]{6,16}|b-[a-z0-9-]{2,40})$")
@@ -111,7 +114,7 @@ ALLOWED_DO = {
     "computer": ("tell", "suggest", "hold_starts"),
     "disk": ("tell", "suggest", "hold_starts"),
     "folders": ("tell", "suggest", "clean"),
-    "programs": ("tell", "suggest", "stop"),
+    "programs": ("tell", "suggest", "lower", "stop"),
     "service": ("tell", "suggest"),
 }
 
@@ -248,13 +251,21 @@ def _validate(raw: object) -> dict:
         raise RuleError('trend is "rising" or "falling".')
     then = r.get("then")
     if not isinstance(then, dict) or then.get("do") not in DOS:
-        raise RuleError("Say what happens in then.do: tell, suggest, hold_starts, stop or clean.")
+        raise RuleError("Say what happens in then.do: tell, suggest, hold_starts, lower, stop or clean.")
     do = then["do"]
     if do not in ALLOWED_DO[kind]:
         raise RuleError(f"A {kind} rule can: {', '.join(ALLOWED_DO[kind])}.")
+    if "offer" in then and (do != "suggest" or then["offer"] not in OFFERS or kind not in ("programs", "computer")):
+        raise RuleError('offer goes with then.do suggest on programs or the computer, and is "stop" or "lower".')
+    if kind == "computer" and then.get("offer") == "stop":
+        raise RuleError(
+            "A rule on the whole computer can offer to lower the busiest helper programs, not to stop them."
+        )
     if then.get("pick", "all") not in PICKS:
         raise RuleError("pick is all, oldest, newest or biggest.")
     then["pick"] = then.get("pick", "all")
+    if do == "lower" and (then["pick"] != "all" or then.get("keep")):
+        raise RuleError("A lower rule takes every matching program; pick and keep go with stop.")
     keep = then.get("keep", 0)
     if not isinstance(keep, int) or isinstance(keep, bool) or not 0 <= keep <= 1000:
         raise RuleError("keep is a whole number of programs to leave running.")
@@ -303,9 +314,9 @@ def _validate(raw: object) -> dict:
     r["wide"] = bool(r.get("wide", False))
     if r["wide"] and kind == "programs" and watch.get("started_by") != "anyone":
         watch["started_by"] = "anyone"
-    if kind == "programs" and watch.get("started_by") == "anyone" and do == "stop" and not r["wide"]:
+    if kind == "programs" and watch.get("started_by") == "anyone" and do in PROGRAM_ACTS and not r["wide"]:
         raise RuleError(
-            "A stop rule touches only programs helpers started. To let one rule stop any matching program, "
+            f"A {do} rule touches only programs helpers started. To let one rule {do} any matching program, "
             "a person allows it wider: orch monitor rule wide <id>."
         )
     return r
@@ -458,6 +469,14 @@ BUILTIN = [
         {"do": "suggest"},
         tell="starter",
     ),
+    _b(
+        "b-load-lower",
+        "Processor overloaded: slow down the busiest helper programs",
+        {"computer": "this"},
+        {"metric": "load_per_core", "over": 1.5, "for": "5m", "clear": 1.0},
+        {"do": "suggest", "offer": "lower"},
+        note="Offers to give the busiest ticket's programs less processor; nothing is stopped (ORCH-6863).",
+    ),
     # Other computers (ORCH-3578, owner q13): the same numbers there; they warn only (production too).
     _b(
         "b-others-down",
@@ -584,6 +603,8 @@ def describe(rule: dict) -> str:
             extra.append(f"keep {t['keep']}")
     if t["do"] == "clean":
         extra.append(t["entry"])
+    if t.get("offer") == "lower":
+        extra.append("offers to slow them down")
     tail = f" ({', '.join(extra)})" if extra else ""
     return f"{what}: {n['metric']} {op}{dur} -> {t['do']}{tail}"
 

@@ -22,10 +22,10 @@ actions (refused in plain words otherwise):
 
 | watch | numbers (`when.metric`) | then.do |
 |---|---|---|
-| `{"computer": "this"}` | `cpu_pct`, `memory_pct`, `load_per_core`, `helpers`, `swap_gb`, `down` | tell, suggest, hold_starts (built-in only) |
+| `{"computer": "this"}` | `cpu_pct`, `memory_pct`, `load_per_core`, `helpers`, `swap_gb`, `down` | tell, suggest (also `"offer": "lower"`), hold_starts (built-in only) |
 | `{"disk": "orch" \| "main" \| "external" \| "*" \| <disk id>}` (every disk of the computer, inside and external) | `free_gb`, `free_pct`, `days_to_full` | tell, suggest, hold_starts (built-in only) |
 | `{"folders": <catalogue entry>}` | `size_gb`, `count`, `can_go_gb` | tell, suggest, clean |
-| `{"programs": <pattern>, "started_by": "orch" \| "anyone", "ticket": <t_...>}` | `count`, `memory_gb`, `cpu_pct`, `oldest_min`, `leftover` | tell, suggest, stop |
+| `{"programs": <pattern>, "started_by": "orch" \| "anyone", "ticket": <t_...>}` | `count`, `memory_gb`, `cpu_pct`, `oldest_min`, `leftover` | tell, suggest (`"offer": "stop"` or `"lower"`), lower, stop |
 | `{"service": <name>}` | `down` | tell, suggest |
 
 `computer` is `this` (default), `others` or the name of a computer added with `orch monitor computer add`; on other
@@ -41,9 +41,10 @@ counted per ticket: "more than 2" means more than 2 of one run.
 |---|---|---|---|
 | tells or suggests | any | `on` | at once |
 | stops programs its own ticket's helper started (`watch.ticket` = its own ticket, `started_by` orch) | the helper of that ticket (the default for a helper's stop rule) | `on` | at once: `allowed_by` = `own run: <helper> <time>` |
+| slows down programs its own ticket's helper started (`lower`) | the helper of that ticket | `on` | at once, as above |
 | cleans `test-homes`, `pytest-temp` or `vm-run-logs` (finished runs' throwaway folders) | any helper with a ticket | `on` | at once, as above |
-| stops programs of other runs (`orch monitor rule add ... --any-ticket`) or cleans another entry | a helper | `trying` | only the person: the card on the helper's ticket, the Monitor page, or `orch monitor rule on` in their own terminal |
-| may stop programs helpers did not start (`wide: true`, `started_by: anyone`) | never a helper (`orch monitor rule wide <id>` is a person's act) | `trying` | only the person |
+| stops or slows down programs of other runs (`orch monitor rule add ... --any-ticket`) or cleans another entry | a helper | `trying` | only the person: the card on the helper's ticket, the Monitor page, or `orch monitor rule on` in their own terminal |
+| may stop or slow down programs helpers did not start (`wide: true`, `started_by: anyone`) | never a helper (`orch monitor rule wide <id>` is a person's act) | `trying` | only the person |
 | holds new helper starts | never a helper; built-in rules only | | |
 
 A **try run** (`state: trying`) only records what the rule would do: the audit log line `try: true` with the names,
@@ -58,6 +59,17 @@ on the ticket. `Keep trying` asks again after 3 more try runs; `Later` does not 
 and counts its try runs again. `off_by` (a person turned it off) and `braked` (it hit its limit in two episodes in a
 row) keep a rule for the person: its helper can not turn it on again or remove it, and while such a rule waits, the
 ticket's new stop and clean rules start as try runs too.
+
+## Slow down instead of stop (`lower`, macOS, ORCH-6863)
+`{"do": "lower"}` gives the matching programs, and all they started, the background priority of macOS: they go on
+running and get the processor when others leave some. New matching programs follow on every look while the rule
+counts, so the limit an hour below does not apply; one line per episode goes on the ticket.
+- Undo: a person (or the helper, for its own ticket) with `orch monitor raise <ticket>` or the button; when the rule is
+  off, removed or ended; when Monitor stops. Never because the rule's number went down: a slowed program uses less, and
+  the rule would switch on and off. A program given full speed by hand is not slowed down again.
+- What is low is written in `state.json` (`lowered`) before the change, so a crash leaves nothing low for good.
+- Programs that are low already are left alone. File writes of a slowed program wait while the disk is busy.
+- Linux and Windows: refused in plain words; use tell, suggest or stop.
 
 ## Guard rails (every rule, also an allowed wider one)
 - Never touched: system programs and services (PID 1, the never list: launchd, WindowServer, Finder, sshd,
@@ -84,4 +96,6 @@ ticket's new stop and clean rules start as try runs too.
     orch monitor dry-run [<id>]                     # what it would do now; changes nothing
     orch monitor rule on|off|remove <id>            # a helper: only its own ticket's own-run rules
     orch monitor rule wide <id>                     # a person: let one program rule reach programs helpers did not start
+    orch monitor rule add --watch "programs:node" --when "cpu_pct>600 for 1m" --then lower
+    orch monitor raise <ticket>|other|all           # full speed again
     orch monitor log [--rule <id>] [--ticket <id>]  # what the rules did (the audit)

@@ -21,7 +21,15 @@ from . import page, store, words
 HOURS = 24
 DAYS = 30
 ACTIONS_SHOWN = 8
-DID = ("tell", "suggest", "hold_starts", "stop", "clean")  # what a rule did; rule edits and checks are left out
+DID = (
+    "tell",
+    "suggest",
+    "hold_starts",
+    "lower",
+    "raise",
+    "stop",
+    "clean",
+)  # what a rule did; rule edits and checks are left out
 
 
 def _num(v) -> float | None:

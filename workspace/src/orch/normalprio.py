@@ -11,17 +11,28 @@ same pid, same terminal and session, priority 31, and its children inherit that.
 low(pid)    True when that process runs in the background band (macOS; False elsewhere or when unsure).
 lift_self() When this process runs in the band, become the same command again outside it (never returns then).
             A no-op anywhere else, on any failure, and the second time (ENV marks a lifted process).
+step_back(root)  The other way, wanted: with `workspace.helpers_priority = low` a helper run gives way to
+            other programs (ORCH-6863). macOS: the "utility" clamp, priority 20 like a launchd job, never the
+            band above (measured: it protects others as well, and file writes do not wait). Linux: nice 10.
+            Not on Windows.
 """
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import subprocess
 import sys
+from pathlib import Path
+
+from orch import config, hostslots
 
 BAND_MAX = 4  # `ps -o pri` of a process in the background band; an app's is 31, launchd's default 20
 ENV = "ORCH_PRIORITY_LIFTED"
+ENV_BACK = "ORCH_PRIORITY_LOWERED"
+TASKPOLICY = "/usr/sbin/taskpolicy"
+NICE = 10
 _APP_DEFAULT = 0x100  # POSIX_SPAWN_PROC_TYPE_APP_DEFAULT (spawn_private.h)
 _SETEXEC = 0x40  # POSIX_SPAWN_SETEXEC
 _SETSIGDEF = 0x04  # POSIX_SPAWN_SETSIGDEF
@@ -121,3 +132,23 @@ def lift_self(argv: list[str] | None = None, *, exec_as_app=None, is_low=None) -
     except (OSError, AttributeError, ValueError, TypeError):
         pass  # the symbol is missing on this macOS, or a word cannot be passed: go on as is
     return False
+
+
+def step_back(root: Path, *, execve=None, platform: str = sys.platform) -> None:
+    """Give way to other programs from here on when the person set this workspace's helpers to low. macOS can
+    clamp only a program at its start: the same command runs again through taskpolicy, in place (same pid and
+    terminal). Any failure: the helper runs at normal priority. `execve`, `platform`: test seams."""
+    if os.environ.pop(ENV_BACK, None) == "1":
+        return  # clamped just now: never a loop, and the mark goes no further
+    if execve is None and "PYTEST_CURRENT_TEST" in os.environ:
+        return  # a test calls the command in its own process: never exec or slow the test run
+    if config.helpers_priority(root) != "low":
+        return
+    if platform == "darwin":
+        argv = list(getattr(sys, "orig_argv", []) or [])
+        if argv:
+            cmd = [TASKPOLICY, "-c", "utility", sys.executable, *argv[1:]]
+            with contextlib.suppress(OSError):
+                (execve or os.execve)(TASKPOLICY, cmd, {**os.environ, ENV_BACK: "1"})
+    elif hasattr(os, "nice"):
+        hostslots.lower_priority(NICE)

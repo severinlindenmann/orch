@@ -1,0 +1,218 @@
+"""ORCH-6863: Monitor gives a heavy program less processor instead of stopping it, and gives it back."""
+
+import json
+import subprocess
+import sys
+
+import jsonschema
+import pytest
+
+from orch_monitor import act, cli, loop, lower, owned, page, rules, store
+from orch_monitor.sample import Proc
+
+from .test_engine import CONTRACTS, T0, UID, make_env, smp
+
+
+def N(pid, ppid, cpu, name="node", age=1000.0):
+    return Proc(pid, ppid, UID, 100.0, cpu, age, name, name)
+
+
+def aged(procs, t):
+    """The same programs at time t (they started once, before T0)."""
+    return [Proc(p.pid, p.ppid, p.uid, p.rss_mb, p.cpu, p.age_s + (t - T0), p.name, p.args) for p in procs]
+
+
+def tick(env, t, procs, load=1.0):
+    env["now"] = smp(t, procs=aged(procs, t))
+    env["now"].load = (load, load, load)
+    return loop.tick(env["root"], env["mem"], now=t, smp=env["now"])
+
+
+@pytest.fixture
+def env(ws, monkeypatch):
+    e = make_env(ws, monkeypatch)
+    monkeypatch.setenv("ORCH_RUN", "r_test")
+    monkeypatch.setenv("ORCH_TICKET", e["tid"])
+    monkeypatch.setenv("ORCH_ROOT", str(e["root"]))
+    e["low"] = set()
+
+    def set_(pid, low):
+        (e["low"].add if low else e["low"].discard)(pid)
+        return True
+
+    monkeypatch.setattr(lower, "cannot", lambda: None)
+    monkeypatch.setattr(lower, "_low", lambda pids: {p: p in e["low"] for p in pids})
+    monkeypatch.setattr(lower, "_set", set_)
+    monkeypatch.setattr(owned, "still_same", lambda pid, start: True)
+    monkeypatch.setattr(loop.sample, "take", lambda *a: e["now"])  # a command looks at the same moment
+    e["runs"][:] = [{"ticket": e["tid"], "run": "r1", "roots": [10]}]
+    return e
+
+
+HELPER = N(10, 1, 1.0, "claude")
+JOB = [HELPER, N(11, 10, 900.0), N(12, 11, 300.0, "worker")]
+
+
+def add(capsys, *extra, then="lower"):
+    argv = ["rule", "add", "--watch", "programs:node", "--when", "cpu_pct>600 for 1m", "--then", then, "--json", *extra]
+    assert cli.main(argv) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def said(env):
+    return [a[2] for a in env["notices"] if a[0] == "log" and "slowed down" in a[2]]
+
+
+def heavy(env, procs=JOB, start=T0, looks=3):
+    for i in range(looks):
+        tick(env, start + i * 60, procs=procs)
+
+
+def test_a_heavy_job_and_what_it_started_are_slowed_down_and_told_once(env, capsys):
+    r = add(capsys)
+    assert r["state"] == "on" and r["watch"]["ticket"] == env["tid"]  # its own run only, at once
+    tick(env, T0, procs=JOB)
+    assert env["low"] == set()  # not before the minute is over
+    heavy(env, start=T0 + 60, looks=4)
+    assert env["low"] == {11, 12} and env["signals"] == []  # never the helper itself, nothing stopped
+    assert len(said(env)) == 1
+
+
+def test_a_lower_number_never_gives_the_speed_back(env, capsys):
+    add(capsys)
+    heavy(env)
+    heavy(env, [HELPER, N(11, 10, 90.0), N(12, 11, 30.0, "worker")], T0 + 300)
+    assert env["low"] == {11, 12}
+
+
+def test_a_job_started_again_and_again_is_slowed_each_time(env, capsys):
+    """The case of 31 Dec: more goes than the three an hour a stop rule may have."""
+    add(capsys)
+    for n in range(6):
+        heavy(env, [HELPER, N(100 + n, 10, 900.0, age=10.0 - n * 300)], T0 + n * 300)
+        assert 100 + n in env["low"], n
+
+
+def test_the_speed_comes_back_when_the_rule_is_off_or_gone(env, capsys):
+    r = add(capsys)
+    heavy(env)
+    assert cli.main(["rule", "off", r["id"]]) == 0
+    tick(env, T0 + 400, procs=JOB)
+    assert env["low"] == set() and store.state(env["root"])["lowered"] == {}
+    capsys.readouterr()
+    r2 = add(capsys)
+    heavy(env, start=T0 + 500)
+    assert env["low"] == {11, 12}
+    store.remove_rule(env["root"], r2["id"])
+    tick(env, T0 + 900, procs=JOB)
+    assert env["low"] == set()
+
+
+def test_full_speed_by_hand_holds_against_the_rule(env, capsys):
+    add(capsys)
+    heavy(env)
+    assert cli.main(["raise", env["tid"]]) == 0
+    assert "2 program(s) run at full speed again" in capsys.readouterr().out
+    heavy(env, start=T0 + 300)
+    assert env["low"] == set()
+
+
+def test_a_helper_gives_speed_back_only_to_its_own_run(env, capsys):
+    assert cli.main(["raise", "all"]) == 2
+    assert "own run" in capsys.readouterr().err
+
+
+def test_programs_that_were_low_before_are_left_alone(env, capsys):
+    env["low"].add(12)  # another tool lowered it
+    r = add(capsys)
+    heavy(env)
+    assert {x["pid"] for x in store.state(env["root"])["lowered"].values()} == {11}
+    assert cli.main(["rule", "off", r["id"]]) == 0
+    tick(env, T0 + 400, procs=JOB)
+    assert 11 not in env["low"]
+
+
+def test_the_list_is_saved_before_the_first_change(env, capsys, monkeypatch):
+    add(capsys)
+    seen = []
+    monkeypatch.setattr(lower, "_set", lambda pid, low: seen.append(len(store.state(env["root"])["lowered"])) or True)
+    heavy(env)
+    assert seen and seen[0] == 2
+
+
+def test_when_monitor_stops_nothing_stays_low(env, capsys, monkeypatch):
+    add(capsys)
+    heavy(env)
+    monkeypatch.setattr(loop, "_forever", lambda *a: None)
+    loop.run_forever(env["root"])
+    assert env["low"] == set() and store.state(env["root"])["lowered"] == {}
+
+
+def test_new_code_keeps_what_is_low(env, capsys, monkeypatch):
+    add(capsys)
+    heavy(env)
+
+    def updated(*a):
+        raise loop.Updated
+
+    monkeypatch.setattr(loop, "_forever", updated)
+    with pytest.raises(loop.Updated):
+        loop.run_forever(env["root"])
+    assert env["low"] == {11, 12}
+
+
+def test_orch_pause_and_a_try_run_change_nothing(env, capsys, monkeypatch):
+    r = add(capsys, "--any-ticket")
+    assert r["state"] == "trying"  # reaches other runs: a person turns it on
+    heavy(env)
+    assert env["low"] == set()
+    add(capsys)
+    monkeypatch.setattr(act, "paused", lambda root: True)
+    heavy(env, start=T0 + 600)
+    assert env["low"] == set()
+
+
+def test_a_full_computer_offers_to_slow_the_busiest_ticket(env, capsys, monkeypatch):
+    for i in range(7):
+        doc = tick(env, T0 + i * 60, JOB, load=9.0)
+    a = next(a for a in doc["alerts"] if a["rule"] == "b-load-lower")
+    assert a["verb"] == "lower" and a["ticket"] == env["tid"] and a["text"] == "node, worker use 12 cores."
+    assert env["low"] == set()  # nothing before the click
+    monkeypatch.setattr("time.time", lambda: T0 + 361)
+    row = next(r for r in cli.needs_rows(env["root"]) if r["title"].startswith("Processor overloaded: slow"))
+    assert row["actions"][0]["label"] == "Slow down"
+    assert cli.main(["lower", a["proposal"]]) == 0
+    assert env["low"] == {11, 12}
+    doc = tick(env, T0 + 420, JOB)
+    assert env["low"] == {11, 12}  # the load went down because of it: still slowed
+    jsonschema.validate(doc, json.loads((CONTRACTS / "addons/monitor/status.schema.json").read_text()))
+    assert doc["lowered"][0]["count"] == 2
+    rows = page.build(page.from_api(doc))["views"]
+    assert "Full speed again" in json.dumps(rows)
+
+
+@pytest.mark.parametrize("change", [{"pick": "oldest"}, {"keep": 1}])
+def test_lower_takes_every_match(change):
+    with pytest.raises(rules.RuleError):
+        rules.validate({"id": "r_abcdef12", "title": "x", "watch": {"programs": "node"},
+                        "when": {"metric": "cpu_pct", "over": 600}, "then": {"do": "lower", **change}})  # fmt: skip
+
+
+def test_other_systems_refuse_in_plain_words(env, capsys, monkeypatch):
+    monkeypatch.setattr(lower, "cannot", lambda: lower.CANNOT)
+    argv = ["rule", "add", "--watch", "programs:node", "--when", "cpu_pct>600", "--then", "lower"]
+    assert cli.main(argv) == 2
+    assert "only on a Mac" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the macOS background band")
+def test_a_real_program_goes_low_and_back():
+    p = subprocess.Popen(["/bin/sleep", "30"])
+    try:
+        assert lower._low([p.pid]) == {p.pid: False}
+        assert lower._set(p.pid, True) and lower._low([p.pid]) == {p.pid: True}
+        assert lower._set(p.pid, False) and lower._low([p.pid]) == {p.pid: False}
+    finally:
+        p.kill()
+        p.wait()
+    assert lower._low([p.pid]) == {}

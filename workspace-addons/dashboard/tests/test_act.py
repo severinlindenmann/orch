@@ -1844,6 +1844,7 @@ def test_setting_set_builds_config_argv_for_terminal_only_settings_and_refuses_t
     argv = build_argv("setting.set", {"key": "workspace.auto_max", "value": 3})
     assert argv[:3] == ["config", "set", "workspace.auto_max"] and argv[-2:] == ["--", "3"]
     assert build_argv("setting.set", {"key": "workspace.ios_builds", "value": "ci"})[-1] == "ci"
+    assert build_argv("setting.set", {"key": "workspace.helpers_priority", "value": "low"})[-1] == "low"
     argv = build_argv(
         "setting.set", {"key": "workspace.protected_machines", "value": ["shop.example", "db1"]}
     )
@@ -1855,6 +1856,7 @@ def test_setting_set_builds_config_argv_for_terminal_only_settings_and_refuses_t
         {"key": "workspace.auto_max", "value": "3"},
         {"key": "workspace.auto_max", "value": True},
         {"key": "workspace.ios_builds", "value": "both"},
+        {"key": "workspace.helpers_priority", "value": "high"},
         {"key": "workspace.protected_machines", "value": ["-x"]},
         {"key": "workspace.protected_machines", "value": "a,b"},
         {"key": "workspace.agent", "value": "x"},

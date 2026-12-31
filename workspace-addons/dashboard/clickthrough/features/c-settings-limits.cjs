@@ -51,6 +51,18 @@ module.exports = {
     await reload();
     must(!(await checked('set-switch-workflow.dispatcher')), 'Start waiting tickets by budget did not go back off');
 
+    // Helpers give way to other programs (ORCH-6863): off by default, only a person switches it
+    must(!(await checked('set-switch-workspace.helpers_priority')), 'Helpers give way to other programs is not off by default');
+    await act('setting.set', () => k('set-switch-workspace.helpers_priority').click());
+    await reload();
+    must(await checked('set-switch-workspace.helpers_priority'), 'Helpers give way to other programs did not stay on');
+    refused = false;
+    try { orch('config', 'set', 'workspace.helpers_priority', '--', 'normal'); } catch { refused = true; }
+    must(refused, 'a helper could take its own workspace back to normal priority');
+    await act('setting.set', () => k('set-switch-workspace.helpers_priority').click());
+    await reload();
+    must(!(await checked('set-switch-workspace.helpers_priority')), 'Helpers give way to other programs did not go back off');
+
     // Safety rules: Protected machines as a list, Only you
     await open('#settings/safety');
     await k('set-row-workspace.protected_machines').waitFor();

@@ -400,3 +400,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
   in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
   refused and forgotten. The ticket still says why it waits; a person's own start still goes ahead.
+- 2026-12-31 (ORCH-6863, asked by Management, owner's answers on the ticket): **slow a heavy program down before
+  stopping it, and let a workspace's helpers give way.** Monitor's `lower` uses the macOS background band, the only
+  priority a normal user can give back from outside; Linux and Windows keep tell, suggest and stop. The undo never
+  follows the rule's own number. `workspace.helpers_priority = low` (off by default, only a person) starts helper runs
+  through the macOS utility clamp or Linux nice 10, never the band (ORCH-3615). One switch, not three levels.

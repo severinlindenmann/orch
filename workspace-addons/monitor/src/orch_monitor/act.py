@@ -6,6 +6,8 @@
                  starter's ticket; nothing changes until a person (or the helper, for its own run) presses it
     hold_starts  new helper starts wait (`orch monitor before-start`), lifted by itself when the rule clears;
                  the tickets it held go back from Waiting then (loop.lift_waits, ORCH-4047)
+    lower        the programs a helper started get less processor until the rule goes or a person gives it back
+                 (lower.py; macOS); told once per episode, applied to new matching programs on every look
     stop         the programs a helper started: polite stop (SIGTERM / taskkill) first, force after 20 s,
                  children first; a notice on the ticket that started them
     clean        one catalogue entry (catalogue.py), never a path
@@ -33,7 +35,7 @@ import signal
 import subprocess
 from pathlib import Path
 
-from . import catalogue, owned, store, words
+from . import catalogue, lower, owned, store, targets, words
 from .judge import pick, worse
 from .rules import kind_of
 
@@ -261,13 +263,18 @@ def _words(rule: dict, target: dict, value) -> str:
     return f"{rule['title']}: {target['label']} {metric} {value_text(metric, value)}"
 
 
-def _proposal(st: dict, rule: dict, target: dict, now: float) -> dict | None:
+def _proposal(st: dict, rule: dict, target: dict, now: float, busy: dict | None = None) -> dict | None:
     """A proposal a person (or the helper, for its own run) can press: stop these programs or clean this entry."""
     kind = kind_of(rule["watch"])
     pid = "s_" + secrets.token_hex(4)
-    if kind == "programs" and target.get("members"):
+    offer = rule["then"].get("offer", "stop")
+    if offer == "lower" and lower.cannot():
+        return None
+    if busy:  # a rule on the whole computer: the programs of the busiest ticket
+        target = {**target, "ticket": busy["ticket"], "members": busy["members"]}
+    if (kind == "programs" or busy) and target.get("members"):
         prop = {
-            "verb": "stop",
+            "verb": offer,
             "rule": rule["id"],
             "target": target["key"],
             "ticket": target.get("ticket"),
@@ -463,6 +470,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
         drop_proposal(st, had_alert, root)  # and the button that came with it (ORCH-3809)
         if had_alert is not None or had_hold is not None:
             out.append({"rule": rule["id"], "target": target["key"], "do": "clear", "value": value})
+        ep.pop("told", None)
         ep.pop("limit_counted", None)
         if not ep.get("hit_limit"):
             rs["limit_hits"] = 0  # an episode without a limit hit breaks the row
@@ -477,6 +485,11 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
         out.append({"rule": rule["id"], "target": target["key"], "do": "post-check", "value": value})
 
     if do in ("tell", "suggest", "hold_starts"):
+        busy = None
+        if rule["then"].get("offer") == "lower" and kind_of(rule["watch"]) == "computer":
+            busy = None if lower.cannot() else targets.busiest(ctx)
+            if busy is None:  # nothing to offer: that the computer is busy is told by the hold rule already
+                return _write(root, out)
         speak = event == "fire" or (event == "still" and do != "hold_starts" and worse(rule, ep, value or 0))
         if do == "hold_starts":
             holds[key] = {
@@ -487,6 +500,10 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             }
         if not speak:
             return _write(root, out)
+        text = f"{target['label']}: {value_text(rule['when']['metric'], value)}"
+        if busy:
+            starter = starter or busy["ticket"]
+            text = f"{', '.join(busy['names'])} use{'s' if len(busy['names']) == 1 else ''} {busy['cpu_pct'] / 100:.0f} cores."
         ep["spoke_value"] = value  # the next "worse" compares with this, not with the value at firing (ORCH-3809)
         alert = {
             "rule": rule["id"],
@@ -495,7 +512,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             "label": target["label"],
             "do": do,
             "value": value,
-            "text": f"{target['label']}: {value_text(rule['when']['metric'], value)}",
+            "text": text,
             "since": alerts.get(key, {}).get("since", now),
             "ticket": starter,
             "phone": False,  # ORCH-4565: helpers that wait are Home-only news, never a phone message
@@ -505,7 +522,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             drop_proposal(
                 st, alerts.get(key), root, "a newer suggestion replaced it"
             )  # one proposal per alert: the newer one replaces it
-            prop = _proposal(st, rule, target, now)
+            prop = _proposal(st, rule, target, now, busy)
             if prop:
                 alert["proposal"] = prop["id"]
                 alert["verb"] = prop["verb"]
@@ -527,6 +544,9 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             }
         )
         return _write(root, out)
+
+    if do == "lower":
+        return _write(root, out + _lower(root, rule, target, event, ep, rs, st, ctx, now, value))
 
     # stop / clean: one go, then a gap (act_gap) before the next go in the same episode. The cheap checks come
     # first: a try run, an off rule and a pause never look for candidates on a "still" look.
@@ -633,6 +653,45 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
     return _write(root, out)
 
 
+def _lower(
+    root: Path, rule: dict, target: dict, event: str, ep: dict, rs: dict, st: dict, ctx, now: float, value
+) -> list:
+    """A lower rule fires: every look lowers the matching programs that are not low yet. No limit an hour (nothing is
+    lost, and a job started again and again is the case it is for); one line on the ticket per episode."""
+    if lower.cannot():
+        return []
+    members = target.get("members") or []
+    if not rule.get("wide"):
+        members = [m for m in members if m.get("ticket")]
+    row = {"rule": rule["id"], "target": target["key"], "do": "lower", "value": value, "ticket": target.get("ticket")}
+    if rule["state"] == "trying":
+        if event != "fire" or not members:
+            return []
+        from . import trycard
+
+        trycard.count_try(rs, rule, now)
+        rs["last_try"] = {"at": now, **_what_stop(members)}
+        return [{**row, "try": True, **_what_stop(members)}]
+    if rule["state"] != "on" or paused(root):
+        return []
+    with store.action_lock(root) as got:
+        done = lower.apply(root, st, rule["id"], members, ctx.sample.procs, ctx.helper_pids, now) if got else []
+    if not done:
+        return []
+    if not ep.get("told"):
+        ep["told"] = True
+        told_lower(root, done, f"rule '{rule['title']}'", rule.get("ticket"))
+    return [{**row, **lower.what(done), "allowed_by": rule.get("allowed_by")}]
+
+
+def told_lower(root: Path, done: list[dict], why: str, own: str | None = None) -> None:
+    """One line on each ticket whose programs were slowed down (else on the rule's own ticket)."""
+    for t in sorted({d["ticket"] for d in done if d.get("ticket")}) or [own]:
+        names = ", ".join(lower.what([d for d in done if d.get("ticket") == t] or done)["names"])[:120]
+        notice(root, t, f"Monitor slowed down programs this ticket's helper started ({names}): {why}. They go on "
+                        f"running. Full speed again: orch monitor raise {t}")  # fmt: skip
+
+
 def _write(root: Path, rows: list[dict]) -> list[dict]:
     for r in rows:
         store.audit(root, r)
@@ -666,6 +725,15 @@ def run_proposal(root: Path, pid: str, by: str, st: dict, table, helper_pids: se
     if rule is None:
         st["proposals"].pop(pid, None)
         raise LookupError(f"The rule behind Monitor suggestion {pid} is gone. See what is open: orch monitor")
+    if prop["verb"] == "lower":
+        with store.action_lock(root) as got:
+            if not got:
+                raise RuntimeError("Another Monitor action runs right now. Try again in a moment.")
+            live = [m for m in prop["members"] if m.get("start") is not None and owned.still_same(m["pid"], m["start"])]
+            done = lower.apply(root, st, rule["id"], live, table, helper_pids, now)
+        if done:
+            told_lower(root, done, f"as {by} asked")
+        return _pressed(root, st, pid, prop, by, {"do": "lower", **lower.what(done)})
     stop = prop["verb"] == "stop"
     why = room(rule, st["rules"].setdefault(rule["id"], {}), st, now, stop)
     if why:
@@ -696,6 +764,11 @@ def run_proposal(root: Path, pid: str, by: str, st: dict, table, helper_pids: se
         res = {"do": prop["verb"], **done[0]}
     else:
         res = {"do": "stop", "stopped": 0, "names": [], "memory_gb": 0}
+    return _pressed(root, st, pid, prop, by, res)
+
+
+def _pressed(root: Path, st: dict, pid: str, prop: dict, by: str, res: dict) -> dict:
+    """The suggestion was carried out: it and its alert go, and the audit log says who asked."""
     st["proposals"].pop(pid, None)
     for k, a in list(st.get("alerts", {}).items()):
         if a.get("proposal") == pid:
