@@ -191,7 +191,8 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
 - **A profile kept for tickets (ORCH-3003).** A profile may carry `tickets = ["t_..."]`: then an **agent** caller of
   `env`, `file`, `exec` or `get` is refused unless its run's ticket (ORCH_TICKET of the live claim that `require_run`
   checked) is in the list: `Refused: the key profile <p> is kept for other tickets, so this ticket's helper cannot use
-  it. Ask the person to add this ticket to it.` (`data.refused` = `other_ticket`), checked before the agent-command check.
+  it.` (`data.refused` = `other_ticket`), checked before the agent-command check. The same message then gives the
+  helper the run card to ask with (`orch ask <id> ... --run "orch secret profile ticket-add <p> <id>"`).
   No `tickets` key: every helper as before; an empty list: no helper. A person or script caller is not limited.
   `orch secret add <name> --type token --ticket <id>` (person only, value on stdin) stores the key and makes or widens
   the profile `<name>` with env `<NAME>` (upper case, dashes as underscores), `tickets` holding the ticket and
@@ -202,7 +203,8 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   form pass; a curly `key:` form looks like a value and is refused). Level 1: this stops the accident of another
   ticket's helper using the key, not a helper that forges another live run's ids or reads the key folder.
   `orch secret profile ticket-add <name> <id>` keeps such a profile for one more ticket (a widening: a person only;
-  the dashboard's Undo after Remove). Both write a line to the ticket's history, names only.
+  also the dashboard's Undo after Remove). It only adds the ticket, also to a profile set
+  up by hand: keys, command and switches stay (helper use that is off stays off). A profile with no `tickets` list is refused. Both write a line to the ticket's history, names only.
 - **Keep it as a key on New ticket (ORCH-3022, the owner picked draft A).** A `ticket new` refused for a secret answers
   (`--json`) `{"error", "code": "secret_in_ticket", "plain", "keep_name"?}`: `plain` is the refusal without the
   terminal words, `keep_name` the name offered when the scrub hides exactly one value (one line, 8 characters or
