@@ -129,8 +129,12 @@ class _EarlyAnswer:
         try:
             return super().getresponse()
         except OSError as e:
-            # over TLS no answer is read after a failed send: keep that the server hung up on the upload
-            e.cut_off = self._cut
+            # over TLS no answer is read after a failed send: keep that the server hung up on the upload.
+            # A reset instead of an answer says the same: it left some of the body unread, and Windows throws
+            # its answer away then, even when a small body was all sent (ORCH-6941). RemoteDisconnected (a
+            # clean end with no answer) says nothing about that.
+            reset = isinstance(e, (ConnectionResetError, ConnectionAbortedError))
+            e.cut_off = self._cut or (reset and not isinstance(e, http.client.RemoteDisconnected))
             raise
 
 
