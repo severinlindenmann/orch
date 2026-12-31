@@ -246,7 +246,7 @@ def test_an_odd_ticket_file_never_stops_the_copy(work, ticket):
     assert safecopy.status(root)["last_ok"] and not safecopy.status(root)["last_error"]
 
 
-def test_a_ticket_orch_cannot_judge_is_refused_and_the_others_keep_their_notes(
+def test_a_ticket_orch_cannot_judge_is_left_out_and_the_others_keep_their_notes(
     work, empty, ticket, monkeypatch
 ):
     root, tid, _, forged = ticket
@@ -265,10 +265,10 @@ def test_a_ticket_orch_cannot_judge_is_refused_and_the_others_keep_their_notes(
     with monkeypatch.context() as m:
         m.setattr(startnote, "_values", values)
         made(work)
-    assert not safecopy.status(root)["last_error"]
+    assert f"{odd}.json" in safecopy.status(root)["left_out_names"]
     safecopy.restore(empty, work[2], safecopy.recovery_code(root))
     _on(empty)
-    assert not _counts(empty, tid)[forged] and not _counts(empty, odd)[asked]
+    assert not _counts(empty, tid)[forged] and not tickets.ticket_path(empty, odd).exists()
 
 
 def test_what_the_copy_says_wins_over_an_older_note_of_the_same_folder(empty):

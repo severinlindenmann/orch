@@ -892,15 +892,7 @@ def for_copy(root: Path, tid: str, data: bytes) -> tuple[dict | None, dict]:
     had = _answers(root).get(tid)
     mine = {tid: had} if isinstance(had, dict) else {}
     if counts(root) and (change := _refusing(root, [t])):
-        try:
-            change(mine)
-        except Refused:
-            raise
-        except Exception:  # noqa: BLE001 - a helper made the file odd: nothing in it that waits or says yes counts
-            rows = [q for q in _all_questions([t]) if isinstance(q, dict)]
-            given = {_mark(q) for q in rows if q.get("answer") is not None}
-            asks = {ASKED + str(q.get("id")): {"refused": _question_sum(q)} for q in rows if _only_orch(q)}
-            mine[tid] = {**(had or {}), **asks, REFUSED: {"sums": sorted(given | _refused(had))}}
+        change(mine)
     # pairs: a helper can write a second question with the same id
     here = {(q.get("id"), _answer_sum(q)) for q in _all_questions([t]) if isinstance(q, dict)}
     kept = {}
