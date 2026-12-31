@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import json
 import os
@@ -12,6 +11,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+from orch.plainargs import PlainParser
 
 from . import afterupdate, drivers, onetime, service, store, watch
 from .store import Refused
@@ -1240,7 +1241,7 @@ def main(argv=None) -> int:
     if "--" in argv:  # everything after -- is the service's command (add) or the target (act), word by word
         i = argv.index("--")
         argv, command = argv[:i], argv[i + 1 :]
-    ap = argparse.ArgumentParser(prog="orch services")
+    ap = PlainParser(prog="orch services")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
     sub = ap.add_subparsers(dest="cmd", required=True)
 

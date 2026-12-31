@@ -408,6 +408,12 @@ async fn backups_come_daily_keep_seven_and_outlive_the_app() {
         .adm("GET", "/admin/api/apps/shop/backups", Value::Null)
         .await;
     assert_eq!(r.json()["items"].as_array().unwrap().len(), 1);
+    // restoring the deleted app says what to do first (ORCH-6741)
+    let r = t
+        .adm("POST", "/admin/api/apps/shop/restore", json!({"id": "x"}))
+        .await;
+    assert_eq!(r.status, 404, "{}", r.text());
+    assert!(r.text().contains("Deploy it first"), "{}", r.text());
 }
 
 #[tokio::test]

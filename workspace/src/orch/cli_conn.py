@@ -11,7 +11,9 @@ SUBCOMMANDS = ("list", "show", "allow")
 def add_parsers(sub, common) -> None:
     r = sub.add_parser("conn", parents=[common], help=argparse.SUPPRESS).add_subparsers(dest="sub")
     for name in SUBCOMMANDS:
-        r.add_parser(name, parents=[common], help=argparse.SUPPRESS).add_argument("rest", nargs="*")
+        r.add_parser(name, parents=[common], help="not built yet: see orch mcp list").add_argument(
+            "rest", nargs="*"
+        )
 
 
 def dispatch(args, root: Path) -> bool:

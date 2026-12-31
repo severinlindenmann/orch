@@ -4,7 +4,7 @@ import argparse
 
 import pytest
 
-from orch import cli
+from orch import cli, cli_secret
 
 
 def _all_parsers(parser, path=("orch",)):
@@ -25,12 +25,15 @@ def test_no_help_screen_prints_the_hidden_marker(show_all):
     assert bad == []
 
 
-def test_secret_help_leaves_hidden_subcommands_out():
+def test_secret_help_names_each_command_with_a_line():
     p = cli.build_parser()
     secret = p._subparsers._group_actions[0].choices["secret"]
     text = secret.format_help()
     assert "==SUPPRESS==" not in text
-    assert "    scan " not in text  # hidden, not listed with a blank description
+    rows = [line.split() for line in text.splitlines() if line.startswith("    ") and line[4:5].isalpha()]
+    # every command, each with words beside it (ORCH-6741)
+    assert [r[0] for r in rows] == list(cli_secret.SUBCOMMANDS)
+    assert all(len(r) > 1 for r in rows)
     ns = p.parse_args(["secret", "scan"])  # still runs
     assert ns.sub == "scan"
 

@@ -24,7 +24,7 @@ COMMAND_BUDGET = {  # orch modules really loaded by the whole command (today 18 
         "--json",
     ): 62,  # ORCH-4379: orch.runtoken runs before every command (small, no heavy import)
     ("ticket", "show", "1"): 55,
-    ("check", "add", "1", "x"): 60,
+    ("check", "add", "1", "x"): 61,  # ORCH-6741: orch.plainargs (cli's own parser code, shared with add-ons)
 }
 # Never loaded by an everyday local command: the relay and publish clients, crypto, web servers
 HEAVY = (

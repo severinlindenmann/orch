@@ -10,6 +10,8 @@ import re
 import sys
 from pathlib import Path
 
+from orch.plainargs import PlainParser
+
 TID_RE = re.compile(r"t_[a-z0-9]{6,16}")
 KEY_RE = re.compile(r"[A-Za-z0-9]{2,4}-[1-9][0-9]{0,8}")  # the shape of a core ticket key (DM1-12, any case)
 
@@ -142,9 +144,7 @@ def _hand_words(hand, text: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(
-        prog="orch focus", description="Focus: the live page of every helper session."
-    )
+    ap = PlainParser(prog="orch focus", description="Focus: the live page of every helper session.")
     ap.add_argument(
         "--dir", default=".", help="workspace folder (default: current, searched upwards for .orch/)"
     )

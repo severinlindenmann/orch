@@ -14,6 +14,8 @@ import sys
 import threading
 from pathlib import Path
 
+from orch.plainargs import PlainParser
+
 from . import api, store
 from .store import Refused
 
@@ -849,7 +851,7 @@ def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None)
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="orch personal")
+    ap = PlainParser(prog="orch personal")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
     sub = ap.add_subparsers(dest="cmd", required=True)
 

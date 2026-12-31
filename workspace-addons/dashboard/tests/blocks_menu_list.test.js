@@ -243,3 +243,10 @@ test('each list says which one it is, so a refresh without the list above it kee
   assert.deepEqual(keys([list('Pinned', [file(1)]), list('Shared', [file(2)])]), ['mlist:Pinned', 'mlist:Shared']);
   assert.deepEqual(keys([list('Shared', [file(2)])]), ['mlist:Shared']);
 });
+
+// ORCH-6741: on a phone the tag "Anyone with the link" left no room, and an app's Running / Stopped was cut away
+test('at phone width a row with a tag wraps its quiet line instead of cutting it', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(css, /\.mrow-line:has\(\.mrow-sub \.chip\)\{flex-wrap:wrap\}/);
+  assert.match(css, /\.mrow-line>\.mrow-sub:has\(\.chip\)\{flex-basis:100%;white-space:normal/);
+});
