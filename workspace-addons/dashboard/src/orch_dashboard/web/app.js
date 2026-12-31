@@ -1953,10 +1953,21 @@ else {
     const whenShown = fn => () => { if (document.visibilityState !== 'hidden') fn(); };
     let poll = setInterval(whenShown(refresh), 3000), pending;
     const cadence = up => { clearInterval(poll); poll = setInterval(whenShown(refresh), up ? 20000 : 3000); };
-    const comeBack = whenShown(() => { window.orchCameBack = true; refresh(); });
+    // ORCH-6800: coming back draws again with fresh lists of earlier sessions: the server gave a page nobody touched kept
+    // ones. The first click or key after a minute counts too: a page on a second screen is never hidden or picked again.
+    let lastHere = Date.now();
+    const comeBack = whenShown(() => {
+      lastHere = Date.now();
+      window.orchCameBack = true;
+      if (typeof startSessionsOld === 'function') { startSessionsOld(); oldChanged = true; }
+      refresh();
+    });
+    const here = () => { if (Date.now() - lastHere > 60000) comeBack(); else lastHere = Date.now(); };
+    document.addEventListener('click', here, true);
+    document.addEventListener('keydown', here, true);
     document.addEventListener('visibilitychange', comeBack);
     // its window picked again without having been hidden (a second screen): the same, not twice in a row
-    window.addEventListener?.('focus', () => { if (Date.now() - lastFetch > 2000) comeBack(); });
+    window.addEventListener?.('focus', () => { if (Date.now() - lastFetch > 2000 || Date.now() - lastHere > 60000) comeBack(); });
     if (typeof EventSource !== 'undefined') {
       const onRev = () => { clearTimeout(pending); pending = setTimeout(whenShown(refresh), 50); };
       sharedEvents(window, onRev, cadence);

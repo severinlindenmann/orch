@@ -5,7 +5,7 @@ on:
   workflow_call:
     inputs:
       systems:
-        description: "the machines, as a JSON list (ci.yml: a queue group only Windows, a push to develop only macOS, ORCH-6591)"
+        description: "the machines, as a JSON list (ci.yml: before a merge into develop only Windows, a push to develop only macOS, ORCH-6591, ORCH-6806)"
         type: string
         default: '["windows-latest", "macos-15"]'
 jobs:

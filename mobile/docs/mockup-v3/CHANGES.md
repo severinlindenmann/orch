@@ -347,3 +347,10 @@ Nothing new on a page; what was wrong now follows what the mockup already says.
   The icons in round buttons and at the start of a row stop growing with their button. Settings, Voice: a menu keeps its
   words on one line, under its name when both do not fit. New ticket by voice scrolls, so Edit shows the words.
 - **Result viewer:** Cancel takes the pins off a PDF too. "Details" is as large as a finger.
+
+## 31 Dec A group opens at its open question (ORCH-6821)
+
+Nothing new at the usual text sizes: the group opens at the open question, as the mockup already does.
+- **Largest letters** (the accessibility sizes, not drawn in the mockup): "Allow once", "Always" and "No" stand one under
+  the other, so no word breaks. The group opens with the question at the top, because the card is higher than the screen.
+- The whole button takes a tap, not only its word.

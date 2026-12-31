@@ -70,7 +70,7 @@ Reviewer points not taken:
 | orch-core proof/signing leftovers in the repo | Remove them (one clean-up PR) |
 | Relay and publish clients: add-ons or core? | Keep them in the core as optional built-ins, opt-in; agents see no trace of them until turned on (R1.1) |
 | Add-on stylesheets and the copied kit | Merge into the master design system and add the style lint |
-| Windows testing | CLI smoke on Windows + macOS on every PR touching workspace/add-ons; full run nightly |
+| Windows testing | CLI smoke on Windows on every PR touching workspace/add-ons, on macOS after every merge into develop; full run nightly |
 | Sharing agent context | Summary plus picked items with a preview; full ticket opt-in per send |
 | Incoming work from other workspaces | Data, never instructions; runs only after the receiver's allow |
 
