@@ -798,3 +798,19 @@ def test_a_command_looks_at_every_file(proj):
     ticketindex.rows(proj)
     p.write_text(p.read_text().replace("Monthly report", "Weekly report"))  # by hand, in place
     assert ticketindex.rows(proj)[0]["title"] == "Weekly report"
+
+
+def test_one_pass_works_the_orch_folder_out_once(proj, monkeypatch):
+    """A page build asks "is an answer's note needed" for every ticket it shows; each ask looked the orch
+    folder up again (ORCH-6800)."""
+    from orch import addons, sandbox_allow, startnote
+
+    asked, real = [], addons.home
+    monkeypatch.setattr(addons, "home", lambda *a: asked.append(1) or real(*a))
+    with ticketindex.reuse():
+        for _ in range(50):
+            assert startnote.shown_counts(proj) is False
+            assert sandbox_allow.allowed(proj, "t_abc123") == []
+    assert len(asked) == 1
+    startnote.shown_counts(proj)  # outside a pass: asked again, nothing is kept
+    assert len(asked) == 2
