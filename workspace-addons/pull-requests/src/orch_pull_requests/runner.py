@@ -3572,7 +3572,7 @@ def _says_merge(q: dict) -> bool:
 
 
 def approved_merges(root: Path) -> dict[str, dict] | None:
-    """{pull request key: {card, head, by, ticket}} for every pull request whose Merge card a person on this machine
+    """{pull request key: {card, head, by, ticket, at}} for every pull request whose Merge card a person on this machine
     answered Merge that did not merge it (ORCH-1118: their own pull request, which GitHub wants another login to
     approve): the queue may merge exactly that commit. The newest answer on a pull request's Merge cards decides:
     a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge, and at the
@@ -3623,6 +3623,7 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
                     "head": str(head),
                     "by": by,
                     "ticket": str(t.get("id") or ""),
+                    "at": at,
                 }
             heard(k, at, said)
     return {k: said for k, (_, said) in newest.items() if said}

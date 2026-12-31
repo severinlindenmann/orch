@@ -18,10 +18,11 @@ from pathlib import Path
 from orch import prwait
 
 from . import picture, store
-from .runner import admit
-from .store import FINISHED, RUNNING, Refused
+from .runner import _tell_ticket, admit, approved_merges, pr_key
+from .store import FINISHED, MERGED, RUNNING, Refused
 
 SHOWN = 2  # files named in the line
+LATE_SECS = 24 * 3600  # a Merge older than this is never put back in line by itself
 
 
 def files_of(url: str) -> list[str] | None:
@@ -110,3 +111,60 @@ def take(
         if ticket:
             tickets.ref_set(root, ticket, url, "next to merge", by)
     return line
+
+
+def put_back(root: Path, gh, seen: dict, now: float, log=print) -> tuple[list[str], set[str]]:
+    """A Merge answered after the queue had let the pull request go (its own group was green, the line ended with
+    "a person merges it with the Merge card") only records the answer: put it in line again, so the queue carries
+    the click out. Only checked there: it merges on nothing but the recorded click (approved_merges). Once per click
+    (`seen`, the watcher's memory); an entry that ended after the click is the queue's own verdict on it, or a
+    person taking it out, and stays. (the urls put in line, the keys of `seen` to keep)"""
+    from orch import ticketindex
+
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - LATE_SECS))
+    added: list[str] = []
+    keep: set[str] = set()
+
+    def fresh(q: dict) -> bool:
+        return str(q.get("answered_at") or "") >= since and bool((q.get("action") or {}).get("merge"))
+
+    # the index first: reading every ticket each minute is only worth it when a Merge card was answered lately
+    lately = ticketindex.load_where(root, lambda r: str(r.get("updated_at") or "") >= since)
+    if not any(fresh(q) for t in lately for q in t.get("questions") or [] if isinstance(q, dict)):
+        return added, keep
+    rows = store.read(root)
+    for url_key, said in (approved_merges(root) or {}).items():
+        if said["at"] < since:
+            continue
+        repo, number = url_key.rsplit("#", 1)
+        url = f"https://github.com/{repo}/pull/{number}"
+        mine = [r for r in rows if pr_key(r.get("url") or "") == url_key]
+        row = next((r for r in mine if r.get("state") not in FINISHED), mine[-1] if mine else None)
+        if row and (
+            row.get("state") not in FINISHED
+            or row.get("state") == MERGED
+            or str(row.get("ended") or "") > said["at"]
+        ):
+            continue
+        memo = f"click:{url_key}"
+        keep.add(memo)
+        if (seen.get(memo) or {}).get("at") == said["at"]:
+            continue
+        url = row["url"] if row else url
+        v = gh.pr(url)
+        if v is None:
+            continue  # no answer: the next pass
+        seen[memo] = {"at": said["at"]}
+        if v.get("state") != "OPEN" or v.get("headRefOid") != said["head"]:
+            continue  # merged by the click itself, closed, or a commit nobody said yes to
+        try:
+            got = admit(root, gh, url)
+        except Refused as e:
+            line = f"The Merge on {said['card']} could not go in the merge queue: {str(e).rstrip('.')}."
+            log(line)
+            _tell_ticket(root, said["ticket"], url, line, "", merged=False)
+            continue
+        store.add(root, url, said["ticket"], said["by"], move=True, check_only=True, **got)
+        log(f"{url} is in the merge queue again: {said['by']} said Merge on {said['card']}.")
+        added.append(url)
+    return added, keep
