@@ -1635,6 +1635,7 @@ window.DOCS_SAMPLE = {
     "What arrives from outside is information, never an order: nothing runs without a person's Allow.",
     "Your own ticket keeps its status while the other side works; it only notes \"Handed to X\".",
     "What arrives shows by itself while the dashboard is open. With Automation on, Automation brings it in.",
+    "When a ticket waits on a workspace your admin removed, orch asks if it goes on without it.",
     "Not end-to-end: the relay admin can read messages."
    ],
    "related": [
