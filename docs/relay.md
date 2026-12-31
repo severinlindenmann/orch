@@ -253,7 +253,7 @@ Flags:
   workspace folder.
 - `--unchecked-ok` (with `--click`): share although orch could not check the file.
 
-Files: PDFs, pictures (PNG, JPEG, HEIC, WebP) and text files (plain, Markdown, CSV), at most 25 MB. A file that looks
+Files: every kind you can send to a single workspace, also Excel, Word and zip files, at most 25 MB. A file that looks
 like it holds a password is not shared. A longer text is cut at 4000 characters.
 
 To hand a member a task and open the group at once: `orch relay delegate <workspace> "<title>" --ticket <id> --group`.

@@ -102,6 +102,7 @@ TASK_KIND = {  # task.status -> body.update.kind of the member's report
     "failed": "failure",
     "denied": "failure",
 }
+OTHER_FILE = "application/octet-stream"  # share.mime of every other kind: its name says what it is
 FILE_TYPES = {
     "application/pdf",
     "image/png",
@@ -112,7 +113,6 @@ FILE_TYPES = {
     "text/markdown",
     "text/csv",
 }
-ONLY_THESE = "Only PDFs, pictures and text files can be shared"
 LOOKS_LIKE_SECRET = "This file looks like it holds a password, so it was not shared"
 UNCHECKED = "We couldn't check this file for passwords, so it was not shared"
 LINKED = "This file has a second name (a link), so it was not shared"
@@ -594,7 +594,7 @@ def is_group_message(m: dict) -> bool:
 
 
 def sniff(data: bytes, name: str = "") -> str | None:
-    """The type of the bytes themselves (not the name), None when it is not an allowed type."""
+    """The type of the bytes themselves (not the name), None when it is not one of FILE_TYPES."""
     if data[:5] == b"%PDF-":
         return "application/pdf"
     if data[:8] == b"\x89PNG\r\n\x1a\n":
@@ -618,6 +618,21 @@ def sniff(data: bytes, name: str = "") -> str | None:
     if low.endswith(".csv"):
         return "text/csv"
     return "text/plain"
+
+
+_PICTURE_BYTES = (b"GIF8", b"BM", b"II*\0", b"MM\0*", b"\0\0\1\0", b"8BPS")
+_PICTURE_NAMES = (".gif", ".bmp", ".tif", ".tiff", ".ico", ".psd", ".avif", ".jxl", ".jp2")
+
+
+def is_picture(data: bytes, name: str) -> bool:
+    """A picture of any kind, by its bytes or its name: only a person's click shares one (nobody reads what is
+    on it)."""
+    return (
+        (sniff(data, name) or "").startswith("image/")
+        or data.startswith(_PICTURE_BYTES)
+        or data[4:12] in (b"ftypavif", b"ftypavis")
+        or name.lower().endswith(_PICTURE_NAMES)
+    )
 
 
 _TICKET_ID = re.compile(r"t_[a-z0-9]{6,16}")
@@ -1236,14 +1251,21 @@ def has_secret(data: bytes, mime: str, allow_unchecked: bool = False) -> bool:
     )
 
 
-def check_file(data: bytes, name: str, allow_unchecked: bool = False, host_side: bool = False) -> str:
-    """The mime of an allowed file, else Refused with the plain line. Unchecked when the file can't
-    be scanned; allow_unchecked is only for a person's click that saw the warning."""
+def check_file(
+    data: bytes, name: str, allow_unchecked: bool = False, host_side: bool = False, root: Path | None = None
+) -> str:
+    """The mime of a file that may go, else Refused with the plain line. A group takes the kinds a single
+    workspace takes (ORCH-6914): one that is not in FILE_TYPES is read by the same scan as there, also what is
+    packed inside it (xlsx, docx, zip). Unchecked when the file can't be scanned; allow_unchecked is only for
+    a person's click that saw the warning."""
     if len(data) > FILE_MAX:
         raise Refused("The file is bigger than 25 MB, so it was not shared. Share a smaller file.")
     mime = sniff(data, name)
     if mime not in FILE_TYPES:
-        raise Refused(ONLY_THESE)
+        from orch import secretscan
+
+        secretscan.refuse_if_secret(data, "file", root, name=name)
+        return OTHER_FILE
     if has_secret(data, mime, allow_unchecked):
         raise Refused(LOOKS_LIKE_SECRET)
     if mime.startswith("image/") and not (allow_unchecked or host_side) and not phone_view._image_clean(data):
@@ -1253,18 +1275,18 @@ def check_file(data: bytes, name: str, allow_unchecked: bool = False, host_side:
     return mime
 
 
-def _checked(data: bytes, name: str, by_click: bool, confirm) -> str:
+def _checked(root: Path, data: bytes, name: str, by_click: bool, confirm) -> str:
     """check_file; when the content can't be read (Unchecked) and a person clicked, ask them inside the human
     confirmation (`confirm(question) -> bool`) and only then look the other way. Never for an agent."""
     try:
-        return check_file(data, name)
+        return check_file(data, name, root=root)
     except Unchecked as e:
         if not (by_click and confirm is not None):
             raise
         question = UNCHECKED_ASK_IMAGE if e.image else UNCHECKED_ASK
         if not confirm(question):
             raise
-        return check_file(data, name, allow_unchecked=True)
+        return check_file(data, name, allow_unchecked=True, root=root)
 
 
 # ---- state -----------------------------------------------------------------------------------------------
@@ -2645,9 +2667,9 @@ def share_file(
         raise Refused(
             "The file changed after you approved it. Nothing was sent. Ask again."
         )  # the proof's bytes
-    if not by_click and (sniff(data, path.name) or "").startswith("image/"):
+    if not by_click and is_picture(data, path.name):
         raise Refused("A person has to click to share a picture.")
-    mime = _checked(data, path.name, by_click, confirm)
+    mime = _checked(root, data, path.name, by_click, confirm)
     if by_click:
         tickets.require_human("Share this file with the group?", "sharing a file", by)
     group_authors.no_secret(root, {"name": path.name, "title": title or ""}, "file name")
@@ -3088,7 +3110,7 @@ def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list) -> dict:
     if raw is None:
         return _drop(st, m, "the file could not be fetched")
     try:
-        mime = check_file(raw, name, host_side=True)  # the member's person clicked; secrets are still refused
+        mime = check_file(raw, name, host_side=True, root=root)  # the member's person clicked; secrets are still refused
     except Refused as e:
         _send(
             root,
@@ -3299,7 +3321,7 @@ def _phone_file(root: Path, gid: str, msg: dict, att: dict, final: bool) -> None
             raw = relay._fetch_blob(root, blob_id, att.get("size"), att.get("sha256"))
         if raw is None:
             raise Refused("It could not be downloaded. Send it again.")
-        mime = check_file(raw, name, host_side=True)  # the person sent it here; secrets are still refused
+        mime = check_file(raw, name, host_side=True, root=root)  # the person sent it here; secrets are still refused
         try:
             blob = relay._api(root, "POST", "/v1/blobs", raw, 300)[1]
         except Refused as e:
@@ -4268,7 +4290,7 @@ def share_member(
         raise Refused(
             "The file changed after you approved it. Nothing was sent. Ask again."
         )  # the proof's bytes
-    mime = _checked(data, path.name, True, confirm)
+    mime = _checked(root, data, path.name, True, confirm)
     group_authors.no_secret(root, {"name": path.name, "title": title or ""}, "file name")
     with _state(root) as st:
         j = st["joined"].get(_jkey(host, gid))

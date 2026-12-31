@@ -264,9 +264,12 @@ person clicks "Share with group" on an artifact. Nothing is shared automatically
 - `ticket_view` and `shared_files` never go to `ws_` receivers; the host ignores them from members. A removed member
   keeps the files it already fetched (the Members sheet says so).
 - **URL artifacts** (link, html, pr, commit) are shared as text in the message; no card in v1.
-- **Limits**: ≤ 25 MB per file (the phone limit), ≤ 10 files per message, types by checked bytes:
-  `application/pdf`, `image/png`, `image/jpeg`, `image/heic`, `image/webp`, `text/plain`, `text/markdown`, `text/csv`.
-  Anything else is refused with a plain line ("Only PDFs, pictures and text files can be shared").
+- **Limits**: ≤ 25 MB per file (the phone limit), ≤ 10 files per message. A group takes **the kinds of file a single
+  workspace takes** (ORCH-6914), so also spreadsheets, documents and zip files. `share.mime` by checked bytes:
+  `application/pdf`, `image/png`, `image/jpeg`, `image/heic`, `image/webp`, `text/plain`, `text/markdown`, `text/csv`,
+  else `application/octet-stream`. Such a file is read by the scan of a send to one workspace, also what is packed
+  inside it; a picture of any kind still needs a person's click. A host with an older orch refuses the other kinds
+  with a plain line ("Only PDFs, pictures and text files can be shared"); an older member takes them.
 - **These rules apply to every sender, host and members alike.**
 - **No secrets**: never files from `.orch/secrets/`, `.env*`, key or token files, the agent's config, checked on the
   real path (symlinks resolved). All text fields (`text`, `answer`, `summary`, `question`, `checklist`, `title`,
@@ -492,7 +495,7 @@ last-minute counts). `expect.group_text` = whether a phone text joins the group 
 | `valid-member-ack-task` | member status queued → working, delegate checked |
 | `valid-fanout-member-text` / `valid-fanout-phones-quiet` | host copies with fan-out ids (workspace and `phones`) |
 | `valid-member-answer`, `valid-info-question-to-member` | answers flow back; `question_kind: info` |
-| `valid-shared-ticket-to-member`, `valid-file-share-to-member`, `valid-phone-copy-with-file` | ticket card and artifacts |
+| `valid-shared-ticket-to-member`, `valid-file-share-to-member`, `valid-file-spreadsheet-to-member`, `valid-phone-copy-with-file` | ticket card and artifacts |
 | `valid-phone-text-optin-reply`, `valid-phone-text-no-optin-stays-private` | G8 (F13) |
 | `valid-same-id-other-host-is-a-separate-group`, `invalid-duplicate-origin-same-group-key` | G7: key `(host, id)`; duplicate on `(host, id, origin.id)` |
 | `valid-unknown-phone-shown-other-phone`, `valid-own-phone-shown-you`, `invalid-origin-phone-not-paired-to-host` | G4: "You" vs "Other phone"; host-paired `ph_` only |

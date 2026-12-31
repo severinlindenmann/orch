@@ -5,11 +5,13 @@ other workspaces are fake peers: what they send is put into the relay inbox, wha
 from `rel.sent` and checked against the contract (schemas + rules) every time."""
 
 import hashlib
+import io
 import json
 import os
 import re
 import sys
 import unicodedata
+import zipfile
 
 import pytest
 from conftest import CONTRACTS
@@ -604,6 +606,15 @@ PNG = bytes.fromhex(
 )
 
 
+def sheet_bytes(cell="Lamp, 42 CHF"):
+    """A small Excel file as a program writes it: a zip, so its bytes are not text."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("xl/sharedStrings.xml", f"<sst><si><t>{cell}</t></si></sst>")
+    return out.getvalue()
+
+
 def with_file(rel, m, name, data, blob="b_phonefile0000001", kind="file"):
     rel.blobs[blob] = data
     m["body"].setdefault("attachments", []).append(
@@ -670,7 +681,7 @@ def test_a_private_note_keeps_its_file_private(proj, run, rel, grp):
 @pytest.mark.parametrize(
     "name,data,why",
     [
-        ("plan.zip", b"PK\x03\x04" + bytes(200), "Only PDFs, pictures and text files"),
+        ("keys.xlsx", sheet_bytes("ghp_" + "a1B2c3D4e5" * 4), "in a file inside it"),
         ("notes.txt", b"password = supersecretvalue\n", "looks like it holds a password"),
         ("film.txt", b"a" * 2000, "bigger than 25 MB"),
     ],
@@ -1096,8 +1107,9 @@ def test_share_a_pdf_with_members_and_phones(proj, run, rel, host):
 @pytest.mark.parametrize(
     "name,data,line",
     [
-        ("notes.exe", b"MZ\x90\x00\x03\x00\x00\x00", "Only PDFs, pictures and text files"),
-        ("data.bin", b"\x00\x01\x02\x03" * 100, "Only PDFs, pictures and text files"),
+        ("prices.xlsx", sheet_bytes("ghp_" + "a1B2c3D4e5" * 4), "in a file inside it"),
+        ("photo.gif", b"GIF89a" + bytes(40), "A person has to click to share a picture"),
+        ("photo.tiff", b"II*\0" + bytes(40), "A person has to click to share a picture"),
         ("note.txt", b"my password: hunter2hunter2\n", "looks like it holds a password"),
         ("note2.txt", b"key ghp_" + b"a" * 30, "looks like it holds a password"),
         (
@@ -1117,6 +1129,29 @@ def test_refused_files(proj, run, rel, host, name, data, line):
     code, _, err = run("relay", "group", "share", host, str(f))
     assert code != 0 and line in err
     assert not sent(rel, type="file") and not rel.blobs
+
+
+def test_an_excel_file_goes_to_the_group_as_to_one_workspace(proj, run, rel, host):
+    """ORCH-6914: a group takes the kinds of file a single workspace takes."""
+    run("relay", "group", "add", host, HOME)
+    f = proj / "Price list.xlsx"
+    f.write_bytes(sheet_bytes())
+    rel.sent.clear()
+    assert run("relay", "group", "share", host, str(f))[0] == 0
+    fm = sent(rel, to=HOME, type="file")[0]["body"]
+    assert fm["share"]["kind"] == "file" and fm["share"]["mime"] == cg.OTHER_FILE
+    assert rel.blobs[fm["blob_id"]] == sheet_bytes()
+    pm = sent(rel, to="phones")[0]["body"]
+    assert fm["blob_id"] in {a["blob_id"] for a in pm["ticket_view"]["attachments"] if a["kind"] == "file"}
+    all_contract_clean(rel)
+
+
+def test_a_phones_excel_file_reaches_every_member(proj, run, rel, grp):
+    host, gid, d = grp
+    copy = group_copy(run, rel, host)
+    inbox(run, rel, with_file(rel, phone_text("The prices", copy, host), "prices.xlsx", sheet_bytes()))
+    assert [x["body"]["name"] for x in sent(rel, type="file")] == ["prices.xlsx"] * 2
+    all_contract_clean(rel)
 
 
 def test_secret_folder_and_symlink_are_refused(proj, run, rel, host):
