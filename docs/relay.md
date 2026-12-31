@@ -350,8 +350,13 @@ Cards asked before this keep their words: Work on it = Do it; No, just answer th
 only, so that answer also waits for Send. A phone's Discard from an older app still closes the question and tells
 nobody.
 
-**The asking ticket shows one state**: Waiting for an OK in <workspace>, Accepted, not started yet, Working, Answered,
-Done, Declined or Could not be delivered (history, `orch ticket show` and the conversation). Working comes only once a
+**Do it starts the helper at once** (ORCH-6913), on the computer the answer was given on, with or without Automation:
+the same start rules, limits and Pause as any helper start. That is so for a request, a handed-over task and Go on. When
+no helper may start now, the ticket says why and the request keeps waiting for the next helper that reads it.
+
+**The asking ticket shows one state**: Waiting for an OK in <workspace>, Accepted, not started yet, Working in
+<workspace>, Answered, Done, Declined or Could not be delivered (history, `orch ticket show` and the conversation), for
+a request and, since ORCH-6913, for a handed-over task. Working comes only once a
 helper there has read the request (ORCH-6311): until then a yes, by the person or by their rule, reads Accepted. It
 comes from `body.request_state` (contracts/relay-api.md, "Where a request stands"). An older workspace on either side sends and shows no state: the
 texts still arrive and the lines stay as before (On their ticket, Delivered).

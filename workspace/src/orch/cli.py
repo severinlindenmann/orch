@@ -2307,6 +2307,13 @@ def _run_answer(args: argparse.Namespace, root: Path) -> None:
         expected_question_digest=shown_digest,
         person=person,
     )
+    applied = False
+    if q.get("kind") == "relay:allow" and args.via in (None, "cli") and _person_at_terminal():
+        # ORCH-2530: a person answered the card at a terminal: applied now, in their own process, so the
+        # allow that goes back is theirs (a later pass has no terminal, and an allow it sends for a CLI
+        # answer is a helper's, which the other workspace refuses). First, for pass_answer starts such a pass.
+        with contextlib.suppress(Refused, OSError):
+            applied = bool(relay.apply_allow_answers(root))
     with contextlib.suppress(Refused):  # the answer is saved; a busy run only delays it reaching the agent
         runs_live.pass_answer(root, t["id"], q, who, wait=False)
     if q.get("kind") == "relay:answer" or (
@@ -2335,14 +2342,8 @@ def _run_answer(args: argparse.Namespace, root: Path) -> None:
         )
         if line:
             note = f"{line}\n{note}" if note else line
-    if q.get("kind") == "relay:allow" and args.via in (None, "cli") and _person_at_terminal():
-        # ORCH-2530: a person answered the card at a terminal: applied now, in their own process, so the
-        # allow that goes back is theirs (the later automation pass has no terminal, and an allow it sends
-        # for a CLI answer is a helper's, which the other workspace refuses). Answers from the dashboard
-        # or a phone are applied by the next relay pass, as before.
-        with contextlib.suppress(Refused, OSError):
-            if relay.apply_allow_answers(root):
-                note = None
+    if applied:
+        note = None
     _out(
         args,
         history.shown_item(root, t, "questions", q),

@@ -2037,7 +2037,7 @@ function ticketAskedThere(t) {
   const rows = array(t.ext?.relay?.sent_states).filter(x => x && typeof x === 'object' && x.state).slice(-3).reverse();
   return rows.length ? h('section', {className:'card stack', 'data-key':'asked-there'}, rows.map(x => h('div', {className:'row between'},
     h('span', {}, 'Asked ' + clean(x.to) + (x.said ? ': ' + cutLine(x.said, 100) : '')),
-    h('span', {className:'badge ' + (x.state === 'Declined' ? 'paused' : x.state === 'Working' ? 'working' : x.tone === 'warn' ? 'needs' : 'done')}, clean(x.state))))) : null;
+    h('span', {className:'badge ' + (x.state === 'Declined' ? 'paused' : /^Working( in |$)/.test(x.state) ? 'working' : x.tone === 'warn' ? 'needs' : 'done')}, clean(x.state))))) : null;
 }
 const reasonOpen = new Set();  // ticket ids whose "Add a reason" was opened
 // The other side of it: a request declined here says what they were told, and takes one line as the reason.

@@ -530,14 +530,14 @@ def _pickups_path(root: Path) -> Path:
     return root.joinpath(".orch", *PICKUPS)
 
 
-def pickups(root: Path, waiting: bool = False) -> list[dict]:
+def pickups(root: Path, waiting: bool = False, tasks: bool = False) -> list[dict]:
     """Texts from other workspaces orch passed on, newest last: {id, from, ticket, general, at, run, ...}.
-    waiting: only those no helper run has taken yet."""
+    waiting: only those no helper run has taken yet. tasks: also the tasks they handed over (toread)."""
     data = net.read_json(_pickups_path(root), {})
     rows = [
         {"id": k, **v}
         for k, v in (data.items() if isinstance(data, dict) else [])
-        if isinstance(v, dict) and isinstance(v.get("ticket"), str) and not v.get("shadow")
+        if isinstance(v, dict) and isinstance(v.get("ticket"), str) and (tasks or not v.get("shadow"))
     ]
     return [
         r for r in rows if not waiting or not r.get("run") and not r.get("not_started") and not r.get("hold")

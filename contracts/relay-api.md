@@ -159,6 +159,10 @@ answer). The receiver of a state takes it only from the workspace it sent that m
 never goes back from answered, done or declined to working or accepted, nor from working to accepted. It is data (R3.2): it changes what the asking ticket
 says, nothing else. Unknown to an older orch: ignored.
 
+Since ORCH-6913 the same states, on the same messages, also come for a `delegate` or `start` from a workspace (not for a
+task of a group): `waiting` on the receipt while it waits for their person, then `accepted`, `working`, `done` and
+`declined`. An older receiver sends none for a task and the sender shows the lines as before.
+
 `body.request_card` on a `question` to the phones (ORCH-6261; since ORCH-6254 also a handed-over task, options `Do it`, `Decline`, and the question where a talk waits, `Go on`, `Stop here`): `{title, said?, more?, first?, whole?, cut?, notes: {option: what it does}}`, for
 another workspace's request (options `Do it`, `Answer only`, `Decline`) and for the answer that
 waits for Send (options `Send`, `Decline`; `notes.Send` marks it). A v2 request carries it in `body.request_card`. A
