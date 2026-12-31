@@ -33,6 +33,12 @@ function liveEndModel(s) {
     endOp:kind ? ['session.end', liveEndSessionArgs(kind, s)] : ['run.stop', {ticket:s.id}],
     startOp:kind ? ['session.new', liveEndSessionArgs(kind, s)] : ['run.start', {ticket:s.id}]};
 }
+// ORCH-6911: the message box of this session shows Stop in place of Send: the helper writes now. Not while it waits
+// for an answer or a login, and not for a claim made by hand (no process of orch's to stop).
+function liveEndWriting(s, run) {
+  const m = liveEndModel(s);
+  return m.stop && !m.login && s.status === 'working' && run?.claim?.hand !== true;
+}
 // {kind} for the first (or only) one; {kind, session:id} for Plain terminal 2, Empty helper 3 ... (GET /api/sessions
 // gives number), so End never reaches number 1 by mistake.
 function liveEndSessionArgs(kind, s) {
@@ -68,7 +74,7 @@ function liveQuietWord(seconds) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {LIVE_END_KINDS, LIVE_END_IDLE_STOP, liveEndLogin, liveEndModel, liveEndSessionArgs, liveEndWords, liveEndIdleText, liveQuietWord, liveFailText};
+  module.exports = {LIVE_END_KINDS, LIVE_END_IDLE_STOP, liveEndLogin, liveEndModel, liveEndWriting, liveEndSessionArgs, liveEndWords, liveEndIdleText, liveQuietWord, liveFailText};
 } else {
   // --- the page ---
   // One menu at a time, wherever it is: 'pane:<id>', 'tile:<id>' or 'bar:<id>'; ask = the End question shows.
@@ -187,6 +193,14 @@ if (typeof module === 'object' && module.exports) {
     else await liveEndDo(id, what, m);
     liveEndRepaint();
   }, true);
+  // Stop in a message box (kit composer onStop), the same in every chat: what the helper does now ends, the words in the
+  // box stay. boxWriting: whether the box of this session shows it.
+  window.boxWriting = id => !snapshot && liveEndWriting(liveEndSession(id), state?.runs?.[id]);
+  window.boxStop = async id => {
+    const r = await act('run.interrupt', {ticket:id}, {quiet:true, press:false});
+    if (r.ok) await window.LiveSessions?.refresh?.();
+    return r.ok ? {ok:true} : {ok:false, text:liveFailText(r.text, 'Could not stop the helper. Try again.')};
+  };
   // Some helper tools keep no conversation: then History is empty, and the words after End do not send the person there.
   async function liveEndKept(id) {
     try { const r = await fetch('/api/sessions/' + encodeURIComponent(id)); return r.ok && ((await r.json()).sessions || []).length > 0; } catch (_) { return false; }

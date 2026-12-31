@@ -48,6 +48,18 @@ def by_person(rec: dict) -> bool:
     return live.get("state") == "idle" and bool(live.get("since")) and rec.get("stopped_since") == live["since"]
 
 
+def stopped_at(root: Path, tid: str) -> str | None:
+    """When a person stopped this helper, while nothing new began since. None: it works, or was not stopped."""
+    rec = runs.read(root, tid)
+    if rec:
+        return rec["stopped_since"] if by_person(rec) else None
+    if not runs_live.person_stopped(root, tid):
+        return None
+    with contextlib.suppress(OSError):
+        return runs._iso(runs_live._held_path(root, tid).stat().st_mtime)
+    return None
+
+
 def _one_step(root: Path, rec: dict) -> bool:
     """The stop key reaches what the person means: the tool has one, is up, and read its task (`submit`: orch
     typed a notice that was not taken yet, the wrapper would press Enter for it again)."""

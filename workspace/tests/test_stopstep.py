@@ -94,8 +94,10 @@ def test_a_stopped_chat_answer_leaves_the_helper_free_for_the_next_message(proj,
     now = runs.read(proj, gid)
     assert now["run"] == rec["run"] and now["live"]["state"] == "idle"  # the session stays, at its prompt
     assert not chat._helper_busy(proj, gid) and stopstep.by_person(now)
+    assert chat.status(proj)["stopped_at"] == now["live"]["since"]
     runs.pending_add(proj, gid, "human:t", "message", "Something else")
     assert runs_live.deliver(proj, gid) == 1  # the next message goes in
+    assert chat.status(proj)["stopped_at"] is None  # and the helper is at work again
 
 
 @_tmux
