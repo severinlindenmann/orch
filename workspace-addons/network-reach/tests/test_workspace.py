@@ -128,6 +128,17 @@ def test_from_the_written_ok_to_the_output_on_the_ticket(world):
         macheld.refuse_if_held(world.root, b"42\n")
 
 
+def test_status_tells_whether_a_command_ended_with_an_error(world):
+    """ORCH-6916: the page Computers said Done in green for a command that failed."""
+    c, tid = world.customer(), world.ticket()
+    ws.allow(world.root, tid, None, 7, "Anna")
+    world.run(c, tid, "true")
+    world.box.outcome["exit"] = 2
+    world.run(c, tid, "ls /archive")
+    ended = {r["command"]: (r["state"], r["exit"]) for r in cli._status(world.root)["commands"]}
+    assert ended == {"true": ("done", 0), "ls /archive": ("done", 2)}
+
+
 def test_without_the_ok_or_the_allow_nothing_leaves(world):
     c, tid = world.customer(), world.ticket()
     sent = len(world.fake.posts)

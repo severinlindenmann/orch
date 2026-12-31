@@ -76,6 +76,19 @@ test('no answer says that it is not known whether the command ran, and nothing o
   assert.doesNotMatch(await page({customers:[OK], commands:[{...run('done'), customer:'Other'}]}).draw(), /ls \/archive/, 'another customer’s command');
 });
 
+test('a command that ended with an error is Failed, never Done (ORCH-6916)', async () => {
+  const run = more => ({id:'rq_1', ticket:'t_abc123', key:'ORCH-7', customer:'Muster AG', command:'ls /archive', at_ms:1.79e12, state:'done', ...more});
+  const says = async more => page({customers:[OK], commands:[run(more)]}).draw();
+  const bad = await says({exit:2});
+  assert.match(bad, /ORCH-7 · it ended with an error Failed/);
+  assert.doesNotMatch(bad, /Done/);
+  for (const well of [{exit:0}, {exit:null}, {}]) {  // {}: an add-on from before this told no number
+    const t = await says(well);
+    assert.match(t, /ORCH-7 Done/);
+    assert.doesNotMatch(t, /Failed|error/);
+  }
+});
+
 test('a ticket shows who allowed it and when it ends at the latest', async () => {
   const t = await page({customers:[OK], allowed:[{ticket:'t_abc123', key:'ORCH-7', title:'Check the export', customer:'Muster AG', by:'Severin', ends_ms:1.79e12}]}).draw();
   assert.match(t, /ORCH-7 Check the export Allowed by Severin\. Ends when the ticket is done, time .* at the latest\. End now/);

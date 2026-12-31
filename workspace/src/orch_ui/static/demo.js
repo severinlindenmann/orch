@@ -17,6 +17,9 @@
         ['Not included', ['Payments, customer accounts']], ['Unsure', ["Bookings go to Anna's calendar"]]],
       more: [['Tasks', ['Booking form and free times (builder)']], ['Time limit', ['2 hours 30 minutes']], ['Goes live', ['Merges the reviewed page (undo: A revert task)']]]},
       options: [{text: 'Start', primary: true}, {text: 'Edit'}, {text: 'Not now'}]},
+    {label: 'A stop as a list of facts, with a choice that asks for words (a Factory stop, ORCH-6916)', title: 'Send the flyer to the printer?', text: '',
+      facts: {warn: 'This cannot be undone.', asks: true, rows: [['Ship it', ['Sends the flyer to the printer']], ['Undo', ['Call the printer before noon']], ['Checked', ['Spelling, Prices']]]},
+      options: [{text: 'Ship it'}, {text: 'Send back', ask: {label: 'What should change? You can leave it empty.', prefix: 'Send back: '}}]},
     {label: 'Long answers', title: 'Who should receive the invoice summary?', text: 'Task: Share the export. Some invoices include private customer details.', options: [
       {text: 'Send only to the finance team, with customer details included for reconciliation.', suggested: true},
       {text: 'Share with all team leads, with customer names and email addresses removed.'},

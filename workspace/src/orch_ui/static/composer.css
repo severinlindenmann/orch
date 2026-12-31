@@ -53,6 +53,9 @@
 .composer-box p{margin:0}
 @media(max-width:600px){.composer-box .composer-keys{display:none}}
 
+/* Stop in place of Send while the helper writes (ORCH-6911): the filled square of every player */
+[data-composer-stop] .ic{fill:currentColor}
+
 [data-delivery][data-state=sending]::before{content:'';display:inline-block;width:.6em;height:.6em;margin-right:.5em;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:composer-spin .8s linear infinite;vertical-align:-.05em}
 [data-delivery][data-state=sent]{color:var(--success);animation:composer-fade var(--dur-slow) ease-out}
 @keyframes composer-spin{to{transform:rotate(360deg)}}
