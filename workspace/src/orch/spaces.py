@@ -251,6 +251,11 @@ def problems(doc) -> list[str]:
         out.append("line is not a list of tickets waiting for a free helper")
     if not isinstance(doc.get("log"), list):
         out.append("log is not a list")
+    off = doc.get("folder_off", [])
+    if not isinstance(off, list) or not all(isinstance(n, str) for n in off):
+        out.append("folder_off is not a list of skill names")
+    if not isinstance(doc.get("folder", ""), str):
+        out.append("folder is not text")
     return out
 
 
