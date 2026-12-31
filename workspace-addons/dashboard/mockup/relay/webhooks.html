@@ -17,10 +17,10 @@
 /* Webhooks "list with drawers": one list with filter and search; every webhook row is a drawer, open by
    default, with its last 3 calls in the Rule changes timeline's call-row look. Show more adds the rest; a call opens in place. */
 (()=>{const {el,esc,ic}=WH;const P=new URLSearchParams(location.search);
-/* one webhook a helper just made, so the "No calls yet" state is on the page (this mockup only) */
-WH.hooks.push({id:'shop',dir:'in',name:'Shop orders',from:'Online shop',icon:'box',kind:'every',check:true,key:'ORCH-4588',title:'Pack new shop orders',made:'today',calls:0,state:'active',week:[0,0,0,0,0,0,0]});
-/* newest event first, coming in and going out together; one with no calls in the 3 days after them, one with no calls yet last */
-const rank=it=>{const i=WH.calls.findIndex(c=>c.hook===it.id);return i>=0?i:WH.c30(it)?1000:2000};
+/* one webhook a helper just made, marked New (the open page finds it within a few seconds, ORCH-6918), so the "No calls yet" state is on the page (this mockup only) */
+WH.hooks.push({id:'shop',dir:'in',name:'Shop orders',from:'Online shop',icon:'box',kind:'every',check:true,key:'ORCH-4588',title:'Pack new shop orders',made:'today',fresh:true,calls:0,state:'active',week:[0,0,0,0,0,0,0]});
+/* newest event first, coming in and going out together; one with no calls in the 3 days after them, one with no calls yet last; one made just now first */
+const rank=it=>{if(it.fresh)return -1;const i=WH.calls.findIndex(c=>c.hook===it.id);return i>=0?i:WH.c30(it)?1000:2000};
 const sorted=()=>WH.all().slice().sort((a,b)=>rank(a)-rank(b));
 /* only the top two start open (?open=a,b picks others for a picture) */
 let filter='all',q='';const opened=new Set(P.get('open')?P.get('open').split(','):sorted().slice(0,2).map(it=>it.id));if(P.get('more'))opened.add(P.get('more'));
@@ -35,7 +35,7 @@ function callRow(c){
  return '<details class="rlog-item'+(isProb(c)?'':' rlog-did')+'" data-call="'+c.id+'"'+(c.did==='held'?' data-who="person"':'')+(openCalls.has(c.id)?' open':'')+'><summary><span class="rlog-dot" aria-hidden="true"></span><span class="meta">'+WH.when(c)+'</span><span class="rlog-what">'+(c.dir==='out'?WH.whatLine(c):WH.did(c)+(c.file?' · '+esc(c.file):''))+'</span>'+WH.checkBadge(c)+'<span class="rlog-who">'+(c.dir==='out'?'':c.size)+'</span><span class="chev" aria-hidden="true"></span></summary>'
   +'<div class="rlog-more">'+WH.callFacts(c)+(c.did==='held'?'<div class="rlog-acts"><span class="row">'+WH.heldActs(c)+'</span></div>':'')+'</div></details>'}
 function item(it){const calls=WH.callsOf(it.id),open=opened.has(it.id),all=more.has(it.id),shown=all?calls:calls.slice(0,3),s=el('section','card wh-item');s.setAttribute('aria-label',it.name);
- s.innerHTML='<header class="wh-head" data-toggle="'+it.id+'"><button type="button" class="wh-tog" aria-expanded="'+open+'" aria-controls="drawer-'+it.id+'"><span class="chev" aria-hidden="true"></span>'+WH.dirTile(it)+'<span class="wh-tog-t"><strong>'+esc(it.name)+'</strong><span class="meta">'+WH.dirWord(it)+' · '+(rank(it)<1000?(it.dir==='out'?'last delivery ':'last call ')+WH.lastLow(it):it.state==='off'?'turned off on '+it.offOn:'no calls yet')+'</span></span></button>'
+ s.innerHTML='<header class="wh-head" data-toggle="'+it.id+'"><button type="button" class="wh-tog" aria-expanded="'+open+'" aria-controls="drawer-'+it.id+'"><span class="chev" aria-hidden="true"></span>'+WH.dirTile(it)+'<span class="wh-tog-t"><strong>'+esc(it.name)+'</strong><span class="meta">'+WH.dirWord(it)+' · '+(!it.fresh&&rank(it)<1000?(it.dir==='out'?'last delivery ':'last call ')+WH.lastLow(it):it.state==='off'?'turned off on '+it.offOn:it.fresh?'made just now':'no calls yet')+'</span></span></button>'
   +'<div class="wh-goes">'+goes(it)+'<span class="meta">'+(it.dir==='in'&&it.kind!=='every'?WH.kindShort(it)+' · ':'')+WH.counts(it)+'</span></div>'+WH.stateBadge(it)+'<div class="wh-acts">'+acts(it)+'</div></header>'
   +'<div class="wh-drawer" id="drawer-'+it.id+'"'+(open?'':' hidden')+'>'
   +(calls.length?shown.map(callRow).join('')+(calls.length>3?'<div class="wh-more-row"><button type="button" class="btn ghost sm" data-more="'+it.id+'">'+(all?'Show less':'Show more ('+(calls.length-3)+' more in 3 days)')+'</button></div>':'')

@@ -287,9 +287,11 @@ def _save(computers: list[dict]) -> None:
 def add(raw: dict) -> dict:
     c = clean_entry(raw)
     have, _ = load()
-    if len(have) >= MAX_COMPUTERS and all(x["name"] != c["name"] for x in have):
+    if any(x["name"] == c["name"] for x in have):  # ORCH-6918: never over the address of another one
+        raise ValueError(f"{c['name']} is on the list already. Pick another name or remove it first.")
+    if len(have) >= MAX_COMPUTERS:
         raise ValueError(f"At most {MAX_COMPUTERS} spare computers. Remove one first.")
-    _save([*(x for x in have if x["name"] != c["name"]), c])
+    _save([*have, c])
     return c
 
 
@@ -881,7 +883,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="python -m orch.spare", description="A helper session on a spare computer."
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("add", help="add or change a spare computer")
+    a = sub.add_parser("add", help="add a spare computer")
     a.add_argument("name")
     a.add_argument("ssh", help="the host as `ssh <host>` reaches it without a password prompt")
     a.add_argument("--sessions", type=int, default=SESSIONS_DEFAULT, help="sessions at once there")
