@@ -36,6 +36,28 @@ def test_adding_a_ticket_leaves_helper_use_off(ws, run):
     assert not keystore.read_profiles(ws)["chat"].get("agents_may_env")
 
 
+def test_adding_a_ticket_to_a_kept_key_changes_nothing_else(ws, run):
+    """A person switched helper use off, or hands a token in as a file: ticket-add keeps both."""
+    keystore.add(ws, "teams-webhook", "token", TOKEN)
+    for hand in (
+        {"env": {"TEAMS_WEBHOOK": "teams-webhook"}},
+        {"files": {"TEAMS_WEBHOOK": "teams-webhook"}, "extra": ["TEAMS_WEBHOOK"]},
+    ):
+        keystore.write_profiles(ws, {"teams-webhook": {**hand, "tickets": [TICKET]}})
+        before = keystore.read_profiles(ws)["teams-webhook"]
+        code, out, err = run("secret", "profile", "ticket-add", "teams-webhook", OTHER)
+        assert code == 0, out + err
+        assert keystore.read_profiles(ws)["teams-webhook"] == {**before, "tickets": [TICKET, OTHER]}
+
+
+def test_a_repaired_key_file_keeps_helper_use_off(ws, run):
+    keystore.add(ws, "shop-key", "key-file", b"a made-up key file\n")
+    keystore.write_profiles(ws, {"shop-key": {"env": {"SHOP_KEY": "shop-key"}, "tickets": [TICKET]}})
+    assert run("secret", "profile", "ticket-add", "shop-key", OTHER)[0] == 0
+    prof = keystore.read_profiles(ws)["shop-key"]
+    assert prof["files"] == {"SHOP_KEY": "shop-key"} and not prof.get("agents_may_env")
+
+
 def test_a_profile_for_every_helper_is_not_narrowed(ws, run):
     keystore.add(ws, "teams-webhook", "token", TOKEN)
     keystore.write_profiles(ws, {"chat": {"env": {"HOOK_URL": "teams-webhook"}}})

@@ -216,15 +216,18 @@ def _only_hands_the_key(profile: dict, name: str, var: str) -> bool:
 
 
 def _with_ticket(root, profiles: dict, name: str, tid: str) -> dict:
-    """`profile ticket-add`: the profile `name`, limited to tickets, for one more of them. A kept key goes
-    the keep_for_ticket way. A profile set up by hand only gets the ticket: its keys, its command and its
-    switches stay as the person set them."""
+    """`profile ticket-add`: the profile `name`, limited to tickets, for one more of them. It only gets the
+    ticket: its keys, its command and its switches stay as the person set them (helper use that is off stays
+    off). The one repair: a key file kept as a plain variable, which every run refuses (#6083)."""
     profile = profiles[name]
     if "tickets" not in profile:
         raise Refused(f"Refused: the profile {name} is not limited to tickets, so there is nothing to add.")
-    if _only_hands_the_key(profile, name, env_name(name)):
-        return _kept_profile(profiles, name, env_name(name), tid, _key_type(root, name))
-    return {**profile, "tickets": list(dict.fromkeys([*profile["tickets"], tid]))}
+    more = {**profile, "tickets": list(dict.fromkeys([*profile["tickets"], tid]))}
+    var = env_name(name)
+    if profile.get("env") and _only_hands_the_key(profile, name, var) and _key_type(root, name) == "key-file":
+        put_right = _kept_profile(profiles, name, var, tid, "key-file")
+        more = {**put_right, "agents_may_env": profile.get("agents_may_env") is True}
+    return more
 
 
 def _kept_profile(profiles: dict, name: str, var: str, tid: str, type_: str | None) -> dict:
