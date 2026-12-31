@@ -24,7 +24,8 @@ KEY_LEN = 43  # contracts/crypto.md: 32 bytes as base64url without padding
 
 _ADDRESS = r"(?P<origin>https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?)"
 _FILE = re.compile(
-    _ADDRESS + rf"/f/(?P<name>[A-Za-z0-9_-]{{1,64}})/?#k=(?P<key>[A-Za-z0-9_-]{{{KEY_LEN}}})(?![A-Za-z0-9_-])"
+    _ADDRESS + rf"/f/(?P<name>[A-Za-z0-9_-]{{1,64}})/?#k=(?P<key>[A-Za-z0-9_-]{{{KEY_LEN}}})"
+    r"(?![A-Za-z0-9-]|_+[A-Za-z0-9-])"  # `_https://…#k=<key>_`: the closing mark is no part of the key
 )
 _APP = re.compile(
     _ADDRESS + r"/a/(?P<name>[a-z0-9-]{1,63})(?:/[A-Za-z0-9._~/-]*)?"
@@ -67,13 +68,10 @@ def seen(root: Path) -> dict:
 
 
 def _trim(hosts: dict) -> None:
-    extra = sum(len(k) for k in hosts.values()) - KEEP
-    for origin in list(hosts):
-        while extra > 0 and hosts[origin]:
-            hosts[origin].pop(next(iter(hosts[origin])))
-            extra -= 1
-        if not hosts[origin]:
-            del hosts[origin]
+    """The oldest key of the server with the most goes first, so a new server's only link stays."""
+    while sum(len(k) for k in hosts.values()) > KEEP:
+        most = max(hosts.values(), key=len)
+        most.pop(next(iter(most)))
 
 
 def learn(root: Path, texts: list[str], own: tuple | list = ()) -> None:
@@ -91,7 +89,14 @@ def learn(root: Path, texts: list[str], own: tuple | list = ()) -> None:
     from orch import tickets
 
     def missing(d: dict) -> list:
-        return [x for x in new if d[x[0]].get(x[1], {}).get(x[2]) != x[3]]
+        # a file's key never changes, so the first one stays: a mistyped or hostile second link cannot break
+        # the good one. An app's token can be renewed: the newest counts.
+        out = []
+        for kind, origin, name, key in new:
+            kept = d[kind].get(origin, {}).get(name)
+            if kept is None or (kind == "apps" and kept != key):
+                out.append((kind, origin, name, key))
+        return out
 
     with contextlib.suppress(OSError, Refused):
         if not missing(seen(root)):
@@ -104,6 +109,17 @@ def learn(root: Path, texts: list[str], own: tuple | list = ()) -> None:
             for hosts in d.values():
                 _trim(hosts)
             net.write_json(p, d, True)
+
+
+def for_file(root: Path, text: str) -> str:
+    """`text` as a file of the workspace may hold it: without the key of any shared link, as in a ticket. For
+    what a page shows whole and a person edits and saves (ask-when.md, the rules, the lessons)."""
+    from orch import tickets
+
+    own, cut = tickets.own_link_secrets(root), []
+    out = tickets.drop_link_keys(text, own, cut)
+    learn(root, cut, own)
+    return out
 
 
 def values(root: Path) -> list[str]:
@@ -144,6 +160,8 @@ def refuse_cut(root: Path | None, body) -> None:
                         continue  # an address with /f/ in it that is no shared file orch knows
                     if m["mark"] is not None and not m["dots"] and len(m["key"]) >= KEY_LEN:
                         continue  # whole
+                    if origin != here and name not in known and m["key"] and not m["dots"]:
+                        continue  # another site's own `#k=12`
                 if name in known and origin != here:
                     continue
                 where = f"{m['origin']}/{'f' if kind == 'files' else 'a'}/{name}"
@@ -166,15 +184,29 @@ def refuse_cut(root: Path | None, body) -> None:
 WRITES = frozenset(
     {"ask", "answer", "chat", "check", "lessons", "log", "ref", "relay", "rules", "ticket", "wait"}
 )
-_ONLY_LOOKS = frozenset({"list", "show", "find", "search", "for", "rm", "tree"})
+_ONLY_LOOKS = frozenset({"list", "show", "find", "search", "for", "rm", "tree", "set", "merge", "wait"})
+# what was there before and a command that ran: not new words for the person
+_NOT_WORDS = frozenset({"was", "ran", "command"})
 
 
-def check_command(root: Path | None, args) -> None:
-    """The one door for what a helper types: every text given to a command that writes. A person is never
-    held up: what they typed or pasted is kept as it is."""
-    if getattr(args, "cmd", None) not in WRITES or getattr(args, "sub", None) in _ONLY_LOOKS:
-        return
+def check_texts(root: Path | None, body) -> None:
+    """refuse_cut for a helper. A person is never held up: what they typed or pasted is kept as it is."""
     from orch import tickets
 
     if tickets.acting_by_helper():
-        refuse_cut(root, [v for v in vars(args).values() if isinstance(v, (str, list, tuple))])
+        refuse_cut(root, body)
+
+
+def check_command(root: Path | None, args) -> None:
+    """The one door for what a helper types: the new words given to a command that writes."""
+    cmd, sub = getattr(args, "cmd", None), getattr(args, "sub", None)
+    if cmd not in WRITES or (sub in _ONLY_LOOKS and (cmd, sub) != ("ticket", "set")):
+        return
+    if cmd == "relay":
+        from orch import onesend
+
+        # never tell a helper to send a key to another workspace: there the cut link is the safe one
+        if not onesend.is_device_target(getattr(args, "workspace", None)):
+            return
+    words = {k: v for k, v in vars(args).items() if k not in _NOT_WORDS}
+    check_texts(root, [v for v in words.values() if isinstance(v, (str, list, tuple))])

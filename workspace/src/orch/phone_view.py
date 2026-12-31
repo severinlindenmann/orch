@@ -2039,14 +2039,42 @@ def _url_keys(view, origin, files):
 # between the last blank and the link (ORCH-3339, ORCH-3346, one rule since ORCH-6867). Only an ASCII space,
 # tab or line break is a blank: Python's \s also counts control characters, NBSP and line separators, on which
 # a browser may not split. Allowed: nothing, opening and Markdown marks (`**https://…`, `(https://…`), a word
-# with a colon (`Overview:https://…`) and the address of a Markdown link (`[Q3 report](https://…`). Anything
-# else, also every control, invisible or non-ASCII character, leaves the link cut, which is safe.
+# with a colon or `=` (`Overview:https://…`) and the address of a Markdown link (`[Q3 report](https://…`, also
+# when its text is the link itself). Anything else, also every control or invisible character and a word that
+# could be an address (`other.example/…`), leaves the link cut, which is safe.
 _BLANKS = " \t\n\r\f\v"
 _OPENING = re.compile(r"""[(<\["'*_`|~]*""")
-_WORD_COLON = re.compile(
-    r"""[(\["'*_`|~]*(?!https?:)[A-Za-z0-9][A-Za-z0-9_'-]*[)\]"'*_`]*:[*_`]*""", re.IGNORECASE
-)
-_MD_LABEL_END = re.compile(r"[A-Za-z0-9.,:;!'\"()\[*_`|&+ -]*\]\(<?")
+_WORD_COLON = re.compile(r"""[(\["'*_`|~]*(?!https?:)[^\W_][\w'-]*[)\]"'*_`]*[:=][*_`]*""", re.IGNORECASE)
+_LABEL_MARKS = frozenset(".,:;!?'\"()[*_`|&+/#%-")
+_LOOK_BACK = 50_000  # characters; a link with a longer line before it stays cut (no slow page, R8.3)
+_WORD_MAX = 2_000
+
+
+def _plain_words(s: str) -> bool:
+    """Only letters, digits and usual marks, and nothing a phone or browser could read as an address."""
+    for c in s:
+        if c in _LABEL_MARKS:
+            continue
+        if unicodedata.category(c)[0] not in "LN" or not unicodedata.normalize("NFKC", c).isalnum():
+            return False
+    return "//" not in s and not ("." in s and any(c in s for c in "/?#%"))
+
+
+def _md_label_ok(s: str, at: int, i: int) -> bool:
+    """`](` or `](<` stands right before the link at `i`; the word it ends began at `at`."""
+    before = s[at:i].removesuffix("<")
+    if not before.endswith("]("):
+        return False
+    end = i - (1 if s[i - 1] == "<" else 0) - 2
+    line = max(s.rfind("\n", max(0, at - _WORD_MAX), end), at - _WORD_MAX, 0)
+    if "[" not in s[line:end]:
+        return False
+    word = s[at:end]
+    if _plain_words(word):
+        return True
+    # `[https://pub/f/x#k=…](https://pub/f/x#k=…)`: the text is the same link, whole already or not
+    label = re.fullmatch(r"""[(\["'*_`|~]*\[[*_`]*(https?://[^\s<>()\[\]#?]+)[#?][^\s<>()\[\]#?/]*""", word)
+    return bool(label) and s.startswith(label[1], i) and s[i + len(label[1]) : i + len(label[1]) + 1] in "#?"
 
 
 def _may_go_whole(s: str, i: int) -> bool:
@@ -2054,12 +2082,13 @@ def _may_go_whole(s: str, i: int) -> bool:
     at = i
     while at and s[at - 1] not in _BLANKS:
         at -= 1
+        if i - at > _WORD_MAX:
+            return False
     before = s[at:i]
-    ok = _OPENING.fullmatch(before) or _WORD_COLON.fullmatch(before)
-    if not ok and _MD_LABEL_END.fullmatch(before):
-        line = s[max(s.rfind("\n", 0, i), s.rfind("\r", 0, i)) + 1 : i]
-        ok = "[" in line[: line.rfind("](")]
-    return bool(ok) and not _inside_other_address(s, i)
+    ok = _OPENING.fullmatch(before) or (
+        _WORD_COLON.fullmatch(before) and unicodedata.normalize("NFKC", before) == before
+    )
+    return bool(ok or _md_label_ok(s, at, i)) and not _inside_other_address(s, i)
 
 
 _APP_NAME = re.compile(r"[a-z0-9-]{1,63}")
@@ -2075,7 +2104,10 @@ def _inside_other_address(s: str, i: int) -> bool:
     """True when position `i` of `s` lies inside an address that began before it on the same line: after an
     unclosed `<` that is not right before `i`, or after a markdown `](` with no `)` yet and something other
     than space or `<` between it and `i`. Then the link at `i` keeps its cut form (safe)."""
-    line = max(s.rfind("\n", 0, i), s.rfind("\r", 0, i)) + 1  # only these end a markdown line
+    line = s.rfind("\n", 0, i) + 1  # only \n and \r end a markdown line
+    line = max(s.rfind("\r", line, i) + 1, line)
+    if i - line > _LOOK_BACK:
+        return True
     before = _ESCAPED.sub("__", s[line:i])
     lt = before.rfind("<")
     if lt > before.rfind(">") and lt != len(before) - 1:

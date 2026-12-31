@@ -116,6 +116,14 @@ def test_an_add_on_page_and_a_problem_report_keep_links_cut(shared):
     assert h._whole(body) == body
 
 
+def test_what_a_page_sends_back_to_save_stays_cut(shared):
+    """The settings and a button's own words (`args`) go into files of the workspace as they were shown."""
+    button = {"title": TEXT, "action": {"op": "addon.prompt", "args": {"verb": "edit", "value": TEXT}}}
+    got = data.whole_links(shared, {"items": [button], "settings": {"ask_when": [TEXT]}})
+    assert got["items"][0] == {**button, "title": FULL}
+    assert got["settings"] == {"ask_when": [TEXT]}
+
+
 def test_an_answer_without_a_cut_link_is_not_touched(shared):
     body = b'{"a":  "https://pub.example/f/f_mine0001 is there", "b": 1}'
     assert data.whole_answer(shared, body) is body

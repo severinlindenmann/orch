@@ -71,7 +71,8 @@ header JSON  = {"name": "report.pdf", "type": "application/pdf", "size": 12345}
   words and "What matters" lines of a question and the text of a ticket's page. The key of a link ANOTHER workspace
   shared is kept when a ticket is saved, in `.orch/secrets/files/seen-links.json`, and goes back only onto that same
   address. A key goes back after a blank, an opening or Markdown mark, a word with a colon, or as a Markdown link's
-  address, never inside another address. A helper that writes a link whose key is missing or cut is refused
+  address, never inside another address. What a page sends back to be saved (the settings, a
+  button's `args`) stays cut, and ask-when.md, workspace-rules.md and the lessons drop keys when written. A helper that writes a link whose key is missing or cut is refused
   (`linkkeys.refuse_cut`); a person never is. Unchanged: the ticket file, git, logs, other workspaces, groups and
   subscribers never hold a key.
 - The browser page fetches `/f/<id>/blob`, decrypts with WebCrypto (`importKey("raw")` + `decrypt({name: "AES-GCM", iv, additionalData, tagLength: 128})`), then offers the download.

@@ -4,12 +4,13 @@ still keeps it without its key (R5.1); every key below is made up."""
 
 import io
 import json
+import time
 
 import pytest
 from test_no_password_check_in_chat import conn  # noqa: F401 - a workspace with one paired phone
 from test_ticket_view import APP_TOKEN, FILE_KEY, PUB, _shared
 
-from orch import linkkeys, net, onesend, phone_view, secretrun, tickets
+from orch import askwhen, linkkeys, net, onesend, phone_view, secretrun, tickets, workrules
 
 OWN = f"{PUB}/f/AbCdEf12"
 THEIRS = "https://share.example/f/f_theirs01"
@@ -25,6 +26,11 @@ SHAPES = [
     "[Overview]({})",
     "[Q3 report v1.pdf]({}) is ready",
     "[Overview](<{}>)",
+    "[{}]({})",
+    "[Übersicht]({})",
+    "[Fertig?]({}), [a/b]({})",
+    "Übersicht:{}",
+    "Link={}",
     "| Plan | {} |",
     "- {}\n- next",
     "See ({}).",
@@ -62,6 +68,16 @@ def test_a_saved_link_is_read_whole_in_every_shape(proj, new_ticket, shape, link
         "https://evil.example/?x=](",
         "[a](https://evil.example/?x=](",
         "[a](https://evil.example/",
+        "[evil.example/x](",
+        "[evil.example?u=](",
+        "[https://evil.example/](",
+        "[https://evil.example/?u=[a](",
+        "https://evil.example/?u=[a](",
+        "evil.example/?u=[a](",
+        "[//evil.example](",
+        "evil.example/?u=",
+        "[evil\u3002example/x](",
+        "[evil\uff0eexample/x](",
         "evil.example/?u=",
         "evil.example/](",
         "https://evil.example/?a:",
@@ -101,6 +117,39 @@ def test_another_workspaces_key_stays_with_its_own_address(proj):
     assert THEIR_KEY in kept.read_text("utf-8")
     hidden = secretrun.record_writer(proj).hider.hide_text(f"open {THEIRS}#k={THEIR_KEY}")
     assert THEIR_KEY not in hidden  # a run record hides it like an own one
+
+
+def test_a_later_wrong_link_never_replaces_a_good_key(proj):
+    linkkeys.learn(proj, [f"{THEIRS}#k={THEIR_KEY}"])
+    linkkeys.learn(proj, [f"{THEIRS}#k={THEIR_KEY[:-1]}X"])
+    assert phone_view.whole_links(proj, f"See {THEIRS}#k=…") == f"See {THEIRS}#k={THEIR_KEY}"
+    linkkeys.learn(proj, [f"{THEIR_APP}?token={THEIR_TOKEN}"])
+    linkkeys.learn(proj, [f"{THEIR_APP}?token={THEIR_TOKEN}new"])  # a renewed token counts
+    assert phone_view.whole_links(proj, f"See {THEIR_APP}?token=…").endswith(f"{THEIR_TOKEN}new")
+
+
+def test_a_link_in_underscores_is_kept(proj):
+    linkkeys.learn(proj, [f"_{THEIRS}#k={THEIR_KEY}_"])
+    assert linkkeys.values(proj) == [THEIR_KEY]
+
+
+def test_many_links_in_one_long_text_stay_quick(proj):
+    _shared(proj)
+    started = time.monotonic()
+    phone_view.whole_links(proj, f"{OWN}#k=… and some words that follow it here\n" * 10_000)
+    phone_view.whole_links(proj, f"{OWN}#k=…," * 2_000)
+    assert time.monotonic() - started < 5
+
+
+def test_lines_a_person_edits_never_take_a_key_into_a_file(proj):
+    _shared(proj)
+    line = f"Anything on the list at {OWN}#k={FILE_KEY}"
+    askwhen.save(proj, [line, "Paying"])
+    workrules.add(proj, "services", line)
+    workrules.change(proj, "Anything on the list", line + " again")
+    for f in (askwhen.path(proj), proj / ".orch" / workrules.FILE):
+        text = f.read_text("utf-8")
+        assert FILE_KEY not in text and f"{OWN}#k=…" in text
 
 
 def test_the_kept_links_do_not_grow_for_ever(proj, monkeypatch):
@@ -172,6 +221,9 @@ def test_a_helper_cannot_write_a_link_that_does_not_open(proj, run, new_ticket, 
     found = io.TextIOWrapper(io.BytesIO(json.dumps({"facts": [f"Page: {cut}"]}).encode()), encoding="utf-8")
     monkeypatch.setattr("sys.stdin", found)
     assert run("ticket", "found", tid)[0] == 2
+    texts = io.TextIOWrapper(io.BytesIO(json.dumps({"note": f"Page: {cut}"}).encode()), encoding="utf-8")
+    monkeypatch.setattr("sys.stdin", texts)
+    assert run("ticket", "edit", tid, "--texts-stdin")[0] == 2
     assert tickets.ticket_path(proj, tid).read_text("utf-8") == before
 
 
@@ -193,3 +245,10 @@ def test_whole_links_known_links_and_people_are_never_held_up(proj, run, new_tic
     code, _, err = run("log", tid, "Theirs: https://share.example/f/f_unknown1#k=…")
     assert code == 2 and "Ask who shared it" in err
     assert run("ticket", "list", "--search", f"{OWN}#k=…")[0] == 0  # looking is no writing
+    # what helpers read cut: the old words of a task, an address of the ticket's list, a command that ran
+    assert run("check", "add", tid, f"Share {OWN}#k={FILE_KEY} now")[0] == 0
+    assert run("check", "edit", tid, "c1", "--was", f"Share {OWN}#k=… now", "Send it")[0] == 0
+    assert run("check", "done", tid, "c1", "--command", f"curl -I {OWN}", "--summary", "200")[0] == 0
+    assert run("log", tid, "see https://viewer.example/f/chart#k=12")[0] == 0
+    _, out, err = run("relay", "send", "ws_reports001", f"See {OWN}#k=…")
+    assert "publish list" not in out + err  # never told to send the key to another workspace

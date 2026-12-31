@@ -3099,9 +3099,21 @@ def whole_links(root: Path, obj):
     try:
         from orch import phone_view
 
-        return phone_view.whole_links(root, obj)
+        return _to_save_as_it_was(obj, phone_view.whole_links(root, obj))
     except Exception:  # noqa: BLE001 - an older core or an unreadable key file: as it is, the page still loads
         return obj
+
+
+def _to_save_as_it_was(was, now):
+    """`now` with the parts a page sends back to be saved as they were: the settings and what a button sends
+    (`args`). A key shown there would land in a file of the workspace."""
+    if was is now:
+        return now
+    if isinstance(was, dict):
+        return {k: v if k in ("args", "settings") else _to_save_as_it_was(v, now[k]) for k, v in was.items()}
+    if isinstance(was, list):
+        return [_to_save_as_it_was(a, b) for a, b in zip(was, now, strict=True)]
+    return now
 
 
 # a kept link in an answer's JSON (`…` as itself or escaped); without one the answer is never parsed again

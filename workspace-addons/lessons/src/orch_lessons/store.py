@@ -389,7 +389,10 @@ def add_loaded(
 ) -> tuple[dict, bool, dict]:
     """add() plus the list as it is after the add (also when the lesson was already saved), so the caller does
     not read all lessons again. The lessons are read once per add (R8.3: speed near 1,000 lessons)."""
-    text = clean_text(text)
+    from orch import linkkeys
+
+    linkkeys.check_texts(root, text)
+    text = linkkeys.for_file(root, clean_text(text))
     with _locked(root):
         return _add(root, text, by, ticket, target)
 
@@ -488,7 +491,9 @@ def get(root: Path, lid: str) -> dict:
 
 
 def edit(root: Path, lid: str, text: str, by: str) -> dict:
-    text = clean_text(text)
+    from orch import linkkeys
+
+    text = linkkeys.for_file(root, clean_text(text))  # the page shows links whole: no key in the file
     with _locked(root):
         row = get(root, lid)
         for r in load(root)["lessons"]:

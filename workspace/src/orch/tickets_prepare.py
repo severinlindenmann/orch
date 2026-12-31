@@ -866,8 +866,7 @@ def set_found(root: Path, tid: str, data: object, by: str) -> dict:
     from orch import linkkeys, secretscan
 
     secretscan.refuse_if_secret_in(root, found, "What I found part", verb="saved")
-    if tickets.acting_by_helper():
-        linkkeys.refuse_cut(root, found)
+    linkkeys.check_texts(root, found)
 
     def op(ticket):
         again = isinstance(ticket.get("found"), dict)
