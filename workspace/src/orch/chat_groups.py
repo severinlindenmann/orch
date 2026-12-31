@@ -33,7 +33,7 @@ import time
 import zlib
 from pathlib import Path
 
-from orch import group_authors, history, net, phone_view, startnote, tickets
+from orch import group_authors, group_files, history, net, phone_view, startnote, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -618,21 +618,6 @@ def sniff(data: bytes, name: str = "") -> str | None:
     if low.endswith(".csv"):
         return "text/csv"
     return "text/plain"
-
-
-_PICTURE_BYTES = (b"GIF8", b"BM", b"II*\0", b"MM\0*", b"\0\0\1\0", b"8BPS")
-_PICTURE_NAMES = (".gif", ".bmp", ".tif", ".tiff", ".ico", ".psd", ".avif", ".jxl", ".jp2")
-
-
-def is_picture(data: bytes, name: str) -> bool:
-    """A picture of any kind, by its bytes or its name: only a person's click shares one (nobody reads what is
-    on it)."""
-    return (
-        (sniff(data, name) or "").startswith("image/")
-        or data.startswith(_PICTURE_BYTES)
-        or data[4:12] in (b"ftypavif", b"ftypavis")
-        or name.lower().endswith(_PICTURE_NAMES)
-    )
 
 
 _TICKET_ID = re.compile(r"t_[a-z0-9]{6,16}")
@@ -1264,7 +1249,14 @@ def check_file(
     if mime not in FILE_TYPES:
         from orch import secretscan
 
-        secretscan.refuse_if_secret(data, "file", root, name=name)
+        if not allow_unchecked and group_files.locked(data):
+            raise Unchecked(UNCHECKED)
+        try:
+            secretscan.refuse_if_secret(data, "file", root, name=name)
+        except Refused:
+            if host_side:  # the reason goes to another workspace: never which kind of key, or where
+                raise Refused(LOOKS_LIKE_SECRET) from None
+            raise
         return OTHER_FILE
     if has_secret(data, mime, allow_unchecked):
         raise Refused(LOOKS_LIKE_SECRET)
@@ -2667,7 +2659,7 @@ def share_file(
         raise Refused(
             "The file changed after you approved it. Nothing was sent. Ask again."
         )  # the proof's bytes
-    if not by_click and is_picture(data, path.name):
+    if not by_click and group_files.is_picture(data, path.name):
         raise Refused("A person has to click to share a picture.")
     mime = _checked(root, data, path.name, by_click, confirm)
     if by_click:
@@ -3110,7 +3102,7 @@ def _host_file(root: Path, st: dict, g: dict, m: dict, errors: list) -> dict:
     if raw is None:
         return _drop(st, m, "the file could not be fetched")
     try:
-        mime = check_file(raw, name, host_side=True, root=root)  # the member's person clicked; secrets are still refused
+        mime = check_file(raw, name, host_side=True)  # the member's person clicked; secrets are still refused
     except Refused as e:
         _send(
             root,
@@ -3321,7 +3313,7 @@ def _phone_file(root: Path, gid: str, msg: dict, att: dict, final: bool) -> None
             raw = relay._fetch_blob(root, blob_id, att.get("size"), att.get("sha256"))
         if raw is None:
             raise Refused("It could not be downloaded. Send it again.")
-        mime = check_file(raw, name, host_side=True, root=root)  # the person sent it here; secrets are still refused
+        mime = check_file(raw, name, host_side=True)  # the person sent it here; secrets are still refused
         try:
             blob = relay._api(root, "POST", "/v1/blobs", raw, 300)[1]
         except Refused as e:

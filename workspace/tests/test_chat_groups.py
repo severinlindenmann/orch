@@ -681,7 +681,7 @@ def test_a_private_note_keeps_its_file_private(proj, run, rel, grp):
 @pytest.mark.parametrize(
     "name,data,why",
     [
-        ("keys.xlsx", sheet_bytes("ghp_" + "a1B2c3D4e5" * 4), "in a file inside it"),
+        ("keys.xlsx", sheet_bytes("ghp_" + "a1B2c3D4e5" * 4), "looks like it holds a password"),
         ("notes.txt", b"password = supersecretvalue\n", "looks like it holds a password"),
         ("film.txt", b"a" * 2000, "bigger than 25 MB"),
     ],
@@ -1144,6 +1144,28 @@ def test_an_excel_file_goes_to_the_group_as_to_one_workspace(proj, run, rel, hos
     pm = sent(rel, to="phones")[0]["body"]
     assert fm["blob_id"] in {a["blob_id"] for a in pm["ticket_view"]["attachments"] if a["kind"] == "file"}
     all_contract_clean(rel)
+
+
+def test_a_locked_office_or_zip_file_cannot_be_checked():
+    office = b"\xd0\xcf\x11\xe0" + bytes(40) + "EncryptedPackage".encode("utf-16-le")
+    locked = bytearray(sheet_bytes())
+    at = locked.index(b"PK\x01\x02") + 8  # the flags of the first entry in the list at the end
+    locked[at] |= 1
+    for data in (office, bytes(locked)):
+        with pytest.raises(cg.Unchecked):
+            cg.check_file(data, "prices.xlsx")
+        assert cg.check_file(data, "prices.xlsx", allow_unchecked=True) == cg.OTHER_FILE
+
+
+def test_another_workspace_never_hears_whether_it_guessed_a_saved_key(proj, monkeypatch):
+    """What the check of a member's file says goes back to it: no comparison with the keys saved here."""
+    from orch import secretscan
+
+    seen = []
+    monkeypatch.setattr(secretscan, "refuse_if_secret", lambda data, what, root, **k: seen.append(root))
+    cg.check_file(sheet_bytes(), "a.xlsx", host_side=True)
+    cg.check_file(sheet_bytes(), "a.xlsx", root=proj)
+    assert seen == [None, proj]
 
 
 def test_a_phones_excel_file_reaches_every_member(proj, run, rel, grp):
