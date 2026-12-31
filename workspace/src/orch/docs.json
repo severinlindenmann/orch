@@ -552,7 +552,9 @@
     }
    ],
    "good": [
-    "On the drafts model a helper builds at least three different drafts, has each one challenged, and shows them side by side."
+    "On the drafts model a helper builds at least three different drafts, has each one challenged, and shows them side by side.",
+    "A running helper changes model in the same conversation, only for that conversation: your own default model stays.",
+    "If it does not go on within a few minutes, orch tells it again, and then starts it again."
    ],
    "related": [
     "new-ticket"
