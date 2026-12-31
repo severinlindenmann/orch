@@ -565,6 +565,9 @@ def start(
 
         manager.before_start(root, tid, by, agent)
     over_limit = over_limit or tickets.is_general(root, tid)
+    # ORCH-6910: asked before anything is claimed: a claim ends "no helper has worked it yet"
+    # It takes no new place; an add-on's wait (Usage, Monitor) still holds it, unlike over_limit.
+    phone = not _prepare and not over_limit and runs.phone_waiting(root, tid) and runs_live.phone_room(root)
     # ORCH-1161: the Start work tick, at the moment of starting (ORCH-6253: under every path's own question)
     may = startrule.ask("start", None, sender=lambda: people.start_allowed(root, tid, by))
     if not may:
@@ -770,6 +773,7 @@ def start(
             priority=priority,
             model_hint=model_hint,
             over_limit=over_limit,
+            phone=phone,
             start=runs_live.again("live", agent, fresh, allow, asked_credit, model, over, _retry_of),
             start_opts=start_opts("live"),
             retry_of=_retry_of,
@@ -788,7 +792,7 @@ def start(
     # a one-step helper holds a place too (ORCH-1677): it waits in line like a live start (ORCH-4929: for the
     # same reasons). Prepare was asked already (start_prepare); input for a helper at work and the Chat pass.
     passes = _prepare or runs.snapshot(root, tid).held or tickets.is_general(root, tid)
-    free = over_limit or tickets.is_manager(root, tid)
+    free = over_limit or phone or tickets.is_manager(root, tid)
     hold = None if passes else runs_live.may_start(root, tid, by, free=free)
 
     def in_line(why: str | None = None) -> None:
@@ -809,7 +813,7 @@ def start(
         allow = []
     # ORCH-2502: a start no person made waits in line at orch's own limit, on a busy computer, or right
     # behind another such start (runs_live.auto_hold); looked at and claimed by one process at a time
-    with runs_live.auto_place(root, tid, by, in_line, skip=passes or free):
+    with runs_live.auto_place(root, tid, by, in_line, skip=passes or (free and not phone), phone=phone):
         before = tickets.load(root, tid)
         rec, copy_notes = runs.claim_routed(
             root,
