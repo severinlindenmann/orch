@@ -195,6 +195,15 @@ def test_the_probe_starts_the_browser_only_where_it_is_restricted(tmp_path, core
     assert bool(realbrowser.sandbox_blocked(str(browser))) is stopped and ran.exists()
 
 
+def test_a_result_without_error_output_is_no_reason(core, monkeypatch):
+    from orch import procs
+
+    monkeypatch.setattr(procs, "userns_restricted", lambda: True)
+    for r in (types.SimpleNamespace(returncode=0), types.SimpleNamespace(returncode=1, stderr=None)):
+        monkeypatch.setattr(realbrowser.subprocess, "run", lambda *_a, _r=r, **_k: _r)
+        assert realbrowser.sandbox_blocked("/c") is None
+
+
 def test_the_health_check_says_the_browser_cannot_start(core, asks_the_machine, monkeypatch):
     from orch import procs
 

@@ -174,7 +174,8 @@ def sandbox_blocked(program: str) -> str | None:
             )
         except (OSError, subprocess.TimeoutExpired):
             return None  # no answer either way: the page says it then
-    return procs.browser_sandbox_message(program) if procs.NO_SANDBOX_SAID.encode() in r.stderr else None
+    said = getattr(r, "stderr", None) or b""  # no error output, no reason
+    return procs.browser_sandbox_message(program) if procs.NO_SANDBOX_SAID.encode() in said else None
 
 
 # ------------------------------------------------------------------ processes of an earlier run
