@@ -3092,27 +3092,32 @@ def load_paused(root: Path) -> dict | None:
     return {"reason": why or ""}
 
 
-def _own_link_keys(root: Path, obj, in_text: bool = False):
-    """ORCH-2765: the cards with the key back on every link this workspace shared (the ticket keeps `#k=…`),
-    so Open and a copy of the Link line keep the whole link. The cards are for the live page only (a snapshot
-    carries none). `in_text` (ORCH-3339): also a kept link inside a history line, a question or a note, so the
-    person never reads a cut link that does not open. ORCH-3593 (owner): in text a link to an app this
-    workspace published gets its view token back too (phone_view.whole_links, the rules of the person's own
-    phones), so a page link a helper wrote in a chat opens. An older core without the helper: as they are."""
+def whole_links(root: Path, obj):
+    """`obj` with the key back on every shared link the person reads (ORCH-2765, ORCH-3339, ORCH-3593): the
+    ticket keeps `#k=…` and `?token=…`. For the live page only, never a snapshot. One form for every place
+    since ORCH-6867: the Review cards had their own, which left a link inside a sentence cut."""
     try:
-        from orch.phone_view import with_own_link_keys
-    except ImportError:
+        from orch import phone_view
+
+        return phone_view.whole_links(root, obj)
+    except Exception:  # noqa: BLE001 - an older core or an unreadable key file: as it is, the page still loads
         return obj
+
+
+# a kept link in an answer's JSON (`…` as itself or escaped); without one the answer is never parsed again
+_CUT_LINK = re.compile(rb"(?:#k=[A-Za-z0-9_-]*|[?&]token=)(?:\\u2026|\xe2\x80\xa6|%E2%80%A6|\.\.\.)")
+
+
+def whole_answer(root: Path, body: bytes) -> bytes:
+    """The bytes of a JSON answer with whole links (server._send: every answer of the dashboard's own)."""
+    if not _CUT_LINK.search(body):
+        return body
     try:
-        if in_text:
-            try:
-                from orch.phone_view import whole_links
-            except ImportError:  # a core before ORCH-3539: file links only
-                return with_own_link_keys(root, obj, in_text=True)
-            return whole_links(root, obj)
-        return with_own_link_keys(root, obj)
-    except Exception:  # noqa: BLE001 - an unreadable key file: the cards as they are, the page still loads
-        return obj
+        doc = json.loads(body)
+    except ValueError:
+        return body
+    got = whole_links(root, doc)
+    return body if got == doc else json.dumps(got, ensure_ascii=False).encode()
 
 
 def load_review(root: Path, orch_bin: str | None) -> dict:
@@ -3130,7 +3135,7 @@ def load_review(root: Path, orch_bin: str | None) -> dict:
     if isinstance(done, dict):
         done = done.get("answered", done.get("entries"))
     failed = not isinstance(cards, list)
-    cards, done = _own_link_keys(root, cards), _own_link_keys(root, done)
+    cards, done = whole_links(root, cards), whole_links(root, done)
     return {
         **({"failed": True} if failed else {}),
         "cards": [c for c in cards if isinstance(c, dict)] if isinstance(cards, list) else [],
@@ -3155,7 +3160,7 @@ def _review_again(root: Path, orch_bin: str | None, held, tid: str) -> dict:
         else:
             got["answered"] = got["answered"][:ANSWERED_MAX]
             for key in ("cards", "answered"):  # the other tickets' rows have their whole links already
-                own = iter(_own_link_keys(root, [r for r in got[key] if r.get("ticket") == tid]))
+                own = iter(whole_links(root, [r for r in got[key] if r.get("ticket") == tid]))
                 got[key] = [next(own) if r.get("ticket") == tid else r for r in got[key]]
             return got
     return load_review(root, orch_bin)
@@ -3252,13 +3257,13 @@ def read_ticket(root: Path, orch_bin: str | None, tid: str, live: dict | None = 
         # its row in the live state already counts every part (from all rows at the last build): no scan of every
         # ticket file per page (with other requests running, that scan alone took half a second at 10,000)
         _add_parts([t], {t["id"]: live})
-        return _own_link_keys(root, t, in_text=True)  # ORCH-3339: the live ticket page reads whole links
+        return whole_links(root, t)  # ORCH-3339: the live ticket page reads whole links
     rows = _index_rows(root) if orch_bin == SELF else None
     if rows is not None:
         _add_parts([t], _parts(rows))
     elif orch_bin:  # without the index: every ticket's row from the full list (slow, as before ORCH-521)
         _add_parts([t], _parts(_rows_of(_raw_list(root, orch_bin))))
-    return _own_link_keys(root, t, in_text=True)
+    return whole_links(root, t)
 
 
 def load_broken_files(root: Path) -> list[dict]:
@@ -3429,7 +3434,7 @@ def _patch_one(root: Path, orch_bin: str | None, state: dict, tid: str) -> tuple
         add_link_views([t], _KINDS.get(str(root), []))
         # ORCH-3339: whole links in what the person reads, as the full build and the ticket page give them (the
         # clicked ticket showed the cut `#k=…` link of a shared file until the next full build)
-        t = _own_link_keys(root, t, in_text=True)
+        t = whole_links(root, t)
         runs = load_runs(root, orch_bin, [t], fresh=True, some=True)
         review = f_review.result()
     out = dict(state)
@@ -3506,7 +3511,7 @@ def _patch_one(root: Path, orch_bin: str | None, state: dict, tid: str) -> tuple
         # A new or edited question must also reach Home's needs list, not just the open ticket.
         needs = _needs_again(root, orch_bin, state.get("needs"), tid)
         if needs is not None:
-            out["needs"] = _own_link_keys(root, needs, in_text=True)  # as the full build gives them
+            out["needs"] = whole_links(root, needs)  # as the full build gives them
     if orch_bin and moved:
         out["parked"] = load_parked(root, orch_bin)
     out["runs"] = {k: v for k, v in (state.get("runs") or {}).items() if k != tid}
@@ -3814,8 +3819,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     if (
         with_settings
     ):  # ORCH-3339: the live page only (never a snapshot): whole links in what the person reads
-        for k in ("tickets", "general", "chat", "ticket_chats", "needs"):
-            state[k] = _own_link_keys(root, state[k], in_text=True)
+        state = whole_links(root, state)
     state["rev"] = state_rev(state)
     return state
 

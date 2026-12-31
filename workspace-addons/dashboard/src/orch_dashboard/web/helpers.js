@@ -884,7 +884,8 @@
   function questionPreview(ticket) {
     const q = arr(ticket && ticket.questions).find(x => x && x.answer == null && x.text);
     const text = q ? String(q.text).replace(/\s+/g, ' ').trim() : '';
-    return text.length > 90 ? text.slice(0, 89) + '…' : text;
+    // never cut through a link: half of one opens nowhere (ORCH-6867)
+    return text.length > 90 ? (/\s/.test(text[89]) ? text.slice(0, 89) : text.slice(0, 89).replace(/\s?https?:\/\/\S*$/, '')) + '…' : text;
   }
 
   /* When a ticket was finished: the history entry that marked it done, else done_at, else the last change. Every page
