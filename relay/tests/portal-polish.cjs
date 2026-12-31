@@ -558,6 +558,16 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   check('ORCH-6749 What changed shows all of it above Use the new one',()=>{assert.ok(byText(dlg(),'button','Use the new one'));assert.ok(boxes().length>1);assert.ok(boxes().every(b=>b.classList.contains('full')),boxes().map(b=>b.className).join())});
   check('ORCH-6749 a full box in a panel has no height limit',()=>assert.match(read('relay/web/style.css'),/\n\.sheet \.copy-box\.full\{max-height:none\}/));
   click(byText(dlg(),'button','Close'));await wait();}
+ // ORCH-6917: only the admin can sign in again, so the Overview says which shared sign-in ended.
+ {const demo=w.portalDemo,needs=()=>d.querySelector('#needs'),row=()=>[...needs().querySelectorAll('.needs-row')].find(r=>/sign-in/.test(r.textContent)),teams=demo.teams,real=w.fetch;
+  demo.seedTeam('problem');demo.teams[0].workspaces=['ws_demo_a'];await go('overview');
+  check('ORCH-6917 overview: an ended shared sign-in stands under Needs you, with a button to its page',()=>{assert.ok(row(),'row');assert.equal(row().querySelector('h3').textContent,'acme-wiki asks for a new sign-in');
+   assert.equal(row().querySelector('p').textContent,'Helpers in 1 workspace go on without it');assert.equal(byText(row(),'a','Open').getAttribute('href'),'#config?server=acme-wiki');assert.doesNotMatch(needs().textContent,/Nothing needs you/)});
+  demo.teams[0].on=false;await go('overview');check('ORCH-6917 overview: one the admin stopped asks for nothing',()=>assert.equal(row(),undefined));
+  demo.seedTeam('ok');await go('overview');check('ORCH-6917 overview: a sign-in that works is not listed',()=>assert.equal(row(),undefined));
+  w.fetch=async(url,...rest)=>new w.URL(url,w.location.href).pathname==='/admin/api/mcp-shared'?{status:500,ok:false,text:async()=>'{}'}:real(url,...rest);await go('overview');
+  check('ORCH-6917 overview: shared sign-ins that could not be read are an error row with Try again',()=>{const r=needs().querySelector('[data-load-error=teams]');assert.match(r.textContent,/Shared sign-ins could not be loaded/);assert.ok(byText(r,'button','Try again'));assert.doesNotMatch(needs().textContent,/Nothing needs you/)});
+  w.fetch=real;demo.teams=teams}
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  click(d.querySelector('#skip-link'));check('ORCH-6528 Skip to content goes to the sign-in title',()=>assert.equal(d.activeElement.textContent,'Sign in'));

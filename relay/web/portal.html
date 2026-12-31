@@ -194,7 +194,7 @@ function renderReviews(){const box=reviewSheet&&reviewSheet.isConnected?reviewSh
  box.replaceChildren(...workspaces.filter(w=>hasChange(w)||reviewNotes[w.id]).map(w=>hasChange(w)?reviewCard(w):note(w.id)),
  ...(items.length?[]:[el('p',{class:'meta muted'},'Nothing left to review.')]))}
 // ORCH-3440 (overview A): one "Needs you" list, one line each with what it is about and one button.
-let newProblems=0,newestProblem='',problemsError=null,peopleCount=null,oldLinks={count:0};
+let newProblems=0,newestProblem='',problemsError=null,endedTeams=[],teamsError=null,peopleCount=null,oldLinks={count:0};
 async function stopOldLinks(){if(!await confirmDialog('Stop all old browser links now?','Every browser that signed in with a link is signed out now. People sign in with their relay account where the workspace has the Web app on.','Stop old links'))return;const r=await api('/old-browser-links/stop','POST');oldLinks={count:0,ended:true};const n=r.stopped||0;toast(n+(n===1?' old browser link stopped':' old browser links stopped'));await route()}
 function needsRows(){
  const rows=[],few=(list,n=3)=>list.slice(0,n).map(w=>w.name).join(', ')+(list.length>n?' and '+(list.length-n)+' more':'');
@@ -202,6 +202,8 @@ function needsRows(){
  const changes=workspaces.filter(hasChange);
  if(changes.length)rows.push([changes.length+(changes.length===1?' workspace wants':' workspaces want')+' to change how '+(changes.length===1?'it is':'they are')+' described',few(changes),el('button',{type:'button',class:'btn outline sm','data-review':'',onclick:openReviews},'Review')]);
  if(newProblems)rows.push([newProblems+(newProblems===1?' new problem report':' new problem reports'),newestProblem?'Newest: “'+newestProblem+'”':'',go('Open','#problems')]);
+ // ORCH-6917: only the admin can sign in again; the words are those of the connection's own page. A stopped one asks for nothing.
+ for(const t of endedTeams){const n=workspaces.filter(w=>t.workspaces.includes(w.id)).length;rows.push([t.name+' asks for a new sign-in',n?'Helpers in '+plural(n,'workspace','workspaces')+' go on without it':'',go('Open','#config?server='+enc(t.name))])}
  const old=workspaces.filter(w=>w.phone_outdated);
  if(old.length)rows.push([old.length+(old.length===1?' workspace needs':' workspaces need')+' an orch update for the phones',few(old),go('Show','#workspaces?f=update')]);
  const noAddr=workspaces.filter(w=>!w.dashboard_url);
@@ -214,10 +216,11 @@ function needsRows(){
  return rows;
 }
 function oldLinksRow(rows){if(oldLinks.count&&!oldLinks.ended)rows.push([oldLinks.count+(oldLinks.count===1?' old browser link stops':' old browser links stop')+' on '+dayLabel(oldLinks.ends),'People sign in with their relay account instead',button('Stop all old browser links now',stopOldLinks,'outline sm')])}
-function updateBanner(){const b=refreshDraft?refreshDraft.root.querySelector('#needs'):$('#needs');if(!b)return;const rows=needsRows();
+function updateBanner(){const b=refreshDraft?refreshDraft.root.querySelector('#needs'):$('#needs');if(!b)return;const rows=needsRows(),failed=[['problems','Problem reports',problemsError],['teams','Shared sign-ins',teamsError]].filter(x=>x[2]);
  b.replaceChildren(el('div',{class:'card-h'},el('h2',{},'Needs you'),el('span',{class:'count'},String(rows.length))),...rows.map(([t,line,act])=>el('div',{class:'card-row needs-row'},el('div',{class:'grow'},el('h3',{},t),line?el('p',{class:'meta muted'},line):null),act)),
-  // ORCH-5655: reports that could not be read are not "nothing": say so, with Try again.
-  ...(problemsError?[el('div',{class:'card-row needs-row','data-load-error':'problems'},el('div',{class:'grow'},el('h3',{},'Problem reports could not be loaded'),el('p',{class:'meta muted'},plainError(problemsError))),button('Try again',()=>route(),'outline sm'))]:rows.length?[]:[el('div',{class:'card-row'},el('p',{class:'meta muted'},'Nothing needs you.'))]))}
+  // ORCH-5655: a list that could not be read is not "nothing": say so, with Try again.
+  ...failed.map(([k,what,e])=>el('div',{class:'card-row needs-row','data-load-error':k},el('div',{class:'grow'},el('h3',{},what+' could not be loaded'),el('p',{class:'meta muted'},plainError(e))),button('Try again',()=>route(),'outline sm'))),
+  ...(rows.length||failed.length?[]:[el('div',{class:'card-row'},el('p',{class:'meta muted'},'Nothing needs you.'))]))}
 function hasChange(w){const p=w.pending;if(!p)return false;const dd=p.description!==null&&p.description!==undefined&&p.description!==w.description,tt=p.tags&&JSON.stringify(p.tags)!==JSON.stringify(w.tags||[]);return !!(dd||tt)}
 function feedRow(m,n){return el('div',{class:'card-row feed'},el('span',{class:'feed-icon'},uiIcon('send')),el('div',{},el('h3',{},readable(m).split('\n')[0]+(n>1?' ×'+n:'')),el('p',{},name(m.from)+' → '+name(m.to)),el('p',{},ago(m.created_at)+' · '+(typeLabel[m.type]||'Update'))))}
 let networkRules=[];
@@ -232,8 +235,8 @@ function updateNote(){if(!verInfo?.newer)return null;return el('section',{class:
 // Try again, never its empty text. A refresh in the background throws instead, so the page keeps what it shows.
 const orFailed=p=>p.catch(e=>{if(refreshDraft||e.status===401||e.name==='AbortError')throw e;return {failed:e}});
 async function overview(v){
- const [recent,r,pr,ppl,top]=await Promise.all([api('/messages?limit=40&progress=hide'),api('/rules'),orFailed(all('/problems').then(items=>({items}))),api('/people?limit=1').catch(()=>null),orFailed(api('/messages/busiest')),api('/old-browser-links').then(r=>{oldLinks=r}).catch(()=>{})]);if(v!==epoch)return;
- networkRules=r.rules||[];problemsError=pr.failed||null;const fresh=(pr.items||[]).filter(p=>p.status==='new');newProblems=fresh.length;newestProblem=fresh.sort((a,b)=>String(b.shared_at).localeCompare(String(a.shared_at)))[0]?.note||'';peopleCount=ppl?.counts?.all||0;
+ const [recent,r,pr,ppl,top,ts]=await Promise.all([api('/messages?limit=40&progress=hide'),api('/rules'),orFailed(all('/problems').then(items=>({items}))),api('/people?limit=1').catch(()=>null),orFailed(api('/messages/busiest')),orFailed(api('/mcp-shared')),api('/old-browser-links').then(r=>{oldLinks=r}).catch(()=>{})]);if(v!==epoch)return;
+ networkRules=r.rules||[];teamsError=ts.failed||null;endedTeams=(ts.items||[]).filter(t=>t.on&&t.signed_in==='ended');problemsError=pr.failed||null;const fresh=(pr.items||[]).filter(p=>p.status==='new');newProblems=fresh.length;newestProblem=fresh.sort((a,b)=>String(b.shared_at).localeCompare(String(a.shared_at)))[0]?.note||'';peopleCount=ppl?.counts?.all||0;
  const feed=[];for(const m of (recent.items||[]).filter(m=>!noise(m)&&isKnown(m.from)&&isKnown(m.to))){const k=readable(m).split('\n')[0]+'|'+m.from+'|'+m.to+'|'+m.type,p=feed[feed.length-1];if(p&&p.k===k){p.n++;continue}if(feed.length<5)feed.push({m,k,n:1});else break}
  if(!reviewSheet)reviewNotes={};
  // ORCH-3747: every number here opens the tab filter that shows the same count (same rule: WS_STATE, phoneKey).
