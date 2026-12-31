@@ -377,18 +377,39 @@ def code_id() -> str | None:
         return None
 
 
+def boot_id() -> str | None:
+    """Which start of this computer it is; None when it cannot be told (Windows, an older orch, none here)."""
+    try:
+        from orch import boot
+    except ImportError:
+        return None
+    return boot.boot_id()
+
+
+def boot_time() -> int | None:
+    """When this computer last started (seconds); None as for boot_id."""
+    try:
+        from orch import boot
+    except ImportError:
+        return None
+    return boot.boot_time()
+
+
 def mark(root: Path, sid: str, running: bool) -> int:
     """Remember when the service last changed state (the `since` of a stopped service) and what the person wants.
     Returns the new `gen`."""
 
-    code = code_id()
+    code, boot = code_id(), boot_id()
 
     def change(d: dict) -> None:
         d.update(running=running, since=now())
-        for k in ("again", "renew"):  # started or stopped now: nothing left to do after an update
+        # started or stopped now: nothing left to do after an update or a restart of the computer
+        for k in ("again", "renew", "restarted"):
             d.pop(k, None)
         if code:
             d["code"] = code
+        if boot:
+            d["boot"] = boot
         bump(d)
 
     return change_state(root, sid, change)["gen"]

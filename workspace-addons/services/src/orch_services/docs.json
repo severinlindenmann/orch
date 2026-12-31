@@ -38,7 +38,9 @@
     }
    ],
    "good": [
-    "On Windows a job runs only while you are signed in at the computer."
+    "On Windows a job runs only while you are signed in at the computer.",
+    "On Mac and Linux a job that ran when the computer restarted is started again. One you stopped stays stopped.",
+    "In the first 10 minutes after the computer started, nothing is asked about a job that fails."
    ],
    "related": [],
    "tech": {

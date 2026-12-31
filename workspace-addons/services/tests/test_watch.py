@@ -1341,3 +1341,54 @@ def test_a_restart_a_limited_helper_wrote_restarts_nothing(cli, fake, clock, orc
     clock["t"] = T0 + 300
     _check(cli)
     assert [c for c in fake.calls if c[0] == "restart"] == before and len(orch.asks()) == 1
+
+
+# ---------------------------------------------------------------- the first minutes after a restart (ORCH-6868)
+
+
+def _boot(monkeypatch, bid, at):
+    from orch_services import store
+
+    monkeypatch.setattr(store, "boot_id", lambda: bid)
+    monkeypatch.setattr(store, "boot_time", lambda: at)
+
+
+def _crashes(cli, fake, clock, start, n):
+    for i in range(n):
+        clock["t"] = start + 60 * i
+        _crash(fake)
+        res = _check(cli)
+    return res
+
+
+def test_no_question_in_the_first_ten_minutes_after_a_restart(cli, fake, ws, clock, orch, monkeypatch):
+    _boot(monkeypatch, "boot-1", T0 - 86400)
+    fake.run_counts["budget"] = 1
+    _add(cli)
+    _crashes(cli, fake, clock, T0, 2)  # two failures right before the restart: dropped
+    # the person signs in an hour after the computer started: the time runs from the first check
+    _boot(monkeypatch, "boot-2", T0 + 200)
+    up = T0 + 3800
+    assert _crashes(cli, fake, clock, up, 10)["failing"] is False and not orch.asks()
+    # still failing after it: three new failures ask, the earlier ones do not count
+    assert _crashes(cli, fake, clock, up + 600, 2)["failing"] is False and not orch.asks()
+    assert _crashes(cli, fake, clock, up + 720, 1)["failing"] is True and len(orch.asks()) == 1
+
+
+def test_a_service_added_long_after_the_start_has_no_quiet_time(cli, fake, ws, clock, orch, monkeypatch):
+    _boot(monkeypatch, "boot-1", T0 - 86400)
+    fake.run_counts["budget"] = 1
+    _add(cli)
+    assert _crashes(cli, fake, clock, T0 + 60, 3)["failing"] is True and len(orch.asks()) == 1
+
+
+def test_an_open_question_stays_open_over_a_restart(cli, fake, ws, clock, orch, monkeypatch):
+    _boot(monkeypatch, "boot-1", T0 - 86400)
+    fake.run_counts["budget"] = 1
+    _add(cli)
+    _crashes(cli, fake, clock, T0 + 60, 3)
+    _boot(monkeypatch, "boot-2", T0 + 300)
+    clock["t"] = T0 + 400
+    assert _check(cli)["failing"] is True and len(orch.asks()) == 1
+    clock["t"] = T0 + 400 + 660  # fine for 10 minutes: taken back as always
+    assert _check(cli)["failing"] is False and len(orch.asks()) == 1

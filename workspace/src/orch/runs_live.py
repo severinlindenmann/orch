@@ -3003,13 +3003,14 @@ def note_ran(root: Path, tid: str) -> None:
 
 def stop(root: Path, tid: str, hold: bool = False, run: str | None = None) -> bool:
     """Stop the run on `tid`. `hold`: a person stopped it (`orch run stop`, also `--by focus`): the person's
-    input waiting now does not restart the ticket by itself (stop_held). ORCH-5709: the hold file is kept
-    also when no input waits (no ids): it is the mark that a person stopped this helper, so nothing continues
-    the ticket by itself and no list names it as work that stopped, until a person starts it (clear_held).
-    Every other stop holds nothing. `run`: only that run (a Stop from the phone, ORCH-5928), never another."""
+    input waiting now does not restart the ticket by itself (stop_held). The hold file is kept also when no
+    input waits: nothing goes on until a person starts it (clear_held, ORCH-5709). No other stop holds.
+    `run`: only that run (a Stop from the phone, ORCH-5928), never another."""
     with runs.locked(root, tid):  # the run we stop is the one that holds the claim now
         rec = runs.read(root, tid)
-        if run is not None and (not rec or rec.get("run") != run):
+        other = run is not None and (not rec or rec.get("run") != run)
+        startnote.ended(root, tid, run if other else None)  # first: it holds whatever the record says
+        if other:
             return False
         if rec:
             if hold:
