@@ -23,15 +23,15 @@ function box(options) {
   c.UI = c.window.UI;
   vm.runInContext(fs.readFileSync(KIT, 'utf8'), c);
   const made = c.UI.composer(root, {layout:'box', hint:'Enter to send', enterSends:true, attach:false, optimistic:true, ...options});
-  return {made, timers, stop:parts['[data-composer-stop]'], send:parts['[type=submit]'], field:parts.textarea, error:parts['[role=alert]'], keys:() => parts['.composer-keys']};
+  return {made, timers, stop:parts['[data-composer-stop]'], send:parts['[type=submit]'], field:parts.textarea, form:parts.form, error:parts['[role=alert]'], keys:() => parts['.composer-keys']};
 }
 
-test('Stop takes the place of Send and its hint, and leaves the typed words alone', async () => {
+test('Stop takes the place of Send and its hint in an empty box, and leaves typed words alone', async () => {
   let stops = 0;
   const b = box({onStop:async () => { stops++; return {ok:true}; }, onSend:async () => ({ok:true})});
-  b.field.value = 'Zweite';
   b.made.writing(true);
   assert.deepEqual([b.stop.hidden, b.send.hidden, b.keys().hidden], [false, true, true]);
+  b.field.value = 'Zweite';
   assert.match(b.stop.innerHTML, /<span>Stop<\/span>/);
   const pressed = b.stop.onclick({detail:1});
   assert.equal(b.stop.disabled, true);
@@ -41,6 +41,23 @@ test('Stop takes the place of Send and its hint, and leaves the typed words alon
   assert.equal(stops, 1, 'one press, one stop');
   b.made.writing(false);
   assert.deepEqual([b.stop.hidden, b.send.hidden, b.keys().hidden, b.field.value], [true, false, false, 'Zweite']);
+});
+
+test('typed words can always be sent with the button: Send comes back beside Stop, and goes when the box is empty', async () => {
+  const sent = [], b = box({onStop:async () => ({ok:true}), onSend:async m => { sent.push(m.text); return {ok:true}; }});
+  b.made.writing(true);
+  const type = v => { b.field.value = v; b.field.oninput(); };
+  type('Use the short intro.');
+  assert.deepEqual([b.stop.hidden, b.send.hidden], [false, false]);
+  type('  ');
+  assert.equal(b.send.hidden, true, 'nothing to send');
+  type('Use the short intro.');
+  b.form.onsubmit({preventDefault(){}});
+  assert.deepEqual(sent, ['Use the short intro.']);
+  assert.deepEqual([b.stop.hidden, b.send.hidden], [false, true], 'the box is empty again');
+  const kept = box({onStop:async () => ({ok:true}), draft:'Kept words'});
+  kept.made.writing(true);
+  assert.equal(kept.send.hidden, false, 'words that were there before it began to write');
 });
 
 test('a stop that did not work says why and can be pressed again; so can one the helper did not follow', async () => {

@@ -36,8 +36,7 @@ module.exports = {
     await box.locator('input[type=file]').setInputFiles({ name: 'shelf.png', mimeType: 'image/png',
       buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
     await box.getByRole('textbox').fill('The shelf is on the left wall.');
-    // the lead works on its start: Stop stands in place of Send (ORCH-6911), Enter still sends
-    await act('run.send', () => box.getByRole('textbox').press('Enter'));
+    await act('run.send', () => box.getByRole('button', { name: 'Send' }).click());
     await again();
     await seen(['The shelf is on the left wall.']);
 

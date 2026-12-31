@@ -1,5 +1,5 @@
 // Stop in the message box (ORCH-6911): while a helper writes, Stop stands in place of Send in the Chat, in a ticket's
-// chat and in a Space. One press ends the helper's work for real (the stand-in helper is a running
+// chat and in a Space; with words typed Send is back beside it. One press ends the helper's work for real (the stand-in helper is a running
 // program here), Send is back, and what was typed meanwhile is still in the box. At 1280 and at 390.
 module.exports = {
   name: 'Stop in the message box: Chat, ticket chat and Space',
@@ -10,8 +10,10 @@ module.exports = {
     const stopHere = async (name, box, running) => {
       const stop = box.locator('[data-composer-stop]'), send = box.locator('[type=submit]'), field = box.getByRole('textbox');
       await stop.waitFor({ timeout: 20000 });
-      must(!(await send.isVisible()), name + ': Send stands beside Stop');
+      must(!(await send.isVisible()), name + ': Send stands beside Stop in an empty box');
+      await shot(name + '-writing-empty', box, [[1280, 800], [390, 844]]);
       await field.fill(words);
+      must(await send.isVisible() && await stop.isVisible(), name + ': typed words have no Send, or no Stop');
       await shot(name + '-writing', box, [[1280, 800], [390, 844]]);
       await act('run.interrupt', () => stop.click());
       await until(s => !running(s), name + ': the helper to end');
