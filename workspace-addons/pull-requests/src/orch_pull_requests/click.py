@@ -23,6 +23,7 @@ from .store import FINISHED, MERGED, RUNNING, Refused
 
 SHOWN = 2  # files named in the line
 LATE_SECS = 24 * 3600  # a Merge older than this is never put back in line by itself
+AGAIN_SECS = 600  # GitHub did not answer, or would not take it: looked at again after this long
 
 
 def files_of(url: str) -> list[str] | None:
@@ -116,14 +117,16 @@ def take(
 def put_back(root: Path, gh, seen: dict, now: float, log=print) -> tuple[list[str], set[str]]:
     """A Merge answered after the queue had let the pull request go (its own group was green, the line ended with
     "a person merges it with the Merge card") only records the answer: put it in line again, so the queue carries
-    the click out. Only checked there: it merges on nothing but the recorded click (approved_merges). Once per click
-    (`seen`, the watcher's memory); an entry that ended after the click is the queue's own verdict on it, or a
-    person taking it out, and stays. (the urls put in line, the keys of `seen` to keep)"""
+    the click out. Only checked there: it merges on nothing but the recorded click (approved_merges). Put in once
+    per click (`seen`, the watcher's memory); what could not be added for now is tried again. An entry that ended
+    after the click is the queue's own verdict on it, or a person taking it out, and stays, except one that left
+    for its Merge card (`for_card`: the click came while the round ended). (the urls put in line, the keys of
+    `seen` to keep)"""
     from orch import ticketindex
 
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - LATE_SECS))
     added: list[str] = []
-    keep: set[str] = set()
+    keep = {k for k, v in seen.items() if k.startswith("click:") and str(v.get("at") or "") >= since}
 
     def fresh(q: dict) -> bool:
         return str(q.get("answered_at") or "") >= since and bool((q.get("action") or {}).get("merge"))
@@ -143,27 +146,37 @@ def put_back(root: Path, gh, seen: dict, now: float, log=print) -> tuple[list[st
         if row and (
             row.get("state") not in FINISHED
             or row.get("state") == MERGED
-            or str(row.get("ended") or "") > said["at"]
+            or (not row.get("for_card") and str(row.get("ended") or "") > said["at"])
         ):
             continue
         memo = f"click:{url_key}"
         keep.add(memo)
-        if (seen.get(memo) or {}).get("at") == said["at"]:
+        was = seen.get(memo) or {}
+        if was.get("at") != said["at"]:
+            was = {"at": said["at"]}
+        if was.get("done") or now < float(was.get("after") or 0):
             continue
         url = row["url"] if row else url
+        seen[memo] = {**was, "after": now + AGAIN_SECS}
         v = gh.pr(url)
         if v is None:
-            continue  # no answer: the next pass
-        seen[memo] = {"at": said["at"]}
+            continue
         if v.get("state") != "OPEN" or v.get("headRefOid") != said["head"]:
-            continue  # merged by the click itself, closed, or a commit nobody said yes to
+            seen[memo] = {
+                **was,
+                "done": True,
+            }  # merged by the click itself, closed, or a commit nobody said yes to
+            continue
         try:
             got = admit(root, gh, url)
         except Refused as e:
             line = f"The Merge on {said['card']} could not go in the merge queue: {str(e).rstrip('.')}."
-            log(line)
-            _tell_ticket(root, said["ticket"], url, line, "", merged=False)
+            if was.get("said") != line:  # once per reason
+                log(line)
+                _tell_ticket(root, said["ticket"], url, line, "", merged=False)
+                seen[memo] = {**seen[memo], "said": line}
             continue
+        seen[memo] = {**was, "done": True}
         store.add(root, url, said["ticket"], said["by"], move=True, check_only=True, **got)
         log(f"{url} is in the merge queue again: {said['by']} said Merge on {said['card']}.")
         added.append(url)
